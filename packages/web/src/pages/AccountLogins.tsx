@@ -187,7 +187,7 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
 
 type Outcome = { ok: true } | { ok: false; error: string } | null;
 
-function DeviceLoginDialog({ account, node, onClose }: Target & { onClose: () => void }) {
+export function DeviceLoginDialog({ account, node, onClose }: Target & { onClose: () => void }) {
   const qc = useQueryClient();
   const [startedAt] = useState(() => new Date().toISOString());
   const [now, setNow] = useState(() => Date.now());
@@ -288,7 +288,7 @@ function DeviceLoginDialog({ account, node, onClose }: Target & { onClose: () =>
   );
 }
 
-function Step({ n, text, children }: { n: number; text: string; children: React.ReactNode }) {
+export function Step({ n, text, children }: { n: number; text: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
       <p>
@@ -300,16 +300,19 @@ function Step({ n, text, children }: { n: number; text: string; children: React.
   );
 }
 
-function CopyRow({
+export function CopyRow({
   value,
   id,
   link = false,
   big = false,
+  label,
 }: {
   value: string;
   id: string;
   link?: boolean;
   big?: boolean;
+  /** Accessible name of the field (default "Login URL" / "Login code"). */
+  label?: string;
 }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -318,14 +321,14 @@ function CopyRow({
         id={id}
         readOnly
         value={value}
-        aria-label={link ? 'Login URL' : 'Login code'}
+        aria-label={label ?? (link ? 'Login URL' : 'Login code')}
         className={`h-9 min-w-0 flex-1 rounded-md border border-bd bg-s2 px-2.5 font-mono text-tx ${
           big ? 'text-[18px] font-semibold tracking-widest' : 'text-[12px]'
         }`}
         onFocus={(e) => e.currentTarget.select()}
       />
       <Button
-        label={`Copy ${link ? 'URL' : 'code'}`}
+        label={`Copy ${label ?? (link ? 'URL' : 'code')}`}
         onClick={() => void copyText(value, id).then((ok) => setCopied(ok))}
       >
         {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}

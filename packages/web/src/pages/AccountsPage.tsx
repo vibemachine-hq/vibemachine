@@ -10,14 +10,14 @@
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, AccountRefreshResult, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
-import { ArrowDown, ArrowUp, Plus, RefreshCw } from 'lucide-react';
+import { ArrowDown, ArrowUp, KeyRound, Plus, RefreshCw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { tokens } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
-import { AddAccountDialog } from './AccountAdd.js';
+import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
@@ -486,6 +486,7 @@ export function refreshOutcome(r: Pick<AccountRefreshResult, 'status' | 'reason'
 function RefreshLimits({ a, now }: { a: Account; now: number }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
+  const [relogin, setRelogin] = useState(false);
   const refresh = useMutation({
     mutationFn: () => api.ops.refreshAccountLimits({ params: { id: a.id }, body: {} }) as Promise<AccountRefreshResult>,
     // The answer carries the stored account: no refetch needed.
@@ -501,16 +502,32 @@ function RefreshLimits({ a, now }: { a: Account; now: number }) {
   const failed = !!refresh.error || refresh.data?.status === 'failed';
   return (
     <div className="mt-1 min-w-0">
-      <button
-        type="button"
-        onClick={() => setConfirm(true)}
-        disabled={refresh.isPending}
-        aria-label={`Refresh limits of ${a.name}`}
-        className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] text-tx2 hover:text-tx disabled:opacity-60 max-md:min-h-11"
-      >
-        <RefreshCw size={12} aria-hidden="true" className={refresh.isPending ? 'animate-spin' : ''} />
-        {refresh.isPending ? 'Asking the provider…' : 'Refresh limits'}
-      </button>
+      <div className="flex flex-wrap items-center gap-x-3">
+        <button
+          type="button"
+          onClick={() => setConfirm(true)}
+          disabled={refresh.isPending}
+          aria-label={`Refresh limits of ${a.name}`}
+          className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] text-tx2 hover:text-tx disabled:opacity-60 max-md:min-h-11"
+        >
+          <RefreshCw size={12} aria-hidden="true" className={refresh.isPending ? 'animate-spin' : ''} />
+          {refresh.isPending ? 'Asking the provider…' : 'Refresh limits'}
+        </button>
+        {a.secret ? (
+          <button
+            type="button"
+            onClick={() => setRelogin(true)}
+            aria-label={`${a.state === 'invalid' ? 'Re-login' : 'Replace the credential of'} ${a.name}`}
+            className={`inline-flex min-h-7 items-center gap-1 rounded text-[12px] hover:text-tx max-md:min-h-11 ${
+              a.state === 'invalid' ? 'font-semibold text-red' : 'text-tx2'
+            }`}
+          >
+            <KeyRound size={12} aria-hidden="true" />
+            {a.state === 'invalid' ? 'Re-login' : 'Replace token'}
+          </button>
+        ) : null}
+      </div>
+      {relogin ? <CredentialDialog account={a} onClose={() => setRelogin(false)} /> : null}
       {outcome && !refresh.isPending ? (
         <p className={`text-[11px] break-words ${failed ? 'text-red' : 'text-tx3'}`} aria-live="polite">
           {outcome}

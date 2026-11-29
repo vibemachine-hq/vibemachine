@@ -1178,3 +1178,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the account in a throwaway container and returns only the reported windows. No run, workspace, branch or transcript
   is created; a vault credential travels by `secrets.request` keyed by the probe id (pending probes only, that node
   only, secure channel only, the account's credential only). Protocol 22 moves the N-1 window to ≥ 21.
+- 2026-11-29 (agent, task 527): **Pasted credentials become `VIBEM_ACCOUNT_<NAME>` vault secrets.** The Add-account
+  wizard sends the token/key as `credential`; the master stores it without project scope (so it never reaches runs as
+  a project secret — only through the account) and deletes it with the account unless another account references it.
+  Existing secrets stay selectable under Advanced. The "Log in here" relay of `claude setup-token` is split into
+  task 545 (new interactive node protocol); re-login from an inbox item button needs the account id on the item.

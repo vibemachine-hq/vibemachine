@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { credentialOptions } from './AccountAdd.js';
+import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
 import {
   ACCOUNTS_KEYS,
   AccountsPage,
@@ -257,5 +257,44 @@ describe('refresh limits (task 541)', () => {
     expect(refreshOutcome({ status: 'failed', reason: 'Invalid API key', node_name: 'pi', windows: [] })).toBe(
       'Refresh failed on pi: Invalid API key',
     );
+  });
+});
+
+describe('Add account wizard (task 527)', () => {
+  it('suggests the first free name per method', () => {
+    expect(suggestName('claude-token', [])).toBe('claude-main');
+    expect(suggestName('claude-token', ['claude-main', 'claude-main-2'])).toBe('claude-main-3');
+    expect(suggestName('openai-key', ['claude-main'])).toBe('codex-key');
+    expect(suggestName('codex-device', ['codex-main'])).toBe('codex-main-2');
+  });
+  it('sends the pasted credential (or an existing secret), never both; device logins send none', () => {
+    const base = {
+      name: ' claude-main ',
+      credential: ' sk-ant-oat01-x ',
+      existingSecret: '',
+      priority: '',
+      projects: [],
+    };
+    expect(createBody({ ...base, method: 'claude-token' })).toEqual({
+      provider: 'claude',
+      name: 'claude-main',
+      kind: 'subscription',
+      credential: 'sk-ant-oat01-x',
+    });
+    expect(
+      createBody({ ...base, method: 'anthropic-key', existingSecret: 'MY_KEY', priority: '2', projects: ['P1'] }),
+    ).toEqual({
+      provider: 'claude',
+      name: 'claude-main',
+      kind: 'api_key',
+      secret: 'MY_KEY',
+      priority: 2,
+      allowed_projects: ['P1'],
+    });
+    expect(createBody({ ...base, method: 'codex-device' })).toEqual({
+      provider: 'codex',
+      name: 'claude-main',
+      kind: 'subscription',
+    });
   });
 });

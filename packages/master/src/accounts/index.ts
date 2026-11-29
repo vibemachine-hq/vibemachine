@@ -1,6 +1,7 @@
 export {
   ACCOUNT_AUTH_ENV,
   AccountService,
+  ACCOUNT_SECRET_PREFIX,
   DEFAULT_LIMIT_BACKOFF_MS,
   type AccountQuery,
   type AccountServiceOptions,

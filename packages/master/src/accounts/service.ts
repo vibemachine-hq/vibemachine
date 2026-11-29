@@ -18,6 +18,8 @@ import type { SecretVault } from '../secrets/vault.js';
 
 /** How long an account stays `limited` when the provider did not say when the window resets. */
 export const DEFAULT_LIMIT_BACKOFF_MS = 60 * 60_000;
+/** Vault secrets an account created for its own credential (task 527): `VIBEM_ACCOUNT_<NAME>`. */
+export const ACCOUNT_SECRET_PREFIX = 'VIBEM_ACCOUNT_';
 
 /**
  * Env names under which a vault-backed account credential reaches a session (SPEC §17.30.1, task 213 spike):
@@ -43,7 +45,7 @@ export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
     Partial<Pick<Repositories, 'nodes' | 'events' | 'config'>>;
-  vault?: Pick<SecretVault, 'get' | 'reveal'>;
+  vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
   events?: EventBus;
   now?: () => number;
 }
@@ -89,10 +91,15 @@ export class AccountService {
     if (this.opts.repos.accounts.getByName(input.name)) {
       throw HttpError.conflict(`an account named ${input.name} already exists`);
     }
-    const secret = input.secret ?? null;
-    this.checkCredential(input.provider, input.kind, secret);
+    if (input.credential !== undefined && input.secret !== undefined) {
+      throw HttpError.badRequest('give either `secret` (an existing vault secret) or `credential`, not both');
+    }
+    const auto = input.credential !== undefined ? this.autoSecretName(input.name) : null;
+    const secret = input.secret ?? auto;
+    this.checkCredential(input.provider, input.kind, secret, auto !== null);
     const allowed = input.allowed_projects ? this.projectIds(input.allowed_projects) : [];
     return this.atomic(() => {
+      if (auto) this.storeCredential(auto, input.credential!);
       const account = this.opts.repos.accounts.create({
         provider: input.provider,
         name: input.name,
@@ -117,8 +124,19 @@ export class AccountService {
       if (other && other.id !== account.id) throw HttpError.conflict(`an account named ${patch.name} already exists`);
     }
     if (patch.node !== undefined) return this.resetNodeState(account, patch, actor);
+    if (patch.credential !== undefined && patch.secret !== undefined) {
+      throw HttpError.badRequest('give either `secret` (an existing vault secret) or `credential`, not both');
+    }
+    // A fresh credential (task 527): into the account's own secret, or a new auto-named one; the state goes back to ok.
+    const fresh =
+      patch.credential !== undefined ? (account.secret ?? this.autoSecretName(patch.name ?? account.name)) : null;
+    if (fresh) {
+      this.checkCredential(account.provider, account.kind, fresh, true);
+      this.storeCredential(fresh, patch.credential!);
+      patch = { ...patch, state: 'ok', ...(account.secret ? {} : { secret: fresh }) };
+    }
     const secret = patch.secret === undefined ? account.secret : patch.secret;
-    if (patch.secret !== undefined) this.checkCredential(account.provider, account.kind, secret);
+    if (patch.secret !== undefined && !fresh) this.checkCredential(account.provider, account.kind, secret);
     const values: Parameters<Repositories['accounts']['update']>[1] = {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
@@ -253,6 +271,11 @@ export class AccountService {
   delete(account: Account, actor: string): void {
     this.atomic(() => {
       this.opts.repos.accounts.delete(account.id);
+      // A secret the account created for itself (task 527) goes with it unless another account uses it.
+      const s = account.secret;
+      if (s?.startsWith(ACCOUNT_SECRET_PREFIX) && !this.opts.repos.accounts.list().some((a) => a.secret === s)) {
+        this.opts.vault?.delete(s);
+      }
       this.opts.events?.publish({
         type: 'account.deleted',
         actor,
@@ -588,8 +611,8 @@ export class AccountService {
       context:
         `Run ${run.id} failed to authenticate with ${account.provider} account ${account.name}: ${reason}\n\n` +
         (account.secret
-          ? `Store a fresh credential: \`vibem secret set ${account.secret}\` (for Claude: \`claude setup-token\`), ` +
-            `then \`vibem account set ${account.name} --state ok\`.`
+          ? `Paste a fresh credential in Accounts › ${account.name} › Re-login (for Claude: \`claude setup-token\`), ` +
+            `or \`vibem secret set ${account.secret}\` then \`vibem account set ${account.name} --state ok\`.`
           : `Log in again on the node (device login; task 215) and then \`vibem account set ${account.name} --state ok\`.`) +
         '\n\nNo run uses this account until it is back to ok.',
       urgency: 'urgent',
@@ -605,7 +628,32 @@ export class AccountService {
   }
 
   /** Credential rules per provider/kind; the referenced vault secret must exist. */
-  private checkCredential(provider: Provider, kind: Account['kind'], secret: string | null): void {
+  /** `VIBEM_ACCOUNT_<NAME>` for the account `name`, with a numeric suffix when another account owns that name. */
+  private autoSecretName(name: string): string {
+    const base = `${ACCOUNT_SECRET_PREFIX}${
+      name
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'X'
+    }`.slice(0, 100);
+    const owned = (n: string) => this.opts.repos.accounts.list().some((a) => a.secret === n && a.name !== name);
+    let candidate = base;
+    for (let i = 2; owned(candidate) || (this.opts.vault?.get(candidate) && !this.ownedBy(candidate, name)); i++) {
+      candidate = `${base}_${i}`;
+    }
+    return candidate;
+  }
+
+  private ownedBy(secret: string, name: string): boolean {
+    return this.opts.repos.accounts.list().some((a) => a.secret === secret && a.name === name);
+  }
+
+  private storeCredential(name: string, value: string): void {
+    if (!this.opts.vault) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+    this.opts.vault.put({ name, value: value.trim(), project_ids: [] });
+  }
+
+  private checkCredential(provider: Provider, kind: Account['kind'], secret: string | null, created = false): void {
     if (kind === 'api_key' && !secret) {
       throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
     }
@@ -614,7 +662,7 @@ export class AccountService {
         'a Codex subscription logs in per node (device login, SPEC §17.30.1); it cannot use a vault secret',
       );
     }
-    if (secret && this.opts.vault && !this.opts.vault.get(secret)) {
+    if (secret && !created && this.opts.vault && !this.opts.vault.get(secret)) {
       throw HttpError.notFound(`vault secret ${secret} not found (vibem secret set ${secret})`);
     }
   }

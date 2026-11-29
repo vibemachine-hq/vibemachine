@@ -1694,6 +1694,14 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
 - **Claude subscription**: a long-lived token from `claude setup-token`, stored in the master vault and delivered per
   session as `CLAUDE_CODE_OAUTH_TOKEN` (no rotation → usable on every node and in parallel sessions). Fallback: per-node
   OAuth login like Codex.
+- **Add account in one step** (task 527): the owner never creates a secret first. The Accounts page's "+ Account"
+  wizard asks provider + method (Claude: paste a setup token; Codex: device login on a node; Anthropic/OpenAI API key),
+  then name and (Advanced) an existing vault secret, the pool position and allowed projects, then an optional **Test**
+  (the limits refresh of task 541: one tiny call, the bars fill from the provider). The token/key is sent as
+  `credential` and stored by the master as vault secret `VIBEM_ACCOUNT_<NAME>` (no project scope, so runs never get it
+  as a project secret; Settings › Secrets marks it "used by account X"; deleted with the account). A re-login of a vault
+  account (inbox item, account menu) pastes a fresh token into the same dialog (`PATCH credential`). Relaying `claude
+  setup-token` through a node ("Log in here") is task 545.
 - **Codex with ChatGPT login**: **one independent login per node** via device code — owner clicks "Log in account X
   on node Y" (UI/CLI/inbox); the node runs `codex login --device-auth` in a throwaway container writing to
   `accounts/<id>/`; the master relays the verification URL + code to the owner. Single writer per node (locks/).

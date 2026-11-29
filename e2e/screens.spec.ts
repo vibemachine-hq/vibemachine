@@ -310,6 +310,44 @@ test('screen accounts: Refresh limits asks once and shows the provider windows (
   await check(page, w, info, 'accounts-refreshed');
 });
 
+test('screen accounts: Add account wizard — paste a setup token, test, done (task 527)', async ({ page }, info) => {
+  const w = watch(page);
+  const name = `claude-wizard-${info.project.name}`;
+  // The test call goes to a node's provider in reality: mocked here.
+  await page.route('**/api/v1/accounts/*/refresh-limits', async (r) => {
+    const id = r.request().url().split('/accounts/')[1]!.split('/')[0]!;
+    const account = await (await page.request.get(`${base()}/api/v1/accounts/${id}`)).json();
+    const windows = [
+      { name: 'five_hour', utilization: 0.16, resets_at: null, status: 'allowed', window_minutes: null },
+    ];
+    return r.fulfill({
+      json: { status: 'ok', reason: null, node_id: account.id, node_name: 'pi5-master', windows, account },
+    });
+  });
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('How does this account sign in?')).toBeVisible();
+  await check(page, w, info, 'account-wizard-method');
+  await dialog.getByRole('listitem').filter({ hasText: 'Claude subscription' }).click();
+  await expect(dialog.getByRole('textbox', { name: 'Command' })).toHaveValue('claude setup-token');
+  await dialog.getByLabel('Setup token').fill('sk-ant-oat01-e2e-wizard-token');
+  await dialog.getByLabel('Name').fill(name);
+  await check(page, w, info, 'account-wizard-details');
+  await dialog.getByRole('button', { name: 'Add account' }).click();
+  await expect(page.getByRole('dialog', { name: `${name} added` })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Test', exact: true }).click();
+  await expect(page.getByText('Works — pi5-master got an answer.')).toBeVisible();
+  await check(page, w, info, 'account-wizard-tested');
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+  // The credential went into an auto-named vault secret, never visible again.
+  const acc = await api<{ secret: string }>(page, `/accounts/${name}`);
+  expect(acc.secret).toBe(`VIBEM_ACCOUNT_${name.toUpperCase().replace(/-/g, '_')}`);
+  await expect(page.getByText('sk-ant-oat01-e2e-wizard-token')).toHaveCount(0);
+  await page.request.delete(`${base()}/api/v1/accounts/${name}`);
+});
+
 test('screen node detail', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');

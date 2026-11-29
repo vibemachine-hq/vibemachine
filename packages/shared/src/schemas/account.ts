@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { NonEmptyString, Provider, Timestamp, Ulid, Version } from './common.js';
-import { SecretName } from './misc.js';
+import { SECRET_VALUE_MAX, SecretName } from './misc.js';
 import { named } from './registry.js';
 
 /** SPEC §4.9 */
@@ -123,6 +123,11 @@ export const AccountCreate = named(
     /** Project ULIDs or slugs (stored as ULIDs); empty = all. */
     allowed_projects: z.array(NonEmptyString).optional(),
     secret: SecretName.optional(),
+    /**
+     * The credential itself (write-only, task 527): a Claude setup token or an API key. The master stores it in the
+     * vault as `VIBEM_ACCOUNT_<NAME>` (no project scope; removed with the account) — instead of `secret`.
+     */
+    credential: z.string().trim().min(1).max(SECRET_VALUE_MAX).optional(),
   }),
 );
 export type AccountCreate = z.input<typeof AccountCreate>;
@@ -135,6 +140,11 @@ export const AccountPatch = named(
       priority: z.int(),
       allowed_projects: z.array(NonEmptyString),
       secret: SecretName.nullable(),
+      /**
+       * A fresh credential (write-only, task 527; re-login of a vault account): replaces the value of the account's
+       * vault secret, or creates `VIBEM_ACCOUNT_<NAME>` for an account without one. Sets the state back to `ok`.
+       */
+      credential: z.string().trim().min(1).max(SECRET_VALUE_MAX),
       /**
        * Only back to `ok` (after a re-login or a mistaken limit): clears `limited_until`, `state_reason` and every
        * node state — or, with `node`, only that node's login state (task 215).

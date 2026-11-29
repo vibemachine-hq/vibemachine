@@ -94,6 +94,54 @@ describe('AccountService credentials', () => {
   });
 });
 
+describe('AccountService credential in one step (task 527)', () => {
+  it('stores the credential as VIBEM_ACCOUNT_<NAME> (no project scope), never in events; removed with the account', () => {
+    const a = svc.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', credential: ' sk-ant-oat01-onestep\n' },
+      'owner',
+    );
+    expect(a.secret).toBe('VIBEM_ACCOUNT_CLAUDE_MAIN');
+    expect(vault.get('VIBEM_ACCOUNT_CLAUDE_MAIN')?.project_ids).toEqual([]);
+    expect(svc.sessionEnv(runOf(a.id))).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-onestep' });
+    expect(JSON.stringify(mdb.repos.events.list({ limit: 50 }))).not.toContain('onestep');
+    // Both, or a credential for a Codex subscription (device login only): refused, nothing stored.
+    expect(() =>
+      svc.create({ provider: 'claude', name: 'c2', kind: 'subscription', secret: 'X', credential: 'tok' }, 'owner'),
+    ).toThrow(/either/);
+    expect(() =>
+      svc.create({ provider: 'codex', name: 'cx', kind: 'subscription', credential: 'tok' }, 'owner'),
+    ).toThrow(/device login/);
+    expect(vault.get('VIBEM_ACCOUNT_CX')).toBeUndefined();
+    // A name another account's secret already uses gets a suffix.
+    vault.put({ name: 'VIBEM_ACCOUNT_KEY', value: 'unrelated' });
+    const k = svc.create({ provider: 'codex', name: 'key', kind: 'api_key', credential: 'sk-proj-1' }, 'owner');
+    expect(k.secret).toBe('VIBEM_ACCOUNT_KEY_2');
+    expect(vault.reveal('VIBEM_ACCOUNT_KEY')).toBe('unrelated');
+    svc.delete(a, 'owner');
+    expect(vault.get('VIBEM_ACCOUNT_CLAUDE_MAIN')).toBeUndefined();
+  });
+
+  it('a fresh credential replaces the secret value and sets the account back to ok; a node login gets its own secret', () => {
+    vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'old' });
+    const a = svc.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    mdb.repos.accounts.update(a.id, { state: 'invalid', state_reason: 'token expired' });
+    const fixed = svc.update(svc.load(a.id), { credential: 'sk-ant-oat01-new' }, 'owner');
+    expect(fixed).toMatchObject({ secret: 'CLAUDE_SETUP_TOKEN', state: 'ok', state_reason: null });
+    expect(vault.reveal('CLAUDE_SETUP_TOKEN')).toBe('sk-ant-oat01-new');
+    // An owner's own secret is not deleted with the account.
+    svc.delete(fixed, 'owner');
+    expect(vault.get('CLAUDE_SETUP_TOKEN')).toBeDefined();
+
+    const node = svc.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' }, 'owner');
+    const moved = svc.update(node, { credential: 'sk-ant-oat01-pi' }, 'owner');
+    expect(moved.secret).toBe('VIBEM_ACCOUNT_CLAUDE_PI');
+    expect(vault.reveal('VIBEM_ACCOUNT_CLAUDE_PI')).toBe('sk-ant-oat01-pi');
+  });
+});
+
 describe('AccountService selection (SPEC §9)', () => {
   it('picks the first usable account in priority order: state, project, node availability', () => {
     vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
