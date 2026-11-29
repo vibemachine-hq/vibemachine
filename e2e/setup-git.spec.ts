@@ -10,9 +10,21 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { GitProviderEntry, Secret } from '@vibem/shared';
 import { startFakeGitea, type FakeGitea } from '../packages/master/test/fake-gitea.js';
 import { freeTestPort } from '../packages/master/test/ports.js';
+
+/** The fields of the API answers this spec reads. */
+interface GitProviderEntry {
+  name: string;
+  kind: string;
+  url: string | null;
+  is_default: boolean;
+  token_secret: string | null;
+}
+interface Secret {
+  name: string;
+  used_by?: { label: string }[];
+}
 
 const root = resolve(import.meta.dirname, '..');
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
