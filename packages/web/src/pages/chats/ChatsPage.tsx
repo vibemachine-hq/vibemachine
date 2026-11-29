@@ -175,7 +175,7 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
         )}
         scope="chat"
         projectId={project.id}
-        placeholder="Message (Ctrl+Enter sends)"
+        placeholder="Message"
         intro={<p>This chat could not be found.</p>}
       />
     </div>

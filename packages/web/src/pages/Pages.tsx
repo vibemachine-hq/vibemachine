@@ -39,7 +39,7 @@ export function ControllerPage() {
         contextLimit={refreshAfter(config.data)}
         scope="controller:global"
         confirmActor="controller:global"
-        placeholder="Describe a project to build, or ask about any project (Ctrl+Enter sends)"
+        placeholder="Describe a project to build, or ask about any project"
         intro={
           <>
             <p className="font-[650] text-tx">Global controller</p>

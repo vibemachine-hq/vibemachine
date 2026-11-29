@@ -518,6 +518,7 @@ gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owne
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
 controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null }   # danger switches (decision 51, task 319): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
+ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },

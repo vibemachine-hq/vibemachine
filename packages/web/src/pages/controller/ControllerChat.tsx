@@ -8,7 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Node, Run } from '@vibem/shared';
 import { RotateCcw, Send, Square } from 'lucide-react';
-import { useMemo, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { buildBlocks, type Block } from '../../transcript/model.js';
@@ -17,6 +17,7 @@ import { Card, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
+import { useComposerKeys } from '../../ui/composer.js';
 
 export interface ControllerChatProps {
   /** Query key of the session (`GET …/controller`). */
@@ -155,9 +156,8 @@ export function ControllerChat({
     const t = text.trim();
     if (t && !say.isPending && !starting) say.mutate(t);
   };
-  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
-  };
+  // Task 529: Enter sends by default (Settings › General › Send messages with).
+  const keys = useComposerKeys(() => submit(), setText);
 
   return (
     <Card className="flex min-w-0 flex-col">
@@ -263,7 +263,7 @@ export function ControllerChat({
           value={text}
           placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKey}
+          onKeyDown={keys.onKeyDown}
         />
         <Button
           type="submit"
@@ -275,6 +275,7 @@ export function ControllerChat({
           <span className="max-md:sr-only">Send</span>
         </Button>
       </form>
+      {closed ? null : <p className="-mt-2 px-4 pb-2 text-[11px] text-tx3">{keys.hint}</p>}
       {say.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(say.error)}</p> : null}
     </Card>
   );

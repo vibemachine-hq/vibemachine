@@ -497,7 +497,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
       scope={`controller:${project.slug}`}
       confirmActor={`controller:${project.id}`}
       projectId={project.id}
-      placeholder="Message the controller (Ctrl+Enter sends)"
+      placeholder="Message the controller"
       intro={
         <>
           <p className="font-[650] text-tx">Project controller</p>

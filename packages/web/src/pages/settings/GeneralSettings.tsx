@@ -208,6 +208,25 @@ export function GeneralSettings({ rows, editing }: { rows: readonly ConfigRow[];
         </div>
       </Card>
       <Card>
+        <CardHeader title="Messages" />
+        <div className="divide-y divide-bd">
+          <Row
+            label="Send messages with"
+            hint="in every chat, controller and inbox answer; the other combination inserts a new line"
+            path="ui.send_with"
+            rows={rows}
+          >
+            <Segmented
+              label="Send messages with"
+              options={['enter', 'ctrl_enter'] as const}
+              labels={{ enter: 'Enter', ctrl_enter: 'Ctrl+Enter' }}
+              value={configValue(rows, editing, 'ui.send_with') as 'enter' | 'ctrl_enter' | undefined}
+              onChange={(v) => stageValue(rows, editing, 'ui.send_with', v)}
+            />
+          </Row>
+        </div>
+      </Card>
+      <Card>
         <CardHeader title="Scheduler" />
         <div className="divide-y divide-bd">
           <Row label="Start runs automatically" hint={<SchedulerHint />} path="cluster.scheduler" rows={rows}>

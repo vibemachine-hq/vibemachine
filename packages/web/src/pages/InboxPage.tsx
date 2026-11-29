@@ -14,6 +14,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ago, clock } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { useComposerKeys } from '../ui/composer.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -706,6 +707,10 @@ function DetailCard({
       { onSuccess: () => setText('') },
     );
   };
+  // Task 529: Enter answers (with the picked option, if any) by default.
+  const keys = useComposerKeys(() => {
+    if (canAnswer && !busy) submit(option);
+  }, setText);
   const pick = (key: string) => {
     // Phones: one tap answers (DESIGN §5 "Inbox phone"); desktop: pick, then Answer (optionally with a text).
     if (isPhoneWidth()) submit(key);
@@ -783,10 +788,12 @@ function DetailCard({
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
+              onKeyDown={keys.onKeyDown}
               rows={3}
               placeholder={item.options.length ? 'Explain or add constraints…' : 'Type your answer…'}
               className="w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px]"
             />
+            <span className="text-[11px] text-tx3">{keys.hint}</span>
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <button

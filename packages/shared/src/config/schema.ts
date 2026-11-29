@@ -399,6 +399,11 @@ function build() {
         extra: extraText,
       }),
     }),
+    /** Owner UI preferences (task 529). */
+    ui: obj({
+      /** Message composers: `enter` = Enter sends, Ctrl/Shift+Enter new line; `ctrl_enter` = Ctrl+Enter sends. */
+      send_with: z.enum(['enter', 'ctrl_enter']),
+    }),
     schedule: obj({
       /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = the master host's zone (SPEC §17.24). */
       timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
@@ -773,6 +778,7 @@ export const DEFAULT_CONFIG: Config = {
     },
     merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
   },
+  ui: { send_with: 'enter' },
   schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },
   inbox: {
     auto_resolve_minutes: {
