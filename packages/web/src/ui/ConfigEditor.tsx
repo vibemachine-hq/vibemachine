@@ -316,7 +316,14 @@ export function ExplainPanel({ row, compact = false }: { row: ConfigRow | undefi
           );
         })}
       </ol>
-      {row.source === 'default' ? <p className="text-[12px] text-tx3">Built-in default, not overridden.</p> : null}
+      {row.source === 'default' && !row.env_override ? (
+        <p className="text-[12px] text-tx3">Built-in default, not overridden.</p>
+      ) : null}
+      {row.env_override ? (
+        <p className="text-[12px] font-semibold text-yellow">
+          {`Overridden by the environment (${row.env_override.name}): ${showValue(row.env_override.value)} — the stored value has no effect.`}
+        </p>
+      ) : null}
     </div>
   );
 }

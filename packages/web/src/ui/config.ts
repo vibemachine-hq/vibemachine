@@ -14,6 +14,8 @@ export interface ConfigRow {
   value: unknown;
   source: ConfigLayer;
   overridden: { source: ConfigLayer; value: unknown }[];
+  /** An environment variable overrides the value at runtime (task 530). */
+  env_override?: { name: string; value: unknown };
 }
 
 export interface ConfigSection {

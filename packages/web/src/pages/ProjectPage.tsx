@@ -30,6 +30,7 @@ import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js
 import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog } from './controls.js';
+import { ProjectSchedulerLine } from '../ui/scheduler.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -320,6 +321,7 @@ function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType
           )}
         </div>
       </div>
+      {workshop ? null : <ProjectSchedulerLine projectId={project.id} />}
       {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
     </header>
   );

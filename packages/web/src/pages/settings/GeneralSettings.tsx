@@ -12,8 +12,9 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
-import type { ConfigRow } from '../../ui/config.js';
+import { showValue, type ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { ACCOUNTS_KEYS, moveName, poolOrder, stateTone } from '../AccountsPage.js';
 import { Button, Segmented, Toggle } from '../controls.js';
 
@@ -53,12 +54,19 @@ function Row({
   rows: readonly ConfigRow[];
   children: ReactNode;
 }) {
-  const source = path ? rows.find((r) => r.path === path)?.source : undefined;
+  const row = path ? rows.find((r) => r.path === path) : undefined;
+  const source = row?.source;
+  const env = row?.env_override;
   return (
     <div className="grid grid-cols-[200px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2.5 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1.5">
       <div className="flex min-w-0 flex-col max-md:col-span-1">
         <span className="text-[13px] text-tx">{label}</span>
         {hint ? <span className="text-[12px] text-tx3">{hint}</span> : null}
+        {env ? (
+          <span className="text-[12px] font-semibold text-yellow">
+            {`Overridden by the environment (${env.name}): ${showValue(env.value)}`}
+          </span>
+        ) : null}
       </div>
       <div className="min-w-0 max-md:col-span-2 max-md:row-start-2">{children}</div>
       <span className="justify-self-end max-md:col-start-2 max-md:row-start-1">
@@ -202,9 +210,10 @@ export function GeneralSettings({ rows, editing }: { rows: readonly ConfigRow[];
       <Card>
         <CardHeader title="Scheduler" />
         <div className="divide-y divide-bd">
-          <Row label="Start runs automatically" hint="off = manual starts only" path="cluster.scheduler" rows={rows}>
+          <Row label="Start runs automatically" hint={<SchedulerHint />} path="cluster.scheduler" rows={rows}>
             <Segmented
               label="Scheduler"
+              disabled={!!rows.find((r) => r.path === 'cluster.scheduler')?.env_override}
               options={['on', 'off'] as const}
               value={configValue(rows, editing, 'cluster.scheduler') as 'on' | 'off' | undefined}
               onChange={(v) => stageValue(rows, editing, 'cluster.scheduler', v)}
@@ -348,4 +357,12 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
       </p>
     </Card>
   );
+}
+
+/** Effective scheduler state under the switch (task 530): takes effect at once, no restart. */
+function SchedulerHint() {
+  const s = useSchedulerStatus().data;
+  if (!s) return <>off = manual starts only</>;
+  if (s.enabled) return <>on — the loop starts runs by itself; off = manual starts only</>;
+  return <>{`now off${s.reason ? ` — ${s.reason}` : ''}`}</>;
 }

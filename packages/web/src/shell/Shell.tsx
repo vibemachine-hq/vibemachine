@@ -37,6 +37,7 @@ import { useLiveState, type LiveState } from '../lib/events.js';
 import { promptInstall, useInstallState } from '../lib/pwa.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { useProjects } from '../ui/projects.js';
+import { SchedulerBanner } from '../ui/scheduler.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { NAV, PHONE_TABS, badgeText, isActive, titleOf, type NavItem } from './nav.js';
@@ -115,6 +116,8 @@ export function Shell({ children }: { children: ReactNode }) {
         />
         {live === 'reconnecting' && <ReconnectBanner />}
         <DangerBanner />
+        {/* Task 530: where runs would start — the Dashboard and project pages. */}
+        {pathname === '/' || pathname.startsWith('/projects/') ? <SchedulerBanner /> : null}
         <main
           id="main"
           className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[76px]"

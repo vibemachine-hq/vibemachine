@@ -1,0 +1,91 @@
+/**
+ * Scheduler state in the UI (task 530): the "Scheduler is off" banner with Turn on (Dashboard and project pages) and
+ * the line under a project's header that says why a run is active, starts next or waits. Both read `GET /scheduler`;
+ * `config.changed` events invalidate it (query root `config`), the poll follows runs starting and ending.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
+import { CalendarClock, PauseCircle } from 'lucide-react';
+import { api, errorMessage } from '../lib/api.js';
+
+export const SCHEDULER_KEY = ['config', 'scheduler'] as const;
+
+export function useSchedulerStatus() {
+  return useQuery({
+    queryKey: SCHEDULER_KEY,
+    queryFn: () => api.ops.getSchedulerStatus() as Promise<SchedulerStatus>,
+    refetchInterval: 15_000,
+    staleTime: 5_000,
+  });
+}
+
+/** Turns the global switch (`cluster.scheduler`) on or off. */
+export function useSetScheduler() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (value: 'on' | 'off') =>
+      (await api.ops.patchConfig({ body: { cluster: { scheduler: value } } as never })) as ConfigDocument,
+    onSuccess: () => void client.invalidateQueries({ queryKey: ['config'] }),
+  });
+}
+
+/** True when the switch is off or locked by the environment (not merely "no node" or a test master). */
+export function schedulerOff(s: SchedulerStatus | undefined): boolean {
+  return !!s && (s.setting === 'off' || s.locked_by !== null);
+}
+
+export function SchedulerBanner() {
+  const q = useSchedulerStatus();
+  const set = useSetScheduler();
+  const s = q.data;
+  if (!schedulerOff(s)) return null;
+  return (
+    <div
+      role="status"
+      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-6 py-2 text-[13px] text-tx max-md:px-3"
+      style={{
+        background: 'color-mix(in srgb, var(--yellow) 14%, transparent)',
+        borderColor: 'color-mix(in srgb, var(--yellow) 45%, transparent)',
+      }}
+    >
+      <PauseCircle size={16} className="shrink-0" style={{ color: 'var(--yellow)' }} aria-hidden="true" />
+      <span className="min-w-0 flex-1 break-words">
+        <strong className="font-semibold">Scheduler is off</strong>
+        <span className="text-tx2">
+          {s!.locked_by
+            ? ` — locked by the environment (${s!.locked_by}); runs start only manually.`
+            : ' — runs start only manually (Run now).'}
+        </span>
+      </span>
+      {s!.locked_by ? null : (
+        <button
+          type="button"
+          disabled={set.isPending}
+          onClick={() => set.mutate('on')}
+          className="h-7 shrink-0 rounded-md border px-2.5 text-[12px] font-semibold disabled:opacity-50 max-md:h-9"
+          style={{ color: 'var(--yellow)', borderColor: 'color-mix(in srgb, var(--yellow) 60%, transparent)' }}
+        >
+          Turn on
+        </button>
+      )}
+      {set.error ? <span className="w-full text-[12px] text-red">{errorMessage(set.error)}</span> : null}
+    </div>
+  );
+}
+
+/** "Next: dev run starts on the next pass" / "Waiting: the project is paused" under the project header. */
+export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
+  const q = useSchedulerStatus();
+  const entry = q.data?.projects.find((p) => p.project_id === projectId);
+  if (!entry) return null;
+  const label = { running: 'Running', ready: 'Next', idle: 'Idle', waiting: 'Waiting' }[entry.state];
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
+      <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
+        {entry.reason}
+      </span>
+    </p>
+  );
+}
