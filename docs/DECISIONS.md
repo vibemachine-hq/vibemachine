@@ -1289,3 +1289,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   not its own) plus a line in the dev prompt; the run finishes the task in progress rather than abandoning it. Not
   configurable for now (the task's optional `modes.dev.stop_at_review_threshold` was left out: modes share one schema
   and no one asked to turn the gate off).
+- **2026-11-29 — Renames resolve old names through the audit log (task VM-46).** Accounts already had a stable id;
+  git providers are keyed by name, so a rename rewrites the row and `projects.git_provider` in one transaction.
+  Config values that store account names (`limits.account_order`, every layer) are rewritten with the rename. The
+  "old name keeps working for a while" rule is served by the newest `account.renamed` / `git_provider.renamed`
+  event from that name (no alias column): it lasts while the event is retained and ends as soon as another entity
+  takes the name. The CLI notices a different name in the answer and prints a hint on stderr. Other owner-named
+  entities (nodes, environments, automations, runbooks, schedules, MCP entries, skills, secrets, API tokens) follow
+  in a subtask. Built-in git provider names (`none`, `builtin`, `gitea`) stay reserved (task VM-45).

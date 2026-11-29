@@ -1914,3 +1914,80 @@ test('model picker: search, custom id with a warning, saved; New chat lists the 
   await expect(model).toHaveValue('gpt-5.5');
   expect(w.problems, 'model picker: errors').toEqual([]);
 });
+
+test('rename an account and a git provider inline; the pool order and the old names follow (VM-46)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const tag = info.project.name;
+  const post = (path: string, body: unknown, method = 'POST') =>
+    page.evaluate(
+      async ([p, b, m]) => {
+        const r = await fetch(`/api/v1${p}`, {
+          method: m,
+          ...(b === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }),
+        });
+        return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+      },
+      [path, body, method] as const,
+    );
+  // Account: rename from the row's pencil, then back (other screens use the seeded name).
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Rename claude-max' }).first().click();
+  const dialog = page.getByRole('dialog');
+  const input = dialog.getByRole('textbox', { name: 'New name' });
+  await input.fill('codex-pi');
+  await expect(dialog.getByText('Another account has this name.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  await input.fill(`claude-renamed-${tag}`);
+  await check(page, w, info, 'account-rename');
+  await dialog.getByRole('button', { name: 'Rename' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Rename claude-renamed-${tag}` }).first()).toBeVisible();
+  const order = await page.evaluate(async () => {
+    const c = (await (await fetch('/api/v1/config')).json()) as { data: { limits?: { account_order?: string[] } } };
+    return c.data.limits?.account_order ?? null;
+  });
+  if (order) expect(order).not.toContain('claude-max');
+  const old = await page.evaluate(
+    async () => (await (await fetch('/api/v1/accounts/claude-max')).json()) as { name: string },
+  );
+  expect(old).toMatchObject({ name: `claude-renamed-${tag}` });
+  await page
+    .getByRole('button', { name: `Rename claude-renamed-${tag}` })
+    .first()
+    .click();
+  await page.getByRole('dialog').getByRole('textbox', { name: 'New name' }).fill('claude-max');
+  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+  await expect(page.getByRole('button', { name: 'Rename claude-max' }).first()).toBeVisible();
+
+  // Git provider: the Edit dialog renames; reserved and taken names are refused before saving.
+  const added = await post('/git/providers', {
+    name: `home-gitea-${tag}`,
+    kind: 'gitea',
+    url: 'http://gitea.invalid:3000',
+    token_secret: { value: 'e2e-token-0123456789abcdef' },
+  });
+  expect(added.status, JSON.stringify(added.body)).toBe(201);
+  await page.goto(`${base()}/settings/git`);
+  await settle(page);
+  await page.getByRole('button', { name: `Edit home-gitea-${tag}` }).click();
+  const edit = page.getByRole('dialog');
+  const name = edit.getByRole('textbox', { name: 'Name' });
+  await name.fill('gitea');
+  await expect(edit.getByText('gitea is reserved for a built-in provider; choose another name.')).toBeVisible();
+  await name.fill('builtin');
+  await expect(edit.getByText('This name is taken.')).toBeVisible();
+  await expect(edit.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await name.fill(`gitea-home-${tag}`);
+  await expect(edit.getByText(/projects using it follow/)).toBeVisible();
+  await check(page, w, info, 'git-provider-rename');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(edit).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Edit gitea-home-${tag}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Edit home-gitea-${tag}` })).toHaveCount(0);
+  const removed = await post(`/git/providers/gitea-home-${tag}?delete_secret=true`, undefined, 'DELETE');
+  expect(removed.status).toBe(200);
+  expect(w.problems, 'rename: errors').toEqual([]);
+});

@@ -295,6 +295,7 @@ const PROVIDER_GRID =
   'grid items-center gap-x-3 gap-y-1 grid-cols-[minmax(0,1.3fr)_minmax(0,0.8fr)_minmax(0,2fr)_56px_184px] max-md:grid-cols-1';
 
 const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+const RESERVED_PROVIDER_NAMES: readonly string[] = ['none', 'builtin', 'gitea'];
 
 /** Why a provider URL is refused (the API's rules, task 415), null when it is fine; '' is "not yet". */
 export function providerUrlProblem(url: string): string | null {
@@ -335,7 +336,12 @@ function ProviderDialog({
         return api.ops.patchGitProvider(
           {
             params: { name: entry.name },
-            body: { url: url.trim(), owner: owner.trim() || null, ...(token ? { token_secret: token } : {}) },
+            body: {
+              ...(name !== entry.name ? { name } : {}),
+              url: url.trim(),
+              owner: owner.trim() || null,
+              ...(token ? { token_secret: token } : {}),
+            },
           },
           { ifVersion: entry.version },
         );
@@ -357,16 +363,18 @@ function ProviderDialog({
       void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted token created or rotated a vault secret
       // Check the saved provider right away so its row shows whether it is reachable (task 461).
       void api.ops
-        .testGitProvider({ params: { name: entry?.name ?? name } })
+        .testGitProvider({ params: { name } })
         .catch(() => undefined)
         .finally(() => void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY }));
       onClose();
     },
   });
-  const taken = !entry && existing.some((g) => g.name === name);
+  const taken = name !== entry?.name && existing.some((g) => g.name === name);
+  // Built-in names stay reserved even when not listed (`gitea` = the env-configured Gitea, task VM-45).
+  const reserved = !taken && name !== entry?.name && RESERVED_PROVIDER_NAMES.includes(name);
   const urlProblem = providerUrlProblem(url.trim());
   const validUrl = urlProblem === null;
-  const ok = (entry || (PROVIDER_NAME.test(name) && !taken)) && validUrl && (entry !== null || token !== null);
+  const ok = PROVIDER_NAME.test(name) && !taken && !reserved && validUrl && (entry !== null || token !== null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
@@ -385,25 +393,27 @@ function ProviderDialog({
       }
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
-        {entry ? null : (
-          <label className="flex flex-col gap-1 text-[12px] text-tx2">
-            Name
-            <input
-              className={`${field} font-mono`}
-              value={name}
-              placeholder="gitea-home"
-              onChange={(e) => setName(e.target.value.toLowerCase())}
-              aria-invalid={name !== '' && (!PROVIDER_NAME.test(name) || taken)}
-            />
-            {taken ? (
-              <span className="text-red">This name is taken.</span>
-            ) : name.length > 40 ? (
-              <span className="text-red">{`At most 40 characters (${name.length} now).`}</span>
-            ) : name && !PROVIDER_NAME.test(name) ? (
-              <span className="text-red">Lower-case letters, digits and -, starting with a letter.</span>
-            ) : null}
-          </label>
-        )}
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          Name
+          <input
+            className={`${field} font-mono`}
+            value={name}
+            placeholder="gitea-home"
+            onChange={(e) => setName(e.target.value.toLowerCase())}
+            aria-invalid={name !== '' && (!PROVIDER_NAME.test(name) || taken || reserved)}
+          />
+          {taken ? (
+            <span className="text-red">This name is taken.</span>
+          ) : reserved ? (
+            <span className="text-red">{`${name} is reserved for a built-in provider; choose another name.`}</span>
+          ) : name.length > 40 ? (
+            <span className="text-red">{`At most 40 characters (${name.length} now).`}</span>
+          ) : name && !PROVIDER_NAME.test(name) ? (
+            <span className="text-red">Lower-case letters, digits and -, starting with a letter.</span>
+          ) : entry && name !== entry.name ? (
+            <span>{`Renames ${entry.name}: projects using it follow; the old name keeps working in the CLI for a while.`}</span>
+          ) : null}
+        </label>
         <label className="flex flex-col gap-1 text-[12px] text-tx2">
           URL
           <input

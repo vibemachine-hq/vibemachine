@@ -10,8 +10,8 @@
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, AccountRefreshResult, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
-import { ArrowDown, ArrowUp, KeyRound, Plus, RefreshCw } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { tokens } from '../ui/format.js';
@@ -208,6 +208,7 @@ export function AccountsPage() {
   const patch = useConfigPatch();
   const today = useTodayTokens(accounts.data);
   const [adding, setAdding] = useState(false);
+  const [renaming, setRenaming] = useState<Account | null>(null);
   const addDialog = adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null;
   const addButton = (
     <Button kind="primary" onClick={() => setAdding(true)}>
@@ -246,7 +247,7 @@ export function AccountsPage() {
     const next = moveName(names, name, dir);
     if (next !== names) patch.mutate({ limits: { account_order: next }, version: config.data.version });
   };
-  const ctx: RowCtx = { nodeNames, projects, canMove, move, last: rows.length - 1, now, today };
+  const ctx: RowCtx = { nodeNames, projects, canMove, move, last: rows.length - 1, now, today, rename: setRenaming };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
   const setView = (v: View) => {
@@ -273,6 +274,13 @@ export function AccountsPage() {
       </div>
       {view === 'logins' ? <LoginsMatrix accounts={pool} nodes={nodes.data ?? []} /> : limitsView()}
       {addDialog}
+      {renaming ? (
+        <RenameAccountDialog
+          account={renaming}
+          names={accounts.data.map((a) => a.name)}
+          onClose={() => setRenaming(null)}
+        />
+      ) : null}
     </div>
   );
 
@@ -333,6 +341,7 @@ type RowCtx = {
   last: number;
   now: number;
   today: Map<string, number | undefined>;
+  rename: (a: Account) => void;
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
@@ -458,11 +467,22 @@ function ProjectList({ a, ctx }: { a: Account; ctx: RowCtx }) {
   );
 }
 
-function AccountName({ a }: { a: Account }) {
+function AccountName({ a, ctx }: { a: Account; ctx: RowCtx }) {
   return (
     <div className="min-w-0">
-      <div className="truncate font-[650]" title={a.name}>
-        {a.name}
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="truncate font-[650]" title={a.name}>
+          {a.name}
+        </span>
+        <button
+          type="button"
+          className="grid size-6 shrink-0 place-items-center rounded text-tx3 hover:bg-s2 hover:text-tx max-md:size-9"
+          aria-label={`Rename ${a.name}`}
+          title="Rename"
+          onClick={() => ctx.rename(a)}
+        >
+          <Pencil size={13} aria-hidden="true" />
+        </button>
       </div>
       <div className="truncate font-mono text-[11px] text-tx3">
         {a.provider} · {a.kind === 'api_key' ? 'API key' : 'subscription'}
@@ -565,7 +585,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
         <OrderButtons a={a} index={index} ctx={ctx} />
       </td>
       <td className="px-2 py-2.5">
-        <AccountName a={a} />
+        <AccountName a={a} ctx={ctx} />
         <RefreshLimits a={a} now={ctx.now} />
       </td>
       <td className="px-2 py-2.5">
@@ -605,7 +625,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
           <Rank index={index} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
-          <AccountName a={a} />
+          <AccountName a={a} ctx={ctx} />
           <AccountState a={a} now={ctx.now} />
         </div>
         <OrderButtons a={a} index={index} ctx={ctx} rank={false} />
@@ -760,5 +780,72 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
         </div>
       )}
     </Card>
+  );
+}
+
+const nameField =
+  'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11';
+
+/**
+ * Renames an account (task VM-46): runs, projects and usage keep it (they use its id); the master moves the name in
+ * `limits.account_order` of every config layer, audits `account.renamed`, and the CLI still accepts the old name.
+ */
+function RenameAccountDialog({ account, names, onClose }: { account: Account; names: string[]; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [name, setName] = useState(account.name);
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.updateAccount(
+        { params: { id: account.id }, body: { name: name.trim() } },
+        { ifVersion: account.version },
+      ),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['accounts'] });
+      void qc.invalidateQueries({ queryKey: ['config'] });
+      onClose();
+    },
+  });
+  const next = name.trim();
+  const taken = next !== account.name && names.includes(next);
+  const valid = next.length > 0; // like Add account: any non-empty name, unique
+  const ok = valid && !taken && next !== account.name;
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (ok && !save.isPending) save.mutate();
+  };
+  return (
+    <Dialog
+      title={`Rename ${account.name}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <form className="flex flex-col gap-3" onSubmit={submit}>
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          New name
+          <input
+            className={nameField}
+            value={name}
+            autoFocus
+            maxLength={100}
+            onChange={(e) => setName(e.target.value)}
+            aria-invalid={next !== '' && (!valid || taken)}
+          />
+          {taken ? <span className="text-red">Another account has this name.</span> : null}
+        </label>
+        <p className="text-[12px] text-tx2">
+          Runs, projects and usage keep the account; the pool order follows the new name. The CLI accepts the old name
+          for a while, with a hint.
+        </p>
+        {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }
