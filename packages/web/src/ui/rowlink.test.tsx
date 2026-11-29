@@ -24,6 +24,7 @@ const project = {
 
 const run = {
   id: '01JRUN00000000000000ABCDEF',
+  task_ids: ['T1', 'T2'],
   project_id: 'P1',
   mode: 'dev',
   status: 'succeeded',
