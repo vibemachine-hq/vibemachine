@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Timestamp } from './common.js';
 import { ToolCatalog } from './node.js';
 import { named } from './registry.js';
+import { SetupGitChoice } from './repo.js';
 
 /** Owner password limits (SPEC §12). Long passphrases are fine; the upper bound only caps hashing cost. */
 export const PASSWORD_MIN_LENGTH = 8;
@@ -35,8 +36,13 @@ export const AuthSetupBody = named(
     tools: z
       .union([z.enum(['recommended', 'none']), z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/)).max(50)])
       .optional(),
+    /**
+     * Git provider for new projects (task VM-44), applied after the password is set; absent = keep the deploy-time
+     * provider (`VIBEM_GIT_PROVIDER`).
+     */
+    git: SetupGitChoice.optional(),
   }),
-  'Owner password, the one-time setup code from the master log and the tools nodes preinstall',
+  'Owner password, the one-time setup code from the master log, the tools nodes preinstall and the git provider',
 );
 export type AuthSetupBody = z.input<typeof AuthSetupBody>;
 
@@ -50,12 +56,30 @@ export const AuthSetupInfo = named(
     tools: ToolCatalog.shape.tools,
     /** Names pre-selected by default (`recommended` resolved, or `VIBEM_SETUP_TOOLS`). */
     default_tools: z.array(z.string()),
-    /** The git provider chosen at deploy time (`VIBEM_GIT_PROVIDER`): `builtin`, `gitea`, … */
-    git: z.object({ provider: z.string() }),
+    git: z.object({
+      /** The git provider chosen at deploy time (`VIBEM_GIT_PROVIDER`): `builtin`, `gitea`, … */
+      provider: z.string(),
+      /** What the wizard may choose on this master (task VM-44); `gitea` = a Gitea instance can be added. */
+      choices: z.array(z.enum(['builtin', 'gitea', 'none'])),
+    }),
   }),
   'What the first-run setup wizard offers: tool catalog, default preinstall list, git provider',
 );
 export type AuthSetupInfo = z.infer<typeof AuthSetupInfo>;
+
+/**
+ * `POST /auth/setup/git-test` (first run only, task VM-44): checks a Gitea instance the wizard is about to add, before
+ * anyone is signed in — so it needs the setup code (a wrong code counts as a failed attempt, like setup itself).
+ */
+export const AuthSetupGitTest = named(
+  'AuthSetupGitTest',
+  z.object({
+    setup_code: z.string().max(128),
+    git: SetupGitChoice,
+  }),
+  'The setup code and the git provider choice to test',
+);
+export type AuthSetupGitTest = z.input<typeof AuthSetupGitTest>;
 
 /** How the caller is authenticated: owner session cookie, trusted network (task 11) or API token (task 12). */
 export const AUTH_METHODS = ['session', 'trusted', 'token'] as const;

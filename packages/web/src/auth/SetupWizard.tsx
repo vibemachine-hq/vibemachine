@@ -1,15 +1,20 @@
 /**
  * First-run setup wizard (task 379, artboards SetupWizard / SetupPhone): setup code → owner password → tools every
- * node preinstalls → git provider, then one `POST /auth/setup {password, setup_code, tools}`. The catalog, the default
- * list and the deploy-time git provider come from the public `GET /auth/setup` (only before setup). A wrong code sends
- * the owner back to step 1. Desktop: a step row; phone: "1 / 4" with progress dashes and a pinned Continue.
+ * node preinstalls → git provider, then one `POST /auth/setup {password, setup_code, tools, git}`. The catalog, the
+ * default list, the deploy-time git provider and the choices come from the public `GET /auth/setup` (only before
+ * setup). The git step (task VM-44) offers the built-in server, a Gitea instance (URL, owner, admin token pasted into
+ * the vault, "Test connection" with capability badges via `POST /auth/setup/git-test`) or a generic remote host; the
+ * choice becomes the default for new projects; "Decide later" keeps the deploy-time one. A wrong code sends the owner
+ * back to step 1. Desktop: a step row; phone: "1 / 4" with progress dashes and a pinned Continue.
  */
-import type { AuthMe, AuthSetupInfo } from '@vibem/shared';
+import type { AuthMe, AuthSetupInfo, GitProviderInfo, SecretInput, SetupGitChoice } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
+import { CAPABILITIES, providerUrlProblem } from '../pages/settings/GitSettings.js';
 import { Logo } from '../shell/Logo.js';
+import { SecretField } from '../ui/SecretField.js';
 
 type Tool = AuthSetupInfo['tools'][number];
 export type Preset = 'recommended' | 'minimal' | 'none' | 'custom';
@@ -50,7 +55,33 @@ export function sizeLabel(selected: readonly string[], tools: readonly Tool[]): 
 const GIT_LABELS: Record<string, string> = {
   builtin: 'Built-in git server',
   gitea: 'Gitea',
+  none: 'Generic remote host',
 };
+
+/** The wizard's git choice: one of the master's choices, or `keep` = decide later (the deploy-time provider). */
+export type GitPick = SetupGitChoice['kind'] | 'keep';
+
+export interface GiteaForm {
+  url: string;
+  owner: string;
+  token: SecretInput | null;
+}
+
+/** The `git` of the setup body for a pick (undefined = keep), or a reason it cannot be sent yet. */
+export function setupGitChoice(pick: GitPick, form: GiteaForm): SetupGitChoice | undefined | { problem: string } {
+  if (pick === 'keep') return undefined;
+  if (pick !== 'gitea') return { kind: pick };
+  const url = form.url.trim();
+  const problem = providerUrlProblem(url);
+  if (problem) return { problem };
+  const token = form.token && typeof form.token === 'object' && 'value' in form.token ? form.token.value.trim() : '';
+  if (!token) return { problem: 'Paste the admin token.' };
+  return { kind: 'gitea', url, token, ...(form.owner.trim() ? { owner: form.owner.trim() } : {}) };
+}
+
+function isProblem(c: ReturnType<typeof setupGitChoice>): c is { problem: string } {
+  return c !== undefined && 'problem' in c;
+}
 
 const field =
   'h-9 w-full rounded-md border border-bd bg-s1 px-3 text-tx placeholder:text-tx3 max-md:h-12 max-md:text-[15px]';
@@ -74,10 +105,28 @@ export function SetupWizard() {
   const [selected, setSelected] = useState<string[] | null>(null);
   const tools = info.data?.tools ?? [];
   const chosen = selected ?? info.data?.default_tools ?? [];
+  const choices = info.data?.git.choices ?? [];
+  const deployed = info.data?.git.provider ?? 'builtin';
+  const [pick, setPick] = useState<GitPick | null>(null);
+  // Default: the deploy-time provider when it can be chosen, else the built-in server (task VM-44).
+  const gitPick: GitPick =
+    pick ??
+    ((choices as string[]).includes(deployed)
+      ? (deployed as GitPick)
+      : choices.includes('builtin')
+        ? 'builtin'
+        : 'keep');
+  const [gitea, setGitea] = useState<GiteaForm>({ url: '', owner: '', token: null });
+  const gitChoice = setupGitChoice(gitPick, gitea);
   const setup = useMutation({
     mutationFn: () =>
       api.ops.authSetup({
-        body: { password, setup_code: code, ...(info.data ? { tools: chosen } : {}) },
+        body: {
+          password,
+          setup_code: code,
+          ...(info.data ? { tools: chosen } : {}),
+          ...(gitChoice && !isProblem(gitChoice) ? { git: gitChoice } : {}),
+        },
       }) as Promise<AuthMe>,
     onSuccess: (me) => client.setQueryData(ME_KEY, me),
     onError: (err) => {
@@ -90,7 +139,7 @@ export function SetupWizard() {
     code.replace(/[\s-]/g, '').length > 0,
     password.length >= PASSWORD_MIN && repeat === password,
     true,
-    !setup.isPending,
+    !setup.isPending && !isProblem(gitChoice),
   ][step]!;
   const next = (e: FormEvent) => {
     e.preventDefault();
@@ -147,7 +196,17 @@ export function SetupWizard() {
               </p>
             )
           ) : (
-            <GitStep provider={info.data?.git.provider ?? 'builtin'} tools={chosen.length} />
+            <GitStep
+              provider={deployed}
+              choices={choices}
+              pick={gitPick}
+              setPick={setPick}
+              gitea={gitea}
+              setGitea={setGitea}
+              code={code}
+              problem={isProblem(gitChoice) ? gitChoice.problem : null}
+              tools={chosen.length}
+            />
           )}
           {setup.isError && !isCodeError(setup.error) ? (
             <p role="alert" className="text-red">
@@ -390,26 +449,209 @@ function ToolsStep({
   );
 }
 
-function GitStep({ provider, tools }: { provider: string; tools: number }) {
+const GIT_HINTS: Record<SetupGitChoice['kind'], string> = {
+  builtin: 'Repositories live on this master. Nothing else to run; good for a single machine.',
+  gitea: 'Your Gitea creates the repositories, scoped tokens per run and pull requests.',
+  none: 'Each project brings its own remote URL (an https credential or an SSH deploy key, added per repo).',
+};
+
+function GitStep({
+  provider,
+  choices,
+  pick,
+  setPick,
+  gitea,
+  setGitea,
+  code,
+  problem,
+  tools,
+}: {
+  provider: string;
+  choices: readonly SetupGitChoice['kind'][];
+  pick: GitPick;
+  setPick: (p: GitPick) => void;
+  gitea: GiteaForm;
+  setGitea: (f: GiteaForm) => void;
+  code: string;
+  problem: string | null;
+  tools: number;
+}) {
+  const test = useMutation({
+    mutationFn: (git: SetupGitChoice) =>
+      api.ops.authSetupGitTest({ body: { setup_code: code, git } }) as Promise<GitProviderInfo>,
+  });
+  const edit = (patch: Partial<GiteaForm>) => {
+    test.reset();
+    setGitea({ ...gitea, ...patch });
+  };
+  const choice = setupGitChoice('gitea', gitea);
+  const urlProblem = gitea.url.trim() ? providerUrlProblem(gitea.url.trim()) : null;
+  if (choices.length === 0) {
+    // A master with a fixed provider (no registry): show it, nothing to choose.
+    return (
+      <>
+        <h2 className="text-[16px] font-[650]">Git provider</h2>
+        <p className="text-tx2">Projects keep their repositories here. It was chosen when this master was deployed.</p>
+        <div className="flex items-center gap-3 rounded-md border-2 border-[var(--ac)] px-4 py-3">
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span className="font-semibold">{GIT_LABELS[provider] ?? provider}</span>
+            <span className="font-mono text-[12px] text-tx3">{`VIBEM_GIT_PROVIDER=${provider}`}</span>
+          </span>
+        </div>
+        <Summary items={[['Tools to preinstall', tools ? `${tools} per node` : 'none (first use installs)']]} />
+      </>
+    );
+  }
+  const options: GitPick[] = [...choices, 'keep'];
   return (
     <>
       <h2 className="text-[16px] font-[650]">Git provider</h2>
-      <p className="text-tx2">Projects keep their repositories here. It was chosen when this master was deployed.</p>
-      <div className="flex items-center gap-3 rounded-md border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)] px-4 py-3">
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="font-semibold">{GIT_LABELS[provider] ?? provider}</span>
-          <span className="font-mono text-[12px] text-tx3">{`VIBEM_GIT_PROVIDER=${provider}`}</span>
-        </span>
-        <span className="rounded-full bg-[color-mix(in_srgb,var(--green)_15%,transparent)] px-2 text-[11px] leading-5 font-semibold text-green">
-          active
-        </span>
-      </div>
-      <p className="text-[12px] text-tx3">
-        Settings › Git shows its capabilities and tests remotes. Adding more providers and choosing one per project
-        comes with a later release.
+      <p className="text-tx2">
+        Where new projects keep their repositories. Settings › Git adds more providers later; each project keeps the one
+        it was created with.
       </p>
-      <Summary items={[['Tools to preinstall', tools ? `${tools} per node` : 'none (first use installs)']]} />
+      <fieldset className="flex flex-col gap-2" aria-label="Git provider">
+        {options.map((o) => {
+          const on = pick === o;
+          return (
+            <label
+              key={o}
+              className={`flex cursor-pointer items-start gap-3 rounded-md border px-4 py-3 ${
+                on ? 'border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)]' : 'border-bd'
+              }`}
+            >
+              <input
+                type="radio"
+                name="git-provider"
+                className="mt-1"
+                checked={on}
+                onChange={() => {
+                  test.reset();
+                  setPick(o);
+                }}
+              />
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex flex-wrap items-center gap-2 font-semibold">
+                  {o === 'keep' ? 'Decide later' : GIT_LABELS[o]}
+                  {o === 'builtin' ? <span className="text-[11px] font-normal text-tx3">default</span> : null}
+                  {o === provider ? (
+                    <span className="font-mono text-[11px] font-normal text-tx3">{`VIBEM_GIT_PROVIDER=${provider}`}</span>
+                  ) : null}
+                </span>
+                <span className="text-[12px] text-tx2">
+                  {o === 'keep'
+                    ? `Keep ${GIT_LABELS[provider] ?? provider} for now and choose in Settings › Git.`
+                    : GIT_HINTS[o]}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+      {pick === 'gitea' ? (
+        <div className="flex flex-col gap-3 rounded-md border border-bd p-4 max-md:p-3">
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Gitea URL
+            <input
+              className={`${field} font-mono`}
+              value={gitea.url}
+              placeholder="http://gitea.lan:3000"
+              autoComplete="off"
+              onChange={(e) => edit({ url: e.target.value })}
+              aria-invalid={urlProblem !== null}
+            />
+            {urlProblem ? <span className="text-red">{urlProblem}</span> : null}
+          </label>
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Owner (organisation or user; empty = the token&apos;s user)
+            <input
+              className={field}
+              value={gitea.owner}
+              maxLength={100}
+              autoComplete="off"
+              onChange={(e) => edit({ owner: e.target.value })}
+            />
+          </label>
+          <SecretField
+            label="Admin token"
+            value={gitea.token}
+            onChange={(token) => edit({ token })}
+            placeholder="Paste the Gitea admin token"
+            hint="A Gitea access token of an admin (Site Administration or the user's Settings › Applications)."
+            pasteOnly
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              className={secondary}
+              disabled={isProblem(choice) || test.isPending}
+              onClick={() => !isProblem(choice) && choice && test.mutate(choice)}
+            >
+              {test.isPending ? 'Testing…' : 'Test connection'}
+            </button>
+            {problem && gitea.url.trim() ? <span className="text-[12px] text-tx3">{problem}</span> : null}
+          </div>
+          <GitTestResult result={test.data} error={test.error} />
+        </div>
+      ) : null}
+      <Summary
+        items={[
+          ['Tools to preinstall', tools ? `${tools} per node` : 'none (first use installs)'],
+          [
+            'New projects',
+            pick === 'keep'
+              ? (GIT_LABELS[provider] ?? provider)
+              : pick === 'gitea'
+                ? `Gitea${gitea.url.trim() ? ` at ${gitea.url.trim()}` : ''}`
+                : GIT_LABELS[pick],
+          ],
+        ]}
+      />
     </>
+  );
+}
+
+function GitTestResult({ result, error }: { result: GitProviderInfo | undefined; error: unknown }) {
+  if (error) {
+    const msg = errorMessage(error);
+    return (
+      <p role="alert" className="text-[13px] text-red">
+        {/setup.code|forbidden/i.test(msg) ? 'Wrong setup code: go back to step 1 and check it.' : msg}
+      </p>
+    );
+  }
+  if (!result) return null;
+  if (!result.ok) {
+    return (
+      <p role="alert" className="text-[13px] break-words text-red">
+        {`Test failed: ${result.error ?? 'unknown error'}`}
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2" role="status">
+      <p className="text-[13px] text-green">
+        {`Connected${result.version ? ` · Gitea ${result.version}` : ''}${result.owner ? ` · owner ${result.owner}` : ''}`}
+      </p>
+      <ul className="flex flex-wrap gap-1.5" aria-label="Capabilities">
+        {CAPABILITIES.map((c) => {
+          const yes = result.capabilities[c.key];
+          return (
+            <li
+              key={c.key}
+              title={c.hint}
+              className={`rounded-full border px-2 text-[11px] leading-5 ${
+                yes
+                  ? 'border-[color-mix(in_srgb,var(--green)_40%,transparent)] text-green'
+                  : 'border-bd text-tx3 line-through'
+              }`}
+            >
+              {c.label}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 

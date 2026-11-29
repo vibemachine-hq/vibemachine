@@ -111,6 +111,18 @@ export class AuthService {
 
   /** First-run setup: sets the password if none exists yet and opens a session. */
   async setup(password: string, setupCode: string, client: ClientInfo): Promise<NewSession> {
+    this.checkSetupCode(setupCode, client);
+    const hash = await this.hasher.hash(password);
+    // A concurrent setup may have won while hashing; the insert only succeeds once.
+    if (!this.repos.owner.initialize(hash)) throw HttpError.conflict('owner password is already set');
+    return this.openSession(client);
+  }
+
+  /**
+   * Checks the setup code without using it up (the wizard's pre-setup calls, task VM-44): 409 once a password is set,
+   * 429 while the client is locked out, 403 for a wrong code (counted as a failed attempt).
+   */
+  checkSetupCode(setupCode: string, client: ClientInfo): void {
     if (!this.setupRequired()) throw HttpError.conflict('owner password is already set');
     // Wrong codes count as failed logins of the client, so the code cannot be brute-forced either.
     const decision = this.limiter.check(client.ip);
@@ -125,10 +137,6 @@ export class AuthService {
         reason: 'setup_code',
       });
     }
-    const hash = await this.hasher.hash(password);
-    // A concurrent setup may have won while hashing; the insert only succeeds once.
-    if (!this.repos.owner.initialize(hash)) throw HttpError.conflict('owner password is already set');
-    return this.openSession(client);
   }
 
   private setupCodeMatches(code: string): boolean {

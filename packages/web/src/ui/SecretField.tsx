@@ -19,10 +19,11 @@ const FIELD =
 type Mode = 'paste' | 'existing';
 
 /** The vault list shared with Settings › Secrets (metadata only, with `used_by`). */
-export function useSecrets() {
+export function useSecrets(enabled = true) {
   return useQuery({
     queryKey: SECRETS_KEY,
     queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+    enabled,
   });
 }
 
@@ -55,6 +56,7 @@ export function SecretField({
   placeholder = 'Paste value',
   hint,
   disabled,
+  pasteOnly = false,
 }: {
   /** Visible label, e.g. "Admin token". */
   label: string;
@@ -66,9 +68,11 @@ export function SecretField({
   /** Extra line under the field (what the secret is for). */
   hint?: string;
   disabled?: boolean;
+  /** Only "Paste value", without reading the vault (the setup wizard: nobody is signed in yet, task VM-44). */
+  pasteOnly?: boolean;
 }) {
   const id = useId();
-  const secrets = useSecrets();
+  const secrets = useSecrets(!pasteOnly);
   const [mode, setMode] = useState<Mode>('paste');
   const [shown, setShown] = useState(false);
   const [filter, setFilter] = useState('');
@@ -88,14 +92,16 @@ export function SecretField({
     <div className="flex min-w-0 flex-col gap-1.5 text-[12px] text-tx2" role="group" aria-labelledby={`${id}-label`}>
       <span className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <span id={`${id}-label`}>{label}</span>
-        <Segmented
-          label={`${label}: source`}
-          value={mode}
-          options={['paste', 'existing'] as const}
-          labels={{ paste: 'Paste value', existing: 'Use existing secret' }}
-          onChange={switchMode}
-          disabled={disabled}
-        />
+        {pasteOnly ? null : (
+          <Segmented
+            label={`${label}: source`}
+            value={mode}
+            options={['paste', 'existing'] as const}
+            labels={{ paste: 'Paste value', existing: 'Use existing secret' }}
+            onChange={switchMode}
+            disabled={disabled}
+          />
+        )}
       </span>
       {current ? <StoredIn name={current} secrets={secrets.data} /> : null}
       {mode === 'paste' ? (

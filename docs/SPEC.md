@@ -972,7 +972,10 @@ event's `data.placement`.
   is set on first run (`POST /auth/setup {password, setup_code}`, allowed only while none exists). The **one-time
   setup code** (16 base32 characters, printed as a warning in the master log on every start while no password exists, or
   fixed with `VIBEM_SETUP_CODE`) is required, so a LAN device or run container cannot claim a fresh master first
-  (wrong code → 403, guesses rate limited like logins; task 239). **Login is always required** (owner
+  (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
+  new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
+  `GITEA_TOKEN_<host>`, checked before setup with `POST /auth/setup/git-test`, which needs the same setup code) or a
+  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **Login is always required** (owner
   decision 40, task 225): sessions use a **48 h sliding expiry** — every request within 48 h of the last activity
   extends it and the cookie is re-issued with a Max-Age matching the new server-side expiry, so daily use never asks
   for the password; 48 h without activity → login — with an **absolute maximum of 30 days** after the login (the

@@ -17,6 +17,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getAuthMe: { operationId: 'getAuthMe', method: 'GET', path: '/auth/me', body: false },
   getAuthSetup: { operationId: 'getAuthSetup', method: 'GET', path: '/auth/setup', body: false },
   authSetup: { operationId: 'authSetup', method: 'POST', path: '/auth/setup', body: true },
+  authSetupGitTest: { operationId: 'authSetupGitTest', method: 'POST', path: '/auth/setup/git-test', body: true },
   authLogin: { operationId: 'authLogin', method: 'POST', path: '/auth/login', body: true },
   authLogout: { operationId: 'authLogout', method: 'POST', path: '/auth/logout', body: false },
   authChangePassword: { operationId: 'authChangePassword', method: 'POST', path: '/auth/password', body: true },

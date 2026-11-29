@@ -4,6 +4,9 @@ import {
   AuthChangePasswordBody,
   AuthPasswordBody,
   AuthSetupBody,
+  AuthSetupGitTest,
+  type GitProviderInfo,
+  type SetupGitChoice,
   type AuthMe,
   type AuthPasswordChanged,
   type AuthSetupInfo,
@@ -65,6 +68,15 @@ export async function registerAuth(
     apply(list: string[]): void;
     /** `GET /auth/setup` data for the wizard (task 379). */
     info?(): AuthSetupInfo;
+    /**
+     * The wizard's git provider choice (task VM-44): `validate` refuses one this master cannot apply (before the
+     * password is set), `test` checks a Gitea instance before setup, `apply` makes the choice the default afterwards.
+     */
+    git?: {
+      validate(choice: SetupGitChoice): void;
+      test(choice: SetupGitChoice): Promise<GitProviderInfo>;
+      apply(choice: SetupGitChoice): void;
+    };
   },
 ): Promise<void> {
   await api.register(cookie);
@@ -144,11 +156,19 @@ export async function registerAuth(
   // Public, but only before setup: afterwards the wizard data is nobody's business (Settings › Tools/Git show it).
   api.get('/auth/setup', async (): Promise<AuthSetupInfo> => {
     if (!auth.setupRequired()) throw HttpError.conflict('owner password is already set');
-    return setupTools?.info?.() ?? { tools: [], default_tools: [], git: { provider: 'builtin' } };
+    return setupTools?.info?.() ?? { tools: [], default_tools: [], git: { provider: 'builtin', choices: [] } };
   });
 
   api.post('/auth/setup', async (request, reply): Promise<AuthMe> => {
-    const { password, setup_code, tools } = parseBody(request.body, AuthSetupBody);
+    const { password, setup_code, tools, git } = parseBody(request.body, AuthSetupBody);
+    if (git) {
+      if (!setupTools?.git) {
+        throw new HttpError(400, 'validation_failed', 'this master cannot choose a git provider at setup', [
+          { path: 'body.git', message: 'not supported here' },
+        ]);
+      }
+      setupTools.git.validate(git);
+    }
     let preinstall: string[] | undefined;
     try {
       preinstall = setupTools?.resolve(tools);
@@ -160,12 +180,34 @@ export async function registerAuth(
     try {
       const result = startSession(request, reply, await auth.setup(password, setup_code, client(request)));
       if (preinstall && setupTools) setupTools.apply(preinstall);
+      if (git && setupTools?.git) {
+        // The owner is set up and signed in whatever happens here; a failure is logged and Settings › Git fixes it.
+        try {
+          setupTools.git.apply(git);
+        } catch (err) {
+          request.log.warn({ err, kind: git.kind }, 'setup: the chosen git provider could not be applied');
+        }
+      }
       reply.status(201);
       return result;
     } catch (err) {
       retryAfter(reply, err);
       throw err;
     }
+  });
+
+  // Pre-setup check of a Gitea instance (task VM-44): public like setup, so it needs the setup code.
+  api.post('/auth/setup/git-test', async (request, reply): Promise<GitProviderInfo> => {
+    const body = parseBody(request.body, AuthSetupGitTest);
+    try {
+      auth.checkSetupCode(body.setup_code, client(request));
+    } catch (err) {
+      retryAfter(reply, err);
+      throw err;
+    }
+    if (!setupTools?.git) throw new HttpError(409, 'conflict', 'this master cannot choose a git provider at setup');
+    setupTools.git.validate(body.git);
+    return setupTools.git.test(body.git);
   });
 
   api.post('/auth/login', async (request, reply): Promise<AuthMe> => {

@@ -17,6 +17,7 @@ import {
   type Repo,
   type Run,
   type SchedulerStatus,
+  type SetupGitChoice,
   type VersionInfo,
   SETTINGS_META,
   valueAtPath,
@@ -119,7 +120,7 @@ import { SkillService } from './skills/service.js';
 import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
 import { registerTokenRoutes } from './api/tokens.js';
 import { AuthService, BrowserGuard, registerAuth, TokenService } from './auth/index.js';
-import type { MasterDatabase } from './db/index.js';
+import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
@@ -487,6 +488,8 @@ export async function buildApp({
           registry,
           env,
           createGitea: giteaFactory(secretVault),
+          // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
+          probeGitea: ({ token, ...cfg }) => giteaFactory({ reveal: () => token })({ ...cfg, tokenSecret: 'probe' }),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           ...(bus ? { events: bus } : {}),
@@ -1483,8 +1486,24 @@ export async function buildApp({
               info: () => ({
                 tools: toolCatalog(db.repos).tools,
                 default_tools: preinstallList(env.setupTools ?? 'recommended'),
-                git: { provider: (gitProviders?.default() ?? gitProvider).name },
+                git: {
+                  provider: (gitProviders?.default() ?? gitProvider).name,
+                  choices: gitProviders?.setupChoices() ?? [],
+                },
               }),
+              // The wizard's git provider choice (task VM-44); a master with a fixed provider offers none.
+              ...(gitProviders
+                ? {
+                    git: {
+                      validate: (choice: SetupGitChoice) => gitProviders.validateSetup(choice),
+                      test: async (choice: SetupGitChoice) => ({
+                        ...(await gitProviders.probeSetup(choice)),
+                        poll_minutes: setupPollMinutes(db.repos),
+                      }),
+                      apply: (choice: SetupGitChoice) => void gitProviders.applySetup(choice, 'owner'),
+                    },
+                  }
+                : {}),
             }
           : undefined;
         await registerAuth(api, authService, tokenService, browser, setupTools);
@@ -2113,5 +2132,15 @@ class RedactingLogController extends LogController {
   override writeHeadError(error: Error, request: FastifyRequest, reply: FastifyReply): void {
     if (this.isLogDisabled(request)) return;
     reply.log.warn({ req: safeReq(request), res: reply, err: error }, error.message);
+  }
+}
+
+/** The poll interval of generic remotes (global config `git.poll_minutes`), for the setup wizard's git test. */
+function setupPollMinutes(repos: Pick<Repositories, 'config'>): number {
+  const global = repos.config.get()?.data as ConfigOverrides | undefined;
+  try {
+    return resolveConfig(global ? { global } : {}).config.git.poll_minutes;
+  } catch {
+    return 5;
   }
 }

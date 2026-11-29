@@ -11,6 +11,7 @@ import type {
   GitProviderEntry,
   GitProviderPatch,
   SecretInput,
+  SetupGitChoice,
   UnusedSecrets,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -37,6 +38,28 @@ export interface GitProviderServiceDeps {
   events?: EventBus;
   /** Builds an added Gitea instance (from `extensions.ts`: core names no implementation); none = unavailable. */
   createGitea?: (cfg: { url: string; owner: string | null; tokenSecret: string | null }) => GitProvider;
+  /** Builds a Gitea instance with a token in hand (not in the vault yet): the setup wizard's test (task VM-44). */
+  probeGitea?: (cfg: { url: string; owner: string | null; token: string }) => GitProvider;
+}
+
+/** What the first-run setup wizard can choose (task VM-44). */
+export type SetupGitKind = SetupGitChoice['kind'];
+
+/** `gitea-<host>` for a provider added by the setup wizard (a valid provider name, at most 40 characters). */
+export function setupProviderName(url: string): string {
+  let host = '';
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    // fall back to the bare name
+  }
+  const slug = host
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 33)
+    .replace(/-+$/, '');
+  return slug ? `gitea-${slug}` : 'gitea-main';
 }
 
 export class GitProviderService implements ProjectGit {
@@ -266,6 +289,81 @@ export class GitProviderService implements ProjectGit {
     const row = this.repos.setDefault(name)!;
     this.publish('git_provider.default', row, actor, `git provider ${name} is the default for new projects`);
     return this.entry(row, this.repos.usage());
+  }
+
+  /** The choices the setup wizard offers on this master (task VM-44): built-ins it has, Gitea when it can add one. */
+  setupChoices(): SetupGitKind[] {
+    const out: SetupGitKind[] = [];
+    if (this.get('builtin')) out.push('builtin');
+    if (this.deps.createGitea && this.deps.probeGitea && this.deps.inline) out.push('gitea');
+    if (this.get('none')) out.push('none');
+    return out;
+  }
+
+  /** 400 when the wizard's choice is not available on this master. */
+  validateSetup(choice: SetupGitChoice): void {
+    if (!this.setupChoices().includes(choice.kind)) {
+      throw new HttpError(400, 'validation_failed', `git provider ${choice.kind} is not available on this master`, [
+        { path: 'body.git.kind', message: `available: ${this.setupChoices().join(', ') || 'none'}` },
+      ]);
+    }
+  }
+
+  /** Checks the wizard's choice before setup; a Gitea instance with the pasted token, which is not stored. */
+  async probeSetup(choice: SetupGitChoice) {
+    const git =
+      choice.kind === 'gitea'
+        ? this.deps.probeGitea!({
+            url: choice.url.replace(/\/+$/, ''),
+            owner: choice.owner ?? null,
+            token: choice.token,
+          })
+        : this.get(choice.kind)!;
+    const status = await git.check();
+    const caps = git.capabilities;
+    return {
+      kind: choice.kind,
+      ok: status.ok,
+      url: status.url ?? null,
+      owner: status.owner ?? null,
+      version: status.version ?? null,
+      error: status.error ?? null,
+      capabilities: {
+        repos: caps.repos,
+        scoped_tokens: caps.scopedTokens,
+        pull_requests: caps.pullRequests,
+        branch_protection: caps.branchProtection ?? false,
+        merge: caps.merge ?? false,
+        push_events: choice.kind === 'builtin' || choice.kind === 'gitea',
+      },
+    };
+  }
+
+  /**
+   * Applies the wizard's choice after setup: a built-in becomes the default; a Gitea instance is added with its token
+   * as an auto-created vault secret (`GITEA_TOKEN_<host>`) and becomes the default. Returns the default's name.
+   */
+  applySetup(choice: SetupGitChoice, actor: string): string {
+    this.validateSetup(choice);
+    if (choice.kind !== 'gitea') return this.setDefault(choice.kind, actor).name;
+    let name = choice.name ?? setupProviderName(choice.url);
+    for (let i = 2; this.repos.get(name) || (BUILTIN_KINDS as readonly string[]).includes(name); i++) {
+      name = `${(choice.name ?? setupProviderName(choice.url)).slice(0, 36)}-${i}`;
+    }
+    this.create(
+      {
+        name,
+        kind: 'gitea',
+        url: choice.url,
+        ...(choice.owner ? { owner: choice.owner } : {}),
+        token_secret: { value: choice.token },
+      },
+      actor,
+    );
+    this.setDefault(name, actor);
+    // Fill its list row's reachability right away (task 461); failures show there.
+    void this.check(name).catch(() => undefined);
+    return name;
   }
 
   /** Records a reachability check of a provider, shown in its list row (`last_check`). */

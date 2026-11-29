@@ -20,6 +20,7 @@ import {
   AuthSessionList,
   AuthSessionsSignedOut,
   AuthSetupBody,
+  AuthSetupGitTest,
   AuthSetupInfo,
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
@@ -339,6 +340,16 @@ export const routes = defineRoutes({
     body: AuthSetupBody,
     response: AuthMe,
     status: 201,
+  },
+  authSetupGitTest: {
+    method: 'POST',
+    path: '/auth/setup/git-test',
+    summary:
+      'First-run setup: check a Gitea instance before choosing it (task VM-44) — public, only while no owner password is set, needs the setup code (403 without it, 409 afterwards)',
+    tags: ['auth'],
+    scopes: [PUBLIC],
+    body: AuthSetupGitTest,
+    response: GitProviderInfo,
   },
   authLogin: {
     method: 'POST',

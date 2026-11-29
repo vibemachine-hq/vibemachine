@@ -317,6 +317,30 @@ const ProviderUrl = z
     { message: 'put credentials in the vault (token_secret), not in the URL' },
   );
 
+/**
+ * The git provider chosen in the first-run setup wizard (task VM-44): the built-in server, a Gitea instance whose admin
+ * token is pasted (stored in the vault as `GITEA_TOKEN_<host>`, never echoed) or a generic remote host (`none`: every
+ * project brings its own remote URL with a credential or deploy key). The choice becomes the default for new projects.
+ */
+export const SetupGitChoice = named(
+  'SetupGitChoice',
+  z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('builtin') }),
+    z.strictObject({ kind: z.literal('none') }),
+    z.strictObject({
+      kind: z.literal('gitea'),
+      /** Provider name (default `gitea-<host>`). */
+      name: ProviderName.optional(),
+      url: ProviderUrl,
+      /** Organisation/user that owns project repos (default: the token's user). */
+      owner: z.string().max(100).nullable().optional(),
+      /** The admin token itself (write-only). */
+      token: z.string().trim().min(1).max(4096),
+    }),
+  ]),
+);
+export type SetupGitChoice = z.infer<typeof SetupGitChoice>;
+
 export const GitProviderCreate = named(
   'GitProviderCreate',
   z.object({

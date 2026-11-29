@@ -1269,3 +1269,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   are iPAddress SANs (as dNSName they never match an IP target). The certificate is not re-issued from request `Host`
   headers (a client could make it grow at will); instead provisioning tokens return `cert_hosts` and the Add-node dialog
   warns with the fix.
+- **2026-11-29 — Git provider in the setup wizard (task VM-44).** The choice travels in the one `POST /auth/setup`
+  (`git`), applied after the password is set (a choice the master cannot apply is refused with 400 before). Testing a
+  Gitea instance before anyone is signed in needs a public endpoint: `POST /auth/setup/git-test` checks the setup code
+  without using it up (wrong code counts as a failed attempt, same rate limit), only while setup is pending, and never
+  stores the pasted token. "Generic remote host" = the `none` provider (projects bring their own remotes); the wizard
+  adds a Gitea instance as `gitea-<host>`. A failure while applying the choice after setup is logged and leaves the
+  deploy-time default (the owner is already signed in; Settings › Git fixes it).
