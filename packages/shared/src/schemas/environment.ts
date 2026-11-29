@@ -76,6 +76,8 @@ export type EnvironmentCreate = z.infer<typeof EnvironmentCreate>;
 export const EnvironmentPatch = named(
   'EnvironmentPatch',
   z.object({
+    /** Rename (task VM-103): deploy actions of the project's automations and schedules follow; 409 when taken. */
+    name: EnvironmentName.optional(),
     url: z
       .url({ protocol: /^https?$/ })
       .max(2000)

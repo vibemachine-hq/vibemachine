@@ -12,7 +12,7 @@ export interface EnvironmentInput {
   health?: HealthCheck | null;
 }
 
-export type EnvironmentUpdate = Partial<Pick<EnvironmentInput, 'url' | 'gate' | 'deploy' | 'health'>>;
+export type EnvironmentUpdate = Partial<Pick<EnvironmentInput, 'name' | 'url' | 'gate' | 'deploy' | 'health'>>;
 
 export interface DeploymentInput {
   project_id: string;

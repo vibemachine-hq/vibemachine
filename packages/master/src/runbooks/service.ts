@@ -97,6 +97,14 @@ export class RunbookService {
         ...(body.policy !== undefined ? { policy: body.policy } : {}),
       }) ?? current;
     this.publish('runbook.updated', updated, actor, `runbook ${updated.name} changed`);
+    if (updated.name !== current.name) {
+      // Old names resolve through this event for a while (task VM-103, DECISIONS 2026-11-29); schedules use the id.
+      this.publish('runbook.renamed', updated, actor, `runbook renamed ${current.name} → ${updated.name}`, {
+        runbook_id: updated.id,
+        from: current.name,
+        name: updated.name,
+      });
+    }
     return updated;
   }
 

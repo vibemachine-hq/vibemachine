@@ -43,6 +43,18 @@ describe('vibem env / deploy', () => {
     );
     const set = await vibem(['env', 'set', 'prod', '--url', '']);
     expect(set.out).toEqual(['prod: version 2']);
+    // A rename (task VM-103): the old name still finds it, with a hint on stderr; a taken name is 409.
+    expect((await vibem(['env', 'add', 'stage', '--command', 'true'])).code).toBe(0);
+    expect((await vibem(['env', 'set', 'prod', '--name', 'stage'])).err.join('\n')).toMatch(/already exists/);
+    expect((await vibem(['env', 'rm', 'stage'])).code).toBe(0);
+    const renamed = await vibem(['env', 'set', 'prod', '--name', 'live']);
+    expect(renamed.out).toEqual(['live: version 3']);
+    const old = await vibem(['env', 'show', 'prod']);
+    expect(old.out.join('\n')).toMatch(/name:\s+live/);
+    expect(old.err).toEqual([
+      'note: environment prod was renamed to live; use the new name (the old one may stop working)',
+    ]);
+    expect((await vibem(['env', 'set', 'live', '--name', 'prod'])).out).toEqual(['prod: version 4']);
     const show = (await vibem(['env', 'show', 'prod'])).out.join('\n');
     expect(show).toMatch(/health:\s+https:\/\/shop.example\/health → 200/);
     const deploy = await vibem(['deploy', 'prod']);

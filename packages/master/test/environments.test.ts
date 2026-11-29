@@ -13,6 +13,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { DEPLOY_GATE, DeploymentService } from '../src/environments/service.js';
 import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/bus.js';
 import type { JobContext } from '../src/jobs/index.js';
 import { memoryDb } from './db.js';
 
@@ -32,6 +33,8 @@ function harness(opts: { fail?: string; health?: number[] } = {}) {
   let t = Date.parse('2026-11-27T10:00:00.000Z');
   const service = new DeploymentService({
     repos: db.repos,
+    transaction: db.transaction,
+    events: new EventBus({ repos: db.repos, transaction: db.transaction }),
     jobs: {
       enqueue: (input) => {
         queued.push(input.params as { deployment_id: string });
@@ -155,6 +158,73 @@ describe('DeploymentService (task 160)', () => {
     answer('approve');
     expect(h.service.deployment(again.id).status).toBe('queued');
     expect(h.queued).toEqual([{ deployment_id: again.id }]);
+  });
+});
+
+describe('renaming an environment (task VM-103)', () => {
+  it("moves the project's deploy rules and schedules along; the old name still deploys until it is taken", () => {
+    const h = harness();
+    const other = db.repos.projects.create({ slug: 'cafe', name: 'Cafe' });
+    const deploy = { kind: 'script' as const, command: 'true' };
+    const staging = h.service.create('shop', { name: 'staging', deploy }, 'owner');
+    h.service.create('shop', { name: 'prod', deploy }, 'owner');
+    h.service.create('cafe', { name: 'staging', deploy }, 'owner');
+    const when = { events: ['run.ended'] };
+    const rule = db.repos.automations.create({
+      project_id: h.project.id,
+      name: 'ship',
+      when,
+      then: { kind: 'deploy', environment: 'staging' },
+    });
+    const prodRule = db.repos.automations.create({
+      project_id: h.project.id,
+      name: 'ship prod',
+      when,
+      then: { kind: 'deploy', environment: 'prod' },
+    });
+    const cafeRule = db.repos.automations.create({
+      project_id: other.id,
+      name: 'ship',
+      when,
+      then: { kind: 'deploy', environment: 'staging' },
+    });
+    const nightly = db.repos.schedules.create({
+      project_id: h.project.id,
+      name: 'nightly',
+      cron: '0 3 * * *',
+      action: { kind: 'deploy', environment: 'staging' },
+    });
+
+    expect(() => h.service.patch(staging.id, { name: 'prod' }, undefined, 'owner')).toThrow(/already exists/);
+    expect(() => h.service.patch(staging.id, { name: 'stage' }, [staging.version + 5], 'owner')).toThrow();
+    const renamed = h.service.patch(staging.id, { name: 'stage', url: 'http://stage.lan' }, undefined, 'owner');
+    expect(renamed).toMatchObject({ id: staging.id, name: 'stage', url: 'http://stage.lan' });
+
+    // References in the project follow; other environments and other projects' rules stay.
+    expect(db.repos.automations.get(rule.id)?.then).toEqual({ kind: 'deploy', environment: 'stage' });
+    expect(db.repos.automations.get(prodRule.id)?.then).toEqual({ kind: 'deploy', environment: 'prod' });
+    expect(db.repos.automations.get(cafeRule.id)?.then).toEqual({ kind: 'deploy', environment: 'staging' });
+    expect(db.repos.schedules.get(nightly.id)?.action).toEqual({ kind: 'deploy', environment: 'stage' });
+
+    const [event] = db.repos.events.list({ type: 'environment.renamed' });
+    expect(event).toMatchObject({
+      project_id: h.project.id,
+      actor: 'owner',
+      data: { environment_id: staging.id, from: 'staging', name: 'stage' },
+    });
+
+    // The old name (an automation written before the rename) still deploys the renamed environment.
+    expect(h.service.deployByName(h.project.id, 'staging', 'automation:x')).toMatchObject({
+      environment_id: staging.id,
+      environment: 'stage',
+    });
+    expect(() => h.service.deployByName(h.project.id, 'nope', 'owner')).toThrow(/not found/);
+    // Once another environment takes the name, it is that one's.
+    const fresh = h.service.create('shop', { name: 'staging', deploy }, 'owner');
+    expect(h.service.deployByName(h.project.id, 'staging', 'owner').environment_id).toBe(fresh.id);
+    // Unchanged names publish no rename.
+    h.service.patch(fresh.id, { name: 'staging' }, undefined, 'owner');
+    expect(db.repos.events.list({ type: 'environment.renamed' })).toHaveLength(1);
   });
 });
 

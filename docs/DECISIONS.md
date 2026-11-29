@@ -1297,3 +1297,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   takes the name. The CLI notices a different name in the answer and prints a hint on stderr. Other owner-named
   entities (nodes, environments, automations, runbooks, schedules, MCP entries, skills, secrets, API tokens) follow
   in a subtask. Built-in git provider names (`none`, `builtin`, `gitea`) stay reserved (task VM-45).
+- **2026-11-29 — Environment, runbook, schedule and automation renames (task VM-103).** Same rule as VM-46: the old
+  name resolves through the newest `<kind>.renamed` event. An environment rename also rewrites the `deploy` actions of
+  its project's automations and schedules in one transaction (deploy rules are always project rules). Schedule names
+  are now unique per project / among global schedules (409 on create and rename) because the CLI addresses them by
+  name; existing duplicates stay until renamed. Automations are addressed by id only, so their names stay non-unique.
+  The CLI resolves old names via `GET /activity` (owner and controller tokens, the only ones these commands accept).

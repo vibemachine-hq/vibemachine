@@ -212,6 +212,14 @@ export class AutomationService {
     if (body.then) this.checkAction(current.project_id, body.then);
     const rule = this.deps.repos.automations.update(id, body)!;
     this.publish('automation.updated', rule, actor, `automation ${rule.name} changed`);
+    if (rule.name !== current.name) {
+      // Rules are addressed by id; the event records the rename in the audit log (task VM-103).
+      this.publish('automation.renamed', rule, actor, `automation renamed ${current.name} → ${rule.name}`, {
+        automation_id: rule.id,
+        from: current.name,
+        name: rule.name,
+      });
+    }
     return rule;
   }
 

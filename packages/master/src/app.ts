@@ -1604,6 +1604,7 @@ export async function buildApp({
         const deployments = jobs
           ? new DeploymentService({
               repos: db.repos,
+              transaction: db.transaction,
               jobs,
               now,
               ...(automationScripts ? { executor: automationScripts } : {}),

@@ -42,7 +42,10 @@ export interface DeployExecutor {
 }
 
 export interface DeploymentServiceDeps {
-  repos: Pick<Repositories, 'environments' | 'projects'>;
+  repos: Pick<Repositories, 'environments' | 'projects'> &
+    Partial<Pick<Repositories, 'automations' | 'schedules' | 'events'>>;
+  /** One SQLite transaction for a rename and the references it moves (default: runs `fn` as is). */
+  transaction?: <T>(fn: () => T) => T;
   jobs: Pick<JobService, 'enqueue'>;
   executor?: DeployExecutor;
   events?: EventBus;
@@ -106,11 +109,63 @@ export class DeploymentService {
     return env;
   }
 
+  /**
+   * Changes an environment. A new `name` renames it (task VM-103): 409 when the project has one by that name; the deploy
+   * actions of the project's automations and schedules that name it move along in the same transaction, and
+   * `environment.renamed {environment_id, from, name}` lets the old name resolve for a while (DECISIONS 2026-11-29).
+   */
   patch(id: string, body: EnvironmentPatch, ifMatch: number[] | undefined, actor: string): Environment {
-    checkVersion(this.get(id), ifMatch);
-    const env = this.deps.repos.environments.update(id, body)!;
+    const current = this.get(id);
+    checkVersion(current, ifMatch);
+    const rename = body.name !== undefined && body.name !== current.name ? body.name : undefined;
+    if (rename !== undefined && this.deps.repos.environments.getByName(current.project_id, rename)) {
+      throw HttpError.conflict(`environment ${rename} already exists in this project`, { reason: 'exists' });
+    }
+    const tx = this.deps.transaction ?? (<T>(fn: () => T): T => fn());
+    const env = tx(() => {
+      const updated = this.deps.repos.environments.update(id, body)!;
+      if (rename !== undefined) this.moveDeployReferences(current.project_id, current.name, rename);
+      return updated;
+    });
     this.publish('environment.updated', env, actor, `environment ${env.name} changed`);
+    if (rename !== undefined) {
+      this.deps.events?.publish({
+        type: 'environment.renamed',
+        project_id: env.project_id,
+        actor,
+        summary: `environment renamed ${current.name} → ${env.name}`,
+        data: { environment_id: env.id, from: current.name, name: env.name },
+      });
+    }
     return env;
+  }
+
+  /** Deploy actions of the project's automations and schedules that name `from` now name `to`. */
+  private moveDeployReferences(projectId: string, from: string, to: string): void {
+    const { automations, schedules } = this.deps.repos;
+    for (const rule of automations?.list({ project_id: projectId }) ?? []) {
+      if (rule.then.kind === 'deploy' && rule.then.environment === from) {
+        automations!.update(rule.id, { then: { ...rule.then, environment: to } });
+      }
+    }
+    for (const s of schedules?.list(projectId) ?? []) {
+      if (s.action.kind === 'deploy' && s.action.environment === from) {
+        schedules!.update(s.id, { action: { ...s.action, environment: to } });
+      }
+    }
+  }
+
+  /**
+   * The project's environment under a former name (task VM-103): the newest `environment.renamed` from `name` in the
+   * project, while no other environment has taken the name.
+   */
+  private byFormerName(projectId: string, name: string): Environment | undefined {
+    const hit = this.deps.repos.events
+      ?.list({ project_id: projectId, type: 'environment.renamed', limit: 200 })
+      .find((e) => (e.data as { from?: unknown }).from === name);
+    const id = (hit?.data as { environment_id?: unknown } | undefined)?.environment_id;
+    const env = typeof id === 'string' ? this.deps.repos.environments.get(id) : undefined;
+    return env?.project_id === projectId ? env : undefined;
   }
 
   /**
@@ -154,7 +209,7 @@ export class DeploymentService {
 
   /** Deploys by environment id, or by project + environment name (automations). */
   deployByName(projectId: string, name: string, actor: string): Deployment {
-    const env = this.deps.repos.environments.getByName(projectId, name);
+    const env = this.deps.repos.environments.getByName(projectId, name) ?? this.byFormerName(projectId, name);
     if (!env) throw HttpError.notFound(`environment ${name} not found`);
     return this.deploy(env.id, actor);
   }

@@ -67,6 +67,15 @@ describe('vibem runbook', () => {
     const unknown = await vibem(['runbook', 'show', 'nope', '-p', 'tv']);
     expect(unknown.err.join('\n')).toContain('runbook nope not found in tv');
     expect((await vibem(['runbook', 'set', id, '--policy', 'auto'])).out).toEqual(['Debloat TV: version 2']);
+    // A rename (task VM-103): the old name still finds it, with a hint on stderr.
+    expect((await vibem(['runbook', 'set', 'Debloat TV', '-p', 'tv', '--name', 'TV cleanup'])).code).toBe(0);
+    const old = await vibem(['runbook', 'show', 'Debloat TV', '-p', 'tv']);
+    expect(old.code, old.err.join('\n')).toBe(0);
+    expect(old.out.join('\n')).toContain(id);
+    expect(old.err).toEqual([
+      'note: runbook Debloat TV was renamed to TV cleanup; use the new name (the old one may stop working)',
+    ]);
+    expect((await vibem(['runbook', 'set', 'TV cleanup', '-p', 'tv', '--name', 'Debloat TV'])).code).toBe(0);
     const run = await vibem(['runbook', 'run', id]);
     expect(run.code).not.toBe(0);
     expect(run.err.join('\n')).toContain('input ip is required');

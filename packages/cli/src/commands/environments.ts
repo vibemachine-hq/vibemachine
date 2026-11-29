@@ -3,6 +3,7 @@ import type { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } fro
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
+import { renamedFrom } from './by-name.js';
 import { projectOpt } from './inbox.js';
 
 const ENV_OPTIONS: Record<string, OptionSpec> = {
@@ -37,13 +38,20 @@ async function envByName(ctx: Context, name: string): Promise<Environment> {
     params: { id: ctx.project() },
     query: { limit: 200 } as never,
   })) as { items: Environment[] };
-  const env = page.items.find((e) => e.name === name || e.id === name);
+  let env = page.items.find((e) => e.name === name || e.id === name);
+  if (!env) {
+    const id = await renamedFrom(ctx, ctx.project(), 'environment', name);
+    env = page.items.find((e) => e.id === id);
+    if (env) ctx.renamedHint('environment', name, env.name);
+  }
   if (!env) throw new UsageError(`no environment ${name} in ${ctx.project()}`, ctx.command);
   return env;
 }
 
 function fields(ctx: Context, create: boolean): EnvironmentPatch {
   const out: EnvironmentPatch = {};
+  const rename = create ? undefined : ctx.str('name');
+  if (rename !== undefined) out.name = rename;
   const url = ctx.str('url');
   if (url !== undefined) out.url = url === '' ? null : url;
   const gate = ctx.str('gate');
@@ -139,7 +147,10 @@ export const environmentCommands: Command[] = [
     summary: 'change an environment',
     args: [{ name: 'name', required: true }],
     write: true,
-    options: ENV_OPTIONS,
+    options: {
+      name: { type: 'string', value: '<new>', description: 'rename (deploy rules and schedules follow)' },
+      ...ENV_OPTIONS,
+    },
     async run(ctx) {
       const env = await envByName(ctx, ctx.arg('name') as string);
       const body = fields(ctx, false);

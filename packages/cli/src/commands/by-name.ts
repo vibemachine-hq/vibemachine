@@ -24,7 +24,12 @@ export async function idOrName(ctx: Context, kind: 'runbook' | 'schedule'): Prom
             items: { id: string; name: string }[];
           }
         ).items;
-  const hit = items.find((i) => i.name === ref) ?? items.find((i) => i.name.toLowerCase() === ref.toLowerCase());
+  let hit = items.find((i) => i.name === ref) ?? items.find((i) => i.name.toLowerCase() === ref.toLowerCase());
+  if (!hit) {
+    const id = await renamedFrom(ctx, project, kind, ref);
+    hit = items.find((i) => i.id === id);
+    if (hit) ctx.renamedHint(kind, ref, hit.name);
+  }
   if (!hit) {
     throw new UsageError(
       `${kind} ${ref} not found in ${project} (use the id or name from \`vibem ${kind} ls\`)`,
@@ -32,4 +37,25 @@ export async function idOrName(ctx: Context, kind: 'runbook' | 'schedule'): Prom
     );
   }
   return hit.id;
+}
+
+/**
+ * The id of the project's `kind` that was renamed from `name` (task VM-103): the newest `<kind>.renamed` event from it
+ * (`data.<kind>_id`). Undefined when there is none or the activity log is not readable with this token.
+ */
+export async function renamedFrom(
+  ctx: Context,
+  project: string,
+  kind: 'runbook' | 'schedule' | 'environment',
+  name: string,
+): Promise<string | undefined> {
+  try {
+    const page = (await ctx.call('listActivity', {
+      query: { project, type: `${kind}.renamed`, limit: 200 } as never,
+    })) as { items: { data?: Record<string, unknown> }[] };
+    const id = page.items.find((e) => e.data?.from === name)?.data?.[`${kind}_id`];
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }

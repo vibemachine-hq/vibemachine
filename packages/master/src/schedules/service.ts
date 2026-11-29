@@ -174,6 +174,7 @@ export class ScheduleService {
     }
     if (project?.status === 'deleted') throw HttpError.conflict('the project is in the trash');
     this.checkAction(project, body.action);
+    this.checkNameFree(project?.id ?? null, body.name);
     const enabled = body.enabled ?? true;
     const created = this.repos.schedules.create({
       project_id: project?.id ?? null,
@@ -203,9 +204,25 @@ export class ScheduleService {
     };
     // A new expression or (re-)enabling moves the next fire; disabling clears it.
     if (body.cron !== undefined || body.enabled !== undefined) patch.next_run_at = this.nextRun(cron, enabled);
+    if (body.name !== undefined && body.name !== current.name) this.checkNameFree(current.project_id, body.name);
     const updated = this.repos.schedules.update(id, patch) ?? current;
     this.publish('schedule.updated', updated, caller.actor, `schedule ${updated.name} changed`);
+    if (updated.name !== current.name) {
+      // Old names resolve through this event for a while (task VM-103, DECISIONS 2026-11-29).
+      this.publish('schedule.renamed', updated, caller.actor, `schedule renamed ${current.name} → ${updated.name}`, {
+        schedule_id: updated.id,
+        from: current.name,
+        name: updated.name,
+      });
+    }
     return updated;
+  }
+
+  /** Schedule names are unique per project (and among global ones): the CLI addresses them by name (task VM-103). */
+  private checkNameFree(projectId: string | null, name: string): void {
+    if (this.repos.schedules.list(projectId).some((s) => s.project_id === projectId && s.name === name)) {
+      throw HttpError.conflict(`there is already a schedule named ${name} here`, { reason: 'exists' });
+    }
   }
 
   delete(id: string, caller: ScheduleCaller): { ok: true } {

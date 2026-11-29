@@ -167,6 +167,27 @@ describe('ScheduleService (task 104)', () => {
     );
   });
 
+  it('names are unique per project and among global ones; a rename publishes schedule.renamed (task VM-103)', () => {
+    const { service, project } = setup();
+    const inbox = { kind: 'inbox' as const, title: 'Review' };
+    const a = service.create({ project: 'shop', name: 'weekly', cron: '@weekly', action: inbox }, owner);
+    service.create({ project: 'shop', name: 'daily', cron: '@daily', action: inbox }, owner);
+    expect(() => service.create({ project: 'shop', name: 'weekly', cron: '@daily', action: inbox }, owner)).toThrow(
+      /already a schedule named weekly/,
+    );
+    // Another scope may use the name.
+    expect(service.create({ name: 'weekly', cron: '@weekly', action: inbox }, owner).project_id).toBeNull();
+    expect(() => service.patch(a.id, { name: 'daily' }, undefined, owner)).toThrow(/already a schedule named daily/);
+    expect(service.patch(a.id, { name: 'weekly review' }, undefined, owner).name).toBe('weekly review');
+    service.patch(a.id, { name: 'weekly review', enabled: false }, undefined, owner); // same name: no rename
+    const renamed = db.repos.events.list({ type: 'schedule.renamed' });
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0]).toMatchObject({
+      project_id: project.id,
+      data: { schedule_id: a.id, from: 'weekly', name: 'weekly review' },
+    });
+  });
+
   it('project actions need a project; deploy needs one of its environments', () => {
     const { service, project } = setup();
     expect(() =>

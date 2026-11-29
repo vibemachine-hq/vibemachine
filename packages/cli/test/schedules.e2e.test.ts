@@ -61,6 +61,21 @@ describe('vibem schedule', () => {
     expect(show.out.join('\n')).toMatch(/last:\s+never/);
     const set = await vibem(['schedule', 'set', id, '--disable']);
     expect(set.out).toEqual(['deps: disabled']);
+    // A rename (task VM-103): a taken name is refused; the old name still finds it, with a hint on stderr.
+    const add2 = ['schedule', 'add', 'deps2', '-p', 'shop', '--cron', '@daily', '--do', 'event'];
+    expect((await vibem(add2)).code).toBe(0);
+    expect((await vibem(['schedule', 'set', 'deps', '-p', 'shop', '--name', 'deps2'])).err.join('\n')).toMatch(
+      /already a schedule named deps2/,
+    );
+    expect((await vibem(['schedule', 'rm', 'deps2', '-p', 'shop'])).code).toBe(0);
+    expect((await vibem(['schedule', 'set', 'deps', '-p', 'shop', '--name', 'dependencies'])).code).toBe(0);
+    const old = await vibem(['schedule', 'show', 'deps', '-p', 'shop']);
+    expect(old.code, old.err.join('\n')).toBe(0);
+    expect(old.out.join('\n')).toContain(id);
+    expect(old.err).toEqual([
+      'note: schedule deps was renamed to dependencies; use the new name (the old one may stop working)',
+    ]);
+    expect((await vibem(['schedule', 'set', id, '--name', 'deps'])).code).toBe(0);
     const run = await vibem(['schedule', 'run', id]);
     expect(run.code, run.err.join('\n')).toBe(0);
     expect(run.out[0]).toBe('deps: succeeded');

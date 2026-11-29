@@ -107,6 +107,21 @@ describe('RunbookService', () => {
     expect(db.repos.events.list({ types: ['runbook.finished'] })).toHaveLength(1);
   });
 
+  it('a rename is refused for a taken name and publishes runbook.renamed (task VM-103)', () => {
+    const { project, service } = setup();
+    const rb = service.create('tv', { name: 'Debloat TV', prompt: 'x' }, 'owner');
+    service.create('tv', { name: 'Reboot', prompt: 'y' }, 'owner');
+    expect(() => service.patch(rb.id, { name: 'Reboot' }, undefined, 'owner')).toThrow(/already has/);
+    expect(service.patch(rb.id, { name: 'Debloat the TV' }, undefined, 'owner').name).toBe('Debloat the TV');
+    service.patch(rb.id, { prompt: 'z' }, undefined, 'owner'); // no rename
+    const renamed = db.repos.events.list({ type: 'runbook.renamed' });
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0]).toMatchObject({
+      project_id: project.id,
+      data: { runbook_id: rb.id, from: 'Debloat TV', name: 'Debloat the TV' },
+    });
+  });
+
   it('refuses steps with a placeholder that is no declared input (task 460)', () => {
     const { service } = setup();
     expect(() =>

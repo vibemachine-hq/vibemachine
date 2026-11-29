@@ -14,6 +14,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import { AutomationService, fillTemplate, whenMatches, contextOf } from '../src/automations/index.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/index.js';
 import { memoryDb } from './db.js';
 import { freeTestPort } from './ports.js';
 
@@ -104,6 +105,22 @@ describe('AutomationService', () => {
       'owner',
     );
   const executions = (a: Automation): AutomationExecution[] => db.repos.automations.executions(a.id);
+
+  it('a rename publishes automation.renamed (task VM-103)', () => {
+    const fake = fakeActions();
+    const service = new AutomationService({
+      repos: db.repos,
+      actions: fake.actions,
+      events: new EventBus({ repos: db.repos }),
+      now: () => t,
+    });
+    const a = rule(service);
+    service.patch(a.id, { enabled: false }, undefined, 'owner');
+    expect(service.patch(a.id, { name: 'follow-up task' }, undefined, 'owner').name).toBe('follow-up task');
+    const renamed = db.repos.events.list({ type: 'automation.renamed' });
+    expect(renamed).toHaveLength(1);
+    expect(renamed[0]).toMatchObject({ data: { automation_id: a.id, from: 'follow up', name: 'follow-up task' } });
+  });
 
   it('runs the action once per event, logs it, and only for its project', async () => {
     const { fake, service, project } = setup();
