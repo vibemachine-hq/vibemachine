@@ -179,3 +179,45 @@ test('an MCP env var and the Telegram bot token pasted inline become vault secre
   await page.request.delete(`${base()}/api/v1/secrets/TELEGRAM_BOT_TOKEN`);
   expect(problems).toEqual([]);
 });
+
+test('a repo credential pasted in the repo dialog; removing the repo offers deleting it (VM-68)', async ({
+  page,
+}, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  const name = `cred-${info.project.name}`;
+  const secretName = `REPO_SHOP_CRED_${info.project.name.toUpperCase()}`;
+  const value = `bob:e2e-repo-${info.project.name}-0123456789`;
+
+  await page.goto(`${base()}/projects/shop/repos`);
+  await page.getByRole('button', { name: 'Add repo' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Repo name').fill(name);
+  await dialog.getByLabel('Remote').fill(`https://git.example.test/team/${name}.git`);
+  await dialog.getByLabel('Credential value').fill(value);
+  await dialog.getByLabel('Credential value').scrollIntoViewIfNeeded();
+  await shot(page, info, 'inline-secret-repo-add');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole('button', { name: `Edit ${name}` }).click();
+  await expect(page.getByTestId('secret-stored-in')).toContainText(`Stored in vault as ${secretName}`);
+  await expect(page.getByTestId('secret-stored-in')).toContainText(`used by repo shop/${name}`);
+  await page.getByTestId('secret-stored-in').scrollIntoViewIfNeeded();
+  await shot(page, info, 'inline-secret-repo-edit');
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByRole('button', { name: `Remove ${name}` }).click();
+  const remove = page.getByRole('dialog');
+  await expect(remove).toContainText(secretName);
+  await expect(remove.getByRole('checkbox')).toBeChecked();
+  await shot(page, info, 'inline-secret-repo-remove');
+  await remove.getByRole('button', { name: 'Remove' }).click();
+  await expect(remove).toHaveCount(0);
+  const after = (await (await page.request.get(`${base()}/api/v1/secrets`)).json()) as { items: { name: string }[] };
+  expect(after.items.map((s) => s.name)).not.toContain(secretName);
+  expect(problems).toEqual([]);
+});

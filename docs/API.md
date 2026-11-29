@@ -113,7 +113,11 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   `env`/`headers` values (`MCP_<SERVER>_<KEY>`, stored as `{{secret:…}}`, a `Bearer `/`Basic `/`Token ` scheme stays
   in the header; `{"value"}` owner only, 403 for a global controller); config settings that name a secret —
   `notifications.telegram.bot_token_secret` (`TELEGRAM_BOT_TOKEN`), `notifications.ntfy.token_secret` (`NTFY_TOKEN`),
-  `gate_hooks.<gate>.secret` (`GATE_<GATE>_HMAC`) — in `PATCH /config` and `/projects/:id/config` (owner only).
+  `gate_hooks.<gate>.secret` (`GATE_<GATE>_HMAC`) — in `PATCH /config` and `/projects/:id/config` (owner only); repo
+  `credential` (`REPO_<PROJECT>_<REPO>`) and mirror `credential` (`MIRROR_<PROJECT>_<REPO>_<MIRROR>`) in
+  `POST /projects` (`repos[]`), `POST|PATCH /projects/:id/repos[/:repo]` (owner only, as before);
+  `DELETE /projects/:id/repos/:repo?delete_secret=` → `{ok, unused_secrets[], deleted_secrets[]}`. Environments have no
+  secret field (deploy scripts get the project secrets); project secrets are set by value already.
 - **Browser security headers** (task 241) on every response: `X-Frame-Options: DENY`,
   `Content-Security-Policy: frame-ancestors 'none'` (the full CSP arrives with the web UI), `X-Content-Type-Options:
   nosniff`, `Referrer-Policy: same-origin`.

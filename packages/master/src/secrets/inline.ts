@@ -196,6 +196,9 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   '/api/v1/projects/:id/config': SECRET_SETTING_PATHS,
   '/api/v1/git/providers': ['token_secret'],
   '/api/v1/git/providers/:name': ['token_secret'],
+  '/api/v1/projects': ['repos.*.credential', 'repos.*.mirrors.*.credential'],
+  '/api/v1/projects/:id/repos': ['credential', 'mirrors.*.credential'],
+  '/api/v1/projects/:id/repos/:repo': ['credential', 'mirrors.*.credential'],
   '/api/v1/mcp': ['env.*', 'headers.*'],
   '/api/v1/mcp/:name': ['env.*', 'headers.*'],
 };

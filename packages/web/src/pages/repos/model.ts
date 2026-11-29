@@ -11,7 +11,10 @@ export interface RepoForm {
   path: string;
   default_branch: string;
   merge_to: string;
+  /** The referenced secret's name ('' = none). */
   credential: string;
+  /** A value pasted in place (stored by the master as `REPO_<PROJECT>_<REPO>`, task VM-68); wins over `credential`. */
+  credentialValue: string;
   readonly: boolean;
 }
 
@@ -30,6 +33,7 @@ export function repoForm(r: Repo | null): RepoForm {
     default_branch: r?.default_branch ?? '',
     merge_to: r?.merge_to ?? '',
     credential: r?.credential ?? '',
+    credentialValue: '',
     readonly: r?.readonly ?? false,
   };
 }
@@ -41,7 +45,8 @@ export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
     for (const k of ['remote', 'path', 'default_branch', 'merge_to'] as const) {
       if (f[k].trim()) out[k] = f[k].trim();
     }
-    if (f.credential) out['credential'] = f.credential;
+    if (f.credentialValue) out['credential'] = { value: f.credentialValue };
+    else if (f.credential) out['credential'] = f.credential;
     if (f.readonly) out['readonly'] = true;
     return out;
   }
@@ -49,7 +54,8 @@ export function repoBody(f: RepoForm, r: Repo | null): Record<string, unknown> {
   for (const k of ['remote', 'path', 'default_branch', 'merge_to'] as const) {
     if (f[k].trim() && f[k].trim() !== r[k]) out[k] = f[k].trim();
   }
-  if ((f.credential || null) !== r.credential) out['credential'] = f.credential || null;
+  if (f.credentialValue) out['credential'] = { value: f.credentialValue };
+  else if ((f.credential || null) !== r.credential) out['credential'] = f.credential || null;
   if (f.readonly !== r.readonly) out['readonly'] = f.readonly;
   return out;
 }

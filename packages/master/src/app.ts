@@ -801,6 +801,25 @@ export async function buildApp({
         }
       }
     });
+    // Repo credentials and mirror credentials (task VM-68).
+    inlineSecrets.addSource(function* () {
+      for (const p of db.repos.projects.list()) {
+        for (const r of db.repos.repos.list(p.id)) {
+          const id = `${p.slug}/${r.name}`;
+          if (r.credential) yield { secret: r.credential, kind: 'repo', id, label: `repo ${id}` };
+          for (const m of r.mirrors) {
+            if (m.credential) {
+              yield {
+                secret: m.credential,
+                kind: 'repo_mirror',
+                id: `${id}/${m.name}`,
+                label: `mirror ${m.name} of ${id}`,
+              };
+            }
+          }
+        }
+      }
+    });
     inlineSecrets.addSource(function* () {
       for (const m of db.repos.mcpCatalog.list()) {
         for (const secret of mcpSecretRefs([m])) {
@@ -1471,7 +1490,8 @@ export async function buildApp({
       }
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
-      if (db && projectService) registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash);
+      if (db && projectService)
+        registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets);
       if (db) {
         const repoService = new RepoService({
           db,
@@ -1481,11 +1501,14 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
         });
-        registerRepoRoutes(api, { repos: db.repos }, repoService, jobs, {
-          repos: db.repos,
-          ...(deployKeys ? { deployKeys } : {}),
-          ...(knownHosts ? { knownHosts } : {}),
-        });
+        registerRepoRoutes(
+          api,
+          { repos: db.repos },
+          repoService,
+          jobs,
+          { repos: db.repos, ...(deployKeys ? { deployKeys } : {}), ...(knownHosts ? { knownHosts } : {}) },
+          inlineSecrets,
+        );
         registerGitRoutes(
           api,
           { repos: db.repos },

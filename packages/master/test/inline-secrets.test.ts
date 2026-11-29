@@ -287,6 +287,67 @@ describe('inline secrets: git provider token (task VM-65)', () => {
     expect(logs).not.toContain(HMAC);
   });
 
+  it('repo credential and mirror credentials take pasted values; deleting the repo offers cleanup (VM-68)', async () => {
+    const CRED = 'bob:repo-pasted-password-0123';
+    const MIRROR = 'ghp_mirrorpastedtoken0123456789abcd';
+    const project = await api('POST', '/projects', { name: 'Shop' });
+    expect(project.statusCode, project.body).toBe(201);
+    const repo = await api('POST', '/projects/shop/repos', {
+      name: 'lib',
+      remote: 'https://git.example.test/team/lib.git',
+      credential: { value: CRED },
+      mirrors: [{ name: 'github', url: 'https://github.example.test/team/lib.git', credential: { value: MIRROR } }],
+    });
+    expect(repo.statusCode, repo.body).toBe(201);
+    expect(repo.json()).toMatchObject({
+      credential: 'REPO_SHOP_LIB',
+      mirrors: [{ name: 'github', credential: 'MIRROR_SHOP_LIB_GITHUB' }],
+    });
+    expect(vault.reveal('REPO_SHOP_LIB')).toBe(CRED);
+    expect(vault.reveal('MIRROR_SHOP_LIB_GITHUB')).toBe(MIRROR);
+    const list = await secrets();
+    expect(list.find((s) => s.name === 'REPO_SHOP_LIB')?.used_by).toEqual([
+      { kind: 'repo', id: 'shop/lib', label: 'repo shop/lib' },
+    ]);
+    expect(list.find((s) => s.name === 'MIRROR_SHOP_LIB_GITHUB')?.used_by).toEqual([
+      { kind: 'repo_mirror', id: 'shop/lib/github', label: 'mirror github of shop/lib' },
+    ]);
+    // Rotation: a new value for the same repo replaces it; a pasted value on an ssh remote is refused up front.
+    const version = repo.json().version as number;
+    const rotated = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/projects/shop/repos/lib',
+      headers: { authorization: `Bearer ${owner}`, 'if-match': `"${version}"` },
+      payload: { credential: { value: 'bob:rotated-password-0123' } },
+    });
+    expect(rotated.statusCode, rotated.body).toBe(200);
+    expect(rotated.json().credential).toBe('REPO_SHOP_LIB');
+    expect(vault.reveal('REPO_SHOP_LIB')).toBe('bob:rotated-password-0123');
+    const ssh = await api('POST', '/projects/shop/repos', {
+      name: 'other',
+      remote: 'ssh://git@git.example.test/team/other.git',
+      credential: { value: 'never-stored-0123456789' },
+    });
+    expect(ssh.statusCode).toBe(400);
+    expect(vault.list().some((s) => s.name.startsWith('REPO_SHOP_OTHER'))).toBe(false);
+    // Deleting the repo reports both, and deletes them with delete_secret=true.
+    const del = await app.inject({
+      method: 'DELETE',
+      url: '/api/v1/projects/shop/repos/lib?delete_secret=true',
+      headers: { authorization: `Bearer ${owner}`, 'if-match': `"${rotated.json().version as number}"` },
+    });
+    expect(del.statusCode, del.body).toBe(200);
+    expect(del.json()).toEqual({
+      ok: true,
+      unused_secrets: [],
+      deleted_secrets: ['REPO_SHOP_LIB', 'MIRROR_SHOP_LIB_GITHUB'],
+    });
+    for (const value of [CRED, MIRROR, 'bob:rotated-password-0123']) {
+      expect(eventsText()).not.toContain(value);
+      expect(logs).not.toContain(value);
+    }
+  });
+
   it('rejects unknown fields next to a value and an empty value', async () => {
     const base = { name: 'g', kind: 'gitea', url: 'https://g.lan' };
     for (const token_secret of [{ value: '' }, { value: 'x1234', secret: 'A' }, { name: 'A' }, 42]) {

@@ -2,7 +2,8 @@ import { filtersOf, routes, type Project, type ProjectAction } from '@vibem/shar
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
-import type { ProjectService } from '../projects/index.js';
+import { resolveRepoSecrets, slugify, type ProjectService } from '../projects/index.js';
+import type { InlineSecrets } from '../secrets/index.js';
 import type { ProjectTrash } from '../projects/trash.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -14,6 +15,7 @@ export function registerProjectRoutes(
   deps: RegisterDeps,
   service: ProjectService,
   trash?: ProjectTrash,
+  inline?: InlineSecrets,
 ): void {
   const load = (ref: string): Project => {
     const project = deps.repos.projects.resolve(ref);
@@ -47,7 +49,11 @@ export function registerProjectRoutes(
         throw new HttpError(403, 'forbidden', 'only the owner picks the git provider of a project');
       }
     }
-    return service.create(body, actorOf(principal));
+    // Pasted credentials become vault secrets named after the project and repo (task VM-68).
+    const slug = slugify(body.name);
+    const { repos: input, ...rest } = body;
+    const repos = input?.map((r) => resolveRepoSecrets(r, { inline, project: slug, actor: actorOf(principal) }));
+    return service.create({ ...rest, ...(repos ? { repos } : {}) }, actorOf(principal));
   });
   registerRoute(api, routes.getProject, deps, ({ params }) => load(params.id));
   registerRoute(api, routes.updateProject, deps, ({ params, body, principal, expectVersion }) =>

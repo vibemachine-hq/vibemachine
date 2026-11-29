@@ -126,6 +126,25 @@ async function tokenInput(ctx: Context): Promise<SecretInput | undefined> {
   return value ? { value } : undefined;
 }
 
+/** `--credential-value -|@file`: a repo credential pasted in place, stored in the vault for you (task VM-68). */
+const credentialValueOpt = {
+  type: 'string',
+  value: '<-|@file>',
+  description: 'remote credential (user:password or token) from stdin (-) or a file, stored in the vault for you',
+} as const;
+
+async function credentialValue(ctx: Context): Promise<{ value: string } | undefined> {
+  const raw = ctx.str('credential-value');
+  if (raw === undefined) return undefined;
+  if (ctx.str('credential')) throw new UsageError('give --credential or --credential-value, not both', ctx.command);
+  if (raw !== '-' && !raw.startsWith('@')) {
+    throw new UsageError('--credential-value takes - (stdin) or @file, never the value itself', ctx.command);
+  }
+  const value = (await textArg(ctx, raw))?.trim();
+  if (!value) throw new UsageError('--credential-value is empty', ctx.command);
+  return { value };
+}
+
 const projectOpt = {
   type: 'string',
   short: 'p',
@@ -573,8 +592,10 @@ export const adminCommands: Command[] = [
         value: '<secret>',
         description: 'vault secret with the remote credential (user:password or token)',
       },
+      'credential-value': credentialValueOpt,
     },
     async run(ctx) {
+      const pasted = await credentialValue(ctx);
       const body = {
         name: ctx.arg('name') as string,
         ...pick(ctx, {
@@ -589,6 +610,7 @@ export const adminCommands: Command[] = [
           merge_to: 'string',
           credential: 'string',
         }),
+        ...(pasted ? { credential: pasted } : {}),
       };
       const r = await ctx.call('createRepo', { params: { id: ctx.project() }, body: body as never });
       ctx.print(r, () => [`added ${repoLine(r)}`]);
@@ -621,6 +643,7 @@ export const adminCommands: Command[] = [
         value: '<secret>',
         description: 'vault secret with the remote credential (user:password or token)',
       },
+      'credential-value': credentialValueOpt,
       'no-credential': { type: 'boolean', description: 'remove the remote credential' },
       mirror: {
         type: 'string',
@@ -643,6 +666,8 @@ export const adminCommands: Command[] = [
         merge_to: 'string',
         credential: 'string',
       });
+      const pasted = await credentialValue(ctx);
+      if (pasted) body.credential = pasted;
       if (ctx.flag('no-credential')) body.credential = null;
       const mirrors = ctx.strs('mirror');
       if (mirrors.length) body.mirrors = mirrors.map((m) => parseMirror(m, ctx.command));

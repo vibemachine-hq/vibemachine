@@ -603,7 +603,8 @@ export const routes = defineRoutes({
     scopes: [O, C],
     destructive: true,
     params: RepoParams,
-    response: OkResponse,
+    query: z.object({ delete_secret: QueryFlag.optional() }),
+    response: OkResponse.extend(UnusedSecrets.shape),
   },
 
   pushRepoMirror: {

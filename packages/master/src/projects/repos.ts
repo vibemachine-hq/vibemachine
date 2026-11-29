@@ -4,6 +4,7 @@
  * A code repo added without a remote is created in the git provider; removing a repo never deletes the remote.
  */
 import type { Project, Repo, RepoCreate, RepoPatch, RepoPushToken, RepoPushTokenDelete } from '@vibem/shared';
+import type { ResolvedRepoInput } from './repo-secrets.js';
 
 /** Token label of the owner's push token (task 330); distinct from the run tokens of the same machine account. */
 const PUSH_TOKEN_NAME = 'vibem-owner-push';
@@ -36,7 +37,7 @@ export interface RepoServiceOptions {
   secrets?: SecretLookup;
 }
 
-type RepoCreateInput = Omit<RepoCreate, 'role'> & { role?: RepoCreate['role'] };
+type RepoCreateInput = ResolvedRepoInput<Omit<RepoCreate, 'role'>> & { role?: RepoCreate['role'] };
 
 export class RepoService {
   constructor(private readonly opts: RepoServiceOptions) {}
@@ -130,7 +131,7 @@ export class RepoService {
     });
   }
 
-  async update(project: Project, repo: Repo, patch: RepoPatch, actor: string): Promise<Repo> {
+  async update(project: Project, repo: Repo, patch: ResolvedRepoInput<RepoPatch>, actor: string): Promise<Repo> {
     const others = this.repos.list(project.id).filter((r) => r.id !== repo.id);
     const values = stripUndefined(patch);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).

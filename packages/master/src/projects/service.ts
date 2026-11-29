@@ -1,4 +1,5 @@
 import type { Project, ProjectAction, ProjectCreate, ProjectPatch, ProjectStatus, RepoCreate } from '@vibem/shared';
+import type { ResolvedRepoInput } from './repo-secrets.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { isDeployKeySecret } from '../git/ssh.js';
@@ -134,9 +135,10 @@ export function checkMirrorCredentials(
   }
 }
 
-type ProjectCreateInput = Omit<ProjectCreate, 'repos'> & { repos?: RepoCreate[] | undefined };
+type ResolvedRepoCreate = ResolvedRepoInput<RepoCreate>;
+type ProjectCreateInput = Omit<ProjectCreate, 'repos'> & { repos?: ResolvedRepoCreate[] | undefined };
 
-interface PlannedRepo extends RepoCreate {
+interface PlannedRepo extends ResolvedRepoCreate {
   name: string;
   role: 'workspace' | 'code' | 'reference';
   /** Created in the git provider (no explicit remote given). */
@@ -379,7 +381,7 @@ export function repoPathProblem(path: string, others: readonly string[]): string
 }
 
 /** Repos of a new project: the given ones plus a workspace repo when none is listed. */
-function planRepos(input: RepoCreate[]): PlannedRepo[] {
+function planRepos(input: ResolvedRepoCreate[]): PlannedRepo[] {
   const out: PlannedRepo[] = [];
   const names = new Set<string>();
   const paths = new Set<string>();

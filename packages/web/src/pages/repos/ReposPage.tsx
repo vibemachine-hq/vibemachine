@@ -15,6 +15,7 @@ import { ago } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { useGitProvider, useGitProviders } from '../../ui/git.js';
 import { repoBody, repoForm, repoHosting, REPO_ROLE_HINT, type RepoForm } from './model.js';
 
@@ -83,11 +84,23 @@ export function ReposPage({ project }: { project: Project }) {
   const [editing, setEditing] = useState<{ repo: Repo | null } | null>(null);
   const [removing, setRemoving] = useState<Repo | null>(null);
   const qc = useQueryClient();
+  const secrets = useSecrets();
+  const [deleteSecrets, setDeleteSecrets] = useState(true);
+  // Its credentials that were created from pasted values and nothing else uses (task VM-68): offered for deletion.
+  const owned = removing ? ownedRepoSecrets(removing, project.slug, secrets.data) : [];
   const del = useMutation({
-    mutationFn: (r: Repo) => api.ops.deleteRepo({ params: { id: project.id, repo: r.id } }, { ifVersion: r.version }),
+    mutationFn: (r: Repo) =>
+      api.ops.deleteRepo(
+        {
+          params: { id: project.id, repo: r.id },
+          ...(owned.length && deleteSecrets ? { query: { delete_secret: true } } : {}),
+        },
+        { ifVersion: r.version },
+      ),
     onSuccess: () => {
       setRemoving(null);
       void qc.invalidateQueries({ queryKey: ['repos'] });
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY });
     },
   });
   const repos = q.data ?? [];
@@ -120,7 +133,10 @@ export function ReposPage({ project }: { project: Project }) {
                 repo={r}
                 project={project}
                 onEdit={() => setEditing({ repo: r })}
-                onRemove={() => setRemoving(r)}
+                onRemove={() => {
+                  setDeleteSecrets(true);
+                  setRemoving(r);
+                }}
               />
             </li>
           ))}
@@ -142,11 +158,39 @@ export function ReposPage({ project }: { project: Project }) {
           }
         >
           <p>Runs stop cloning it. The remote repository itself is not deleted.</p>
+          {owned.length ? (
+            <label className="mt-3 flex items-start gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deleteSecrets}
+                onChange={(e) => setDeleteSecrets(e.target.checked)}
+              />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {'Also delete '}
+                <span className="font-mono">{owned.join(', ')}</span> from the vault (created from pasted credentials;
+                nothing else uses {owned.length === 1 ? 'it' : 'them'})
+              </span>
+            </label>
+          ) : null}
           {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
         </Dialog>
       ) : null}
     </div>
   );
+}
+
+/** The repo's credential / mirror credentials auto-created for it that no other user references. */
+export function ownedRepoSecrets(repo: Repo, slug: string, secrets: readonly Secret[] | undefined): string[] {
+  const id = `${slug}/${repo.name}`;
+  const names = [repo.credential, ...repo.mirrors.map((m) => m.credential)].filter((n): n is string => !!n);
+  return [...new Set(names)].filter((name) => {
+    const meta = secrets?.find((s) => s.name === name);
+    if (!meta?.created_for) return false;
+    return (meta.used_by ?? []).every(
+      (u) => (u.kind === 'repo' && u.id === id) || (u.kind === 'repo_mirror' && u.id.startsWith(`${id}/`)),
+    );
+  });
 }
 
 function isSsh(remote: string): boolean {
@@ -310,10 +354,6 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
   const qc = useQueryClient();
   const [form, setForm] = useState<RepoForm>(repoForm(repo));
   const set = <K extends keyof RepoForm>(k: K, v: RepoForm[K]) => setForm((f) => ({ ...f, [k]: v }));
-  const secrets = useQuery({
-    queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
-  });
   const body = repoBody(form, repo);
   const save = useMutation({
     mutationFn: () =>
@@ -325,6 +365,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
         : api.ops.createRepo({ params: { id: project.id }, body: body as never }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['repos'] });
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted credential created or rotated a secret
       onClose();
     },
   });
@@ -414,32 +455,32 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
             className={`${input} font-mono`}
           />
         </Labeled>
-        <Labeled
-          label="Credential (vault secret)"
-          hint={
-            ssh
-              ? 'SSH remotes use the project deploy key below.'
-              : 'For generic http(s) remotes: user:password or a token.'
-          }
-        >
-          <select
-            aria-label="Credential"
-            value={form.credential}
-            disabled={ssh}
-            onChange={(e) => set('credential', e.target.value)}
-            className={input}
-          >
-            <option value="">none</option>
-            {(secrets.data ?? [])
-              // deploy keys are SSH keys, not http credentials (task 344)
-              .filter((s) => !s.name.toUpperCase().startsWith('VIBEM_DEPLOY_KEY_'))
-              .map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name}
-                </option>
-              ))}
-          </select>
-        </Labeled>
+        {ssh ? (
+          <Note>SSH remotes use the project deploy key below, not a credential.</Note>
+        ) : (
+          <div className="flex min-w-0 flex-col gap-1">
+            <SecretField
+              label="Credential"
+              current={form.credential || null}
+              value={form.credentialValue ? { value: form.credentialValue } : null}
+              placeholder="Paste user:password or a token"
+              hint="For generic http(s) remotes: user:password or a token. Only the node uses it."
+              onChange={(v) => {
+                if (v === null) set('credentialValue', '');
+                else if (typeof v === 'string') setForm((f) => ({ ...f, credential: v, credentialValue: '' }));
+                else if ('secret' in v) setForm((f) => ({ ...f, credential: v.secret, credentialValue: '' }));
+                else set('credentialValue', v.value);
+              }}
+            />
+            {form.credential ? (
+              <span>
+                <Button onClick={() => setForm((f) => ({ ...f, credential: '', credentialValue: '' }))}>
+                  Remove credential
+                </Button>
+              </span>
+            ) : null}
+          </div>
+        )}
         {error ? <p className="text-red">{error}</p> : null}
       </div>
     </Dialog>

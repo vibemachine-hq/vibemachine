@@ -87,4 +87,30 @@ describe('vibem git provider', () => {
     expect(rm.out).toBe('removed git provider g2\ndeleted secret GITEA_TOKEN_G2_LAN');
     expect((await vibem(['secret', 'ls'])).out).not.toContain('GITEA_TOKEN_G2_LAN');
   });
+
+  it('repo add --credential-value - stores a pasted credential as REPO_<PROJECT>_<REPO> (VM-68)', async () => {
+    expect((await vibem(['project', 'new', 'Cred', '--git-provider', 'builtin'])).code).toBe(0);
+    const bad = await vibem([
+      'repo',
+      'add',
+      'lib',
+      '-p',
+      'cred',
+      '--remote',
+      'https://g.test/lib.git',
+      '--credential-value',
+      'u:p',
+    ]);
+    expect(bad.code).toBe(2);
+    const add = await vibem(
+      ['repo', 'add', 'lib', '-p', 'cred', '--remote', 'https://g.test/lib.git', '--credential-value', '-'],
+      'bob:pasted-0123456789\n',
+    );
+    expect(add.code, add.err).toBe(0);
+    expect(add.out).not.toContain('pasted-0123456789');
+    expect((await vibem(['secret', 'ls'])).out).toMatch(/REPO_CRED_LIB\s+v1\s+global\s+used by repo cred\/lib\s+auto/);
+    const set = await vibem(['repo', 'set', 'lib', '-p', 'cred', '--credential-value', '-'], 'bob:rotated-0123456789');
+    expect(set.code, set.err).toBe(0);
+    expect((await vibem(['secret', 'ls'])).out).toMatch(/REPO_CRED_LIB\s+v2\s/);
+  });
 });

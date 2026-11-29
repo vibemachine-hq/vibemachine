@@ -107,8 +107,11 @@ export const RepoMirror = named(
   }),
 );
 export type RepoMirror = z.infer<typeof RepoMirror>;
+/** A mirror on write: `credential` may be pasted (`{"value"}`) or picked (`{"secret"}`) in place (task VM-68). */
+export const RepoMirrorInput = RepoMirror.extend({ credential: SecretInput.nullable().default(null) });
+export type RepoMirrorInput = z.infer<typeof RepoMirrorInput>;
 const RepoMirrors = z
-  .array(RepoMirror)
+  .array(RepoMirrorInput)
   .max(10)
   .refine((ms) => new Set(ms.map((m) => m.name.toLowerCase())).size === ms.length, {
     message: 'mirror names must be unique',
@@ -165,7 +168,8 @@ export const RepoCreate = named(
     push_deny: RemoteNames.optional(),
     agent_branch_pattern: AgentBranchPattern.optional(),
     merge_to: BranchName.optional(),
-    credential: SecretRef.nullable().optional(),
+    /** A vault secret name, or `{"value"}` / `{"secret"}` (inline secrets, task VM-68; owner only). */
+    credential: SecretInput.nullable().optional(),
     mirrors: RepoMirrors.optional(),
   }),
 );
@@ -184,7 +188,7 @@ export const RepoPatch = named(
       push_deny: RemoteNames,
       agent_branch_pattern: AgentBranchPattern,
       merge_to: BranchName,
-      credential: SecretRef.nullable(),
+      credential: SecretInput.nullable(),
       mirrors: RepoMirrors,
     })
     .partial(),

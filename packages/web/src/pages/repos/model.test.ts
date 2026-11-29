@@ -31,6 +31,14 @@ describe('repo form (task 339)', () => {
     });
   });
 
+  it('a pasted credential is sent as {value} (VM-68)', () => {
+    const f = repoForm(null);
+    expect(repoBody({ ...f, name: 'lib', credentialValue: 'u:p' }, null)).toMatchObject({
+      credential: { value: 'u:p' },
+    });
+    expect(repoBody({ ...repoForm(repo), credentialValue: 'new' }, repo)).toEqual({ credential: { value: 'new' } });
+  });
+
   it('an edit sends changed fields; clearing the credential sends null', () => {
     const f = repoForm(repo);
     expect(repoBody(f, repo)).toEqual({});

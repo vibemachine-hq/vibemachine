@@ -1256,3 +1256,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   setting is `setting:<path>` (`setting:project:<slug>:<path>` for a project layer). Secrets found by `POST /mcp/import`
   are now marked `created_for = mcp_server:<name>` too, so they show as used and can be cleaned up. Automation webhook
   `secret` (an automation action, not a gate hook) is left for a follow-up.
+- **2026-11-29 — Inline secrets for repo and mirror credentials (task VM-68).** Resolved in the routes (which already
+  allow credentials and mirrors to the owner only) before the services see the input; the services get names
+  (`ResolvedRepoInput`). A name input is passed through unchanged so the service keeps refusing deploy keys (400) before
+  checking existence (404); a pasted value on an ssh remote is refused before it is stored. Owner keys are
+  `repo:<slug>/<repo>` / `repo_mirror:<slug>/<repo>/<mirror>`; for `POST /projects` the slug is `slugify(name)` (a
+  suffixed slug only means a later rotation creates a new secret). Renaming a repo has the same effect (the old secret
+  then shows as unused). Mirrors stay CLI/API-edited (the web lists them); `vibem repo add|set --credential-value -`.

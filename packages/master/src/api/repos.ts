@@ -4,7 +4,8 @@ import { HttpError } from '../errors.js';
 import type { Repositories } from '../db/index.js';
 import { enqueueMirrorPush, knownHostView, type DeployKeys, type KnownHosts } from '../git/index.js';
 import type { JobService } from '../jobs/index.js';
-import type { RepoService } from '../projects/index.js';
+import { repoSecretNames, resolveRepoSecrets, type RepoService } from '../projects/index.js';
+import type { InlineSecrets } from '../secrets/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -16,11 +17,12 @@ export function registerRepoRoutes(
   service: RepoService,
   jobs?: Pick<JobService, 'enqueue'>,
   ssh?: { deployKeys?: DeployKeys; knownHosts?: KnownHosts; repos: Pick<Repositories, 'knownHosts'> },
+  inline?: InlineSecrets,
 ): void {
   // Mirrors are push targets outside the provider and a repo's credential/remote decide where the node sends a vault
   // secret or a push token: only the owner sets them (tasks 335, 337). Clearing a credential stays open to controllers.
   const ownerOnly = (
-    body: { mirrors?: unknown; credential?: string | null; remote?: string },
+    body: { mirrors?: unknown; credential?: unknown; remote?: string },
     principal: { grant?: { kind: string } } | null,
     update: boolean,
   ) => {
@@ -47,13 +49,17 @@ export function registerRepoRoutes(
   });
   registerRoute(api, routes.createRepo, deps, ({ params, body, principal }) => {
     ownerOnly(body, principal, false);
-    return service.create(project(params.id), body, actorOf(principal));
+    const p = project(params.id);
+    const actor = actorOf(principal);
+    return service.create(p, resolveRepoSecrets(body, { inline, project: p.slug, actor }), actor);
   });
   registerRoute(api, routes.getRepo, deps, ({ params }) => service.load(project(params.id), params.repo));
   registerRoute(api, routes.updateRepo, deps, ({ params, body, principal, expectVersion }) => {
     ownerOnly(body, principal, true);
     const p = project(params.id);
-    return service.update(p, expectVersion(service.load(p, params.repo)), body, actorOf(principal));
+    const current = expectVersion(service.load(p, params.repo));
+    const actor = actorOf(principal);
+    return service.update(p, current, resolveRepoSecrets(body, { inline, project: p.slug, current, actor }), actor);
   });
   registerRoute(api, routes.createRepoPushToken, deps, ({ params }) => {
     const p = project(params.id);
@@ -71,10 +77,18 @@ export function registerRepoRoutes(
     const { job } = enqueueMirrorPush(jobs, repo, mirror, body.branch ?? repo.merge_to, 'owner');
     return { job_id: job.id, job };
   });
-  registerRoute(api, routes.deleteRepo, deps, ({ params, principal, expectVersion }) => {
+  registerRoute(api, routes.deleteRepo, deps, ({ params, query, principal, expectVersion }) => {
     const p = project(params.id);
-    service.delete(p, expectVersion(service.load(p, params.repo)), actorOf(principal));
-    return { ok: true as const };
+    const repo = expectVersion(service.load(p, params.repo));
+    const actor = actorOf(principal);
+    service.delete(p, repo, actor);
+    // Its credentials created from pasted values, now unused: reported, deleted on request by the owner (VM-68).
+    const unused = inline?.unused(repoSecretNames(repo)) ?? [];
+    const deleted =
+      query.delete_secret === true && principal?.grant?.kind === 'owner' && unused.length
+        ? inline!.deleteUnused(unused, actor)
+        : [];
+    return { ok: true as const, unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
   });
 
   // SSH deploy keys and pinned host keys (task 323).
