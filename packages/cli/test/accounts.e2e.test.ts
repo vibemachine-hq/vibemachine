@@ -58,4 +58,16 @@ describe('vibem account', () => {
     expect(r.err).toMatch(/no connected node holds a login of account codex-r/);
     expect((await run(['account', 'refresh'])).code).toBe(2);
   });
+
+  it('setup-token: start needs a node (409, exit 1); finish validates its flags; an unknown login is 404', async () => {
+    const start = await run(['account', 'setup-token', 'start']);
+    expect(start.code).toBe(1);
+    expect(start.err).toMatch(/no connected node can run "Log in here"/);
+    const login = '01JZ0000000000000000000001';
+    expect((await run(['account', 'setup-token', 'finish', login, '--name', 'x'])).code).toBe(2);
+    expect((await run(['account', 'setup-token', 'finish', login, '--code', 'a#b'])).code).toBe(2);
+    const missing = await run(['account', 'setup-token', 'finish', login, '--code', 'a#b', '--name', 'claude-new']);
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/not waiting/);
+  });
 });

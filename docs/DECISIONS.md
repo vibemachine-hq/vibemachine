@@ -1205,3 +1205,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   pruned on the next write instead of hooking every status change. The sidebar's "Recent" order (recently opened) is
   per browser; the open project's own visit does not move it, so the sidebar never shifts while a project page loads.
   The Projects list shows pinned projects first at every width (not only on phones), regardless of the sort.
+- 2026-11-29 (agent, task 545): **Claude "Log in here" relays `claude setup-token` through a node; the CLI runs in a
+  pty from util-linux `script`.** Claude Code 2.1's `setup-token` is an Ink app that needs a terminal: under `script
+  -qfec "stty cols 500 …; exec claude setup-token"` it prints the authorize URL (an OSC 8 hyperlink, spaces drawn as
+  cursor moves) and waits at "Paste code here"; the node strips the escapes, finds the URL, writes the code and Enter
+  through the container's stdin and scans for `sk-ant-oat…`. Verified up to the URL with the real CLI 2.1.325 (fresh
+  `HOME`, no sign-in); the code → token half follows the documented flow and is covered by a mock built from the
+  recorded screen — the first real sign-in with the owner present confirms it (rule 5). The token travels node →
+  master under the run-secrets rule (TLS/loopback or the owner's insecure opt-in). Protocol bumped to 23, so
+  protocol-21 nodes fall out of the N-1 window. The account target is checked before the code is sent because a code
+  works only once; a refused code ends the login (start again).

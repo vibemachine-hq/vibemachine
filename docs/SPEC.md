@@ -1762,8 +1762,17 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   (the limits refresh of task 541: one tiny call, the bars fill from the provider). The token/key is sent as
   `credential` and stored by the master as vault secret `VIBEM_ACCOUNT_<NAME>` (no project scope, so runs never get it
   as a project secret; Settings › Secrets marks it "used by account X"; deleted with the account). A re-login of a vault
-  account (inbox item, account menu) pastes a fresh token into the same dialog (`PATCH credential`). Relaying `claude
-  setup-token` through a node ("Log in here") is task 545.
+  account (inbox item, account menu) pastes a fresh token into the same dialog (`PATCH credential`).
+- **Claude "Log in here"** (task 545, the default Claude method in the wizard and the re-login dialog): the master asks
+  a connected node (protocol ≥ 23, over TLS or loopback unless `VIBEM_NODE_SECRETS_INSECURE=1`) to run `claude
+  setup-token` in a throwaway run-image container — inside a pty from util-linux `script` (the CLI is an Ink app),
+  `HOME=/tmp`, no account mounted, 512 MB, at most 3 per node, stopped after 15 min — and relays the authorize URL it
+  prints. The owner signs in in a new tab and pastes the code shown; the master checks the target first (a new Claude
+  subscription account's name is free, or an existing account is a Claude subscription — the code works only once),
+  the node types the code into the CLI and returns the long-lived token **to the master only**, which stores it with
+  the `credential` semantics above (new `VIBEM_ACCOUNT_<NAME>`, or the re-login account's own secret keeping its
+  scope). The token never reaches the browser, a log, an event or the activity feed. A refused code ends the login
+  (400 `bad_code`: start again). "Paste a setup token" stays as the fallback for masters without a suitable node.
 - **Codex with ChatGPT login**: **one independent login per node** via device code — owner clicks "Log in account X
   on node Y" (UI/CLI/inbox); the node runs `codex login --device-auth` in a throwaway container writing to
   `accounts/<id>/`; the master relays the verification URL + code to the owner. Single writer per node (locks/).

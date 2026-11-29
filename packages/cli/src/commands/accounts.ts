@@ -170,6 +170,64 @@ export const accountCommands: Command[] = [
     },
   },
   {
+    path: ['account', 'setup-token', 'start'],
+    summary:
+      'Claude "Log in here": a node runs `claude setup-token` and prints a sign-in URL; then `vibem account ' +
+      'setup-token finish <login> --code … (--name <new> | --account <a>)`',
+    options: {
+      node: { type: 'string', value: '<node>', description: 'node to run it on (default: one that can)' },
+    },
+    async run(ctx) {
+      const node = ctx.str('node');
+      const r = await ctx.call('startSetupToken', { body: node ? { node } : {} });
+      ctx.print(r, () => [
+        `Sign in with the Claude subscription (running on ${r.node_name}, expires ${r.expires_at}):`,
+        `  ${r.url}`,
+        `Then: vibem account setup-token finish ${r.login_id} --code <code> --name <new account>`,
+        `  (or --account <existing Claude account> to replace its token)`,
+      ]);
+    },
+  },
+  {
+    path: ['account', 'setup-token', 'finish'],
+    summary: 'finish a Claude "Log in here" with the code shown after sign-in; the token goes straight into the vault',
+    args: [{ name: 'login', required: true }],
+    options: {
+      code: { type: 'string', value: '<code>', description: 'the code from the sign-in page (required)' },
+      name: { type: 'string', value: '<name>', description: 'create a new Claude subscription account' },
+      account: { type: 'string', value: '<a>', description: 'replace the token of an existing Claude account' },
+      priority: { type: 'string', value: '<n>', description: 'pool order of a new account' },
+      projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'restrict a new account' },
+    },
+    async run(ctx) {
+      const code = ctx.str('code');
+      const name = ctx.str('name');
+      const account = ctx.str('account');
+      if (!code) throw new UsageError('--code is required', ctx.command);
+      if ((name === undefined) === (account === undefined)) {
+        throw new UsageError('give exactly one of --name (new account) and --account (re-login)', ctx.command);
+      }
+      const priority = ctx.str('priority');
+      const projects = projectList(ctx) ?? [];
+      const r = await ctx.call('finishSetupToken', {
+        params: { login_id: ctx.arg('login') as string },
+        body: {
+          code,
+          ...(account !== undefined
+            ? { account }
+            : {
+                create: {
+                  name: name!,
+                  ...(priority !== undefined ? { priority: Number(priority) } : {}),
+                  ...(projects.length ? { allowed_projects: projects } : {}),
+                },
+              }),
+        },
+      });
+      ctx.print(r, () => [`Account ${r.name}: Claude token stored in the vault (${r.secret}).`]);
+    },
+  },
+  {
     path: ['account', 'add'],
     summary:
       'register an account: --secret NAME for a vault credential (Claude setup-token or API key), ' +
