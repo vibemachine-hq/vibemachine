@@ -36,6 +36,7 @@ function setup(opts: { dataDir?: string | null; version?: string } = {}) {
       },
       events: { publish: (e: { type: string; summary?: string }) => events.push(e) } as never,
       tickMs: 3_600_000,
+      startDelayMs: 0,
     });
   return {
     make,
@@ -108,6 +109,28 @@ describe('DoctorService', () => {
     expect(again.state().report).toMatchObject({ status: 'fail', trigger: 'manual' });
     await again.run('daily');
     expect(t.items).toHaveLength(1);
+  });
+
+  it('the first scheduled look waits startDelayMs; a run still in flight at stop records nothing', async () => {
+    const t = setup();
+    const delayed = new DoctorService({ deps: t.deps, checks: [], startDelayMs: 50, tickMs: 3_600_000 });
+    delayed.start();
+    expect(delayed.state().running).toBe(false);
+    await new Promise((r) => setTimeout(r, 80));
+    await delayed.idle();
+    expect(delayed.state().report?.trigger).toBe('upgrade');
+    delayed.stop();
+    let release!: () => void;
+    const slow = new DoctorService({
+      deps: t.deps,
+      checks: [{ id: 'slow', title: 'slow', run: () => new Promise((r) => (release = () => r([]))) }],
+      startDelayMs: 0,
+    });
+    slow.start();
+    slow.stop();
+    release();
+    await slow.idle();
+    expect(slow.state().report).toBeNull();
   });
 
   it('concurrent runs share one execution', async () => {

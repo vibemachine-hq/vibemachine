@@ -28,6 +28,8 @@ export interface DoctorServiceOptions {
    *  looks every `tickMs` (default 15 min). */
   intervalMs?: () => number;
   tickMs?: number;
+  /** Delay of the first scheduled look after `start()` (default 60 s): startup and tests stay quick. */
+  startDelayMs?: number;
   onError?: (err: unknown) => void;
 }
 
@@ -40,6 +42,9 @@ export class DoctorService {
   private report: DoctorReport | null;
   private running: Promise<DoctorReport> | null = null;
   private timer: NodeJS.Timeout | undefined;
+  private first: NodeJS.Timeout | undefined;
+  /** Set by `stop()`: a run still in flight then records nothing (the database may be closed). */
+  private stopped = false;
 
   constructor(private readonly opts: DoctorServiceOptions) {
     this.report = this.load();
@@ -91,6 +96,7 @@ export class DoctorService {
       counts,
       checks,
     };
+    if (this.stopped) return report;
     this.report = report;
     if (this.file) {
       try {
@@ -156,14 +162,23 @@ export class DoctorService {
       const trigger = due();
       if (trigger && !this.running) this.run(trigger).catch((err: unknown) => this.opts.onError?.(err));
     };
-    tick();
+    this.stopped = false;
+    const delay = this.opts.startDelayMs ?? 60_000;
+    if (delay <= 0) tick();
+    else {
+      this.first = setTimeout(tick, delay);
+      this.first.unref();
+    }
     this.timer = setInterval(tick, this.opts.tickMs ?? 15 * 60_000);
     this.timer.unref();
   }
 
+  /** Stops the schedule without waiting for a run in flight (shutdown stays quick); that run records nothing. */
   stop(): void {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
-    this.timer = undefined;
+    if (this.first) clearTimeout(this.first);
+    this.timer = this.first = undefined;
   }
 
   /** Waits for a run in progress (tests, shutdown). */

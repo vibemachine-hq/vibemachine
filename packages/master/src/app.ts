@@ -1298,10 +1298,7 @@ export async function buildApp({
     : undefined;
   if (doctor && schedulerEnabled) {
     app.addHook('onReady', async () => doctor.start());
-    app.addHook('preClose', async () => {
-      doctor.stop();
-      await doctor.idle();
-    });
+    app.addHook('preClose', async () => doctor.stop());
   }
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);
