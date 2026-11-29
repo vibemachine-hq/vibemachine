@@ -27,6 +27,7 @@ import { named } from './registry.js';
 import { RunControlAction } from './run.js';
 import { RunSkill } from './skill.js';
 import { TerminalKind } from './terminal.js';
+import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -684,6 +685,12 @@ export const NodeRunStartMessage = z.object({
      * repo, inside the run's container (`git add -A`, other repos excluded). Older nodes ignore it.
      */
     autocommit: z.boolean().optional(),
+    /**
+     * Attachments of the message that starts or resumes the session (protocol 22, task 537): saved into the workspace
+     * at their `path` before the CLI starts; images also go to the CLI as image input. Older nodes ignore them (the
+     * master sends none to them).
+     */
+    attachments: z.array(NodeAttachment).max(ATTACHMENT_MAX_FILES).optional(),
     branch: z.string().min(1).max(255),
     max_run_minutes: z
       .int()
@@ -873,8 +880,11 @@ export const NodeRunSteerMessage = z.object({
   type: z.literal('run.steer'),
   request_id: z.string().min(1).max(64),
   run_id: Ulid,
-  text: z.string().min(1).max(4000),
+  /** The owner's text (≤ 4000) plus the note about attachments (task 537). */
+  text: z.string().min(1).max(8000),
   by: z.string().max(200),
+  /** Protocol 22 (task 537): saved into the workspace; images go to the CLI as image content. */
+  attachments: z.array(NodeAttachment).max(ATTACHMENT_MAX_FILES).optional(),
 });
 export type NodeRunSteerMessage = z.infer<typeof NodeRunSteerMessage>;
 
@@ -884,6 +894,8 @@ export const NodeRunInputMessage = z.object({
   request_id: z.string().min(1).max(64),
   run_id: Ulid,
   text: z.string().min(1).max(100_000),
+  /** Protocol 22 (task 537): saved into the workspace; images go to the CLI as image content. */
+  attachments: z.array(NodeAttachment).max(ATTACHMENT_MAX_FILES).optional(),
 });
 export type NodeRunInputMessage = z.infer<typeof NodeRunInputMessage>;
 

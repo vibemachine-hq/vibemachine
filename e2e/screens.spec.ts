@@ -988,3 +988,194 @@ test('provisioning: approve the plan, then the dangerous step on its own (task 5
   expect(detail.plan.steps.map((s) => s.status)).toEqual(['approved', 'approved', 'approved', 'approved']);
   expect(w.problems).toEqual([]);
 });
+
+// ── Chat attachments (task 537) ────────────────────────────────────────────────────────────────────────────────
+// The seeded master has no node, so the message route is intercepted: the test checks what the composer sends and
+// feeds the stored refs back as the master would (a `run.input` event with attachments, artifact content). That the
+// CLI receives the image as a stream-json image block is covered by packages/master/test/attachments.e2e.test.ts.
+
+interface SentMessage {
+  text: string;
+  attachments?: { name: string; mime?: string; data: string }[];
+}
+
+/** Intercepts `POST …/controller` (records the body, answers with the session) and plays the master's side back. */
+async function interceptController(page: Page): Promise<{ sent: () => SentMessage | null }> {
+  let sent: SentMessage | null = null;
+  const session = await api<{ id: string; project_id: string }>(page, '/projects/shop/controller');
+  await page.route('**/api/v1/projects/*/controller', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    sent = r.request().postDataJSON() as SentMessage;
+    await r.fulfill({ json: session });
+  });
+  await page.route('**/api/v1/activity?*', async (r) => {
+    const url = new URL(r.request().url());
+    if (!sent || url.searchParams.get('type') !== 'run.input' || url.searchParams.get('run') !== session.id) {
+      return r.fallback();
+    }
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const msg: SentMessage = sent;
+    body.items.unshift({
+      ...body.items[0],
+      id: '01M8E2E0000000000000000E01',
+      ts: new Date().toISOString(),
+      actor: 'owner',
+      data: {
+        text: msg.text,
+        attachments: (msg.attachments ?? []).map((a, i) => ({
+          artifact_id: `01M8E2E00000000000000ART${i}`,
+          name: `153012-${a.name}`,
+          mime: a.mime ?? 'application/octet-stream',
+          size: Buffer.from(a.data, 'base64').length,
+          kind: (a.mime ?? '').startsWith('image/') ? 'image' : 'file',
+          path: `attachments/2026-11-29/153012-${a.name}`,
+        })),
+      },
+    });
+    await r.fulfill({ response: res, json: body });
+  });
+  await page.route('**/api/v1/artifacts/*/content', async (r) => {
+    const m = /ART(\d+)\/content/.exec(r.request().url());
+    const a = m && sent?.attachments?.[Number(m[1])];
+    if (!a) return r.fallback();
+    await r.fulfill({ body: Buffer.from(a.data, 'base64'), contentType: a.mime ?? 'application/octet-stream' });
+  });
+  return { sent: () => sent };
+}
+
+/** Pastes a generated PNG (`w`×`h`, drawn noise so it does not compress away) into the composer's textarea. */
+async function pastePng(page: Page, w: number, h: number): Promise<void> {
+  await page.evaluate(
+    async ([width, height]) => {
+      const c = document.createElement('canvas');
+      c.width = width!;
+      c.height = height!;
+      const g = c.getContext('2d')!;
+      g.fillStyle = '#f4f1ea';
+      g.fillRect(0, 0, width!, height!);
+      g.fillStyle = '#d9541e';
+      g.fillRect(0, 0, width!, Math.round(height! / 6));
+      for (let i = 0; i < 40; i++) {
+        g.fillStyle = `hsl(${(i * 37) % 360} 60% 60%)`;
+        g.fillRect((i * 53) % width!, (i * 97) % height!, width! / 8, height! / 10);
+      }
+      g.fillStyle = '#222';
+      g.font = `${Math.round(height! / 8)}px sans-serif`;
+      g.fillText('Checkout error 500', width! / 10, height! / 2);
+      const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/png'));
+      const dt = new DataTransfer();
+      dt.items.add(new File([blob], 'image.png', { type: 'image/png' }));
+      const ta = document.querySelector('textarea[aria-label="Message"]')!;
+      ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    },
+    [w, h],
+  );
+}
+
+test('chat attachments: paste a PNG and drop a log into the controller composer, send, see them in the transcript (task 537)', async ({
+  page,
+}, info) => {
+  test.skip(
+    info.project.name === 'phone',
+    'paste and drag & drop are desktop gestures; the phone picker has its own test',
+  );
+  const w = watch(page);
+  const ctl = await interceptController(page);
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const box = page.locator('textarea[aria-label="Message"]');
+  await box.click();
+  await pastePng(page, 640, 400);
+  await expect(page.getByTestId('attachment-thumb')).toHaveCount(1);
+  // Drag a log file onto the composer.
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['npm ERR! code 1\nnpm ERR! missing script: build\n'], 'build.log', { type: 'text/plain' }));
+    const form = document.querySelector('textarea[aria-label="Message"]')!.closest('form')!;
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      form.dispatchEvent(new DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
+    }
+  });
+  const tray = page.getByLabel('Attachments');
+  await expect(tray.getByText('build.log')).toBeVisible();
+  await expect(tray.getByText(/^pasted-\d{4}-\d{2}-\d{2}-\d{6}\.png$/)).toBeVisible();
+  await box.fill('Why does the checkout build fail?');
+  await check(page, w, info, 'chat-attachments-composer');
+  // Remove works before sending: drop the log, add it again.
+  await tray.getByRole('button', { name: 'Remove build.log' }).click();
+  await expect(tray.getByText('build.log')).toHaveCount(0);
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File(['npm ERR! code 1\nnpm ERR! missing script: build\n'], 'build.log', { type: 'text/plain' }));
+    const form = document.querySelector('textarea[aria-label="Message"]')!.closest('form')!;
+    form.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(tray.getByText('build.log')).toBeVisible();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => ctl.sent()).not.toBeNull();
+  const sent = ctl.sent()!;
+  expect(sent.text).toBe('Why does the checkout build fail?');
+  expect(sent.attachments!.map((a) => [a.mime, a.name.replace(/\d/g, '0')])).toEqual([
+    ['image/png', 'pasted-0000-00-00-000000.png'],
+    ['text/plain', 'build.log'],
+  ]);
+  expect(Buffer.from(sent.attachments![0]!.data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+  expect(Buffer.from(sent.attachments![1]!.data, 'base64').toString()).toContain('missing script: build');
+  // Sent: the composer is empty again, the transcript shows the image inline and the log as a chip.
+  await expect(page.getByTestId('attachment-thumb')).toHaveCount(0);
+  const image = page.getByTestId('owner-image').first();
+  await expect(image).toBeVisible();
+  expect(await image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(640);
+  await expect(page.getByRole('link', { name: /153012-build\.log/ })).toBeVisible();
+  await image.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'chat-attachments-sent');
+});
+
+test('chat attachments: an oversized image is downscaled in the browser before sending (task 537)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'one downscale check is enough');
+  const w = watch(page);
+  const ctl = await interceptController(page);
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  await page.locator('textarea[aria-label="Message"]').click();
+  await pastePng(page, 3200, 1800);
+  const thumb = page.getByLabel('Attachments').locator('li').first();
+  await expect(thumb).toContainText('downscaled from 3200×1800');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => ctl.sent()).not.toBeNull();
+  const [img] = ctl.sent()!.attachments!;
+  const size = await page.evaluate(async (data) => {
+    const bmp = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    return [bmp.width, bmp.height];
+  }, img!.data);
+  expect(size).toEqual([2000, 1125]);
+  expect(Buffer.from(img!.data, 'base64').length).toBeLessThanOrEqual(5 * 1024 * 1024);
+  expect(w.problems).toEqual([]);
+});
+
+test('chat attachments: the phone composer has the photo and file pickers (task 537)', async ({ page }, info) => {
+  test.skip(info.project.name === 'desktop', 'the phone layout');
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  // The camera/gallery picker takes images only; the paperclip takes any file.
+  await expect(page.getByTestId('attach-photos')).toHaveAttribute('accept', 'image/*');
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  await page.getByTestId('attach-photos').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: png });
+  await page
+    .getByTestId('attach-files')
+    .setInputFiles({ name: 'server.log', mimeType: 'text/plain', buffer: Buffer.from('GET /checkout 500\n') });
+  const tray = page.getByLabel('Attachments');
+  await expect(tray.getByTestId('attachment-thumb')).toHaveCount(1);
+  await expect(tray.getByText('server.log')).toBeVisible();
+  // Both pickers are touch-sized (44 px) next to the message box.
+  const pick = await page.getByRole('button', { name: 'Attach a photo' }).boundingBox();
+  expect(pick!.height).toBeGreaterThanOrEqual(44);
+  await check(page, w, info, 'chat-attachments-phone');
+});

@@ -84,6 +84,22 @@ describe('ClaudeCodeAdapter.command', () => {
     expect(msg.message.content).toMatch(/^\[Message from the owner while you work[^\]]*\]\nskip the "e2e" suite$/);
   });
 
+  it('attached images become base64 image blocks after the text (prompt, messages, steer; task 537)', () => {
+    const img = { mediaType: 'image/png', data: 'iVBORw0KGgo=', path: '/ws/attachments/2026-11-29/a.png' };
+    const block = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } };
+    const cmd = adapter.command({ runId: 'R', prompt: 'look', model: 'm', effort: 'low', cwd: '/ws', images: [img] });
+    expect(JSON.parse(cmd.stdin!)).toEqual({
+      type: 'user',
+      message: { role: 'user', content: [{ type: 'text', text: 'look' }, block] },
+    });
+    const msg = JSON.parse(adapter.userMessage('and this', [img, img])) as { message: { content: unknown[] } };
+    expect(msg.message.content).toEqual([{ type: 'text', text: 'and this' }, block, block]);
+    const steer = JSON.parse(adapter.steer('see', [img])) as { message: { content: { type: string }[] } };
+    expect(steer.message.content.map((c) => c.type)).toEqual(['text', 'image']);
+    // Without images the content stays a plain string.
+    expect(JSON.parse(adapter.userMessage('plain', [])).message.content).toBe('plain');
+  });
+
   it('resumes by session id; without an MCP config no servers are loaded; unknown effort is refused', () => {
     const cmd = adapter.command({
       runId: 'R',

@@ -12,6 +12,8 @@ import {
   SCRIPT_OUTPUT_MAX_BYTES,
   VIBEM_LABELS,
   type AgentEvent,
+  type AgentImage,
+  type NodeAttachment,
   type NodeMcpInstallSpec,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
@@ -26,6 +28,7 @@ import {
 } from '@vibem/shared';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
+import { failedNote, saveAttachments } from './attachments.js';
 import { codexRateWindows } from './codex-limits.js';
 import { runContainerName, runNetworkName } from './docker/runtime.js';
 import { RunDockerProxy } from './docker/socket-proxy.js';
@@ -229,6 +232,8 @@ interface ActiveRun {
   /** The interactive session's run and checkout (leftover commit on idle/stop, task 501). */
   session?: RunStart;
   ws?: PreparedWorkspace;
+  /** The session's workspace root once prepared: attachments of later messages are saved there (task 537). */
+  wsDir?: string;
   /** The leftover commit of an interactive session once started (task 501). */
   leftovers?: Promise<void>;
   /** The run's Docker socket proxy (task 97). */
@@ -1088,7 +1093,7 @@ export class RunExecutor {
    * A steer message into the running session (task 316): written to the CLI's stdin at once (the CLI takes it at its
    * next turn) and recorded in the transcript as an owner event. Sessions without live input (Codex exec) refuse.
    */
-  async steer(runId: string, text: string, by: string): Promise<void> {
+  async steer(runId: string, text: string, by: string, attachments: readonly NodeAttachment[] = []): Promise<void> {
     const entry = this.active.get(runId);
     if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
     if (entry.stopReason) throw new Error('the run is stopping');
@@ -1097,13 +1102,47 @@ export class RunExecutor {
       throw new Error(`${entry.adapter?.name ?? 'this'} sessions take no live input; steer needs a Claude run`);
     }
     if (!entry.input.open) throw new Error('the session already finished its last turn');
-    if (!entry.handle.write(steer(text))) throw new Error('the session no longer reads its input');
+    const { message, images } = await this.withAttachments(entry, text, attachments);
+    if (!entry.input.open) throw new Error('the session already finished its last turn');
+    if (!entry.handle.write(steer(message, images))) throw new Error('the session no longer reads its input');
     entry.input.written++;
-    await this.ownerEvent(runId, { action: 'steer', text, by });
+    await this.ownerEvent(runId, {
+      action: 'steer',
+      text,
+      by,
+      // What the transcript shows with the message (task 537): names and artifacts, never the bytes.
+      ...(attachments.length
+        ? {
+            attachments: attachments.map((a) => ({
+              artifact_id: a.artifact_id ?? null,
+              name: a.path.split('/').pop()!,
+              mime: a.mime,
+              size: Math.floor((a.data.length * 3) / 4) - (a.data.endsWith('==') ? 2 : a.data.endsWith('=') ? 1 : 0),
+              kind: a.kind,
+              path: a.path,
+            })),
+          }
+        : {}),
+    });
+  }
+
+  /** Saves a message's attachments into the session workspace (task 537); the images for the adapter. */
+  private async withAttachments(
+    entry: ActiveRun,
+    text: string,
+    attachments: readonly NodeAttachment[],
+  ): Promise<{ message: string; images: AgentImage[] }> {
+    if (attachments.length === 0) return { message: text, images: [] };
+    if (!entry.wsDir) throw new Error('the session has no workspace for attachments');
+    const saved = await saveAttachments(entry.wsDir, attachments);
+    return { message: text + failedNote(saved.failed), images: saved.images };
   }
 
   /** An owner event in the run's transcript (task 316): steer messages and manual control actions. */
-  private async ownerEvent(runId: string, ev: { action: string; text: string; by?: string }): Promise<void> {
+  private async ownerEvent(
+    runId: string,
+    ev: { action: string; text: string; by?: string; attachments?: object[] },
+  ): Promise<void> {
     const line = JSON.stringify({ type: 'vibem.owner', ...ev });
     await this.channel?.runEvent(runId, line, [{ kind: 'owner', ...ev }]).catch(() => undefined);
   }
@@ -1112,7 +1151,7 @@ export class RunExecutor {
    * A user message into an interactive session (task 359): written to the CLI's stdin as the next turn; the idle
    * timer waits until it is answered.
    */
-  async input(runId: string, text: string): Promise<void> {
+  async input(runId: string, text: string, attachments: readonly NodeAttachment[] = []): Promise<void> {
     const entry = this.active.get(runId);
     if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
     if (entry.stopReason) throw new Error('the run is stopping');
@@ -1122,9 +1161,14 @@ export class RunExecutor {
       throw new Error(`${entry.adapter?.name ?? 'this'} sessions take no live input`);
     }
     if (!entry.input.open || entry.interactive.wentIdle) throw new Error('the session went idle; resume it');
+    // Saved first (task 537): the checks below and the write happen without a pause in between.
+    const withFiles = await this.withAttachments(entry, text, attachments);
+    if (!entry.input.open || entry.interactive.wentIdle) throw new Error('the session went idle; resume it');
     if (entry.interactive.idle) clearTimeout(entry.interactive.idle);
     entry.interactive.idle = undefined;
-    if (!entry.handle.write(message(text))) throw new Error('the session no longer reads its input');
+    if (!entry.handle.write(message(withFiles.message, withFiles.images))) {
+      throw new Error('the session no longer reads its input');
+    }
     entry.input.written++;
   }
 
@@ -1217,6 +1261,7 @@ export class RunExecutor {
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
       });
+      entry.wsDir = ws.dir;
       // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
       if (run.context && this.opts.worktreeContext) {
         const added = await this.opts.worktreeContext
@@ -1362,9 +1407,17 @@ export class RunExecutor {
       const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
       // Skills of the run (task 145): files in the container, a session plugin for Claude.
       const skills = skillDelivery(run.provider, run.skills);
+      // Attachments of the opening/resuming message (task 537): saved into the workspace, images as image input.
+      let images: AgentImage[] = [];
+      if (run.attachments?.length) {
+        const saved = await saveAttachments(ws.dir, run.attachments);
+        images = saved.images;
+        prompt += failedNote(saved.failed);
+      }
       const command = adapter.command({
         runId: run.id,
         prompt,
+        ...(images.length ? { images } : {}),
         model: run.model,
         effort: run.effort,
         cwd: ws.dir,

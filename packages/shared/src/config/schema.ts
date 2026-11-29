@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { WORK_MODES, type RUN_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { SKILL_NAME } from '../schemas/skill.js';
+import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
 
 /**
@@ -404,6 +405,21 @@ function build() {
       /** Message composers: `enter` = Enter sends, Ctrl/Shift+Enter new line; `ctrl_enter` = Ctrl+Enter sends. */
       send_with: z.enum(['enter', 'ctrl_enter']),
     }),
+    /**
+     * Images and files attached to chat messages (task 537). Images larger than `image_max_px` on their long side or
+     * `image_max_mb` are downscaled/re-encoded in the browser; the master refuses what is still too large (413).
+     */
+    attachments: obj({
+      max_files: z.number().int().min(1).max(ATTACHMENT_MAX_FILES),
+      /** Image types sent to the provider as image input; other images count as files. */
+      image_types: z.array(z.enum(ATTACHMENT_IMAGE_TYPES)),
+      image_max_px: z.number().int().min(256).max(8000),
+      image_max_mb: z.number().positive().max(ATTACHMENT_TOTAL_MAX_MB),
+      file_max_mb: z.number().positive().max(ATTACHMENT_TOTAL_MAX_MB),
+      total_max_mb: z.number().positive().max(ATTACHMENT_TOTAL_MAX_MB),
+      /** Mime patterns of accepted files (`text/*`, `application/pdf`; `*\/*` = any). */
+      file_types: z.array(z.string().min(1).max(200)),
+    }),
     schedule: obj({
       /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = the master host's zone (SPEC §17.24). */
       timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
@@ -779,6 +795,15 @@ export const DEFAULT_CONFIG: Config = {
     merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
   },
   ui: { send_with: 'enter' },
+  attachments: {
+    max_files: 10,
+    image_types: ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+    image_max_px: 2000,
+    image_max_mb: 5,
+    file_max_mb: 10,
+    total_max_mb: 20,
+    file_types: ['*/*'],
+  },
   schedule: { timezone: null, work_windows: [], quiet_hours: '23:00-08:00' },
   inbox: {
     auto_resolve_minutes: {

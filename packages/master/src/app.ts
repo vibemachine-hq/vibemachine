@@ -50,6 +50,7 @@ import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
 import { AccountProbes, AccountService } from './accounts/index.js';
 import {
+  attachmentArtifacts,
   ENDED_RUN_STATUSES,
   GlobalController,
   MergeService,
@@ -930,6 +931,9 @@ export async function buildApp({
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        // Message attachments (task 537): stored as artifacts of the run, text files redacted like logs.
+        redact: (text: string) => redactor.redactString(text),
+        ...(artifactService ? { attachmentStore: attachmentArtifacts(artifactService) } : {}),
         ...(skillService
           ? { skillStamps: (project: Project, mode: Run['mode']) => skillService.forRun(project, mode).stamps }
           : {}),

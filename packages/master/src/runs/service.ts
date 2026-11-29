@@ -9,6 +9,8 @@ import {
   type JsonObject,
   type Lane,
   type Config,
+  type MessageAttachment,
+  type NodeAttachment,
   type Node,
   type Project,
   type Provider,
@@ -37,6 +39,15 @@ import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { resourceRefusal, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
+import {
+  attachmentsSuffix,
+  messageWithAttachments,
+  storeAttachments,
+  validateAttachments,
+  type AttachmentStore,
+  type PreparedAttachments,
+  type ValidatedAttachment,
+} from './attachments.js';
 
 /** Statuses after which a run is over (no stop, no dispatch). */
 export const ENDED_RUN_STATUSES: ReadonlySet<Run['status']> = new Set([
@@ -57,11 +68,11 @@ export interface RunDispatcher {
    * Sends the run to its node; a rejection marks the run `failed` with the message as reason. `message`: the first
    * user message of an interactive session (task 360).
    */
-  start(run: Run, opts?: { message?: string }): Promise<void>;
-  /** A user message into a running interactive session (task 360). */
-  input?(run: Run, text: string): Promise<void>;
-  /** Resumes an idle interactive session with a user message (task 360). */
-  resume?(run: Run, text: string): Promise<void>;
+  start(run: Run, opts?: { message?: string; attachments?: NodeAttachment[] }): Promise<void>;
+  /** A user message into a running interactive session (task 360), with attachments (task 537). */
+  input?(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void>;
+  /** Resumes an idle interactive session with a user message (task 360), with attachments (task 537). */
+  resume?(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void>;
   /** Merges what an ended run pushed into `merge_to` (task 52), in the background; no-op without pushed branches. */
   mergeEnded?(run: Run): void;
   /** Takeover (task 81): interrupts the run on its node, keeping the session resumable (`idle`). */
@@ -71,7 +82,7 @@ export interface RunDispatcher {
   /** Manual control on the run's node (task 184); the node's new control state. */
   control?(run: Run, action: RunControlAction): Promise<RunControlState>;
   /** A steer message into the running session (task 316). */
-  steer?(run: Run, text: string, by: string): Promise<void>;
+  steer?(run: Run, text: string, by: string, attachments?: NodeAttachment[]): Promise<void>;
 }
 
 export interface RunServiceOptions {
@@ -103,6 +114,10 @@ export interface RunServiceOptions {
   afterEnd?: (run: Run) => void;
   /** Parallel lanes (SPEC §17.35, task 475): a lane by key/ULID (404 unknown) and the open lane holding a task. */
   lanes?: { load(project: Project, ref: string): Lane; ofTask(task: Task): Lane | undefined };
+  /** Where message attachments are stored (task 537: artifacts of the run); without it they are only delivered. */
+  attachmentStore?: AttachmentStore;
+  /** Secret redaction of text attachments (task 537, the master's `Redactor`). */
+  redact?: (text: string) => string;
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
@@ -152,7 +167,7 @@ export class RunService {
    * Messages for running sessions that cannot take them live (task 450): a Codex session answers one message per
    * process, and any session may be letting go right now. They resume the session together as soon as it is idle.
    */
-  private readonly queuedInput = new Map<string, { text: string; actor: string }[]>();
+  private readonly queuedInput = new Map<string, { text: string; actor: string; attachments: NodeAttachment[] }[]>();
 
   constructor(private readonly opts: RunServiceOptions) {
     this.dispatcher = opts.dispatcher;
@@ -244,6 +259,8 @@ export class RunService {
       interactive?: {
         mode: 'controller' | 'chat';
         message?: string;
+        /** Attachments of the opening message (task 537). */
+        attachments?: MessageAttachment[];
         /** A chat's provider/model/effort the owner chose (task 80); the model policy fills the rest. */
         profile?: { provider: Provider; model?: string | undefined; effort?: Effort | undefined };
       };
@@ -259,6 +276,8 @@ export class RunService {
     if (project.status !== 'active') {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
+    // Attachments are checked before anything is created (task 537).
+    const attached = interactive?.attachments?.length ? this.validate(project, interactive.attachments) : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
     const config = resolveConfig({
@@ -410,23 +429,36 @@ export class RunService {
           `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})`,
         data: { run: created, mode_reason: choice.reason, placement: explain } as unknown as JsonObject,
       });
-      // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side).
-      if (interactive?.message) {
-        this.opts.events?.publish({
-          type: 'run.input',
-          actor,
-          project_id: project.id,
-          run_id: created.id,
-          node_id: node.id,
-          summary: `${runLabel(created)}: started by ${actor}: ${interactive.message.replace(/\s+/g, ' ').slice(0, 120)}`,
-          data: { text: interactive.message, started: true, mode: created.mode } as unknown as JsonObject,
-        });
-      }
       return created;
     });
+    // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side),
+    // with its attachments stored as artifacts of the new run (task 537).
+    const prepared = await this.prepareAttachments(run, attached, actor);
+    const message = interactive ? messageWithAttachments(interactive.message ?? '', prepared.refs) : '';
+    if (interactive && message) {
+      this.opts.events?.publish({
+        type: 'run.input',
+        actor,
+        project_id: project.id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary:
+          `${runLabel(run)}: started by ${actor}: ${(interactive.message ?? '').replace(/\s+/g, ' ').slice(0, 120)}` +
+          attachmentsSuffix(prepared.refs),
+        data: {
+          text: interactive.message ?? '',
+          started: true,
+          mode: run.mode,
+          ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
+        } as unknown as JsonObject,
+      });
+    }
     if (this.dispatcher) {
       try {
-        await this.dispatcher.start(run, interactive?.message ? { message: interactive.message } : {});
+        await this.dispatcher.start(
+          run,
+          message ? { message, ...(prepared.node.length ? { attachments: prepared.node } : {}) } : {},
+        );
       } catch (err) {
         return this.end(
           run,
@@ -515,7 +547,7 @@ export class RunService {
    * `POST /runs/:id/steer` (SPEC §17.29, task 316): a message into the running session without takeover; the node
    * writes it to the CLI's input and into the transcript as an owner event; audited as `run.steer`.
    */
-  async steer(run: Run, text: string, actor: string): Promise<Run> {
+  async steer(run: Run, text: string, actor: string, attachments: MessageAttachment[] = []): Promise<Run> {
     if (run.status !== 'running') {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running runs can be steered`, {
         reason: 'not_running',
@@ -524,15 +556,23 @@ export class RunService {
     if (!this.dispatcher?.steer || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
     }
-    await this.dispatcher.steer(run, text, actor);
+    const prepared = await this.prepareAttachments(run, this.validate(this.projectOf(run), attachments), actor);
+    await this.dispatcher.steer(
+      run,
+      messageWithAttachments(text, prepared.refs),
+      actor,
+      ...(prepared.node.length ? [prepared.node] : []),
+    );
     this.opts.events?.publish({
       type: 'run.steer',
       actor,
       project_id: run.project_id,
       run_id: run.id,
       ...(run.node_id ? { node_id: run.node_id } : {}),
-      summary: `${runLabel(run)}: message from ${actor}: ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
-      data: { text } as unknown as JsonObject,
+      summary:
+        `${runLabel(run)}: message from ${actor}: ${text.replace(/\s+/g, ' ').slice(0, 120)}` +
+        attachmentsSuffix(prepared.refs),
+      data: { text, ...(prepared.refs.length ? { attachments: prepared.refs } : {}) } as unknown as JsonObject,
     });
     return this.opts.repos.runs.get(run.id) as Run;
   }
@@ -541,7 +581,13 @@ export class RunService {
    * `POST /runs/:id/input` (task 360): a user message to a controller/chat session — delivered to a running one,
    * or resuming an idle one on its node (`starting` again until the node reports it running). Audited as `run.input`.
    */
-  async input(run: Run, text: string, actor: string): Promise<Run> {
+  async input(
+    run: Run,
+    text: string,
+    actor: string,
+    attachments: MessageAttachment[] = [],
+    stored?: PreparedAttachments,
+  ): Promise<Run> {
     if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
       throw HttpError.conflict(
         `run ${run.id} is a ${run.mode} run; only controller and chat sessions and taken-over runs take input`,
@@ -552,11 +598,22 @@ export class RunService {
     if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
+    if (run.status !== 'running' && run.status !== 'idle') {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
+        reason: 'not_running',
+      });
+    }
+    // Attachments (task 537): validated and stored once; queued messages carry what was stored (`stored`, whose text
+    // already has the note about them).
+    const prepared =
+      stored ?? (await this.prepareAttachments(run, this.validate(this.projectOf(run), attachments), actor));
+    const message = stored ? text : messageWithAttachments(text, prepared.refs);
+    const files = prepared.node.length ? [prepared.node] : [];
     let queued = false;
     if (run.status === 'running') {
       if (LIVE_INPUT_PROVIDERS.has(run.provider)) {
         try {
-          await dispatcher.input(run, text);
+          await dispatcher.input(run, message, ...files);
         } catch (err) {
           if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) throw err;
           queued = true;
@@ -566,7 +623,7 @@ export class RunService {
       }
       if (queued) {
         const list = this.queuedInput.get(run.id) ?? [];
-        list.push({ text, actor });
+        list.push({ text: message, actor, attachments: prepared.node });
         this.queuedInput.set(run.id, list);
         // It may have gone idle meanwhile (the node's exit raced this message): resume now.
         const now = this.opts.repos.runs.get(run.id) as Run | undefined;
@@ -580,7 +637,7 @@ export class RunService {
       }
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       try {
-        await dispatcher.resume(run, text);
+        await dispatcher.resume(run, message, ...files);
       } catch (err) {
         // The node was not reachable: the session stays resumable.
         this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
@@ -598,20 +655,25 @@ export class RunService {
         reason: 'not_running',
       });
     }
+    // Queued messages resuming the session (`stored`) were published when they came in (`queued`); publishing their
+    // joined text again would show them twice in the chat, with the agent's attachment notes (task 537).
+    if (stored) return this.opts.repos.runs.get(run.id) as Run;
     this.opts.events?.publish({
       type: 'run.input',
       actor,
       project_id: run.project_id,
       run_id: run.id,
       node_id: run.node_id,
-      summary: `${runLabel(run)}: ${run.status === 'idle' ? 'resumed by' : queued ? 'message queued from' : 'message from'} ${actor}: ${text
-        .replace(/\s+/g, ' ')
-        .slice(0, 120)}`,
+      summary:
+        `${runLabel(run)}: ${run.status === 'idle' ? 'resumed by' : queued ? 'message queued from' : 'message from'} ${actor}: ${text
+          .replace(/\s+/g, ' ')
+          .slice(0, 120)}` + attachmentsSuffix(prepared.refs),
       data: {
         text,
         resumed: run.status === 'idle',
         mode: run.mode,
         ...(queued ? { queued: true } : {}),
+        ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
       } as unknown as JsonObject,
     });
     return this.opts.repos.runs.get(run.id) as Run;
@@ -640,7 +702,12 @@ export class RunService {
    * `POST /projects/:id/controller` (SPEC §10, task 76): a message to the project's pinned controller — delivered to
    * its running session, resuming an idle one, or starting a new interactive controller session with it.
    */
-  async controllerSay(project: Project, text: string, actor: string): Promise<Run> {
+  async controllerSay(
+    project: Project,
+    text: string,
+    actor: string,
+    attachments: MessageAttachment[] = [],
+  ): Promise<Run> {
     let current = this.controllerOf(project);
     // Automatic refresh (task 78): an idle session past `controller.refresh_after_tokens` is ended with a summary and
     // the message starts a fresh one. A running session is never cut off mid-turn; it is refreshed once idle.
@@ -663,14 +730,16 @@ export class RunService {
         current = null;
       }
     }
-    if (current?.status === 'running' || current?.status === 'idle') return this.input(current, text, actor);
+    if (current?.status === 'running' || current?.status === 'idle') {
+      return this.input(current, text, actor, attachments);
+    }
     if (current) {
       throw HttpError.conflict(`the controller session is ${current.status}; send the message once it runs`, {
         reason: 'controller_starting',
         run_id: current.id,
       });
     }
-    return this.start(project, {}, actor, { interactive: { mode: 'controller', message: text } });
+    return this.start(project, {}, actor, { interactive: { mode: 'controller', message: text, attachments } });
   }
 
   /**
@@ -752,7 +821,12 @@ export class RunService {
         ? { provider: this.config(project).modes.dev.provider, model: body.model, effort: body.effort }
         : undefined;
     return this.start(project, body.node ? { node: body.node } : {}, actor, {
-      interactive: { mode: 'chat', message: body.text, ...(profile ? { profile } : {}) },
+      interactive: {
+        mode: 'chat',
+        message: body.text,
+        ...(body.attachments?.length ? { attachments: body.attachments } : {}),
+        ...(profile ? { profile } : {}),
+      },
     });
   }
 
@@ -794,6 +868,33 @@ export class RunService {
     return this.stop(run, actor, `refreshed (${why})`);
   }
 
+  /** Validates a message's attachments against the project's config `attachments` (task 537). */
+  private validate(project: Project, attachments: readonly MessageAttachment[]): ValidatedAttachment[] {
+    if (attachments.length === 0) return [];
+    return validateAttachments(
+      attachments,
+      this.config(project).attachments,
+      this.opts.redact ?? ((t) => t),
+      new Date(this.now()),
+    );
+  }
+
+  /** Stores validated attachments as artifacts of `run` (task 537). */
+  private prepareAttachments(
+    run: Run,
+    list: readonly ValidatedAttachment[],
+    actor: string,
+  ): Promise<PreparedAttachments> {
+    if (list.length === 0) return Promise.resolve({ refs: [], node: [] });
+    return storeAttachments(run, list, this.opts.attachmentStore, actor, this.opts.log);
+  }
+
+  private projectOf(run: Run): Project {
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project) throw HttpError.notFound('project not found');
+    return project;
+  }
+
   private config(project: Project) {
     return resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
@@ -829,7 +930,9 @@ export class RunService {
     if (!list?.length) return;
     this.queuedInput.delete(run.id);
     const text = list.map((m) => m.text).join('\n\n');
-    void this.input(run, text, list.at(-1)!.actor).catch((err: unknown) => {
+    // Already published and stored when they came in (task 537): resume with what was stored.
+    const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
+    void this.input(run, text, list.at(-1)!.actor, [], stored).catch((err: unknown) => {
       this.opts.log?.('resuming a session with queued messages failed', {
         run_id: run.id,
         error: err instanceof Error ? err.message : String(err),

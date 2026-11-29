@@ -6,25 +6,27 @@
  * starts a fresh one that gets the summary.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, Node, Run } from '@vibem/shared';
+import type { ActivityEvent, MessageAttachment, Node, Run } from '@vibem/shared';
 import { RotateCcw, Send, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
-import { buildBlocks, type Block } from '../../transcript/model.js';
+import { attachmentsOf, buildBlocks, type Block } from '../../transcript/model.js';
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
 import { Card, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { useComposerKeys } from '../../ui/composer.js';
+import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 
 export interface ControllerChatProps {
   /** Query key of the session (`GET …/controller`). */
   queryKey: readonly unknown[];
   /** The current session; a 404 means there is none yet. */
   load: () => Promise<Run>;
-  send: (text: string) => Promise<Run>;
+  /** The message with its attachments (task 537). */
+  send: (text: string, attachments: MessageAttachment[]) => Promise<Run>;
   /** Fresh context (task 78): ends the session after a summary (`POST …/controller/refresh`). */
   refresh?: () => Promise<Run>;
   /** `controller.refresh_after_tokens`: shown as `context 118k / 150k` (task 78). */
@@ -117,13 +119,15 @@ export function ControllerChat({
     if (run) void qc.invalidateQueries({ queryKey: inputsKey(run.id) });
   });
   const [text, setText] = useState('');
+  const att = useComposerAttachments();
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
   const say = useMutation({
-    mutationFn: (t: string) => send(t),
+    mutationFn: (m: { text: string; attachments: MessageAttachment[] }) => send(m.text, m.attachments),
     onSuccess: (r) => {
       setText('');
+      att.clear();
       qc.setQueryData(queryKey, r);
       void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
     },
@@ -157,7 +161,9 @@ export function ControllerChat({
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
-    if (t && !say.isPending && !starting) say.mutate(t);
+    if (!t && att.drafts.length === 0) return;
+    if (att.busy || att.problem || say.isPending || starting) return;
+    say.mutate({ text: t, attachments: att.payload() });
   };
   // Task 529: Enter sends by default (Settings › General › Send messages with).
   const keys = useComposerKeys(() => submit(), setText);
@@ -269,29 +275,44 @@ export function ControllerChat({
             {`↓ New messages (${scroll.unseen})`}
           </button>
         ) : null}
-        <form className="flex items-end gap-2 px-4 py-3" onSubmit={submit}>
-          <textarea
-            aria-label="Message"
-            className="max-h-[40dvh] min-h-[44px] flex-1 resize-none overflow-y-auto rounded-md border border-bd bg-s2 px-3 py-2 text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 max-md:text-[16px]"
-            rows={2}
-            maxLength={20_000}
-            disabled={closed}
-            value={text}
-            placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={keys.onKeyDown}
-          />
-          <Button
-            type="submit"
-            kind="primary"
-            disabled={!text.trim() || say.isPending || starting || closed}
-            label="Send"
-          >
-            <Send size={14} aria-hidden="true" />
-            <span className="max-md:sr-only">Send</span>
-          </Button>
+        <form className="relative flex flex-col gap-2 px-4 py-3" onSubmit={submit} {...(closed ? {} : att.dropProps)}>
+          <DropOverlay att={att} />
+          <AttachmentTray att={att} />
+          <div className="flex items-end gap-2">
+            {closed ? null : <AttachButtons att={att} disabled={starting} />}
+            <textarea
+              aria-label="Message"
+              className="max-h-[40dvh] min-h-[44px] flex-1 resize-none overflow-y-auto rounded-md border border-bd bg-s2 px-3 py-2 text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 max-md:text-[16px]"
+              rows={2}
+              maxLength={20_000}
+              disabled={closed}
+              value={text}
+              placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={keys.onKeyDown}
+              onPaste={closed ? undefined : att.onPaste}
+            />
+            <Button
+              type="submit"
+              kind="primary"
+              disabled={
+                (!text.trim() && att.drafts.length === 0) ||
+                att.busy ||
+                Boolean(att.problem) ||
+                say.isPending ||
+                starting ||
+                closed
+              }
+              label="Send"
+            >
+              <Send size={14} aria-hidden="true" />
+              <span className="max-md:sr-only">Send</span>
+            </Button>
+          </div>
         </form>
-        {closed ? null : <p className="-mt-2 px-4 pb-2 text-[11px] text-tx3">{keys.hint}</p>}
+        {closed ? null : (
+          <p className="-mt-2 px-4 pb-2 text-[11px] text-tx3">{`${keys.hint} · paste or drop images and files`}</p>
+        )}
         {say.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(say.error)}</p> : null}
       </div>
     </Card>
@@ -332,6 +353,7 @@ export function ownerBlocks(events: readonly Pick<ActivityEvent, 'id' | 'ts' | '
       action: 'message',
       text: typeof e.data.text === 'string' ? e.data.text : '',
       by: e.actor,
+      ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
     }));
 }
 

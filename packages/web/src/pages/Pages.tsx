@@ -34,7 +34,9 @@ export function ControllerPage() {
       <ControllerChat
         queryKey={['controller', 'global']}
         load={async () => (await api.ops.getGlobalController({})) as Run}
-        send={async (text) => (await api.ops.sayGlobalController({ body: { text } })) as Run}
+        send={async (text, attachments) =>
+          (await api.ops.sayGlobalController({ body: { text, ...(attachments.length ? { attachments } : {}) } })) as Run
+        }
         refresh={async () => (await api.ops.refreshGlobalController({})) as Run}
         contextLimit={refreshAfter(config.data)}
         scope="controller:global"

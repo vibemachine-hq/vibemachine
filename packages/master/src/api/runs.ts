@@ -146,7 +146,7 @@ export function registerRunRoutes(
       runs.release(runs.load(params.id), actorOf(principal)),
     );
     registerRoute(api, routes.steerRun, deps, ({ params, body, principal }) =>
-      runs.steer(runs.load(params.id), body.text, actorOf(principal)),
+      runs.steer(runs.load(params.id), body.text, actorOf(principal), body.attachments ?? []),
     );
     const loadProject = (ref: string) => {
       const project = deps.repos.projects.resolve(ref);
@@ -159,7 +159,7 @@ export function registerRunRoutes(
       return run;
     });
     registerRoute(api, routes.sayProjectController, deps, ({ params, body, principal }) =>
-      runs.controllerSay(loadProject(params.id), body.text, actorOf(principal)),
+      runs.controllerSay(loadProject(params.id), body.text, actorOf(principal), body.attachments ?? []),
     );
     registerRoute(api, routes.startChat, deps, ({ params, body, principal }) => {
       const project = loadProject(params.id);
@@ -182,11 +182,11 @@ export function registerRunRoutes(
         return run;
       });
       registerRoute(api, routes.sayGlobalController, deps, ({ body, principal }) =>
-        globalController.say(body.text, actorOf(principal)),
+        globalController.say(body.text, actorOf(principal), body.attachments ?? []),
       );
     }
     registerRoute(api, routes.inputRun, deps, ({ params, body, principal }) =>
-      runs.input(runs.load(params.id), body.text, actorOf(principal)),
+      runs.input(runs.load(params.id), body.text, actorOf(principal), body.attachments ?? []),
     );
     registerRoute(api, routes.controlRun, deps, ({ params, body, principal }) =>
       runs.control(runs.load(params.id), body, actorOf(principal)),

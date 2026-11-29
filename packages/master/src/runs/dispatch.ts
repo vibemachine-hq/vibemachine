@@ -6,6 +6,7 @@ import {
   type ConfigOverrides,
   type JsonObject,
   type McpServer,
+  type NodeAttachment,
   type NodeRunExitMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
@@ -111,11 +112,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     return this.opts.gitFor?.forProject(projectId) ?? this.opts.git;
   }
 
-  async start(run: Run, opts: { message?: string } = {}): Promise<void> {
+  async start(run: Run, opts: { message?: string; attachments?: NodeAttachment[] } = {}): Promise<void> {
     if (!run.node_id) throw new Error('the run has no node');
     const { payload, context } = this.payload(run);
     // An interactive session's first user message follows the assembled context (task 360).
     if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
+    // Its attachments (task 537) are saved into the workspace by the node; images go to the CLI as image input.
+    if (opts.attachments?.length) payload.attachments = opts.attachments;
     // The prompt as sent, with the run's own id masked so runs of one prompt share the hash (SPEC §17.7);
     // prompt-builder blocks and options join with task 142.
     const promptHash = stampHash(payload.prompt.replaceAll(run.id, '{run}'));
@@ -165,21 +168,22 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** A user message into the run's running interactive session (task 360). */
-  input(run: Run, text: string): Promise<void> {
+  input(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!this.opts.nodes.runInput) throw new HttpError(503, 'unavailable', 'this master cannot reach sessions');
-    return this.opts.nodes.runInput(run.node_id, run.id, text);
+    return this.opts.nodes.runInput(run.node_id, run.id, text, attachments);
   }
 
   /**
    * Resumes an idle interactive run on its node (task 360): `run.start` with the provider session id, the message as
    * the prompt and the transcript seq to continue after; the node reuses the kept session dir and branch.
    */
-  async resume(run: Run, text: string): Promise<void> {
+  async resume(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!run.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
     const { payload } = this.payload(run);
     payload.prompt = text;
+    if (attachments?.length) payload.attachments = attachments;
     payload.resume_session = run.session_ref;
     delete payload.context;
     const after = this.opts.transcriptSeq?.(run.id) ?? 0;
@@ -191,10 +195,10 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** A steer message on the run's node (task 316). */
-  steer(run: Run, text: string, by: string): Promise<void> {
+  steer(run: Run, text: string, by: string, attachments?: NodeAttachment[]): Promise<void> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!this.opts.nodes.runSteer) throw new HttpError(503, 'unavailable', 'this master cannot steer runs');
-    return this.opts.nodes.runSteer(run.node_id, run.id, text, by);
+    return this.opts.nodes.runSteer(run.node_id, run.id, text, by, attachments);
   }
 
   /** Manual control on the run's node (task 184); node errors become 409s with the node's message. */

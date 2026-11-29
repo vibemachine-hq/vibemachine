@@ -171,7 +171,7 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 - Messages (JSON, versioned `proto: 4`; 4 adds `docker.action`/`docker.result`, task 233): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
   ram, disk, temperature, throttling, running runs, docker ok, CLIs and logged-in accounts, devices), `device.added`
   / `device.removed`, `run.start` (master→node), `run.event` (node→master: transcript chunks, status, usage),
-  `run.stop`, `run.input` (controller/chat/takeover input), `image.build`, `node.update`.
+  `run.stop`, `run.input` (controller/chat/takeover input; `attachments` since proto 22, task 537), `image.build`, `node.update`.
 - **Resilience**: node buffers run events on disk while the master is unreachable and replays them on reconnect
   (idempotent by `run_id` + sequence number). Transcripts (task 39, proto 2): every provider output line is one entry
   `{seq, at, line, events}` (seq from 1 per run, no gaps; `events` = the adapter's normalised events), appended to the
@@ -521,6 +521,7 @@ gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOO
 controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null }   # danger switches (decision 51, task 319): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
+attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
@@ -851,6 +852,34 @@ event's `data.placement`.
   with the session's own commits. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
   `GET /runs?project_id=…&mode=chat`. UI: Project › Chats (list + New chat dialog + the chat); CLI `vibem chat new`.
 - Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.
+- **Attachments** (owner 2026-11-29, task 537): every message composer — project and global controller, manual chats,
+  steer, takeover (and so Discuss from the Inbox, which opens the controller chat) — takes images and files: paste
+  (Ctrl+V of a screenshot or copied files), drag & drop onto the composer, the file picker (paperclip) and the
+  photo picker (`accept="image/*"`: camera or gallery on a phone). They show as thumbnails/chips with a remove button
+  until sent; a message may be attachments only. The browser downscales images of `attachments.image_types` to
+  `image_max_px` on the long side and re-encodes them until they fit `image_max_mb` (a GIF within the limits is sent as
+  it is). The message routes (`POST /runs/:id/input`, `/runs/:id/steer`, `/projects/:id/controller`, `/controller`,
+  `/projects/:id/chats`) take `attachments: [{name, mime?, data (base64)}]` (≤ 20, body limit ~34 MB). The master
+  validates them against config `attachments` (count, per-image/per-file/total MB → 400/413, `file_types` → 415),
+  detects images by their bytes (png/jpeg/gif/webp; anything else, e.g. SVG, is a file), **redacts secrets from text
+  files** with the `Redactor` rules (exact vault values + token patterns), names each
+  `attachments/<YYYY-MM-DD>/<HHMMSS>-<name>` (UTC; safe characters, unique in the message), stores it as an artifact of
+  the run (kind `attachment`, 30 days) and appends a note to the message text naming the paths (so a message is never
+  empty for the agent). Node protocol 22 carries them as `attachments: [{path, mime, kind, data, artifact_id}]` on
+  `run.start` (opening and resuming messages), `run.input` and `run.steer`; the master sends attachments to nodes of
+  protocol ≥ 22 only (409 `node_outdated` otherwise). The node saves each into the session workspace at its path —
+  `/attachments/` is in the workspace repo's `.git/info/exclude`, so it is committed only when the agent adds a file
+  on purpose (`git add -f`) — with symlink-safe writes (directories checked with `lstat`/`realpath` inside the
+  workspace, files created `O_EXCL|O_NOFOLLOW`; an identical file already there counts as saved, a failure is noted in
+  the message). Images also go to the CLI as image input: Claude as base64 `image` content blocks after the text block
+  of the stream-json `user` message (prompt, interactive message, steer), Codex as `--image <saved path>` on `codex
+  exec` / `exec resume` (Codex takes messages only between turns: a message for a session mid-turn is queued with its
+  stored attachments and resumes the session once idle). `run.input` / `run.steer` events and the node's steer owner
+  event carry `attachments: AttachmentRef[] {artifact_id, name, mime, size, kind, path, redacted?}` (never bytes); the
+  chat shows the owner's images inline up to 320 px from the artifact (click opens it full size, like tool images) and
+  files as chips that open the artifact. The New chat dialog takes attachments with the first message. Not yet:
+  attachments in the Workbench quick-ask and the New workshop dialog, `vibem run say --attach`, owner messages of a taken-over run in the Run page transcript (the takeover box
+  sends attachments, the run page does not list `run.input` events).
 
 ## 11. Inbox, activity, notifications
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first

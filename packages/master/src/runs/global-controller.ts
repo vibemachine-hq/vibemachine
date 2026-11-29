@@ -5,7 +5,7 @@
  * scope `controller:global` (every project, nodes, accounts, global config) and the vibem MCP tool set
  * `vibem_mcp.tools.global_controller` (decision 61).
  */
-import type { Project, Run } from '@vibem/shared';
+import type { MessageAttachment, Project, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { ProjectService } from '../projects/service.js';
@@ -109,7 +109,7 @@ export class GlobalController {
   }
 
   /** `POST /controller`: a message to the global controller — delivered, resuming an idle session or starting one. */
-  async say(text: string, actor: string): Promise<Run> {
-    return this.opts.runs.controllerSay(await this.ensure(), text, actor);
+  async say(text: string, actor: string, attachments: MessageAttachment[] = []): Promise<Run> {
+    return this.opts.runs.controllerSay(await this.ensure(), text, actor, attachments);
   }
 }

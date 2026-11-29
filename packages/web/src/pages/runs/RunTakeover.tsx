@@ -3,7 +3,8 @@
  * the project loop pauses; the owner talks to the same provider session (`POST /runs/:id/input`) and "Release"s it
  * (the session ends, its commits merge, the loop resumes).
  */
-import type { Run } from '@vibem/shared';
+import type { MessageAttachment, Run } from '@vibem/shared';
+import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { Hand, LogOut, Send } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -97,11 +98,24 @@ export function ReleaseButton({ run }: { run: Run }) {
 /** The owner's message box of a taken-over run (sticky under the transcript like the steer box). */
 export function TakeoverBox({ run }: { run: Run }) {
   const [text, setText] = useState('');
-  const say = useRunAction<{ text: string }>(run, (body) => api.ops.inputRun({ params: { id: run.id }, body }));
+  const att = useComposerAttachments();
+  const say = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
+    api.ops.inputRun({ params: { id: run.id }, body }),
+  );
   const starting = run.status === 'starting';
   const send = () => {
     const t = text.trim();
-    if (t && !starting) say.mutate({ text: t }, { onSuccess: () => setText('') });
+    if ((!t && att.drafts.length === 0) || starting || att.busy || att.problem) return;
+    const attachments = att.payload();
+    say.mutate(
+      { text: t, ...(attachments.length ? { attachments } : {}) },
+      {
+        onSuccess: () => {
+          setText('');
+          att.clear();
+        },
+      },
+    );
   };
   return (
     <form
@@ -110,17 +124,29 @@ export function TakeoverBox({ run }: { run: Run }) {
         e.preventDefault();
         send();
       }}
+      {...att.dropProps}
     >
+      <DropOverlay att={att} />
+      <AttachmentTray att={att} />
       <div className="flex gap-2">
+        <AttachButtons att={att} disabled={starting} />
         <input
           aria-label="Message"
           value={text}
           maxLength={20_000}
           onChange={(e) => setText(e.target.value)}
+          onPaste={att.onPaste}
           placeholder="Continue the session — you have taken over"
           className="h-9 min-w-0 flex-1 rounded-md border border-ac bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
         />
-        <Button type="submit" kind="primary" disabled={!text.trim() || say.isPending || starting} label="Send">
+        <Button
+          type="submit"
+          kind="primary"
+          disabled={
+            (!text.trim() && att.drafts.length === 0) || att.busy || Boolean(att.problem) || say.isPending || starting
+          }
+          label="Send"
+        >
           <Send size={14} aria-hidden="true" />
         </Button>
       </div>

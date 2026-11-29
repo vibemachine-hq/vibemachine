@@ -119,6 +119,7 @@ export function registerRoute<R extends RouteDef>(
   api.route({
     method: route.method,
     url: route.path,
+    ...(route.bodyLimit ? { bodyLimit: route.bodyLimit } : {}),
     handler: async (request, reply) => {
       const raw = { params: request.params, query: request.query, body: request.body };
       let target: AccessTarget | undefined;

@@ -27,6 +27,35 @@ export interface ToolResult {
   exitCode?: number;
 }
 
+/** An image or file the owner attached to a message (task 537); the bytes are the run's artifact. */
+export interface OwnerAttachment {
+  artifactId: string | null;
+  name: string;
+  mime: string;
+  kind: 'image' | 'file';
+  size: number;
+  path: string;
+}
+
+/** Attachment refs of an event or activity payload (`attachments: AttachmentRef[]`); junk is skipped. */
+export function attachmentsOf(v: unknown): OwnerAttachment[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((raw) => {
+    const a = obj(raw);
+    if (!a || typeof a.name !== 'string') return [];
+    return [
+      {
+        artifactId: typeof a.artifact_id === 'string' ? a.artifact_id : null,
+        name: a.name,
+        mime: str(a.mime),
+        kind: a.kind === 'image' ? ('image' as const) : ('file' as const),
+        size: num(a.size),
+        path: str(a.path),
+      },
+    ];
+  });
+}
+
 export interface Todo {
   text: string;
   status: 'pending' | 'in_progress' | 'completed';
@@ -72,7 +101,17 @@ export type Block =
   | { type: 'result'; key: string; seq: number; at: string; ok: boolean; summary: string | null }
   | { type: 'limit'; key: string; seq: number; at: string; message: string; resetAt: string | null; reason: string }
   | { type: 'error'; key: string; seq: number; at: string; message: string; auth: boolean }
-  | { type: 'owner'; key: string; seq: number; at: string; action: string; text: string; by: string | null }
+  | {
+      type: 'owner';
+      key: string;
+      seq: number;
+      at: string;
+      action: string;
+      text: string;
+      by: string | null;
+      /** Images and files sent with the message (task 537). */
+      attachments?: OwnerAttachment[];
+    }
   | { type: 'session'; key: string; seq: number; at: string; sessionId: string };
 
 export type BlockType = Block['type'];
@@ -394,6 +433,7 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
             action: str(ev.action) || 'note',
             text: str(ev.text),
             by: typeof ev.by === 'string' ? ev.by : null,
+            ...(Array.isArray(ev.attachments) ? { attachments: attachmentsOf(ev.attachments) } : {}),
           });
           return;
         case 'session':
@@ -460,6 +500,7 @@ export function estimateHeight(b: Block, width = 720): number {
     case 'result':
       return b.summary ? 44 + Math.min(lines(b.summary), 200) * 19 : 36;
     case 'owner':
+      return 64 + (b.attachments?.some((a) => a.kind === 'image') ? 330 : 0) + (b.attachments?.length ? 28 : 0);
     case 'limit':
     case 'error':
       return 64;

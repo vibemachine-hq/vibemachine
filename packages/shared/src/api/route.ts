@@ -32,6 +32,8 @@ export interface RouteDef {
    * always; a function decides from the request (e.g. only when a prune is not a dry run). Owners never confirm.
    */
   destructive?: true | ((input: { body: unknown; query: unknown }) => boolean);
+  /** Request body limit in bytes when it differs from the server's default (messages with attachments, task 537). */
+  bodyLimit?: number;
 }
 
 /** Whether a call of `route` with this input needs the owner's confirmation when a controller makes it. */

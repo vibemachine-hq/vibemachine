@@ -8,7 +8,16 @@ import { listQuery } from '../api/list.js';
 import { Timestamp, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
-export const ARTIFACT_KINDS = ['screenshot', 'test_report', 'coverage', 'log', 'build', 'diff', 'other'] as const;
+export const ARTIFACT_KINDS = [
+  'screenshot',
+  'test_report',
+  'coverage',
+  'log',
+  'build',
+  'diff',
+  'other',
+  'attachment',
+] as const;
 export const ArtifactKind = named('ArtifactKind', z.enum(ARTIFACT_KINDS));
 export type ArtifactKind = z.infer<typeof ArtifactKind>;
 
@@ -21,6 +30,8 @@ export const ARTIFACT_RETENTION_DAYS: Readonly<Record<ArtifactKind, number>> = {
   build: 14,
   diff: 90,
   other: 30,
+  /** Images and files the owner attached to a chat message (task 537). */
+  attachment: 30,
 };
 /** Largest single artifact (bytes). */
 export const ARTIFACT_MAX_BYTES = 100 * 1024 * 1024;
