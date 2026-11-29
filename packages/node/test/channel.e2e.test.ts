@@ -4,6 +4,7 @@ import { VERSION } from '@vibem/shared';
 import {
   managedLabels,
   PROTOCOL_VERSION,
+  RUN_STEP_PROTOCOL,
   type Node,
   type NodeInventory,
   type NodeInventoryView,
@@ -379,6 +380,8 @@ describe('node join and channel (task 30)', () => {
     expect(log.text).toContain('workspace failed (1.2 s)');
     // A master that agreed on protocol 23 never gets the message (it would reject the unknown type).
     const old = await connect('steps-old', PROTOCOL_VERSION - 1);
+    // This master (protocol 25) no longer accepts protocol 23: pretend the welcome agreed on it.
+    (old.agent as unknown as { proto: number }).proto = RUN_STEP_PROTOCOL - 1;
     old.agent.reportRun(step(old.run.id));
     old.agent.reportRun({
       type: 'run.exit',

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { AgentEvent, NodeRunExitMessage, NodeRunStatusMessage, NodeRunStepMessage } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
 import {
   autoCommitArgv,
@@ -906,6 +906,34 @@ describe('RunExecutor manual control (task 184)', () => {
     expect(await ex.control(RUN, { action: 'time_limit', max_run_minutes: 2 })).toMatchObject({ max_run_minutes: 2 });
     await until(() => exitReport() !== undefined);
     expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'timed out after 2 min' });
+  });
+
+  it('controller/chat sessions (max_run_minutes null) are never stopped by time; work runs are (task VM-87)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      runtime.script({ hang: true });
+      await ex.start(run({ provider: 'claude', model: 'claude-haiku-5-5', mode: 'controller', max_run_minutes: null }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      // Five hours of an open session: no wall-clock timer fires.
+      clock += 5 * 3_600_000;
+      vi.advanceTimersByTime(5 * 3_600_000);
+      await new Promise((r) => setImmediate(r));
+      expect(exitReport()).toBeUndefined();
+      await ex.stop(RUN, 'stopped by owner');
+      await until(() => exitReport() !== undefined);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'stopped by owner' });
+
+      // The same wait stops a work run with its limit.
+      reports.length = 0;
+      runtime.script({ hang: true });
+      await ex.start(run({ provider: 'claude', model: 'claude-haiku-5-5', max_run_minutes: 5 }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      vi.advanceTimersByTime(5 * 60_000 + 1);
+      await until(() => exitReport() !== undefined);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'timed out after 5 min' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stop of a paused run resumes it first; kill stops without the grace period', async () => {

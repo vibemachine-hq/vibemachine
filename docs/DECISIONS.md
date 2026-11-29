@@ -1276,3 +1276,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   stores the pasted token. "Generic remote host" = the `none` provider (projects bring their own remotes); the wizard
   adds a Gitea instance as `gitea-<host>`. A failure while applying the choice after setup is logged and leaves the
   deploy-time default (the owner is already signed in; Settings › Git fixes it).
+- **2026-11-29 — Controller and chat sessions have no wall-clock limit (task VM-87, owner decision).** The time limit
+  is a guard against runaway work runs; an interactive session already lets go of its container when idle, so a timer
+  only killed live conversations (incident: a controller ended `timed out after 120 min` mid-chat and lost its
+  context). The master sends `max_run_minutes: null` for `controller`/`chat` (the node protocol field became
+  nullable; taken-over work runs keep their limit); the owner can still set one with the `time_limit` control. A
+  controller session that ends without a refresh (error, lost, Stop) gets the refresh-style generated summary instead
+  of the generic "last output" one, since the next session's prompt carries the last controller summary.

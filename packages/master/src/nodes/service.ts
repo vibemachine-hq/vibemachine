@@ -41,6 +41,8 @@ import {
   NodeResourceSettings,
   NodeToMasterMessage,
   PROTOCOL_VERSION,
+  LEGACY_MAX_RUN_MINUTES,
+  NO_TIME_LIMIT_PROTOCOL,
   DISK_GC_TARGET,
   NodeDiskGcResult,
   NodeToolChange,
@@ -728,6 +730,11 @@ export class NodeService {
 
   /** `run.start` on the run's node (protocol 7, task 268); rejects with the node's error. */
   async startRun(nodeId: string, run: NodeRunStartMessage['run']): Promise<void> {
+    // A node before protocol 25 refuses a null time limit (task VM-87): it gets the longest one it accepts.
+    const proto = this.protocolOf(nodeId);
+    if (run.max_run_minutes === null && proto !== null && proto < NO_TIME_LIMIT_PROTOCOL) {
+      run = { ...run, max_run_minutes: LEGACY_MAX_RUN_MINUTES };
+    }
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
       run.attachments?.length ? ATTACHMENTS_PROTOCOL : RUNS_PROTOCOL,

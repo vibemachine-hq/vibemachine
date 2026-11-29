@@ -486,6 +486,7 @@ modes:
   dev:   { provider: claude, model: claude-opus-5-5,   effort: medium, max_run_minutes: 120 }
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
+# max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after_tokens: 150000 }
 alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
 require_test_verification: true
@@ -881,6 +882,13 @@ event's `data.placement`.
   The CLI keeps the conversation in its config dir: a node login's is persistent; for vault tokens/API keys an
   interactive session gets `CLAUDE_CONFIG_DIR`/`CODEX_HOME` in its kept session dir (`sessions/<id>/<provider>-config`,
   removed with the session), so a resume finds the history (task 404).
+  **No wall-clock limit** (owner decision, task VM-87): controller and chat sessions never time out —
+  `modes.*.max_run_minutes` applies to work runs only (dev/test/merge and taken-over runs); `run.start` of a controller
+  or chat carries `max_run_minutes: null`, also on resume, and the node arms no timer. A session ends only on Fresh
+  context (manual, or the automatic refresh at `controller.refresh_after_tokens`), the owner's Stop (or an explicit
+  `time_limit` control), or an unrecoverable error. A controller session that ends any way other than a refresh gets
+  the same generated `run_summary` a refresh writes (tags `controller`, `ended`, `generated`; its own `vibem summary`
+  wins), so the next session starts with its context.
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
 - **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
   Implemented (task 80): `POST /projects/:id/chats` opens an interactive `chat` session with its first message;

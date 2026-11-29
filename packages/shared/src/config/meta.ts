@@ -251,7 +251,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Run length ({1} runs)',
       description:
         'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
-        'minutes) and the run counts as completed; the next run picks up where it left off.',
+        'minutes) and the run counts as completed; the next run picks up where it left off. Controller and chat ' +
+        'sessions have no time limit: they go idle and resume instead.',
       control: minutes,
       unit: 'min',
     },

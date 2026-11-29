@@ -787,9 +787,14 @@ describe('interactive sessions (task 360)', () => {
     expect(payload.interactive).toEqual({ idle_minutes: 30 });
     expect(payload.prompt.trimEnd().endsWith('Hello agent')).toBe(true);
     expect(payload.autocommit).toBeUndefined();
+    // Controller and chat sessions never time out (task VM-87); work runs keep the mode's limit.
+    expect(payload.max_run_minutes).toBeNull();
+    await dispatcher.start(mkRun({ mode: 'controller' } as never), { message: 'Status?' });
+    expect(sent.at(-1)!.run.max_run_minutes).toBeNull();
     const dev = mkRun();
     await dispatcher.start(dev);
     expect(sent.at(-1)!.run.interactive).toBeUndefined();
+    expect(sent.at(-1)!.run.max_run_minutes).toBe(120);
     // Workshop chats auto-commit after every turn (task 439); its other runs do not.
     mdb.repos.projects.update(project.id, { kind: 'workshop' });
     // …and start with the earlier chats' summaries (task 440).
@@ -836,8 +841,25 @@ describe('interactive sessions (task 360)', () => {
 
     await dispatcher.resume(mdb.repos.runs.get(chat.id)!, 'And now?');
     const again = sent.at(-1)!.run;
-    expect(again).toMatchObject({ id: chat.id, prompt: 'And now?', resume_session: 'S1' });
+    expect(again).toMatchObject({ id: chat.id, prompt: 'And now?', resume_session: 'S1', max_run_minutes: null });
     expect(again.context).toBeUndefined();
+    // Many idle/resume cycles keep the same provider session and never add a time limit (task VM-87).
+    for (let i = 0; i < 5; i++) {
+      mdb.repos.runs.update(chat.id, { status: 'running' } as never);
+      dispatcher.onExit(nodeId, {
+        type: 'run.exit',
+        run_id: chat.id,
+        outcome: 'idle',
+        reason: 'idle for 30 min',
+        exit_code: 0,
+        oom: false,
+        killed: false,
+        at,
+      });
+      expect(mdb.repos.runs.get(chat.id)).toMatchObject({ status: 'idle', session_ref: 'S1', ended_at: null });
+      await dispatcher.resume(mdb.repos.runs.get(chat.id)!, `turn ${i}`);
+      expect(sent.at(-1)!.run).toMatchObject({ resume_session: 'S1', max_run_minutes: null, prompt: `turn ${i}` });
+    }
   });
 
   it('a chat works on its own vibem/chat-<id> branch; what it pushed is merged once it ends, not while idle (task 80)', async () => {

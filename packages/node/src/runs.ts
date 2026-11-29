@@ -1213,11 +1213,15 @@ export class RunExecutor {
     input.quiet.unref?.();
   }
 
-  /** (Re-)arms the time limit: `minutes` after the container started; already past → stop now. */
-  private arm(entry: ActiveRun, minutes: number): void {
+  /**
+   * (Re-)arms the time limit: `minutes` after the container started; already past → stop now. null = no limit
+   * (controller and chat sessions, task VM-87).
+   */
+  private arm(entry: ActiveRun, minutes: number | null): void {
     if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = undefined;
     const handle = entry.handle;
-    if (!handle || entry.startedAt === undefined) return;
+    if (minutes === null || !handle || entry.startedAt === undefined) return;
     const left = Math.max(0, entry.startedAt + minutes * 60_000 - this.now());
     entry.timer = setTimeout(() => {
       entry.stopReason ??= `timed out after ${minutes} min`;

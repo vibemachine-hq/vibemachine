@@ -725,10 +725,12 @@ export const NodeRunStartMessage = z.object({
      */
     attachments: z.array(NodeAttachment).max(ATTACHMENT_MAX_FILES).optional(),
     branch: z.string().min(1).max(255),
+    /** Wall-clock limit; null = none (controller and chat sessions never time out, task VM-87). */
     max_run_minutes: z
       .int()
       .min(1)
-      .max(24 * 60),
+      .max(24 * 60)
+      .nullable(),
     resources: z.object({
       mem_limit_mb: z.int().min(64),
       cpus: z.number().positive(),
@@ -968,6 +970,14 @@ export const NodeRunStepMessage = z.object({
 export type NodeRunStepMessage = z.infer<typeof NodeRunStepMessage>;
 /** First protocol with `run.step`. */
 export const RUN_STEP_PROTOCOL = 24;
+
+/**
+ * Protocol 25 (task VM-87): `run.start.max_run_minutes` may be null (no wall-clock limit). An older node gets the
+ * longest limit it accepts instead.
+ */
+export const NO_TIME_LIMIT_PROTOCOL = 25;
+/** The longest `max_run_minutes` a protocol-24 node accepts. */
+export const LEGACY_MAX_RUN_MINUTES = 24 * 60;
 
 /** Node → master: the session ended; `outcome` is the node's reading of exit code + the adapter's events. */
 export const NodeRunExitMessage = z.object({

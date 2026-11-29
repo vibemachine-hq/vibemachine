@@ -247,3 +247,40 @@ describe('lane warnings in summaries (task 475)', () => {
     expect(summaries.afterRun(mkRun({ started_at: at, status: 'succeeded' })).summary?.body).not.toContain('Warning');
   });
 });
+
+describe('controller sessions that end without a refresh (task VM-87)', () => {
+  it('error, lost or stop writes the refresh summary, tagged for the next controller session', () => {
+    for (const [status, reason] of [
+      ['failed', 'provider exited 1'],
+      ['lost', 'node went away'],
+      ['stopped', 'stopped by owner'],
+    ] as const) {
+      const run = mkRun({ mode: 'controller', started_at: at, status, reason } as never);
+      mdb.repos.events.append({
+        type: 'run.input',
+        actor: 'owner',
+        project_id: projectId,
+        run_id: run.id,
+        data: { text: 'Plan the release for Friday' },
+      });
+      transcript = [
+        { seq: 1, at, line: '{}', events: [{ kind: 'result', ok: true, summary: 'Release planned: VM-1, VM-2.' }] },
+      ];
+      const { summary } = summaries.afterRun(run);
+      expect(summary).toMatchObject({
+        kind: 'run_summary',
+        title: expect.stringContaining(`ended (${status}: ${reason})`),
+      });
+      expect(summary!.tags).toEqual([runTag(run.id), 'controller', 'ended', 'generated']);
+      expect(summary!.body).toContain(`ended (${status}: ${reason})`);
+      expect(summary!.body).toContain('Plan the release for Friday');
+      expect(summary!.body).toContain('Release planned: VM-1, VM-2.');
+      // Idempotent: the run has its summary now.
+      expect(summaries.afterRun(run).summary).toBeNull();
+    }
+    // A refresh keeps its own wording and tags.
+    const refreshed = summaries.refresh(mkRun({ mode: 'controller', started_at: at } as never), 'tokens 150000');
+    expect(refreshed.tags).toContain('refresh');
+    expect(refreshed.title).toMatch(/refreshed \(tokens 150000\)$/);
+  });
+});

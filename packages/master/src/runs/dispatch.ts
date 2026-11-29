@@ -654,7 +654,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
       ...(run.mode === 'chat' && project.kind === 'workshop' ? { autocommit: true } : {}),
       branch,
-      max_run_minutes: config.modes[mode].max_run_minutes,
+      // Controller and chat sessions never time out (owner decision, task VM-87): they go idle and resume instead.
+      max_run_minutes: INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode].max_run_minutes,
       // Docker limits of the run (task 212); runs from before carry none and use the current config.
       resources: (({ memory_mb, cpus, pids, disk_gb }) => ({ mem_limit_mb: memory_mb, cpus, pids, disk_gb }))(
         run.resources?.limits ?? config.resources.limits,
