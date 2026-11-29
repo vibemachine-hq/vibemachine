@@ -400,7 +400,7 @@ transcripts.finalize(musicRun.id);
 // Controller sessions (tasks 406, 418): the owner's message (`run.input`) and the controller's reply after it; Shop's
 // session is idle (resumes on the next message), the global controller's runs in the internal project.
 const internal = r.projects.create({ slug: 'global-controller', name: 'Global controller', internal: true });
-function controllerSession(project, status, text, mode = 'controller') {
+function controllerSession(project, status, text, mode = 'controller', repeat = 1) {
   const session = run(project, mode, status, 12, null, 6_000);
   r.events.append({
     type: 'run.input',
@@ -410,7 +410,7 @@ function controllerSession(project, status, text, mode = 'controller') {
     summary: `${mode === 'chat' ? 'chat' : 'controller session'} ${session.id.slice(-6).toUpperCase()}: started by owner: ${text}`,
     data: { text, started: true, mode },
   });
-  const reply = lines('claude/tool-call.jsonl');
+  const reply = Array.from({ length: repeat }, () => lines('claude/tool-call.jsonl')).flat();
   const at = (i) => new Date(Date.now() + (i + 1) * 1000).toISOString();
   transcripts.append(
     session.id,
@@ -420,8 +420,9 @@ function controllerSession(project, status, text, mode = 'controller') {
 }
 controllerSession(shop, 'idle', 'Plan the checkout milestone: what is missing before we can ship v1.4?');
 controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
-// Manual chats (task 80): one idle, one ended, in Shop.
-controllerSession(shop, 'idle', 'Why does the checkout page reload twice after paying with a saved card?', 'chat');
+// Manual chats (task 80): one idle, one ended, in Shop. The idle one is long (several screens) so a chat that opens
+// at its newest message is checked against measured row heights (task 538).
+controllerSession(shop, 'idle', 'Why does the checkout page reload twice after paying with a saved card?', 'chat', 12);
 controllerSession(shop, 'stopped', 'Rename the CLI flag --dry to --dry-run and keep the old one as an alias', 'chat');
 
 // Environments and deployments (task 405): dev deployed fine, prod gated with a deploy waiting for approval.

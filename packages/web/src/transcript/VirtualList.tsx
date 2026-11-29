@@ -65,6 +65,17 @@ export interface VirtualListProps {
   jumpLabel?: string;
 }
 
+/**
+ * Where to scroll after rows above the viewport changed height by `shift` px, keeping the visible rows still; null =
+ * stay. Rows above shrank while the view is at the end: the browser has already clamped the scroll position, and
+ * shifting it again opened a chat ~one screen short of its newest message (task 538).
+ */
+export function shiftedTop(m: { top: number; height: number; scrollHeight: number }, shift: number): number | null {
+  if (shift === 0) return null;
+  if (shift < 0 && m.top + m.height >= m.scrollHeight - 1) return null;
+  return Math.max(0, m.top + shift);
+}
+
 export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, jumpLabel }: VirtualListProps) {
   const list = useRef<HTMLDivElement>(null);
   const scroller = useRef<Scroller | null>(null);
@@ -176,8 +187,11 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
         }
       }
       if (shift && s && !pinned.current) {
-        programmatic.current = true;
-        scrollToY(s, metrics(s).top + shift);
+        const to = shiftedTop(metrics(s), shift);
+        if (to !== null) {
+          programmatic.current = true;
+          scrollToY(s, to);
+        }
       }
       if (changed && !pending.current) {
         pending.current = true;

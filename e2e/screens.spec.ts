@@ -150,6 +150,30 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await expect(composer).toBeVisible();
+  // At the end: the main area cannot scroll further, and the last transcript row ends above the composer.
+  await expect
+    .poll(() => page.locator('#main').evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: 5000 })
+    .toBeLessThan(2);
+  const lastRow = await page.locator('[data-vkey]').last().boundingBox();
+  const box = await composer.boundingBox();
+  expect(lastRow && box && lastRow.y + lastRow.height <= box.y, 'newest row above the composer').toBe(true);
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'chat-long-open.png') });
+  // Scrolled up: the composer stays in view.
+  await page.locator('#main').evaluate((m) => (m.scrollTop = 0));
+  await expect(composer).toBeInViewport();
+  expect(w.problems, 'chat-long: errors').toEqual([]);
+});
+
 test('screen run artifacts: test report, table, screenshot compare (task 377)', async ({ page }, info) => {
   const w = watch(page);
   const music = await api<Item>(page, '/projects/sync-music');

@@ -256,8 +256,9 @@ export function ControllerChat({
       ) : (
         <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
       )}
-      {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it. */}
-      <div className="sticky bottom-0 z-10 rounded-b-lg border-t border-bd bg-s1 max-md:shadow-[0_28px_0_0_var(--bg)]">
+      {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
+          paints the page background over main's bottom padding (phone: the bottom-nav strip), so nothing shows below it. */}
+      <div className="sticky bottom-0 z-10 rounded-b-lg border-t border-bd bg-s1 shadow-[0_22px_0_0_var(--bg)] max-md:shadow-[0_28px_0_0_var(--bg)]">
         {/* Live sessions follow the end in the transcript list itself (its own "Jump to latest"). */}
         {scroll.unseen > 0 && !(run && LIVE_STATUSES.has(run.status)) ? (
           <button
@@ -350,7 +351,9 @@ export function mergeByTime(blocks: readonly Block[], owner: readonly Block[]): 
 /**
  * Scroll of the page's main area for a chat (task 538): jumps to the end when a chat opens (and when it switches to
  * another session), follows new blocks while the owner is near the bottom, and otherwise counts them for the
- * "New messages" button.
+ * "New messages" button. The transcript is virtualised: rows render with estimated heights and grow once measured,
+ * so a single jump lands short of the end — while the owner is at the bottom, every growth of the page content
+ * re-pins it to the end (ResizeObserver on main's content).
  */
 export function useChatScroll(count: number, sessionKey: string | null) {
   const [unseen, setUnseen] = useState(0);
@@ -367,7 +370,23 @@ export function useChatScroll(count: number, sessionKey: string | null) {
     };
     onScroll();
     el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    if (typeof ResizeObserver === 'undefined') return () => el.removeEventListener('scroll', onScroll);
+    // Content growth fires no scroll event: keep the end in view while the owner is (still) at the bottom.
+    const ro = new ResizeObserver(() => {
+      if (atBottom.current && opened.current !== null) el.scrollTo({ top: el.scrollHeight });
+    });
+    const observeChildren = () => {
+      ro.disconnect();
+      for (const c of Array.from(el.children)) ro.observe(c);
+    };
+    observeChildren();
+    const mo = typeof MutationObserver === 'undefined' ? null : new MutationObserver(observeChildren);
+    mo?.observe(el, { childList: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      ro.disconnect();
+      mo?.disconnect();
+    };
   }, []);
   useEffect(() => {
     const el = main();
@@ -375,6 +394,7 @@ export function useChatScroll(count: number, sessionKey: string | null) {
     const fresh = opened.current !== sessionKey;
     if (fresh || atBottom.current) {
       opened.current = sessionKey;
+      atBottom.current = true;
       requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight }));
       setUnseen(0);
     } else if (count > shown.current) setUnseen((u) => u + count - shown.current);
@@ -383,7 +403,10 @@ export function useChatScroll(count: number, sessionKey: string | null) {
   return {
     unseen,
     jump: () => {
-      main()?.scrollTo({ top: main()!.scrollHeight, behavior: 'smooth' });
+      const el = main();
+      if (!el) return;
+      atBottom.current = true;
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
       setUnseen(0);
     },
   };

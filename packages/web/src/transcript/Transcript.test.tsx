@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { buildBlocks, type Block } from './model.js';
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { imageSrc, TranscriptView } from './Transcript.js';
-import { INITIAL_ROWS } from './VirtualList.js';
+import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
 const render = (blocks: Block[], opts: { live?: boolean; expanded?: string[] } = {}) =>
   renderToString(<TranscriptView blocks={blocks} live={opts.live ?? false} defaultExpanded={opts.expanded ?? []} />);
@@ -135,5 +135,19 @@ describe('transcript view (task 65)', () => {
     expect(imageSrc({ mediaType: 'image/png', data: 'iVBORw0KGgo=' })).toBe('data:image/png;base64,iVBORw0KGgo=');
     expect(imageSrc({ mediaType: 'image/svg+xml', data: 'PHN2Zz4=' })).toBeNull();
     expect(imageSrc({ mediaType: 'image/png', data: '"><script>' })).toBeNull();
+  });
+});
+
+describe('virtual list scroll shift (task 538)', () => {
+  it('keeps the view still when rows above change height', () => {
+    expect(shiftedTop({ top: 1000, height: 800, scrollHeight: 4000 }, 120)).toBe(1120);
+    expect(shiftedTop({ top: 1000, height: 800, scrollHeight: 4000 }, -120)).toBe(880);
+    expect(shiftedTop({ top: 50, height: 800, scrollHeight: 4000 }, -120)).toBe(0);
+    expect(shiftedTop({ top: 1000, height: 800, scrollHeight: 4000 }, 0)).toBeNull();
+  });
+  it('stays at the end when rows above shrank there (the browser already clamped the position)', () => {
+    expect(shiftedTop({ top: 2000, height: 800, scrollHeight: 2800 }, -240)).toBeNull();
+    // Growth at the end still shifts (nothing was clamped).
+    expect(shiftedTop({ top: 2000, height: 800, scrollHeight: 3040 }, 240)).toBe(2240);
   });
 });
