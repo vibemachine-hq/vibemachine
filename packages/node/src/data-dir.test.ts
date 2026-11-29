@@ -286,6 +286,47 @@ describe('AccountLocks: one session per account', () => {
     expect(await locks.holder('ACC1')).toBeUndefined();
   });
 
+  it('an abort that lands during a slow lock attempt still ends the wait at once (VM-106)', async () => {
+    const locks = new AccountLocks(data.path('locks'), { pollMs: 10_000 });
+    const a = await locks.acquire('ACC1', 'run-A');
+    const ctl = new AbortController();
+    // Under load the first attempt's fs work is slow: the abort fires while it is still running.
+    const real = locks.tryAcquire.bind(locks);
+    locks.tryAcquire = async (id, holder) => {
+      const got = await real(id, holder);
+      ctl.abort();
+      return got;
+    };
+    const t0 = Date.now();
+    await expect(locks.acquire('ACC1', 'run-B', { timeoutMs: 60_000, signal: ctl.signal })).rejects.toThrow(/aborted/);
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    locks.tryAcquire = real;
+    await a.release();
+    expect(await locks.holder('ACC1')).toBeUndefined();
+  });
+
+  it('a waiter queued behind another waiter ends at once on abort; the queue keeps its order', async () => {
+    const locks = new AccountLocks(data.path('locks'), { pollMs: 10 });
+    const a = await locks.acquire('ACC1', 'run-A');
+    const first = locks.acquire('ACC1', 'run-B', { timeoutMs: 5_000 });
+    const ctl = new AbortController();
+    const second = locks.acquire('ACC1', 'run-C', { timeoutMs: 60_000, signal: ctl.signal });
+    const third = locks.acquire('ACC1', 'run-D', { timeoutMs: 5_000 });
+    await new Promise((r) => setTimeout(r, 30));
+    const t0 = Date.now();
+    ctl.abort();
+    await expect(second).rejects.toThrow(/aborted/);
+    expect(Date.now() - t0).toBeLessThan(1_000);
+    expect((await locks.holder('ACC1'))?.holder).toBe('run-A');
+    await a.release();
+    const b = await first;
+    expect((await locks.holder('ACC1'))?.holder).toBe('run-B');
+    await b.release();
+    const d = await third;
+    expect((await locks.holder('ACC1'))?.holder).toBe('run-D');
+    await d.release();
+  });
+
   it('takes over a lock whose node process is gone (node restart)', async () => {
     const dead = new AccountLocks(data.path('locks'), { pid: 999_999, isAlive: () => true });
     expect(await dead.tryAcquire('ACC1', 'run-old')).toBe(true);

@@ -673,29 +673,37 @@ export class AccountLocks {
     const shared = opts.mode === 'session' && this.opts.shareSessions !== false;
     const take = () => (shared ? this.tryAcquireShared(accountId, holder) : this.tryAcquire(accountId, holder));
     const prev = this.waiters.get(accountId) ?? Promise.resolve();
-    const mine = prev
-      .catch(() => undefined)
-      .then(async () => {
-        for (;;) {
-          if (opts.signal?.aborted) throw new Error(`waiting for account ${accountId} aborted`);
-          if (await take()) {
-            if (!opts.signal?.aborted) return;
-            await this.release(accountId, holder); // aborted while taking it: give it back
-            throw new Error(`waiting for account ${accountId} aborted`);
-          }
-          if (Date.now() >= deadline) {
-            const cur = await this.holder(accountId);
-            throw new AccountBusyError(accountId, cur?.holder);
-          }
-          await abortableSleep(this.opts.pollMs ?? 500, opts.signal);
+    const aborted = () => new Error(`waiting for account ${accountId} aborted`);
+    // A queued waiter's abort ends its wait at once, even while an earlier waiter still holds the queue.
+    const turn = abortable(
+      prev.catch(() => undefined),
+      opts.signal,
+    );
+    const mine = turn.then(async () => {
+      for (;;) {
+        if (opts.signal?.aborted) throw aborted();
+        if (await take()) {
+          if (!opts.signal?.aborted) return;
+          await this.release(accountId, holder); // aborted while taking it: give it back
+          throw aborted();
         }
-      });
-    this.waiters.set(accountId, mine);
-    try {
-      await mine;
-    } finally {
-      if (this.waiters.get(accountId) === mine) this.waiters.delete(accountId);
-    }
+        if (Date.now() >= deadline) {
+          const cur = await this.holder(accountId);
+          throw new AccountBusyError(accountId, cur?.holder);
+        }
+        await abortableSleep(this.opts.pollMs ?? 500, opts.signal);
+      }
+    });
+    // The queue moves on only when this waiter's attempt really ends (not on its early abort of the queue wait).
+    this.waiters.set(
+      accountId,
+      prev.catch(() => undefined).then(() => mine.catch(() => undefined)),
+    );
+    const queued = this.waiters.get(accountId);
+    void queued?.then(() => {
+      if (this.waiters.get(accountId) === queued) this.waiters.delete(accountId);
+    });
+    await mine;
     return new AccountLease(accountId, holder, this, LEASE_TOKEN);
   }
 
@@ -741,6 +749,8 @@ export class AccountLocks {
 
 /** Sleeps `ms`, ending early when `signal` aborts (the caller checks the signal next). */
 function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  // An abort that landed before the sleep (e.g. during a slow lock attempt) must not wait the full `ms` (VM-106).
+  if (signal?.aborted) return Promise.resolve();
   return new Promise((resolve) => {
     const done = () => {
       clearTimeout(timer);
@@ -749,6 +759,23 @@ function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<vo
     };
     const timer = setTimeout(done, ms);
     signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+/** Settles like `p`, or resolves at once when `signal` aborts (the caller checks the signal next). */
+function abortable(p: Promise<unknown>, signal: AbortSignal | undefined): Promise<void> {
+  if (!signal) return p.then(() => undefined);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const done = () => {
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    signal.addEventListener('abort', done, { once: true });
+    p.then(done, (err: unknown) => {
+      signal.removeEventListener('abort', done);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    });
   });
 }
 
