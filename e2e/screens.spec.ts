@@ -670,6 +670,160 @@ test('sidebar: All projects link visible at 1280x800 with many projects (task 39
   await check(page, w, info, 'sidebar-many-projects');
 });
 
+/** Pinned sidebar projects (task 539): the names in the sidebar's Pinned group, top to bottom. */
+const pinnedNames = (page: Page) =>
+  page
+    .locator('nav[aria-label="Main"] ul[aria-label="Pinned projects"] > li')
+    .evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.split('\n')[0]!.trim()));
+
+async function setPins(page: Page, pinned: string[]): Promise<void> {
+  const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { pinned_projects: pinned } });
+  expect(r.ok(), 'PATCH /preferences').toBe(true);
+}
+
+const LONG = 'Квартирна бухгалтерія — облік комунальних платежів і лічильників';
+
+test('pins: pin from the header and the list menu, drag + keyboard reorder synced, rail initials (task 539)', async ({
+  page,
+  browser,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is desktop only');
+  const w = watch(page);
+  const before = await api<{ pinned_projects: string[] }>(page, '/preferences');
+  try {
+    await setPins(page, ['sync-music']);
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music']);
+    // Header pin icon.
+    await page.locator('#main').getByRole('button', { name: 'Pin project' }).click();
+    await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music', 'Shop']);
+    await expect(page.locator('#main').getByRole('button', { name: 'Unpin project' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    // Projects list row menu.
+    await page.goto(`${base()}/projects`);
+    await settle(page);
+    await page.getByRole('button', { name: `${LONG} actions` }).click();
+    await page.getByRole('menuitem', { name: 'Pin project' }).click();
+    await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music', 'Shop', LONG]);
+    // Pinned projects lead the list.
+    const firstRows = await page
+      .locator('#main [data-row] [data-row-link]')
+      .evaluateAll((els) => els.slice(0, 3).map((e) => (e as HTMLElement).innerText.trim()));
+    expect(firstRows).toEqual(['Sync Music', 'Shop', LONG]);
+
+    // Drag the last pinned project to the top (pointer drag, as on the board).
+    const zone = page.locator('nav[aria-label="Main"] ul[aria-label="Pinned projects"]');
+    const items = zone.locator('> li');
+    const from = (await items.nth(2).boundingBox())!;
+    const to = (await items.nth(0).boundingBox())!;
+    const saved = page.waitForResponse(
+      (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
+    );
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 - 10, { steps: 3 });
+    await page.mouse.move(to.x + to.width / 2, to.y + 4, { steps: 8 });
+    await expect(page.getByTestId('pin-slot')).toBeVisible();
+    mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'pins-dragging.png') });
+    await page.mouse.up();
+    expect((await saved).ok()).toBe(true);
+    await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Sync Music', 'Shop']);
+
+    // Persists after a reload and in another browser context (stored on the master).
+    await page.reload();
+    await settle(page);
+    await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Sync Music', 'Shop']);
+    const other = await browser.newContext({ storageState: '/var/tmp/vibem-e2e-state.json' });
+    try {
+      const p2 = await other.newPage();
+      await p2.goto(`${base()}/`);
+      await expect.poll(() => pinnedNames(p2)).toEqual([LONG, 'Sync Music', 'Shop']);
+    } finally {
+      await other.close();
+    }
+
+    // Keyboard reorder: Alt+↑ on Shop.
+    await zone.getByRole('link', { name: /Shop/ }).focus();
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop', 'Sync Music']);
+    await expect(zone.getByRole('link', { name: /Shop/ })).toBeFocused();
+
+    // Context menu of a sidebar item: Unpin.
+    await zone.getByRole('link', { name: /Sync Music/ }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Unpin project' }).click();
+    await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop']);
+    await check(page, w, info, 'pins-sidebar');
+
+    // Collapsed rail: pinned projects as initials with tooltips.
+    await page.evaluate(() => localStorage.setItem('vm-rail', '1'));
+    await page.reload();
+    await settle(page);
+    const rail = page.locator('nav[aria-label="Main"] [data-pinned-rail]');
+    await expect(rail).toHaveCount(2);
+    expect(
+      await rail.evaluateAll((els) =>
+        els.map((e) => [(e as HTMLElement).innerText.split('\n')[0]!.trim(), e.getAttribute('title')]),
+      ),
+    ).toEqual([
+      ['КБ', LONG],
+      ['SH', 'Shop'],
+    ]);
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'pins-rail.png') });
+    await page.evaluate(() => localStorage.setItem('vm-rail', '0'));
+  } finally {
+    await setPins(page, before.pinned_projects);
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('pins: archiving a pinned project drops it from the sidebar (task 539)', async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is desktop only');
+  const w = watch(page);
+  const before = await api<{ pinned_projects: string[] }>(page, '/preferences');
+  const created = await page.request.post(`${base()}/api/v1/projects`, { data: { name: 'Pin archive probe' } });
+  expect(created.ok(), `create project: ${created.status()} ${await created.text()}`).toBe(true);
+  const project = (await created.json()) as { id: string; slug: string };
+  try {
+    await setPins(page, [...before.pinned_projects, project.id]);
+    await page.goto(`${base()}/`);
+    await settle(page);
+    await expect.poll(() => pinnedNames(page)).toContain('Pin archive probe');
+    expect((await page.request.post(`${base()}/api/v1/projects/${project.id}/archive`)).ok(), 'archive').toBe(true);
+    // The project event refetches the pins: gone without a reload, and after one.
+    await expect.poll(() => pinnedNames(page), { timeout: 8000 }).not.toContain('Pin archive probe');
+    await page.reload();
+    await settle(page);
+    expect(await pinnedNames(page)).not.toContain('Pin archive probe');
+    const prefs = await api<{ pinned_projects: string[] }>(page, '/preferences');
+    expect(prefs.pinned_projects).not.toContain(project.id);
+  } finally {
+    await setPins(page, before.pinned_projects);
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('pins: phone Projects list shows pinned projects first (task 539)', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'phone order');
+  const w = watch(page);
+  const before = await api<{ pinned_projects: string[] }>(page, '/preferences');
+  try {
+    await setPins(page, ['tcl-tv-cleanup', 'sync-music']);
+    await page.goto(`${base()}/projects`);
+    await settle(page);
+    const rows = await page
+      .locator('#main [data-row] [data-row-link]')
+      .evaluateAll((els) => els.slice(0, 2).map((e) => (e as HTMLElement).innerText.trim()));
+    expect(rows).toEqual(['TCL TV cleanup', 'Sync Music']);
+    await check(page, w, info, 'pins-projects-phone');
+  } finally {
+    await setPins(page, before.pinned_projects);
+  }
+});
+
 test('history: revert a global config change and preview an undo (task 381)', async ({ page }, info) => {
   const w = watch(page);
   const get = async () => {

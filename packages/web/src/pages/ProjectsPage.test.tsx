@@ -72,6 +72,8 @@ describe('projects list helpers', () => {
     expect(visibleProjects(list, 'all', 'name').map((p) => p.name)).toEqual(['Alpha', 'Beta', 'Held']);
     expect(visibleProjects(list, 'archived', 'name').map((p) => p.id)).toEqual(['c']);
     expect(visibleProjects(list, 'paused', 'name').map((p) => p.id)).toEqual(['d']);
+    // Pinned projects first, in pin order (task 539).
+    expect(visibleProjects(list, 'all', 'name', ['d', 'a']).map((p) => p.id)).toEqual(['d', 'a', 'b']);
   });
 
   it('current milestone = first not done by order', () => {

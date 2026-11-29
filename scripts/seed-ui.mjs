@@ -33,6 +33,9 @@ const long = r.projects.create({
   name: 'Квартирна бухгалтерія — облік комунальних платежів і лічильників',
 });
 
+// Pinned sidebar projects (task 539): Sync Music is pinned, so the sidebar shows the Pinned group.
+r.preferences.put({ pinned_projects: [music.id] });
+
 // Workshop (task 331): asleep for a while, two runbooks (ask-first with inputs, auto), a monthly schedule, a summary.
 const tv = r.projects.create({ slug: 'tcl-tv-cleanup', name: 'TCL TV cleanup', kind: 'workshop' });
 r.projects.update(tv.id, { dormant_since: iso(60 * 24 * 3) });

@@ -156,10 +156,15 @@ describe('palette actions (task 385)', () => {
       'Run now · Shop',
       'Pause · Shop',
       'Create task in Shop…',
+      'Pin project · Shop',
     ]);
     expect(paletteActions(projects, '', null)).toEqual([]);
     const sync = paletteActions(projects, 'sync', null);
-    expect(sync.map((a) => a.label)).toEqual(['Resume · Sync Music', 'Create task in Sync Music…']);
+    expect(sync.map((a) => a.label)).toEqual([
+      'Resume · Sync Music',
+      'Create task in Sync Music…',
+      'Pin project · Sync Music',
+    ]);
     expect(sync[1]!.href).toBe('/projects/sync-music/board?new=1');
     expect(paletteActions(projects, 'old', null)).toEqual([]);
     expect(paletteActions(projects, 'hist', null).map((a) => a.href)).toEqual(['/history']);
@@ -187,6 +192,20 @@ describe('palette actions (task 385)', () => {
     // Global actions by their label.
     expect(labels('new project', 'shop')).toEqual(['New project…']);
     expect(labels('history', 'shop')).toEqual(['History & undo']);
+  });
+
+  it('pins and unpins projects (task 539)', async () => {
+    const { paletteActions } = await import('./CommandPalette.js');
+    const labels = (q: string, slug: string | null, pinned: string[] = []) =>
+      paletteActions(projects, q, slug, pinned).map((a) => a.label);
+    expect(labels('pin', 'shop')).toEqual(['Pin project · Shop']);
+    expect(labels('pin project', 'shop', ['P1'])).toEqual(['Pin project · Sync Music']);
+    expect(labels('unpin', 'shop', ['P1'])).toEqual(['Unpin project · Shop']);
+    expect(labels('unpin project', null, [])).toEqual([]);
+    expect(labels('pin sync', null)).toEqual(['Pin project · Sync Music']);
+    expect(labels('pin old', null)).toEqual([]);
+    const pin = paletteActions(projects, 'pin', 'shop')[0]!;
+    expect(pin.do).toEqual({ op: 'pin', project: projects[0] });
   });
 
   it('Tab jumps to the first option of the next group, wrapping', async () => {

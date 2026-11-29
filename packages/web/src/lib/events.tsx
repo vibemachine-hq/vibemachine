@@ -45,6 +45,8 @@ export function domainsOf(type: string): string[] {
     // Task changes move milestone progress; a deleted milestone detaches its tasks.
     task: ['milestones'],
     milestone: ['tasks'],
+    // Archiving or trashing a project drops it from the pinned list (task 539).
+    project: ['preferences'],
   };
   return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), 'activity'])];
 }

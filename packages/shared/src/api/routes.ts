@@ -50,6 +50,7 @@ import {
   TelegramTestResult,
   AnswerByLinkResult,
 } from '../schemas/push.js';
+import { OwnerPreferences, OwnerPreferencesPatch } from '../schemas/preferences.js';
 import {
   HistoryDiff,
   HistoryDiffQuery,
@@ -2995,6 +2996,27 @@ export const routes = defineRoutes({
     scopes: [O],
     params: SecretParams,
     response: OkResponse,
+  },
+  getPreferences: {
+    method: 'GET',
+    path: '/preferences',
+    summary:
+      "The owner's preferences synced across devices (SPEC §17.39, task 539): pinned sidebar projects in order " +
+      '(archived and trashed projects left out)',
+    tags: ['preferences'],
+    scopes: [O],
+    response: OwnerPreferences,
+  },
+  patchPreferences: {
+    method: 'PATCH',
+    path: '/preferences',
+    summary:
+      'Change owner preferences: `pinned_projects` = the whole new list (ids or slugs, in order; unknown, archived, ' +
+      'trashed or internal projects → 400); If-Match optional; event `preferences.changed`',
+    tags: ['preferences'],
+    scopes: [O],
+    body: OwnerPreferencesPatch,
+    response: OwnerPreferences,
   },
   getPushKey: {
     method: 'GET',

@@ -91,9 +91,9 @@ describe('shell (task 60)', () => {
     ] as never);
     // A live run comes first (task 391), then priority.
     expect(list).toEqual([
-      { slug: 'a', name: 'Alpha', dot: 'green', meta: 'dev' },
-      { slug: 'b', name: 'Beta', dot: 'yellow', meta: 'paused' },
-      { slug: 'd', name: 'Delta', dot: 'gray', meta: 'idle' },
+      { id: 'A', slug: 'a', name: 'Alpha', dot: 'green', meta: 'dev' },
+      { id: 'B', slug: 'b', name: 'Beta', dot: 'yellow', meta: 'paused' },
+      { id: 'D', slug: 'd', name: 'Delta', dot: 'gray', meta: 'idle' },
     ]);
     expect(total).toBe(3);
     const one = sidebarProjects([...projects], [], 1);
@@ -103,7 +103,33 @@ describe('shell (task 60)', () => {
     expect(sidebarProjects([...projects], [], 2, 'd').items.map((p) => p.slug)).toEqual(['b', 'd']);
     // A paused project whose last run still finishes: paused dot, the run's mode (task 410).
     const paused = sidebarProjects([...projects], [{ project_id: 'B', status: 'running', mode: 'dev' }] as never);
-    expect(paused.items[0]).toEqual({ slug: 'b', name: 'Beta', dot: 'yellow', meta: 'dev' });
+    expect(paused.items[0]).toEqual({ id: 'B', slug: 'b', name: 'Beta', dot: 'yellow', meta: 'dev' });
+  });
+
+  it('sidebar projects: pinned first in pin order, archived pins left out, recently opened next (task 539)', () => {
+    const projects = [
+      { id: 'A', slug: 'a', name: 'Alpha', status: 'active', priority: 2 },
+      { id: 'B', slug: 'b', name: 'Beta', status: 'paused', priority: 1 },
+      { id: 'C', slug: 'c', name: 'Gamma', status: 'archived', priority: 0 },
+      { id: 'D', slug: 'd', name: 'Delta', status: 'active', priority: 3 },
+      { id: 'E', slug: 'e', name: 'Epsilon', status: 'done', priority: 4 },
+    ] as const;
+    const r = sidebarProjects([...projects], [], 6, null, { pinned: ['D', 'C', 'E'], recent: ['A'] });
+    expect(r.pinned.map((p) => [p.slug, p.meta])).toEqual([
+      ['d', 'idle'],
+      ['e', 'done'],
+    ]);
+    // Recently opened Alpha before Beta (which has the better priority); pinned Delta is not repeated.
+    expect(r.items.map((p) => p.slug)).toEqual(['a', 'b']);
+    expect(r.total).toBe(3);
+    // The open project's own visit does not move it while its page loads (zero shift).
+    expect(sidebarProjects([...projects], [], 6, 'a', { recent: ['A'] }).items.map((p) => p.slug)).toEqual([
+      'b',
+      'a',
+      'd',
+    ]);
+    // Two headings and the pinned rows count against the space.
+    expect(sidebarLimit(583, 9 + 2, 10, 6, 2)).toBe(1);
   });
 
   it('sidebar limit fits the list height and keeps a row for All projects (task 397)', () => {
@@ -173,13 +199,16 @@ describe('live events (task 60, 179)', () => {
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
     expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'activity']);
-    expect(domainsOf('project.updated')).toEqual(['projects', 'activity']);
+    // Project changes can drop a pinned project (task 539); pin changes of another device refetch the pins.
+    expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'activity']);
+    expect(domainsOf('preferences.changed')).toEqual(['preferences', 'activity']);
     // Activity-only types (project.paused) arrive as `activity` envelopes carrying the row (task 502).
     expect(domainTypeOf({ type: 'activity', data: { type: 'project.paused', project_id: 'beta' } })).toBe(
       'project.paused',
     );
     expect(domainsOf(domainTypeOf({ type: 'activity', data: { type: 'project.resumed' } }))).toEqual([
       'projects',
+      'preferences',
       'activity',
     ]);
     expect(domainTypeOf({ type: 'activity', data: null })).toBe('activity');
