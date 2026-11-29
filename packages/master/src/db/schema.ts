@@ -402,6 +402,13 @@ export const inboxItems = sqliteTable(
     task_ids: json<string[]>('task_ids').notNull(),
     run_id: text('run_id').references(() => runs.id, { onDelete: 'set null' }),
     gate: text('gate'),
+    /**
+     * The account a "Re-login account X [on node Y]" item is about (task 555): the inbox offers Re-login. No foreign
+     * key (SQLite cannot add one with ON DELETE to an existing table); a deleted account just loses the action.
+     */
+    account_id: text('account_id'),
+    /** With `account_id`: the node whose login must be renewed (node logins only). */
+    node_id: text('node_id'),
     status: text('status').$type<InboxStatus>().notNull().default('open'),
     auto_resolve_after: integer('auto_resolve_after'),
     auto_resolve_at: text('auto_resolve_at'),

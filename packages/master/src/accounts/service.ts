@@ -138,6 +138,7 @@ export class AccountService {
     if (fresh) {
       this.checkCredential(account.provider, account.kind, fresh, true);
       this.storeCredential(fresh, patch.credential!);
+      this.resolveReloginItems(account.id);
       patch = { ...patch, state: 'ok', ...(account.secret ? {} : { secret: fresh }) };
     }
     const secret = patch.secret === undefined ? account.secret : patch.secret;
@@ -244,9 +245,26 @@ export class AccountService {
       });
       const title = `Re-login account ${account.name} on node ${nodeName}`;
       for (const item of this.opts.repos.inbox.list({ status: 'open' })) {
-        if (item.title === title) this.opts.repos.inbox.update(item.id, { status: 'resolved' });
+        const mine = item.account_id ? item.account_id === account.id && item.node_id === nodeId : item.title === title;
+        if (mine) this.opts.repos.inbox.update(item.id, { status: 'resolved' });
       }
     });
+  }
+
+  /** A fresh credential answers the account's open "Re-login account X" items (task 555). */
+  private resolveReloginItems(accountId: string): void {
+    for (const item of this.opts.repos.inbox.list({ status: 'open' })) {
+      if (item.account_id === accountId && !item.node_id) {
+        const updated = this.opts.repos.inbox.update(item.id, { status: 'resolved' }) ?? item;
+        this.opts.events?.publish({
+          type: 'inbox.resolved',
+          actor: 'system',
+          ...(item.run_id ? { run_id: item.run_id } : {}),
+          summary: `${item.title} (a fresh credential was stored)`,
+          data: updated as unknown as JsonObject,
+        });
+      }
+    }
   }
 
   /** `PATCH {state: ok, node}`: clears one node's login state (after a re-login there; task 215). */
@@ -564,6 +582,8 @@ export class AccountService {
           'Runs use the account on other nodes meanwhile; none uses it on this node until then.',
         urgency: 'urgent',
         run_id: run.id,
+        account_id: account.id,
+        node_id: nodeId,
         created_by: 'system',
       });
       this.opts.events?.publish({
@@ -622,6 +642,7 @@ export class AccountService {
         '\n\nNo run uses this account until it is back to ok.',
       urgency: 'urgent',
       run_id: run.id,
+      account_id: account.id,
       created_by: 'system',
     });
     this.opts.events?.publish({

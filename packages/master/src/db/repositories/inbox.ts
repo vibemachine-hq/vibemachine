@@ -16,6 +16,9 @@ export interface InboxInput {
   task_ids?: string[];
   run_id?: string | null;
   gate?: string | null;
+  /** Re-login items (task 555): the account and, for a node login, the node. */
+  account_id?: string | null;
+  node_id?: string | null;
   auto_resolve_after?: number | null;
   auto_resolve_at?: string | null;
   /** Default `owner`. */
@@ -51,6 +54,8 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           task_ids: input.task_ids ?? [],
           run_id: input.run_id ?? null,
           gate: input.gate ?? null,
+          account_id: input.account_id ?? null,
+          node_id: input.node_id ?? null,
           status: 'open',
           auto_resolve_after: input.auto_resolve_after ?? null,
           auto_resolve_at: input.auto_resolve_at ?? null,

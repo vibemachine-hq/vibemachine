@@ -16,6 +16,7 @@ import {
   optionLetter,
   parseType,
   parseView,
+  reloginKind,
   showsQuickOptions,
   typeTone,
 } from './InboxPage.js';
@@ -219,5 +220,43 @@ describe('phone quick filters (task 384)', () => {
     expect(matchesFocus(blocking as never, 'urgent')).toBe(false);
     expect(matchesFocus(blocking as never, 'blocking')).toBe(true);
     expect(matchesFocus(urgent as never, null)).toBe(true);
+  });
+});
+
+describe('re-login items (task 555)', () => {
+  const A = '01JACCT0000000000000000001';
+  const relogin = item({
+    id: '01JITEM0000000000000000009',
+    type: 'blocked',
+    project_id: null,
+    title: 'Re-login account claude-main',
+    account_id: A,
+    node_id: null,
+  });
+
+  it('an open item with an account shows the Re-login action with what it will do', () => {
+    const html = render(`/inbox?item=${relogin.id}`, [relogin], (c) => {
+      c.setQueryData(inboxItemKey(relogin.id), relogin);
+      c.setQueryData(['accounts', A], {
+        id: A,
+        name: 'claude-main',
+        provider: 'claude',
+        kind: 'subscription',
+        secret: 'VIBEM_ACCOUNT_CLAUDE_MAIN',
+      });
+    });
+    expect(html).toContain('>Account<');
+    expect(html).toContain('Re-login');
+    expect(html).toContain('Store a fresh credential for claude-main');
+  });
+
+  it('items without an account have no Account section; Codex node logins log in on their node', () => {
+    const html = render(`/inbox?item=${question.id}`, [question], (c) =>
+      c.setQueryData(inboxItemKey(question.id), question),
+    );
+    expect(html).not.toContain('>Account<');
+    expect(reloginKind({ provider: 'codex', secret: null }, '01JNODE0000000000000000001')).toBe('device');
+    expect(reloginKind({ provider: 'claude', secret: 'X' }, null)).toBe('credential');
+    expect(reloginKind({ provider: 'claude', secret: null }, '01JNODE0000000000000000001')).toBe('credential');
   });
 });

@@ -400,6 +400,13 @@
       "when": 1795927123295,
       "tag": "0056_owner_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "6",
+      "when": 1795940371531,
+      "tag": "0057_inbox_relogin_account",
+      "breakpoints": true
     }
   ]
 }

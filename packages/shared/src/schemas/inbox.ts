@@ -100,6 +100,12 @@ export const InboxItem = named(
     run_id: Ulid.nullable(),
     /** Gated action for `approval` items (e.g. `deploy`, `publish`), null otherwise. */
     gate: z.string().nullable(),
+    /**
+     * Re-login items (task 555): the account whose credential or login must be renewed; with `node_id` a node login on
+     * that node. The inbox offers a Re-login action. Absent/null on other items.
+     */
+    account_id: Ulid.nullable().optional(),
+    node_id: Ulid.nullable().optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the

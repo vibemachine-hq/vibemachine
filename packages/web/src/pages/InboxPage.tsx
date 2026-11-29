@@ -6,8 +6,8 @@
  * with a Back button. Answers invalidate `['inbox', …]` and `['tasks', …]`; live events invalidate `['inbox']` too.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { InboxItem, InboxStatus, InboxType, Urgency } from '@vibem/shared';
-import { ArrowLeft, Check, MessageSquare, Send, SlidersHorizontal, X } from 'lucide-react';
+import type { Account, InboxItem, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
+import { ArrowLeft, Check, KeyRound, MessageSquare, Send, SlidersHorizontal, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -16,6 +16,9 @@ import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } f
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { useProjects } from '../ui/projects.js';
 import { useComposerKeys } from '../ui/composer.js';
+import { CredentialDialog } from './AccountAdd.js';
+import { DeviceLoginDialog } from './AccountLogins.js';
+import { Button } from './controls.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -676,6 +679,50 @@ function Section({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** How a re-login item is answered (task 555): a Codex node login logs in again on its node; anything else stores a fresh credential. */
+export function reloginKind(account: Pick<Account, 'provider' | 'secret'>, nodeId: string | null | undefined) {
+  return nodeId && account.provider === 'codex' && account.secret === null ? 'device' : 'credential';
+}
+
+/** "Re-login account X [on node Y]" items (task 555): the Re-login button opens the matching dialog right here. */
+function ReloginAction({ accountId, nodeId }: { accountId: string; nodeId: string | null }) {
+  const [open, setOpen] = useState(false);
+  const account = useQuery({
+    queryKey: ['accounts', accountId],
+    queryFn: () => api.ops.getAccount({ params: { id: accountId } }) as Promise<Account>,
+  });
+  const node = useQuery({
+    queryKey: ['nodes', nodeId],
+    queryFn: () => api.ops.getNode({ params: { id: nodeId! } }) as Promise<Node>,
+    enabled: !!nodeId,
+  });
+  if (account.isError) {
+    return <p className="text-[12px] text-tx3">The account no longer exists.</p>;
+  }
+  const a = account.data;
+  const kind = a ? reloginKind(a, nodeId) : null;
+  const ready = !!a && (kind !== 'device' || !!node.data);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button kind="primary" disabled={!ready} onClick={() => setOpen(true)}>
+        <KeyRound size={14} aria-hidden="true" />
+        Re-login
+      </Button>
+      <span className="min-w-0 text-[12px] break-words text-tx3">
+        {!a
+          ? 'Loading the account…'
+          : kind === 'device'
+            ? `Device login of ${a.name} on ${node.data?.name ?? 'the node'}`
+            : `Store a fresh credential for ${a.name}`}
+      </span>
+      {open && a && kind === 'device' && node.data ? (
+        <DeviceLoginDialog account={a} node={node.data} onClose={() => setOpen(false)} />
+      ) : null}
+      {open && a && kind === 'credential' ? <CredentialDialog account={a} onClose={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
 function DetailCard({
   item,
   project,
@@ -752,6 +799,12 @@ function DetailCard({
           ) : null}
         </div>
       </div>
+
+      {open && item.account_id ? (
+        <Section label="Account">
+          <ReloginAction accountId={item.account_id} nodeId={item.node_id ?? null} />
+        </Section>
+      ) : null}
 
       {item.context.trim() ? (
         <Section label="Context">
