@@ -198,4 +198,51 @@ describe.skipIf(!enabled)('terminal containers on project networks (tasks 490, 4
     a.detach();
     await tm.close(TERM);
   }, 120_000);
+  it('an owner root workspace terminal (user 0) has Docker default capabilities: su works; a non-root one has none (task 533)', async () => {
+    const ex = executor();
+    const tm = new TerminalManager({
+      engine: new DockerEngine({ timeoutMs: 15_000 }),
+      reapEveryMs: 0,
+      shells: (spec) => ex.workspaceShell(spec),
+    });
+    const open = async (n: string, user: string | null) => {
+      const id = ulid(n);
+      await tm.open({
+        id,
+        kind: 'workspace',
+        run_id: null,
+        container: null,
+        user,
+        cols: 80,
+        rows: 24,
+        idle_minutes: 5,
+        workspace: {
+          project_id: projA,
+          project_slug: 'alpha',
+          branch: `vibem/term-${n.toLowerCase()}`,
+          repos: [],
+          memory_mb: 256,
+        },
+      });
+      let out = '';
+      const a = tm.attach(id, { data: (c) => (out += c.toString()), end: () => undefined });
+      a.input(
+        Buffer.from(
+          'echo "ID=$(id -u) $(grep CapEff /proc/self/status | tr -d "\\t")"; su -s /bin/sh -c "echo SU-OK" nobody 2>&1; echo DONE-$((40+2))\r',
+        ),
+      );
+      const deadline = Date.now() + 20_000;
+      while (!out.includes('DONE-42') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+      a.detach();
+      await tm.close(id);
+      return out;
+    };
+    const root = await open('RT', '0');
+    expect(root).toMatch(/ID=0 CapEff:0*[1-9a-f][0-9a-f]*/);
+    expect(root).not.toMatch(/ID=0 CapEff:0{16}\b/);
+    expect(root).toMatch(/^SU-OK/m);
+    const plain = await open('PT', null);
+    expect(plain).toMatch(/ID=\d+ CapEff:0{16}/);
+    expect(plain).not.toMatch(/^SU-OK/m);
+  }, 120_000);
 });
