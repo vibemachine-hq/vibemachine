@@ -5,6 +5,8 @@
  */
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, Node, Project, Run } from '@vibem/shared';
+import { ChevronDown } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
@@ -12,6 +14,7 @@ import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Card, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
+import { FailedStep } from './RunLog.js';
 import { useNodeList } from '../NodesPage.js';
 import {
   LIST_MODES,
@@ -174,40 +177,68 @@ export function RunsPage({ project }: { project: Project }) {
 }
 
 function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames }) {
+  const [why, setWhy] = useState(false);
   return (
-    <tr {...rowProps()} className={ROW}>
-      <td className="px-4 py-2">
-        <RowLink to={href} className="flex items-center gap-2 hover:underline" title={run.id}>
-          <ModePill mode={run.mode} />
-          <span className="font-mono text-[12px] whitespace-nowrap">{shortRun(run.id)}</span>
-          {run.commits.length ? (
-            <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
-          ) : null}
-        </RowLink>
-      </td>
-      <td className="px-2 py-2">
-        <span className="flex items-center gap-1.5">
-          <StatusPill status={run.status} />
-          {run.takeover ? <StatusPill status="takeover" /> : null}
-          <RunPlacePills run={run} />
-        </span>
-      </td>
-      <td className="max-w-[220px] truncate px-2 py-2 text-tx2">{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</td>
-      <td className="max-w-[200px] truncate px-2 py-2 font-mono text-[12px] text-tx2">{`${run.model} · ${run.effort}`}</td>
-      <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
-        {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
-      </td>
-      <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
-        {run.task_ids.length || '–'}
-      </td>
-      <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2">{runDuration(run) ?? '–'}</td>
-      <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
-        {`${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
-      </td>
-      <td className="px-4 py-2 text-right font-mono text-[12px] text-tx2">
-        {run.usage.cost_usd > 0 ? usd(run.usage.cost_usd) : '–'}
-      </td>
-    </tr>
+    <>
+      <tr {...rowProps()} className={ROW}>
+        <td className="px-4 py-2">
+          <RowLink to={href} className="flex items-center gap-2 hover:underline" title={run.id}>
+            <ModePill mode={run.mode} />
+            <span className="font-mono text-[12px] whitespace-nowrap">{shortRun(run.id)}</span>
+            {run.commits.length ? (
+              <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
+            ) : null}
+          </RowLink>
+        </td>
+        <td className="px-2 py-2">
+          <span className="flex items-center gap-1.5">
+            <StatusPill status={run.status} />
+            {run.takeover ? <StatusPill status="takeover" /> : null}
+            <RunPlacePills run={run} />
+            {run.status === 'failed' ? (
+              <button
+                type="button"
+                data-row-stop=""
+                aria-expanded={why}
+                aria-label={why ? 'Hide why the run failed' : 'Why the run failed'}
+                title={run.reason ?? 'Why the run failed'}
+                onClick={() => setWhy((w) => !w)}
+                className="flex size-6 items-center justify-center rounded-md text-tx3 hover:bg-s3 hover:text-tx"
+              >
+                <ChevronDown size={14} className={why ? 'rotate-180' : ''} aria-hidden="true" />
+              </button>
+            ) : null}
+          </span>
+        </td>
+        <td className="max-w-[220px] truncate px-2 py-2 text-tx2">{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</td>
+        <td className="max-w-[200px] truncate px-2 py-2 font-mono text-[12px] text-tx2">{`${run.model} · ${run.effort}`}</td>
+        <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
+          {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
+        </td>
+        <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
+          {run.task_ids.length || '–'}
+        </td>
+        <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2">{runDuration(run) ?? '–'}</td>
+        <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
+          {`${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
+        </td>
+        <td className="px-4 py-2 text-right font-mono text-[12px] text-tx2">
+          {run.usage.cost_usd > 0 ? usd(run.usage.cost_usd) : '–'}
+        </td>
+      </tr>
+      {why ? (
+        <tr className="border-b border-bd bg-s1">
+          <td colSpan={9} className="px-4 py-2.5">
+            <div className="flex max-w-[900px] flex-col gap-1.5">
+              <FailedStep runId={run.id} />
+              <Link to={`${href}?tab=log`} className="text-[12px] text-blue hover:underline">
+                Open the run log
+              </Link>
+            </div>
+          </td>
+        </tr>
+      ) : null}
+    </>
   );
 }
 
@@ -242,6 +273,17 @@ function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames
           {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}
         </span>
       </Link>
+      {run.status === 'failed' ? (
+        <details className="mt-1 px-1">
+          <summary className="cursor-pointer py-1.5 text-[12px] text-tx2 select-none">Why it failed</summary>
+          <div className="flex flex-col gap-1.5 pb-1">
+            <FailedStep runId={run.id} />
+            <Link to={`${href}?tab=log`} className="text-[12px] text-blue hover:underline">
+              Open the run log
+            </Link>
+          </div>
+        </details>
+      ) : null}
     </li>
   );
 }

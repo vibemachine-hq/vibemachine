@@ -2,7 +2,8 @@
  * Run page (tasks 65, 66): `/projects/:slug/runs/:id` — run header (mode, status, provider/model, node · account,
  * times, usage), Stop (graceful) / Kill for live runs, run tabs Transcript · Details (tasks, commits, branches, usage
  * breakdown, version stamps) and a Steer input for running Claude sessions; tab Live (task 185, `RunLive.tsx`) for
- * active runs: control bar, processes, ports, child containers; tab Artifacts (task 377, `RunArtifacts.tsx`).
+ * active runs: control bar, processes, ports, child containers; tab Log (VM-55, `RunLog.tsx`: the system log, default
+ * for failed runs); tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
 import { useQuery } from '@tanstack/react-query';
 import type { MessageAttachment, Project, Run, Task } from '@vibem/shared';
@@ -19,22 +20,28 @@ import { Button, Segmented } from '../controls.js';
 import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useModeTimeLimit } from './RunLive.js';
+import { RunLogView } from './RunLog.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { useRunNames } from './RunsPage.js';
 
 export { runKey, StopButton } from './RunStop.js';
 
-type RunTab = 'transcript' | 'live' | 'artifacts' | 'details';
+type RunTab = 'transcript' | 'live' | 'log' | 'artifacts' | 'details';
 
 export function RunPage({ project, runId }: { project: Project; runId: string }) {
   const [params, setParams] = useSearchParams();
   const raw = params.get('tab');
-  const tab: RunTab = raw === 'details' || raw === 'live' || raw === 'artifacts' ? raw : 'transcript';
   const q = useQuery({
     queryKey: runKey(runId),
     queryFn: async () => (await api.ops.getRun({ params: { id: runId } })) as Run,
   });
+  // A failed run opens on its system log (VM-55): the step it failed at, the error and the hint.
+  const fallback: RunTab = q.data?.status === 'failed' ? 'log' : 'transcript';
+  const tab: RunTab =
+    raw === 'details' || raw === 'live' || raw === 'artifacts' || raw === 'log' || raw === 'transcript'
+      ? raw
+      : fallback;
   const names = useRunNames();
   const artifacts = useRunArtifacts(runId);
   const back = `/projects/${encodeURIComponent(project.slug)}/runs`;
@@ -55,7 +62,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const setTab = (t: RunTab) => {
     const next = new URLSearchParams(params);
-    if (t === 'transcript') next.delete('tab');
+    if (t === fallback) next.delete('tab');
     else next.set('tab', t);
     setParams(next, { replace: true });
   };
@@ -108,10 +115,13 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <Segmented<RunTab>
           label="Run view"
           value={tab}
-          options={live ? ['transcript', 'live', 'artifacts', 'details'] : ['transcript', 'artifacts', 'details']}
+          options={
+            live ? ['transcript', 'live', 'log', 'artifacts', 'details'] : ['transcript', 'log', 'artifacts', 'details']
+          }
           labels={{
             transcript: 'Transcript',
             live: 'Live',
+            log: 'Log',
             artifacts: artifacts.data?.length ? `Artifacts · ${artifacts.data.length}` : 'Artifacts',
             details: 'Details',
           }}
@@ -135,6 +145,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           </div>
           <RunSide run={run} project={project} />
         </div>
+      ) : tab === 'log' ? (
+        <RunLogView run={run} />
       ) : tab === 'artifacts' ? (
         <RunArtifacts run={run} project={project} />
       ) : (

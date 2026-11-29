@@ -193,6 +193,61 @@ test('screen global controller: composer at the bottom with a short transcript (
   expect(w.problems, 'controller-global: errors').toEqual([]);
 });
 
+test('screen run log: failed run opens on it, running and finished timelines, runs list expander (VM-55)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type R = Item & { mode: string; status: string };
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+  };
+  const long = 'kvartyrna-bukhhalteriia';
+  const failed = (await runsOf(long)).find((r) => r.mode === 'dev' && r.status === 'failed')!;
+  // A failed run opens on the Log tab: the step it failed at, the git output (open) and the fix hint.
+  await page.goto(`${base()}/projects/${long}/runs/${failed.id}`);
+  await expect(page.getByRole('radio', { name: 'Log' })).toHaveAttribute('aria-checked', 'true');
+  const ws = page.locator('[data-step="workspace"][data-state="failed"]');
+  await expect(ws).toBeVisible();
+  await expect(ws.getByText("fatal: transport 'file' not allowed")).toBeVisible();
+  await expect(ws.getByText(/Check the repo remotes/)).toBeVisible();
+  await expect(page.getByText(/Імпорт показників лічильників/)).toBeVisible();
+  await check(page, w, info, 'run-log-failed');
+  // Download as text.
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(/^run-.+-log\.txt$/);
+
+  const running = (await runsOf('shop')).find((r) => r.status === 'running')!;
+  await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=log`);
+  await expect(page.locator('[data-step="container"][data-state="ok"]')).toBeVisible();
+  await expect(page.locator('[data-step="session"]')).toBeVisible();
+  await check(page, w, info, 'run-log-running');
+
+  let done: R | undefined;
+  for (const r of (await runsOf('sync-music')).filter((x) => x.status === 'succeeded')) {
+    if ((await api<{ items: unknown[] }>(page, `/runs/${r.id}/log`)).items.length > 0) done = r;
+  }
+  expect(done, 'seeded finished run with a system log').toBeTruthy();
+  await page.goto(`${base()}/projects/sync-music/runs/${done!.id}?tab=log`);
+  await expect(page.locator('[data-step="merge"][data-state="warn"]')).toBeVisible();
+  await expect(page.locator('[data-step="push"][data-state="ok"]')).toContainText(/\d+(\.\d)? s/);
+  await check(page, w, info, 'run-log-succeeded');
+
+  // The runs list: failed runs expand to the failed step.
+  await page.goto(`${base()}/projects/${long}/runs`);
+  if (info.project.name === 'phone') {
+    await page.getByText('Why it failed').first().click();
+  } else {
+    await page.getByRole('button', { name: 'Why the run failed' }).first().click();
+  }
+  await expect(page.getByText('Workspace failed').first()).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open the run log' }).first()).toBeVisible();
+  await check(page, w, info, 'runs-failed-expander');
+});
+
 test('screen run artifacts: test report, table, screenshot compare (task 377)', async ({ page }, info) => {
   const w = watch(page);
   const music = await api<Item>(page, '/projects/sync-music');

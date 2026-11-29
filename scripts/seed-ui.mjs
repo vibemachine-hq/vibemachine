@@ -870,5 +870,139 @@ r.runs.update(laneDone.id, { lane_id: laneA.id });
 const laneB0 = run(music, 'dev', 'succeeded', 90, lb2, 25_000);
 r.runs.update(laneB0.id, { lane_id: laneB.id });
 
+// Run system logs (VM-54/55): the running Shop run mid-flight, the finished Sync Music run's full timeline, the failed
+// test run (the agent's tests failed), and a run of the long-named project that failed in workspace preparation.
+function runLog(runId, minAgo, steps) {
+  let t = minAgo * 60_000;
+  for (const [step, state, ms, extra = {}] of steps) {
+    const at = new Date(now - t).toISOString();
+    if (ms !== null && state !== 'info') {
+      r.runLog.append({
+        run_id: runId,
+        step,
+        state: 'started',
+        at,
+        duration_ms: null,
+        source: extra.source ?? 'master',
+        detail: null,
+        output: null,
+        hint: null,
+      });
+      t -= ms;
+    }
+    r.runLog.append({
+      run_id: runId,
+      step,
+      state,
+      at: new Date(now - t).toISOString(),
+      duration_ms: ms,
+      source: extra.source ?? 'master',
+      detail: extra.detail ?? null,
+      output: extra.output ?? null,
+      hint: extra.hint ?? null,
+    });
+  }
+}
+const nodeSteps = (repos) => [
+  ['secrets', 'ok', 180, { source: 'node', detail: 'names: CLAUDE_CODE_OAUTH_TOKEN, VIBEM_GIT_TOKEN, VIBEM_TOKEN' }],
+  ['workspace', 'ok', 4200, { source: 'node', detail: repos }],
+  ['tools', 'ok', 950, { source: 'node', detail: 'account login leased; pins: claude 2.1.332' }],
+  ['container', 'ok', 2300, { source: 'node', detail: 'image vibem-project-shop:3f9a1c0d2b7e4a51' }],
+  ['session', 'info', null, { detail: 'agent started: claude CLI 2.1.332 in vibem-project-shop:3f9a1c0d2b7e4a51' }],
+];
+runLog(shopRun.id, 34, [
+  [
+    'queued',
+    'info',
+    null,
+    { detail: 'dev run started by scheduler (dev work: SHO-1 Checkout: apply VAT per country)' },
+  ],
+  [
+    'placement',
+    'ok',
+    null,
+    { detail: 'node pi5-master; claude claude-opus-5-5 (medium); account claude-max — mode profile' },
+  ],
+  ['dispatch', 'ok', 40, { detail: 'to node pi5-master' }],
+  ...nodeSteps('workspace → vibem/run-' + shopRun.id),
+]);
+runLog(musicRun.id, 240, [
+  ['queued', 'info', null, { detail: 'dev run started by scheduler (dev work)' }],
+  ['placement', 'ok', null, { detail: 'node pi5-master; claude claude-opus-5-5 (medium); account claude-max' }],
+  ['dispatch', 'ok', 35, { detail: 'to node pi5-master' }],
+  ...nodeSteps('workspace → vibem/run-' + musicRun.id + ', player → vibem/run-' + musicRun.id),
+  [
+    'push',
+    'ok',
+    3100,
+    { source: 'node', detail: `workspace → vibem/run-${musicRun.id}, player → vibem/run-${musicRun.id}` },
+  ],
+  ['end', 'ok', null, { detail: 'succeeded: agent finished (by node:pi5-master)' }],
+  ['merge', 'ok', null, { detail: `vibem/run-${musicRun.id} (player) merged into main (fast-forward)` }],
+  ['merge', 'warn', null, { detail: `vibem/run-${musicRun.id} (workspace) conflicts with main: merge task SM-7` }],
+]);
+runLog(musicTest.id, 150, [
+  ['queued', 'info', null, { detail: 'test run started by scheduler (test session due)' }],
+  ['placement', 'ok', null, { detail: 'node pi5-master; claude claude-sonnet-5-5 (medium); account claude-max' }],
+  ...nodeSteps('workspace → vibem/run-' + musicTest.id),
+  ['push', 'ok', 900, { source: 'node', detail: 'nothing to push' }],
+  [
+    'end',
+    'failed',
+    null,
+    { detail: 'failed: 1 test failed: test_rockbox_db_rebuild_after_eject (by node:pi5-master)' },
+  ],
+]);
+const setupFailed = run(long, 'dev', 'failed', 12, t3, 0);
+r.runs.update(setupFailed.id, {
+  started_at: null,
+  reason: 'workspace: remote transport file is not allowed on this node',
+});
+const gitErr = [
+  "Cloning into bare repository '/var/lib/vibem/kvartyrna-bukhhalteriia/mirrors/workspace.git'...",
+  "fatal: transport 'file' not allowed",
+  'workspace: remote transport file is not allowed on this node (remote gitea:agent/kvartyrna-bukhhalteriia-oblik-komunalnykh-platezhiv-i-lichylnykiv-workspace)',
+  ...Array.from(
+    { length: 30 },
+    (_, i) => `trace: run_command: git fetch --prune origin +refs/heads/*:refs/remotes/origin/* (attempt ${i + 1})`,
+  ),
+].join('\n');
+runLog(setupFailed.id, 12, [
+  [
+    'queued',
+    'info',
+    null,
+    {
+      detail:
+        'dev run started by scheduler (dev work: КБ-1 Імпорт показників лічильників з фото (OCR) та перевірка аномалій)',
+    },
+  ],
+  [
+    'placement',
+    'ok',
+    null,
+    { detail: 'node pi5-master; claude claude-opus-5-5 (medium); account claude-max — mode profile' },
+  ],
+  ['dispatch', 'ok', 30, { detail: 'to node pi5-master' }],
+  ['secrets', 'ok', 150, { source: 'node', detail: 'names: CLAUDE_CODE_OAUTH_TOKEN, VIBEM_TOKEN' }],
+  [
+    'workspace',
+    'failed',
+    1400,
+    {
+      source: 'node',
+      detail: 'workspace on vibem/run-' + setupFailed.id,
+      output: gitErr,
+      hint: 'Check the repo remotes and their credentials (Repos page, or `vibem repo ls` / `vibem repo set <repo> --remote <url>`).',
+    },
+  ],
+  [
+    'end',
+    'failed',
+    null,
+    { detail: 'failed: workspace: remote transport file is not allowed on this node (by node:pi5-master)' },
+  ],
+]);
+
 db.close();
 console.log(`seeded ${join(resolve(dir), 'vibemachine.db')}`);

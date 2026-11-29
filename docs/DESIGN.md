@@ -259,6 +259,12 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 - **Run · Artifacts** (`RunArtifacts`): run header + run tabs (Transcript · Artifacts · Usage & versions);
   `TestReport` card, artifacts table (name, kind, size, retention, open), screenshots `Gallery` with a large
   selected preview and "Compare with run #…" (opens `ImageCompare`).
+- **Run · Log** (`RunLog.tsx`, VM-55; no mockup): the run's system log as one card "System log" with Download (text);
+  one row per step — start time `HH:MM:SS` (mono, tooltip full time), status dot (green ok, red failed, yellow warn,
+  blue pulsing while running, gray info), step name + state, the one-line detail (own line on phones), duration
+  right-aligned; a step's output as a collapsed "Output (n lines)" (open for a failed step; mono, wrapped, max 18 rem
+  high) and its fix hint on a yellow tint. Default tab of a failed run. The runs list expands a failed run (chevron in
+  the status cell; "Why it failed" under the card on phones) to the failed step, its error lines and the hint.
 - **Workbench · Browser** (`WbBrowser`): `SubTabs` Browser/Files/Terminal, session select (run-shared or project
   browser), node + memory line, "Pop out beside run"; `BrowserFrame` with the agent-activity banner and **Take
   control** (becomes **Hand back** while the owner drives); the agent's target element is outlined in orange with an
