@@ -290,6 +290,15 @@ export function byPriority(a: Task, b: Task): number {
   return a.priority - b.priority || keyNumber(a.key) - keyNumber(b.key);
 }
 
+/**
+ * Where a dropped card will show in a zone (task 544): columns keep their sort (priority then key; Done newest first),
+ * so the insertion slot goes to that position rather than under the pointer.
+ */
+export function landingIndex(task: Task, zoneTasks: readonly Task[], target: TaskStatus): number {
+  if (target === 'done') return 0;
+  return zoneTasks.filter((t) => t.id !== task.id && byPriority(t, task) < 0).length;
+}
+
 /** List view order: status flow, then priority and key. */
 export function byStatus(a: Task, b: Task): number {
   return STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byPriority(a, b);

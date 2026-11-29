@@ -57,6 +57,7 @@ import {
   loadBoard,
   matchesFilter,
   moveTargets,
+  landingIndex,
   moveTask,
   neighbourZone,
   parseFilter,
@@ -816,7 +817,8 @@ function DropZone({
   const allowed = drop?.ok === true;
   const refused = drop !== null && !drop.ok;
   const over = hit?.zone === zone.id;
-  const slot = over && allowed ? Math.min(hit.index, tasks.length) : -1;
+  // The slot shows where the card will land in the column's sort order, not under the pointer (task 544).
+  const slot = over && allowed && dragging ? landingIndex(dragging, tasks, zone.target) : -1;
   const items: ReactNode[] = tasks.map((t) => (
     <li key={t.id} className="list-none">
       {renderCard(t)}

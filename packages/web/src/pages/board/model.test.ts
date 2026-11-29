@@ -10,6 +10,7 @@ import {
   columnViews,
   DEFAULT_PREFS,
   dropFor,
+  landingIndex,
   moveTargets,
   neighbourZone,
   parsePrefs,
@@ -539,5 +540,20 @@ describe('board columns (task 535)', () => {
     expect(matchesFilter(task({ status: 'ready' }), f)).toBe(false);
     expect(clearedFilters(new URLSearchParams('stuck=1&view=list')).toString()).toBe('view=list');
     expect(taskFlags(task({ status: 'verified' })).map((x) => x.label)).toEqual(['verified']);
+  });
+});
+
+describe('landingIndex (task 544)', () => {
+  const t = (key: string, priority: number) => task({ id: `id-${key}`, key, priority });
+  it('the slot goes where the column sort puts the card, not under the pointer', () => {
+    const ready = [t('SHO-2', 2), t('SHO-3', 2), t('SHO-4', 2)];
+    // SHO-5 (same priority, higher key) lands last, wherever it was dropped.
+    expect(landingIndex(t('SHO-5', 2), ready, 'ready')).toBe(3);
+    // An urgent card lands first; a card between keys lands between them.
+    expect(landingIndex(t('SHO-9', 0), ready, 'ready')).toBe(0);
+    expect(landingIndex(t('SHO-1', 2), ready, 'ready')).toBe(0);
+    expect(landingIndex(t('SHO-1', 3), ready, 'ready')).toBe(3);
+    // Done is newest first: a card done now is at the top.
+    expect(landingIndex(t('SHO-5', 2), ready, 'done')).toBe(0);
   });
 });
