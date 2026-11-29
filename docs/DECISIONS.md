@@ -1198,3 +1198,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run-owned workspace with `lstat`/`realpath`-checked directories and `O_EXCL|O_NOFOLLOW` files; a race between the
   directory check and the create remains theoretically possible while the run's container is live, but it can only
   ever create a new file with the owner's own attachment, never overwrite one.
+- 2026-11-29 (agent, task 539): **Pinned projects are an owner preference on the master; recency stays per browser.**
+  No owner/UI preference store existed (theme, rail and board view are localStorage), so a single-row `preferences`
+  table (migration 0056) with `GET|PATCH /preferences` holds the ordered `pinned_projects` (SPEC §17.39). PATCH sends the
+  whole list (simple, last writer wins unless `If-Match` is given). Archived/trashed projects are filtered on read and
+  pruned on the next write instead of hooking every status change. The sidebar's "Recent" order (recently opened) is
+  per browser; the open project's own visit does not move it, so the sidebar never shifts while a project page loads.
+  The Projects list shows pinned projects first at every width (not only on phones), regardless of the sort.

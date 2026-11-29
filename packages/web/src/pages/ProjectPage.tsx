@@ -5,13 +5,14 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Repo, Run } from '@vibem/shared';
-import { ArrowUpRight, ChevronDown, Pause, Pencil, Play } from 'lucide-react';
+import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage, useBoardTasks, useMilestones } from './board/BoardPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
@@ -163,6 +164,8 @@ function ProjectView({
   navRef: React.Ref<HTMLElement>;
 }) {
   const stats = useProjectStats(project);
+  // The sidebar lists recently opened projects first (task 539).
+  useEffect(() => recordRecentProject(project.id), [project.id]);
   const count = (path: string): string | null =>
     path === 'board' && stats.openTasks
       ? String(stats.openTasks)
@@ -283,6 +286,7 @@ function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType
               >
                 <Pencil size={14} />
               </button>
+              <PinButton project={project} />
             </div>
           )}
           <StatusPill status={project.status} />
@@ -324,6 +328,28 @@ function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType
       {workshop ? null : <ProjectSchedulerLine projectId={project.id} />}
       {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
     </header>
+  );
+}
+
+/** Pin / unpin the project in the sidebar (task 539); archived and trashed projects cannot be pinned. */
+function PinButton({ project }: { project: Project }) {
+  const pins = usePins();
+  if (project.status !== 'active' && project.status !== 'paused' && project.status !== 'done') return null;
+  const pinned = pins.isPinned(project.id);
+  const label = pinned ? 'Unpin project' : 'Pin project';
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={pinned}
+      title={pinned ? 'Unpin from the sidebar' : 'Pin to the sidebar'}
+      onClick={() => pins.toggle(project.id)}
+      className={`flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-s2 hover:text-tx ${
+        pinned ? 'text-ac' : 'text-tx3'
+      }`}
+    >
+      <Pin size={14} fill={pinned ? 'currentColor' : 'none'} aria-hidden="true" />
+    </button>
   );
 }
 

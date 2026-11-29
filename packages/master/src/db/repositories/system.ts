@@ -7,6 +7,7 @@ import {
   events,
   knownHosts,
   outboxCursors,
+  preferences,
   pushHeld,
   probes,
   provisionSessions,
@@ -63,6 +64,31 @@ export function configRepository({ db, now, history }: RepoContext) {
         data: stored,
       });
       return stored;
+    },
+  };
+}
+
+const PREFERENCES_ROW_ID = 1;
+
+/** The owner's preferences document (single row, SPEC §17.39). Validation is the caller's job. */
+export function preferencesRepository({ db, now }: RepoContext) {
+  return {
+    get(): StoredConfig | undefined {
+      return db
+        .select({ data: preferences.data, updated_at: preferences.updated_at, version: preferences.version })
+        .from(preferences)
+        .where(eq(preferences.id, PREFERENCES_ROW_ID))
+        .get();
+    },
+
+    put(data: JsonObject): StoredConfig {
+      const updated_at = now();
+      return db
+        .insert(preferences)
+        .values({ id: PREFERENCES_ROW_ID, data, updated_at })
+        .onConflictDoUpdate({ target: preferences.id, set: { data, updated_at, ...bump() } })
+        .returning({ data: preferences.data, updated_at: preferences.updated_at, version: preferences.version })
+        .get();
     },
   };
 }

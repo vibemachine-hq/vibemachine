@@ -30,17 +30,18 @@ import {
   type ReactNode,
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import type { Project, Run } from '@vibem/shared';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { promptInstall, useInstallState } from '../lib/pwa.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
-import { useProjects } from '../ui/projects.js';
 import { SchedulerBanner } from '../ui/scheduler.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
-import { NAV, PHONE_TABS, badgeText, isActive, titleOf, type NavItem } from './nav.js';
+import { NAV, PHONE_TABS, isActive, titleOf, type NavItem } from './nav.js';
+import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
+
+export { sidebarLimit, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
 
 const RAIL_KEY = 'vm-rail';
 /** One icon size in the sidebar and the rail (task 369, DESIGN §3). */
@@ -130,19 +131,6 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function Badge({ n, small = false }: { n: number | undefined; small?: boolean }) {
-  const text = badgeText(n);
-  if (!text) return null;
-  return (
-    <span
-      className={`rounded-full bg-ac font-mono font-bold text-ac-tx ${small ? 'px-1 text-[10px] leading-[14px]' : 'px-1.5 text-[11px] leading-[18px]'}`}
-      aria-label={`${text} open`}
-    >
-      {text}
-    </span>
-  );
-}
-
 function Sidebar({
   rail,
   onToggle,
@@ -172,7 +160,7 @@ function Sidebar({
             <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} inbox={inbox} />
           </li>
         ))}
-        {rail ? null : <SidebarProjects pathname={pathname} space={listHeight} />}
+        <SidebarProjects pathname={pathname} space={listHeight} rail={rail} fixed={NAV.length} />
       </ul>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
         <AboutLink rail={rail} />
@@ -198,12 +186,6 @@ function Sidebar({
   );
 }
 
-/** Sidebar projects (DESIGN §3 Shell, task 378): at most this many, by priority. */
-const SIDEBAR_PROJECTS = 6;
-/** Height of one sidebar row (34 px + 2 px gap) and of the "Projects" heading (with its gap). */
-const ROW_PX = 36;
-const HEADING_PX = 40;
-
 /** Height of an element, tracked with a ResizeObserver (0 until measured). */
 function useHeight<T extends HTMLElement>(): [(el: T | null) => void, number] {
   const [h, setH] = useState(0);
@@ -218,127 +200,6 @@ function useHeight<T extends HTMLElement>(): [(el: T | null) => void, number] {
     ro.current.observe(el);
   }, []);
   return [ref, h];
-}
-
-/**
- * How many projects fit the sidebar list (task 397): `space` is the list's height (0 = not measured yet → the
- * default), `fixed` the nav entries above the projects; when not every project fits, one row is kept for the
- * "All projects (N)" link so it stays visible without scrolling. Never fewer than one, never more than the default.
- */
-export function sidebarLimit(space: number, fixed: number, total: number, max = SIDEBAR_PROJECTS): number {
-  if (space <= 0) return max;
-  const rows = Math.floor((space - fixed * ROW_PX - HEADING_PX) / ROW_PX);
-  if (total <= Math.min(rows, max)) return max;
-  return Math.max(1, Math.min(max, rows - 1));
-}
-
-export interface SidebarProject {
-  slug: string;
-  name: string;
-  /** Status dot: the project is paused (yellow, even while a run finishes), a run is active (green), else idle (gray). */
-  dot: 'green' | 'yellow' | 'gray';
-  /** Mode of the active run, else `paused` or `idle`. */
-  meta: string;
-}
-
-/**
- * Active and paused projects for the sidebar (tasks 378, 391): projects with a live run first, then by priority (lower
- * first) and name; at most `limit`, but the open project (`current` slug) always stays in the list. `total` counts all
- * active and paused projects, so the sidebar can link to the rest.
- */
-export function sidebarProjects(
-  projects: Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>[],
-  runs: Pick<Run, 'project_id' | 'status' | 'mode'>[],
-  limit = SIDEBAR_PROJECTS,
-  current: string | null = null,
-): { items: SidebarProject[]; total: number } {
-  const liveRun = (id: string) =>
-    runs.find((r) => r.project_id === id && (r.status === 'running' || r.status === 'starting'));
-  const open = projects
-    .filter((p) => p.status === 'active' || p.status === 'paused')
-    .sort(
-      (a, b) =>
-        Number(!liveRun(a.id)) - Number(!liveRun(b.id)) || a.priority - b.priority || a.name.localeCompare(b.name),
-    );
-  let shown = open.slice(0, limit);
-  const cur = current ? open.find((p) => p.slug === current) : undefined;
-  if (cur && !shown.includes(cur)) shown = [...shown.slice(0, Math.max(0, limit - 1)), cur];
-  return {
-    total: open.length,
-    items: shown.map((p) => {
-      const run = liveRun(p.id);
-      return {
-        slug: p.slug,
-        name: p.name,
-        dot: p.status === 'paused' ? 'yellow' : run ? 'green' : 'gray',
-        meta: run ? run.mode : p.status === 'paused' ? 'paused' : 'idle',
-      };
-    }),
-  };
-}
-
-function SidebarProjects({ pathname, space }: { pathname: string; space: number }) {
-  const projects = useProjects();
-  const runs = useQuery({
-    queryKey: ['runs', 'sidebar'],
-    queryFn: async () => (await api.ops.listRuns({ query: { status: 'running', limit: 50 } })).items as Run[],
-    refetchInterval: 30_000,
-  });
-  // Both answers first: a meta flipping from `idle` to the run's mode would move things (task 369's zero shift).
-  if (!projects.data || !runs.data) return null;
-  const current = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
-  const open = current ? decodeURIComponent(current) : null;
-  const all = sidebarProjects(projects.data, runs.data, SIDEBAR_PROJECTS, open).total;
-  const { items: list, total } = sidebarProjects(projects.data, runs.data, sidebarLimit(space, NAV.length, all), open);
-  if (list.length === 0) return null;
-  return (
-    <>
-      <li
-        className="px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase"
-        aria-hidden="true"
-      >
-        Projects
-      </li>
-      {list.map((p) => {
-        const to = `/projects/${encodeURIComponent(p.slug)}`;
-        const active = pathname === to || pathname.startsWith(`${to}/`);
-        return (
-          <li key={p.slug}>
-            <Link
-              to={`${to}/board`}
-              className={navClass(active, false)}
-              aria-current={active ? 'page' : undefined}
-              title={p.name}
-            >
-              <span
-                className="mx-[5px] size-2 shrink-0 rounded-full"
-                style={{ background: `var(--${p.dot})` }}
-                aria-label={p.dot === 'green' ? 'run active' : p.meta}
-              />
-              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-              <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">{p.meta}</span>
-            </Link>
-          </li>
-        );
-      })}
-      {total > list.length ? (
-        <li>
-          <Link to="/projects" className={navClass(false, false)}>
-            <span className="mx-[5px] size-2 shrink-0" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate text-tx3">{`All projects (${total})`}</span>
-          </Link>
-        </li>
-      ) : null}
-    </>
-  );
-}
-
-function navClass(active: boolean, rail: boolean): string {
-  return [
-    'relative flex items-center gap-2.5 rounded-md text-left',
-    rail ? 'h-10 w-10 justify-center' : 'h-[34px] w-full px-2.5 max-md:h-11',
-    active ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx',
-  ].join(' ');
 }
 
 function NavEntry({

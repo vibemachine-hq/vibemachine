@@ -6,7 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
 import { slugify } from '@vibem/shared/light';
-import { ChevronDown, Plus, X } from 'lucide-react';
+import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -14,6 +14,7 @@ import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
+import { usePins } from '../ui/pins.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
@@ -32,15 +33,25 @@ export const PROJECTS_PAGE_KEYS = {
 export const currentTaskKey = (projectId: string) => ['tasks', 'current', projectId] as const;
 export const milestonesKey = (projectId: string) => ['milestones', 'list', projectId] as const;
 
-/** Filter + sort for the list (archived only under their own chip). */
-export function visibleProjects(list: Project[], filter: ProjectFilter, sort: ProjectSort): Project[] {
+/** Filter + sort for the list (archived only under their own chip); pinned projects first, in pin order (task 539). */
+export function visibleProjects(
+  list: Project[],
+  filter: ProjectFilter,
+  sort: ProjectSort,
+  pinned: readonly string[] = [],
+): Project[] {
   const shown = list.filter((p) => (filter === 'all' ? p.status !== 'archived' : p.status === filter));
   const by: Record<ProjectSort, (a: Project, b: Project) => number> = {
     priority: (a, b) => b.priority - a.priority || a.name.localeCompare(b.name),
     name: (a, b) => a.name.localeCompare(b.name),
     recent: (a, b) => b.created_at.localeCompare(a.created_at),
   };
-  return [...shown].sort(by[sort]);
+  const pin = (p: Project) => {
+    const i = pinned.indexOf(p.id);
+    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+  };
+  const order = by[sort] ?? by.priority;
+  return [...shown].sort((a, b) => pin(a) - pin(b) || order(a, b));
 }
 
 /** The milestone being worked on: the first one in order that is not done. */
@@ -74,7 +85,8 @@ export function ProjectsPage() {
   const filter = (PROJECT_FILTERS as readonly string[]).includes(params.get('status') ?? '')
     ? (params.get('status') as ProjectFilter)
     : 'all';
-  const sort = (params.get('sort') ?? 'priority') in PROJECT_SORTS ? (params.get('sort') as ProjectSort) : 'priority';
+  const sortParam = params.get('sort') ?? 'priority';
+  const sort: ProjectSort = sortParam in PROJECT_SORTS ? (sortParam as ProjectSort) : 'priority';
   const [creating, setCreating] = useState<'product' | 'workshop' | null>(() =>
     params.get('new') === '1' ? 'product' : params.get('new') === 'workshop' ? 'workshop' : null,
   );
@@ -90,7 +102,8 @@ export function ProjectsPage() {
   const projects = useProjects();
   const { lastRun, today } = useProjectsPageData();
   const all = projects.data ?? [];
-  const list = visibleProjects(all, filter, sort);
+  const pins = usePins();
+  const list = visibleProjects(all, filter, sort, pins.pinned);
   const trash = useTrash();
   const count = (s: ProjectFilter) =>
     s === 'trash'
@@ -148,7 +161,7 @@ export function ProjectsPage() {
         <Card>
           <div
             role="row"
-            className="grid grid-cols-[minmax(0,1.6fr)_76px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
+            className="grid grid-cols-[minmax(0,1.6fr)_112px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] gap-3 border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden"
           >
             <span>Project</span>
             <span>Status</span>
@@ -159,7 +172,14 @@ export function ProjectsPage() {
           </div>
           <ul className="divide-y divide-bd">
             {list.map((p) => (
-              <ProjectRow key={p.id} project={p} lastRun={lastRun.get(p.id)} today={today.get(p.id) ?? 0} />
+              <ProjectRow
+                key={p.id}
+                project={p}
+                lastRun={lastRun.get(p.id)}
+                today={today.get(p.id) ?? 0}
+                pinned={pins.isPinned(p.id)}
+                onTogglePin={() => pins.toggle(p.id)}
+              />
             ))}
           </ul>
         </Card>
@@ -224,7 +244,19 @@ function NewMenu({ onPick }: { onPick: (kind: 'product' | 'workshop') => void })
   );
 }
 
-function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Run | undefined; today: number }) {
+function ProjectRow({
+  project,
+  lastRun,
+  today,
+  pinned,
+  onTogglePin,
+}: {
+  project: Project;
+  lastRun: Run | undefined;
+  today: number;
+  pinned: boolean;
+  onTogglePin: () => void;
+}) {
   const task = useQuery({
     queryKey: currentTaskKey(project.id),
     queryFn: async () =>
@@ -251,13 +283,16 @@ function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Ru
   return (
     <li
       {...rowProps()}
-      className={`${ROW} grid grid-cols-[minmax(0,1.6fr)_76px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5`}
+      className={`${ROW} grid grid-cols-[minmax(0,1.6fr)_112px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5`}
     >
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-1.5">
           <RowLink to={href} className="min-w-0 truncate font-[650] hover:underline" title={project.name}>
             {project.name}
           </RowLink>
+          {pinned ? (
+            <Pin size={12} fill="currentColor" className="shrink-0 text-ac" aria-label="pinned" role="img" />
+          ) : null}
           <KindPill kind={project.kind} />
           <DormantPill project={project} />
         </div>
@@ -265,8 +300,9 @@ function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Ru
           {project.key_prefix} · P{project.priority}
         </div>
       </div>
-      <div className="max-lg:justify-self-end">
+      <div className="flex items-center gap-1 max-lg:justify-self-end">
         <StatusPill status={project.status} />
+        <RowMenu project={project} pinned={pinned} onTogglePin={onTogglePin} />
       </div>
       <div className="min-w-0 truncate text-tx2 max-lg:col-span-2">
         {task.data ? (
@@ -298,6 +334,64 @@ function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Ru
         <span className="text-tx3 lg:hidden"> tok today</span>
       </div>
     </li>
+  );
+}
+
+/** The row's "⋯" menu (task 539): Pin / Unpin, Open board, Settings. */
+function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: boolean; onTogglePin: () => void }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const href = `/projects/${encodeURIComponent(project.slug)}`;
+  const pinnable = project.status === 'active' || project.status === 'paused' || project.status === 'done';
+  const items: { label: string; run: () => void }[] = [
+    ...(pinnable || pinned ? [{ label: pinned ? 'Unpin project' : 'Pin project', run: onTogglePin }] : []),
+    { label: 'Open board', run: () => void navigate(`${href}/board`) },
+    { label: 'Settings', run: () => void navigate(`${href}/settings`) },
+  ];
+  return (
+    <div ref={box} className="relative shrink-0" data-row-stop="">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`${project.name} actions`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex size-8 items-center justify-center rounded-md text-tx3 hover:bg-s3 hover:text-tx"
+      >
+        <MoreHorizontal size={16} aria-hidden="true" />
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+          {items.map((it) => (
+            <button
+              key={it.label}
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                it.run();
+              }}
+              className="flex h-9 w-full items-center px-3 text-left text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
+            >
+              {it.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

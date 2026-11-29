@@ -8,14 +8,26 @@
  * the projects the query names) and "History & undo"; Tab moves to the next group.
  */
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
-import type { Project, Run, SearchHit } from '@vibem/shared';
-import { CornerDownLeft, FolderKanban, History, Pause, Play, Plus, Search, type LucideIcon } from 'lucide-react';
+import type { OwnerPreferences, Project, Run, SearchHit } from '@vibem/shared';
+import {
+  CornerDownLeft,
+  FolderKanban,
+  History,
+  Pause,
+  Pin,
+  PinOff,
+  Play,
+  Plus,
+  Search,
+  type LucideIcon,
+} from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebounced } from '../pages/SearchPage.js';
 import { Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { PREFERENCES_KEY, usePins, useSetPinned } from '../ui/pins.js';
 import { NAV } from './nav.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -83,7 +95,7 @@ export interface PaletteAction {
   /** Right-hand hint (project slug or "page"). */
   hint: string;
   href: string;
-  do?: { op: 'run' | 'pause' | 'resume'; project: Pick<Project, 'id' | 'slug'> };
+  do?: { op: 'run' | 'pause' | 'resume' | 'pin' | 'unpin'; project: Pick<Project, 'id' | 'slug'> };
 }
 
 /** At most this many projects get actions for one query. */
@@ -95,7 +107,7 @@ const GLOBAL_ACTIONS: PaletteAction[] = [
   { id: 'action:new-workshop', label: 'New workshop…', hint: 'page', href: '/projects?new=workshop' },
 ];
 
-type ProjectVerb = 'run' | 'pause' | 'resume' | 'task';
+type ProjectVerb = 'run' | 'pause' | 'resume' | 'task' | 'pin' | 'unpin';
 
 /** Phrases a query can start with to ask for a project action (task 400); the first one is the label's verb. */
 const VERB_PHRASES: Record<ProjectVerb, readonly string[]> = {
@@ -103,6 +115,9 @@ const VERB_PHRASES: Record<ProjectVerb, readonly string[]> = {
   pause: ['pause'],
   resume: ['resume', 'unpause'],
   task: ['create task', 'new task', 'add task'],
+  // Task 539: pin to / unpin from the sidebar.
+  pin: ['pin project', 'pin'],
+  unpin: ['unpin project', 'unpin'],
 };
 
 /** Verbs whose phrase the whole needle is a prefix of (or a word of which it starts), e.g. `pau`, `task`. */
@@ -117,6 +132,8 @@ function verbsMatching(needle: string): ProjectVerb[] {
 
 /** `{verb, rest}` when the needle starts with a full verb phrase followed by a space (`pause shop`). */
 function verbPrefix(needle: string): { verb: ProjectVerb; rest: string } | null {
+  // Still typing a longer phrase (`pin proj` → "pin project"): not a verb + project query yet.
+  if (Object.values(VERB_PHRASES).some((phs) => phs.some((ph) => ph.startsWith(needle)))) return null;
   for (const v of Object.keys(VERB_PHRASES) as ProjectVerb[]) {
     for (const ph of VERB_PHRASES[v]) {
       if (needle.startsWith(`${ph} `)) return { verb: v, rest: needle.slice(ph.length + 1).trim() };
@@ -125,9 +142,10 @@ function verbPrefix(needle: string): { verb: ProjectVerb; rest: string } | null 
   return null;
 }
 
-function projectActions(
+function actionsOf(
   p: Pick<Project, 'id' | 'slug' | 'name' | 'status'>,
   verbs: readonly ProjectVerb[],
+  pinned: readonly string[] = [],
 ): PaletteAction[] {
   const base = `/projects/${encodeURIComponent(p.slug)}`;
   const out: PaletteAction[] = [];
@@ -166,10 +184,28 @@ function projectActions(
       href: `${base}/board?new=1`,
     });
   }
+  const isPinned = pinned.includes(p.id);
+  if (isPinned && want('unpin')) {
+    out.push({
+      id: `action:unpin:${p.id}`,
+      label: `Unpin project · ${p.name}`,
+      hint: p.slug,
+      href: base,
+      do: { op: 'unpin', project: p },
+    });
+  } else if (!isPinned && want('pin') && (p.status === 'active' || p.status === 'paused' || p.status === 'done')) {
+    out.push({
+      id: `action:pin:${p.id}`,
+      label: `Pin project · ${p.name}`,
+      hint: p.slug,
+      href: base,
+      do: { op: 'pin', project: p },
+    });
+  }
   return out;
 }
 
-const ALL_VERBS: readonly ProjectVerb[] = ['run', 'pause', 'resume', 'task'];
+const ALL_VERBS: readonly ProjectVerb[] = ['run', 'pause', 'resume', 'task', 'pin', 'unpin'];
 
 /**
  * Actions for the query: the open project's (no query); all actions of the first projects the query matches; actions
@@ -181,7 +217,10 @@ export function paletteActions(
   projects: readonly Pick<Project, 'id' | 'slug' | 'name' | 'status'>[],
   q: string,
   currentSlug: string | null,
+  pinned: readonly string[] = [],
 ): PaletteAction[] {
+  const projectActions = (p: Pick<Project, 'id' | 'slug' | 'name' | 'status'>, verbs: readonly ProjectVerb[]) =>
+    actionsOf(p, verbs, pinned);
   const needle = q.trim().toLowerCase().replace(/\s+/g, ' ');
   const matchProjects = (query: string) =>
     rankJumps(jumpTargets(projects), query, 50)
@@ -307,7 +346,13 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   const { pathname } = useLocation();
   const currentSlug = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
   const jumps = rankJumps(jumpTargets(projects.data ?? []), text);
-  const actions = paletteActions(projects.data ?? [], text, currentSlug ? decodeURIComponent(currentSlug) : null);
+  const pins = usePins();
+  const actions = paletteActions(
+    projects.data ?? [],
+    text,
+    currentSlug ? decodeURIComponent(currentSlug) : null,
+    pins.pinned,
+  );
   const options = paletteOptions(jumps, debounced && text.trim() ? hits : [], text, slugOf, actions);
   const current = active >= 0 && active < options.length ? active : options.length ? 0 : -1;
 
@@ -317,9 +362,19 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
   }, [current]);
 
   const qc = useQueryClient();
+  const setPinned = useSetPinned();
   const act = useMutation({
     mutationFn: async (a: NonNullable<PaletteAction['do']>) => {
       const params = { id: a.project.id };
+      if (a.op === 'pin' || a.op === 'unpin') {
+        const now = qc.getQueryData<OwnerPreferences>(PREFERENCES_KEY)?.pinned_projects ?? pins.pinned;
+        await setPinned.mutateAsync(
+          a.op === 'pin'
+            ? [...now.filter((id) => id !== a.project.id), a.project.id]
+            : now.filter((id) => id !== a.project.id),
+        );
+        return null;
+      }
       if (a.op === 'run') return (await api.ops.startRun({ params, body: {} })) as Run;
       if (a.op === 'pause') await api.ops.pauseProject({ params });
       else await api.ops.resumeProject({ params });
@@ -509,7 +564,7 @@ function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="rounded border border-bd px-1 font-mono text-[10px] text-tx2">{children}</kbd>;
 }
 
-const ACTION_ICON: Record<string, LucideIcon> = { run: Play, pause: Pause, resume: Play };
+const ACTION_ICON: Record<string, LucideIcon> = { run: Play, pause: Pause, resume: Play, pin: Pin, unpin: PinOff };
 
 function ActionRow({ action }: { action: PaletteAction }) {
   const Icon: LucideIcon = action.do

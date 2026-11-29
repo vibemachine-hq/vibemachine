@@ -1,0 +1,497 @@
+/**
+ * Sidebar projects (DESIGN §3 Shell; tasks 378, 391, 397, 539). Pinned projects first, in the owner's order (synced
+ * through `GET|PATCH /preferences`): reorder by dragging (pointer, long-press on touch; the board's drag hook, task
+ * 535) or Alt+↑/↓. Below them the other active and paused projects — recently opened in this browser first, then the
+ * ones with a live run, then by priority — capped to what fits, with "All projects (N)". Every row: status dot, name,
+ * open-inbox badge, the live run's mode. Right-click (or Shift+F10 / the context-menu key) opens Pin/Unpin, Move up/down,
+ * Board and Settings. The collapsed rail shows the pinned projects as initials with tooltips.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { InboxItem, Project, Run } from '@vibem/shared';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
+import { Link, useNavigate } from 'react-router';
+import { api } from '../lib/api.js';
+import { usePointerDrag } from '../ui/dnd.js';
+import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
+import { useProjects } from '../ui/projects.js';
+import { badgeText } from './nav.js';
+
+/** Sidebar projects (DESIGN §3 Shell, task 378): at most this many unpinned ones, by recency and priority. */
+export const SIDEBAR_PROJECTS = 6;
+/** Height of one sidebar row (34 px + 2 px gap) and of a group heading (with its gap). */
+const ROW_PX = 36;
+const HEADING_PX = 40;
+
+export function navClass(active: boolean, rail: boolean): string {
+  return [
+    'relative flex items-center gap-2.5 rounded-md text-left',
+    rail ? 'h-10 w-10 justify-center' : 'h-[34px] w-full px-2.5 max-md:h-11',
+    active ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx',
+  ].join(' ');
+}
+
+export function Badge({ n, small = false }: { n: number | undefined; small?: boolean }) {
+  const text = badgeText(n);
+  if (!text) return null;
+  return (
+    <span
+      className={`rounded-full bg-ac font-mono font-bold text-ac-tx ${small ? 'px-1 text-[10px] leading-[14px]' : 'px-1.5 text-[11px] leading-[18px]'}`}
+      aria-label={`${text} open`}
+    >
+      {text}
+    </span>
+  );
+}
+
+/**
+ * How many unpinned projects fit the sidebar list (tasks 397, 539): `space` is the list's height (0 = not measured yet →
+ * the default), `fixed` the rows above them (nav entries and pinned projects), `headings` the group headings; when not
+ * every project fits, one row is kept for the "All projects (N)" link so it stays visible without scrolling. Never
+ * fewer than one, never more than the default.
+ */
+export function sidebarLimit(
+  space: number,
+  fixed: number,
+  total: number,
+  max = SIDEBAR_PROJECTS,
+  headings = 1,
+): number {
+  if (space <= 0) return max;
+  const rows = Math.floor((space - fixed * ROW_PX - headings * HEADING_PX) / ROW_PX);
+  if (total <= Math.min(rows, max)) return max;
+  return Math.max(1, Math.min(max, rows - 1));
+}
+
+export interface SidebarProject {
+  id: string;
+  slug: string;
+  name: string;
+  /** Status dot: the project is paused (yellow, even while a run finishes), a run is active (green), else idle (gray). */
+  dot: 'green' | 'yellow' | 'gray';
+  /** Mode of the active run, else `paused`, `done` or `idle`. */
+  meta: string;
+}
+
+type ProjectLike = Pick<Project, 'id' | 'slug' | 'name' | 'status' | 'priority'>;
+
+/**
+ * Projects for the sidebar (tasks 378, 391, 539). `pinned`: the pinned ids in order (archived and trashed ones left
+ * out). `items`: the other active and paused projects — recently opened first (`recent`, newest first; the open
+ * project's own visit does not move it, so the list never jumps while its page loads), then those with a live run,
+ * then by priority (lower first) and name; at most `limit`, but the open project (`current` slug) always stays in the
+ * list. `total` counts every active and paused project, so the sidebar can link to the rest.
+ */
+export function sidebarProjects(
+  projects: ProjectLike[],
+  runs: Pick<Run, 'project_id' | 'status' | 'mode'>[],
+  limit = SIDEBAR_PROJECTS,
+  current: string | null = null,
+  opts: { pinned?: readonly string[]; recent?: readonly string[] } = {},
+): { pinned: SidebarProject[]; items: SidebarProject[]; total: number } {
+  const liveRun = (id: string) =>
+    runs.find((r) => r.project_id === id && (r.status === 'running' || r.status === 'starting'));
+  const view = (p: ProjectLike): SidebarProject => {
+    const run = liveRun(p.id);
+    return {
+      id: p.id,
+      slug: p.slug,
+      name: p.name,
+      dot: p.status === 'paused' ? 'yellow' : run ? 'green' : 'gray',
+      meta: run ? run.mode : p.status === 'paused' ? 'paused' : p.status === 'done' ? 'done' : 'idle',
+    };
+  };
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const pinnedIds = (opts.pinned ?? []).filter((id) => {
+    const s = byId.get(id)?.status;
+    return s === 'active' || s === 'paused' || s === 'done';
+  });
+  const pinnedSet = new Set(pinnedIds);
+  const cur = current ? projects.find((p) => p.slug === current) : undefined;
+  const recentRank = new Map((opts.recent ?? []).filter((id) => id !== cur?.id).map((id, i) => [id, i]));
+  const rank = (id: string) => recentRank.get(id) ?? Number.MAX_SAFE_INTEGER;
+  const open = projects.filter((p) => p.status === 'active' || p.status === 'paused');
+  const rest = open
+    .filter((p) => !pinnedSet.has(p.id))
+    .sort(
+      (a, b) =>
+        rank(a.id) - rank(b.id) ||
+        Number(!liveRun(a.id)) - Number(!liveRun(b.id)) ||
+        a.priority - b.priority ||
+        a.name.localeCompare(b.name),
+    );
+  let shown = rest.slice(0, limit);
+  if (cur && rest.includes(cur) && !shown.includes(cur)) shown = [...shown.slice(0, Math.max(0, limit - 1)), cur];
+  return { pinned: pinnedIds.map((id) => view(byId.get(id)!)), items: shown.map(view), total: open.length };
+}
+
+/** One or two letters for the rail: the first letters of the first two words, else the first two letters. */
+export function initials(name: string): string {
+  const words = name
+    .trim()
+    .split(/[\s\-_.·/]+/)
+    .filter(Boolean);
+  const letters = words.length >= 2 ? [[...words[0]!][0]!, [...words[1]!][0]!] : [...(words[0] ?? '?')].slice(0, 2);
+  return letters.join('').toUpperCase();
+}
+
+/** Open inbox items per project id (the sidebar badges). */
+export function useOpenInboxByProject() {
+  return useQuery({
+    queryKey: ['inbox', 'open-by-project'],
+    queryFn: async () => {
+      const res = (await api.ops.listInbox({
+        query: { status: 'open', limit: 200, fields: 'id,project_id' },
+      })) as { items: Pick<InboxItem, 'id' | 'project_id'>[] };
+      const out: Record<string, number> = {};
+      for (const i of res.items) if (i.project_id) out[i.project_id] = (out[i.project_id] ?? 0) + 1;
+      return out;
+    },
+    staleTime: 30_000,
+  });
+}
+
+interface MenuState {
+  project: SidebarProject;
+  x: number;
+  y: number;
+}
+
+const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}`;
+
+export function SidebarProjects({
+  pathname,
+  space,
+  rail,
+  fixed,
+}: {
+  pathname: string;
+  space: number;
+  rail: boolean;
+  /** Nav rows above the projects. */
+  fixed: number;
+}) {
+  const projects = useProjects();
+  const runs = useQuery({
+    queryKey: ['runs', 'sidebar'],
+    queryFn: async () => (await api.ops.listRuns({ query: { status: 'running', limit: 50 } })).items as Run[],
+    refetchInterval: 30_000,
+  });
+  const prefs = usePreferences();
+  const inbox = useOpenInboxByProject();
+  const pins = usePins();
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const refocus = useRef<string | null>(null);
+  const zone = useRef<HTMLUListElement>(null);
+  const dnd = usePointerDrag<SidebarProject>((p, hit) => {
+    if (hit.zone === 'pinned') {
+      refocus.current = p.id;
+      pins.move(p.id, hit.index);
+    }
+  });
+  // Keyboard moves re-order the DOM: give the moved link its focus back.
+  useEffect(() => {
+    const id = refocus.current;
+    if (!id) return;
+    refocus.current = null;
+    zone.current?.querySelector<HTMLElement>(`[data-drag-item="${id}"]`)?.focus();
+  });
+
+  // Every answer first: rows arriving one by one would move things (task 369's zero shift). A master without
+  // preferences or an inbox error just shows no pins / badges.
+  const prefsReady = prefs.data !== undefined || prefs.isError;
+  const inboxReady = inbox.data !== undefined || inbox.isError;
+  if (!projects.data || !runs.data || !prefsReady || !inboxReady) return null;
+  const counts = inbox.data ?? {};
+  const currentMatch = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
+  const open = currentMatch ? decodeURIComponent(currentMatch) : null;
+  const opts = { pinned: prefs.data?.pinned_projects ?? [], recent: recentProjects() };
+  const first = sidebarProjects(projects.data, runs.data, SIDEBAR_PROJECTS, open, opts);
+  const pinned = first.pinned;
+  const pinnedIds = new Set(pinned.map((p) => p.id));
+  const unpinnedTotal = projects.data.filter(
+    (p) => (p.status === 'active' || p.status === 'paused') && !pinnedIds.has(p.id),
+  ).length;
+  const limit = sidebarLimit(space, fixed + pinned.length, unpinnedTotal, SIDEBAR_PROJECTS, pinned.length ? 2 : 1);
+  const { items: list, total } = sidebarProjects(projects.data, runs.data, limit, open, opts);
+  const isActive = (slug: string) => {
+    const to = projectHref(slug);
+    return pathname === to || pathname.startsWith(`${to}/`);
+  };
+
+  const openMenu = (project: SidebarProject, x: number, y: number) => setMenu({ project, x, y });
+  const onContext = (project: SidebarProject) => (e: ReactMouseEvent<HTMLElement>) => {
+    e.preventDefault();
+    openMenu(project, e.clientX, e.clientY);
+  };
+  const keyMenu = (project: SidebarProject, e: KeyboardEvent<HTMLElement>): boolean => {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      const r = e.currentTarget.getBoundingClientRect();
+      openMenu(project, r.left + 16, r.bottom);
+      return true;
+    }
+    return false;
+  };
+  const menuEl = menu ? (
+    <ProjectMenu
+      state={menu}
+      pinned={pins.isPinned(menu.project.id)}
+      index={pinned.findIndex((p) => p.id === menu.project.id)}
+      count={pinned.length}
+      onClose={closeMenu}
+      onToggle={() => pins.toggle(menu.project.id)}
+      onMove={(to) => {
+        refocus.current = menu.project.id;
+        pins.move(menu.project.id, to);
+      }}
+    />
+  ) : null;
+
+  if (rail) {
+    if (pinned.length === 0) return null;
+    return (
+      <>
+        <li className="mx-auto my-2 h-px w-6 bg-bd" aria-hidden="true" />
+        {pinned.map((p) => {
+          const active = isActive(p.slug);
+          const n = counts[p.id];
+          return (
+            <li key={p.id}>
+              <Link
+                to={`${projectHref(p.slug)}/board`}
+                className={`${navClass(active, true)} text-[12px] font-semibold`}
+                aria-current={active ? 'page' : undefined}
+                aria-label={`${p.name} (pinned, ${p.dot === 'green' ? `${p.meta} run active` : p.meta})`}
+                title={p.name}
+                data-pinned-rail={p.slug}
+                onContextMenu={onContext(p)}
+                onKeyDown={(e) => keyMenu(p, e)}
+              >
+                {active && (
+                  <span className="absolute top-1.5 bottom-1.5 left-0 w-0.5 rounded bg-ac" aria-hidden="true" />
+                )}
+                <span aria-hidden="true">{initials(p.name)}</span>
+                <span
+                  className="absolute right-1 bottom-1 size-1.5 rounded-full"
+                  style={{ background: `var(--${p.dot})` }}
+                  aria-hidden="true"
+                />
+                {n ? (
+                  <span className="absolute -top-0.5 -right-0.5">
+                    <Badge n={n} small />
+                  </span>
+                ) : null}
+              </Link>
+            </li>
+          );
+        })}
+        {menuEl}
+      </>
+    );
+  }
+
+  if (pinned.length === 0 && list.length === 0) return null;
+  const dragging = dnd.drag?.item ?? null;
+  const from = dragging ? pinned.findIndex((p) => p.id === dragging.id) : -1;
+  const slot = dragging ? (dnd.drag?.hit?.zone === 'pinned' ? dnd.drag.hit.index : from) : -1;
+  const shownPinned = dragging ? pinned.filter((p) => p.id !== dragging.id) : pinned;
+
+  const row = (p: SidebarProject, opts: { pinned: boolean; index?: number }) => {
+    const active = isActive(p.slug);
+    return (
+      <Link
+        to={`${projectHref(p.slug)}/board`}
+        className={`${navClass(active, false)} ${opts.pinned ? 'touch-manipulation' : ''}`}
+        aria-current={active ? 'page' : undefined}
+        title={p.name}
+        draggable={false}
+        onContextMenu={onContext(p)}
+        {...(opts.pinned
+          ? {
+              'data-drag-item': p.id,
+              'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
+              onPointerDown: dnd.bind(p, p.id).onPointerDown,
+              onClick: (e: ReactMouseEvent) => {
+                if (dnd.consumeClick()) e.preventDefault();
+              },
+            }
+          : {})}
+        onKeyDown={(e) => {
+          if (keyMenu(p, e)) return;
+          if (!opts.pinned || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+          e.preventDefault();
+          const to = (opts.index ?? 0) + (e.key === 'ArrowUp' ? -1 : 1);
+          if (to < 0 || to >= pinned.length) return;
+          refocus.current = p.id;
+          pins.move(p.id, to);
+        }}
+      >
+        <span
+          className="mx-[5px] size-2 shrink-0 rounded-full"
+          style={{ background: `var(--${p.dot})` }}
+          aria-label={p.dot === 'green' ? 'run active' : p.meta}
+        />
+        <span className="min-w-0 flex-1 truncate">{p.name}</span>
+        {counts[p.id] ? <Badge n={counts[p.id]} small /> : null}
+        <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">{p.meta}</span>
+      </Link>
+    );
+  };
+
+  const heading = (text: string) => (
+    <li className="px-2.5 pt-4 pb-1.5 text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase" aria-hidden="true">
+      {text}
+    </li>
+  );
+  const placeholder = (
+    <li
+      key="slot"
+      data-testid="pin-slot"
+      aria-hidden="true"
+      className="h-[34px] rounded-md border border-dashed border-ac/60 bg-ac/10"
+    />
+  );
+  return (
+    <>
+      {pinned.length ? (
+        <>
+          {heading('Pinned')}
+          <li>
+            <ul ref={zone} data-drop-zone="pinned" aria-label="Pinned projects" className="flex flex-col gap-0.5">
+              {shownPinned.flatMap((p, i) => {
+                const el = (
+                  <li key={p.id} data-pinned={p.slug}>
+                    {row(p, { pinned: true, index: pinned.indexOf(p) })}
+                  </li>
+                );
+                return i === slot ? [placeholder, el] : [el];
+              })}
+              {slot >= shownPinned.length ? placeholder : null}
+            </ul>
+          </li>
+        </>
+      ) : null}
+      {list.length ? heading(pinned.length ? 'Recent' : 'Projects') : null}
+      {list.map((p) => (
+        <li key={p.id}>{row(p, { pinned: false })}</li>
+      ))}
+      {list.length < unpinnedTotal ? (
+        <li>
+          <Link to="/projects" className={navClass(false, false)}>
+            <span className="mx-[5px] size-2 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate text-tx3">{`All projects (${total})`}</span>
+          </Link>
+        </li>
+      ) : null}
+      {dnd.drag ? (
+        <li aria-hidden="true" className="list-none">
+          <div
+            ref={dnd.previewRef}
+            className="pointer-events-none fixed top-0 left-0 z-50 rounded-md bg-s1 shadow-2xl ring-1 ring-ac/60 will-change-transform"
+            style={{ width: dnd.drag.width }}
+          >
+            <div className={navClass(true, false)}>
+              <span
+                className="mx-[5px] size-2 shrink-0 rounded-full"
+                style={{ background: `var(--${dnd.drag.item.dot})` }}
+              />
+              <span className="min-w-0 flex-1 truncate">{dnd.drag.item.name}</span>
+              <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">
+                {dnd.drag.item.meta}
+              </span>
+            </div>
+          </div>
+        </li>
+      ) : null}
+      {menuEl}
+    </>
+  );
+}
+
+/** The sidebar item's context menu: Pin/Unpin, Move up/down (pinned), Board, Settings. */
+function ProjectMenu({
+  state,
+  pinned,
+  index,
+  count,
+  onClose,
+  onToggle,
+  onMove,
+}: {
+  state: MenuState;
+  pinned: boolean;
+  index: number;
+  count: number;
+  onClose: () => void;
+  onToggle: () => void;
+  onMove: (to: number) => void;
+}) {
+  const navigate = useNavigate();
+  const box = useRef<HTMLUListElement>(null);
+  useEffect(() => box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus(), []);
+  useEffect(() => {
+    const close = (e: PointerEvent) => !box.current?.contains(e.target as Node) && onClose();
+    const esc = (e: globalThis.KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', esc);
+    window.addEventListener('resize', onClose);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', esc);
+      window.removeEventListener('resize', onClose);
+    };
+  }, [onClose]);
+  const href = projectHref(state.project.slug);
+  const items: { label: string; run: () => void }[] = [
+    { label: pinned ? 'Unpin project' : 'Pin project', run: onToggle },
+    ...(pinned && index > 0 ? [{ label: 'Move up', run: () => onMove(index - 1) }] : []),
+    ...(pinned && index >= 0 && index < count - 1 ? [{ label: 'Move down', run: () => onMove(index + 1) }] : []),
+    { label: 'Open board', run: () => void navigate(`${href}/board`) },
+    { label: 'Project settings', run: () => void navigate(`${href}/settings`) },
+  ];
+  const onKey = (e: KeyboardEvent<HTMLUListElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const els = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const at = els.indexOf(document.activeElement as HTMLElement);
+    els[(at + (e.key === 'ArrowDown' ? 1 : -1) + els.length) % els.length]?.focus();
+  };
+  const x = Math.min(state.x, (globalThis.innerWidth || 1280) - 200);
+  const y = Math.min(state.y, (globalThis.innerHeight || 800) - items.length * 34 - 16);
+  return (
+    <li className="list-none">
+      <ul
+        ref={box}
+        role="menu"
+        aria-label={`${state.project.name} actions`}
+        onKeyDown={onKey}
+        className="fixed z-50 w-48 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+        style={{ left: x, top: y }}
+      >
+        {items.map((it) => (
+          <li key={it.label} role="none">
+            <button
+              type="button"
+              role="menuitem"
+              className="flex h-8 w-full items-center px-3 text-left text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
+              onClick={() => {
+                onClose();
+                it.run();
+              }}
+            >
+              {it.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </li>
+  );
+}

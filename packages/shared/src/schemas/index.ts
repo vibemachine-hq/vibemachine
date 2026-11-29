@@ -36,5 +36,6 @@ export * from './browser.js';
 export * from './terminal.js';
 export * from './runbook.js';
 export * from './push.js';
+export * from './preferences.js';
 export * from './probe.js';
 export * from './provision-session.js';

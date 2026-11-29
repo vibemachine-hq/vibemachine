@@ -492,6 +492,21 @@ export const config = sqliteTable(
 );
 
 /**
+ * SPEC §17.39 owner preferences (task 539): one JSON document (single row, id = 1) synced across the owner's devices —
+ * today the sidebar's pinned projects (`{pinned_projects: [project id…]}`).
+ */
+export const preferences = sqliteTable(
+  'preferences',
+  {
+    id: integer('id').primaryKey(),
+    version: ver(),
+    data: json<JsonObject>('data').notNull(),
+    updated_at: text('updated_at').notNull(),
+  },
+  () => [check('preferences_single_row_ck', sql`id = 1`)],
+);
+
+/**
  * SPEC §4.11 `secrets`. `value_enc` is opaque to the DB layer: the vault (task 16) encrypts before writing and
  * decrypts after reading. Values never leave through the metadata accessors.
  */

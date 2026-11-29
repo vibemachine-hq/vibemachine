@@ -275,6 +275,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('auth.password_reset', loose({ sessions_signed_out: z.number().int(), initial: z.boolean() })))
   .define(v1('token.created', TokenMeta))
   .define(v1('token.revoked', TokenMeta))
+  // Owner preferences changed (task 539): other devices refetch `GET /preferences`.
+  .define(v1('preferences.changed', loose({ pinned_projects: z.array(Ulid) })))
   .define(
     v1(
       'run.ended',

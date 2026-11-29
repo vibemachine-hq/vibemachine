@@ -79,6 +79,8 @@ import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
 import { registerSearchRoutes } from './api/search.js';
 import { registerConfigRoutes } from './api/config.js';
+import { registerPreferencesRoutes } from './api/preferences.js';
+import { PreferencesService } from './preferences/service.js';
 import { ConfigService } from './config/index.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
@@ -1399,6 +1401,11 @@ export async function buildApp({
           },
         );
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
+        registerPreferencesRoutes(
+          api,
+          { repos: db.repos },
+          new PreferencesService({ repos: db.repos, ...(bus ? { events: bus } : {}) }),
+        );
       }
       if (db) {
         const milestones = new MilestoneService({ db, now, ...(bus ? { events: bus } : {}) });

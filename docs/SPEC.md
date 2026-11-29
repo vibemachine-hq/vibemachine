@@ -2179,3 +2179,21 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
 - **Who**: the owner manages all schedules; a project controller manages its own project's (it may already create tasks,
   ask the owner and start runs); global schedules are owner-only. API `/schedules`, CLI `vibem schedule`, UI: the
   project's Automations tab and Settings › Automations.
+
+### 17.39 Owner preferences and pinned projects (task 539)
+Small UI preferences of the owner are stored on the master, so every device (desktop, phone, another browser) shows the
+same. Today one preference exists: **pinned projects**.
+- **Store**: table `preferences` (one JSON row, versioned) behind `GET|PATCH /preferences` (owner only, API.md
+  "Global"); every change publishes `preferences.changed`, so open UIs on other devices refetch. Per-device view state
+  (sidebar rail, theme, board density, recently opened projects) stays in the browser's localStorage.
+- **Pinned projects**: an ordered list of project ids (at most 50). Pin/unpin from the pin icon in the project header,
+  the Projects list row menu ("⋯"), the sidebar item's context menu (right-click, Shift+F10) and Ctrl K ("Pin project" /
+  "Unpin project"). Active, paused and done projects can be pinned; archived and trashed ones drop out automatically
+  (left out of the answer at once, removed from the stored list on the next write — a project restored before that
+  write shows up pinned again).
+- **Sidebar**: a "Pinned" group at the top of the project list in the owner's order — reorder by dragging (pointer,
+  long-press on touch, the board's drag & drop) or Alt+↑/↓ / the context menu's Move up/down — each row with status dot,
+  the live run's mode and the open-inbox badge. Below it "Recent": the other active/paused projects, recently opened in
+  this browser first, then those with a live run, then by priority, capped to what fits, plus "All projects (N)". The
+  collapsed rail shows the pinned projects as initials with the name as tooltip. Phones: pinned projects come first
+  in the Projects list (it has no sidebar).

@@ -28,6 +28,7 @@ import { artifactRepository } from './repositories/artifacts.js';
 import {
   apiTokenRepository,
   configRepository,
+  preferencesRepository,
   eventRepository,
   knownHostRepository,
   outboxCursorRepository,
@@ -86,6 +87,7 @@ export function createRepositories(base: RepoContext) {
     search: searchRepository(ctx),
     prompts: promptRepository(ctx),
     config: configRepository(ctx),
+    preferences: preferencesRepository(ctx),
     secrets: secretRepository(ctx),
     events: eventRepository(ctx),
     pushSubscriptions: pushSubscriptionRepository(ctx),
