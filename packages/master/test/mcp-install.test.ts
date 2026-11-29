@@ -85,4 +85,25 @@ describe('MCP installs on nodes (task 257)', () => {
     // gitea-mcp left the run image (task 291): a seeded `preinstalled` entry becomes the binary install.
     expect(db.repos.mcpCatalog.get('gitea')!.install).toMatchObject({ kind: 'binary', version: '1.13.0' });
   });
+
+  it('browser servers run Chromium without its sandbox; entries on the old args move, owner edits stay (VM-92)', () => {
+    const chromium = '/usr/local/bin/chromium';
+    expect(BUILTIN_MCP.find((m) => m.name === 'playwright')!.args).toContain('--no-sandbox');
+    expect(BUILTIN_MCP.find((m) => m.name === 'chrome-devtools')!.args).toContain('--chromeArg=--no-sandbox');
+    db.repos.mcpCatalog.upsert({
+      ...BUILTIN_MCP.find((m) => m.name === 'playwright')!,
+      args: ['--headless', '--isolated', '--executable-path', chromium],
+    });
+    const edited = ['--headless', '--executablePath', chromium, '--viewport', '1280x720'];
+    db.repos.mcpCatalog.upsert({ ...BUILTIN_MCP.find((m) => m.name === 'chrome-devtools')!, args: edited });
+    seedMcpCatalog(db.repos);
+    expect(db.repos.mcpCatalog.get('playwright')!.args).toEqual([
+      '--headless',
+      '--isolated',
+      '--no-sandbox',
+      '--executable-path',
+      chromium,
+    ]);
+    expect(db.repos.mcpCatalog.get('chrome-devtools')!.args).toEqual(edited);
+  });
 });

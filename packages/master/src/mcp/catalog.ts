@@ -22,7 +22,9 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     transport: 'stdio',
     command: 'playwright-mcp',
     install: { kind: 'npx', package: '@playwright/mcp', version: '0.0.86' },
-    args: ['--headless', '--isolated', '--executable-path', CHROMIUM],
+    // Run containers have no user namespaces for Chromium's sandbox ("No usable sandbox", task VM-92); the container is
+    // the sandbox.
+    args: ['--headless', '--isolated', '--no-sandbox', '--executable-path', CHROMIUM],
     default_modes: ['test'],
     description: 'Browser automation with Playwright (Chromium, headless): UI checks, screenshots',
   },
@@ -31,7 +33,7 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
     transport: 'stdio',
     command: 'chrome-devtools-mcp',
     install: { kind: 'npx', package: 'chrome-devtools-mcp', version: '1.14.0' },
-    args: ['--headless', '--isolated', '--executablePath', CHROMIUM],
+    args: ['--headless', '--isolated', '--chromeArg=--no-sandbox', '--executablePath', CHROMIUM],
     default_modes: [],
     description: 'Chrome DevTools: console, network, performance traces of a page',
   },
@@ -100,8 +102,15 @@ export const BUILTIN_MCP: readonly McpServerInput[] = [
 
 /**
  * Inserts the built-in entries that are missing; returns their names. A built-in entry seeded before task 257 (no
- * install or `preinstalled`) gets the built-in node install — the servers left the run image; other owner edits stay.
+ * install or `preinstalled`) gets the built-in node install — the servers left the run image; one still on the args
+ * seeded before task VM-92 gets the current ones (`--no-sandbox`); other owner edits stay.
  */
+/** Built-in args seeded before task VM-92 (no `--no-sandbox`): an entry still on them gets the current ones. */
+const PREVIOUS_ARGS: Record<string, readonly string[]> = {
+  playwright: ['--headless', '--isolated', '--executable-path', CHROMIUM],
+  'chrome-devtools': ['--headless', '--isolated', '--executablePath', CHROMIUM],
+};
+
 export function seedMcpCatalog(repos: Pick<Repositories, 'mcpCatalog'>): string[] {
   const added: string[] = [];
   for (const entry of BUILTIN_MCP) {
@@ -115,8 +124,16 @@ export function seedMcpCatalog(repos: Pick<Repositories, 'mcpCatalog'>): string[
     if (existing.builtin && legacy && entry.install && entry.install.kind !== 'preinstalled') {
       repos.mcpCatalog.update(entry.name, { install: entry.install });
     }
+    const previous = PREVIOUS_ARGS[entry.name];
+    if (existing.builtin && previous && entry.args && sameArgs(existing.args, previous)) {
+      repos.mcpCatalog.update(entry.name, { args: entry.args });
+    }
   }
   return added;
+}
+
+function sameArgs(a: readonly string[] | null | undefined, b: readonly string[]): boolean {
+  return !!a && a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /**
