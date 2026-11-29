@@ -42,8 +42,13 @@ const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
 const DEPLOY_KEY_PREFIX = 'VIBEM_DEPLOY_KEY_';
 
 /** Accounts that name a secret (the "Used by" column). */
-export function usedBy(name: string, accounts: readonly Pick<Account, 'name' | 'secret'>[]): string[] {
-  return accounts.filter((a) => a.secret === name).map((a) => `account ${a.name}`);
+export function usedBy(
+  secret: Pick<Secret, 'name' | 'used_by'>,
+  accounts: readonly Pick<Account, 'name' | 'secret'>[],
+): string[] {
+  // The master lists every user (git providers, accounts, …; task VM-65); older masters: accounts only.
+  if (secret.used_by) return secret.used_by.map((u) => u.label);
+  return accounts.filter((a) => a.secret === secret.name).map((a) => `account ${a.name}`);
 }
 
 /**
@@ -134,10 +139,13 @@ export function Secrets({
               <tbody className="divide-y divide-bd">
                 {list.map((s) => {
                   const system = s.name.startsWith(DEPLOY_KEY_PREFIX);
-                  const users = usedBy(s.name, accounts.data ?? []);
+                  const users = usedBy(s, accounts.data ?? []);
                   return (
                     <tr key={s.name} className="align-middle max-md:flex max-md:flex-wrap max-md:items-center">
-                      <td className="max-w-[260px] truncate px-4 py-2 font-mono max-md:max-w-none max-md:basis-full max-md:pb-0">
+                      <td
+                        className="max-w-[260px] truncate px-4 py-2 font-mono max-md:max-w-none max-md:basis-full max-md:pb-0"
+                        title={s.name}
+                      >
                         {s.name}
                       </td>
                       <td className="px-2 py-2 max-md:pl-4">
@@ -161,8 +169,23 @@ export function Secrets({
                           )}
                         </span>
                       </td>
-                      <td className="px-2 py-2 text-[12px] text-tx2 max-md:hidden">
-                        {users.length ? users.join(', ') : <span className="text-tx3">—</span>}
+                      <td
+                        className={`px-2 py-2 text-[12px] text-tx2 max-md:basis-full max-md:py-0 max-md:pl-4 ${
+                          users.length || s.created_for ? '' : 'max-md:hidden'
+                        }`}
+                      >
+                        {users.length ? (
+                          <span className="[overflow-wrap:anywhere]">
+                            <span className="md:hidden">used by </span>
+                            {users.join(', ')}
+                          </span>
+                        ) : s.created_for ? (
+                          <span title="Created from a pasted value; nothing uses it any more">
+                            <Pill tone="yellow">unused</Pill>
+                          </span>
+                        ) : (
+                          <span className="text-tx3">—</span>
+                        )}
                       </td>
                       <td className="px-2 py-2 font-mono text-[12px] text-tx3 max-md:hidden" aria-label="hidden value">
                         ••••••••

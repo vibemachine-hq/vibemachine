@@ -30,6 +30,8 @@ export default defineConfig({
     storageState: process.env.VIBEM_E2E_STATE,
     trace: 'off',
     colorScheme: process.env.VIBEM_E2E_SCHEME === 'dark' ? 'dark' : 'light',
+    // Another cached Chromium than the pinned one (e.g. inside a run container): `VIBEM_E2E_CHROMIUM=/path/to/chrome`.
+    ...(process.env.VIBEM_E2E_CHROMIUM ? { launchOptions: { executablePath: process.env.VIBEM_E2E_CHROMIUM } } : {}),
   },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1280, height: 860 } } },

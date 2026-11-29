@@ -5,7 +5,14 @@
  * SSH deploy keys live on each project's Repos tab.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { GitProviderEntry, GitProviderInfo, GitRemoteTestResult, KnownHost, Secret } from '@vibem/shared';
+import type {
+  GitProviderEntry,
+  GitProviderInfo,
+  GitRemoteTestResult,
+  KnownHost,
+  Secret,
+  SecretInput,
+} from '@vibem/shared';
 import { Check, Pencil, PlugZap, Plus, ShieldAlert, Star, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -13,6 +20,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
+import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 
 export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
@@ -71,13 +79,22 @@ function ProvidersCard() {
     onError: (err, name) => setTested((t) => ({ ...t, [name]: errorMessage(err) })),
     onSettled: () => void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY }),
   });
+  const secrets = useSecrets();
+  const [deleteSecret, setDeleteSecret] = useState(true);
   const del = useMutation({
-    mutationFn: (name: string) => api.ops.deleteGitProvider({ params: { name } }),
+    mutationFn: (v: { name: string; deleteSecret: boolean }) =>
+      api.ops.deleteGitProvider({
+        params: { name: v.name },
+        ...(v.deleteSecret ? { query: { delete_secret: true } } : {}),
+      }),
     onSuccess: () => {
       setRemoving(null);
       refresh();
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY });
     },
   });
+  // The removed provider's token secret, when a pasted value created it and nothing else uses it (task VM-66).
+  const orphan = removing ? ownedSecret(removing, secrets.data) : null;
   const list = q.data;
   return (
     <Card>
@@ -186,7 +203,10 @@ function ProvidersCard() {
                                 ? `${g.projects} project(s) use it`
                                 : undefined
                           }
-                          onClick={() => setRemoving(g)}
+                          onClick={() => {
+                            setDeleteSecret(true);
+                            setRemoving(g);
+                          }}
                         >
                           <Trash2 size={14} aria-hidden="true" />
                         </Button>
@@ -229,18 +249,45 @@ function ProvidersCard() {
           actions={
             <>
               <Button onClick={() => setRemoving(null)}>Cancel</Button>
-              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate(removing.name)}>
+              <Button
+                kind="danger"
+                disabled={del.isPending}
+                onClick={() => del.mutate({ name: removing.name, deleteSecret: orphan !== null && deleteSecret })}
+              >
                 Remove
               </Button>
             </>
           }
         >
           <p>No project uses it. Its repos on the Gitea server are not touched.</p>
+          {orphan ? (
+            <label className="mt-3 flex items-start gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deleteSecret}
+                onChange={(e) => setDeleteSecret(e.target.checked)}
+              />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                Also delete its token secret <span className="font-mono">{orphan}</span> from the vault (created when
+                the token was pasted; nothing else uses it)
+              </span>
+            </label>
+          ) : null}
           {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
         </Dialog>
       ) : null}
     </Card>
   );
+}
+
+/** The provider's token secret when it was auto-created for it and nothing else references it; else null. */
+export function ownedSecret(entry: GitProviderEntry, secrets: readonly Secret[] | undefined): string | null {
+  if (!entry.token_secret) return null;
+  const meta = secrets?.find((s) => s.name === entry.token_secret);
+  if (!meta || meta.created_for !== `git_provider:${entry.name}`) return null;
+  const others = (meta.used_by ?? []).filter((u) => !(u.kind === 'git_provider' && u.id === entry.name));
+  return others.length ? null : meta.name;
 }
 
 /** Columns of the provider list: name, kind, URL (truncates), projects, actions; phone: name, URL and actions stacked. */
@@ -276,14 +323,11 @@ function ProviderDialog({
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const secrets = useQuery({
-    queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
-  });
   const [name, setName] = useState(entry?.name ?? '');
   const [url, setUrl] = useState(entry?.url ?? '');
   const [owner, setOwner] = useState(entry?.owner ?? '');
-  const [secret, setSecret] = useState(entry?.token_secret ?? '');
+  // Pasted value or picked secret (task VM-66); null = unchanged (edit) / not given yet (add).
+  const [token, setToken] = useState<SecretInput | null>(null);
   const [makeDefault, setMakeDefault] = useState(false);
   const save = useMutation({
     mutationFn: async () => {
@@ -291,7 +335,7 @@ function ProviderDialog({
         return api.ops.patchGitProvider(
           {
             params: { name: entry.name },
-            body: { url: url.trim(), owner: owner.trim() || null, token_secret: secret },
+            body: { url: url.trim(), owner: owner.trim() || null, ...(token ? { token_secret: token } : {}) },
           },
           { ifVersion: entry.version },
         );
@@ -301,7 +345,7 @@ function ProviderDialog({
           name,
           kind: 'gitea',
           url: url.trim(),
-          token_secret: secret,
+          token_secret: token!,
           ...(owner.trim() ? { owner: owner.trim() } : {}),
         },
       });
@@ -310,6 +354,7 @@ function ProviderDialog({
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
       void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted token created or rotated a vault secret
       // Check the saved provider right away so its row shows whether it is reachable (task 461).
       void api.ops
         .testGitProvider({ params: { name: entry?.name ?? name } })
@@ -321,7 +366,7 @@ function ProviderDialog({
   const taken = !entry && existing.some((g) => g.name === name);
   const urlProblem = providerUrlProblem(url.trim());
   const validUrl = urlProblem === null;
-  const ok = (entry || (PROVIDER_NAME.test(name) && !taken)) && validUrl && secret !== '';
+  const ok = (entry || (PROVIDER_NAME.test(name) && !taken)) && validUrl && (entry !== null || token !== null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
@@ -374,18 +419,14 @@ function ProviderDialog({
           Owner (organisation or user; empty = the token&apos;s user)
           <input className={field} value={owner} maxLength={100} onChange={(e) => setOwner(e.target.value)} />
         </label>
-        <label className="flex flex-col gap-1 text-[12px] text-tx2">
-          Admin token (vault secret)
-          <select className={field} value={secret} onChange={(e) => setSecret(e.target.value)}>
-            <option value="">Pick a secret…</option>
-            {(secrets.data ?? []).map((s) => (
-              <option key={s.name} value={s.name}>
-                {s.name}
-              </option>
-            ))}
-          </select>
-          <span className="text-tx3">Add the token under Settings › Secrets first; only its name is stored here.</span>
-        </label>
+        <SecretField
+          label="Admin token"
+          current={entry?.token_secret}
+          value={token}
+          onChange={setToken}
+          placeholder="Paste the Gitea admin token"
+          hint="A Gitea access token of an admin (Site Administration or the user's Settings › Applications)."
+        />
         {entry ? null : (
           <label className="flex items-center gap-2 text-[13px]">
             <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />
