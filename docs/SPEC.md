@@ -862,7 +862,9 @@ event's `data.placement`.
   `/projects/:id/chats`) take `attachments: [{name, mime?, data (base64)}]` (≤ 20, body limit ~34 MB). The master
   validates them against config `attachments` (count, per-image/per-file/total MB → 400/413, `file_types` → 415),
   detects images by their bytes (png/jpeg/gif/webp; anything else, e.g. SVG, is a file), **redacts secrets from text
-  files** with the `Redactor` rules (exact vault values + token patterns), names each
+  files** with the `Redactor` rules (exact vault values + token patterns) — a file is text by its content (valid UTF-8,
+  no NUL in the first 8 KB) whatever type the client claims, and text claimed as a non-text type is stored as
+  `text/plain` (task 556) — names each
   `attachments/<YYYY-MM-DD>/<HHMMSS>-<name>` (UTC; safe characters, unique in the message), stores it as an artifact of
   the run (kind `attachment`, 30 days) and appends a note to the message text naming the paths (so a message is never
   empty for the agent). Node protocol 22 carries them as `attachments: [{path, mime, kind, data, artifact_id}]` on

@@ -35,7 +35,8 @@ describe('validateAttachments', () => {
       ['attachments/2026-11-29/153012-image.png', 'image', 'image/png'],
       ['attachments/2026-11-29/153012-image-2.png', 'image', 'image/png'],
       ['attachments/2026-11-29/153012-photo', 'image', 'image/jpeg'],
-      ['attachments/2026-11-29/153012-attachment.log', 'file', 'application/octet-stream'],
+      // Untyped text is announced as plain text (task 556).
+      ['attachments/2026-11-29/153012-attachment.log', 'file', 'text/plain'],
       ['attachments/2026-11-29/153012-logo.svg', 'file', 'image/svg+xml'],
     ]);
   });
@@ -61,7 +62,7 @@ describe('validateAttachments', () => {
 
   // Task 556 (security session 60): redaction trusts the client's claimed type. Browsers type `.ts` as video/mp2t,
   // `.pem` as application/x-x509-ca-cert, `.key` as application/pgp-keys — plain UTF-8 text that is saved unredacted.
-  it.fails('redacts UTF-8 text files whatever type the client claims (task 556)', () => {
+  it('redacts UTF-8 text files whatever type the client claims (task 556)', () => {
     const src = 'export const token = "ghp_abcdefghijklmnopqrstuvwxyz0123";\n';
     const out = validateAttachments(
       [
@@ -72,7 +73,10 @@ describe('validateAttachments', () => {
       redact,
       NOW,
     );
-    for (const a of out) expect(a.bytes.toString()).not.toContain('ghp_abc');
+    for (const a of out) {
+      expect(a.bytes.toString()).not.toContain('ghp_abc');
+      expect(a).toMatchObject({ mime: 'text/plain', redacted: true });
+    }
   });
 
   it('refuses too many, too large and unaccepted attachments (config attachments)', () => {

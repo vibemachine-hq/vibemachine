@@ -70,11 +70,14 @@ const TEXT_TYPES = /^application\/(json|xml|yaml|x-yaml|toml|javascript|x-sh|x-n
 
 const tooLarge = (message: string) => new HttpError(413, 'bad_request', message, { reason: 'too_large' });
 
-/** UTF-8 text without NUL bytes (logs, sources, configs); binary files are saved as they are. */
-function textOf(bytes: Buffer, mime: string): string | null {
+/**
+ * UTF-8 text without NUL bytes (logs, sources, configs, keys); binary files are saved as they are. Decided by the
+ * content, never by the client-claimed type (task 556: browsers type `.ts` as video/mp2t, `.pem` as
+ * application/x-x509-ca-cert).
+ */
+function textOf(bytes: Buffer): string | null {
   const head = bytes.subarray(0, 8192);
   if (head.includes(0)) return null;
-  if (!mime.startsWith('text/') && !TEXT_TYPES.test(mime) && mime !== 'application/octet-stream') return null;
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
@@ -113,7 +116,7 @@ export function validateAttachments(
     const sniffed = sniffImageType(bytes);
     const kind = sniffed && imageTypes.has(sniffed) ? 'image' : 'file';
     const claimed = (a.mime ?? '').toLowerCase().split(';')[0]!.trim();
-    const mime =
+    const typed =
       kind === 'image' ? sniffed! : /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(claimed) ? claimed : 'application/octet-stream';
     if (kind === 'image' && bytes.length > limits.image_max_mb * MB) {
       throw tooLarge(`image ${a.name} is larger than ${limits.image_max_mb} MB (config attachments.image_max_mb)`);
@@ -122,11 +125,11 @@ export function validateAttachments(
       if (bytes.length > limits.file_max_mb * MB) {
         throw tooLarge(`file ${a.name} is larger than ${limits.file_max_mb} MB (config attachments.file_max_mb)`);
       }
-      if (!mimeMatches(mime, limits.file_types)) {
+      if (!mimeMatches(typed, limits.file_types)) {
         throw new HttpError(
           415,
           'bad_request',
-          `files of type ${mime} are not accepted (config attachments.file_types)`,
+          `files of type ${typed} are not accepted (config attachments.file_types)`,
           {
             reason: 'unsupported_type',
           },
@@ -134,9 +137,12 @@ export function validateAttachments(
       }
     }
     let redacted = false;
+    let mime = typed;
     if (kind === 'file') {
-      const text = textOf(bytes, mime);
+      const text = textOf(bytes);
       if (text !== null) {
+        // Text the client typed as something else is stored and announced as plain text.
+        if (!typed.startsWith('text/') && !TEXT_TYPES.test(typed) && !/\+(xml|json)$/.test(typed)) mime = 'text/plain';
         const clean = redact(text);
         if (clean !== text) {
           bytes = Buffer.from(clean, 'utf8');
