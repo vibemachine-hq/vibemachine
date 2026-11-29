@@ -410,6 +410,17 @@ test('interaction: inbox item with a long Cyrillic question', async ({ page }, i
   await check(page, w, info, 'inbox-detail');
 });
 
+test('interaction: clicking empty space in a Projects row opens the project (task 534)', async ({ page }) => {
+  await page.goto(`${base()}/projects`);
+  await settle(page);
+  const row = page.locator('li[data-row]', { has: page.locator('a[data-row-link][href="/projects/shop"]') });
+  await expect(row).toHaveCount(1);
+  const box = (await row.boundingBox())!;
+  // The far right edge of the row, away from the name link.
+  await row.click({ position: { x: box.width - 6, y: box.height / 2 } });
+  await expect(page).toHaveURL(/\/projects\/shop(\/|$)/);
+});
+
 test('interaction: new project dialog', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects`);

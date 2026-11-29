@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Card, CardHeader, EmptyState, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
+import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
 import { Button, Toggle } from '../controls.js';
 import { McpDrawer } from './McpDrawer.js';
 import { McpImport } from './McpImport.js';
@@ -110,10 +111,10 @@ export function McpSettings() {
                 return (
                   <li
                     key={s.name}
-                    className={`flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:flex-wrap ${s.enabled ? '' : 'opacity-60'}`}
+                    {...rowProps()}
+                    className={`${ROW} flex min-w-0 items-center gap-3 px-4 py-2.5 max-md:flex-wrap ${s.enabled ? '' : 'opacity-60'}`}
                   >
-                    <button
-                      type="button"
+                    <RowButton
                       onClick={() => setEditing(s)}
                       className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full"
                       aria-label={`Edit ${s.name}`}
@@ -133,7 +134,7 @@ export function McpSettings() {
                       {s.description ? (
                         <span className="line-clamp-1 text-[12px] text-tx3">{s.description}</span>
                       ) : null}
-                    </button>
+                    </RowButton>
                     <span
                       className="flex shrink-0 items-center gap-1 text-[12px]"
                       title={

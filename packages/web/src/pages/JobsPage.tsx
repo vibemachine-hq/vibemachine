@@ -13,6 +13,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
+import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { Button } from './controls.js';
 import { useNodeList } from './NodesPage.js';
 
@@ -158,20 +159,16 @@ export function JobsPage() {
               {shown.map((j) => (
                 <tr
                   key={j.id}
-                  className={`cursor-pointer border-b border-bd last:border-0 hover:bg-s2 ${open === j.id ? 'bg-s2' : ''}`}
-                  onClick={() => set('job', j.id)}
+                  {...rowProps()}
+                  className={`${ROW} border-b border-bd last:border-0 ${open === j.id ? 'bg-s2' : ''}`}
                 >
                   <td className="truncate px-4 py-2">
-                    <button
-                      type="button"
+                    <RowButton
                       className="font-mono text-[12px] font-semibold hover:underline"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        set('job', j.id);
-                      }}
+                      onClick={() => set('job', j.id)}
                     >
                       {j.kind}
-                    </button>
+                    </RowButton>
                     <span className="ml-2 font-mono text-[11px] text-tx3">{j.id.slice(-6).toLowerCase()}</span>
                   </td>
                   <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>

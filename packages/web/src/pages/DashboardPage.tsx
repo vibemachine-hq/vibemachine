@@ -29,6 +29,7 @@ import {
   type Tone,
 } from '../ui/kit.js';
 import { runHref, useProjectMap } from '../ui/projects.js';
+import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { GLOBAL_EFFECTIVE_KEY, runSlots, useGlobalEffectiveConfig, type EffectiveConfig } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeState } from './NodesPage.js';
@@ -509,11 +510,11 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
               const usedMb = ram ? ram.total_mb - ram.free_mb : 0;
               const stale = !nodeReports(n); // also a node the master marked unreachable (task 342)
               return (
-                <li key={n.id} className="px-4 py-3">
+                <li key={n.id} {...rowProps()} className={`${ROW} px-4 py-3`}>
                   <div className="mb-2 flex min-w-0 items-center gap-2">
-                    <Link to={`/nodes/${n.id}`} className="truncate font-[650] hover:underline">
+                    <RowLink to={`/nodes/${n.id}`} className="truncate font-[650] hover:underline">
                       {n.name}
-                    </Link>
+                    </RowLink>
                     <NodeStatePill state={stale && n.status === 'ready' ? 'unreachable' : n.status} />
                     <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">
                       {n.runs_resources?.active_runs ?? hb?.running_runs?.length ?? 0} runs

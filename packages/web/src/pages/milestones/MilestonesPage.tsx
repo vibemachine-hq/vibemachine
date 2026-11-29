@@ -13,6 +13,7 @@ import { Link, useSearchParams } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
 import { actorLabel, ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
+import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
@@ -265,17 +266,19 @@ function MilestoneCard({
   const iconBtn =
     'flex size-8 shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx disabled:opacity-30 disabled:hover:bg-transparent max-md:size-10';
   return (
-    <section className={`min-w-0 rounded-lg border bg-s1 px-4 py-3 ${current ? 'border-ac' : 'border-bd'}`}>
+    <section
+      {...rowProps()}
+      className={`${ROW} min-w-0 rounded-lg border bg-s1 px-4 py-3 ${current ? 'border-ac' : 'border-bd'}`}
+    >
       <article aria-label={`${m.key} ${m.title}`} data-current={current || undefined}>
         <div className="flex min-w-0 items-start gap-2">
           <span className="mt-0.5 font-mono text-[12px] text-tx3">{m.key}</span>
-          <button
-            type="button"
+          <RowButton
             onClick={onOpen}
             className="min-w-0 flex-1 text-left text-[14px] leading-5 font-[650] break-words hover:underline"
           >
             {m.title}
-          </button>
+          </RowButton>
           <div className="flex shrink-0 items-center gap-1.5">
             {current ? <Pill tone="blue">current</Pill> : null}
             <StatusPill status={m.status} />

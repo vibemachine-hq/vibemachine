@@ -11,6 +11,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { actorLabel, clock, dayLabel, fullTime, readableSummary } from '../ui/format.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
+import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 
 // ── Pure helpers (unit tested) ───────────────────────────────────────────────
 
@@ -237,7 +238,8 @@ export function ActivityRow({
   const link = activityLink(ev, project?.slug, project?.internal === true);
   return (
     <li
-      className="flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @3xl:flex-row @3xl:items-center @3xl:gap-3"
+      {...(link ? rowProps() : {})}
+      className={`${link ? ROW : ''} flex min-w-0 flex-col gap-1 border-b border-bd px-4 py-2 text-[13px] last:border-b-0 @3xl:flex-row @3xl:items-center @3xl:gap-3`}
       data-type={ev.type}
       data-danger={danger ? 'true' : undefined}
     >
@@ -276,9 +278,9 @@ export function ActivityRow({
           {actorLabel(ev.actor)}
         </span>
         {link ? (
-          <Link to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
+          <RowLink to={link.href} className="shrink-0 font-semibold text-blue hover:underline">
             {link.label} →
-          </Link>
+          </RowLink>
         ) : null}
       </div>
     </li>

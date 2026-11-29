@@ -8,6 +8,7 @@ import type { Account, Node, Project, Run } from '@vibem/shared';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
+import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Card, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
@@ -174,15 +175,15 @@ export function RunsPage({ project }: { project: Project }) {
 
 function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames }) {
   return (
-    <tr className="hover:bg-s2">
+    <tr {...rowProps()} className={ROW}>
       <td className="px-4 py-2">
-        <Link to={href} className="flex items-center gap-2 hover:underline" title={run.id}>
+        <RowLink to={href} className="flex items-center gap-2 hover:underline" title={run.id}>
           <ModePill mode={run.mode} />
           <span className="font-mono text-[12px] whitespace-nowrap">{shortRun(run.id)}</span>
           {run.commits.length ? (
             <span className="font-mono text-[11px] text-tx3">{`${run.commits.length}c`}</span>
           ) : null}
-        </Link>
+        </RowLink>
       </td>
       <td className="px-2 py-2">
         <span className="flex items-center gap-1.5">

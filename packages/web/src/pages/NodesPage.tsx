@@ -32,6 +32,7 @@ import {
   toneVar,
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
+import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
 
@@ -407,11 +408,11 @@ function NodeRow({ node: n }: { node: Node }) {
   const dim = stale ? 'opacity-45 grayscale' : '';
   const dimTitle = stale ? (hb?.at ? `last seen ${ago(hb.at)}` : 'no heartbeat yet') : undefined;
   return (
-    <tr className="align-middle hover:bg-s2">
+    <tr {...rowProps()} className={`${ROW} align-middle`}>
       <td className="px-4 py-2.5">
-        <Link to={`/nodes/${n.id}`} className="font-[650] hover:underline">
+        <RowLink to={`/nodes/${n.id}`} className="font-[650] hover:underline">
           {n.name}
-        </Link>
+        </RowLink>
         <div className="font-mono text-[11px] text-tx3">{role(n)}</div>
       </td>
       <td className="px-2 py-2.5">
@@ -439,12 +440,12 @@ function NodeCard({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const ram = ramOf(n);
   return (
-    <li>
-      <Card className="px-4 py-3">
+    <li {...rowProps()}>
+      <Card className={`${ROW} px-4 py-3`}>
         <div className="mb-2 flex min-w-0 items-center gap-2">
-          <Link to={`/nodes/${n.id}`} className="min-w-0 truncate font-[650] hover:underline">
+          <RowLink to={`/nodes/${n.id}`} className="min-w-0 truncate font-[650] hover:underline">
             {n.name}
-          </Link>
+          </RowLink>
           <NodeStatePill state={nodeState(n)} />
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
         </div>
@@ -701,12 +702,12 @@ function RunsCard({ node }: { node: Node }) {
             const href = runHref(p, r.run_id) ?? undefined;
             const name = p?.name ?? 'Project';
             return (
-              <li key={r.run_id} className="px-4 py-2.5 text-[13px]">
+              <li key={r.run_id} {...(href ? rowProps() : {})} className={`${href ? ROW : ''} px-4 py-2.5 text-[13px]`}>
                 <div className="flex min-w-0 items-center gap-2">
                   {href ? (
-                    <Link to={href} className="min-w-0 truncate font-[650] hover:underline">
+                    <RowLink to={href} className="min-w-0 truncate font-[650] hover:underline">
                       {name}
-                    </Link>
+                    </RowLink>
                   ) : (
                     <span className="min-w-0 truncate font-[650]">{name}</span>
                   )}

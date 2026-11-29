@@ -12,6 +12,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { envKey } from '../environments/EnvironmentsSection.js';
 import {
@@ -254,7 +255,8 @@ function ExecutionLog({ entries }: { entries: { e: AutomationExecution; rule: Au
             return (
               <li
                 key={e.id}
-                className="grid grid-cols-[90px_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.6fr)] items-center gap-3 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1"
+                {...(res.link ? rowProps() : {})}
+                className={`${res.link ? ROW : ''} grid grid-cols-[90px_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1.6fr)] items-center gap-3 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1`}
               >
                 <span className="text-[12px] text-tx3" title={fullTime(e.started_at)}>
                   {ago(e.started_at)}
@@ -267,9 +269,9 @@ function ExecutionLog({ entries }: { entries: { e: AutomationExecution; rule: Au
                     {res.text}
                   </span>
                   {res.link ? (
-                    <Link className="ml-auto shrink-0 text-[12px] text-blue hover:underline" to={res.link.to}>
+                    <RowLink className="ml-auto shrink-0 text-[12px] text-blue hover:underline" to={res.link.to}>
                       {res.link.label}
-                    </Link>
+                    </RowLink>
                   ) : null}
                 </span>
               </li>
