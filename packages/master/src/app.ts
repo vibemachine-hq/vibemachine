@@ -205,6 +205,7 @@ import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
 import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
+import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
 import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js';
@@ -923,6 +924,17 @@ export async function buildApp({
         now,
       })
     : undefined;
+  // Repeated identical setup failures hold the project's loop (task VM-49).
+  const setupHold = db
+    ? new SetupHoldMonitor({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        createItem: (input) => {
+          if (!inboxService) throw new Error('inbox not ready');
+          return inboxService.create(input, null, { kind: 'controller', actor: 'system' });
+        },
+      })
+    : undefined;
   // Manual runs (task 267); the node dispatcher arrives with task 268.
   const runService = db
     ? new RunService({
@@ -963,7 +975,8 @@ export async function buildApp({
                 // (its diagnosis quotes the summaries).
                 stallMonitor?.recordProgress(run);
                 runSummaries.afterRun(run);
-                stallMonitor?.check(run);
+                // One inbox item per cause: a setup hold (task VM-49) makes a stall item for the same runs redundant.
+                if (!setupHold?.check(run).held) stallMonitor?.check(run);
                 accountService?.countRun(run);
                 limitPolicy?.afterRun(run);
               },
@@ -1111,6 +1124,7 @@ export async function buildApp({
             },
           }
         : {}),
+      ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
     });
     if (schedulerEnabled) {

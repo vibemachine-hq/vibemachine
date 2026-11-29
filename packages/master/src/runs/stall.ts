@@ -5,8 +5,9 @@
  * whose actor is the run itself (`run:<id>`); its own run summary and what the master writes after the run
  * (generated summaries and handoffs, task 54) do not count. `run.progress` is set when the run ends.
  *
- * A project stalls when its last `stall.limit` runs that started and ended on their own (succeeded/failed; stopped
- * and limited runs say nothing about the agent) all made no progress — counting only runs since the previous stall.
+ * A project stalls when its last `stall.limit` runs that ended on their own (succeeded/failed; stopped and limited runs
+ * say nothing about the agent) all made no progress — counting only runs since the previous stall. Runs that failed in
+ * setup (never started, task VM-49) count too: they made no progress either.
  * Then the master publishes `project.stalled {until, item_id, runs}` and opens one `blocked` inbox item with a cheap
  * diagnosis (the runs' summaries, no model call). The scheduler skips the project until `until`, or until the owner
  * answers or resolves the item (any answer except `wait`).
@@ -98,13 +99,17 @@ export class StallMonitor {
     }).config;
     const limit = config.stall.limit;
     const since = this.lastStall(project.id)?.at;
+    const at = (r: Pick<Run, 'started_at' | 'created_at'>) => r.started_at ?? r.created_at;
     const counted = repos.runs
       .list({ project_id: project.id })
       .filter(
         (r) =>
-          WORK_MODES.has(r.mode) && COUNTED.has(r.status) && r.started_at !== null && (!since || r.started_at > since),
+          WORK_MODES.has(r.mode) &&
+          COUNTED.has(r.status) &&
+          (r.started_at !== null || r.status === 'failed') &&
+          (!since || at(r) > since),
       )
-      .sort((a, b) => (b.started_at! < a.started_at! ? -1 : 1))
+      .sort((a, b) => (at(b) < at(a) ? -1 : 1))
       .slice(0, limit) as Run[];
     if (counted.length < limit || counted.some((r) => r.progress)) return { stalled: false };
 

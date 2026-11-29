@@ -1,0 +1,141 @@
+/**
+ * Setup failure hold (task VM-49). A setup failure is a work run that ended `failed` before its agent ever ran
+ * (`started_at` null: dispatch, workspace checkout, image, account, tool install). The scheduler would start the next
+ * run seconds later and fail the same way, so after the second consecutive setup failure with the same error the
+ * master holds the project's loop: it publishes `project.setup_held {item_id, reason, runs}` and opens one `blocked`
+ * inbox item with the error and a fix hint. The hold ends when the owner answers the item (any answer but `wait`) or
+ * resolves it, resumes the project (pause → resume), or a run of the project gets past setup (a manual run after the
+ * fix). Runs before the last hold do not count again.
+ */
+import type { InboxCreate, InboxItem, JsonObject, Project, Run } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+
+const WORK_MODES = new Set(['dev', 'test', 'merge']);
+export const SETUP_HOLD_EVENT = 'project.setup_held';
+/** Identical setup failures in a row that hold the loop. */
+export const SETUP_HOLD_AFTER = 2;
+
+export interface SetupHoldOptions {
+  repos: Pick<Repositories, 'runs' | 'projects' | 'events' | 'inbox'>;
+  events?: EventBus;
+  /** Creates the inbox item (InboxService.create as the system); set once the inbox exists. */
+  createItem?: (input: InboxCreate) => InboxItem;
+}
+
+/** A run that failed before its agent started. */
+export function isSetupFailure(run: Pick<Run, 'mode' | 'status' | 'started_at'>): boolean {
+  return WORK_MODES.has(run.mode) && run.status === 'failed' && !run.started_at;
+}
+
+/** The error without what differs between runs of the same failure (ids, numbers, temp paths). */
+export function setupErrorKey(reason: string | null | undefined): string {
+  return (reason ?? '')
+    .replace(/[0-9A-HJKMNP-TV-Z]{26}/g, '<id>')
+    .replace(/\/tmp\/\S+/g, '<tmp>')
+    .replace(/\d+/g, 'N')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** What the owner can do about a setup error (a hint, not a diagnosis). */
+export function setupFixHint(reason: string): string {
+  if (/remote transport|has no remote|clone|fetch|repository not found|could not read from remote/i.test(reason)) {
+    return 'Check the repo remotes and their credentials (Repos page, or `vibem repo ls` / `vibem repo set <repo> --remote <url>`).';
+  }
+  if (/image|dockerfile|pull|build/i.test(reason)) {
+    return "Check the project's run image (.vibemachine/Dockerfile) and the node's Docker (Nodes page).";
+  }
+  if (/account|login|credential|token|auth/i.test(reason)) {
+    return 'Check the accounts and their logins on the node (Accounts page).';
+  }
+  if (/install|tool/i.test(reason)) return 'Check the tool install on the node (Nodes page, tools).';
+  if (/node|placement|dispatch/i.test(reason)) return 'Check that a suitable node is connected (Nodes page).';
+  return 'Fix the cause, then answer this item to resume the loop.';
+}
+
+export interface SetupHold {
+  at: string;
+  reason: string;
+  itemId: string | null;
+}
+
+export class SetupHoldMonitor {
+  constructor(private readonly opts: SetupHoldOptions) {}
+
+  private lastHold(projectId: string): SetupHold | null {
+    const e = this.opts.repos.events.list({ project_id: projectId, type: SETUP_HOLD_EVENT, limit: 1 })[0];
+    if (!e) return null;
+    const data = e.data as { reason?: string; item_id?: string | null };
+    return { at: e.ts, reason: data.reason ?? '', itemId: data.item_id ?? null };
+  }
+
+  /** The project's active hold, or null when the loop may start runs. */
+  heldBy(project: Pick<Project, 'id'>): SetupHold | null {
+    const { repos } = this.opts;
+    const hold = this.lastHold(project.id);
+    if (!hold) return null;
+    if (hold.itemId) {
+      const item = repos.inbox.get(hold.itemId);
+      if (item && (item.status === 'resolved' || (item.answer && item.answer.option !== 'wait'))) return null;
+    }
+    const resumed = repos.events.list({ project_id: project.id, type: 'project.resumed', limit: 1 })[0];
+    if (resumed && resumed.ts > hold.at) return null;
+    // A run that got past setup since (the owner fixed it and started one by hand).
+    if (repos.runs.list({ project_id: project.id }).some((r) => r.started_at && r.started_at > hold.at)) return null;
+    return hold;
+  }
+
+  /** After a run ended: holds the loop on the second identical setup failure in a row. */
+  check(ended: Run): { held: boolean } {
+    if (!isSetupFailure(ended)) return { held: false };
+    const { repos } = this.opts;
+    const project = repos.projects.get(ended.project_id);
+    if (!project || this.heldBy(project)) return { held: false };
+    const since = this.lastHold(project.id)?.at;
+    const recent = repos.runs
+      .list({ project_id: project.id })
+      .filter((r) => WORK_MODES.has(r.mode) && r.ended_at && (!since || r.created_at > since))
+      .sort((a, b) => (b.ended_at! < a.ended_at! ? -1 : b.ended_at! > a.ended_at! ? 1 : 0))
+      .slice(0, SETUP_HOLD_AFTER) as Run[];
+    const key = setupErrorKey(ended.reason);
+    if (
+      recent.length < SETUP_HOLD_AFTER ||
+      !recent.every((r) => isSetupFailure(r) && setupErrorKey(r.reason) === key)
+    ) {
+      return { held: false };
+    }
+    const reason = (ended.reason ?? 'setup failed').slice(0, 2000);
+    let item: InboxItem | null;
+    try {
+      item =
+        this.opts.createItem?.({
+          type: 'blocked',
+          project_id: project.id,
+          title: `${project.name}: runs fail before the agent starts`,
+          context:
+            `The last ${SETUP_HOLD_AFTER} runs failed in setup with the same error, so the scheduler holds this ` +
+            `project (no new runs) instead of retrying every few seconds.\n\nError: ${reason}\n\n` +
+            `${setupFixHint(reason)}\n\nAnswer "Resume" once it is fixed (or start a run by hand: a run that gets ` +
+            `past setup ends the hold).\n\nRuns: ${recent.map((r) => r.id).join(', ')}`,
+          options: [
+            { key: 'resume', label: 'Resume' },
+            { key: 'wait', label: 'Keep holding' },
+          ],
+          blocking: false,
+          urgency: 'normal',
+        }) ?? null;
+    } catch {
+      item = null;
+    }
+    this.opts.events?.publish({
+      type: SETUP_HOLD_EVENT,
+      actor: 'system',
+      project_id: project.id,
+      summary: `${project.name}: loop held after ${SETUP_HOLD_AFTER} identical setup failures — ${reason.slice(0, 200)}`,
+      data: { reason, item_id: item?.id ?? null, runs: recent.map((r) => r.id) } as unknown as JsonObject,
+    });
+    return { held: true };
+  }
+}

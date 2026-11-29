@@ -6,7 +6,8 @@
  *   - off when config `cluster.scheduler` is `off` (or the app was built without a scheduler: tests, `VIBEM_SCHEDULER=0`);
  *   - free slots = `cluster.max_parallel_runs` − active dev/test/merge runs (controllers and chats do not count);
  *   - candidates = active projects without an active run (one run per project), not cooling down (stall, task 49;
- *     a hook), inside their work windows, whose mode choice (SPEC §6.2) has work;
+ *     a hook), not held after repeated setup failures (task VM-49; a hook), inside their work windows, whose mode
+ *     choice (SPEC §6.2) has work;
  *   - order: projects that used their slice yield (ran ≥ `slice_hours` back to back while others wait), then project
  *     priority (lower first), then least recently run;
  *   - each candidate is started through {@link RunService.start} (placement, accounts, per-node `max_runs`); one that
@@ -62,6 +63,8 @@ export interface SchedulerOptions {
   lockedBy?: string | null;
   /** Cooldown end of a project (ms) after stalls (task 49); none when omitted. */
   cooldownUntil?: (project: Project) => number | null;
+  /** The error that holds a project's loop after repeated identical setup failures (task VM-49), else null. */
+  setupHold?: (project: Project) => string | null;
   now?: () => number;
   tickMs?: number;
   eventDelayMs?: number;
@@ -202,6 +205,7 @@ export class Scheduler {
       const config = this.projectConfig(project);
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
+      if (this.opts.setupHold?.(project)) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
       const choice = this.opts.selectMode(project, config);
@@ -310,6 +314,14 @@ export class Scheduler {
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) {
         entry('waiting', `cooling down until ${new Date(cooldown).toISOString()} (stalls or budget)`);
+        continue;
+      }
+      const held = this.opts.setupHold?.(project);
+      if (held) {
+        entry(
+          'waiting',
+          `waiting after setup failure: ${held.slice(0, 300)} — fix it, then answer the inbox item or resume the project`,
+        );
         continue;
       }
       if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) {

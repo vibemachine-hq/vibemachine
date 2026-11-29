@@ -203,6 +203,19 @@ describe('Scheduler (task 48)', () => {
     expect((await s.tick()).started.map((x) => x.project)).toEqual(['warm']);
   });
 
+  it('skips projects held after repeated setup failures and says why (task VM-49)', async () => {
+    node('pi', 5);
+    const held = project('held');
+    project('fine');
+    const error = 'workspace: remote transport file is not allowed on this node';
+    const s = scheduler({ setupHold: (p) => (p.id === held.id ? error : null) });
+    expect(s.status().projects.find((p) => p.slug === 'held')).toMatchObject({
+      state: 'waiting',
+      reason: expect.stringMatching(/^waiting after setup failure: workspace: remote transport file/),
+    });
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['fine']);
+  });
+
   it('a daily budget breach stops the run and holds the project; the others keep running (task 55)', async () => {
     node('pi', 5);
     const shop = project('shop');

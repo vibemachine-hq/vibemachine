@@ -686,7 +686,16 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   counted), since the previous stall, all without progress → event `project.stalled {until, item_id, runs}` + one
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model
   call). The scheduler skips the project until `until` (now + `stall.cooldown_minutes`) or until the owner answers
-  (anything but `wait`) or dismisses the item.
+  (anything but `wait`) or dismisses the item. Runs that failed in setup (ended `failed` without `started_at`) count as
+  runs without progress (task VM-49).
+- Setup failure hold (task VM-49, `packages/master/src/runs/setup-hold.ts`): a setup failure = a dev/test/merge run
+  that ended `failed` before its agent started (dispatch, workspace checkout, image, account, tool install). The second
+  consecutive one with the same error (ids, numbers and temp paths ignored) holds the project's loop: event
+  `project.setup_held {reason, item_id, runs}` + one `blocked` inbox item (non-blocking; the error, a fix hint; options
+  `resume` / `wait`) instead of a new failing run every few seconds. The hold ends when the owner answers (anything but
+  `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
+  fix); only failures after the last hold count again. `GET /scheduler` (and the project page line) shows the project
+  as `waiting` with "waiting after setup failure: <error>".
 - Usage-limit detection from adapter output (structured where available, text fallback like LegacyAgent's
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).

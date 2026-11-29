@@ -184,6 +184,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Stall detection (task 49): cooldown end, the blocked inbox item and the runs without progress.
   .define(v1('project.stalled', loose({ until: z.string(), item_id: Ulid.nullable(), runs: z.array(Ulid) })))
+  // Setup failure hold (task VM-49): the loop holds after identical setup failures in a row.
+  .define(v1('project.setup_held', loose({ reason: z.string(), item_id: Ulid.nullable(), runs: z.array(Ulid) })))
   // Budget limits (task 55): a run stopped at budget.per_run_usd, or a daily budget (project / global cap) reached.
   .define(
     v1(

@@ -140,4 +140,26 @@ describe('StallMonitor (task 49)', () => {
     inbox.answer(second, { option: 'resume' }, { kind: 'owner', actor: 'owner' });
     expect(monitor.cooldownUntil(project)).toBeNull();
   });
+
+  it('runs that failed in setup (never started) count as runs without progress (task VM-49)', () => {
+    endRun();
+    for (let i = 0; i < 2; i += 1) {
+      const run = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never) as Run;
+      const ended = mdb.repos.runs.update(run.id, {
+        status: 'failed',
+        reason: 'workspace: remote transport file is not allowed on this node',
+        ended_at: new Date().toISOString(),
+      } as never) as Run;
+      monitor.recordProgress(ended);
+      monitor.check(ended);
+    }
+    expect(monitor.cooldownUntil(project)).toBe(now + 60 * 60_000);
+    expect(stallItems()[0]!.context).toContain('remote transport file');
+  });
 });
