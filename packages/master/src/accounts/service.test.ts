@@ -139,6 +139,18 @@ describe('AccountService credential in one step (task 527)', () => {
     const moved = svc.update(node, { credential: 'sk-ant-oat01-pi' }, 'owner');
     expect(moved.secret).toBe('VIBEM_ACCOUNT_CLAUDE_PI');
     expect(vault.reveal('VIBEM_ACCOUNT_CLAUDE_PI')).toBe('sk-ant-oat01-pi');
+    expect(vault.get('VIBEM_ACCOUNT_CLAUDE_PI')!.project_ids).toEqual([]);
+  });
+
+  it('replacing the token of an owner secret keeps its project scope (task 557)', () => {
+    vault.put({ name: 'ANTHROPIC_API_KEY', value: 'sk-ant-api03-old', project_ids: [project.id] });
+    const a = svc.create(
+      { provider: 'claude', name: 'api-acct', kind: 'api_key', secret: 'ANTHROPIC_API_KEY' },
+      'owner',
+    );
+    svc.update(a, { credential: 'sk-ant-api03-new' }, 'owner');
+    expect(vault.reveal('ANTHROPIC_API_KEY')).toBe('sk-ant-api03-new');
+    expect(vault.get('ANTHROPIC_API_KEY')!.project_ids).toEqual([project.id]);
   });
 });
 

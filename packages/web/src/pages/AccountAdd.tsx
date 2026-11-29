@@ -437,6 +437,11 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
           <span className="text-[12px] text-tx3">
             {`Replaces the value of ${account.secret ?? 'its vault secret'}; the account is back to ok.`}
           </span>
+          {account.secret && !account.secret.startsWith('VIBEM_ACCOUNT_') ? (
+            <span className="text-[12px] text-yellow">
+              {`${account.secret} is a vault secret of yours: other accounts, repos or MCP servers using it get the new value too (its project scope stays).`}
+            </span>
+          ) : null}
         </label>
         {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
         <button type="submit" hidden />

@@ -648,9 +648,11 @@ export class AccountService {
     return this.opts.repos.accounts.list().some((a) => a.secret === secret && a.name === name);
   }
 
+  /** A new secret is unscoped; replacing an existing one keeps its project scope (task 557). */
   private storeCredential(name: string, value: string): void {
     if (!this.opts.vault) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
-    this.opts.vault.put({ name, value: value.trim(), project_ids: [] });
+    const exists = this.opts.vault.get(name) !== undefined;
+    this.opts.vault.put({ name, value: value.trim(), ...(exists ? {} : { project_ids: [] }) });
   }
 
   private checkCredential(provider: Provider, kind: Account['kind'], secret: string | null, created = false): void {
