@@ -644,6 +644,16 @@ test('interaction: new workshop dialog derives the name (task 331)', async ({ pa
     .first()
     .fill('Please tweak the Lenovo tablet: disable the launcher feed. Keep it fast.');
   await expect(dialog.getByLabel('Name')).toHaveValue('Tweak the Lenovo tablet');
+  // Attachments go with the first message (task 551).
+  await dialog
+    .locator('input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('launcher feed: off'),
+    });
+  await expect(dialog).toContainText('notes.txt');
   await dialog.getByRole('button', { name: 'Add repo' }).click();
   await check(page, w, info, 'new-workshop-dialog');
 });
