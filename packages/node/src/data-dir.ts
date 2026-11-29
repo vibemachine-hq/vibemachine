@@ -218,6 +218,32 @@ export class NodeDataDir {
     await rename(tmp, join(toolDir, 'current'));
   }
 
+  /**
+   * `tools/.browsers/<tool@version+…>`: one entry per browser of the given Playwright tool versions, as relative links
+   * into their `browsers` dirs (valid on the host and at SESSION_PATHS.tools); the first tool wins a shared entry
+   * (ffmpeg). Built once per combination; returns the session path.
+   */
+  async mergedBrowsers(tools: readonly (readonly [string, string])[]): Promise<string> {
+    const key = tools.map(([n, v]) => `${check(NAME, n, 'tool name')}@${check(VERSION, v, 'tool version')}`).join('+');
+    const root = join(this.root, 'tools', '.browsers');
+    const dir = join(root, key);
+    if (!(await lstat(dir).catch(() => null))?.isDirectory()) {
+      const tmp = join(root, `.tmp-${process.pid}-${Date.now()}`);
+      await mkdir(tmp, { recursive: true });
+      const seen = new Set<string>();
+      for (const [name, version] of tools) {
+        const entries = await readdir(join(this.root, 'tools', name, version, 'browsers')).catch(() => [] as string[]);
+        for (const entry of entries.sort()) {
+          if (entry.startsWith('.') || seen.has(entry)) continue;
+          seen.add(entry);
+          await symlink(`../../${name}/${version}/browsers/${entry}`, join(tmp, entry));
+        }
+      }
+      await rename(tmp, dir).catch(async () => rm(tmp, { recursive: true, force: true })); // a concurrent session won
+    }
+    return `${SESSION_PATHS.tools}/.browsers/${key}`;
+  }
+
   /** Active version of a tool, or undefined. */
   async currentTool(name: string): Promise<string | undefined> {
     return readlink(join(this.root, 'tools', check(NAME, name, 'tool name'), 'current')).catch(() => undefined);
@@ -411,6 +437,11 @@ export class NodeDataDir {
     // Tool env (e.g. Playwright's browsers in its version dir, task 288), then PATH.
     for (const [name, version] of chosen)
       Object.assign(env, toolSessionEnv(name, `${SESSION_PATHS.tools}/${name}/${version}`));
+    // Several Playwright tools (Chromium, Firefox, WebKit) each bring their own browsers dir; Playwright reads one
+    // PLAYWRIGHT_BROWSERS_PATH, so the session gets a dir linking all of them (task VM-92: WebKit's dir won, and
+    // Chromium — browser MCPs, e2e — was missing).
+    const withBrowsers = [...chosen].filter(([name]) => 'PLAYWRIGHT_BROWSERS_PATH' in toolSessionEnv(name, ''));
+    if (withBrowsers.length > 1) env.PLAYWRIGHT_BROWSERS_PATH = await this.mergedBrowsers(withBrowsers);
     // The node's CLI bundle first: `vibem` matches this node/master, not the run image's build (task 302).
     const cli = this.cli;
     if (cli) {

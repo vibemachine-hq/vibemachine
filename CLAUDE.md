@@ -25,7 +25,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   commit). It runs every step and prints a summary; must be green before push.
 - UI e2e (task 73): `pnpm e2e` (after `pnpm build`) — Playwright (`e2e/`, pinned 1.64.1 = the host's cached headless
   Chromium 1248, no download) over every M4 screen at 1280/390 px against a seeded throwaway master on a 3101–3119 port;
-  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the full gate (`VIBEM_GATE_E2E=0` skips it).
+  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the full gate (`VIBEM_GATE_E2E=0` skips it). Without the
+  pinned Chromium (run containers) it uses the newest cached one from the node's Playwright tools; `VIBEM_E2E_CHROMIUM`
+  overrides (task VM-92).
 - Single steps: `pnpm build` · `pnpm test` (vitest, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
 - Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master

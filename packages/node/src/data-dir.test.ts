@@ -92,6 +92,35 @@ describe('session tool env (task 288)', () => {
     expect(s.env.PLAYWRIGHT_BROWSERS_PATH).toBe(`${SESSION_PATHS.tools}/playwright/1.65.1/browsers`);
     expect(s.env.PATH).toBe(`${SESSION_PATHS.tools}/playwright/1.65.1/bin:${NIX_SHARED}:${DEFAULT_SESSION_PATH}`);
   });
+
+  it('links the browsers of several Playwright tools into one PLAYWRIGHT_BROWSERS_PATH (VM-92)', async () => {
+    const browsers = {
+      playwright: ['chromium-1255', 'chromium_headless_shell-1255', 'ffmpeg-1013', '.links'],
+      'playwright-webkit': ['webkit-2388', 'ffmpeg-1013', '.links'],
+    };
+    for (const [tool, entries] of Object.entries(browsers)) {
+      const dir = await data.toolVersionDir(tool, '1.65.1');
+      await mkdir(join(dir, 'bin'), { recursive: true });
+      for (const e of entries) await mkdir(join(dir, 'browsers', e), { recursive: true });
+      await data.activateTool(tool, '1.65.1');
+    }
+    const key = 'playwright@1.65.1+playwright-webkit@1.65.1';
+    const s = await data.sessionData();
+    expect(s.env.PLAYWRIGHT_BROWSERS_PATH).toBe(`${SESSION_PATHS.tools}/.browsers/${key}`);
+    const merged = join(data.path('tools'), '.browsers', key);
+    expect((await readdir(merged)).sort()).toEqual([
+      'chromium-1255',
+      'chromium_headless_shell-1255',
+      'ffmpeg-1013',
+      'webkit-2388',
+    ]);
+    // Relative links: they resolve on the host as under SESSION_PATHS.tools; the first tool wins a shared entry.
+    expect(await readlink(join(merged, 'ffmpeg-1013'))).toBe('../../playwright/1.65.1/browsers/ffmpeg-1013');
+    expect((await stat(join(merged, 'webkit-2388'))).isDirectory()).toBe(true);
+    // Built once; the `.browsers` dir is not a tool.
+    expect((await data.sessionData()).env.PLAYWRIGHT_BROWSERS_PATH).toBe(s.env.PLAYWRIGHT_BROWSERS_PATH);
+    expect((await data.tools()).map((t) => t.name)).toEqual(['playwright', 'playwright-webkit']);
+  });
 });
 
 describe('session mounts', () => {
