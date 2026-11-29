@@ -14,6 +14,7 @@ import { useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, Note, StatusPill } from '../../ui/kit.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
+import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 
 const EFFORT_CHOICES = ['default', 'low', 'medium', 'high'] as const;
@@ -195,6 +196,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
   const [effort, setEffort] = useState<EffortChoice>('default');
   const [node, setNode] = useState('');
   const [text, setText] = useState('');
+  const att = useComposerAttachments();
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
@@ -211,6 +213,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
         params: { id: project.id },
         body: {
           text: text.trim(),
+          ...(att.drafts.length ? { attachments: att.payload() } : {}),
           provider,
           ...(model.trim() ? { model: model.trim() } : {}),
           ...(effort !== 'default' ? { effort } : {}),
@@ -231,7 +234,11 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={!text.trim() || start.isPending} onClick={() => start.mutate()}>
+          <Button
+            kind="primary"
+            disabled={(!text.trim() && att.drafts.length === 0) || att.busy || Boolean(att.problem) || start.isPending}
+            onClick={() => start.mutate()}
+          >
             Start chat
           </Button>
         </>
@@ -278,17 +285,25 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
             </select>
           </label>
         </div>
-        <label className="flex flex-col gap-1">
-          First message
-          <textarea
-            value={text}
-            rows={3}
-            maxLength={20_000}
-            onChange={(e) => setText(e.target.value)}
-            placeholder="What should it look at?"
-            className="min-h-[72px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
-          />
-        </label>
+        <div className="relative flex flex-col gap-1" {...att.dropProps}>
+          <DropOverlay att={att} />
+          <label className="flex flex-col gap-1">
+            First message
+            <textarea
+              value={text}
+              rows={3}
+              maxLength={20_000}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={att.onPaste}
+              placeholder="What should it look at? Paste or drop screenshots and files here."
+              className="min-h-[72px] w-full resize-y rounded-md border border-bd bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
+            />
+          </label>
+          <AttachmentTray att={att} />
+          <div className="flex gap-2">
+            <AttachButtons att={att} />
+          </div>
+        </div>
         <p className="text-tx3">
           {active ? 'A run is active: the chat' : 'The chat'} works on its own branch{' '}
           <span className="font-mono text-tx2">vibem/chat-…</span> and merges like a run when it ends.

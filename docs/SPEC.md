@@ -856,8 +856,8 @@ event's `data.placement`.
   stored attachments and resumes the session once idle). `run.input` / `run.steer` events and the node's steer owner
   event carry `attachments: AttachmentRef[] {artifact_id, name, mime, size, kind, path, redacted?}` (never bytes); the
   chat shows the owner's images inline up to 320 px from the artifact (click opens it full size, like tool images) and
-  files as chips that open the artifact. Not yet: attachments in the New chat dialog's first message and the Workbench
-  quick-ask, `vibem run say --attach`, owner messages of a taken-over run in the Run page transcript (the takeover box
+  files as chips that open the artifact. The New chat dialog takes attachments with the first message. Not yet:
+  attachments in the Workbench quick-ask and the New workshop dialog, `vibem run say --attach`, owner messages of a taken-over run in the Run page transcript (the takeover box
   sends attachments, the run page does not list `run.input` events).
 
 ## 11. Inbox, activity, notifications
