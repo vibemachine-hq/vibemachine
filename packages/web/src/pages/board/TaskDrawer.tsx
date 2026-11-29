@@ -4,7 +4,16 @@
  * assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { InboxItem, MilestoneView, Project, Run, Task, TaskAction } from '@vibem/shared';
+import {
+  WORK_MODES,
+  type InboxItem,
+  type MilestoneView,
+  type Project,
+  type Run,
+  type Task,
+  type TaskAction,
+  type WorkMode,
+} from '@vibem/shared';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -12,6 +21,7 @@ import { Markdown } from '../../transcript/markdown.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Field, Tag } from '../controls.js';
 import {
@@ -204,6 +214,9 @@ function DrawerBody({
           )}
         </Field>
         <Field label="Owner review">{task.owner_review ? 'required' : 'no'}</Field>
+        <Field label="Model override">
+          <ModelOverrideField task={task} />
+        </Field>
         <Field label="Attempts">
           <span className="font-mono">{`${task.attempts} / ${task.max_attempts}`}</span>
         </Field>
@@ -449,6 +462,93 @@ function InboxLinks({ task }: { task: Task }) {
 }
 
 /** The status actions the owner may take now (the same rules as drag and drop); block / reject ask for a note. */
+/**
+ * The task's model per work mode (`model_override`, task VM-100): the mode profile's model is used where none is set.
+ * Edited with the searchable model picker; an empty field clears that mode.
+ */
+function ModelOverrideField({ task }: { task: Task }) {
+  const [editing, setEditing] = useState(false);
+  const set = WORK_MODES.filter((m) => task.model_override[m]);
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {set.length ? (
+        set.map((m) => (
+          <Tag key={m}>
+            <span className="text-tx3">{m}</span> {task.model_override[m]}
+          </Tag>
+        ))
+      ) : (
+        <span className="text-tx3">none — the mode&apos;s model</span>
+      )}
+      <Button square label="Edit the model override" title="Edit the model override" onClick={() => setEditing(true)}>
+        <Pencil size={13} aria-hidden="true" />
+      </Button>
+      {editing ? <ModelOverrideDialog task={task} onClose={() => setEditing(false)} /> : null}
+    </span>
+  );
+}
+
+function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => void }) {
+  const client = useQueryClient();
+  const [values, setValues] = useState<Record<WorkMode, string>>(() => ({
+    dev: task.model_override.dev ?? '',
+    test: task.model_override.test ?? '',
+    merge: task.model_override.merge ?? '',
+  }));
+  const save = useMutation({
+    mutationFn: () => {
+      const model_override = Object.fromEntries(
+        WORK_MODES.filter((m) => values[m].trim()).map((m) => [m, values[m].trim()]),
+      ) as Task['model_override'];
+      return api.ops.updateTask(
+        { params: { id: task.id }, body: { model_override } as never },
+        { ifVersion: task.version },
+      ) as Promise<Task>;
+    },
+    onSuccess: (t) => {
+      client.setQueryData(taskKey(t.key), t);
+      client.setQueryData(taskKey(t.id), t);
+      client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+      void client.invalidateQueries({ queryKey: ['tasks'] });
+      onClose();
+    },
+  });
+  return (
+    <Dialog
+      title={`Model for ${task.key}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={save.isPending} onClick={() => save.mutate()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p className="text-[12px] text-tx2">
+          Runs of this task use these models instead of the mode&apos;s; empty = the mode&apos;s model. It wins over the
+          model policy.
+        </p>
+        {WORK_MODES.map((m) => (
+          <div key={m} className="flex flex-col gap-1 text-[12px] text-tx2">
+            <span>{`${m[0]!.toUpperCase()}${m.slice(1)} runs`}</span>
+            <ModelPicker
+              label={`Model for ${m} runs`}
+              value={values[m]}
+              placeholder="the mode's model"
+              inputClassName="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11"
+              onChange={(v) => setValues((cur) => ({ ...cur, [m]: v }))}
+            />
+          </div>
+        ))}
+        {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+      </div>
+    </Dialog>
+  );
+}
+
 function StatusActions({ task }: { task: Task }) {
   const client = useQueryClient();
   const [asking, setAsking] = useState<TaskAction | null>(null);

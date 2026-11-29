@@ -32,7 +32,7 @@ function allowed(schema: z.ZodType): SettingControlKind[] {
   if (s instanceof z.ZodRecord) return ['json'];
   if (s instanceof z.ZodArray) {
     const el = unwrap(s.element as z.ZodType);
-    if (el instanceof z.ZodObject) return ['json'];
+    if (el instanceof z.ZodObject) return ['json', 'policy_rules'];
     return ['chips', 'account', 'time_range', 'node', 'project', 'model'];
   }
   if (s.def.type === 'string') {
@@ -75,7 +75,11 @@ describe('setting metadata (task 546)', () => {
 
   it('has no stale patterns', () => {
     const paths = leaves.map((l) => l.path);
-    const stale = Object.keys(SETTINGS_META).filter((k) => !paths.some((p) => settingPattern(p) === k));
+    // Keys inside a record leaf are listed per key too (`model_policy.providers.<p>.model`, task VM-100).
+    const records = leaves.filter((l) => unwrap(l.schema) instanceof z.ZodRecord).map((l) => `${l.path}.`);
+    const stale = Object.keys(SETTINGS_META).filter(
+      (k) => !paths.some((p) => settingPattern(p) === k) && !records.some((r) => k.startsWith(r)),
+    );
     expect(stale).toEqual([]);
   });
 

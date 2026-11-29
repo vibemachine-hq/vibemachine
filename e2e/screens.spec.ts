@@ -1991,3 +1991,72 @@ test('rename an account and a git provider inline; the pool order and the old na
   expect(removed.status).toBe(200);
   expect(w.problems, 'rename: errors').toEqual([]);
 });
+
+test('model picker in policy rules, provider profiles and a task’s model override (VM-100)', async ({ page }, info) => {
+  const w = watch(page);
+  const config = () =>
+    page.evaluate(async () => {
+      const c = (await (await fetch('/api/v1/config')).json()) as {
+        data: {
+          model_policy?: { rules?: { set: { model?: string } }[]; providers?: Record<string, { model: string }> };
+        };
+      };
+      return c.data.model_policy ?? null;
+    });
+  await page.goto(`${base()}/settings?setting=model_policy.rules`);
+  await settle(page);
+  const rules = page.locator('[data-setting="model_policy.rules"]');
+  await expect(rules).toBeInViewport();
+  const model = rules.getByRole('combobox', { name: 'Model policy rules 2: model' });
+  await expect(model).toHaveValue('claude-opus-5-5');
+  await model.fill('son');
+  await expect(rules.getByRole('option', { name: /claude-sonnet-5-5/ })).toBeVisible();
+  await model.press('Enter');
+  await expect(model).toHaveValue('claude-sonnet-5-5');
+  const profile = page.locator('[data-setting="model_policy.providers.codex.model"]');
+  const codex = profile.getByRole('combobox', { name: 'Model when switching to codex' });
+  await expect(codex).toHaveValue('gpt-6-luna');
+  await codex.click();
+  // Only Codex models: the provider is the key.
+  await expect(profile.getByRole('option', { name: /claude/ })).toHaveCount(0);
+  await codex.fill('gpt-5.5');
+  await codex.press('Enter');
+  await check(page, w, info, 'settings-policy-models');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(async () => (await config())?.rules?.[1]?.set.model).toBe('claude-sonnet-5-5');
+  expect((await config())?.providers?.codex?.model).toBe('gpt-5.5');
+  // Back to the defaults (other screens show them).
+  const reset = await page.evaluate(async () => {
+    const r = await fetch('/api/v1/config', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/merge-patch+json' },
+      body: JSON.stringify({ model_policy: null }),
+    });
+    return r.status;
+  });
+  expect(reset).toBe(200);
+
+  // A task's model override: the drawer's field, the same picker per work mode.
+  await page.goto(`${base()}/projects/shop/board`);
+  await settle(page);
+  await page.getByText('Cart badge shows stale count after login').first().click();
+  const drawer = page.locator('[aria-label="Task details"]').first();
+  await drawer.getByRole('button', { name: 'Edit the model override' }).click();
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Dev runs' });
+  const dev = dialog.getByRole('combobox', { name: 'Model for dev runs' });
+  await dev.fill('opus');
+  await dev.press('Enter');
+  await expect(dev).toHaveValue('claude-opus-5-5');
+  await check(page, w, info, 'task-model-override');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(drawer).toContainText('claude-opus-5-5');
+  // Clear it again.
+  await drawer.getByRole('button', { name: 'Edit the model override' }).click();
+  const devAgain = page.getByRole('dialog').getByRole('combobox', { name: 'Model for dev runs' });
+  await devAgain.fill('');
+  await devAgain.press('Escape'); // the open list would cover Save
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(drawer).toContainText("none — the mode's model");
+  expect(w.problems, 'policy models: errors').toEqual([]);
+});

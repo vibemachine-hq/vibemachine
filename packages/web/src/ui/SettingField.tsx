@@ -278,6 +278,136 @@ function TextBox({
   );
 }
 
+type PolicyRule = {
+  when: Record<string, unknown>;
+  set: { provider?: string; model?: string; effort?: string };
+  reason: string;
+};
+
+/**
+ * `model_policy.rules` (task VM-100): one card per rule in order — its reason, its conditions (JSON: modes, providers,
+ * types, labels, min_attempts, min_budget_pct) and what it sets with the provider, model (searchable picker, that
+ * provider's catalog) and effort pickers; rules move up/down, are added and removed.
+ */
+function PolicyRules({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const rules = (Array.isArray(value) ? value : []) as PolicyRule[];
+  const put = (i: number, rule: PolicyRule) => onChange(rules.map((r, j) => (j === i ? rule : r)));
+  const setField = (i: number, key: 'provider' | 'model' | 'effort', v: string) => {
+    const set = { ...rules[i]!.set };
+    if (v) set[key] = v;
+    else delete set[key];
+    put(i, { ...rules[i]!, set });
+  };
+  const move = (i: number, d: -1 | 1) => {
+    const next = [...rules];
+    [next[i], next[i + d]] = [next[i + d]!, next[i]!];
+    onChange(next);
+  };
+  return (
+    <div className="flex w-full max-w-[640px] flex-col gap-2" role="group" aria-label={label}>
+      {rules.map((r, i) => {
+        const n = `${label} ${i + 1}`;
+        const provider = (PROVIDERS as readonly string[]).includes(r.set.provider ?? '')
+          ? (r.set.provider as Provider)
+          : null;
+        return (
+          <div key={i} className="flex flex-col gap-2 rounded-md border border-bd p-2.5" data-rule={i}>
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="font-mono text-[12px] text-tx3">{i + 1}</span>
+              <input
+                aria-label={`${n}: reason`}
+                className={`${FIELD} min-w-0 flex-1`}
+                value={r.reason}
+                maxLength={200}
+                disabled={disabled}
+                onChange={(e) => put(i, { ...r, reason: e.target.value })}
+              />
+              <Button square label={`Move ${n} up`} disabled={disabled || i === 0} onClick={() => move(i, -1)}>
+                <ArrowUp size={14} aria-hidden="true" />
+              </Button>
+              <Button
+                square
+                label={`Move ${n} down`}
+                disabled={disabled || i === rules.length - 1}
+                onClick={() => move(i, 1)}
+              >
+                <ArrowDown size={14} aria-hidden="true" />
+              </Button>
+              <Button
+                square
+                kind="danger"
+                label={`Remove ${n}`}
+                disabled={disabled}
+                onClick={() => onChange(rules.filter((_, j) => j !== i))}
+              >
+                <X size={14} aria-hidden="true" />
+              </Button>
+            </div>
+            <div className="flex min-w-0 items-start gap-2 text-[12px] text-tx2">
+              <span className="w-12 shrink-0 pt-2">when</span>
+              <div className="min-w-0 flex-1">
+                <JsonInput
+                  value={r.when}
+                  onChange={(w) => put(i, { ...r, when: (w ?? {}) as Record<string, unknown> })}
+                  label={`${n}: conditions`}
+                  disabled={disabled}
+                />
+              </div>
+            </div>
+            <div className="flex min-w-0 flex-wrap items-start gap-2 text-[12px] text-tx2">
+              <span className="w-12 shrink-0 pt-2">set</span>
+              <SelectBox
+                value={r.set.provider ?? ''}
+                options={['', ...PROVIDERS]}
+                labels={{ '': 'provider: keep' }}
+                onChange={(v) => setField(i, 'provider', v)}
+                label={`${n}: provider`}
+                disabled={disabled}
+              />
+              <ModelPicker
+                value={r.set.model ?? ''}
+                onChange={(v) => setField(i, 'model', v.trim())}
+                provider={provider}
+                label={`${n}: model`}
+                placeholder="model: keep"
+                disabled={disabled}
+                className="min-w-0 flex-1 basis-[200px]"
+                inputClassName={FIELD}
+              />
+              <SelectBox
+                value={r.set.effort ?? ''}
+                options={['', ...(provider ? PROVIDER_EFFORTS[provider] : EFFORTS)]}
+                labels={{ '': 'effort: keep' }}
+                onChange={(v) => setField(i, 'effort', v)}
+                label={`${n}: effort`}
+                disabled={disabled}
+              />
+            </div>
+          </div>
+        );
+      })}
+      <span>
+        <Button
+          disabled={disabled || rules.length >= 50}
+          onClick={() => onChange([...rules, { when: { modes: ['dev'] }, set: {}, reason: 'new rule' }])}
+        >
+          <Plus size={14} aria-hidden="true" /> Add rule
+        </Button>
+      </span>
+    </div>
+  );
+}
+
 function SelectBox({
   value,
   options,
@@ -852,10 +982,14 @@ function JsonInput({
 
 /** The provider a model/effort control belongs to: `providerPath`, else the sibling `provider` key. */
 function providerFor(path: string, control: SettingControl, ctx: SettingContext): Provider | null {
-  const p =
-    control.kind === 'model' && control.providerPath
-      ? ctx.valueOf(control.providerPath)
-      : ctx.valueOf(path.replace(/[^.]+$/, 'provider'));
+  const named = control.kind === 'model' ? control.providerPath : undefined;
+  // `model_policy.providers.<p>.*`: the provider is the key itself (task VM-100).
+  const fromPath = /^model_policy\.providers\.([^.]+)\./.exec(path)?.[1];
+  const p = named
+    ? (PROVIDERS as readonly string[]).includes(named)
+      ? named
+      : ctx.valueOf(named)
+    : (fromPath ?? ctx.valueOf(path.replace(/[^.]+$/, 'provider')));
   return typeof p === 'string' && (PROVIDERS as readonly string[]).includes(p) ? (p as Provider) : null;
 }
 
@@ -1086,6 +1220,9 @@ export function SettingInput({
       break;
     case 'json':
       widget = <JsonInput value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'policy_rules':
+      widget = <PolicyRules value={value} onChange={onChange} label={label} disabled={disabled} />;
       break;
     case 'text':
       widget = (

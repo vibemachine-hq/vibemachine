@@ -365,3 +365,18 @@ describe('explicit null in a layer (task 463)', () => {
     expect(applyMergePatch({}, { a: { $null: true, b: 1 } })).toEqual({ a: { $null: true, b: 1 } });
   });
 });
+
+describe('enum-keyed records in a layer (task VM-100)', () => {
+  it('a layer sets one provider profile, even one field of it; the rest comes from below', () => {
+    const layer = { model_policy: { providers: { codex: { model: 'gpt-5.5' } } } };
+    expect(validateConfigOverrides(layer).ok).toBe(true);
+    expect(resolveConfig({ global: layer }).config.model_policy.providers).toEqual({
+      claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
+      codex: { model: 'gpt-5.5', effort: 'medium' },
+    });
+    expect(validateConfigOverrides({ model_policy: { providers: { gemini: { model: 'x' } } } }).ok).toBe(false);
+    expect(validateConfigOverrides({ model_policy: { providers: { codex: { model: 'x', extra: 1 } } } }).ok).toBe(
+      false,
+    );
+  });
+});

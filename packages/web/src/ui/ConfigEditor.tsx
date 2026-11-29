@@ -192,8 +192,9 @@ export function SaveBar({
   onSave: () => void;
 }) {
   if (count === 0 && !error) return null;
+  // Above the phone tab bar (fixed over #main below 768 px), like the Prompt builder bar (task VM-100).
   return (
-    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2 shadow-lg">
+    <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2 shadow-lg max-md:bottom-14">
       <span className="flex-1 text-[13px]">
         {error ? (
           <span className="text-red">{error}</span>

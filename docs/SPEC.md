@@ -502,6 +502,7 @@ model_policy:                   # §17.23 (task 175): first matching rule adjust
     - { when: { modes: [dev], types: [chore], providers: [claude] },   # effort high; chore / label small → sonnet;
         set: { model: claude-sonnet-5-5, effort: low }, reason: "chore: cheaper model" }  # ≥ 80 % daily budget → sonnet/low
   providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+                                # a layer may set one provider or one field of it (VM-100: merged key by key)
 placement:
   dev:   { require: {}, prefer: {} }
   test:  { require: {}, prefer: {} }

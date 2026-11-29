@@ -580,13 +580,18 @@ function build() {
 export const ConfigSchema = build();
 export type Config = z.infer<typeof ConfigSchema>;
 
-/** Makes every object level optional, keeping strictness; leaves (arrays, records, scalars) are unchanged. */
+/** Makes every object level optional, keeping strictness; leaves (arrays, label maps, scalars) are unchanged. */
 function deepPartial(schema: z.ZodType): z.ZodType {
   if (schema instanceof z.ZodObject) {
     const shape = Object.fromEntries(
       Object.entries(schema.shape as Record<string, z.ZodType>).map(([k, v]) => [k, deepPartial(v).optional()]),
     );
     return z.strictObject(shape);
+  }
+  // A record keyed by an enum (`model_policy.providers`) merges key by key: a layer may set any subset of the keys
+  // and part of a value (task VM-100: one provider's model alone was refused).
+  if (schema instanceof z.ZodRecord && schema.keyType instanceof z.ZodEnum) {
+    return z.partialRecord(schema.keyType, deepPartial(schema.valueType as z.ZodType));
   }
   return schema;
 }

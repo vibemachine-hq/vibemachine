@@ -127,8 +127,10 @@ export type SettingControl =
   | { kind: 'chips'; options?: readonly string[] }
   /** A vault secret name. */
   | { kind: 'secret' }
-  /** A model id; `providerPath` = the config key holding the provider it belongs to. */
+  /** A model id; `providerPath` = the config key holding the provider it belongs to, or a provider name itself. */
   | { kind: 'model'; providerPath?: string }
+  /** `model_policy.rules`: ordered rule cards, what a rule sets with provider/model/effort pickers (task VM-100). */
+  | { kind: 'policy_rules' }
   /** A provider; `allowNone` adds `none`. */
   | { kind: 'provider'; allowNone?: boolean }
   | { kind: 'effort' }
@@ -294,7 +296,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Ordered rules that adjust provider, model or effort for one run; the first rule whose conditions all hold ' +
         'wins (modes, providers, task types, labels, attempts, share of the daily budget spent). Defaults raise effort ' +
         'for retries and architecture work and pick a cheaper model for chores and small tasks.',
-      control: json,
+      control: { kind: 'policy_rules' },
       effect: 'next_run',
       related: ['model_policy.providers', 'budget.daily_usd'],
     },
@@ -305,6 +307,19 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'names only a provider, e.g. codex → gpt-6-luna at medium effort.',
       control: json,
       related: ['limits.fallback.*'],
+    },
+    // The settings list shows the record per key (task VM-100: the model with the provider's searchable picker).
+    'model_policy.providers.*.model': {
+      label: 'Model when switching to {1}',
+      description:
+        'The model a run uses when the policy or a usage-limit fallback switches it to {1} without naming a model.',
+      control: { kind: 'model', providerPath: '{1}' },
+      related: ['limits.fallback.*', 'model_policy.rules'],
+    },
+    'model_policy.providers.*.effort': {
+      label: 'Effort when switching to {1}',
+      description: 'The effort of a run switched to {1} by the policy or a usage-limit fallback.',
+      control: { kind: 'effort' },
     },
     'prompt_builder.extra': {
       label: 'Additional instructions (all modes)',

@@ -34,7 +34,10 @@ describe('SettingInput over the metadata registry', () => {
         <SettingInput path={e.path} meta={e.meta} value={value} onChange={() => undefined} ctx={ctx} />,
       );
       expect(html, e.path).toContain(`data-control="${e.meta.control.kind}"`);
-      if (e.meta.control.kind !== 'text') expect(rawTextInputs(html), e.path).toEqual([]);
+      // Policy rules carry a free-text reason per rule (VM-100).
+      if (e.meta.control.kind !== 'text' && e.meta.control.kind !== 'policy_rules') {
+        expect(rawTextInputs(html), e.path).toEqual([]);
+      }
       // JSON never shows as an open text area by default: only behind "Edit as JSON".
       if (e.meta.control.kind !== 'text') expect(html, e.path).not.toContain('<textarea');
     }
