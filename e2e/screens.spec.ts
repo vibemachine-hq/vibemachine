@@ -586,6 +586,31 @@ test('interaction: inbox item with a long Cyrillic question', async ({ page }, i
   await check(page, w, info, 'inbox-detail');
 });
 
+test('inbox: a Re-login account item offers Re-login with the credential dialog (task 555)', async ({ page }, info) => {
+  const w = watch(page);
+  const accounts = await api<{ items: { id: string; name: string; secret: string | null }[] }>(page, '/accounts');
+  const vault = accounts.items.find((a) => a.secret)!;
+  const items = await api<{ items: { id: string }[] }>(page, '/inbox?status=open');
+  const target = items.items[0]!.id;
+  // Seeded items carry no account: present one as a re-login item of a vault account (only the API shape is mocked).
+  await page.route(`**/api/v1/inbox/${target}`, async (r) => {
+    const res = await r.fetch();
+    const item = await res.json();
+    return r.fulfill({
+      response: res,
+      json: { ...item, title: `Re-login account ${vault.name}`, account_id: vault.id, node_id: null },
+    });
+  });
+  await page.goto(`${base()}/inbox?item=${target}`);
+  await settle(page);
+  const section = page.locator('section:has(> h3:text-is("Account"))');
+  await expect(section).toContainText(`Store a fresh credential for ${vault.name}`);
+  await check(page, w, info, 'inbox-relogin');
+  await section.getByRole('button', { name: 'Re-login' }).click();
+  await expect(page.getByRole('dialog', { name: new RegExp(vault.name) })).toBeVisible();
+  await check(page, w, info, 'inbox-relogin-dialog');
+});
+
 test('interaction: clicking empty space in a Projects row opens the project (task 534)', async ({ page }) => {
   await page.goto(`${base()}/projects`);
   await settle(page);
