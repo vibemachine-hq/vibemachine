@@ -534,6 +534,10 @@ function build() {
       /** Days a deleted project stays restorable before it is purged. */
       retention_days: z.number().int().min(1).max(365),
     }),
+    /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
+    doctor: obj({
+      interval_hours: z.number().int().min(1).max(168),
+    }),
     /**
      * Workspace terminals (SPEC §14.1, task 495): `auto` merges the terminal branch into `merge_to` when the terminal
      * ends (like a chat; conflicts become merge tasks), `manual` leaves the pushed branch for the owner.
@@ -847,6 +851,7 @@ export const DEFAULT_CONFIG: Config = {
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   trash: { retention_days: 7 },
+  doctor: { interval_hours: 24 },
   terminal: { merge: 'auto', network: 'full' },
   parallel: { max_lanes: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },

@@ -211,3 +211,44 @@ describe('runChecks', () => {
     expect(m.get('disk')).toMatchObject({ status: 'fail', detail: 'the check failed: ENOENT' });
   });
 });
+
+describe('runChecks (task VM-126)', () => {
+  it('preview DNS: resolves → ok, off → ok, wrong or no answer → warn with the settings hint', async () => {
+    const dns = (r: { off: boolean; ok: boolean; message: string }) =>
+      byId(deps({ previewDns: () => Promise.resolve({ host: 'x-1.example.org', ...r }) }));
+    expect((await dns({ off: false, ok: true, message: 'resolves to 10.0.1.5' })).get('preview_dns')?.status).toBe(
+      'ok',
+    );
+    expect((await dns({ off: true, ok: false, message: 'off' })).get('preview_dns')).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('path mode'),
+    });
+    expect(
+      (await dns({ off: false, ok: false, message: 'x-1.example.org does not resolve' })).get('preview_dns'),
+    ).toMatchObject({
+      status: 'warn',
+      fix: expect.stringContaining('Settings → Preview DNS'),
+    });
+  });
+
+  it('node tools: failed preinstalls → warn per node with the tools; none run yet → no check', async () => {
+    const failing = await byId(
+      deps({
+        toolPreinstall: () => ({
+          finished_at: '2026-11-29T10:00:00Z',
+          ok: 3,
+          failed: [{ name: 'gh', error: 'npm 404' }],
+        }),
+      }),
+    );
+    expect(failing.get('node.tools')).toMatchObject({
+      status: 'warn',
+      node_name: 'pi',
+      detail: expect.stringContaining('gh (npm 404)'),
+      fix: expect.stringContaining('tools.exclude.pi'),
+    });
+    const fine = await byId(deps({ toolPreinstall: () => ({ finished_at: 'x', ok: 4, failed: [] }) }));
+    expect(fine.get('node.tools')?.status).toBe('ok');
+    expect((await byId(deps({ toolPreinstall: () => null }))).has('node.tools')).toBe(false);
+  });
+});

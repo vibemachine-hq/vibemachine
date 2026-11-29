@@ -37,7 +37,16 @@ import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
 import { registerDoctorRoutes } from './api/doctor.js';
-import { automationFailures, DoctorService, nodeFs, sqliteFacts, tlsCerts } from './doctor/index.js';
+import {
+  automationFailures,
+  checkGitProvider,
+  DoctorService,
+  lastToolPreinstall,
+  previewDnsFacts,
+  nodeFs,
+  sqliteFacts,
+  tlsCerts,
+} from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
 import {
@@ -1254,9 +1263,36 @@ export async function buildApp({
           outboxLag: () => app.outbox?.lag() ?? {},
           automationFailures: () =>
             automationFailures(db.repos.automations.list(), (id) => db.repos.automations.executions(id, 20)),
+          // The preview host is built further down (with the database, like this service): looked up when it runs.
+          previewDns: () =>
+            previewHost
+              ? previewDnsFacts(previewHost)
+              : Promise.resolve({ off: true, ok: true, host: null, message: 'no preview host' }),
+          toolPreinstall: (n) => lastToolPreinstall(db.repos.jobs.list({ kind: TOOL_PREINSTALL_JOB }), n.id),
+          ...(gitProviders
+            ? {
+                gitProviders: () => {
+                  // The default provider and every provider a project uses; `none` has nothing to reach.
+                  const used = new Set(db.repos.projects.list().map((p) => p.git_provider));
+                  const names = db.repos.gitProviders
+                    .list()
+                    .filter((r) => r.name !== 'none' && r.kind !== 'none' && (r.is_default || used.has(r.name)))
+                    .map((r) => r.name);
+                  return Promise.all(names.map((name) => checkGitProvider(gitProviders, name)));
+                },
+              }
+            : {}),
         },
         repos: db.repos,
         ...(bus ? { events: bus } : {}),
+        intervalMs: () => {
+          try {
+            const global = db.repos.config.get()?.data as ConfigOverrides | undefined;
+            return resolveConfig(global ? { global } : {}).config.doctor.interval_hours * 3_600_000;
+          } catch {
+            return 86_400_000;
+          }
+        },
         onError: (err) => app.log.warn({ err }, 'self-test'),
       })
     : undefined;

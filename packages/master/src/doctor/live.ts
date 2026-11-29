@@ -7,7 +7,7 @@ import { X509Certificate } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { AutomationExecution, Automation } from '@vibem/shared';
+import type { Automation, AutomationExecution, Job } from '@vibem/shared';
 import { migrationState } from '../db/database.js';
 import type { DoctorDeps, DoctorFs } from './checks.js';
 
@@ -76,4 +76,75 @@ export function automationFailures(
     if (failures) out.push({ name: a.name, failures, last_error: recent[0]!.error });
   }
   return out;
+}
+
+/** One provider's reachability for the `git` check (at most `timeoutMs`; an error is a failed check). */
+export async function checkGitProvider(
+  service: { check(name: string): Promise<{ ok: boolean; error: string | null }> },
+  name: string,
+  timeoutMs = 15_000,
+): Promise<{ name: string; ok: boolean; error?: string }> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const status = await Promise.race([
+      service.check(name),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`no answer within ${timeoutMs / 1000} s`)), timeoutMs);
+      }),
+    ]);
+    return status.ok ? { name, ok: true } : { name, ok: false, error: status.error ?? 'not reachable' };
+  } catch (err) {
+    return { name, ok: false, error: err instanceof Error ? err.message : String(err) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The newest finished `tool_preinstall` job of a node, as the tools check reads it. */
+export function lastToolPreinstall(
+  jobs: readonly Pick<Job, 'node_id' | 'status' | 'result' | 'error' | 'ended_at' | 'created_at'>[],
+  nodeId: string,
+): { finished_at: string; ok: number; failed: { name: string; error: string }[] } | null {
+  const done = jobs
+    .filter((j) => j.node_id === nodeId && (j.status === 'succeeded' || j.status === 'failed'))
+    .sort((a, b) => (b.ended_at ?? b.created_at).localeCompare(a.ended_at ?? a.created_at))[0];
+  if (!done) return null;
+  const results = ((done.result as { tools?: Record<string, { outcome?: string; error?: string | null }> } | null)
+    ?.tools ?? {}) as Record<string, { outcome?: string; error?: string | null }>;
+  const failed = Object.entries(results)
+    .filter(([, r]) => r.outcome === 'failed')
+    .map(([name, r]) => ({ name, error: r.error ?? 'failed' }));
+  if (done.status === 'failed' && !failed.length)
+    failed.push({ name: 'preinstall', error: done.error ?? 'the job failed' });
+  return {
+    finished_at: done.ended_at ?? done.created_at,
+    ok: Object.values(results).filter((r) => r.outcome !== 'failed').length,
+    failed,
+  };
+}
+
+/** The preview DNS check (`PreviewHost.checkDns`) as the doctor reads it. */
+export async function previewDnsFacts(
+  host: {
+    checkDns(): Promise<{ source: string; ok: boolean; host: string | null; message: string }>;
+  },
+  timeoutMs = 10_000,
+): Promise<{ off: boolean; ok: boolean; host: string | null; message: string }> {
+  let timer: NodeJS.Timeout | undefined;
+  const r = await Promise.race([
+    host.checkDns(),
+    new Promise<{ source: string; ok: boolean; host: string | null; message: string }>((resolve) => {
+      timer = setTimeout(
+        () =>
+          resolve({
+            source: 'timeout',
+            ok: false,
+            host: null,
+            message: `DNS lookup gave no answer within ${timeoutMs / 1000} s`,
+          }),
+        timeoutMs,
+      );
+    }),
+  ]).finally(() => clearTimeout(timer));
+  return { off: r.source === 'off', ok: r.ok, host: r.host, message: r.message };
 }

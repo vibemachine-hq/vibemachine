@@ -24,8 +24,9 @@ export interface DoctorServiceOptions {
   checks?: readonly DoctorCheckDef[];
   repos?: Pick<Repositories, 'inbox'>;
   events?: EventBus;
-  /** How often the daily run is due (default 24 h); the timer looks every `tickMs` (default 15 min). */
-  dailyMs?: number;
+  /** How often a scheduled run is due (default 24 h; config `doctor.interval_hours`, read at each tick); the timer
+   *  looks every `tickMs` (default 15 min). */
+  intervalMs?: () => number;
   tickMs?: number;
   onError?: (err: unknown) => void;
 }
@@ -146,7 +147,7 @@ export class DoctorService {
     const due = () => {
       const last = this.report;
       if (last && last.vibem_version !== this.opts.deps.version) return 'upgrade' as const;
-      if (!last || this.opts.deps.now() - Date.parse(last.finished_at) >= (this.opts.dailyMs ?? 86_400_000)) {
+      if (!last || this.opts.deps.now() - Date.parse(last.finished_at) >= (this.opts.intervalMs?.() ?? 86_400_000)) {
         return last ? ('daily' as const) : ('upgrade' as const);
       }
       return null;

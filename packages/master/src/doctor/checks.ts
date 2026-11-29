@@ -38,6 +38,12 @@ export interface DoctorDeps {
   gitProviders?: () => Promise<{ name: string; ok: boolean; error?: string | undefined }[]>;
   /** Events each durable outbox consumer is behind. */
   outboxLag?: () => Record<string, number>;
+  /** Resolves a random preview name under the preview suffix (`off` = path mode, nothing to check). */
+  previewDns?: () => Promise<{ off: boolean; ok: boolean; host: string | null; message: string }>;
+  /** The node's last tool preinstall pass (null before the first): tools that failed to install. */
+  toolPreinstall?: (
+    node: Node,
+  ) => { finished_at: string; ok: number; failed: { name: string; error: string }[] } | null;
   /** Automations whose last executions failed. */
   automationFailures?: () => { name: string; failures: number; last_error: string | null }[];
 }
@@ -401,6 +407,57 @@ const automations: DoctorCheckDef = {
   },
 };
 
+const preview: DoctorCheckDef = {
+  id: 'preview_dns',
+  title: 'Preview DNS',
+  run: async ({ previewDns }) => {
+    if (!previewDns) return [];
+    const r = await previewDns();
+    if (r.off)
+      return [ok('preview_dns', preview.title, 'preview origins are off: previews use the sandboxed path mode')];
+    if (r.ok) return [ok('preview_dns', preview.title, r.message)];
+    return [
+      bad(
+        'warn',
+        'preview_dns',
+        preview.title,
+        r.message,
+        'Previews of runs on their own origin need a wildcard DNS name pointing at the master: Settings → Preview DNS → Check DNS (docs/PREVIEW-DNS.md), or set it to off.',
+      ),
+    ];
+  },
+};
+
+const tools: DoctorCheckDef = {
+  id: 'node.tools',
+  title: 'Node tools',
+  run: ({ nodes, toolPreinstall }) => {
+    if (!nodes || !toolPreinstall) return [];
+    const out: Result[] = [];
+    for (const n of nodes()) {
+      const last = toolPreinstall(n);
+      if (!last) continue;
+      const at = { scope: 'node' as const, node_id: n.id, node_name: n.name };
+      if (!last.failed.length) {
+        out.push(ok('node.tools', tools.title, `${last.ok} preinstalled tools in place (${last.finished_at})`, at));
+        continue;
+      }
+      out.push(
+        bad(
+          'warn',
+          'node.tools',
+          tools.title,
+          `${last.failed.length} tool${last.failed.length === 1 ? '' : 's'} from the preinstall list failed on ${n.name}: ` +
+            last.failed.map((f) => `${f.name} (${f.error.slice(0, 120)})`).join('; '),
+          `Retry on the node page (Tools → Install), or take the tool off this node's list (config \`tools.exclude.${n.name}\`).`,
+          at,
+        ),
+      );
+    }
+    return out;
+  },
+};
+
 /** Every check, in report order. */
 export const DOCTOR_CHECKS: readonly DoctorCheckDef[] = [
   db,
@@ -408,9 +465,11 @@ export const DOCTOR_CHECKS: readonly DoctorCheckDef[] = [
   backups,
   permissions,
   nodes,
+  tools,
   tls,
   accounts,
   git,
+  preview,
   outbox,
   automations,
 ];

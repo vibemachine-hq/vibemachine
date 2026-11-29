@@ -1196,6 +1196,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('advanced', {
+    'doctor.interval_hours': {
+      label: 'Self-test every',
+      description:
+        'Hours between scheduled self-tests of the master and every node (Settings → Diagnostics); it also runs ' +
+        'once after each upgrade. Failing checks create an inbox item.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+    },
     'context.dynamic_budget_tokens': {
       label: 'Dynamic context budget',
       description:

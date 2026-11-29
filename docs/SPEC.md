@@ -2246,8 +2246,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   *Backend (task VM-121):* `packages/master/src/doctor` — checks behind injected facts (fakes in tests), report kept in
   `<data dir>/doctor.json`, `GET /doctor`, `POST /doctor/run`, one `node` inbox item per check and failure episode, a
   daily run and one after an upgrade (stored report from another version). Clock skew: nodes send their clock in the
-  heartbeat `at`, the master stores `clock_skew_ms` (node − master). Git providers, preview DNS and tools convergence
-  checks are not wired yet; the daily interval is fixed at 24 h.
+  heartbeat `at`, the master stores `clock_skew_ms` (node − master). Task VM-126 added the git provider check (the
+  default provider and every provider a project uses, 15 s each), preview DNS (a random name under the preview suffix
+  must resolve to the master; `off` is ok; warn otherwise) and node tools (the node's newest `tool_preinstall` job:
+  failed tools → warn); the scheduled interval is config `doctor.interval_hours` (default 24).
   *CLI (task VM-122):* `vibem doctor [--last] [--node <name>] [--problems] [--json]` runs it (or shows the last report)
   and exits 1 when a check fails. `vibem-master doctor [--json]` (local admin, inside the master container) runs the
   checks that need no running master — disk, backups, permissions, the database opened read-only (integrity,
