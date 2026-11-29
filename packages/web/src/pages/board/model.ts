@@ -20,11 +20,6 @@ export const STATUS_ORDER: readonly TaskStatus[] = [
   'cancelled',
 ];
 
-/** Kanban columns (DESIGN §5 Board): the main flow, then blocked and waiting; cancelled only on request. */
-export function boardColumns(showCancelled: boolean): TaskStatus[] {
-  return STATUS_ORDER.filter((s) => showCancelled || s !== 'cancelled');
-}
-
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   backlog: 'Backlog',
   ready: 'Ready',
@@ -110,6 +105,176 @@ export function moveFor(task: Pick<Task, 'status' | 'owner_review'>, to: TaskSta
   }
 }
 
+// ── Columns (task 535, DESIGN §5 Board) ────────────────────────────────────────────────────────────────────────
+
+/** `simple` (default): To do · In progress · Review · Done; `classic`: one column per status (power users). */
+export type ColumnSet = 'simple' | 'classic';
+export type Density = 'comfortable' | 'compact';
+
+/**
+ * A drop zone: a column's main area, or the backlog part of To do (below the "Not ready yet" divider). A card shows in
+ * the zone whose `statuses` hold its status; a card dropped on a zone moves to `target`.
+ */
+export interface Zone {
+  id: string;
+  label: string;
+  statuses: readonly TaskStatus[];
+  target: TaskStatus;
+}
+
+export interface BoardColumn extends Zone {
+  /** To do only: the backlog zone below the divider. */
+  backlog?: Zone;
+}
+
+export const BACKLOG_ZONE: Zone = {
+  id: 'todo:backlog',
+  label: 'Not ready yet (backlog)',
+  statuses: ['backlog'],
+  target: 'backlog',
+};
+
+/**
+ * Default columns: blocked / waiting cards stay in In progress (badges; the "Blocked / waiting" chip narrows to them),
+ * verified cards stay in Review (badge).
+ */
+const SIMPLE_COLUMNS: readonly BoardColumn[] = [
+  { id: 'todo', label: 'To do', statuses: ['ready'], target: 'ready', backlog: BACKLOG_ZONE },
+  { id: 'in_progress', label: 'In progress', statuses: ['in_progress', 'blocked', 'waiting'], target: 'in_progress' },
+  { id: 'review', label: 'Review', statuses: ['review', 'verified'], target: 'review' },
+  { id: 'done', label: 'Done', statuses: ['done'], target: 'done' },
+];
+
+/** Kanban columns of a set; cancelled only on request (filter chip). */
+export function boardColumns(set: ColumnSet, showCancelled: boolean): BoardColumn[] {
+  if (set === 'classic') {
+    return STATUS_ORDER.filter((s) => showCancelled || s !== 'cancelled').map((s) => ({
+      id: s,
+      label: STATUS_LABEL[s],
+      statuses: [s],
+      target: s,
+    }));
+  }
+  const cancelled: BoardColumn = { id: 'cancelled', label: 'Cancelled', statuses: ['cancelled'], target: 'cancelled' };
+  return showCancelled ? [...SIMPLE_COLUMNS, cancelled] : [...SIMPLE_COLUMNS];
+}
+
+/** Every drop zone in reading order (To do, its backlog, then the other columns). */
+export function zonesOf(columns: readonly BoardColumn[]): Zone[] {
+  return columns.flatMap((c) => (c.backlog ? [c, c.backlog] : [c]));
+}
+
+/** The column a status shows in. */
+export function columnOfStatus(columns: readonly BoardColumn[], status: TaskStatus): BoardColumn | undefined {
+  return columns.find((c) => c.statuses.includes(status) || c.backlog?.statuses.includes(status));
+}
+
+/** Done shows the latest N (by done time) until "Show all". */
+export const DONE_LIMIT = 10;
+
+export interface ColumnView {
+  column: BoardColumn;
+  /** Cards of the main zone, in order. */
+  tasks: Task[];
+  /** To do: backlog cards below the divider. */
+  backlog: Task[];
+  /** Every card of the column (both zones, including the ones Done hides). */
+  count: number;
+  /** Done cards beyond the limit. */
+  hidden: number;
+}
+
+const doneTime = (t: Task) => t.done_at ?? t.updated_at;
+
+/** Cards per column: priority then key; Done newest first, cut to `doneLimit` unless `showAllDone`. */
+export function columnViews(
+  tasks: readonly Task[],
+  columns: readonly BoardColumn[],
+  { doneLimit = DONE_LIMIT, showAllDone = false }: { doneLimit?: number; showAllDone?: boolean } = {},
+): ColumnView[] {
+  return columns.map((column) => {
+    const main = tasks.filter((t) => column.statuses.includes(t.status));
+    const zone = column.backlog;
+    const backlog = zone ? tasks.filter((t) => zone.statuses.includes(t.status)).sort(byPriority) : [];
+    if (column.target === 'done') {
+      main.sort((a, b) => doneTime(b).localeCompare(doneTime(a)) || keyNumber(b.key) - keyNumber(a.key));
+      const shown = showAllDone ? main : main.slice(0, doneLimit);
+      return { column, tasks: shown, backlog, count: main.length, hidden: main.length - shown.length };
+    }
+    main.sort(byPriority);
+    return { column, tasks: main, backlog, count: main.length + backlog.length, hidden: 0 };
+  });
+}
+
+/** What dropping `task` on `zone` does: null when it is already there (no request), else the move or the refusal. */
+export function dropFor(task: Pick<Task, 'status' | 'owner_review'>, zone: Pick<Zone, 'statuses' | 'target'>) {
+  if (zone.statuses.includes(task.status)) return null;
+  return moveFor(task, zone.target);
+}
+
+/**
+ * Keyboard moves (Alt+Arrow on a focused card): left / right go to the previous / next column, up / down between the
+ * zones of a column (To do ↔ its backlog). Null at the edges.
+ */
+export function neighbourZone(
+  columns: readonly BoardColumn[],
+  status: TaskStatus,
+  dir: 'left' | 'right' | 'up' | 'down',
+): Zone | null {
+  const col = columnOfStatus(columns, status);
+  if (!col) return null;
+  if (dir === 'up' || dir === 'down') {
+    if (!col.backlog) return null;
+    const inBacklog = col.backlog.statuses.includes(status);
+    if (dir === 'up') return inBacklog ? col : null;
+    return inBacklog ? null : col.backlog;
+  }
+  return columns[columns.indexOf(col) + (dir === 'left' ? -1 : 1)] ?? null;
+}
+
+/** "Move to…" menu targets: every status the task can legally move to now, in flow order. */
+export function moveTargets(task: Pick<Task, 'status' | 'owner_review'>): TaskStatus[] {
+  return STATUS_ORDER.filter((s) => moveFor(task, s).ok);
+}
+
+/** Phone: the column shown — the chosen one if it exists, else the first with cards, else the first. */
+export function phoneColumn(views: readonly ColumnView[], chosen: string | null): string | undefined {
+  if (chosen && views.some((v) => v.column.id === chosen)) return chosen;
+  return (views.find((v) => v.count > 0) ?? views[0])?.column.id;
+}
+
+/** Board view settings remembered per browser (localStorage `vm-board`). */
+export interface BoardPrefs {
+  columns: ColumnSet;
+  density: Density;
+  /** Ids of collapsed columns (desktop; phones show one column at a time). */
+  collapsed: string[];
+}
+
+export const PREFS_KEY = 'vm-board';
+export const DEFAULT_PREFS: BoardPrefs = { columns: 'simple', density: 'comfortable', collapsed: [] };
+
+/** Stored prefs; anything unreadable falls back to the defaults field by field. */
+export function parsePrefs(raw: string | null | undefined): BoardPrefs {
+  let v: Partial<Record<keyof BoardPrefs, unknown>> = {};
+  try {
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (parsed && typeof parsed === 'object') v = parsed as typeof v;
+  } catch {
+    // Corrupt value: defaults.
+  }
+  return {
+    columns: v.columns === 'classic' ? 'classic' : 'simple',
+    density: v.density === 'compact' ? 'compact' : 'comfortable',
+    collapsed: Array.isArray(v.collapsed) ? v.collapsed.filter((x): x is string => typeof x === 'string') : [],
+  };
+}
+
+export function toggleCollapsed(prefs: BoardPrefs, id: string): BoardPrefs {
+  const collapsed = prefs.collapsed.includes(id) ? prefs.collapsed.filter((c) => c !== id) : [...prefs.collapsed, id];
+  return { ...prefs, collapsed };
+}
+
 /** Number of a task key (`SM-12` → 12) for stable ordering. */
 export function keyNumber(key: string): number {
   const n = Number(key.slice(key.lastIndexOf('-') + 1));
@@ -133,17 +298,18 @@ export function groupByStatus(tasks: Task[]): Map<TaskStatus, Task[]> {
   return out;
 }
 
-export type FlagTone = 'ac' | 'tx2' | 'red' | 'yellow';
+export type FlagTone = 'ac' | 'tx2' | 'red' | 'yellow' | 'green';
 export interface Flag {
   label: string;
   tone: FlagTone;
 }
 
-/** Card flags (DESIGN TaskCard): blocked, waiting, rejected (attempts > 0 while open), owner review. */
+/** Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review. */
 export function taskFlags(t: Task): Flag[] {
   const flags: Flag[] = [];
   if (t.status === 'blocked') flags.push({ label: 'blocked', tone: 'ac' });
   if (t.status === 'waiting') flags.push({ label: 'waiting', tone: 'tx2' });
+  if (t.status === 'verified') flags.push({ label: 'verified', tone: 'green' });
   if (t.attempts > 0 && t.status !== 'done' && t.status !== 'cancelled') {
     flags.push({ label: t.attempts >= t.max_attempts ? 'rejected (max)' : `rejected ×${t.attempts}`, tone: 'red' });
   }
@@ -184,6 +350,8 @@ export interface BoardFilter {
   label: string | null;
   mode: string | null;
   q: string;
+  /** Only blocked / waiting tasks (`?stuck=1`, task 535). */
+  stuck: boolean;
   showCancelled: boolean;
 }
 
@@ -193,10 +361,11 @@ export const NO_FILTER: BoardFilter = {
   label: null,
   mode: null,
   q: '',
+  stuck: false,
   showCancelled: false,
 };
 
-/** Board filter from the URL (`?milestone=&source=&label=&mode=&q=&cancelled=1`). */
+/** Board filter from the URL (`?milestone=&source=&label=&mode=&q=&stuck=1&cancelled=1`). */
 export function parseFilter(params: URLSearchParams): BoardFilter {
   const get = (k: string) => params.get(k) || null;
   const source = get('source');
@@ -207,6 +376,7 @@ export function parseFilter(params: URLSearchParams): BoardFilter {
     label: get('label'),
     mode: mode && (TASK_MODES as readonly string[]).includes(mode) ? mode : null,
     q: params.get('q') ?? '',
+    stuck: params.get('stuck') === '1',
     showCancelled: params.get('cancelled') === '1',
   };
 }
@@ -217,17 +387,18 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
   if (f.source && sourceKind(t.source) !== f.source) return false;
   if (f.label && !t.labels.includes(f.label)) return false;
   if (f.mode && t.mode !== f.mode) return false;
+  if (f.stuck && t.status !== 'blocked' && t.status !== 'waiting') return false;
   const q = f.q.trim().toLowerCase();
   if (q && !`${t.key} ${t.title} ${t.description}`.toLowerCase().includes(q)) return false;
   return true;
 }
 
 export function isFiltered(f: BoardFilter): boolean {
-  return Boolean(f.milestone || f.source || f.label || f.mode || f.q.trim());
+  return Boolean(f.milestone || f.source || f.label || f.mode || f.stuck || f.q.trim());
 }
 
 /** URL keys of the filters `isFiltered` reports ("Clear filters" removes them; view, task and cancelled stay). */
-export const FILTER_KEYS = ['milestone', 'source', 'label', 'mode', 'q'] as const;
+export const FILTER_KEYS = ['milestone', 'source', 'label', 'mode', 'q', 'stuck'] as const;
 
 /** The board's search params without any filter (task 336: one update, not one per key from stale params). */
 export function clearedFilters(params: URLSearchParams): URLSearchParams {

@@ -1,18 +1,32 @@
 /**
  * Project · Board (task 63, DESIGN §5 `Board`): toolbar (Kanban / List, milestone, source, label, mode, search,
- * + Task), Kanban columns by status (horizontal scroll; blocked / waiting / rejected / owner review as card flags),
- * a list view, drag a card to another column to run the one status action that gets it there (illegal drops are
- * refused before any request), the task drawer (`?task=KEY`) and the create / edit dialog. Filters and the open
- * task live in the URL.
+ * + Task, board settings), a list view, the task drawer (`?task=KEY`) and the create / edit dialog. Filters and the
+ * open task live in the URL; column set, density and collapsed columns in localStorage.
+ *
+ * Kanban (task 535): To do (ready, then backlog below a divider) · In progress (+ blocked / waiting as badges) ·
+ * Review (+ verified) · Done (latest N); or the Classic set (one column per status). Columns share the width (no
+ * horizontal scroll), scroll on their own and collapse; phones show one column with a switcher. Moving a card — drag
+ * (pointer, long-press on touch), Alt+Arrow or "Move to…" — runs the one status action that gets it there; illegal
+ * moves are refused before any request, with the reason shown.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task, TaskAction, TaskStatus } from '@vibem/shared';
-import { Clock, Plus, Search } from 'lucide-react';
-import { useCallback, useContext, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { ChevronsLeft, ChevronsRight, Clock, EllipsisVertical, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
 import { ago } from '../../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Segmented, Tag } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
@@ -34,22 +48,36 @@ import {
   boardColumns,
   boardKey,
   byStatus,
-  groupByStatus,
   clearedFilters,
+  columnOfStatus,
+  columnViews,
+  DONE_LIMIT,
+  dropFor,
   isFiltered,
   loadBoard,
   matchesFilter,
-  moveFor,
+  moveTargets,
   moveTask,
+  neighbourZone,
   parseFilter,
+  parsePrefs,
+  phoneColumn,
+  PREFS_KEY,
   priorityTone,
   SOURCE_KINDS,
   sourceLabel,
   STATUS_LABEL,
   TASK_MODES,
   taskFlags,
+  toggleCollapsed,
   upsert,
+  zonesOf,
   type BoardFilter,
+  type BoardPrefs,
+  type ColumnSet,
+  type ColumnView,
+  type Density,
+  type Zone,
 } from './model.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
@@ -88,6 +116,20 @@ export function useMoveTask(projectId: string) {
     onSuccess: (t) => client.setQueryData<Task[]>(boardKey(projectId), (l) => upsert(l, t)),
     onSettled: () => void client.invalidateQueries({ queryKey: ['tasks'] }),
   });
+}
+
+/** Column set, density and collapsed columns, remembered in localStorage (`vm-board`). */
+function useBoardPrefs(): [BoardPrefs, (p: BoardPrefs) => void] {
+  const [prefs, setPrefs] = useState(() => parsePrefs(globalThis.localStorage?.getItem(PREFS_KEY)));
+  const save = (p: BoardPrefs) => {
+    setPrefs(p);
+    try {
+      globalThis.localStorage?.setItem(PREFS_KEY, JSON.stringify(p));
+    } catch {
+      // Storage full or disabled: the setting lasts for this visit.
+    }
+  };
+  return [prefs, save];
 }
 
 export function BoardPage({ project }: { project: Project }) {
@@ -130,11 +172,24 @@ export function BoardPage({ project }: { project: Project }) {
   const msKey = new Map(ms.map((m) => [m.id, m.key]));
   const projectName = (id: string) => projects.get(id)?.slug;
 
-  const drop = (task: Task, to: TaskStatus) => {
-    const m = moveFor(task, to);
-    if (!m.ok) return;
-    if (m.note) setPending({ task, to, action: m.action });
-    else move.mutate({ task, to });
+  const [prefs, setPrefs] = useBoardPrefs();
+  // An illegal move is refused before any request; the reason stays visible for a few seconds.
+  const [refusal, setRefusal] = useState<string | null>(null);
+  useEffect(() => {
+    if (!refusal) return;
+    const t = setTimeout(() => setRefusal(null), 6000);
+    return () => clearTimeout(t);
+  }, [refusal]);
+  const drop = (task: Task, zone: Zone) => {
+    const m = dropFor(task, zone);
+    if (m === null) return;
+    if (!m.ok) {
+      setRefusal(`${task.key}: ${m.reason}`);
+      return;
+    }
+    setRefusal(null);
+    if (m.note) setPending({ task, to: zone.target, action: m.action });
+    else move.mutate({ task, to: zone.target });
   };
 
   return (
@@ -158,9 +213,16 @@ export function BoardPage({ project }: { project: Project }) {
           labels={allLabels(all)}
           count={shown.length}
           total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+          stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
+          prefs={prefs}
+          setPrefs={setPrefs}
           onNew={() => setForm({ task: null })}
         />
-        {move.error ? (
+        {refusal ? (
+          <p role="alert" className="text-[13px] text-red">
+            {refusal}
+          </p>
+        ) : move.error ? (
           <p role="alert" className="text-[13px] text-red">
             {errorMessage(move.error)}
           </p>
@@ -181,7 +243,9 @@ export function BoardPage({ project }: { project: Project }) {
         ) : view === 'kanban' ? (
           <Kanban
             tasks={shown}
-            showCancelled={filter.showCancelled}
+            filter={filter}
+            prefs={prefs}
+            setPrefs={setPrefs}
             msKey={msKey}
             projectName={projectName}
             onOpen={(t) => set('task', t.key)}
@@ -243,6 +307,9 @@ function Toolbar({
   labels,
   count,
   total,
+  stuck,
+  prefs,
+  setPrefs,
   onNew,
 }: {
   view: BoardView;
@@ -254,6 +321,10 @@ function Toolbar({
   labels: string[];
   count: number;
   total: number;
+  /** Blocked + waiting tasks (the chip's count). */
+  stuck: number;
+  prefs: BoardPrefs;
+  setPrefs: (p: BoardPrefs) => void;
   onNew: () => void;
 }) {
   const select = 'h-8 min-w-0 max-w-[180px] rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
@@ -343,6 +414,9 @@ function Toolbar({
             </option>
           ))}
         </select>
+        <Chip active={filter.stuck} count={stuck} onClick={() => set('stuck', filter.stuck ? null : '1')}>
+          Blocked / waiting
+        </Chip>
         <Chip active={filter.showCancelled} onClick={() => set('cancelled', filter.showCancelled ? null : '1')}>
           Cancelled
         </Chip>
@@ -355,220 +429,497 @@ function Toolbar({
             Clear filters
           </button>
         ) : null}
+        {view === 'kanban' ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
       </div>
+    </div>
+  );
+}
+
+/** Board settings popover: column set (Simple / Classic), card density, expand collapsed columns. */
+function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.type === 'keydown' && (e as globalThis.KeyboardEvent).key !== 'Escape') return;
+      if (e.type === 'pointerdown' && root.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  return (
+    <div ref={root} className="relative ml-auto">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:h-10"
+      >
+        <SlidersHorizontal size={14} aria-hidden="true" />
+        Board
+      </button>
+      {open ? (
+        <div
+          role="dialog"
+          aria-label="Board settings"
+          className="absolute right-0 z-30 mt-1 flex w-72 flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl"
+        >
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Columns</span>
+            <Segmented<ColumnSet>
+              label="Columns"
+              value={prefs.columns}
+              options={['simple', 'classic']}
+              labels={{ simple: 'Simple', classic: 'Classic' }}
+              onChange={(columns) => setPrefs({ ...prefs, columns })}
+            />
+            <span className="text-[12px] text-tx3">
+              {prefs.columns === 'simple'
+                ? 'To do · In progress · Review · Done.'
+                : 'One column per status (backlog, ready, …, waiting).'}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
+            <Segmented<Density>
+              label="Card density"
+              value={prefs.density}
+              options={['comfortable', 'compact']}
+              labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
+              onChange={(density) => setPrefs({ ...prefs, density })}
+            />
+          </div>
+          {prefs.collapsed.length ? (
+            <button
+              type="button"
+              onClick={() => setPrefs({ ...prefs, collapsed: [] })}
+              className="h-8 self-start rounded-md px-1 text-[12px] text-blue hover:underline"
+            >
+              {`Expand ${prefs.collapsed.length} collapsed column${prefs.collapsed.length === 1 ? '' : 's'}`}
+            </button>
+          ) : null}
+          <p className="text-[12px] text-tx3">
+            Move a focused card with Alt+←/→ (next column) and Alt+↑ (backlog → ready), or with its ⋮ menu.
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }
 
 function Kanban({
   tasks,
-  showCancelled,
+  filter,
+  prefs,
+  setPrefs,
   msKey,
   projectName,
   onOpen,
   onDrop,
 }: {
   tasks: Task[];
-  showCancelled: boolean;
+  filter: BoardFilter;
+  prefs: BoardPrefs;
+  setPrefs: (p: BoardPrefs) => void;
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: (t: Task) => void;
-  onDrop: (t: Task, to: TaskStatus) => void;
+  onDrop: (t: Task, zone: Zone) => void;
 }) {
-  const groups = groupByStatus(tasks);
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  const [dragging, setDragging] = useState<Task | null>(null);
-  const [over, setOver] = useState<TaskStatus | null>(null);
-  const columns = boardColumns(showCancelled);
-  const strip = useRef<HTMLDivElement>(null);
-  const [moreRight, setMoreRight] = useState(false);
-  const updateCue = useCallback(() => {
-    const el = strip.current;
-    if (el) setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const columns = boardColumns(prefs.columns, filter.showCancelled);
+  const [showAllDone, setShowAllDone] = useState(false);
+  const views = columnViews(tasks, columns, { showAllDone });
+  const [chosen, setChosen] = useState<string | null>(null);
+  const active = phoneColumn(views, chosen);
+  const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
+  const dnd = usePointerDrag<Task>((t, hit) => {
+    const z = zones.get(hit.zone);
+    if (z) onDrop(t, z);
+  });
+  const dragging = dnd.drag?.item ?? null;
+  // Keyboard / menu moves re-mount the card in another column: give it the focus back there.
+  // Only while the focus was lost (the old element unmounted), and only for a few seconds.
+  const refocus = useRef<{ id: string; until: number } | null>(null);
+  const board = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const el = strip.current;
-    if (!el) return;
-    updateCue();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(updateCue);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [updateCue, columns.length]);
-  // Bring the first non-empty column into view once (phones show ~1 column, so an empty backlog would make the board
-  // look empty). Horizontal scroll of the strip only — the page itself never scrolls.
-  const firstFilled = columns.find((s) => (groups.get(s)?.length ?? 0) > 0);
-  const scrolled = useRef(false);
-  useEffect(() => {
-    if (scrolled.current || !firstFilled) return;
-    scrolled.current = true;
-    const el = strip.current;
-    const col = el?.querySelector<HTMLElement>(`[data-status="${firstFilled}"]`);
-    if (!el || !col) return;
-    const box = el.getBoundingClientRect();
-    const c = col.getBoundingClientRect();
-    if (c.left >= box.left && c.right <= box.right) return;
-    scrollToColumn(el, col);
-  }, [firstFilled]);
-  const jump = (status: TaskStatus) => {
-    const el = strip.current;
-    const col = el?.querySelector<HTMLElement>(`[data-status="${status}"]`);
-    if (el && col) scrollToColumn(el, col);
+    const r = refocus.current;
+    if (!r) return;
+    if (Date.now() > r.until) {
+      refocus.current = null;
+      return;
+    }
+    const lost = !document.activeElement || document.activeElement === document.body;
+    const el = board.current?.querySelector<HTMLElement>(`[data-drag-item="${r.id}"]`);
+    if (lost && el) el.focus();
+  });
+  const keepFocus = (id: string) => (refocus.current = { id, until: Date.now() + 3000 });
+  const keyMove = (t: Task, e: KeyboardEvent) => {
+    const dir = ARROW_DIR[e.key];
+    if (!e.altKey || !dir) return false;
+    e.preventDefault();
+    const z = neighbourZone(columns, t.status, dir);
+    if (!z) return true;
+    keepFocus(t.id);
+    onDrop(t, z);
+    const col = columnOfStatus(columns, z.target);
+    if (isPhone && col) setChosen(col.id);
+    return true;
   };
   return (
     <div className="flex flex-col gap-2">
-      <nav aria-label="Board columns" className="-mx-3 flex gap-1.5 overflow-x-auto px-3 md:hidden">
-        {columns.map((status) => {
-          const n = groups.get(status)?.length ?? 0;
-          return (
-            <button
-              key={status}
-              type="button"
-              onClick={() => jump(status)}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[12px] ${
-                n ? 'border-bd bg-s1 text-tx' : 'border-transparent text-tx3'
-              }`}
-            >
-              {STATUS_LABEL[status]}
-              <span className="font-mono">{n}</span>
-            </button>
-          );
-        })}
-      </nav>
-      <div className="relative">
-        <div
-          ref={strip}
-          onScroll={updateCue}
-          className="relative -mx-6 flex snap-x snap-mandatory scroll-px-6 items-start gap-3 overflow-x-auto px-6 pb-3 max-md:-mx-3 max-md:scroll-px-3 max-md:px-3"
-          aria-label="Task board"
-        >
-          {columns.map((status) => {
-            const list = groups.get(status) ?? [];
-            const move = dragging ? moveFor(dragging, status) : null;
-            const allowed = move?.ok === true;
-            const onDragOver = (e: DragEvent) => {
-              if (!allowed) return;
-              e.preventDefault();
-              e.dataTransfer.dropEffect = 'move';
-              if (over !== status) setOver(status);
-            };
-            const onDropHere = (e: DragEvent) => {
-              e.preventDefault();
-              const t = byId.get(e.dataTransfer.getData('text/plain')) ?? dragging;
-              setOver(null);
-              setDragging(null);
-              if (t) onDrop(t, status);
-            };
-            return (
-              <section
-                key={status}
-                aria-label={`${STATUS_LABEL[status]} (${list.length})`}
-                data-status={status}
-                onDragOver={onDragOver}
-                onDragLeave={() => over === status && setOver(null)}
-                onDrop={onDropHere}
-                className={`flex max-w-[320px] min-w-[216px] flex-[1_1_0] snap-start flex-col rounded-lg border bg-s2/60 max-md:w-[82vw] max-md:flex-none ${
-                  over === status && allowed
-                    ? 'border-ac'
-                    : dragging && !allowed && dragging.status !== status
-                      ? 'border-bd opacity-50'
-                      : 'border-bd'
-                }`}
-                title={move && !move.ok && dragging?.status !== status ? move.reason : undefined}
-              >
-                <header className="flex h-10 items-center gap-2 px-3">
-                  <StatusPill status={status} />
-                  <span className="font-mono text-[12px] text-tx3">{list.length}</span>
-                </header>
-                <ul className="flex min-h-16 flex-col gap-2 px-2 pb-2">
-                  {list.map((t) => (
-                    <li key={t.id}>
-                      <TaskCard
-                        task={t}
-                        msKey={msKey}
-                        projectName={projectName}
-                        onOpen={() => onOpen(t)}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('text/plain', t.id);
-                          e.dataTransfer.effectAllowed = 'move';
-                          setDragging(t);
-                        }}
-                        onDragEnd={() => {
-                          setDragging(null);
-                          setOver(null);
-                        }}
-                        dragging={dragging?.id === t.id}
-                      />
-                    </li>
-                  ))}
-                  {list.length === 0 ? (
-                    <li className="rounded-md border border-dashed border-bd px-3 py-4 text-center text-[12px] text-tx3">
-                      {allowed ? 'Drop here' : 'Empty'}
-                    </li>
-                  ) : null}
-                </ul>
-              </section>
-            );
-          })}
-        </div>
-        {moreRight ? (
-          <div
-            aria-hidden="true"
-            data-testid="board-scroll-cue"
-            className="pointer-events-none absolute inset-y-0 -right-6 w-12 bg-linear-to-l from-bg to-transparent max-md:-right-3"
-          />
-        ) : null}
+      <div
+        role="tablist"
+        aria-label="Board columns"
+        className="flex gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 md:hidden"
+      >
+        {views.map((v) => (
+          <button
+            key={v.column.id}
+            type="button"
+            role="tab"
+            aria-selected={v.column.id === active}
+            onClick={() => setChosen(v.column.id)}
+            // Phones show one column: a card dragged onto a tab moves to that column.
+            data-drop-zone={v.column.id}
+            className={`inline-flex h-10 min-w-0 flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
+              v.column.id === active ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
+            } ${
+              dragging && dnd.drag?.hit?.zone === v.column.id && dropFor(dragging, v.column)?.ok
+                ? 'bg-ac/15 outline-2 outline-ac'
+                : ''
+            }`}
+          >
+            {v.column.label}
+            <span className="font-mono text-tx3">{v.count}</span>
+          </button>
+        ))}
       </div>
+      <div ref={board} aria-label="Task board" className="flex items-start gap-3 md:flex-wrap">
+        {views.map((v) => (
+          <Column
+            key={v.column.id}
+            view={v}
+            phoneHidden={v.column.id !== active}
+            collapsed={!isPhone && prefs.collapsed.includes(v.column.id)}
+            onToggle={() => setPrefs(toggleCollapsed(prefs, v.column.id))}
+            dragging={dragging}
+            hit={dnd.drag?.hit ?? null}
+            placeholderHeight={Math.min(dnd.drag?.height ?? 40, 96)}
+            showAllDone={showAllDone}
+            setShowAllDone={setShowAllDone}
+            renderCard={(t, dim) => (
+              <TaskCard
+                task={t}
+                msKey={msKey}
+                projectName={projectName}
+                density={prefs.density}
+                dim={dim}
+                dragging={dragging?.id === t.id}
+                dragProps={dnd.bind(t, t.id)}
+                onOpen={() => {
+                  if (!dnd.consumeClick()) onOpen(t);
+                }}
+                onKeyMove={(e) => keyMove(t, e)}
+                onMove={(to) => {
+                  keepFocus(t.id);
+                  onDrop(t, { id: to, label: STATUS_LABEL[to], statuses: [to], target: to });
+                }}
+              />
+            )}
+          />
+        ))}
+      </div>
+      {dnd.drag ? (
+        <div
+          ref={dnd.previewRef}
+          aria-hidden="true"
+          className="pointer-events-none fixed top-0 left-0 z-50 rounded-md shadow-2xl ring-1 ring-ac/60 will-change-transform"
+          style={{ width: dnd.drag.width }}
+        >
+          <TaskCard
+            task={dnd.drag.item}
+            msKey={msKey}
+            projectName={projectName}
+            density={prefs.density}
+            onOpen={() => {}}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
 
-/** Scroll the column strip horizontally so `col` is the first visible column (respects the strip's padding). */
-function scrollToColumn(strip: HTMLElement, col: HTMLElement) {
-  const pad = parseFloat(getComputedStyle(strip).paddingLeft) || 0;
-  const left = strip.scrollLeft + col.getBoundingClientRect().left - strip.getBoundingClientRect().left - pad;
-  strip.scrollLeft = Math.max(0, left);
+const ARROW_DIR: Record<string, 'left' | 'right' | 'up' | 'down'> = {
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+};
+
+/** One column: sticky header (label, count, collapse), its own vertical scroll, drop zones with an insertion slot. */
+function Column({
+  view,
+  phoneHidden,
+  collapsed,
+  onToggle,
+  dragging,
+  hit,
+  placeholderHeight,
+  showAllDone,
+  setShowAllDone,
+  renderCard,
+}: {
+  view: ColumnView;
+  phoneHidden: boolean;
+  collapsed: boolean;
+  onToggle: () => void;
+  dragging: Task | null;
+  hit: DropHit | null;
+  placeholderHeight: number;
+  showAllDone: boolean;
+  setShowAllDone: (v: boolean) => void;
+  renderCard: (t: Task, dim: boolean) => ReactNode;
+}) {
+  const { column, count } = view;
+  const zonesHere = column.backlog ? [column, column.backlog] : [column];
+  const over = zonesHere.some((z) => hit?.zone === z.id && dragging && dropFor(dragging, z)?.ok);
+  const dot = (
+    <span className="size-2 shrink-0 rounded-[2px]" style={{ background: toneVar(statusTone(column.target)) }} />
+  );
+  if (collapsed) {
+    return (
+      <section
+        aria-label={`${column.label} (${count}), collapsed`}
+        data-column={column.id}
+        data-drop-zone={column.id}
+        className={`flex w-11 shrink-0 flex-col items-center gap-2 self-stretch rounded-lg border bg-s2/60 py-2 max-md:hidden ${
+          over ? 'border-ac bg-ac/10' : 'border-bd'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-label={`Expand ${column.label}`}
+          aria-expanded={false}
+          title={`Expand ${column.label}`}
+          className="inline-flex size-7 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-tx"
+        >
+          <ChevronsRight size={14} aria-hidden="true" />
+        </button>
+        {dot}
+        <span className="font-mono text-[12px] text-tx3">{count}</span>
+        <span className="text-[12px] font-semibold text-tx2 [writing-mode:vertical-rl]">{column.label}</span>
+      </section>
+    );
+  }
+  return (
+    <section
+      aria-label={`${column.label} (${count})`}
+      data-column={column.id}
+      className={`flex min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full md:max-h-[calc(100dvh-12rem)] md:min-h-60 md:min-w-[200px] md:flex-[1_1_200px] ${
+        phoneHidden ? 'max-md:hidden' : ''
+      } ${over ? 'border-ac' : 'border-bd'}`}
+    >
+      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3">
+        {dot}
+        <h3 className="min-w-0 truncate text-[13px] font-semibold">{column.label}</h3>
+        <span className="font-mono text-[12px] text-tx3">{count}</span>
+        {view.backlog.length ? (
+          <span className="font-mono text-[11px] text-tx3" title="Ready · backlog">
+            {`${view.tasks.length} ready`}
+          </span>
+        ) : null}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-label={`Collapse ${column.label}`}
+          aria-expanded={true}
+          title={`Collapse ${column.label}`}
+          className="ml-auto inline-flex size-7 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-tx max-md:hidden"
+        >
+          <ChevronsLeft size={14} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+        <DropZone
+          zone={column}
+          tasks={view.tasks}
+          dragging={dragging}
+          hit={hit}
+          placeholderHeight={placeholderHeight}
+          empty={column.backlog ? 'Nothing ready' : 'Empty'}
+          renderCard={(t) => renderCard(t, false)}
+        />
+        {column.backlog ? (
+          <>
+            <div
+              role="separator"
+              title="Agents only take Ready tasks"
+              className="mt-1 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase"
+            >
+              <span className="h-px flex-1 bg-bd" />
+              <span className="shrink-0">{column.backlog.label}</span>
+              <span className="font-mono font-normal">{view.backlog.length}</span>
+              <span className="h-px flex-1 bg-bd" />
+            </div>
+            <DropZone
+              zone={column.backlog}
+              tasks={view.backlog}
+              dragging={dragging}
+              hit={hit}
+              placeholderHeight={placeholderHeight}
+              empty="No backlog"
+              renderCard={(t) => renderCard(t, true)}
+            />
+          </>
+        ) : null}
+        {column.target === 'done' && (view.hidden > 0 || showAllDone) ? (
+          <button
+            type="button"
+            onClick={() => setShowAllDone(!showAllDone)}
+            className="h-8 shrink-0 rounded-md text-[12px] text-blue hover:underline"
+          >
+            {showAllDone ? `Show latest ${DONE_LIMIT}` : `Show all ${count}`}
+          </button>
+        ) : null}
+      </div>
+    </section>
+  );
 }
 
-/** DESIGN TaskCard: key, priority, source tag, title, flags, meta line. */
+function DropZone({
+  zone,
+  tasks,
+  dragging,
+  hit,
+  placeholderHeight,
+  empty,
+  renderCard,
+}: {
+  zone: Zone;
+  tasks: Task[];
+  dragging: Task | null;
+  hit: DropHit | null;
+  placeholderHeight: number;
+  empty: string;
+  renderCard: (t: Task) => ReactNode;
+}) {
+  const drop = dragging ? dropFor(dragging, zone) : null;
+  const allowed = drop?.ok === true;
+  const refused = drop !== null && !drop.ok;
+  const over = hit?.zone === zone.id;
+  const slot = over && allowed ? Math.min(hit.index, tasks.length) : -1;
+  const items: ReactNode[] = tasks.map((t) => (
+    <li key={t.id} className="list-none">
+      {renderCard(t)}
+    </li>
+  ));
+  if (slot >= 0) {
+    items.splice(
+      slot,
+      0,
+      <li
+        key="slot"
+        aria-hidden="true"
+        data-testid="drop-slot"
+        className="list-none rounded-md border-2 border-dashed border-ac bg-ac/10"
+        style={{ height: placeholderHeight }}
+      />,
+    );
+  }
+  return (
+    <ul
+      data-drop-zone={zone.id}
+      aria-label={zone.label}
+      title={refused && drop && !drop.ok ? drop.reason : undefined}
+      className={`flex min-h-12 flex-col gap-2 rounded-md p-0.5 transition-colors ${
+        over && allowed
+          ? 'bg-ac/10 outline-2 outline-ac'
+          : allowed
+            ? 'outline-1 outline-ac/40 outline-dashed'
+            : refused
+              ? 'opacity-50'
+              : ''
+      }`}
+    >
+      {items}
+      {tasks.length === 0 && slot < 0 ? (
+        <li className="list-none rounded-md border border-dashed border-bd px-3 py-3 text-center text-[12px] text-tx3">
+          {allowed ? 'Drop here' : empty}
+        </li>
+      ) : null}
+    </ul>
+  );
+}
+
+/**
+ * DESIGN TaskCard: key, priority, source tag, title, flags, meta line (comfortable) or one line (compact). The whole
+ * card opens the drawer; the "Move to…" button keeps its own behaviour. Drag with the pointer (long-press on touch) or
+ * Alt+Arrow keys.
+ */
 export function TaskCard({
   task,
   msKey,
   projectName,
   onOpen,
-  onDragStart,
-  onDragEnd,
+  density = 'comfortable',
+  dim = false,
   dragging = false,
+  dragProps,
+  onKeyMove,
+  onMove,
 }: {
   task: Task;
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: () => void;
-  onDragStart?: (e: DragEvent) => void;
-  onDragEnd?: () => void;
+  density?: Density;
+  /** Backlog cards: dimmed until hovered. */
+  dim?: boolean;
   dragging?: boolean;
+  dragProps?: { onPointerDown: (e: ReactPointerEvent<HTMLElement>) => void };
+  /** Alt+Arrow handler; returns true when it handled the key. */
+  onKeyMove?: (e: KeyboardEvent) => boolean;
+  onMove?: (to: TaskStatus) => void;
 }) {
   const flags = taskFlags(task);
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
   const lane = useContext(LaneContext).get(task.id);
+  const compact = density === 'compact';
+  const interactive = Boolean(dragProps);
   return (
     <article
-      draggable
-      tabIndex={0}
-      role="button"
+      tabIndex={interactive ? 0 : undefined}
       aria-label={`${task.key} ${task.title}`}
-      onClick={onOpen}
-      onKeyDown={(e: KeyboardEvent) => {
+      aria-keyshortcuts={interactive ? 'Enter Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown' : undefined}
+      data-drag-item={interactive ? task.id : undefined}
+      data-density={density}
+      title={dim ? 'Backlog: agents only take Ready tasks' : undefined}
+      onClick={(e) => {
+        const control = (e.target as Element).closest('button, a, [role="menu"]');
+        if (control && e.currentTarget.contains(control)) return;
+        onOpen();
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (onKeyMove?.(e)) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpen();
         }
       }}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      className={`cursor-pointer rounded-md border border-bd bg-s1 px-3 py-2 text-left hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
-        dragging ? 'opacity-40' : ''
-      }`}
+      onPointerDown={dragProps?.onPointerDown}
+      className={`group relative cursor-pointer rounded-md border border-bd bg-s1 text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
+        compact ? 'px-2 py-1.5' : 'px-3 py-2'
+      } ${dragging ? 'opacity-40' : dim ? 'opacity-60 hover:opacity-100 focus-visible:opacity-100' : ''}`}
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <span className="font-mono text-[11px] text-tx3">{task.key}</span>
@@ -576,12 +927,23 @@ export function TaskCard({
           {`P${task.priority}`}
         </Pill>
         {lane ? <LaneBadge lane={lane} /> : null}
-        <span className="ml-auto min-w-0 truncate">
-          <Tag>{sourceLabel(task.source, projectName)}</Tag>
-        </span>
+        {compact ? (
+          flags.map((f) => (
+            <Pill key={f.label} tone={f.tone}>
+              {f.label}
+            </Pill>
+          ))
+        ) : (
+          <span className="ml-auto min-w-0 truncate">
+            <Tag>{sourceLabel(task.source, projectName)}</Tag>
+          </span>
+        )}
+        {onMove ? <MoveMenu task={task} onMove={onMove} className={compact ? 'ml-auto' : ''} /> : null}
       </div>
-      <p className="mt-1 line-clamp-3 text-[13px] leading-[18px] break-words">{task.title}</p>
-      {flags.length ? (
+      <p className={`text-[13px] leading-[18px] break-words ${compact ? 'mt-0.5 line-clamp-1' : 'mt-1 line-clamp-3'}`}>
+        {task.title}
+      </p>
+      {!compact && flags.length ? (
         <div className="mt-1.5 flex flex-wrap gap-1">
           {flags.map((f) => (
             <Pill key={f.label} tone={f.tone}>
@@ -591,19 +953,113 @@ export function TaskCard({
           ))}
         </div>
       ) : null}
-      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
-        {ms ? <span>{ms}</span> : null}
-        {task.mode !== 'any' ? <span>{task.mode}</span> : null}
-        {task.type !== 'feature' ? <span>{task.type}</span> : null}
-        {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
-        {task.attempts ? <span>{`attempt ${task.attempts}/${task.max_attempts}`}</span> : null}
-        {task.labels.slice(0, 3).map((l) => (
-          <span key={l} className="max-w-[120px] truncate">
-            {`#${l}`}
-          </span>
-        ))}
-      </div>
+      {!compact ? (
+        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
+          {ms ? <span>{ms}</span> : null}
+          {task.mode !== 'any' ? <span>{task.mode}</span> : null}
+          {task.type !== 'feature' ? <span>{task.type}</span> : null}
+          {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
+          {task.attempts ? <span>{`attempt ${task.attempts}/${task.max_attempts}`}</span> : null}
+          {task.labels.slice(0, 3).map((l) => (
+            <span key={l} className="max-w-[120px] truncate">
+              {`#${l}`}
+            </span>
+          ))}
+        </div>
+      ) : null}
     </article>
+  );
+}
+
+/** "Move to…" on a card: every legal destination (the same status actions a drop runs); keyboard and touch friendly. */
+function MoveMenu({ task, onMove, className }: { task: Task; onMove: (to: TaskStatus) => void; className: string }) {
+  const [at, setAt] = useState<{ top: number; right: number; up: boolean } | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const targets = at ? moveTargets(task) : [];
+  useEffect(() => {
+    if (!at) return;
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const close = (e: Event) => {
+      if (e.type === 'keydown' && (e as globalThis.KeyboardEvent).key !== 'Escape') return;
+      if (e.type === 'pointerdown' && menu.current?.contains(e.target as Node)) return;
+      if (e.type === 'pointerdown' && button.current?.contains(e.target as Node)) return;
+      setAt(null);
+      if (e.type === 'keydown') button.current?.focus();
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [at]);
+  const open = () => {
+    const r = button.current?.getBoundingClientRect();
+    if (!r) return;
+    const up = r.bottom + 260 > window.innerHeight;
+    setAt({ top: up ? r.top - 4 : r.bottom + 4, right: window.innerWidth - r.right, up });
+  };
+  return (
+    <span className={`shrink-0 ${className}`}>
+      <button
+        ref={button}
+        type="button"
+        aria-label={`Move ${task.key} to…`}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        title="Move to…"
+        onClick={() => (at ? setAt(null) : open())}
+        className="-my-1 -mr-1 inline-flex size-7 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-tx max-md:size-9"
+      >
+        <EllipsisVertical size={14} aria-hidden="true" />
+      </button>
+      {at ? (
+        <div
+          ref={menu}
+          role="menu"
+          aria-label={`Move ${task.key} to`}
+          className="fixed z-50 w-48 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
+          style={{ right: at.right, ...(at.up ? { bottom: window.innerHeight - at.top } : { top: at.top }) }}
+          onKeyDown={(e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            e.preventDefault();
+            const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+            const i = items.indexOf(document.activeElement as HTMLElement);
+            items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+          }}
+        >
+          <p className="px-3 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">Move to</p>
+          {targets.length === 0 ? (
+            <p className="px-3 py-1.5 text-[12px] text-tx3">No moves from {STATUS_LABEL[task.status].toLowerCase()}.</p>
+          ) : (
+            targets.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setAt(null);
+                  onMove(s);
+                }}
+                className="flex h-8 w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11"
+              >
+                <span
+                  className="size-2 shrink-0 rounded-[2px]"
+                  style={{ background: toneVar(statusTone(s)) }}
+                  aria-hidden="true"
+                />
+                {STATUS_LABEL[s]}
+              </button>
+            ))
+          )}
+        </div>
+      ) : null}
+    </span>
   );
 }
 

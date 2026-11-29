@@ -4,7 +4,7 @@ import type { InboxItem, MilestoneView, Project, Run, Task } from '@vibem/shared
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
@@ -109,59 +109,149 @@ function render(path: string, c = client(), node: ReactNode = <BoardPage project
 }
 
 describe('task board (task 63)', () => {
-  it('Kanban: toolbar, columns by status with counts, cards with key, priority, source, flags', () => {
+  it('Kanban: toolbar, the four default columns with counts, cards with key, priority, source, flags', () => {
     const html = render('/projects/shop/board');
     for (const s of ['Kanban', 'List', 'All milestones', 'M1 Payments', 'All sources', 'All labels']) {
       expect(html).toContain(s);
     }
     expect(html).toContain('<option value="payments">payments</option>');
     expect(html).toContain('Task</button>');
-    for (const s of ['backlog', 'ready', 'in progress', 'review', 'verified', 'done', 'blocked', 'waiting']) {
-      expect(html).toContain(`data-status="${s.replace(' ', '_')}"`);
-    }
+    // Task 535: To do · In progress · Review · Done, nothing else (blocked / waiting / verified are card badges).
+    const cols = [...html.matchAll(/data-column="([^"]+)"/g)].map((m) => m[1]);
+    expect(cols).toEqual(['todo', 'in_progress', 'review', 'done']);
+    expect(html).toContain('aria-label="To do (1)"');
+    expect(html).toContain('aria-label="In progress (3)"');
+    expect(html).toContain('aria-label="Review (1)"');
+    expect(html).toContain('aria-label="Done (1)"');
     // Cancelled is hidden unless asked for.
-    expect(html).not.toContain('data-status="cancelled"');
+    expect(html).not.toContain('data-column="cancelled"');
     expect(html).not.toContain('Old idea');
     expect(html).toContain('6 tasks');
     expect(html).toContain('Checkout: apply VAT per country');
     expect(html).toContain('Імпорт показників лічильників');
-    for (const s of ['P0', 'controller', 'project:payments', 'rejected ×1', 'owner review', '#payments']) {
+    for (const s of ['P0', 'controller', 'project:payments', 'rejected ×1', 'owner review', '#payments', '>blocked<']) {
       expect(html).toContain(s);
     }
-    expect(html).toContain('draggable="true"');
-    // Phone: columns are 82vw wide and snap; the board scrolls sideways inside itself.
-    expect(html).toContain('max-md:w-[82vw]');
-    expect(html).toContain('snap-x');
-    expect(html).toContain('overflow-x-auto');
+    // Pointer drag (no HTML5 draggable), every card a focusable whole-card target with a Move to… menu.
+    expect(html).not.toContain('draggable="true"');
+    expect(html).toContain(`data-drag-item="${tasks[1]!.id}"`);
+    expect(html).toContain('aria-label="Move SH-2 to…"');
+    expect(html).toContain('aria-keyshortcuts="Enter Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"');
+    // Blocked / waiting chip with its count; board settings.
+    expect(html).toMatch(/Blocked \/ waiting(<!-- -->)?<span class="font-mono text-tx3">2<\/span>/);
+    expect(html).toContain('aria-haspopup="dialog"');
   });
 
-  it('task 349: phone column nav with counts, columns flex to fit the desktop width, toolbar heights match', () => {
+  it('task 535: To do holds ready, then backlog below the "Not ready yet" divider (dimmed, with the agents hint)', () => {
     const html = render('/projects/shop/board');
-    expect(html).toContain('aria-label="Board columns"');
-    expect(html).toMatch(/In progress(<!-- -->)?<span class="font-mono">1<\/span>/);
-    expect(html).toMatch(/Verified(<!-- -->)?<span class="font-mono">0<\/span>/);
-    expect(html).toContain('flex-[1_1_0]');
-    expect(html).toContain('min-w-[216px]');
+    const todo = html.slice(html.indexOf('data-column="todo"'), html.indexOf('data-column="in_progress"'));
+    expect(todo).toContain('data-drop-zone="todo"');
+    expect(todo).toContain('data-drop-zone="todo:backlog"');
+    expect(todo).toContain('role="separator" title="Agents only take Ready tasks"');
+    expect(todo).toContain('Not ready yet (backlog)');
+    expect(todo).toContain('Nothing ready');
+    // The backlog card sits below the divider, dimmed.
+    expect(todo.indexOf('Idea: gift cards')).toBeGreaterThan(todo.indexOf('Not ready yet'));
+    expect(todo).toContain('title="Backlog: agents only take Ready tasks"');
+    expect(todo).toContain('opacity-60');
+  });
+
+  it('task 535: columns share the width without horizontal scroll, scroll on their own, sticky headers, phone switcher', () => {
+    const html = render('/projects/shop/board');
+    expect(html).not.toContain('snap-x');
+    expect(html).toContain('md:flex-[1_1_200px]');
+    expect(html).toContain('md:min-w-[200px]');
+    expect(html).toContain('md:flex-wrap');
+    expect(html).toContain('md:max-h-[calc(100dvh-12rem)]');
+    expect(html).toContain('overflow-y-auto');
+    expect(html).toContain('sticky top-0');
+    expect(html).toContain('aria-label="Collapse To do"');
+    // Phone: one column at a time — a segmented switcher with counts; the first column with cards is shown.
+    expect(html).toContain('role="tablist" aria-label="Board columns"');
+    expect(html).toMatch(/aria-selected="true"[^>]*>To do(<!-- -->)?<span class="font-mono text-tx3">1<\/span>/);
+    expect(html).toMatch(/aria-selected="false"[^>]*>In progress(<!-- -->)?<span class="font-mono text-tx3">3<\/span>/);
+    // Only the active column shows on phones (the others get max-md:hidden).
+    const tag = (label: string) => {
+      const at = html.indexOf(`aria-label="${label}"`);
+      return html.slice(at, html.indexOf('>', at));
+    };
+    expect(tag('In progress (3)')).toContain('max-md:hidden');
+    expect(tag('To do (1)')).not.toContain('max-md:hidden');
     // + Task matches the search input height (h-8, h-10 on phones).
     expect(html).toMatch(/ml-auto inline-flex h-8 [^"]*max-md:h-10/);
   });
 
-  it('filters from the URL narrow the board; cancelled column on request', () => {
+  it('task 535: Classic column set, compact cards and collapsed columns come from the stored board settings', () => {
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) =>
+        k === 'vm-board' ? JSON.stringify({ columns: 'classic', density: 'compact', collapsed: ['done'] }) : null,
+      setItem: () => {},
+    });
+    try {
+      const html = render('/projects/shop/board');
+      const cols = [...html.matchAll(/data-column="([^"]+)"/g)].map((m) => m[1]);
+      expect(cols).toEqual(['backlog', 'ready', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting']);
+      expect(html).toContain('aria-label="Done (1), collapsed"');
+      expect(html).toContain('aria-label="Expand Done"');
+      expect(html).not.toContain('Product schema');
+      expect(html).toContain('data-density="compact"');
+      expect(html).not.toContain('data-density="comfortable"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('filters from the URL narrow the board; blocked / waiting chip; cancelled column on request', () => {
     const html = render('/projects/shop/board?label=payments');
     expect(html).toContain('Checkout: apply VAT per country');
     expect(html).not.toContain('Cart badge stale');
     expect(html).toContain('1 of 6');
     expect(html).toContain('Clear filters');
+    const stuck = render('/projects/shop/board?stuck=1');
+    expect(stuck).toContain('Імпорт показників лічильників');
+    expect(stuck).toContain('Waits for the payments project');
+    expect(stuck).not.toContain('Checkout: apply VAT per country');
+    expect(stuck).toContain('2 of 6');
     const withCancelled = render('/projects/shop/board?cancelled=1');
-    expect(withCancelled).toContain('data-status="cancelled"');
+    expect(withCancelled).toContain('data-column="cancelled"');
     expect(withCancelled).toContain('Old idea');
     expect(render('/projects/shop/board?q=gift')).toContain('Idea: gift cards');
     expect(render('/projects/shop/board?q=gift')).not.toContain('Cart badge stale');
   });
 
+  it('task 535: Done shows the latest ten, newest first, with Show all', () => {
+    const many = Array.from({ length: 12 }, (_, i) =>
+      task(100 + i, {
+        title: `Shipped ${i}`,
+        status: 'done',
+        done_at: new Date(Date.UTC(2026, 10, 1 + i)).toISOString(),
+      }),
+    );
+    const c = client((q) => q.setQueryData(boardKey(P), [...tasks, ...many]));
+    const html = render('/projects/shop/board', c);
+    expect(html).toContain('aria-label="Done (13)"');
+    expect(html).toContain('Show all 13');
+    expect(html).toContain('Shipped 11');
+    expect(html).not.toContain('Shipped 1<');
+    expect(html.indexOf('Shipped 11')).toBeLessThan(html.indexOf('Shipped 10'));
+  });
+
+  it('review column carries verified cards with a badge', () => {
+    const c = client((q) =>
+      q.setQueryData(boardKey(P), [
+        ...tasks,
+        task(8, { title: 'Owner checked', status: 'verified', owner_review: true }),
+      ]),
+    );
+    const html = render('/projects/shop/board', c);
+    const review = html.slice(html.indexOf('data-column="review"'), html.indexOf('data-column="done"'));
+    expect(review).toContain('Owner checked');
+    expect(review).toContain('>verified<');
+  });
+
   it('list view: rows in status order with status pill, priority and milestone', () => {
     const html = render('/projects/shop/board?view=list');
-    expect(html).not.toContain('data-status=');
+    expect(html).not.toContain('data-column=');
     expect(html).toContain('Updated');
     expect(html.indexOf('Idea: gift cards')).toBeLessThan(html.indexOf('Checkout: apply VAT'));
     expect(html.indexOf('Checkout: apply VAT')).toBeLessThan(html.indexOf('Product schema'));
