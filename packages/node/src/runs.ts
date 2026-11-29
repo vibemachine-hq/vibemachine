@@ -26,6 +26,7 @@ import {
 } from '@vibem/shared';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
+import { codexRateWindows } from './codex-limits.js';
 import { runContainerName, runNetworkName } from './docker/runtime.js';
 import { RunDockerProxy } from './docker/socket-proxy.js';
 import type { BrowserAttachment } from './browsers.js';
@@ -1179,6 +1180,8 @@ export class RunExecutor {
   private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel): Promise<void> {
     const adapter = this.opts.adapters[run.provider]!;
     let lease: AccountLease | undefined;
+    /** Host path of the session's CODEX_HOME (task 540), when the node knows it. */
+    let codexHome: string | undefined;
     const tally: Tally = {};
     let ws: PreparedWorkspace | undefined;
     let credentials: GitCredentials | undefined;
@@ -1269,6 +1272,10 @@ export class RunExecutor {
       if (run.account?.node_login) {
         // `accounts/<id>/`, or `accounts/<name>/` when only that exists (a login made by hand, task 229).
         const key = await this.accountKey(run.account);
+        // Codex writes its account limits into the session rollout under CODEX_HOME (task 540).
+        if (run.provider === 'codex' && this.opts.dataDir.accountDir) {
+          codexHome = join(this.opts.dataDir.accountDir(key), 'codex');
+        }
         lease = await this.opts.locks.acquire(key, run.id, {
           timeoutMs: this.opts.accountWaitMs ?? 60_000,
           signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
@@ -1321,6 +1328,7 @@ export class RunExecutor {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         session.mounts.push({ source: dir, target: dir, readonly: false });
         session.env[run.provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
+        if (run.provider === 'codex') codexHome = dir;
       }
       // The project's open browser session (task 358): the run's Playwright MCP attaches to it over CDP.
       browser = await this.opts.browsers?.attach(run.project_id).catch((err: Error) => {
@@ -1487,9 +1495,11 @@ export class RunExecutor {
         entry.ws = ws;
       }
       this.arm(entry, run.max_run_minutes);
+      let threadId: string | undefined;
       for await (const line of handle.output()) {
         const events = adapter.parse(line);
         await channel.runEvent(run.id, line, events);
+        for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
         for (const ev of events) tallyEvent(tally, ev);
         if (entry.input?.open) {
           const results = events.filter((e) => e.kind === 'result').length;
@@ -1506,6 +1516,11 @@ export class RunExecutor {
       }
       const ended = await handle.wait();
       exited = true;
+      // Codex account limits from the thread's rollout (task 540): a synthetic line carries the rate_windows event.
+      if (codexHome && threadId) {
+        const windows = await codexRateWindows(codexHome, threadId);
+        if (windows) await channel.runEvent(run.id, JSON.stringify({ type: 'vibem.codex_rate_limits' }), [windows]);
+      }
       await entry.autocommit?.chain;
       exit = outcomeOf(ended, tally, entry.stopReason);
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {

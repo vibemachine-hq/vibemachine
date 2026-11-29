@@ -6,8 +6,8 @@
  */
 import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { editFile, filler, hangForever, readFile, runShell, sleep, tokens, writeFile, writeLine } from './actions.mjs';
 import { shellQuote } from './scenario.mjs';
 import {
@@ -181,6 +181,7 @@ class CodexStream {
     this.output = 0;
     await this.emit({ type: 'thread.started', thread_id: this.session.id });
     await this.emit({ type: 'turn.started' });
+    writeRollout(this.session.id);
     for (const step of turn.steps) {
       const code = await this.step(step, cwd);
       if (code !== undefined) {
@@ -414,4 +415,44 @@ function codexMcp(config) {
       return { name: k.slice('mcp_servers.'.length), env };
     });
   return mcpSummary(servers);
+}
+
+/**
+ * Like the real CLI (task 540): the session's rollout under `$CODEX_HOME/sessions/YYYY/MM/DD/` gets a `token_count`
+ * event with the account's rate limits (`VIBEM_MOCK_CODEX_USED` = primary used percent, default 12).
+ */
+function writeRollout(threadId) {
+  const home = process.env.CODEX_HOME;
+  if (!home) return;
+  try {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const dir = join(home, 'sessions', String(now.getUTCFullYear()), pad(now.getUTCMonth() + 1), pad(now.getUTCDate()));
+    mkdirSync(dir, { recursive: true });
+    const secs = Math.floor(now.getTime() / 1000);
+    const event = {
+      timestamp: now.toISOString(),
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: null,
+        rate_limits: {
+          limit_id: 'codex',
+          primary: {
+            used_percent: Number(process.env.VIBEM_MOCK_CODEX_USED ?? '12'),
+            window_minutes: 300,
+            resets_at: secs + 3 * 3600,
+          },
+          secondary: { used_percent: 19, window_minutes: 10080, resets_at: secs + 4 * 86400 },
+          plan_type: 'plus',
+        },
+      },
+    };
+    appendFileSync(
+      join(dir, `rollout-${now.toISOString().slice(0, 19).replace(/:/g, '-')}-${threadId}.jsonl`),
+      `${JSON.stringify(event)}\n`,
+    );
+  } catch {
+    // a read-only CODEX_HOME: no rollout, like a CLI that cannot write its session
+  }
 }

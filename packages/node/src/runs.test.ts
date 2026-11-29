@@ -158,6 +158,25 @@ describe('RunExecutor', () => {
     expect(exitReport()).toMatchObject({ outcome: 'stopped' });
   });
 
+  it('a Codex node-login run sends the account windows from its session rollout (task 540)', async () => {
+    const day = join(data.accountDir('codex-pi'), 'codex', 'sessions', '2026', '11', '29');
+    mkdirSync(day, { recursive: true });
+    writeFileSync(
+      join(day, 'rollout-2026-11-29T03-00-00-01a213c3-68c5-7af1-88d5-b9fc019e06c2.jsonl'),
+      `${JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', rate_limits: { primary: { used_percent: 42, window_minutes: 300, resets_at: 1795620871 } } } })}\n`,
+    );
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));
+    await until(() => exitReport() !== undefined);
+    const sent = events.flatMap((e) => e.events).find((e) => e.kind === 'rate_windows');
+    expect(sent).toEqual({
+      kind: 'rate_windows',
+      windows: [
+        { name: 'primary', utilization: 0.42, resetsAt: new Date(1795620871000).toISOString(), windowMinutes: 300 },
+      ],
+    });
+  });
+
   it('runs the CLI in the run image with workspace, account lease, session env; streams events; reports exit', async () => {
     runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));

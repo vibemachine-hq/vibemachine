@@ -669,7 +669,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   with `updated_at`). The Accounts page and the Dashboard draw the limit bars from them (share, provider reset time,
   "from provider · <age>"), VibeMachine's tokens as secondary text; an account without a report shows **unknown —
   updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report.
-  Codex windows (rollout `rate_limits`) and a "Refresh now" probe call follow in tasks 540/541.
+  Codex (task 540): `codex exec --json` prints no limits, so after each Codex process the node reads the thread's
+  rollout under the session's `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) and sends a
+  `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly). A "Refresh now" probe call follows in task 541.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the
