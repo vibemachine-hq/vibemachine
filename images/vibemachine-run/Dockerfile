@@ -35,6 +35,7 @@ LABEL org.opencontainers.image.title="vibemachine-run" \
       org.opencontainers.image.licenses="MIT" \
       io.vibemachine.versions="chromium-deps=playwright-${PLAYWRIGHT_VERSION}"
 ENV UV_LINK_MODE=copy \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     DISABLE_AUTOUPDATER=1 \
     CI=1 \
     LANG=C.UTF-8
@@ -45,6 +46,9 @@ RUN apt-get update \
       build-essential pkg-config python3 python3-venv python3-dev tini \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
+# pnpm and yarn shims on PATH (task VM-89): no `corepack enable` per run; the package manager a project pins is
+# downloaded once into COREPACK_HOME, which the node points at the project's persistent cache (/vibem/cache/corepack).
+RUN corepack enable --install-directory /usr/local/bin
 # No provider CLI (claude, codex), no Playwright, no browser and no MCP server in any image (decision 45,
 # tasks 259/288/257/291): nodes install them into the node data dir `tools/` on first use and keep them updated (task 211).
 # Chromium's system libraries and fonts stay here (what `playwright install --with-deps` would add besides the browser).

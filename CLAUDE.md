@@ -18,7 +18,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 ```
 
 ## Commands
-- pnpm via corepack (`corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed). Node 22.
+- pnpm via corepack (on PATH in the `vibemachine-run` image since task VM-89; elsewhere `corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed). Node 22. Package caches persist per project in `/vibem/cache` inside runs.
 - Quality gate: `scripts/gate.sh` = install (frozen lockfile) + prettier check + lint + typecheck + unit tests +
   licence check + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
   regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the

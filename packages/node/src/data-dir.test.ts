@@ -127,6 +127,20 @@ describe('session mounts', () => {
       { source: join(data.path('cache'), '01PROJB'), target: '/vibem/cache', readonly: false },
     ]);
     expect(await mode(join(data.path('cache'), '01PROJA'))).toBe(0o700);
+    // Package managers point into it, their directories exist (task VM-89); a session without a project gets none.
+    expect(a.env).toMatchObject({
+      npm_config_cache: '/vibem/cache/npm',
+      npm_config_store_dir: '/vibem/cache/pnpm-store',
+      COREPACK_HOME: '/vibem/cache/corepack',
+      UV_CACHE_DIR: '/vibem/cache/uv',
+      CARGO_HOME: '/vibem/cache/cargo',
+      GOMODCACHE: '/vibem/cache/go/mod',
+      XDG_CACHE_HOME: '/vibem/cache/xdg',
+    });
+    for (const dir of ['npm', 'pnpm-store', 'go/mod', 'maven', 'xdg']) {
+      expect((await stat(join(data.path('cache'), '01PROJA', dir))).isDirectory()).toBe(true);
+    }
+    expect((await data.sessionData()).env.npm_config_cache).toBeUndefined();
     expect(a.mounts.some((m) => m.source === data.path('cache'))).toBe(false);
     expect(a.mounts.some((m) => m.target === SESSION_PATHS.cacheSeed)).toBe(false);
     await mkdir(join(data.path('cache'), 'shared'));

@@ -42,6 +42,8 @@ it may be killed at any moment.
   file the job writes, with a time limit; \`pgrep -f <pattern>\` matches your own wait loop — never wait on it.
 - Every container you start has a memory limit and no restart policy; tear test stacks down when done. Keep
   parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
+- Package caches (npm, pnpm, yarn, pip, uv, cargo, Go, Gradle, …) persist per project in \`/vibem/cache\`, and pnpm
+  and yarn are on PATH: installing dependencies again is cheap, no \`corepack enable\` needed.
 - Before you finish, stop everything you started (servers, watchers, containers, background jobs).`;
 
 /** Real-browser UI checks (SPEC §16): always in test runs, for changed pages in dev runs. */

@@ -132,7 +132,8 @@ beforeEach(async () => {
   executor.attach(channel);
 });
 afterEach(async () => {
-  await rm(tmp, { recursive: true, force: true });
+  // A stopped run may still be creating its cache dirs (task VM-89): retry ENOTEMPTY instead of failing.
+  await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
 
 describe('RunExecutor', () => {

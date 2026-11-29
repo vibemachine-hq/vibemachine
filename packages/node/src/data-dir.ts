@@ -42,6 +42,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RuntimeMount } from '@vibem/shared';
 import { NIX_MOUNT, nixSessionPaths } from './nix.js';
+import { packageCacheEnv } from './package-caches.js';
 import { toolSessionEnv } from './tools.js';
 
 /** `workspaces` holds the project mirrors and session repos (node-only, never mounted as a whole; task 132). */
@@ -378,12 +379,14 @@ export class NodeDataDir {
       { source: this.path('skills'), target: SESSION_PATHS.skills, readonly: true },
       { source: this.path('mcp'), target: SESSION_PATHS.mcp, readonly: true },
     ];
+    const env: Record<string, string> = {};
     if (input.projectId !== undefined) {
-      mounts.push({
-        source: await this.projectCacheDir(input.projectId),
-        target: SESSION_PATHS.cache,
-        readonly: false,
-      });
+      const cacheDir = await this.projectCacheDir(input.projectId);
+      mounts.push({ source: cacheDir, target: SESSION_PATHS.cache, readonly: false });
+      // Package managers keep their caches in it (task VM-89): one table, env + a directory per manager.
+      const caches = packageCacheEnv(SESSION_PATHS.cache);
+      for (const dir of caches.dirs) await mkdir(join(cacheDir, dir), { recursive: true, mode: 0o700 });
+      Object.assign(env, caches.env);
     }
     const seed = join(this.path('cache'), SHARED_CACHE);
     if ((await lstat(seed).catch(() => null))?.isDirectory()) {
@@ -405,7 +408,6 @@ export class NodeDataDir {
     }
     const bins = [...chosen].map(([name, version]) => `${SESSION_PATHS.tools}/${name}/${version}/bin`);
     const tools = Object.fromEntries(chosen);
-    const env: Record<string, string> = {};
     // Tool env (e.g. Playwright's browsers in its version dir, task 288), then PATH.
     for (const [name, version] of chosen)
       Object.assign(env, toolSessionEnv(name, `${SESSION_PATHS.tools}/${name}/${version}`));

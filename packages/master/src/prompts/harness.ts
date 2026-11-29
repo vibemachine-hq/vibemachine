@@ -54,6 +54,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '7412e97fda5ee2d17440be656549c79279b437abbc12bcee3f47414f929eca64', // task 53
     '055ed1beba0259663720a22074c6abde30d9ca977665f4d4b70c61902132ee54', // task 532 (keep going through the backlog, 10 tasks per run)
     '1f0ac075f5f23ba849026c47ad744d03d9060830e4f0e8350cf20cca9d57e1e7', // task VM-88 (end the run at a full review queue)
+    '53893421315aacd715952dbf6e9b8c2cd6fff62bd600e559d5ff04f51032bb4e', // task VM-89 (package caches persist per project)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -61,12 +62,14 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '5b2d2e0d5213127e30cc2baca04d16288ed6e1882026d96e1021b7f7ef2e54ee', // task 54
     '0d1363309e53bf63262d9eecca1c2d987f79a599d6e1c9358c9f0f26f3869bb2', // task 53
     '9e5e28fbec441bd6c2010ab76a6c1e99c0117f44ad769ae03fe405da2ecaea4b', // task 532 (verify the whole review queue)
+    '7a9dfd6b7b56274c4a8687bf14e71b7d5f1f2aff397c8a6e7684390bfc6b788b', // task VM-89 (package caches persist per project)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
     'c7307fddca9a99e481d579f21c53f8971d11ffeb023f6a7cbccd17c106c57705',
     '1a6f8febd0f783d3c52dca2915382ffaca2f3cfffc9d09da919be92b40c9aea9', // task 54
     '27e2c9f486b5eacb12c7b3517268f01e2a163494c51627ab489b63a9f7c2823e', // task 53
+    'd781758560090ff93f4042a12fe89c9787448304e49b7b6f87a216b4ac557592', // task VM-89 (package caches persist per project)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

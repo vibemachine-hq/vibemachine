@@ -587,7 +587,7 @@ of all settings plus the settings sections, and jump to the platform or project 
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
    `:latest`) with labels `vibem.project`, `vibem.cache-key`, `vibem.base-id`; without a Dockerfile the run uses
    `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to the caller.
-4. Node starts the container with: workspace mount, per-project cache volumes (uv/npm/pnpm/cargo/pip),
+4. Node starts the container with: workspace mount, the per-project package cache (`/vibem/cache`, below),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only
    knows allowed remotes). Docker runtime (task 36): container `vibem-run-<id>` with the label contract (§17.28),
@@ -1724,7 +1724,21 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   node of a `master+node` master (`VIBEM_NODE_DATA` overrides; task 254); the node
   creates the layout at start. Sessions see `/vibem/tools` (ro; `tools/<name>/<current version>/bin` first on `PATH`, `current`
   is a relative symlink switched atomically), `/vibem/config`, `/vibem/skills`, `/vibem/mcp` (ro), `/vibem/cache` (rw, the session's project's own
-  `cache/<project id>/`, none without a project; `cache/shared/` read-only at `/vibem/cache-seed`; task 237)
+  `cache/<project id>/`, none without a project; `cache/shared/` read-only at `/vibem/cache-seed`; task 237). **Package
+  caches** (task VM-89): one table in the node (`packages/node/src/package-caches.ts`, manager → env → subdirectory,
+  created before the mount) points every package manager of a session with a project (runs, controller, chat,
+  workspace terminals) into it — npm `npm_config_cache=npm`, pnpm `npm_config_store_dir=pnpm-store`, yarn
+  `YARN_CACHE_FOLDER=yarn` / `YARN_GLOBAL_FOLDER=yarn-berry`, bun `BUN_INSTALL_CACHE_DIR=bun`, deno `DENO_DIR=deno`,
+  corepack `COREPACK_HOME=corepack`, pip `PIP_CACHE_DIR=pip`, uv `UV_CACHE_DIR=uv`, poetry `POETRY_CACHE_DIR=poetry`,
+  cargo `CARGO_HOME=cargo`, Go `GOMODCACHE=go/mod` / `GOCACHE=go/build`, Gradle `GRADLE_USER_HOME=gradle`, Maven
+  `MAVEN_OPTS=-Dmaven.repo.local=…/maven`, Bundler `BUNDLE_USER_CACHE=bundler`, gem `GEM_SPEC_CACHE=gem/specs`,
+  Composer `COMPOSER_CACHE_DIR=composer`, pub `PUB_CACHE=pub`, NuGet `NUGET_PACKAGES=nuget`, Hex `HEX_HOME=hex`, Mix
+  `MIX_HOME=mix`, and `XDG_CACHE_HOME=xdg` as the general fallback (values are `/vibem/cache/<subdir>`). Cache
+  locations only, never credentials. Runs of one project share it concurrently (npm, pnpm, uv, pip, cargo, Go,
+  Gradle and Yarn caches are safe for that; Maven and Bundler may race on one artifact, the next install retries). The
+  run image has `corepack enable`d pnpm/yarn shims on PATH; the pinned version lands in `COREPACK_HOME`. pnpm imports
+  from the store with its `auto` method (hard links need one filesystem; across the two bind mounts it copies). Disk
+  GC of inactive projects' caches covers it.
   and `/vibem/account` (rw, the account dir) with `CLAUDE_CONFIG_DIR=/vibem/account/claude` or
   `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
   Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid; a lock of a
