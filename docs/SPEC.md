@@ -566,6 +566,12 @@ chain), the provenance badge, an `env` badge with the environment override, a `d
 (to default on the platform, to inherited in a project) when this layer overrides it. A unit test renders every
 registry key and fails if a key whose control is not `text` shows a free-text field.
 
+**Settings pages (tasks 548–550).** Platform and project Settings › General list the keys in the intent groups,
+Basic by default and every key under Advanced (`?advanced=1`); a project row says "overridden here" (Reset to
+inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
+Advanced when needed). A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
+of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings).
+
 ## 6. Runs
 
 ### 6.1 Lifecycle

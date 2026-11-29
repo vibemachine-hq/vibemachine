@@ -444,6 +444,13 @@ Old `?section=models|limits|placement|gates|other` links open General with Advan
 page scrolls to the key (opening Advanced when it is not Basic) and flashes the row with a short accent wash
 (`.vm-flash`).
 
+*Task 549:* both Settings pages have a **Search settings** box above the section: it matches labels, keys,
+descriptions, group titles and current values of every setting plus the settings sections (MCP, Git, Secrets, …;
+`ui/settingsSearch.ts`), lists up to 20 results (label, group, "· Advanced", key, description) with links — **Open**
+on the platform page; **<project>** and **Platform** on a project page (keys of a dedicated section open that
+section; platform-only sections have no project link). The **Ctrl K** palette adds up to 4 matching settings to
+"Jump to" (sliders icon), to the open project's value when you are in one, else to the platform's.
+
 - **First-run setup** (`SetupWizard`, `SetupPhone`): centered flow, no app chrome. `SetupStepper` (done = green check,
   current = accent number) for setup code → owner password → tools to preinstall → git provider. Step 3 (drawn):
   preset chips (Recommended / Minimal / None / Custom), live size total "≈ 1.3 GB per node", catalog grouped by

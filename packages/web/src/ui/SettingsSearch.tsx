@@ -33,7 +33,7 @@ export function SettingsSearch({
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => e.key === 'Escape' && done()}
-          className="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 pr-8 pl-8 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11"
+          className="h-9 w-full min-w-0 rounded-md border border-bd bg-s1 pr-8 pl-8 [&::-webkit-search-cancel-button]:hidden text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11"
         />
         {q ? (
           <button

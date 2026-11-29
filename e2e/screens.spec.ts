@@ -1049,6 +1049,32 @@ test('project settings: grouped settings, a jump to an Advanced key opens Advanc
   await check(page, w, info, 'project-settings-jump');
 });
 
+test('settings search: test cadence on the platform and in a project, jump with highlight (task 549)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const results = page.getByRole('list', { name: 'Settings search results' });
+  const row = page.locator('[data-setting="alternation.test_max_hours"]');
+  await page.goto(`${base()}/settings/git`);
+  await settle(page);
+  await page.getByLabel('Search settings').fill('test');
+  await expect(results).toContainText('Test when this many tasks wait in review');
+  await check(page, w, info, 'settings-search');
+  await page.getByLabel('Search settings').fill('test at least');
+  await results.getByRole('link', { name: 'Open' }).first().click();
+  await expect(page).toHaveURL(/setting=alternation\.test_max_hours/);
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveClass(/vm-flash/);
+  await page.goto(`${base()}/projects/shop/settings?section=secrets`);
+  await settle(page);
+  await page.getByLabel('Search settings').fill('test at least');
+  await expect(results).toContainText('Testing and merging cadence');
+  await results.getByRole('link', { name: 'Shop', exact: true }).first().click();
+  await expect(page).toHaveURL(/projects\/shop\/settings\?setting=alternation\.test_max_hours/);
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveClass(/vm-flash/);
+});
+
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);
