@@ -1260,18 +1260,16 @@ export function SettingField({
             ) : null}
           </span>
           <span className="truncate font-mono text-[11px] text-tx3">{row.path}</span>
-          {layer === 'project' && !readOnly ? (
+          {layer === 'project' && !readOnly && (source === 'project' || source === 'global') ? (
             <span className="text-[11px]">
               {source === 'project' ? (
                 <span className="text-blue">overridden here</span>
-              ) : source === 'global' && inheritHref ? (
+              ) : inheritHref ? (
                 <Link to={inheritHref(row.path)} className="text-tx3 hover:text-tx hover:underline">
                   inherited from platform →
                 </Link>
-              ) : source === 'global' ? (
-                <span className="text-tx3">inherited from platform</span>
               ) : (
-                <span className="text-tx3">{`${source === 'default' ? 'built-in default' : `from the ${source} layer`}`}</span>
+                <span className="text-tx3">inherited from platform</span>
               )}
             </span>
           ) : null}

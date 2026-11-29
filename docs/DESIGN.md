@@ -434,6 +434,16 @@ sub-nav: `?section=advanced|models|limits|other` open General with Advanced on. 
 and a `dangerous` pill (red switch), careful ones a `careful` pill. In a container ≥ 42rem a row is label | control |
 badges, narrower it stacks (label + badges, the control below).
 
+*Task 550:* **Project · Settings** uses the same groups: the sub-nav is General · MCP · Skills · Prompts · Packages ·
+Secrets · Danger zone; General = the Project facts card (with "Overridden here": each project override as a link to
+its key) above the grouped settings with Basic/Advanced. A key the project sets says **overridden here** (blue) with
+Reset to inherited and the platform value struck through; a key set on the platform says **inherited from platform →**
+(a link to `/settings?setting=<key>`); keys at the built-in default carry only the DEFAULT badge. Per-mode keys
+(`modes.dev.*`, `network.test.*`, `run_as.merge`, …) are rows of their own, so a per-mode override shows on its row.
+Old `?section=models|limits|placement|gates|other` links open General with Advanced on. `?setting=<key>` on either
+page scrolls to the key (opening Advanced when it is not Basic) and flashes the row with a short accent wash
+(`.vm-flash`).
+
 - **First-run setup** (`SetupWizard`, `SetupPhone`): centered flow, no app chrome. `SetupStepper` (done = green check,
   current = accent number) for setup code → owner password → tools to preinstall → git provider. Step 3 (drawn):
   preset chips (Recommended / Minimal / None / Custom), live size total "≈ 1.3 GB per node", catalog grouped by

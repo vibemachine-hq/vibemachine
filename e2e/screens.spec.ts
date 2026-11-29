@@ -1033,6 +1033,22 @@ test('settings: Basic shows few settings, Advanced the rest, a preset stages its
   await check(page, w, info, 'settings-general-advanced');
 });
 
+test('project settings: grouped settings, a jump to an Advanced key opens Advanced and highlights it (task 550)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/settings?setting=stall.cooldown_minutes`);
+  await settle(page);
+  await expect(
+    page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }),
+  ).toHaveAttribute('aria-checked', 'true');
+  const row = page.locator('[data-setting="stall.cooldown_minutes"]');
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveClass(/vm-flash/);
+  await expect(page.getByRole('region', { name: 'How agents work' })).toBeVisible();
+  await check(page, w, info, 'project-settings-jump');
+});
+
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);

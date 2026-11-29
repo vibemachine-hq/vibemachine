@@ -162,7 +162,6 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('overridden here');
     expect(html).toContain('title="Reset to inherited"');
     expect(html).toContain('data-control="effort"');
-    expect(html).toContain('built-in default');
     // Advanced (also what the old ?section=limits links open) shows the global budget as inherited, with a link.
     const adv = render('/projects/shop/settings?section=limits');
     expect(adv).toContain('budget.daily_usd');
