@@ -1,12 +1,21 @@
 /**
  * The master's safety guard for provisioning commands (SPEC §17.36 safety rules, task 509). Best effort by design —
  * the skill keeps the agent to the plan — but it makes the hard rules hold against a careless agent:
- * - before the owner approved the plan, only commands that **inspect** the machine run (`mutatesMachine` false);
+ * - before the owner approved the plan, only commands that **inspect** the machine run (`mutatesMachine` false): an
+ *   allowlist of reading tools in reading forms (`provision-inspect.ts`, task 520), so anything unknown is a change;
  * - commands that can cut remote access (`network`), touch disks (`disk`) or the kernel/bootloader/drivers (`kernel`)
  *   run only inside a step the owner approved **for that danger**.
  * Reading (cat /etc/ssh/sshd_config, `iptables -L`, `lsblk`, `ip addr`) is never a danger; changing is.
  */
+import { posix } from 'node:path';
 import type { ProbeCommand, ProvisionDanger } from '@vibem/shared';
+import { inspectsOnly } from './provision-inspect.js';
+import { parseShell, quoteArgv, type ShellWord } from './provision-shell.js';
+
+/** The command as a shell script (argv words quoted). */
+function scriptOf(c: ProbeCommand): string {
+  return 'argv' in c ? quoteArgv(c.argv) : c.script;
+}
 
 /** The command as one text (argv joined; scripts as written). */
 export function commandText(c: ProbeCommand): string {
@@ -64,7 +73,10 @@ const MUTATING: RegExp[] = [
   /\bsystemctl\s+(--\S+\s+)*(enable|disable|start|stop|restart|reload|try-restart|mask|unmask|daemon-reload|set-default|isolate|kill|edit|link|preset|reboot|poweroff|halt|suspend|hibernate)\b/,
   /\bservice\s+\S+\s+(start|stop|restart|reload)\b/,
   /(^|[;&|\s(])(reboot|shutdown|poweroff|halt)(\s|$|;)/m,
-  /\b(useradd|userdel|usermod|adduser|deluser|groupadd|groupdel|groupmod|gpasswd|chpasswd|chsh|visudo|passwd)\b/,
+  new RegExp(
+    `${CMD}(useradd|userdel|usermod|adduser|deluser|groupadd|groupdel|groupmod|gpasswd|chpasswd|chsh|visudo|passwd)\\b`,
+    'm',
+  ),
   /(^|[;&|\s(`])(kill|pkill|killall)\s/m,
   /(^|[;&|\s(`])(mount|umount|losetup|swapon|swapoff)\s+(?!-l\b|--list\b|-a\s*$|--show\b)[^|;&\s]/m,
   // Running a script file (its text is not inspectable): `bash /tmp/setup.sh`, `sh ./install.sh`, `python3 x.py`,
@@ -95,13 +107,64 @@ const MUTATING: RegExp[] = [
   /\b(docker|podman)\s+(run|create|rm|rmi|start|stop|restart|kill|pull|push|build|load|import|exec|update|prune|network\s+(create|rm|connect|disconnect)|volume\s+(create|rm)|system\s+prune|image\s+(rm|prune|pull)|compose\s+\S*\s*(up|down|rm|pull|build|start|stop|restart))\b/,
 ];
 
+/** Packages remote access depends on (removing one is a `network` danger). */
+const ACCESS_PACKAGES =
+  '(openssh-server|openssh|ssh|sshd|network-manager|NetworkManager|netplan(\\.io)?|systemd-networkd|ifupdown|dhcpcd5?|isc-dhcp-client|wpasupplicant|tailscale|wireguard(-tools)?)';
+
 /** Paths whose change is a danger, by kind. */
 const DANGER_PATHS: Record<ProvisionDanger, RegExp> = {
   network:
-    /\/etc\/(ssh|network|netplan|NetworkManager|systemd\/network|resolv\.conf|hosts\.allow|hosts\.deny|pam\.d|wireguard|iptables|nftables\.conf|ufw|firewalld)\b|authorized_keys/,
+    /\/etc\/(ssh|network|netplan|NetworkManager|systemd\/network|resolv\.conf|hosts\.allow|hosts\.deny|pam\.d|wireguard|iptables|nftables\.conf|ufw|firewalld)\b|authorized_keys|\/\.ssh\b/,
   disk: /\/etc\/(fstab|crypttab|mdadm|lvm)\b|\/dev\/(sd|nvme|vd|xvd|hd|mmcblk|md|dm-|mapper)/,
   kernel:
     /\/boot\/|\/etc\/(default\/grub|grub\.d|modprobe\.d|modules-load\.d|modules\b|sysctl|kernel|dracut|mkinitcpio|initramfs-tools)/,
+};
+
+/**
+ * Concrete danger paths, for globs (`rm -rf /etc/ss*`) and recursive changes of a parent (`rm -rf /etc`), which the
+ * path patterns above cannot see. Kept in step with `DANGER_PATHS`.
+ */
+const DANGER_PATH_LIST: Record<ProvisionDanger, string[]> = {
+  network: [
+    '/etc/ssh',
+    '/etc/network',
+    '/etc/netplan',
+    '/etc/NetworkManager',
+    '/etc/systemd/network',
+    '/etc/resolv.conf',
+    '/etc/hosts.allow',
+    '/etc/hosts.deny',
+    '/etc/pam.d',
+    '/etc/wireguard',
+    '/etc/iptables',
+    '/etc/nftables.conf',
+    '/etc/ufw',
+    '/etc/firewalld',
+    '/root/.ssh',
+  ],
+  disk: [
+    '/etc/fstab',
+    '/etc/crypttab',
+    '/etc/mdadm',
+    '/etc/lvm',
+    '/dev/sda',
+    '/dev/nvme0',
+    '/dev/vda',
+    '/dev/mmcblk0',
+    '/dev/mapper',
+  ],
+  kernel: [
+    '/boot',
+    '/etc/default/grub',
+    '/etc/grub.d',
+    '/etc/modprobe.d',
+    '/etc/modules-load.d',
+    '/etc/modules',
+    '/etc/sysctl.conf',
+    '/etc/sysctl.d',
+    '/etc/kernel',
+    '/etc/initramfs-tools',
+  ],
 };
 
 /** Tools/subcommands that are a danger by themselves (only their changing forms). */
@@ -122,7 +185,10 @@ const DANGER_COMMANDS: Record<ProvisionDanger, RegExp[]> = {
     /\b(kill|pkill|killall)\s+(-\S+\s+)*(.*\s)?\S*(ssh|network|NetworkManager|networkd|resolved|wpa_supplicant|dhclient|dhcpcd|tailscale|zerotier|wg-quick|connman|systemd-networkd)/,
     /\bkill\s+(-\S+\s+)*(-1|1)\b|\b(pkill|killall)\s+(-\S+\s+)*(-u\s+\S+\s*$|systemd|init)\b/m,
     // Removing what remote access depends on.
-    /\b(remove|purge|erase|autoremove|del|rm|uninstall|-R\S*)\s+(.*\s)?(openssh-server|openssh|ssh|sshd|network-manager|NetworkManager|netplan(\.io)?|systemd-networkd|ifupdown|dhcpcd5?|isc-dhcp-client|wpasupplicant|tailscale|wireguard(-tools)?)(\s|$)/m,
+    new RegExp(
+      `(\\b(remove|purge|erase|autoremove|del|rm|uninstall)|\\s(-R\\S*|-r|-P|-e))\\s+(.*\\s)?${ACCESS_PACKAGES}(\\s|$)`,
+      'm',
+    ),
     // Traffic control and NIC settings.
     /\btc\s+(-\S+\s+)*(qdisc|class|filter)\s+(add|del|delete|change|replace|link)\b/,
     /\bethtool\s+(.*\s)?(-[sAGKLCNEeuWf]\b|--(change|pause|coalesce|offload|features|set-\S+|reset|flash|change-eeprom|config-nfc|config-ntuple))/,
@@ -181,19 +247,118 @@ function changes(cleaned: string, depth = 0): boolean {
 
 /** Whether the command changes the machine (anything beyond inspecting it). */
 export function mutatesMachine(c: ProbeCommand): boolean {
-  return changes(judged(c)) || commandDangers(c).length > 0;
+  return !inspectsOnly(scriptOf(c)) || changes(judged(c)) || commandDangers(c).length > 0;
 }
 
 /** The dangers the command carries (empty for inspection and ordinary installs). */
 export function commandDangers(c: ProbeCommand): ProvisionDanger[] {
   const cleaned = judged(c);
   // A danger path counts only when the command changes something (reading /etc/ssh/sshd_config is inspection).
-  const changing = changes(cleaned);
+  const changing = changes(cleaned) || !inspectsOnly(scriptOf(c));
+  const paths = changing ? pathsOf(scriptOf(c)) : null;
   const out: ProvisionDanger[] = [];
   for (const kind of ['network', 'disk', 'kernel'] as const) {
-    if (DANGER_COMMANDS[kind].some((r) => r.test(cleaned)) || (changing && DANGER_PATHS[kind].test(cleaned))) {
+    if (
+      DANGER_COMMANDS[kind].some((r) => r.test(cleaned)) ||
+      (changing && (DANGER_PATHS[kind].test(cleaned) || pathDanger(kind, paths)))
+    ) {
       out.push(kind);
     }
   }
   return out;
+}
+
+/** The paths a script names, as the shell sees them (quotes removed, `cd` followed, normalized), per command. */
+interface NamedPath {
+  path: string;
+  glob: boolean;
+  /** The command removes, moves or recursively changes what it names (a parent directory then counts). */
+  recursive: boolean;
+}
+
+const RECURSIVE_CHANGE: Record<string, (args: string[]) => boolean> = {
+  rm: (a) => a.some((v) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(v)),
+  mv: () => true,
+  chmod: (a) => a.some((v) => /^-[a-zA-Z]*R|^--recursive$/.test(v)),
+  chown: (a) => a.some((v) => /^-[a-zA-Z]*R|^--recursive$/.test(v)),
+  chgrp: (a) => a.some((v) => /^-[a-zA-Z]*R|^--recursive$/.test(v)),
+  find: (a) => a.some((v) => /^-(delete|exec|execdir)$/.test(v)),
+  shred: () => true,
+  rsync: (a) => a.some((v) => v.startsWith('--delete')),
+};
+
+function pathsOf(script: string, depth = 0): NamedPath[] {
+  const parsed = depth < 4 ? parseShell(script) : null;
+  if (!parsed) return [];
+  const out: NamedPath[] = [];
+  let cwd: string | null = null;
+  for (const { words } of parsed.commands) {
+    const values = words.filter((w) => !w.dynamic || w.value.startsWith('/')).map((w: ShellWord) => w.value);
+    let at = values.findIndex((v) => !/^([A-Za-z_]\w*=|sudo$|env$|nice$|nohup$|exec$|xargs$|-)/.test(v));
+    if (at < 0) at = values.length;
+    const name = posix.basename(values[at] ?? '');
+    const args = values.slice(at + 1);
+    const recursive = RECURSIVE_CHANGE[name]?.(args) ?? false;
+    for (const v of args) {
+      if (v.startsWith('-') || v.startsWith('~') || v.includes('$')) continue;
+      const abs = v.startsWith('/') ? v : cwd && /^[\w.]/.test(v) ? `${cwd}/${v}` : null;
+      if (abs) out.push({ path: posix.normalize(abs).replace(/(.)\/$/, '$1'), glob: /[*?[]/.test(v), recursive });
+    }
+    if (name === 'cd' || name === 'pushd') {
+      const target = args.find((v) => !v.startsWith('-'));
+      cwd = target?.startsWith('/')
+        ? posix.normalize(target)
+        : target && cwd && /^[\w.]/.test(target)
+          ? posix.normalize(`${cwd}/${target}`)
+          : null;
+    }
+    // Nested shells: their own paths (and `cd`s).
+    if (/^(ba|da|z|k|a)?sh$/.test(name)) {
+      const c = args.findIndex((v) => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(v));
+      if (c >= 0 && args[c + 1] !== undefined) out.push(...pathsOf(args[c + 1]!, depth + 1));
+    }
+  }
+  for (const sub of parsed.substitutions) out.push(...pathsOf(sub, depth + 1));
+  return out;
+}
+
+/** A shell glob as an anchored regular expression. */
+function globRegex(glob: string): RegExp {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i]!;
+    if (ch === '*') re += '[^/]*';
+    else if (ch === '?') re += '[^/]';
+    else if (ch === '[') {
+      const end = glob.indexOf(']', i + 2);
+      if (end < 0) re += '\\[';
+      else {
+        re += `[${glob
+          .slice(i + 1, end)
+          .replace(/^!/, '^')
+          .replace(/\\/g, '\\\\')}]`;
+        i = end;
+      }
+    } else re += ch.replace(/[.+^${}()|\\]/g, '\\$&');
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** Whether a named path is, matches by glob, or (for recursive changes) contains a danger path of this kind. */
+function pathDanger(kind: ProvisionDanger, paths: NamedPath[] | null): boolean {
+  if (!paths?.length) return false;
+  return paths.some((p) =>
+    DANGER_PATH_LIST[kind].some((d) => {
+      if (DANGER_PATHS[kind].test(p.path)) return true;
+      const parents = d.split('/').map((_, i, parts) => parts.slice(0, i + 1).join('/') || '/');
+      if (p.glob) {
+        // A glob as deep as the danger path or deeper: its leading segments must match it; shallower: a parent.
+        const segs = p.path.split('/');
+        const depth = d.split('/').length;
+        if (segs.length >= depth) return globRegex(segs.slice(0, depth).join('/')).test(d);
+        return p.recursive && parents.some((x) => globRegex(p.path).test(x));
+      }
+      return p.recursive && (p.path === '/' || d.startsWith(`${p.path}/`));
+    }),
+  );
 }
