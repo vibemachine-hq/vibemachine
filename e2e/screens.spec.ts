@@ -978,15 +978,12 @@ test('accounts: Today column, 14-day token bars and the + Account dialog (task 3
   await page.getByRole('button', { name: 'Account', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
-  // A Codex subscription logs in per node: no vault-secret option (the API refuses one).
-  await dialog.getByLabel('Provider').selectOption('codex');
-  await expect(dialog.getByRole('radio')).toHaveCount(1);
-  await dialog.getByLabel('Provider').selectOption('claude');
-  await expect(dialog.getByRole('radio')).toHaveCount(2);
+  // The wizard (task 527): method first; a pasted token is required before Add.
+  await dialog.getByRole('listitem').filter({ hasText: 'Claude subscription' }).click();
   await dialog.getByLabel('Name').fill('claude-alt');
   await expect(dialog.getByRole('button', { name: 'Add account' })).toBeDisabled();
   await check(page, w, info, 'accounts-add-dialog');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
   await expect(dialog).toHaveCount(0);
 });
 

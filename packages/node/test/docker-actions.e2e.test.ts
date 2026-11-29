@@ -298,10 +298,10 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 21 (task 480) only adds terminal.*, which the master sends to protocol ≥ 21 only.
-    expect(PROTOCOL_VERSION - 1).toBe(20);
+    // Protocol 22 (tasks 541, 537) only adds account.probe and attachments, sent to protocol ≥ 22 only.
+    expect(PROTOCOL_VERSION - 1).toBe(21);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(20);
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(21);
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
     await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({ statusCode: 502 });
   });
