@@ -3,11 +3,14 @@
  * through `GET|PATCH /preferences`): reorder by dragging (pointer, long-press on touch; the board's drag hook, task
  * 535) or Alt+↑/↓. Below them the other active and paused projects — recently opened in this browser first, then the
  * ones with a live run, then by priority — capped to what fits, with "All projects (N)". Every row: status dot, name,
- * open-inbox badge, the live run's mode. Right-click (or Shift+F10 / the context-menu key) opens Pin/Unpin, Move up/down,
- * Board and Settings. The collapsed rail shows the pinned projects as initials with tooltips.
+ * open-inbox badge, the live run's mode, and a pin/unpin button (on hover/focus; always shown on touch screens). Right-click,
+ * a long press on touch (unpinned rows; pinned rows drag) or Shift+F10 / the context-menu key opens Pin/Unpin, Move
+ * up/down, Board and Settings. The collapsed rail shows the pinned projects as initials with tooltips. The recent order
+ * is read once per page load (task VM-47): opening projects from the sidebar never moves its rows.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { InboxItem, Project, Run } from '@vibem/shared';
+import { Pin, PinOff } from 'lucide-react';
 import {
   useCallback,
   useEffect,
@@ -15,10 +18,11 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api.js';
-import { usePointerDrag } from '../ui/dnd.js';
+import { LONG_PRESS_MS, TOUCH_SLOP, usePointerDrag } from '../ui/dnd.js';
 import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
 import { useProjects } from '../ui/projects.js';
 import { badgeText } from './nav.js';
@@ -165,6 +169,51 @@ interface MenuState {
 
 const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}`;
 
+/**
+ * A touch long press on a row (task VM-47): opens the item menu where the browser has no long-press context menu (iOS),
+ * and swallows the click that follows it. Moving the finger first (scrolling) cancels it.
+ */
+function useLongPress<T>(onLong: (item: T, x: number, y: number) => void) {
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const fired = useRef(false);
+  const cancel = useCallback(() => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  }, []);
+  useEffect(() => cancel, [cancel]);
+  return {
+    bind: (item: T) => ({
+      onPointerDown: (e: ReactPointerEvent<HTMLElement>) => {
+        fired.current = false;
+        if (e.pointerType !== 'touch') return;
+        cancel();
+        const { clientX: x, clientY: y } = e;
+        press.current = {
+          x,
+          y,
+          timer: setTimeout(() => {
+            press.current = null;
+            fired.current = true;
+            onLong(item, x, y);
+          }, LONG_PRESS_MS + 100),
+        };
+      },
+      onPointerMove: (e: ReactPointerEvent<HTMLElement>) => {
+        const p = press.current;
+        if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > TOUCH_SLOP) cancel();
+      },
+      onPointerUp: cancel,
+      onPointerCancel: cancel,
+    }),
+    /** True (once) when the click belongs to a long press that opened the menu. */
+    consumeClick: () => {
+      const was = fired.current;
+      fired.current = false;
+      return was;
+    },
+  };
+}
+
 export function SidebarProjects({
   pathname,
   space,
@@ -186,8 +235,11 @@ export function SidebarProjects({
   const prefs = usePreferences();
   const inbox = useOpenInboxByProject();
   const pins = usePins();
+  // Read once per page load (task VM-47): clicking projects in the sidebar must not reorder it under the pointer.
+  const [recent] = useState(() => recentProjects());
   const [menu, setMenu] = useState<MenuState | null>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
+  const longPress = useLongPress<SidebarProject>((project, x, y) => setMenu({ project, x, y }));
   const refocus = useRef<string | null>(null);
   const zone = useRef<HTMLUListElement>(null);
   const dnd = usePointerDrag<SidebarProject>((p, hit) => {
@@ -212,7 +264,7 @@ export function SidebarProjects({
   const counts = inbox.data ?? {};
   const currentMatch = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
   const open = currentMatch ? decodeURIComponent(currentMatch) : null;
-  const opts = { pinned: prefs.data?.pinned_projects ?? [], recent: recentProjects() };
+  const opts = { pinned: prefs.data?.pinned_projects ?? [], recent };
   const first = sidebarProjects(projects.data, runs.data, SIDEBAR_PROJECTS, open, opts);
   const pinned = first.pinned;
   const pinnedIds = new Set(pinned.map((p) => p.id));
@@ -267,12 +319,16 @@ export function SidebarProjects({
             <li key={p.id}>
               <Link
                 to={`${projectHref(p.slug)}/board`}
-                className={`${navClass(active, true)} text-[12px] font-semibold`}
+                className={`${navClass(active, true)} text-[12px] font-semibold [-webkit-touch-callout:none]`}
                 aria-current={active ? 'page' : undefined}
                 aria-label={`${p.name} (pinned, ${p.dot === 'green' ? `${p.meta} run active` : p.meta})`}
                 title={p.name}
                 data-pinned-rail={p.slug}
                 onContextMenu={onContext(p)}
+                {...longPress.bind(p)}
+                onClick={(e) => {
+                  if (longPress.consumeClick()) e.preventDefault();
+                }}
                 onKeyDown={(e) => keyMenu(p, e)}
               >
                 {active && (
@@ -307,42 +363,60 @@ export function SidebarProjects({
   const row = (p: SidebarProject, opts: { pinned: boolean; index?: number }) => {
     const active = isActive(p.slug);
     return (
-      <Link
-        to={`${projectHref(p.slug)}/board`}
-        className={`${navClass(active, false)} ${opts.pinned ? 'touch-manipulation' : ''}`}
-        aria-current={active ? 'page' : undefined}
-        title={p.name}
-        draggable={false}
-        onContextMenu={onContext(p)}
-        {...(opts.pinned
-          ? {
-              'data-drag-item': p.id,
-              'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
-              onPointerDown: dnd.bind(p, p.id).onPointerDown,
-              onClick: (e: ReactMouseEvent) => {
-                if (dnd.consumeClick()) e.preventDefault();
-              },
-            }
-          : {})}
-        onKeyDown={(e) => {
-          if (keyMenu(p, e)) return;
-          if (!opts.pinned || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
-          e.preventDefault();
-          const to = (opts.index ?? 0) + (e.key === 'ArrowUp' ? -1 : 1);
-          if (to < 0 || to >= pinned.length) return;
-          refocus.current = p.id;
-          pins.move(p.id, to);
-        }}
-      >
-        <span
-          className="mx-[5px] size-2 shrink-0 rounded-full"
-          style={{ background: `var(--${p.dot})` }}
-          aria-label={p.dot === 'green' ? 'run active' : p.meta}
-        />
-        <span className="min-w-0 flex-1 truncate">{p.name}</span>
-        {counts[p.id] ? <Badge n={counts[p.id]} small /> : null}
-        <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">{p.meta}</span>
-      </Link>
+      <div className="group/row relative" data-sidebar-project={p.slug}>
+        <Link
+          to={`${projectHref(p.slug)}/board`}
+          className={`${navClass(active, false)} touch-manipulation [-webkit-touch-callout:none] pointer-coarse:pr-11`}
+          aria-current={active ? 'page' : undefined}
+          title={p.name}
+          draggable={false}
+          onContextMenu={onContext(p)}
+          {...(opts.pinned
+            ? {
+                'data-drag-item': p.id,
+                'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
+                onPointerDown: dnd.bind(p, p.id).onPointerDown,
+                onClick: (e: ReactMouseEvent) => {
+                  if (dnd.consumeClick()) e.preventDefault();
+                },
+              }
+            : {
+                ...longPress.bind(p),
+                onClick: (e: ReactMouseEvent) => {
+                  if (longPress.consumeClick()) e.preventDefault();
+                },
+              })}
+          onKeyDown={(e) => {
+            if (keyMenu(p, e)) return;
+            if (!opts.pinned || !e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+            e.preventDefault();
+            const to = (opts.index ?? 0) + (e.key === 'ArrowUp' ? -1 : 1);
+            if (to < 0 || to >= pinned.length) return;
+            refocus.current = p.id;
+            pins.move(p.id, to);
+          }}
+        >
+          <span
+            className="mx-[5px] size-2 shrink-0 rounded-full"
+            style={{ background: `var(--${p.dot})` }}
+            aria-label={p.dot === 'green' ? 'run active' : p.meta}
+          />
+          <span className="min-w-0 flex-1 truncate">{p.name}</span>
+          {counts[p.id] ? <Badge n={counts[p.id]} small /> : null}
+          <span className="w-11 shrink-0 truncate text-right font-mono text-[11px] text-tx3">{p.meta}</span>
+        </Link>
+        <button
+          type="button"
+          data-pin-toggle={p.slug}
+          aria-label={opts.pinned ? `Unpin ${p.name}` : `Pin ${p.name}`}
+          title={opts.pinned ? 'Unpin' : 'Pin to the top'}
+          aria-pressed={opts.pinned}
+          className="absolute top-1/2 right-1 hidden size-7 -translate-y-1/2 items-center justify-center rounded-md bg-s2 text-tx3 group-has-[a:focus-visible]/row:flex group-hover/row:flex hover:bg-s3 hover:text-tx focus-visible:flex pointer-coarse:flex pointer-coarse:size-9 pointer-coarse:bg-transparent"
+          onClick={() => pins.toggle(p.id)}
+        >
+          {opts.pinned ? <PinOff size={14} aria-hidden="true" /> : <Pin size={14} aria-hidden="true" />}
+        </button>
+      </div>
     );
   };
 

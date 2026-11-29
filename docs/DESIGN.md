@@ -52,8 +52,10 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 - **Shell**: left sidebar 232 px (logo, nav, pinned project list, "Global controller" button at the bottom) + main.
   Projects (task 539): "Pinned" group (owner's order, drag or Alt+↑/↓ to reorder, dashed accent slot while dragging,
   context menu Pin/Unpin · Move up/down · Open board · Project settings), then "Recent" + "All projects (N)"; rows =
-  status dot, name, open-inbox badge, run mode. The rail shows pinned projects as initials (12 px semibold, status dot
-  bottom-right, name in the tooltip) below a short divider.
+  status dot, name, open-inbox badge, run mode, and a 28 px pin/unpin button over the right end on hover or keyboard
+  focus (always shown, 36 px, on touch screens; VM-47). A touch long press opens the context menu (pinned rows: long
+  press drags). The recent order is read once per page load, so opening projects never moves a row. The rail shows
+  pinned projects as initials (12 px semibold, status dot bottom-right, name in the tooltip) below a short divider.
   The sidebar collapses to a 56 px **icon rail** by the user's toggle — one remembered state (localStorage) for every
   page, default rail below 1100 px window width; pages never switch it themselves (that made the layout jump, owner
   2026-11-27, task 369). Fixed widths, no width animation, badges absolutely positioned, nav icons 18 px in both states. Below 768 px: no sidebar, **bottom tab bar** (Dashboard, Inbox ·N,

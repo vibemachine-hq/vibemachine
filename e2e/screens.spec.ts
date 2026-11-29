@@ -819,7 +819,8 @@ test('sidebar: same width and icon boxes on every page, both states, no layout s
   const measure = () =>
     page.evaluate(() => {
       const nav = document.querySelector('nav[aria-label="Main"]') as HTMLElement;
-      const icons = [...nav.querySelectorAll('svg')].map((s) => {
+      // The sidebar rows' pin buttons (VM-47) are not nav icons.
+      const icons = [...nav.querySelectorAll('svg:not([data-pin-toggle] svg)')].map((s) => {
         const r = s.getBoundingClientRect();
         return `${Math.round(r.width)}x${Math.round(r.height)}`;
       });
@@ -1004,6 +1005,114 @@ test('pins: pin from the header and the list menu, drag + keyboard reorder synce
     ]);
     await page.screenshot({ path: join(SHOTS, info.project.name, 'pins-rail.png') });
     await page.evaluate(() => localStorage.setItem('vm-rail', '0'));
+  } finally {
+    await setPins(page, before.pinned_projects);
+  }
+  expect(w.problems).toEqual([]);
+});
+
+/** Slugs of the sidebar's unpinned project rows, top to bottom. */
+const recentSlugs = (page: Page) =>
+  page
+    .locator('nav[aria-label="Main"] [data-sidebar-project]:not([data-pinned] *)')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-sidebar-project')!));
+
+test('sidebar: clicking projects never reorders them; pin/unpin from the row button and a long press (VM-47)', async ({
+  page,
+  browser,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the sidebar is desktop only (phone pins via the Projects list menu)');
+  const w = watch(page);
+  const before = await api<{ pinned_projects: string[] }>(page, '/preferences');
+  try {
+    await setPins(page, []);
+    await page.goto(`${base()}/`);
+    await page.evaluate(() => localStorage.removeItem('vm-recent-projects'));
+    await page.reload();
+    await settle(page);
+    const order = await recentSlugs(page);
+    expect(order.length, 'sidebar projects').toBeGreaterThanOrEqual(3);
+    // Open the last, then the middle, then the first row: nothing moves (the recent order is read once per load).
+    for (const slug of [order.at(-1)!, order[1]!, order[0]!]) {
+      await page.locator(`nav[aria-label="Main"] [data-sidebar-project="${slug}"] > a`).click();
+      await expect(page).toHaveURL(new RegExp(`/projects/${slug}/board`));
+      await settle(page);
+      expect(await recentSlugs(page), `after opening ${slug}`).toEqual(order);
+    }
+
+    // The pin button appears on hover and pins; on the pinned row it unpins.
+    const row = page.locator(`nav[aria-label="Main"] [data-sidebar-project="${order[1]}"]`);
+    const toggle = row.locator('[data-pin-toggle]');
+    await expect(toggle).toBeHidden();
+    await row.hover();
+    await expect(toggle).toBeVisible();
+    mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'sidebar-pin-hover.png') });
+    await toggle.click();
+    await expect.poll(() => pinnedNames(page)).toHaveLength(1);
+    expect(await recentSlugs(page)).not.toContain(order[1]);
+    const pinnedRow = page.locator(`nav[aria-label="Main"] [data-pinned] [data-sidebar-project="${order[1]}"]`);
+    await pinnedRow.hover();
+    await expect(pinnedRow.getByRole('button', { name: /^Unpin / })).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'sidebar-unpin-hover.png') });
+    await pinnedRow.getByRole('button', { name: /^Unpin / }).click();
+    await expect.poll(() => pinnedNames(page)).toEqual([]);
+    // A mouse click leaves no pin button on the clicked row; keyboard focus on the row's link shows it.
+    await page.mouse.move(900, 700);
+    await expect(toggle).toBeHidden();
+    await page.keyboard.press('Shift');
+    await row.locator('> a').focus();
+    await expect(toggle).toBeVisible();
+    await check(page, w, info, 'sidebar-pin-button');
+
+    // A touch tablet (the sidebar from 768 px): the pin button is always shown; a long press opens the item menu.
+    const tablet = await browser.newContext({
+      storageState: process.env.VIBEM_E2E_STATE!,
+      viewport: { width: 1024, height: 768 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    try {
+      const t = await tablet.newPage();
+      const tw = watch(t);
+      await t.goto(`${base()}/`);
+      await t.evaluate(() => localStorage.setItem('vm-rail', '0'));
+      await t.reload();
+      await settle(t);
+      const slug = (await recentSlugs(t))[0]!;
+      const trow = t.locator(`nav[aria-label="Main"] [data-sidebar-project="${slug}"]`);
+      await expect(trow.locator('[data-pin-toggle]')).toBeVisible();
+      const box = (await trow.locator('> a').boundingBox())!;
+      const cdp = await tablet.newCDPSession(t);
+      const point = [{ x: box.x + 40, y: box.y + box.height / 2 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point });
+      await t.waitForTimeout(700);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(t.getByRole('menuitem', { name: 'Pin project' })).toBeVisible();
+      expect(t.url(), 'the long press does not navigate').toBe(`${base()}/`);
+      await t.screenshot({ path: join(SHOTS, info.project.name, 'sidebar-tablet-longpress.png') });
+      await t.getByRole('menuitem', { name: 'Pin project' }).click();
+      await expect.poll(() => pinnedNames(t)).toHaveLength(1);
+      await t.screenshot({ path: join(SHOTS, info.project.name, 'sidebar-tablet-pinned.png') });
+      // The collapsed rail (the default below 1100 px): a long press on a pinned initial opens Unpin.
+      await t.evaluate(() => localStorage.removeItem('vm-rail'));
+      await t.reload();
+      await settle(t);
+      const initial = t.locator('nav[aria-label="Main"] [data-pinned-rail]').first();
+      const ib = (await initial.boundingBox())!;
+      const ip = [{ x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 }];
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: ip });
+      await t.waitForTimeout(700);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(t.getByRole('menuitem', { name: 'Unpin project' })).toBeVisible();
+      await t.screenshot({ path: join(SHOTS, info.project.name, 'sidebar-tablet-rail-longpress.png') });
+      await t.getByRole('menuitem', { name: 'Unpin project' }).click();
+      await expect(t.locator('nav[aria-label="Main"] [data-pinned-rail]')).toHaveCount(0);
+      await t.evaluate(() => localStorage.setItem('vm-rail', '0'));
+      expect(tw.problems).toEqual([]);
+    } finally {
+      await tablet.close();
+    }
   } finally {
     await setPins(page, before.pinned_projects);
   }

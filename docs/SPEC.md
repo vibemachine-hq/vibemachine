@@ -2230,6 +2230,8 @@ same. Today one preference exists: **pinned projects**.
 - **Sidebar**: a "Pinned" group at the top of the project list in the owner's order — reorder by dragging (pointer,
   long-press on touch, the board's drag & drop) or Alt+↑/↓ / the context menu's Move up/down — each row with status dot,
   the live run's mode and the open-inbox badge. Below it "Recent": the other active/paused projects, recently opened in
-  this browser first, then those with a live run, then by priority, capped to what fits, plus "All projects (N)". The
+  this browser first (as of the page load: navigating never reorders the sidebar, VM-47), then those with a live run,
+  then by priority, capped to what fits, plus "All projects (N)". Every row pins/unpins from its own button (hover,
+  keyboard focus, always on touch) or the context menu (right-click, touch long press). The
   collapsed rail shows the pinned projects as initials with the name as tooltip. Phones: pinned projects come first
   in the Projects list (it has no sidebar).
