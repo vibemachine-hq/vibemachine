@@ -17,6 +17,7 @@ type ActionRoute = (typeof routes)[
   | 'rejectTask'
   | 'blockTask'
   | 'reopenTask'
+  | 'unreadyTask'
   | 'cancelTask'];
 
 /** Tasks API (API.md "Tasks and milestones"): CRUD, status actions per role, handoff, assumptions, bulk. */
@@ -95,6 +96,7 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
   action(routes.rejectTask, 'reject');
   action(routes.blockTask, 'block');
   action(routes.reopenTask, 'reopen');
+  action(routes.unreadyTask, 'unready');
   action(routes.cancelTask, 'cancel');
   registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal, expectVersion }) =>
     service.handoff(expectVersion(service.load(params.id)), body.text, who(principal)),

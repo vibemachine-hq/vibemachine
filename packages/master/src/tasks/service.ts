@@ -74,6 +74,7 @@ const FROM: Record<TaskAction, readonly TaskStatus[]> = {
   reject: ['review', 'verified'],
   block: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'waiting'],
   reopen: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
+  unready: ['ready'],
   cancel: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'],
 };
 
@@ -645,6 +646,8 @@ export class TaskService {
         return repos.tasks.update(task.id, { status: 'blocked' });
       case 'reopen':
         return repos.tasks.update(task.id, { status: 'ready', done_at: null, waiting_on: null });
+      case 'unready':
+        return repos.tasks.update(task.id, { status: 'backlog' });
       case 'cancel':
         return repos.tasks.update(task.id, { status: 'cancelled', waiting_on: null });
     }

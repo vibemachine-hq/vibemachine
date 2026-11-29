@@ -283,6 +283,10 @@ describe('task status machine (task 19)', () => {
     const b = await add({ title: 'Idea', status: 'backlog' });
     expect((await act(b.key, 'start')).status).toBe(409);
     expect((await act(b.key, 'reopen')).body.status).toBe('ready');
+    // …and back to the backlog with unready (task 542): ready only, not for runs.
+    expect((await act(b.key, 'unready', dev)).status).toBe(403);
+    expect((await act(b.key, 'unready')).body.status).toBe('backlog');
+    expect((await act(b.key, 'unready')).status).toBe(409);
     expect((await act(b.key, 'done')).body.status).toBe('done');
   });
 

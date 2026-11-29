@@ -185,7 +185,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | GET | /tasks/:id | O C R | `vibem task show <key>` |
 | PATCH | /tasks/:id | O C R | `vibem task set <key> …` |
 | DELETE | /tasks/:id | O C | `vibem task rm <key>` |
-| POST | /tasks/:id/start · /review · /verify · /done · /reject · /block · /reopen · /cancel | per rules¹ | `vibem task <action> <key> [-m note]` |
+| POST | /tasks/:id/start · /review · /verify · /done · /reject · /block · /reopen · /unready · /cancel | per rules¹ | `vibem task <action> <key> [-m note]` |
 | POST | /tasks/:id/handoff `{text}` | R C | `vibem handoff <key> "<text>"` |
 | POST | /tasks/:id/assumptions `{text}` | R | `vibem assume <key> "<text>"` |
 | POST | /tasks/bulk `{ops:[…]}` | O C | `vibem task bulk [-f file.json] < file.json` (JSON `{ops}` or an array; create ops default to `--project`; exit 1 when an op failed) |
@@ -208,7 +208,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   (or → verified + `approval` inbox item when `owner_review`) · `done` review|verified → done (test runs only from
   review without `owner_review`; owner/controller from any open status) · `reject` review|verified → ready,
   attempts+1, note becomes the handoff; at `max_attempts` → blocked + `blocked` inbox item · `block` → blocked +
-  `blocked` inbox item (note = context) · `reopen` any other status (incl. backlog) → ready · `cancel` open → cancelled.
+  `blocked` inbox item (note = context) · `reopen` any other status (incl. backlog) → ready · `unready` ready → backlog (owner/controller; task 542) · `cancel` open → cancelled.
   Illegal move → 409 `invalid_transition`; action not allowed for the run's mode → 403 (merge/chat runs act like dev
   runs). Run-created tasks get `source: agent` (test runs: `test`) whatever the body says; only the owner may set
   `source: owner`. Runs may not change `owner_review`, `max_attempts`, `mode`, `model_override` or `requirements` of

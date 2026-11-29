@@ -202,6 +202,7 @@ const ACTION_OPS = {
   reject: 'rejectTask',
   block: 'blockTask',
   reopen: 'reopenTask',
+  unready: 'unreadyTask',
   cancel: 'cancelTask',
 } as const satisfies Record<TaskAction, string>;
 const ACTION_SUMMARY: Record<TaskAction, string> = {
@@ -212,6 +213,7 @@ const ACTION_SUMMARY: Record<TaskAction, string> = {
   reject: 'back to ready with the note as handoff, attempts+1 (test failed)',
   block: 'block the task (the note becomes the inbox context)',
   reopen: 'back to ready',
+  unready: 'ready → backlog (not picked until ready again)',
   cancel: 'cancel the task',
 };
 

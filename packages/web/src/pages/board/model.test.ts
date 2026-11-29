@@ -98,6 +98,7 @@ function fakeMaster() {
       from: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
       to: () => ({ status: 'ready' }),
     },
+    unready: { from: ['ready'], to: () => ({ status: 'backlog' }) },
     cancel: { from: OPEN, to: () => ({ status: 'cancelled' }) },
   };
   const res = (status: number, data: unknown) => ({
@@ -188,14 +189,16 @@ describe('status moves (task 63)', () => {
     expect(no('ready', 'review')).toBeTruthy();
     expect(no('done', 'blocked')).toBeTruthy();
     expect(no('cancelled', 'done')).toBeTruthy();
-    expect(no('ready', 'backlog')).toContain('backlog');
+    expect(no('in_progress', 'backlog')).toContain('Only ready tasks');
+    // Ready → backlog by dragging below the divider (task 542).
+    expect(moveFor(task({ status: 'ready' }), 'backlog')).toEqual({ ok: true, action: 'unready', note: false });
     expect(no('ready', 'waiting')).toContain('cross-project');
     expect(no('review', 'verified')).toContain('owner review');
     expect(no('ready', 'ready')).toContain('Already');
   });
 
   it('drawer actions: what the owner may do now; verify only with owner review', () => {
-    expect(legalActions(task({ status: 'ready' }))).toEqual(['start', 'done', 'block', 'cancel']);
+    expect(legalActions(task({ status: 'ready' }))).toEqual(['start', 'done', 'unready', 'block', 'cancel']);
     expect(legalActions(task({ status: 'review' }))).toEqual(['done', 'reject', 'reopen', 'block', 'cancel']);
     expect(legalActions(task({ status: 'review', owner_review: true }))).toContain('verify');
     expect(legalActions(task({ status: 'done' }))).toEqual(['reopen']);
@@ -463,9 +466,10 @@ describe('board columns (task 535)', () => {
     expect(columnViews(list, simple, { doneLimit: 2, showAllDone: true })[3]!.tasks).toHaveLength(3);
   });
 
-  it('drops: across the divider backlog → ready reopens; ready → backlog and other illegal moves are refused', () => {
+  it('drops: across the divider backlog → ready reopens, ready → backlog unreadies (task 542); illegal moves refused', () => {
     expect(dropFor(task({ status: 'backlog' }), zone('todo'))).toMatchObject({ ok: true, action: 'reopen' });
-    expect(dropFor(task({ status: 'ready' }), zone('todo:backlog'))).toMatchObject({ ok: false });
+    expect(dropFor(task({ status: 'ready' }), zone('todo:backlog'))).toMatchObject({ ok: true, action: 'unready' });
+    expect(dropFor(task({ status: 'in_progress' }), zone('todo:backlog'))).toMatchObject({ ok: false });
     // Already there: no request, no complaint.
     expect(dropFor(task({ status: 'ready' }), zone('todo'))).toBeNull();
     expect(dropFor(task({ status: 'blocked' }), zone('in_progress'))).toBeNull();
@@ -491,7 +495,7 @@ describe('board columns (task 535)', () => {
   });
 
   it('"Move to…" lists exactly the legal destinations', () => {
-    expect(moveTargets(task({ status: 'ready' }))).toEqual(['in_progress', 'done', 'blocked', 'cancelled']);
+    expect(moveTargets(task({ status: 'ready' }))).toEqual(['backlog', 'in_progress', 'done', 'blocked', 'cancelled']);
     expect(moveTargets(task({ status: 'review', owner_review: true }))).toEqual([
       'ready',
       'verified',

@@ -41,6 +41,7 @@ export const ACTION_FROM: Record<TaskAction, readonly TaskStatus[]> = {
   reject: ['review', 'verified'],
   block: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'waiting'],
   reopen: ['backlog', 'in_progress', 'review', 'verified', 'done', 'blocked', 'waiting', 'cancelled'],
+  unready: ['ready'],
   cancel: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'],
 };
 
@@ -52,6 +53,7 @@ export const ACTION_LABEL: Record<TaskAction, string> = {
   reject: 'Reject',
   block: 'Block',
   reopen: 'Reopen',
+  unready: 'Back to backlog',
   cancel: 'Cancel task',
 };
 
@@ -63,7 +65,7 @@ export const NOTE_ACTIONS: ReadonlySet<TaskAction> = new Set(['block', 'reject']
  * review it equals Mark done).
  */
 export function legalActions(task: Pick<Task, 'status' | 'owner_review'>): TaskAction[] {
-  const order: TaskAction[] = ['start', 'review', 'verify', 'done', 'reject', 'reopen', 'block', 'cancel'];
+  const order: TaskAction[] = ['start', 'review', 'verify', 'done', 'reject', 'reopen', 'unready', 'block', 'cancel'];
   return order.filter((a) => ACTION_FROM[a].includes(task.status) && (a !== 'verify' || task.owner_review));
 }
 
@@ -99,7 +101,9 @@ export function moveFor(task: Pick<Task, 'status' | 'owner_review'>, to: TaskSta
     case 'cancelled':
       return via('cancel');
     case 'backlog':
-      return { ok: false, reason: 'Tasks do not move back to the backlog; reopen makes them ready.' };
+      return from === 'ready'
+        ? via('unready')
+        : { ok: false, reason: 'Only ready tasks go back to the backlog; reopen makes the others ready.' };
     case 'waiting':
       return { ok: false, reason: 'Tasks wait on a cross-project request, not by hand.' };
   }
@@ -595,6 +599,7 @@ const ACTION_OP = {
   reject: 'rejectTask',
   block: 'blockTask',
   reopen: 'reopenTask',
+  unready: 'unreadyTask',
   cancel: 'cancelTask',
 } as const satisfies Record<TaskAction, string>;
 

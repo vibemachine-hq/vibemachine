@@ -72,6 +72,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   rejectTask: { operationId: 'rejectTask', method: 'POST', path: '/tasks/:id/reject', body: true },
   blockTask: { operationId: 'blockTask', method: 'POST', path: '/tasks/:id/block', body: true },
   reopenTask: { operationId: 'reopenTask', method: 'POST', path: '/tasks/:id/reopen', body: true },
+  unreadyTask: { operationId: 'unreadyTask', method: 'POST', path: '/tasks/:id/unready', body: true },
   cancelTask: { operationId: 'cancelTask', method: 'POST', path: '/tasks/:id/cancel', body: true },
   writeHandoff: { operationId: 'writeHandoff', method: 'POST', path: '/tasks/:id/handoff', body: true },
   addAssumption: { operationId: 'addAssumption', method: 'POST', path: '/tasks/:id/assumptions', body: true },

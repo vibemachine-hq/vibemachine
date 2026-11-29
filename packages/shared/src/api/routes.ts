@@ -888,6 +888,16 @@ export const routes = defineRoutes({
     body: TaskActionBody,
     response: Task,
   },
+  unreadyTask: {
+    method: 'POST',
+    path: '/tasks/:id/unready',
+    summary: 'Move a ready task back to the backlog (not picked until it is ready again; task 542)',
+    tags: ['tasks'],
+    scopes: [O, C],
+    params: TaskParams,
+    body: TaskActionBody,
+    response: Task,
+  },
   cancelTask: {
     method: 'POST',
     path: '/tasks/:id/cancel',

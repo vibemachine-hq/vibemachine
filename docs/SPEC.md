@@ -289,6 +289,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   then a dev run's `review` applies the verification at once — `done`, or `verified` + approval with `owner_review`
   (task 51).
 - `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
+- The owner or a controller moves a `ready` task back to `backlog` with `unready` (task 542; on the board: drag it
+  below the To do column's backlog divider); runs cannot.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
   task 532 — the dependency's run branch is already merged, so work goes on and one test run verifies both; merge
