@@ -330,7 +330,7 @@ test('screen accounts: Add account wizard — paste a setup token, test, done (t
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('How does this account sign in?')).toBeVisible();
   await check(page, w, info, 'account-wizard-method');
-  await dialog.getByRole('listitem').filter({ hasText: 'Claude subscription' }).click();
+  await dialog.getByRole('listitem').filter({ hasText: 'Paste a setup token' }).click();
   await expect(dialog.getByRole('textbox', { name: 'Command' })).toHaveValue('claude setup-token');
   await dialog.getByLabel('Setup token').fill('sk-ant-oat01-e2e-wizard-token');
   await dialog.getByLabel('Name').fill(name);
@@ -345,6 +345,77 @@ test('screen accounts: Add account wizard — paste a setup token, test, done (t
   const acc = await api<{ secret: string }>(page, `/accounts/${name}`);
   expect(acc.secret).toBe(`VIBEM_ACCOUNT_${name.toUpperCase().replace(/-/g, '_')}`);
   await expect(page.getByText('sk-ant-oat01-e2e-wizard-token')).toHaveCount(0);
+  await page.request.delete(`${base()}/api/v1/accounts/${name}`);
+});
+
+test('screen accounts: Add account wizard — Claude "Log in here" through a node (task 545)', async ({ page }, info) => {
+  const w = watch(page);
+  const name = `claude-here-${info.project.name}`;
+  const loginId = '01JZ5450000000000000000001';
+  const url =
+    'https://claude.com/cai/oauth/authorize?code=true&client_id=e2e&response_type=code&redirect_uri=https%3A%2F%2F' +
+    'platform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=' +
+    'x'.repeat(43) +
+    '&state=' +
+    'y'.repeat(43);
+  // The node side (claude setup-token in a container) is mocked: the seeded master has no live node.
+  let finished: unknown;
+  let cancelled = 0;
+  await page.route('**/api/v1/accounts/setup-token', (r) =>
+    r.fulfill({
+      json: {
+        login_id: loginId,
+        node_id: '01JZ5450000000000000000NOD',
+        node_name: 'pi5-master',
+        url,
+        expires_at: new Date(Date.now() + 15 * 60_000).toISOString(),
+      },
+    }),
+  );
+  await page.route(`**/api/v1/accounts/setup-token/${loginId}`, async (r) => {
+    if (r.request().method() === 'DELETE') {
+      cancelled++;
+      return r.fulfill({ json: { ok: true } });
+    }
+    finished = r.request().postDataJSON();
+    // Create the account for real (with a fake token) so the Test step has one.
+    const created = await page.request.post(`${base()}/api/v1/accounts`, {
+      data: { provider: 'claude', name, kind: 'subscription', credential: 'sk-ant-oat01-e2e-here' },
+    });
+    return r.fulfill({ json: await created.json() });
+  });
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Account', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('listitem').filter({ hasText: 'Log in here' }).click();
+  await dialog.getByLabel('Name').fill(name);
+  await dialog.getByRole('button', { name: 'Start', exact: true }).click();
+  const open = dialog.getByRole('link', { name: 'Open sign-in page' });
+  await expect(open).toHaveAttribute('href', url);
+  await expect(open).toHaveAttribute('target', '_blank');
+  await expect(dialog).toContainText('Running on pi5-master');
+  await expect(dialog.getByRole('button', { name: 'Finish' })).toBeDisabled();
+  await dialog.getByLabel('Paste the code').fill('e2e-code#state');
+  await check(page, w, info, 'account-wizard-login-here');
+  await dialog.getByRole('button', { name: 'Finish' }).click();
+  await expect(page.getByRole('dialog', { name: `${name} added` })).toBeVisible();
+  expect(finished).toEqual({ code: 'e2e-code#state', create: expect.objectContaining({ name }) });
+  expect(cancelled).toBe(0);
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+  // Re-login of the Claude account defaults to "Log in here"; closing a started login cancels it on the node.
+  await settle(page);
+  await page.getByRole('button', { name: `Replace the credential of ${name}` }).click();
+  const relogin = page.getByRole('dialog');
+  await expect(relogin.getByRole('radio', { name: 'Log in here (recommended)' })).toHaveAttribute(
+    'aria-checked',
+    'true',
+  );
+  await relogin.getByRole('button', { name: 'Start', exact: true }).click();
+  await expect(relogin.getByRole('link', { name: 'Open sign-in page' })).toBeVisible();
+  await check(page, w, info, 'account-relogin-login-here');
+  await relogin.getByRole('button', { name: 'Cancel' }).click();
+  await expect.poll(() => cancelled).toBe(1);
   await page.request.delete(`${base()}/api/v1/accounts/${name}`);
 });
 
@@ -979,7 +1050,7 @@ test('accounts: Today column, 14-day token bars and the + Account dialog (task 3
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   // The wizard (task 527): method first; a pasted token is required before Add.
-  await dialog.getByRole('listitem').filter({ hasText: 'Claude subscription' }).click();
+  await dialog.getByRole('listitem').filter({ hasText: 'Paste a setup token' }).click();
   await dialog.getByLabel('Name').fill('claude-alt');
   await expect(dialog.getByRole('button', { name: 'Add account' })).toBeDisabled();
   await check(page, w, info, 'accounts-add-dialog');

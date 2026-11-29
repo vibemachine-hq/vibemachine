@@ -18,9 +18,12 @@ import { Button } from './controls.js';
 /** Where the token goes: a new Claude subscription account or an existing Claude account (id or name). */
 export type SetupTarget = { create: NonNullable<SetupTokenFinish['create']> } | { account: string };
 
-export const LOGIN_HELP =
-  'A node runs `claude setup-token`; you sign in with your Claude subscription in a new tab and paste the code it ' +
-  'shows. The token goes straight into the vault.';
+export const LOGIN_HELP = (
+  <>
+    A node runs <code className="font-mono text-tx">claude setup-token</code>; you sign in with your Claude subscription
+    in a new tab and paste the code it shows. The token goes straight into the vault.
+  </>
+);
 
 /** The body of `POST /accounts/setup-token/:login_id`. */
 export function finishBody(code: string, target: SetupTarget): SetupTokenFinish {

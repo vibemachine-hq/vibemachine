@@ -50,7 +50,7 @@ export const METHODS: Record<
     kind: 'subscription',
     title: 'Claude subscription — Log in here (recommended)',
     heading: 'Claude subscription',
-    hint: 'A node runs `claude setup-token`; you sign in in a new tab and paste the code.',
+    hint: 'A node runs claude setup-token; you sign in in a new tab and paste the code it shows.',
   },
   'claude-token': {
     provider: 'claude',
@@ -262,16 +262,6 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
       }
     >
       <form className="flex min-w-0 flex-col gap-3" onSubmit={submit}>
-        {login ? (
-          <>
-            <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
-            <SetupTokenLogin
-              target={loginTarget(name, priority, projects)}
-              onDone={added}
-              onFallback={() => setMethod('claude-token')}
-            />
-          </>
-        ) : null}
         {method === 'claude-token' ? (
           <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
             <span>
@@ -378,6 +368,16 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
             </fieldset>
           </div>
         </details>
+        {login ? (
+          <>
+            <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
+            <SetupTokenLogin
+              target={loginTarget(name, priority, projects)}
+              onDone={added}
+              onFallback={() => setMethod('claude-token')}
+            />
+          </>
+        ) : null}
         {create.error ? <p className="text-[12px] text-red">{errorMessage(create.error)}</p> : null}
         <button type="submit" hidden />
       </form>

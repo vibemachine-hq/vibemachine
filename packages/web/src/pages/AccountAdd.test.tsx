@@ -81,7 +81,7 @@ describe('re-login dialog: "Log in here" (task 545)', () => {
     const html = wrap(<CredentialDialog account={account()} onClose={() => {}} />);
     expect(html).toContain('Log in here (recommended)');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Log in here \(recommended\)/);
-    expect(html).toContain('A node runs `claude setup-token`');
+    expect(html).toContain('A node runs <code class="font-mono text-tx">claude setup-token</code>');
     expect(html).toContain('>Start<');
     expect(html).not.toContain('>Save<');
     const key = wrap(<CredentialDialog account={account({ kind: 'api_key' })} onClose={() => {}} />);
