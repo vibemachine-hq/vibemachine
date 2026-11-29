@@ -8,6 +8,7 @@
  * replaced with the segments the wildcards matched (`modes.dev.effort` → `{1}` = `dev`).
  */
 import { z } from 'zod';
+import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { PROVIDERS } from '../schemas/common.js';
 import {
   ConfigSchema,
@@ -1067,6 +1068,69 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'ctrl_enter = Ctrl+Enter sends and Enter adds a line.',
       control: sel(['enter', 'ctrl_enter']),
       basic: true,
+      effect: 'immediate',
+    },
+    'attachments.max_files': {
+      label: 'Attachments per message',
+      description:
+        'How many images and files one chat, controller or steer message may carry (paste, drag & drop or the file ' +
+        'picker). Extra attachments are refused before sending.',
+      control: { kind: 'slider', min: 1, max: ATTACHMENT_MAX_FILES, step: 1 },
+      unit: 'files',
+      effect: 'immediate',
+      related: ['attachments.total_max_mb'],
+    },
+    'attachments.image_types': {
+      label: 'Image types sent as images',
+      description:
+        'Pasted or attached images of these types go to the agent as image input (Claude image blocks, Codex ' +
+        '--image); other images are saved into the workspace like any file.',
+      control: chips(ATTACHMENT_IMAGE_TYPES),
+      effect: 'immediate',
+    },
+    'attachments.image_max_px': {
+      label: 'Image size limit (longest side)',
+      description:
+        'The browser scales larger images down to this many pixels on the longest side before sending, so they ' +
+        'stay within what the providers accept and cost fewer tokens.',
+      control: { kind: 'slider', min: 256, max: 8000, step: 64 },
+      unit: 'px',
+      effect: 'immediate',
+      related: ['attachments.image_max_mb'],
+    },
+    'attachments.image_max_mb': {
+      label: 'Largest image',
+      description:
+        'Largest image after downscaling; the browser re-encodes images until they fit, the master refuses bigger ' +
+        'ones (413).',
+      control: { kind: 'number', min: 0.1, max: ATTACHMENT_TOTAL_MAX_MB },
+      unit: 'MB',
+      effect: 'immediate',
+    },
+    'attachments.file_max_mb': {
+      label: 'Largest file',
+      description:
+        'Largest non-image attachment (logs, PDFs, archives). Files are saved into the session workspace under ' +
+        'attachments/<date>/ and named in the message.',
+      control: { kind: 'number', min: 0.1, max: ATTACHMENT_TOTAL_MAX_MB },
+      unit: 'MB',
+      effect: 'immediate',
+    },
+    'attachments.total_max_mb': {
+      label: 'All attachments of a message',
+      description:
+        'Upper limit for the attachments of one message together; a message above it is refused before anything is ' +
+        'stored.',
+      control: { kind: 'number', min: 0.1, max: ATTACHMENT_TOTAL_MAX_MB },
+      unit: 'MB',
+      effect: 'immediate',
+    },
+    'attachments.file_types': {
+      label: 'Accepted file types',
+      description:
+        'Mime patterns of files you may attach, e.g. text/*, application/pdf, application/zip; */* accepts any ' +
+        'file. Text files are redacted with the log redaction rules before they are saved or sent.',
+      control: chips(),
       effect: 'immediate',
     },
   }),
