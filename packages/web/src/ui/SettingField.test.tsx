@@ -7,7 +7,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow } from './config.js';
-import { describeCron, resolveSetting, SettingField, SettingInput, splitDuration } from './SettingField.js';
+import { describeCron, firstValue, resolveSetting, SettingField, SettingInput, splitDuration } from './SettingField.js';
 
 const wrap = (node: ReactNode) =>
   renderToString(
@@ -139,22 +139,28 @@ describe('helpers', () => {
 });
 
 describe('nullable settings switched on (task 558)', () => {
-  // The on/off toggle in front of a nullable number starts from `control.min ?? 1` when the default is null
-  // (firstValue in SettingField.tsx). For `budget.daily_usd` / `budget.per_run_usd` the control is num(0) but the
-  // schema is positive(), so switching on stages 0, the row shows "Too small: expected number to be >0" and the
-  // switch stays off: a budget cannot be set from Settings.
-  it.fails('the first value of every nullable number/slider passes its schema', () => {
+  // The on/off toggle in front of a nullable number/slider stages firstValue() when the default is null; it must pass
+  // the schema, or the row shows an error and the switch stays off (budget.daily_usd / per_run_usd were num(0) while
+  // the schema is positive()).
+  it('the first value of every nullable number/slider passes its schema', () => {
     const bad: string[] = [];
     for (const e of settingsIndex()) {
       if (e.path.includes('*') || !settingNullable(e.path)) continue;
       const c = e.meta.control;
       if (e.default !== null && e.default !== undefined) continue;
-      let first: unknown;
-      if (c.kind === 'number') first = c.min ?? 1;
-      else if (c.kind === 'slider') first = c.min;
-      else continue;
+      if (c.kind !== 'number' && c.kind !== 'slider') continue;
+      const first = firstValue(c, e.default);
       if (validateSetting(e.path, first) !== null) bad.push(`${e.path}=${String(first)}`);
     }
     expect(bad).toEqual([]);
+  });
+
+  it('the budgets start at a sensible USD amount and show the number input once on', () => {
+    const daily = resolveSetting('budget.daily_usd', null);
+    expect(firstValue(daily.control, null)).toBe(10);
+    expect(firstValue(resolveSetting('budget.per_run_usd', null).control, null)).toBe(2);
+    const html = wrap(<SettingInput path="budget.daily_usd" meta={daily} value={10} onChange={() => undefined} />);
+    expect(html).toMatch(/<input[^>]*type="number"[^>]*value="10"/);
+    expect(html).toContain('USD');
   });
 });

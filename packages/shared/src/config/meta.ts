@@ -108,7 +108,13 @@ export type SettingControl =
   | { kind: 'switch' }
   | { kind: 'select'; options: readonly string[] }
   | { kind: 'slider'; min: number; max: number; step: number }
-  | { kind: 'number'; min?: number; max?: number; step?: number }
+  | {
+      kind: 'number';
+      min?: number;
+      max?: number;
+      step?: number;
+      /** Value staged when a nullable key is switched on. */ initial?: number;
+    }
   | { kind: 'duration'; unit: 'minutes' | 'hours' | 'days' }
   /** `HH:MM`. */
   | { kind: 'time' }
@@ -498,7 +504,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Most the project may spend in the last 24 hours (pay-as-you-go accounts); runs stop starting once it is ' +
         'reached and the model policy switches to cheaper models from 80 %. Empty = no budget, spending is unlimited.',
-      control: num(0),
+      // positive(): the switch stages a valid start value (task 558).
+      control: { kind: 'number', min: 0.01, step: 0.01, initial: 10 },
       basic: true,
       risk: 'dangerous',
       effect: 'immediate',
@@ -509,7 +516,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Budget per run',
       description:
         'Most a single run may spend before it is stopped. Empty = no per-run cap, a long run can spend freely.',
-      control: num(0),
+      control: { kind: 'number', min: 0.01, step: 0.01, initial: 2 },
       risk: 'dangerous',
       unit: 'USD',
       nullLabel: 'no limit',

@@ -145,11 +145,12 @@ function localInput(iso: unknown): string {
 // ── Inputs ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** A value a nullable control starts from when switched on. */
-function firstValue(control: SettingControl, fallback: unknown): unknown {
+/** The value staged when a nullable key's on/off toggle is switched on. */
+export function firstValue(control: SettingControl, fallback: unknown): unknown {
   if (fallback !== null && fallback !== undefined) return fallback;
   switch (control.kind) {
     case 'number':
-      return control.min ?? 1;
+      return control.initial ?? control.min ?? 1;
     case 'slider':
       return control.min;
     case 'duration':

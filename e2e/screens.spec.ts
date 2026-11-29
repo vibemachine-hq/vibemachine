@@ -1033,6 +1033,38 @@ test('settings: Basic shows few settings, Advanced the rest, a preset stages its
   await check(page, w, info, 'settings-general-advanced');
 });
 
+test('settings: the Daily budget switch turns on with a USD amount, saves, and off saves null (task 558)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings`);
+  await settle(page);
+  const row = page.locator('[data-setting="budget.daily_usd"]');
+  const toggle = row.getByRole('switch', { name: 'Daily budget: set' });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(row.getByRole('spinbutton', { name: 'Daily budget' })).toHaveValue('10');
+  await expect(row).toContainText('USD');
+  await expect(row.getByText(/Too small/)).toHaveCount(0);
+  await check(page, w, info, 'settings-budget-on');
+  const saved = (v: unknown) =>
+    expect
+      .poll(async () =>
+        page.evaluate(async () => {
+          const c = (await (await fetch('/api/v1/config')).json()) as { data: { budget?: { daily_usd?: unknown } } };
+          return c.data.budget?.daily_usd ?? null;
+        }),
+      )
+      .toBe(v);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await saved(10);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await saved(null);
+});
+
 test('project settings: grouped settings, a jump to an Advanced key opens Advanced and highlights it (task 550)', async ({
   page,
 }, info) => {
