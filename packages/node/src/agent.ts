@@ -153,6 +153,18 @@ export interface NodeAgentOptions {
     onDone: (outcome: { ok: boolean; error?: string }) => void,
   ) => Promise<object>;
   /**
+   * `account.probe` (protocol 22, task 541): one cheap call with an account to read its provider-reported limits;
+   * `secrets` fetches a vault account's credential for the probe id. Without it `unsupported`.
+   */
+  accountProbe?: (
+    input: {
+      probeId: string;
+      account: { id: string; name: string; node_login: boolean };
+      provider: 'claude' | 'codex';
+    },
+    secrets: () => Promise<Record<string, string>>,
+  ) => Promise<object>;
+  /**
    * Called when the node's account logins changed (a device login ended, accounts were wiped) so cached facts such as
    * the heartbeat's account list are rescanned at once (task 281: a stale list dropped a fresh login for 5 min).
    */
@@ -520,6 +532,14 @@ export class NodeAgent {
             this.accountsChanged();
           }));
       void this.command(ws, msg.request_id, handler, 'this node cannot run account logins');
+      return;
+    }
+    if (msg.type === 'account.probe') {
+      const probe = this.opts.accountProbe;
+      const probeId = msg.probe_id;
+      const input = { probeId, account: msg.account, provider: msg.provider };
+      const handler = probe && (() => probe(input, () => this.requestSecrets(probeId)));
+      void this.command(ws, msg.request_id, handler, 'this node cannot probe accounts');
       return;
     }
     if (msg.type === 'tools.list' || msg.type === 'tools.update' || msg.type === 'tools.rollback') {

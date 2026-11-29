@@ -48,7 +48,7 @@ import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
-import { AccountService } from './accounts/index.js';
+import { AccountProbes, AccountService } from './accounts/index.js';
 import {
   ENDED_RUN_STATUSES,
   GlobalController,
@@ -764,6 +764,8 @@ export async function buildApp({
         },
       })
     : undefined;
+  // Limits refresh probes (task 541); built once the node service exists, read lazily by its secrets hook.
+  let accountProbes: AccountProbes | undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -835,6 +837,8 @@ export async function buildApp({
                     ],
                   });
                   return (nodeId: string, runId: string, channel: NodeChannelInfo) => {
+                    // A limits refresh of an account (task 541): only that account's credential.
+                    if (accountProbes?.has(runId)) return accountProbes.sessionEnv(nodeId, runId, channel);
                     // A workspace terminal a restarted node salvages (task 498) gets fresh git tokens first.
                     const salvage =
                       !db.repos.runs.get(runId) && !terminalService?.sessionTarget(runId)
@@ -850,6 +854,14 @@ export async function buildApp({
           onError: (err) => app.log.error({ err }, 'node channel error'),
         })
       : undefined;
+  if (accountService && nodeService) {
+    accountProbes = new AccountProbes({
+      accounts: accountService,
+      nodes: nodeService,
+      ...(bus ? { events: bus } : {}),
+      allowInsecure: env.nodeSecretsInsecure === true,
+    });
+  }
   const orphans =
     db && nodeService
       ? new OrphanTracker({
@@ -1707,7 +1719,9 @@ export async function buildApp({
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
-      if (db && accountService) registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus);
+      if (db && accountService) {
+        registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus, accountProbes);
+      }
       if (db && nodeService) {
         registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);

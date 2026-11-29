@@ -1,5 +1,13 @@
 import { z } from 'zod';
-import { Account, AccountCreate, AccountLoginPrompt, AccountLoginRequest, AccountPatch } from '../schemas/account.js';
+import {
+  Account,
+  AccountCreate,
+  AccountLoginPrompt,
+  AccountLoginRequest,
+  AccountPatch,
+  AccountRefreshRequest,
+  AccountRefreshResult,
+} from '../schemas/account.js';
 import {
   AuthChangePasswordBody,
   AuthMe,
@@ -2935,6 +2943,18 @@ export const routes = defineRoutes({
     params: AccountParams,
     body: AccountLoginRequest,
     response: AccountLoginPrompt,
+  },
+  refreshAccountLimits: {
+    method: 'POST',
+    path: '/accounts/:id/refresh-limits',
+    summary:
+      'Refresh the account\'s provider-reported limits with one tiny call (cheapest model, low effort, "reply OK") ' +
+      'on a node; waits for the answer (task 541)',
+    tags: ['accounts'],
+    scopes: [O],
+    params: AccountParams,
+    body: AccountRefreshRequest,
+    response: AccountRefreshResult,
   },
 
   // ── API tokens ────────────────────────────────────────────────────────────

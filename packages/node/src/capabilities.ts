@@ -35,6 +35,7 @@ import {
 } from './disk.js';
 import type { TunnelResolver } from './tunnel.js';
 import { checkOnNode, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
+import { probeAccount, type AccountProbeOptions } from './account-probe.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { hostRuntimeMode } from './host/detect.js';
 import { HostRuntime, hostCommands } from './host/runtime.js';
@@ -79,6 +80,7 @@ export type NodeCapabilityOptions = Required<
     | 'browsers'
     | 'terminals'
     | 'accountLogin'
+    | 'accountProbe'
     | 'allowInsecureSecrets'
   >
 > & {
@@ -107,6 +109,7 @@ export const NODE_CAPABILITIES = [
   'browsers',
   'terminals',
   'accountLogin',
+  'accountProbe',
   'tools',
   'allowInsecureSecrets',
   'runs',
@@ -145,6 +148,8 @@ export interface NodeCapabilitiesInput {
   toolInstaller?: ToolInstaller;
   /** Format-drift calls after tool updates (tests: a fake); default: the CLI in the run image (task 217). */
   conformanceRunner?: ConformanceRunner;
+  /** Overrides of the limits-refresh probe (tests: adapters, timeout; task 541). */
+  probe?: Partial<AccountProbeOptions>;
   /** Nix writes (tests: a fake); default: helper containers of the run image (task 297). */
   nixRunner?: NixRunner;
   /** Browser sessions (tests); default: the Docker {@link BrowserManager}. */
@@ -224,25 +229,40 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   });
   const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
+  // Cheapest models for the one-word calls (conformance, limits refresh): node env overrides.
+  const cheapModels = {
+    ...(input.env.VIBEM_CONFORMANCE_MODEL_CLAUDE?.trim()
+      ? { claude: input.env.VIBEM_CONFORMANCE_MODEL_CLAUDE.trim() }
+      : {}),
+    ...(input.env.VIBEM_CONFORMANCE_MODEL_CODEX?.trim()
+      ? { codex: input.env.VIBEM_CONFORMANCE_MODEL_CODEX.trim() }
+      : {}),
+  };
+  const probeRuntime = (): Runtime =>
+    input.runtime ?? new DockerRuntime({ engine: engine(CONFORMANCE_TIMEOUT_MS + 60_000) });
   // One cheap real call per updated provider CLI when the master asks for it (`tools.conformance`, task 217).
   const conformanceRunner =
     input.conformanceRunner ??
     containerConformanceRunner({
-      runtime: input.runtime ?? new DockerRuntime({ engine: engine(CONFORMANCE_TIMEOUT_MS + 60_000) }),
+      runtime: probeRuntime(),
       image: runImage,
       dataDir: input.dataDir,
       locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
       ...(nodeUser ? { user: nodeUser } : {}),
       ...(input.nodeId ? { nodeId: input.nodeId } : {}),
-      models: {
-        ...(input.env.VIBEM_CONFORMANCE_MODEL_CLAUDE?.trim()
-          ? { claude: input.env.VIBEM_CONFORMANCE_MODEL_CLAUDE.trim() }
-          : {}),
-        ...(input.env.VIBEM_CONFORMANCE_MODEL_CODEX?.trim()
-          ? { codex: input.env.VIBEM_CONFORMANCE_MODEL_CODEX.trim() }
-          : {}),
-      },
+      models: cheapModels,
     });
+  // Limits refresh (task 541): the same kind of call with one account, for its provider-reported windows.
+  const probeOpts: AccountProbeOptions = {
+    runtime: probeRuntime(),
+    image: runImage,
+    dataDir: input.dataDir,
+    locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
+    ...(nodeUser ? { user: nodeUser } : {}),
+    ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+    models: cheapModels,
+    ...input.probe,
+  };
   const tools: ToolManager = new ToolManager({
     dataDir: input.dataDir,
     registry: input.toolRegistry ?? npmRegistry(input.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
@@ -386,6 +406,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       const key = named ? account.name : account.id;
       return login.start(key, provider, onDone);
     },
+    accountProbe: (probe, secrets) => probeAccount(probe, secrets, probeOpts),
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

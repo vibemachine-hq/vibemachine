@@ -50,4 +50,12 @@ describe('vibem account', () => {
     expect((await run(['account', 'rm', 'codex-pi'])).out).toBe('deleted account codex-pi');
     expect((await run(['account', 'ls', '--json'])).out).toContain('"claude-main"');
   });
+
+  it('refresh: needs a node that can run the call (none connected → 409, exit 1)', async () => {
+    expect((await run(['account', 'add', 'codex-r', '--provider', 'codex'])).code).toBe(0);
+    const r = await run(['account', 'refresh', 'codex-r']);
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/no connected node holds a login of account codex-r/);
+    expect((await run(['account', 'refresh'])).code).toBe(2);
+  });
 });

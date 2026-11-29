@@ -134,7 +134,7 @@ describe('pending node purges (task 454)', () => {
     expect(mdb.repos.nodePurges.list()).toEqual([]);
   });
 
-  it('an older node keeps the purge until it reconnects with protocol 20; several purges go in order', async () => {
+  it('an older node keeps the purge until it reconnects updated (≥ 20); several purges go in order', async () => {
     const node = mdb.repos.nodes.create({ name: 'old', arch: 'arm64' });
     const sock = new FakeSocket();
     svc.attach(node.id, sock);
@@ -149,7 +149,8 @@ describe('pending node purges (task 454)', () => {
 
     const updated = new FakeSocket();
     svc.attach(node.id, updated);
-    updated.hello(20);
+    // The oldest protocol still inside the N-1 window (≥ 20 since task 541's protocol 22).
+    updated.hello(PROTOCOL_VERSION - 1);
     await flush();
     expect(updated.purges().map((m) => m.slug)).toEqual(['shop', 'blog']);
     expect(mdb.repos.nodePurges.list()).toEqual([]);

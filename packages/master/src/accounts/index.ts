@@ -5,3 +5,4 @@ export {
   type AccountQuery,
   type AccountServiceOptions,
 } from './service.js';
+export { AccountProbes, type AccountProbesOptions } from './probe.js';

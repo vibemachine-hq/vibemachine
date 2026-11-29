@@ -671,7 +671,17 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report.
   Codex (task 540): `codex exec --json` prints no limits, so after each Codex process the node reads the thread's
   rollout under the session's `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) and sends a
-  `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly). A "Refresh now" probe call follows in task 541.
+  `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly). **Refresh now** (task 541): `POST
+  /accounts/:id/refresh-limits` (UI button on the Accounts page, `vibem account refresh`) sends `account.probe`
+  (protocol 22) to one node — the one named, else a connected ready node of protocol ≥ 22 that can use the account (a
+  node login only where it lives, a vault account anywhere). The node makes **one** call: the conformance prompt
+  ("reply OK", no tools), the cheapest model (`haiku` / `gpt-6-luna`, node env `VIBEM_CONFORMANCE_MODEL_*`), effort
+  low, in a throwaway memory-capped run-image container. A node login is mounted under its single-writer lock and never
+  waited for (a session holds it → 409 `busy`); a vault credential is fetched with `secrets.request` on the probe id,
+  which the master answers only while that probe is pending, only for its node, only over a secure channel and with
+  only the account's credential (no project secrets). The windows the call reports (Claude stdout, Codex rollout) are
+  stored like a session's; the request waits for the answer (≤ 3 min) and returns `{status ok|failed, reason, node,
+  windows, account}`; `account.limits_refreshed` is audited. One refresh per account at a time (409 `busy`).
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the

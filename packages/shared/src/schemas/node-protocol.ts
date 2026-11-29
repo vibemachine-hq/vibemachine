@@ -336,6 +336,41 @@ export const NodeAccountLoginMessage = z.object({
 });
 export type NodeAccountLoginMessage = z.infer<typeof NodeAccountLoginMessage>;
 
+/**
+ * Master → node (protocol 22, task 541): one cheap provider call with an account (cheapest model, lowest effort,
+ * "reply OK") in a throwaway run-image container, to read the provider-reported limit windows. A node login is used
+ * under its single-writer lock (busy → error `busy`); a vault account's credential comes with `secrets.request`
+ * (`run_id` = `probe_id`). Answered by `command.result` with an {@link AccountProbeResult}.
+ */
+export const NodeAccountProbeMessage = z.object({
+  type: z.literal('account.probe'),
+  request_id: z.string().min(1).max(64),
+  probe_id: Ulid,
+  account: z.object({ id: Ulid, name: z.string().min(1).max(200), node_login: z.boolean() }),
+  provider: z.enum(['claude', 'codex']),
+});
+export type NodeAccountProbeMessage = z.infer<typeof NodeAccountProbeMessage>;
+
+/** `command.result.result` of an `account.probe`. */
+export const AccountProbeResult = z.object({
+  status: z.enum(['ok', 'failed']),
+  reason: z.string().max(1000).optional(),
+  /** `auth`: the provider refused the credential (re-login needed). */
+  auth_failed: z.boolean().optional(),
+  windows: z
+    .array(
+      z.object({
+        name: z.string().max(100),
+        utilization: z.number().min(0),
+        resetsAt: z.string().max(64).optional(),
+        status: z.string().max(64).optional(),
+        windowMinutes: z.int().optional(),
+      }),
+    )
+    .max(20),
+});
+export type AccountProbeResult = z.infer<typeof AccountProbeResult>;
+
 /** Node → master (protocol 8, task 281): the device login of an account ended. */
 export const NodeAccountLoginDoneMessage = z.object({
   type: z.literal('account.login_done'),
@@ -1079,6 +1114,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeToolsUpdateMessage,
   NodeToolsRollbackMessage,
   NodeAccountLoginMessage,
+  NodeAccountProbeMessage,
   NodePackagesConvergeMessage,
   NodePackagesListMessage,
   NodePackagesGcMessage,

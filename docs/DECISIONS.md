@@ -1173,3 +1173,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   0` into the workspace container, whose bounding set was empty (cap-drop ALL + no-new-privileges, task 236), so apt
   and su failed. Only an owner root workspace terminal's container now starts with Docker's defaults (runtime flag
   `rootShell`); agent runs, chats and non-root terminals are unchanged (`packages/node/test/root-terminal.it.test.ts`).
+- 2026-11-29 (agent, task 541): **Limits refresh is a node job, not a run.** "Refresh now" sends `account.probe`
+  (protocol 22) to one node, which makes the conformance call (task 217: "reply OK", cheapest model, effort low) with
+  the account in a throwaway container and returns only the reported windows. No run, workspace, branch or transcript
+  is created; a vault credential travels by `secrets.request` keyed by the probe id (pending probes only, that node
+  only, secure channel only, the account's credential only). Protocol 22 moves the N-1 window to ≥ 21.

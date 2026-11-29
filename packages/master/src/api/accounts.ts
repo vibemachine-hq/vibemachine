@@ -1,6 +1,6 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import type { AccountService } from '../accounts/index.js';
+import type { AccountProbes, AccountService } from '../accounts/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
@@ -15,7 +15,13 @@ export function registerAccountRoutes(
   service: AccountService,
   nodes?: NodeService,
   events?: EventBus,
+  probes?: AccountProbes,
 ): void {
+  // Limits refresh (task 541): one cheap provider call on a node, waits for its answer.
+  registerRoute(api, routes.refreshAccountLimits, deps, async ({ params, body, principal }) => {
+    if (!probes) throw new HttpError(503, 'unavailable', 'no node registry on this master');
+    return probes.refresh(params.id, body, actorOf(principal));
+  });
   // Device login on a node (task 281): node-local logins only; vault accounts store a fresh credential instead.
   registerRoute(api, routes.loginAccount, deps, async ({ params, body, principal }) => {
     if (!nodes) throw new HttpError(503, 'unavailable', 'no node registry on this master');

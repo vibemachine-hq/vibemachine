@@ -399,6 +399,12 @@ export class AccountService {
     if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(run.project_id)) {
       throw new HttpError(403, 'forbidden', `account ${account.name} is not allowed for this project`);
     }
+    return this.credentialEnv(account);
+  }
+
+  /** The vault credential of a vault-backed account under the provider's env names; `{}` for node logins. */
+  credentialEnv(account: Account): Record<string, string> {
+    if (!account.secret || !this.opts.vault) return {};
     let value: string;
     try {
       value = this.opts.vault.reveal(account.secret);

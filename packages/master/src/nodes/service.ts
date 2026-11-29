@@ -29,6 +29,7 @@ import type {
 } from '@vibem/shared';
 import { randomUUID } from 'node:crypto';
 import {
+  AccountProbeResult,
   NODE_HEARTBEAT_INTERVAL_MS,
   ScriptRunResult,
   NODE_HELLO_TIMEOUT_MS,
@@ -197,6 +198,10 @@ export const BROWSER_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const FILES_TIMEOUT_MS = 60_000;
 /** Terminals (task 480): TTY execs in containers, `terminal.attach` streams. */
 export const TERMINAL_PROTOCOL = 21;
+/** Limits refresh (task 541): one cheap provider call with an account. */
+export const ACCOUNT_PROBE_PROTOCOL = 22;
+/** The call itself is capped at 120 s on the node (plus image start and the account lock). */
+export const ACCOUNT_PROBE_TIMEOUT_MS = 180_000;
 /** A kill waits up to its grace period (≤ 120 s) inside the node. */
 export const RUN_CONTROL_TIMEOUT_MS = 150_000;
 /** A converge may bootstrap Nix and download large closures on a Pi. */
@@ -413,6 +418,42 @@ export class NodeService {
     pending.add(account.id);
     this.pendingLogins.set(node.id, pending);
     return { url: r.url, code: r.code, expires_at: r.expires_at };
+  }
+
+  /**
+   * One cheap provider call with an account on the node (protocol 22, task 541) for its provider-reported limit
+   * windows. A vault account's credential is fetched by the node with `secrets.request` on `probeId`.
+   */
+  async accountProbe(
+    ref: string,
+    probeId: string,
+    account: { id: string; name: string; provider: 'claude' | 'codex'; node_login: boolean },
+  ): Promise<AccountProbeResult> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      ACCOUNT_PROBE_PROTOCOL,
+      'limits refresh',
+      ACCOUNT_PROBE_TIMEOUT_MS,
+      (request_id) => ({
+        type: 'account.probe',
+        request_id,
+        probe_id: probeId,
+        account: { id: account.id, name: account.name, node_login: account.node_login },
+        provider: account.provider,
+      }),
+    );
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      const msg = res.error?.message ?? 'the node could not run the call';
+      if (code === 'unsupported') throw HttpError.conflict(msg, { reason: 'node_unsupported' });
+      if (code === 'busy') throw HttpError.conflict(msg, { reason: 'busy' });
+      if (code === 'no_login') throw HttpError.conflict(msg, { reason: 'no_login' });
+      throw new HttpError(502, 'unavailable', msg, { reason: code });
+    }
+    const parsed = AccountProbeResult.safeParse(res.result ?? {});
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid probe result');
+    return parsed.data;
   }
 
   /** `GET /nodes/:id/tools` (task 211): the node's tools, installed versions and current. */

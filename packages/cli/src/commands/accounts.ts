@@ -144,6 +144,32 @@ export const accountCommands: Command[] = [
     },
   },
   {
+    path: ['account', 'refresh'],
+    summary:
+      'refresh the account\'s provider-reported limits: one tiny call (cheapest model, low effort, "reply OK") on a node',
+    args: [{ name: 'account', required: true }],
+    options: {
+      node: { type: 'string', value: '<node>', description: 'node to run the call on (default: one that can)' },
+    },
+    async run(ctx) {
+      const id = ctx.arg('account') as string;
+      const node = ctx.str('node');
+      const r = await ctx.call('refreshAccountLimits', { params: { id }, body: node ? { node } : {} });
+      // A failed call is an error (exit 1) unless the caller wants the JSON result.
+      if (r.status !== 'ok' && !ctx.json) {
+        throw new Error(`the call on ${r.node_name} failed: ${oneLine(r.reason ?? 'unknown', 300)}`);
+      }
+      ctx.print(r, () => [
+        `Limits of ${r.account.name} refreshed on ${r.node_name}.`,
+        ...r.windows.map(
+          (w) =>
+            `  ${w.name}: ${Math.round(w.utilization * 100)} % used${w.resets_at ? `, resets ${w.resets_at}` : ''}`,
+        ),
+        ...(r.windows.length === 0 ? ['  (the provider reported no limit windows)'] : []),
+      ]);
+    },
+  },
+  {
     path: ['account', 'add'],
     summary:
       'register an account: --secret NAME for a vault credential (Claude setup-token or API key), ' +

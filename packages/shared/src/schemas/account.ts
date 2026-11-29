@@ -165,3 +165,24 @@ export const AccountLoginPrompt = named(
   'Open the URL, enter the code; the login finishes on the node (SPEC §17.30.1)',
 );
 export type AccountLoginPrompt = z.infer<typeof AccountLoginPrompt>;
+
+/** `POST /accounts/:id/refresh-limits` body (task 541): optionally the node to ask; default a ready node that can. */
+export const AccountRefreshRequest = named('AccountRefreshRequest', z.object({ node: NonEmptyString.optional() }));
+export type AccountRefreshRequest = z.infer<typeof AccountRefreshRequest>;
+
+/** Outcome of a limits refresh (task 541): one tiny provider call; `account.provider_limits` holds what it reported. */
+export const AccountRefreshResult = named(
+  'AccountRefreshResult',
+  z.object({
+    /** `ok`: the call answered (windows may still be empty — e.g. API keys report none); `failed`: see `reason`. */
+    status: z.enum(['ok', 'failed']),
+    reason: z.string().nullable(),
+    node_id: Ulid,
+    node_name: z.string(),
+    /** Windows this call reported (also merged into the account's `provider_limits`). */
+    windows: z.array(ProviderLimitWindow),
+    account: Account,
+  }),
+  'A limits refresh: one cheap call (cheapest model, low effort, "reply OK") on a node (SPEC §17.30.1)',
+);
+export type AccountRefreshResult = z.infer<typeof AccountRefreshResult>;
