@@ -242,7 +242,13 @@ export class TerminalManager {
     if (!spec.workspace) throw new TerminalError('bad_request', 'a workspace terminal needs its workspace');
     if (!this.opts.shells) throw new TerminalError('unsupported', 'this node has no workspace terminals');
     const shell = await this.opts
-      .shells({ id: spec.id, ...spec.workspace, ...(spec.network ? { network: spec.network } : {}) })
+      .shells({
+        id: spec.id,
+        ...spec.workspace,
+        ...(spec.network ? { network: spec.network } : {}),
+        // An owner root shell (task 533) needs a container that grants root its usual capabilities.
+        ...(isRootUser(spec.user) ? { root: true } : {}),
+      })
       .catch((err: Error) => {
         // The account is held by a run or another terminal (task 496): a conflict, not a failure.
         if (/is in use by another session/.test(err.message)) throw new TerminalError('conflict', err.message);
@@ -351,7 +357,7 @@ export class TerminalManager {
         run_id: runId,
         project_id: projectLabel && ULID.test(projectLabel) ? projectLabel : null,
         container: (inspect.Name ?? target).replace(/^\//, ''),
-        root: user === '0' || user === 'root' || (user ?? '').startsWith('0:'),
+        root: isRootUser(user),
       },
       shell,
     );
@@ -625,4 +631,9 @@ export async function closeTerminals(
     }),
   ]);
   clearTimeout(timer);
+}
+
+/** `0`, `root`, `0:0`, `root:root`: the shell runs as uid 0. */
+function isRootUser(user: string | null | undefined): boolean {
+  return user === '0' || user === 'root' || /^(?:0|root):/.test(user ?? '');
 }

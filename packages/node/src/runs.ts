@@ -699,6 +699,7 @@ export class RunExecutor {
           ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
         }),
         user: ws.user,
+        ...(spec.root ? { rootShell: true } : {}),
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       });
       const prepared = ws;
@@ -1700,6 +1701,8 @@ export interface WorkspaceShellSpec {
   network?: TerminalNetwork;
   /** A node-login account to lock and mount (task 496). */
   account?: { id: string; name?: string | undefined; provider: RunStart['provider']; node_login: boolean };
+  /** The owner opens it as root (task 533): Docker's default capabilities, so apt/su work in the root shell. */
+  root?: boolean;
 }
 
 /** Network of a terminal's container (task 491): the project's policy like its runs. */

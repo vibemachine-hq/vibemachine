@@ -77,6 +77,16 @@ describe('DockerRuntime.createBody (task 36)', () => {
     labels: { 'vibem.project': '01P', 'vibem.task': 'SM-1' },
   };
 
+  it("an owner's root terminal container keeps Docker's default capabilities (task 533); runs never do", () => {
+    const body = rt.createBody({ ...spec, rootShell: true }) as unknown as CreateBody;
+    expect(body.HostConfig).not.toHaveProperty('CapDrop');
+    expect(body.HostConfig).not.toHaveProperty('SecurityOpt');
+    expect(body.HostConfig).not.toHaveProperty('CapAdd');
+    expect(body.HostConfig).toMatchObject({ Init: true, NetworkMode: 'bridge', RestartPolicy: { Name: 'no' } });
+    const root = rt.createBody({ ...spec, user: '0:0' }) as unknown as CreateBody;
+    expect(root.HostConfig).toMatchObject({ CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges'] });
+  });
+
   it('sets limits, labels, mounts and keeps the run off the host network', () => {
     const body = rt.createBody(spec) as unknown as CreateBody;
     expect(body.Cmd).toEqual(['claude', '-p', 'hi']);

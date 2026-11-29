@@ -306,6 +306,16 @@ describe('workspace terminals (task 481)', () => {
     expect(tm.drainEnded()).toEqual([]);
   });
 
+  it('a root workspace terminal asks for a root-shell container (task 533)', async () => {
+    const { engine, calls } = fakeEngine({ 'cid-term': { labels: wsLabels } });
+    const sh = shells();
+    const tm = new TerminalManager({ engine, reapEveryMs: 0, shells: sh.start });
+    const t = await tm.open(spec({ kind: 'workspace', run_id: null, workspace: ws, user: '0' }));
+    expect(sh.started).toEqual([{ id: TERM, ...ws, root: true }]);
+    expect((calls[0]!.args[2] as { user?: string }).user).toBe('0');
+    expect(t).toMatchObject({ root: true });
+  });
+
   it('a node stop closes workspace terminals (commit + push) and keeps their end on disk until reported (task 498)', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'vibem-term-ended-'));
     try {

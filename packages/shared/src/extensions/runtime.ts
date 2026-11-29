@@ -62,6 +62,11 @@ export interface RuntimeSpec {
   labels?: Readonly<Record<string, string>>;
   /** User inside the container (default: the image's user, non-root in `vibemachine-run`). */
   user?: string;
+  /**
+   * An owner's root workspace terminal (task 533): the container keeps Docker's default capability set and may gain
+   * privileges (no `no-new-privileges`), so a root shell exec'd into it can run apt, dpkg and su. Never for agent runs.
+   */
+  rootShell?: boolean;
   /** Network: `bridge` (default), `none`, or a named network (per-run network policy, SPEC §17.26). Never `host`. */
   network?: string;
   /**

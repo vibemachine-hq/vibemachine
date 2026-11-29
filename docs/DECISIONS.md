@@ -1169,3 +1169,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   --json` prints no rate limits (only the session rollout file under the account's `CODEX_HOME` has `rate_limits`
   primary/secondary): reading it on the node after a session is task 540; the "Refresh now" minimal call (and the
   Add-account wizard's test step using it) is task 541. Until then Codex accounts show "unknown".
+- 2026-11-29 (agent, task 533): **Root terminals get Docker's default capabilities.** A root shell is a `docker exec -u
+  0` into the workspace container, whose bounding set was empty (cap-drop ALL + no-new-privileges, task 236), so apt
+  and su failed. Only an owner root workspace terminal's container now starts with Docker's defaults (runtime flag
+  `rootShell`); agent runs, chats and non-root terminals are unchanged (`packages/node/test/root-terminal.it.test.ts`).

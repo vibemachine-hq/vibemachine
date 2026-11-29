@@ -155,10 +155,15 @@ export class DockerRuntime implements Runtime {
         PidsLimit: spec.limits?.pids ?? d.pids,
         NetworkMode: network,
         Init: true,
-        SecurityOpt: ['no-new-privileges'],
         // No capabilities for the image's non-root user; an explicit root run keeps only what package managers need.
-        CapDrop: ['ALL'],
-        ...(root ? { CapAdd: [...ROOT_RUN_CAPS] } : {}),
+        // An owner's root terminal (task 533) keeps Docker's default set so apt/dpkg/su work in its root shell.
+        ...(spec.rootShell
+          ? {}
+          : {
+              SecurityOpt: ['no-new-privileges'],
+              CapDrop: ['ALL'],
+              ...(root ? { CapAdd: [...ROOT_RUN_CAPS] } : {}),
+            }),
         ShmSize: 256 * MB,
         // Hard quota of the writable layer where the storage driver supports it (task 256).
         ...(spec.limits?.diskGb && this.storageQuota === true

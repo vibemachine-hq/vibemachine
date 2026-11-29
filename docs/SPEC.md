@@ -1160,7 +1160,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `claude`/`codex` usable by hand: a node login is locked for the terminal like for a run (one session per account,
   §17.30; shared with the node's other sessions since task 486, 409 `account_busy` while a device login holds it) and mounted read-write, a vault-backed account's
   auth goes into the shell's env. UI (task 497): New terminal offers the account and an owner-only *Root shell* toggle
-  (`user: 0`); a workspace terminal shows a banner (repo changes are committed and merged, system changes vanish with
+  (`user: 0`) — its container keeps Docker's default capability set without `no-new-privileges` (task 533), so
+  apt/dpkg/su work in the root shell, while agent runs and non-root terminals keep all capabilities dropped; a
+  workspace terminal shows a banner (repo changes are committed and merged, system changes vanish with
   the container) with *Add package permanently* (`POST /packages` to the project's Nix list) and *Move my commands
   into the Dockerfile* (the terminal's shell history, editable, sent to the project controller as a request for a
   reviewable `.vibemachine/Dockerfile` change). The container has the run environment
