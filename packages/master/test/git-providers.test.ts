@@ -129,8 +129,15 @@ describe('GitProviderService (task 411)', () => {
     expect(() => providers.create({ name: 'g2', kind: 'gitea', url: 'http://g2', token_secret: 'T' }, 'o')).toThrow(
       /already exists/,
     );
-    expect(() => providers.create({ name: 'gitea', kind: 'gitea', url: 'http://g', token_secret: 'T' }, 'o')).toThrow(
-      /already exists/,
+    // Reserved built-in names (not listed without their env) get their own message (VM-45).
+    expect(() =>
+      providers.create({ name: 'gitea', kind: 'gitea', url: 'http://gitea.lan', token_secret: 'T' }, 'o'),
+    ).toThrow(
+      /name gitea is reserved for the Gitea configured by the environment .*choose another name \(e\.g\. gitea-gitea-lan\)/,
+    );
+    expect(providers.list().map((p) => p.name)).not.toContain('gitea');
+    expect(() => providers.create({ name: 'none', kind: 'gitea', url: 'http://g', token_secret: 'T' }, 'o')).toThrow(
+      /git provider none already exists/,
     );
     providers.setDefault('g2', 'owner');
     expect(() => providers.delete('g2', 'owner')).toThrow(/default provider/);

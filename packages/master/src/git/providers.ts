@@ -196,8 +196,17 @@ export class GitProviderService implements ProjectGit {
   }
 
   create(body: GitProviderCreate, actor: string): GitProviderEntry {
-    if ((BUILTIN_KINDS as readonly string[]).includes(body.name) || this.repos.get(body.name)) {
+    if (this.repos.get(body.name)) {
       throw HttpError.conflict(`git provider ${body.name} already exists`, { reason: 'exists' });
+    }
+    // The built-in names stay reserved even when not listed (e.g. `gitea` without VIBEM_GITEA_URL, task VM-45).
+    if ((BUILTIN_KINDS as readonly string[]).includes(body.name)) {
+      const what =
+        body.name === 'gitea' ? 'the Gitea configured by the environment (VIBEM_GITEA_URL)' : 'a built-in provider';
+      throw HttpError.conflict(
+        `git provider name ${body.name} is reserved for ${what}; choose another name (e.g. ${setupProviderName(body.url)})`,
+        { reason: 'reserved', field: 'name' },
+      );
     }
     const url = body.url.replace(/\/+$/, '');
     // The pasted token's secret and the provider row commit together (a failed insert leaves no stray secret).
