@@ -38,8 +38,9 @@ services:
       VIBEM_TRUSTED_CIDRS: ${VIBEM_TRUSTED_CIDRS:-}
       # Reverse proxies whose X-Forwarded-For/-Proto are honoured (e.g. a TLS proxy's address); empty = none.
       VIBEM_TRUSTED_PROXIES: ${VIBEM_TRUSTED_PROXIES:-}
-      # Host names the master is reached by (e.g. "myagent.local,vibe.example.com"); trusted-network auto-login works
-      # only for these, IP addresses and localhost (DNS rebinding protection).
+      # Host names / IPs the master is reached by (e.g. "myagent.local,10.0.1.185"); trusted-network auto-login works
+      # only for these, IP addresses and localhost (DNS rebinding protection). They and the host of VIBEM_RUN_MASTER_URL
+      # go into the node TLS certificate (the bootstrap line of Add node needs its address there, task VM-81).
       VIBEM_PUBLIC_HOSTS: ${VIBEM_PUBLIC_HOSTS:-}
       # Extra browser origins allowed to use cookie/trusted access (e.g. a UI dev server "http://localhost:5173").
       VIBEM_ALLOWED_ORIGINS: ${VIBEM_ALLOWED_ORIGINS:-}

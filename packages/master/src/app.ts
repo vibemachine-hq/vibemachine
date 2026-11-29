@@ -413,6 +413,7 @@ export async function buildApp({
     ? new ProvisionService({
         repos: db.repos,
         ca: () => (nodeTls && tlsMaterial ? nodeTls.ca() : null),
+        certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
         probeDir: process.env.VIBEM_PROBE_DIR?.trim() || '/app/probe',
         now,
       })

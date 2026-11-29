@@ -12,7 +12,7 @@ import { MasterLock } from './lock.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
 import { loadMasterKey, SecretVault } from './secrets/index.js';
-import { NodeTls } from './tls/node-tls.js';
+import { certHosts, NodeTls } from './tls/node-tls.js';
 import { findWebRoot } from './web.js';
 
 export interface RunningMaster {
@@ -76,7 +76,11 @@ export async function startMaster(
     // Internal TLS for nodes (task 260): the CA lives in the data dir; not for in-memory test masters.
     const nodeTls =
       env.nodeTls && env.dbPath !== ':memory:'
-        ? new NodeTls({ dir: join(env.dataDir, 'tls'), hosts: env.publicHosts })
+        ? new NodeTls({
+            dir: join(env.dataDir, 'tls'),
+            // The LAN address nodes use (a master in Docker does not see it on its interfaces, task VM-81).
+            hosts: certHosts(env.publicHosts, process.env.VIBEM_RUN_MASTER_URL),
+          })
         : undefined;
     app = await buildApp({
       env,

@@ -10,6 +10,7 @@
  */
 import { X509Certificate } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { certFingerprint, createCa, issueCert } from './x509.js';
@@ -25,7 +26,10 @@ export interface NodeTlsMaterial {
 export interface NodeTlsOptions {
   /** Directory of the CA and server files (`<data>/tls`). */
   dir: string;
-  /** Extra host names in the server certificate (`VIBEM_PUBLIC_HOSTS`). */
+  /**
+   * Extra names and addresses in the server certificate (`VIBEM_PUBLIC_HOSTS` and the host of
+   * `VIBEM_RUN_MASTER_URL`, see {@link certHosts}): IP literals become IP SANs, names DNS SANs (task VM-81).
+   */
   hosts?: readonly string[];
   /** Addresses and names of this host (tests). */
   local?: () => { dns: string[]; ips: string[] };
@@ -46,6 +50,57 @@ export function localNames(): { dns: string[]; ips: string[] } {
   return { dns, ips: [...ips] };
 }
 
+/**
+ * A host entry as the certificate needs it: the bare host of `name`, `name:port`, `[v6]:port` or a URL; undefined when
+ * there is none. IPv6 brackets are removed.
+ */
+export function bareHost(entry: string): string | undefined {
+  let e = entry.trim();
+  if (!e) return undefined;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(e)) {
+    try {
+      e = new URL(e).hostname;
+    } catch {
+      return undefined;
+    }
+  }
+  if (e.startsWith('[')) return e.slice(1, e.indexOf(']') > 0 ? e.indexOf(']') : undefined) || undefined;
+  if (isIP(e) === 6) return e;
+  const host = e.replace(/:\d+$/, '').toLowerCase();
+  return host || undefined;
+}
+
+/**
+ * The names and addresses nodes and browsers reach this master by, for its certificate (task VM-81):
+ * `VIBEM_PUBLIC_HOSTS` and the host of `VIBEM_RUN_MASTER_URL` (deploy scripts set it to the host's LAN address, which
+ * a master in Docker never sees on its own interfaces).
+ */
+export function certHosts(publicHosts: readonly string[], runMasterUrl: string | undefined): string[] {
+  const out = new Set<string>();
+  for (const e of [...publicHosts, ...(runMasterUrl ? [runMasterUrl] : [])]) {
+    const host = bareHost(e);
+    if (host && host !== '*') out.add(host);
+  }
+  return [...out];
+}
+
+/** Split into DNS names and IP addresses (an IP in a DNS SAN never matches an IP target). */
+export function splitHosts(hosts: readonly string[]): { dns: string[]; ips: string[] } {
+  const dns: string[] = [];
+  const ips: string[] = [];
+  for (const h of hosts) (isIP(h) ? ips : dns).push(h);
+  return { dns, ips };
+}
+
+/** `DNS:` and `IP Address:` entries of a certificate's subjectAltName, as plain names/addresses. */
+export function certSanNames(pem: string): string[] {
+  const san = new X509Certificate(pem).subjectAltName ?? '';
+  return san
+    .split(/,\s*/)
+    .map((e) => e.replace(/^(?:DNS|IP Address):/, '').trim())
+    .filter(Boolean);
+}
+
 function writePrivate(path: string, content: string): void {
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, content, { mode: 0o600 });
@@ -64,7 +119,11 @@ export class NodeTls {
 
   private wanted(): { dns: string[]; ips: string[] } {
     const local = (this.opts.local ?? localNames)();
-    return { dns: [...new Set([...local.dns, ...(this.opts.hosts ?? [])])], ips: local.ips };
+    const extra = splitHosts(this.opts.hosts ?? []);
+    return {
+      dns: [...new Set([...local.dns, ...extra.dns])],
+      ips: [...new Set([...local.ips, ...extra.ips])],
+    };
   }
 
   /** Why the server certificate must be re-issued, or null. */
@@ -117,6 +176,11 @@ export class NodeTls {
     }
     this.material = { caCert, fingerprint: certFingerprint(caCert), serverCert, serverKey };
     return { ...this.material, issued };
+  }
+
+  /** Names and addresses in the server certificate being served (after {@link ensure}; task VM-81). */
+  serverNames(): string[] {
+    return certSanNames((this.material ?? this.ensure()).serverCert);
   }
 
   /** The CA certificate and its fingerprint (after {@link ensure}). */

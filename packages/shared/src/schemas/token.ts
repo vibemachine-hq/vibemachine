@@ -117,6 +117,11 @@ export const ProvisionTokenCreated = named(
     expires_at: Timestamp,
     ca_fingerprint: z.string(),
     bootstrap_path: z.string(),
+    /**
+     * Host names and IP addresses in the master's certificate (task VM-81): the bootstrap line only works with one of
+     * them (the script downloads the probe over https). The UI warns when the address it shows is not listed.
+     */
+    cert_hosts: z.array(z.string()),
   }),
 );
 export type ProvisionTokenCreated = z.infer<typeof ProvisionTokenCreated>;

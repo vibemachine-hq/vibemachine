@@ -32,6 +32,8 @@ export interface ProvisionServiceOptions {
   ca: () => { pem: string; fingerprint: string } | null;
   /** Where the probe builds live (`vibem-probe-<arch>.gz`, task 504: `packages/node/build-probe.mjs`). */
   probeDir?: string;
+  /** Names and addresses in the served certificate (the UI warns when its address is not one, task VM-81). */
+  certHosts?: () => string[];
   now?: () => number;
 }
 
@@ -43,6 +45,8 @@ export interface ProvisionTokenCreated {
   ca_fingerprint: string;
   /** Path of the bootstrap script on this master (`/bootstrap/<token>`). */
   bootstrap_path: string;
+  /** Names and addresses in the master's certificate (task VM-81). */
+  cert_hosts: string[];
 }
 
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -91,6 +95,7 @@ export class ProvisionService {
       expires_at: rec.expires_at,
       ca_fingerprint: ca.fingerprint,
       bootstrap_path: `/bootstrap/${token}`,
+      cert_hosts: this.opts.certHosts?.() ?? [],
     };
   }
 

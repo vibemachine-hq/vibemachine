@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { AddNodeDialog, bootstrapLine, manualCommand, OWNER_STEPS } from './AddNodeDialog.js';
+import { AddNodeDialog, bootstrapLine, certWarning, manualCommand, OWNER_STEPS } from './AddNodeDialog.js';
 
 describe('Add node dialog (task 422)', () => {
   it('the bootstrap line is fetched over plain HTTP from the master address', () => {
@@ -13,6 +13,17 @@ describe('Add node dialog (task 422)', () => {
     expect(bootstrapLine('http://10.0.1.140:3100', '/bootstrap/t')).toBe(
       'curl -fsSL http://10.0.1.140:3100/bootstrap/t | sudo sh',
     );
+  });
+
+  it('warns when the line uses an address the master certificate does not cover (VM-81)', () => {
+    const cert = ['localhost', '127.0.0.1', '172.20.0.2'];
+    expect(certWarning('http://10.0.1.185:3200', cert)).toMatch(
+      /uses 192\.168\.1\.185, which is not in the master's certificate.*VIBEM_PUBLIC_HOSTS.*localhost, 127\.0\.0\.1/,
+    );
+    expect(certWarning('http://10.0.1.185:3200', [...cert, '10.0.1.185'])).toBeNull();
+    expect(certWarning('http://Vibem.LAN:3200', ['vibem.lan'])).toBeNull();
+    expect(certWarning('http://[fd00::5]:3200', ['fd00::5'])).toBeNull();
+    expect(certWarning('http://10.0.1.185:3200', [])).toBeNull(); // an older master: no list, no warning
   });
 
   it('the manual command joins over TLS pinned to the CA when the master has one', () => {

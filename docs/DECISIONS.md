@@ -1263,3 +1263,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `repo:<slug>/<repo>` / `repo_mirror:<slug>/<repo>/<mirror>`; for `POST /projects` the slug is `slugify(name)` (a
   suffixed slug only means a later rotation creates a new secret). Renaming a repo has the same effect (the old secret
   then shows as unused). Mirrors stay CLI/API-edited (the web lists them); `vibem repo add|set --credential-value -`.
+- **2026-11-29 — Master certificate names (task VM-81).** The node TLS server certificate takes the host of
+  `VIBEM_RUN_MASTER_URL` in addition to `VIBEM_PUBLIC_HOSTS`, because the deploy scripts already set it to the host's
+  LAN address and a master in Docker cannot discover that address itself; this needs no compose change. IP literals
+  are iPAddress SANs (as dNSName they never match an IP target). The certificate is not re-issued from request `Host`
+  headers (a client could make it grow at will); instead provisioning tokens return `cert_hosts` and the Add-node dialog
+  warns with the fix.

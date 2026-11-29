@@ -58,6 +58,22 @@ disk, temperature and installed CLIs from the first heartbeat.
 - A node joined over `http://` before the master had its internal TLS keeps that URL: re-join it with a new token and
   `https://` + the fingerprint (delete the `vibem-node-data` volume or `/data/node.json` first).
 
+## The master's address and its certificate
+
+The pinned CA does not depend on the address for `vibem-node join`, but the **bootstrap line** of Nodes › Add node
+(`curl -fsSL http://<master>/bootstrap/<token> | sudo sh`) downloads the probe with `curl --cacert`, which also checks
+that the address is in the master's server certificate. The certificate holds the master's own names and addresses,
+every entry of `VIBEM_PUBLIC_HOSTS` (IP literals as IP addresses, names as DNS names) and the host of
+`VIBEM_RUN_MASTER_URL` (task VM-81). A master in Docker sees only its container addresses, so:
+
+- `scripts/deploy-dev.sh` / `deploy-prod.sh` set `VIBEM_RUN_MASTER_URL=http://<host LAN IP>:<port>`, which puts the LAN
+  IP in the certificate; other installs set `VIBEM_PUBLIC_HOSTS` to every name/IP nodes and browsers use
+  (e.g. `VIBEM_PUBLIC_HOSTS=10.0.1.185,vibem.lan`).
+- The certificate is re-issued on the next start when an address is missing; the CA stays, so joined nodes keep working.
+- The Add-node dialog warns when the address it shows is not in the certificate; open VibeMachine by one of the listed
+  addresses or add yours as above. Check with
+  `openssl s_client -connect <ip>:<port> </dev/null 2>/dev/null | openssl x509 -noout -ext subjectAltName`.
+
 ## Checking and removing
 
 - `vibem node show <name>` — state, heartbeat, runtimes, resources; `docker compose -p vibem-node logs -f node` on the

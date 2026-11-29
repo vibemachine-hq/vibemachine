@@ -1835,8 +1835,10 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   as the Gitea admin token never leave the master) plus registered sources (account auth, task 215); each delivery is
   audited as `secrets.delivered` with the names. Internal TLS (decision 44, task 260): on first start the master
   creates its own CA in `<data>/tls/` (EC P-256, 10 years, keys 0600) and a server certificate from it (1 year, all
-  local names/addresses plus `VIBEM_PUBLIC_HOSTS`; re-issued daily when it has < 30 days left or an address is
-  missing). It speaks TLS **on its normal port** next to plain HTTP (the first byte of a connection decides), so
+  local names/addresses plus `VIBEM_PUBLIC_HOSTS` and the host of `VIBEM_RUN_MASTER_URL` — IP literals as iPAddress
+  SANs, names as dNSName, task VM-81: a master in Docker never sees the host's LAN IP itself; re-issued on start and
+  daily when it has < 30 days left or an address is missing). Provisioning tokens list the certificate's names
+  (`cert_hosts`) so the Add-node dialog warns when the bootstrap line's address is not covered. It speaks TLS **on its normal port** next to plain HTTP (the first byte of a connection decides), so
   browsers keep `http://<host>:3100` and nodes use `https://<host>:3100`. Join tokens carry the CA fingerprint;
   `vibem-node join --ca-sha256` fetches `GET /nodes/ca`, checks the fingerprint (no trust on first sight) and from
   then on trusts only that CA (host names are not checked — the CA is the master's own). A node channel over that TLS

@@ -45,6 +45,14 @@ describe('provisioning tokens (task 420)', () => {
       expires_at: '2026-11-28T13:00:00.000Z',
     });
     expect(created.token).toMatch(/^vbm_prov_[0-9a-f]{40}$/);
+    expect(created.cert_hosts).toEqual([]); // no certificate names known to this service
+    const withNames = new ProvisionService({
+      repos: mdb.repos,
+      ca: () => CA,
+      certHosts: () => ['localhost', '10.0.1.185'],
+      now: () => t,
+    }).create({}, 'owner');
+    expect(withNames.cert_hosts).toEqual(['localhost', '10.0.1.185']); // the UI checks its address (VM-81)
     const row = mdb.repos.provisionTokens.byHash(createHash('sha256').update(created.token).digest('hex'));
     expect(row).toMatchObject({ id: created.id, used_at: null, created_by: 'owner' });
     expect(JSON.stringify(row)).not.toContain(created.token);

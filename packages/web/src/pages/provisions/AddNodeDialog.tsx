@@ -31,6 +31,26 @@ export function bootstrapLine(origin: string, path: string): string {
   return `curl -fsSL ${origin.replace(/^https:/i, 'http:')}${path} | sudo sh`;
 }
 
+/**
+ * Why the bootstrap line will fail at the probe download (task VM-81): the address it uses is not in the master's
+ * certificate (`cert_hosts`); null when it is (or the master did not say). `localhost` lines never reach a new machine.
+ */
+export function certWarning(origin: string, certHosts: readonly string[] | undefined): string | null {
+  if (!certHosts || certHosts.length === 0) return null;
+  let host: string;
+  try {
+    host = new URL(origin).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return null;
+  }
+  if (certHosts.some((h) => h.toLowerCase() === host)) return null;
+  return (
+    `This line uses ${host}, which is not in the master's certificate, so the machine cannot download the probe ` +
+    `over https. Add ${host} to VIBEM_PUBLIC_HOSTS (or set VIBEM_RUN_MASTER_URL to an address with it) and restart ` +
+    `the master — or open VibeMachine by one of: ${certHosts.join(', ')}.`
+  );
+}
+
 /** The Docker command of a manual node (docs/INSTALL-NODE.md), with the internal TLS when the master has it. */
 export function manualCommand(origin: string, created: Pick<NodeJoinTokenCreated, 'secret' | 'ca_fingerprint'>) {
   const master = created.ca_fingerprint ? origin.replace(/^http:/i, 'https:') : origin;
@@ -158,6 +178,9 @@ function Autonomous({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <CommandBlock text={bootstrapLine(origin, created.bootstrap_path)} label="bootstrap line" />
+            {certWarning(origin, created.cert_hosts) ? (
+              <Note tone="red">{certWarning(origin, created.cert_hosts)}</Note>
+            ) : null}
             <p className="text-[12px] text-tx3">
               One-time · for “{created.name}” · expires {new Date(created.expires_at).toLocaleTimeString()} · checks the
               master CA <span className="break-all font-mono">{created.ca_fingerprint}</span>

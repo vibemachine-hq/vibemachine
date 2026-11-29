@@ -13,7 +13,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
-import { NodeTls } from '../src/tls/node-tls.js';
+import { bareHost, certHosts, NodeTls, splitHosts } from '../src/tls/node-tls.js';
 import { certFingerprint } from '../src/tls/x509.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
@@ -56,6 +56,52 @@ describe('NodeTls (task 260)', () => {
     writeFileSync(join(path, 'server.crt'), foreign.serverCert);
     expect(new NodeTls({ dir: path, local: moved }).ensure().issued).toBe('not issued by the current CA');
     expect(new NodeTls({ dir: path, local: moved }).ensure().fingerprint).toBe(first.fingerprint);
+  });
+});
+
+describe('certificate names from the environment (task VM-81)', () => {
+  // A master in Docker sees only its container addresses; the host's LAN IP comes from the environment.
+  const docker = () => ({ dns: ['localhost', 'c0ffee'], ips: ['127.0.0.1', '172.20.0.2'] });
+
+  it('certHosts takes VIBEM_PUBLIC_HOSTS and the host of VIBEM_RUN_MASTER_URL, bare', () => {
+    expect(bareHost('http://10.0.1.185:3200/')).toBe('10.0.1.185');
+    expect(bareHost('vibem.lan:3200')).toBe('vibem.lan');
+    expect(bareHost('[fd00::5]:3200')).toBe('fd00::5');
+    expect(bareHost('fd00::5')).toBe('fd00::5');
+    expect(bareHost('  ')).toBeUndefined();
+    expect(certHosts(['Vibem.LAN', '10.0.1.185'], 'http://10.0.1.185:3200')).toEqual([
+      'vibem.lan',
+      '10.0.1.185',
+    ]);
+    expect(certHosts([], undefined)).toEqual([]);
+    expect(splitHosts(['vibem.lan', '10.0.1.185', 'fd00::5'])).toEqual({
+      dns: ['vibem.lan'],
+      ips: ['10.0.1.185', 'fd00::5'],
+    });
+  });
+
+  it('IP literals become IP SANs (curl matches them); names stay DNS SANs', () => {
+    const hosts = certHosts(['vibem.lan'], 'http://10.0.1.185:3200');
+    const m = new NodeTls({ dir: join(dir, 'tls'), hosts, local: docker }).ensure();
+    const x = new X509Certificate(m.serverCert);
+    expect(x.checkIP('10.0.1.185')).toBe('10.0.1.185');
+    expect(x.checkHost('vibem.lan')).toBe('vibem.lan');
+    expect(x.subjectAltName).toContain('IP Address:10.0.1.185');
+    expect(x.subjectAltName).not.toContain('DNS:10.0.1.185');
+    expect(new NodeTls({ dir: join(dir, 'tls'), hosts, local: docker }).serverNames()).toEqual(
+      expect.arrayContaining(['vibem.lan', '10.0.1.185', '172.20.0.2']),
+    );
+  });
+
+  it('a certificate from before (the IP as a DNS name, or not at all) is re-issued on start; the CA stays', () => {
+    const path = join(dir, 'tls');
+    const before = new NodeTls({ dir: path, local: docker }).ensure();
+    expect(new X509Certificate(before.serverCert).checkIP('10.0.1.185')).toBeUndefined();
+    const after = new NodeTls({ dir: path, hosts: ['10.0.1.185'], local: docker }).ensure();
+    expect(after.issued).toBe('missing 10.0.1.185');
+    expect(after.fingerprint).toBe(before.fingerprint);
+    expect(new X509Certificate(after.serverCert).checkIP('10.0.1.185')).toBe('10.0.1.185');
+    expect(new NodeTls({ dir: path, hosts: ['10.0.1.185'], local: docker }).ensure().issued).toBeNull();
   });
 });
 
