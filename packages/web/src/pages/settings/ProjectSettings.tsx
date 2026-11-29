@@ -15,6 +15,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../ui/config.js';
 import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
+import { configValue } from './GeneralSettings.js';
+import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { DeleteProjectCard } from './DeleteProject.js';
 import { ago } from '../../ui/format.js';
@@ -97,6 +99,7 @@ export function ProjectSettings({ project }: { project: Project }) {
         }))}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <SettingsSearch project={project} valueOf={(p) => configValue(rows, editing, p)} />
         {section === 'general' ? (
           <>
             <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />

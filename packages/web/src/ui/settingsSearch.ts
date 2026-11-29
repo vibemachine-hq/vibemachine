@@ -1,0 +1,141 @@
+/**
+ * Settings search (task 549): ranks the setting metadata index (label, key, description, group, current or default
+ * value) and the settings sections that are not plain keys (MCP, Skills, Tools, Packages, Secrets, …) for a query, and
+ * builds the links that jump to a key on the platform or a project page (`?setting=<key>`, which opens Advanced and
+ * flashes the row). Used by the search box on both Settings pages and by the Ctrl K palette.
+ */
+import { SETTING_GROUPS, settingsIndex } from '@vibem/shared';
+import { displayValue } from './config.js';
+
+export interface SettingHit {
+  kind: 'setting' | 'section';
+  /** Config key (settings) or section key (sections). */
+  id: string;
+  label: string;
+  /** Intent group title, or "Settings section". */
+  where: string;
+  description: string;
+  /** Which field matched best: smaller is better. */
+  score: number;
+  /** The key is shown only under Advanced. */
+  advanced: boolean;
+  /** Platform-only section (no project counterpart). */
+  platformOnly?: boolean;
+}
+
+interface SectionEntry {
+  key: string;
+  label: string;
+  keywords: string;
+  /** The project settings section with the same content, if any. */
+  project?: string;
+}
+
+/** Settings sections that are more than config keys. */
+export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
+  {
+    key: 'security',
+    label: 'Security',
+    keywords: 'password sessions devices sign out danger zone controllers approvals',
+  },
+  { key: 'git', label: 'Git', keywords: 'provider gitea remote ssh known hosts deploy keys' },
+  { key: 'tools', label: 'Tools', keywords: 'provider cli versions update preinstall claude codex catalog' },
+  { key: 'packages', label: 'Packages', keywords: 'nix nixpkgs system packages apt', project: 'packages' },
+  { key: 'mcp', label: 'MCP', keywords: 'mcp servers tools context per mode', project: 'mcp' },
+  { key: 'automations', label: 'Automations', keywords: 'schedules cron recurring automations' },
+  { key: 'skills', label: 'Skills', keywords: 'skills per mode', project: 'skills' },
+  { key: 'prompts', label: 'Prompt builder', keywords: 'prompts prompt options blocks preview', project: 'prompts' },
+  { key: 'notifications', label: 'Notifications', keywords: 'telegram ntfy web push digest routes channels' },
+  { key: 'preview', label: 'Preview DNS', keywords: 'preview domain wildcard dns ports' },
+  { key: 'secrets', label: 'Secrets', keywords: 'vault secrets tokens keys env', project: 'secrets' },
+  { key: 'tokens', label: 'API tokens', keywords: 'api tokens controller token cli' },
+  { key: 'about', label: 'About', keywords: 'version commit build image uptime' },
+];
+
+/** Keys edited in a dedicated section rather than General (`mcp.*` → MCP, …). */
+const DEDICATED_SECTION: readonly [prefix: string, section: string][] = [
+  ['mcp', 'mcp'],
+  ['vibem_mcp', 'mcp'],
+  ['skills', 'skills'],
+  ['prompt_builder', 'prompts'],
+];
+
+function sectionOf(path: string): string | null {
+  const hit = DEDICATED_SECTION.find(([p]) => path === p || path.startsWith(`${p}.`));
+  return hit ? hit[1] : null;
+}
+
+function rank(needle: string, fields: readonly string[]): number {
+  // fields: [label, key, description/keywords, where, value]
+  const [label = '', ...rest] = fields.map((f) => f.toLowerCase());
+  if (label.startsWith(needle)) return 0;
+  if (label.split(/[\s(),·/_.-]+/).some((w) => w.startsWith(needle))) return 1;
+  if (label.includes(needle)) return 2;
+  const i = rest.findIndex((f) => f.includes(needle));
+  if (i >= 0) return 3 + i;
+  // Every word of the query somewhere.
+  const words = needle.split(/\s+/).filter(Boolean);
+  const all = fields.join(' ').toLowerCase();
+  if (words.length > 1 && words.every((w) => all.includes(w))) return 3 + rest.length;
+  return -1;
+}
+
+/**
+ * Settings and sections matching `q` (case-insensitive), best first: label prefix, a label word, label substring,
+ * then key, description, group and value. `valueOf` gives the current value of a key (else its default).
+ */
+export function searchSettings(q: string, valueOf?: (path: string) => unknown, max = 20): SettingHit[] {
+  const needle = q.trim().toLowerCase().replace(/\s+/g, ' ');
+  if (needle.length < 2) return [];
+  const groups = new Map(SETTING_GROUPS.map((g) => [g.id, g.title]));
+  const out: SettingHit[] = [];
+  for (const [i, e] of settingsIndex().entries()) {
+    const value = valueOf ? valueOf(e.path) : e.default;
+    const where = groups.get(e.meta.group) ?? '';
+    const score = rank(needle, [e.meta.label, e.path, e.meta.description, where, displayValue(e.path, value)]);
+    if (score < 0) continue;
+    out.push({
+      kind: 'setting',
+      id: e.path,
+      label: e.meta.label,
+      where,
+      description: e.meta.description,
+      score: score * 1000 + i,
+      advanced: !e.meta.basic,
+    });
+  }
+  for (const [i, s] of SETTINGS_SECTIONS.entries()) {
+    const score = rank(needle, [s.label, s.key, s.keywords]);
+    if (score < 0) continue;
+    out.push({
+      kind: 'section',
+      id: s.key,
+      label: s.label,
+      where: 'Settings section',
+      description: s.keywords,
+      // A section whose name matches comes before keys that only mention the word.
+      score: score * 1000 - 500 + i,
+      advanced: false,
+      platformOnly: !s.project,
+    });
+  }
+  return out.sort((a, b) => a.score - b.score).slice(0, max);
+}
+
+/** Link to a hit on the platform Settings page. */
+export function platformHref(hit: Pick<SettingHit, 'kind' | 'id'>): string {
+  if (hit.kind === 'section') return `/settings/${hit.id}`;
+  const section = sectionOf(hit.id);
+  return section ? `/settings/${section}` : `/settings?setting=${encodeURIComponent(hit.id)}`;
+}
+
+/** Link to a hit on a project's Settings page; null for platform-only sections. */
+export function projectHref(hit: Pick<SettingHit, 'kind' | 'id'>, slug: string): string | null {
+  const base = `/projects/${encodeURIComponent(slug)}/settings`;
+  if (hit.kind === 'section') {
+    const s = SETTINGS_SECTIONS.find((x) => x.key === hit.id)?.project;
+    return s ? `${base}?section=${s}` : null;
+  }
+  const section = sectionOf(hit.id);
+  return section ? `${base}?section=${section}` : `${base}?setting=${encodeURIComponent(hit.id)}`;
+}

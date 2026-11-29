@@ -14,6 +14,7 @@ import {
   paletteSearchKey,
   rankJumps,
 } from './CommandPalette.js';
+import { settingJumps } from './CommandPalette.js';
 import { NAV } from './nav.js';
 
 const P1 = '01JPROJ0000000000000000001';
@@ -134,7 +135,8 @@ describe('command palette (task 72)', () => {
     expect(html).toContain('&lt;i&gt;1&lt;/i&gt;');
     expect(html).toContain('All results for');
     expect(html).toContain('“settings”');
-    expect((html.match(/role="option"/g) ?? []).length).toBe(4); // Settings, 2 hits, all results
+    // Settings, the settings matching the word (task 549), 2 hits, all results.
+    expect((html.match(/role="option"/g) ?? []).length).toBe(4 + settingJumps('settings', null).length);
   });
 
   it('says when the search found nothing', () => {

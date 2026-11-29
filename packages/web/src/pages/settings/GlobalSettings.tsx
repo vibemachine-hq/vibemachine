@@ -25,7 +25,8 @@ import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
 import { NotificationsSettings } from './NotificationsSettings.js';
 import { AboutSettings } from './AboutSettings.js';
-import { GeneralSettings } from './GeneralSettings.js';
+import { configValue, GeneralSettings } from './GeneralSettings.js';
+import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { GitSettings } from './GitSettings.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
@@ -121,6 +122,8 @@ export function GlobalSettings() {
     // (task 430); `?section=` links keep working but are dropped here so path and section never disagree.
     const next = new URLSearchParams(params);
     next.delete('section');
+    next.delete('setting');
+    next.delete('advanced');
     const search = next.toString();
     void navigate({ pathname: k === 'general' ? '/settings' : `/settings/${k}`, search: search ? `?${search}` : '' });
   };
@@ -159,6 +162,7 @@ export function GlobalSettings() {
         }))}
       />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <SettingsSearch valueOf={(p) => configValue(rows, editing, p)} />
         <SettingsHeader section={SETTINGS_NAV.find((n) => n.key === section)!.label} action={action} />
         {NEEDS_CONFIG.includes(section) && doc.error ? (
           <Note tone="red">{errorMessage(doc.error)}</Note>

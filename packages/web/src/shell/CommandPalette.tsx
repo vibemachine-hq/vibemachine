@@ -19,6 +19,7 @@ import {
   Play,
   Plus,
   Search,
+  SlidersHorizontal,
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -29,6 +30,7 @@ import { Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { PREFERENCES_KEY, usePins, useSetPinned } from '../ui/pins.js';
 import { NAV } from './nav.js';
+import { platformHref, projectHref, searchSettings } from '../ui/settingsSearch.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -49,7 +51,27 @@ export interface JumpTarget {
   /** Section or project slug shown on the right. */
   hint: string;
   href: string;
-  kind: 'nav' | 'project';
+  kind: 'nav' | 'project' | 'setting';
+}
+
+/** Settings matching the query shown under Jump to (task 549). */
+export const PALETTE_SETTINGS = 4;
+
+/**
+ * Settings and settings sections matching `q` as jump targets: in a project to that project's value (keys only the
+ * platform has stay on the platform page), elsewhere to the platform value.
+ */
+export function settingJumps(q: string, projectSlug: string | null, max = PALETTE_SETTINGS): JumpTarget[] {
+  return searchSettings(q, undefined, max).map((h) => {
+    const inProject = projectSlug ? projectHref(h, projectSlug) : null;
+    return {
+      id: `setting:${h.kind}:${h.id}`,
+      label: h.kind === 'section' ? `Settings › ${h.label}` : h.label,
+      hint: inProject ? `${projectSlug} setting` : 'setting',
+      href: inProject ?? platformHref(h),
+      kind: 'setting' as const,
+    };
+  });
 }
 
 export function jumpTargets(projects: readonly { id: string; slug: string; name: string }[]): JumpTarget[] {
@@ -345,7 +367,10 @@ function PaletteDialog({ onClose, initialQuery }: { onClose: () => void; initial
 
   const { pathname } = useLocation();
   const currentSlug = /^\/projects\/([^/]+)/.exec(pathname)?.[1];
-  const jumps = rankJumps(jumpTargets(projects.data ?? []), text);
+  const jumps = [
+    ...rankJumps(jumpTargets(projects.data ?? []), text),
+    ...settingJumps(text, currentSlug ? decodeURIComponent(currentSlug) : null),
+  ];
   const pins = usePins();
   const actions = paletteActions(
     projects.data ?? [],
@@ -583,13 +608,17 @@ function ActionRow({ action }: { action: PaletteAction }) {
 
 function JumpRow({ target }: { target: JumpTarget }) {
   const Icon: LucideIcon =
-    target.kind === 'nav' ? (NAV.find((n) => n.to === target.href)?.icon ?? Search) : FolderKanban;
+    target.kind === 'nav'
+      ? (NAV.find((n) => n.to === target.href)?.icon ?? Search)
+      : target.kind === 'setting'
+        ? SlidersHorizontal
+        : FolderKanban;
   return (
     <>
       <Icon size={14} aria-hidden className="shrink-0 text-tx3" />
       <span className="min-w-0 flex-1 truncate text-tx">{target.label}</span>
       <span className="shrink-0 truncate font-mono text-[11px] text-tx3 max-md:hidden">
-        {target.kind === 'project' ? target.hint : 'page'}
+        {target.kind === 'nav' ? 'page' : target.hint}
       </span>
     </>
   );
