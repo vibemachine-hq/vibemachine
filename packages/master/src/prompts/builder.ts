@@ -100,6 +100,10 @@ const DEV_STEP3_DEFAULT = `3. Implement it with tests; its test strategy is its 
    change and lint/typecheck the changed files. Run the project's full quality gate once before you finish and fix
    what it finds; if you cannot, say so in the handoff.`;
 
+/** Dev runs stop taking tasks at a full review queue (task VM-88): `vibem next` answers 409 `review_queue_full`. */
+const REVIEW_GATE =
+  ' If it answers that the review queue is full, take no new task and end the run: a test run verifies the queue first.';
+
 function devSteps(o: Builder['dev']): HarnessBlock {
   const options: string[] = [];
   let step3 = DEV_STEP3_DEFAULT;
@@ -123,13 +127,15 @@ function devSteps(o: Builder['dev']): HarnessBlock {
   // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.
   let step6 = step(
     6,
-    'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.',
+    'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
+      REVIEW_GATE,
   );
   if (o.max_tasks !== null) {
     if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.dev.max_tasks) options.push('prompt_builder.dev.max_tasks');
     step6 = step(
       6,
-      `Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is ready too. Finish when \`vibem next\` has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run — not earlier.`,
+      `Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is ready too. Finish when \`vibem next\` has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run — not earlier.` +
+        REVIEW_GATE,
     );
   }
   const text = `## This run

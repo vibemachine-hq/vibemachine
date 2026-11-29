@@ -53,6 +53,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '898b5e81f9385189444b5633b5640771a0f6e32bd9565c41d1ad605171fd8143', // task 54
     '7412e97fda5ee2d17440be656549c79279b437abbc12bcee3f47414f929eca64', // task 53
     '055ed1beba0259663720a22074c6abde30d9ca977665f4d4b70c61902132ee54', // task 532 (keep going through the backlog, 10 tasks per run)
+    '1f0ac075f5f23ba849026c47ad744d03d9060830e4f0e8350cf20cca9d57e1e7', // task VM-88 (end the run at a full review queue)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',

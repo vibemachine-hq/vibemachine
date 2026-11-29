@@ -622,7 +622,12 @@ done; a test run verifies the whole review queue — its prompt lists every task
 `prompt_builder.test.max_tasks` (default 10) — instead of only the task the run started for. With the count trigger
 off, a test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
 `test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
-list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`).
+list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`). **Review-queue gate (task
+VM-88):** once the review queue reaches `test_review_threshold`, a dev run that already claimed a task takes no new
+one — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` of another task answer 409
+`review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
+end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
+dev run still works); test runs and the owner are not gated.
 
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):

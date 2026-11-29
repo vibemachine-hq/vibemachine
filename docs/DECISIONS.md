@@ -1283,3 +1283,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   nullable; taken-over work runs keep their limit); the owner can still set one with the `time_limit` control. A
   controller session that ends without a refresh (error, lost, Stop) gets the refresh-style generated summary instead
   of the generic "last output" one, since the next session's prompt carries the last controller summary.
+- **2026-11-29 — Dev runs stop at a full review queue (task VM-88).** The threshold was only checked when a run was
+  chosen, so a long dev run kept filling the queue while the test run waited. The gate sits in the task API (409
+  `review_queue_full` from `tasks/next` and `tasks/:id/start` for a dev run that already claimed a task, for any task
+  not its own) plus a line in the dev prompt; the run finishes the task in progress rather than abandoning it. Not
+  configurable for now (the task's optional `modes.dev.stop_at_review_threshold` was left out: modes share one schema
+  and no one asked to turn the gate off).

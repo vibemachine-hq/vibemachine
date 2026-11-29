@@ -197,7 +197,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects/:id/tasks `?status&source&mode&milestone&label&q` | O C R | `vibem task ls` |
-| GET | /projects/:id/tasks/next `?mode=dev\|test\|merge` (run tokens: their run's mode, another → 403; else default dev) → `{task \| null, answers}` (answered inbox items linked to the task). For a run token the run's own unfinished task comes first (its `--task`, or one it started: dev/merge `ready\|in_progress`, test also `review`); every task action of a run adds the task to `run.task_ids` (task 301) | R C | `vibem next` (compact text: task + acceptance + handoff + answers, `formatTaskNext` in shared) |
+| GET | /projects/:id/tasks/next `?mode=dev\|test\|merge` (run tokens: their run's mode, another → 403; else default dev) → `{task \| null, answers}` (answered inbox items linked to the task). For a run token the run's own unfinished task comes first (its `--task`, or one it started: dev/merge `ready\|in_progress`, test also `review`); every task action of a run adds the task to `run.task_ids` (task 301). A dev run that already claimed a task gets 409 `review_queue_full` `{review, threshold}` for any other task while ≥ `alternation.test_review_threshold` tasks are in review (also from `POST /tasks/:id/start`; task VM-88) | R C | `vibem next` (compact text: task + acceptance + handoff + answers, `formatTaskNext` in shared) |
 | POST | /projects/:id/tasks | O C R | `vibem task add "<title>" [-d] [--acc …] [--dep …]` |
 | GET | /tasks/:id | O C R | `vibem task show <key>` |
 | PATCH | /tasks/:id | O C R | `vibem task set <key> …` |

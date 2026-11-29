@@ -28,6 +28,11 @@ export const ERROR_CODES = [
   'confirmation_pending',
   'confirmation_rejected',
   'confirmation_invalid',
+  /**
+   * A dev run that already claimed a task asked for another while the review queue is at `test_review_threshold`
+   * (409, task VM-88): `details {review, threshold}`; finish the current task and end the run.
+   */
+  'review_queue_full',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
