@@ -1,7 +1,16 @@
 // Settings control helpers (task 547): leaf schemas, inline validation messages, nullability, provider efforts.
 import { describe, expect, it } from 'vitest';
 import { EFFORTS } from './schema.js';
-import { MODEL_SUGGESTIONS, PROVIDER_EFFORTS, settingNullable, settingSchema, validateSetting } from './controls.js';
+import {
+  findModel,
+  MODEL_CATALOG,
+  MODEL_SUGGESTIONS,
+  PROVIDER_EFFORTS,
+  searchModels,
+  settingNullable,
+  settingSchema,
+  validateSetting,
+} from './controls.js';
 import { settingsIndex } from './meta.js';
 
 describe('settings control helpers', () => {
@@ -34,5 +43,28 @@ describe('settings control helpers', () => {
     for (const list of Object.values(PROVIDER_EFFORTS)) for (const e of list) expect(EFFORTS).toContain(e);
     expect(MODEL_SUGGESTIONS.claude).toContain('claude-opus-5-5');
     expect(MODEL_SUGGESTIONS.codex).toContain('gpt-6-luna');
+  });
+});
+
+describe('model catalog (task 560)', () => {
+  it('has unique ids, a hint for every model and the suggestions derived from it', () => {
+    const ids = MODEL_CATALOG.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const m of MODEL_CATALOG) expect(m.hint.length, m.id).toBeGreaterThan(5);
+    expect(MODEL_SUGGESTIONS.claude).toEqual(ids.filter((i) => i.startsWith('claude-')));
+  });
+
+  it('searches ids, names and aliases; every word must match', () => {
+    expect(searchModels('son').map((m) => m.id)).toEqual(['claude-sonnet-5-5']);
+    expect(searchModels('claude cheap').map((m) => m.id)).toEqual(['claude-haiku-5-5']);
+    expect(searchModels('', 'codex').map((m) => m.id)).toEqual(['gpt-6-luna', 'gpt-5.5']);
+    expect(searchModels('opus', 'codex')).toEqual([]);
+  });
+
+  it('finds a model by id or alias, case-insensitively, within a provider', () => {
+    expect(findModel('OPUS')?.id).toBe('claude-opus-5-5');
+    expect(findModel('claude-haiku-5-5', 'claude')?.name).toBe('Claude Haiku 5.5');
+    expect(findModel('claude-haiku-5-5', 'codex')).toBeUndefined();
+    expect(findModel('my-finetune')).toBeUndefined();
   });
 });

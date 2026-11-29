@@ -1,0 +1,214 @@
+/**
+ * Model picker (task 560): a searchable dropdown over the maintained model catalog (`MODEL_CATALOG` in
+ * `@vibem/shared`), grouped by provider with short hints, that also takes any other model id or a CLI alias
+ * (`opus`). An id that is not in the catalog is kept with a warning — the run checks it when it starts.
+ */
+import { findModel, searchModels, type CatalogModel, type Provider } from '@vibem/shared';
+import { Check, ChevronDown } from 'lucide-react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+
+const PROVIDER_NAMES: Record<Provider, string> = { claude: 'Claude', codex: 'Codex' };
+
+type Option = { kind: 'model'; model: CatalogModel } | { kind: 'custom'; id: string };
+
+/** What the picker lists for a query: matching catalog models, then "use <typed id>" if it is not one of them. */
+export function modelOptions(query: string, provider?: Provider | null): Option[] {
+  const typed = query.trim();
+  const found: Option[] = searchModels(typed, provider).map((model) => ({ kind: 'model', model }));
+  if (typed && !findModel(typed, provider)) found.push({ kind: 'custom', id: typed });
+  return found;
+}
+
+/** The line under the picker: the model's name and hint, or a warning for an id the catalog does not know. */
+export function modelNote(value: string, provider?: Provider | null): { text: string; warn: boolean } | null {
+  const v = value.trim();
+  if (!v) return null;
+  const m = findModel(v, provider);
+  if (m) return { text: `${m.name} · ${m.hint}`, warn: false };
+  const other = findModel(v);
+  if (other && provider) {
+    return {
+      text: `${other.name} is a ${PROVIDER_NAMES[other.provider]} model, not ${PROVIDER_NAMES[provider]}`,
+      warn: true,
+    };
+  }
+  return { text: 'Not in the model catalog — kept as typed and checked when the next run starts.', warn: true };
+}
+
+/** Index of the option holding the current value (its id or alias), 0 if none. */
+function currentIndex(options: Option[], value: string): number {
+  const m = findModel(value);
+  const i = m ? options.findIndex((o) => o.kind === 'model' && o.model.id === m.id) : -1;
+  return Math.max(0, i);
+}
+
+export function ModelPicker({
+  value,
+  onChange,
+  provider,
+  label,
+  placeholder,
+  disabled,
+  className = '',
+  inputClassName = '',
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  /** Only this provider's models (the sibling `provider` setting); all providers, grouped, when not given. */
+  provider?: Provider | null | undefined;
+  label: string;
+  placeholder?: string | undefined;
+  disabled?: boolean | undefined;
+  className?: string;
+  inputClassName?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  // Opening lists every model; only what the owner types filters (the current value would match only itself).
+  const [typed, setTyped] = useState(false);
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const options = useMemo(() => modelOptions(typed ? value : '', provider), [typed, value, provider]);
+  const note = modelNote(value, provider);
+  const currentId = findModel(value, provider)?.id;
+  const pick = (o: Option) => {
+    onChange(o.kind === 'model' ? o.model.id : o.id);
+    setOpen(false);
+    setTyped(false);
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) {
+        setOpen(true);
+        return;
+      }
+      const d = e.key === 'ArrowDown' ? 1 : -1;
+      setActive((a) => (options.length ? (a + d + options.length) % options.length : 0));
+    } else if (e.key === 'Enter' && open && options[active]) {
+      e.preventDefault();
+      pick(options[active]);
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+    }
+  };
+  const optionId = (i: number) => `${listId}-o${i}`;
+  let lastProvider: Provider | null = null;
+  return (
+    <span className={`relative flex min-w-0 flex-col gap-1 ${className}`}>
+      <span className="relative flex min-w-0 items-center">
+        <input
+          ref={input}
+          role="combobox"
+          aria-label={label}
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={open && options[active] ? optionId(active) : undefined}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={200}
+          value={value}
+          placeholder={placeholder}
+          disabled={disabled}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setTyped(true);
+            setActive(0);
+            setOpen(true);
+          }}
+          onFocus={() => {
+            setTyped(false);
+            setActive(currentIndex(modelOptions('', provider), value));
+          }}
+          onClick={() => setOpen((o) => !o)}
+          onBlur={() => {
+            setOpen(false);
+            setTyped(false);
+          }}
+          onKeyDown={onKeyDown}
+          className={`w-full pr-8 font-mono ${inputClassName}`}
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={`${label}: show models`}
+          disabled={disabled}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            input.current?.focus();
+            setOpen((o) => !o);
+          }}
+          className="absolute right-1 flex h-6 w-6 items-center justify-center rounded text-tx3 hover:text-tx"
+        >
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        {open ? (
+          <ul
+            id={listId}
+            role="listbox"
+            aria-label={`${label} options`}
+            className="absolute top-full right-0 left-0 z-30 mt-1 max-h-[300px] min-w-[260px] overflow-y-auto rounded-md border border-bd bg-s1 py-1 text-[13px] shadow-lg"
+          >
+            {options.length === 0 ? <li className="px-3 py-2 text-tx3">Type a model id</li> : null}
+            {options.map((o, i) => {
+              const head =
+                o.kind === 'model' && !provider && o.model.provider !== lastProvider ? o.model.provider : null;
+              if (o.kind === 'model') lastProvider = o.model.provider;
+              return (
+                <li key={o.kind === 'model' ? o.model.id : `custom:${o.id}`} role="presentation">
+                  {head ? (
+                    <div className="px-3 pt-1.5 pb-0.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+                      {PROVIDER_NAMES[head]}
+                    </div>
+                  ) : null}
+                  <div
+                    id={optionId(i)}
+                    role="option"
+                    aria-selected={i === active}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onMouseEnter={() => setActive(i)}
+                    onClick={() => pick(o)}
+                    className={`flex cursor-pointer flex-col px-3 py-1.5 ${i === active ? 'bg-s2' : ''}`}
+                  >
+                    {o.kind === 'model' ? (
+                      <>
+                        <span className="flex items-baseline gap-2">
+                          <span className="font-mono text-tx">{o.model.id}</span>
+                          {o.model.id === currentId ? (
+                            <Check size={13} className="self-center text-ac" aria-label="current" />
+                          ) : null}
+                          {o.model.aliases.length ? (
+                            <span className="font-mono text-[11px] text-tx3">{o.model.aliases.join(', ')}</span>
+                          ) : null}
+                        </span>
+                        <span className="text-[11px] text-tx2">{o.model.hint}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-tx">
+                          Use <span className="font-mono">{o.id}</span>
+                        </span>
+                        <span className="text-[11px] text-tx3">not in the catalog — checked on the next run</span>
+                      </>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+      </span>
+      {note ? (
+        <span
+          className={`text-[11px] ${note.warn ? 'text-yellow' : 'text-tx3'}`}
+          role={note.warn ? 'status' : undefined}
+        >
+          {note.text}
+        </span>
+      ) : null}
+    </span>
+  );
+}

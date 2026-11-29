@@ -12,11 +12,79 @@ export const PROVIDER_EFFORTS: Readonly<Record<Provider, readonly Effort[]>> = {
   codex: ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
 };
 
+/** A model of the catalog (task 560): exact id, provider, display name, a short hint and the CLI aliases. */
+export interface CatalogModel {
+  id: string;
+  provider: Provider;
+  name: string;
+  /** Strength / cost in a few words. */
+  hint: string;
+  /** Short names the provider CLI also accepts (`opus` → the newest Opus). */
+  aliases: readonly string[];
+}
+
+/**
+ * The maintained model catalog (task 560), newest first per provider. Update it when a provider ships a model; a
+ * model id not listed here can still be typed in every picker (the run checks it).
+ */
+export const MODEL_CATALOG: readonly CatalogModel[] = [
+  {
+    id: 'claude-opus-5-5',
+    provider: 'claude',
+    name: 'Claude Opus 5.5',
+    hint: 'strongest for hard work · highest cost',
+    aliases: ['opus'],
+  },
+  {
+    id: 'claude-fable-5-2',
+    provider: 'claude',
+    name: 'Claude Fable 5.2',
+    hint: 'most capable family · use for the hardest tasks',
+    aliases: ['fable'],
+  },
+  {
+    id: 'claude-sonnet-5-5',
+    provider: 'claude',
+    name: 'Claude Sonnet 5.5',
+    hint: 'balanced speed, quality and cost',
+    aliases: ['sonnet'],
+  },
+  {
+    id: 'claude-haiku-5-5',
+    provider: 'claude',
+    name: 'Claude Haiku 5.5',
+    hint: 'fast and cheapest · chores, small tasks',
+    aliases: ['haiku'],
+  },
+  { id: 'gpt-6-luna', provider: 'codex', name: 'GPT-6 Luna', hint: 'Codex default · strong coding', aliases: [] },
+  { id: 'gpt-5.5', provider: 'codex', name: 'GPT-5.5', hint: 'previous generation · cheaper', aliases: [] },
+];
+
 /** Models offered in a model picker; any other model id may still be typed. */
 export const MODEL_SUGGESTIONS: Readonly<Record<Provider, readonly string[]>> = {
-  claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
-  codex: ['gpt-6-luna', 'gpt-5.5'],
+  claude: MODEL_CATALOG.filter((m) => m.provider === 'claude').map((m) => m.id),
+  codex: MODEL_CATALOG.filter((m) => m.provider === 'codex').map((m) => m.id),
 };
+
+/** The catalog entry of a model id or alias (case-insensitive), optionally of one provider. */
+export function findModel(value: string, provider?: Provider | null): CatalogModel | undefined {
+  const v = value.trim().toLowerCase();
+  if (!v) return undefined;
+  return MODEL_CATALOG.find((m) => (!provider || m.provider === provider) && (m.id === v || m.aliases.includes(v)));
+}
+
+/**
+ * Catalog models matching a search (task 560): every word of the query must occur in the id, name, alias, hint or
+ * provider; an empty query lists all. Limited to one provider when given.
+ */
+export function searchModels(query: string, provider?: Provider | null): CatalogModel[] {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return MODEL_CATALOG.filter((m) => {
+    if (provider && m.provider !== provider) return false;
+    const hay = [m.id, m.name, m.hint, m.provider, ...m.aliases].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+}
 
 type Def = { type?: string; innerType?: z.ZodType; valueType?: z.ZodType; in?: z.ZodType };
 const defOf = (s: z.ZodType): Def => (s as unknown as { _zod: { def: Def } })._zod.def;

@@ -13,6 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, Note, StatusPill } from '../../ui/kit.js';
+import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -254,12 +255,13 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
         />
         <label className="flex flex-col gap-1">
           Model
-          <input
+          <ModelPicker
             value={model}
-            maxLength={200}
-            onChange={(e) => setModel(e.target.value)}
+            onChange={setModel}
+            provider={provider}
+            label="Model"
             placeholder="default of the project"
-            className={`${inputClass} font-mono`}
+            inputClassName={inputClass}
           />
         </label>
         <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">

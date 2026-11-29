@@ -1573,3 +1573,58 @@ test('chat attachments: the phone composer has the photo and file pickers (task 
   expect(pick!.height).toBeGreaterThanOrEqual(44);
   await check(page, w, info, 'chat-attachments-phone');
 });
+
+test('model picker: search, custom id with a warning, saved; New chat lists the chosen provider (task 560)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings`);
+  await settle(page);
+  const row = page.locator('[data-setting="modes.test.model"]');
+  const box = row.getByRole('combobox', { name: 'Model (test runs)' });
+  await box.click();
+  const list = row.getByRole('listbox');
+  // Opening lists every model of the provider, the current one marked.
+  await expect(list.getByRole('option')).toHaveCount(4);
+  await box.fill('son');
+  await expect(list.getByRole('option', { name: /claude-sonnet-5-5/ })).toBeVisible();
+  await expect(list.getByRole('option', { name: /opus/ })).toHaveCount(0);
+  await check(page, w, info, 'settings-model-picker');
+  await box.fill('claude-sonnet-6-preview');
+  await box.press('Enter');
+  await expect(list).toHaveCount(0);
+  await expect(row.getByRole('status')).toContainText('Not in the model catalog');
+  const saved = (v: unknown) =>
+    expect
+      .poll(async () =>
+        page.evaluate(async () => {
+          const c = (await (await fetch('/api/v1/config')).json()) as {
+            data: { modes?: { test?: { model?: unknown } } };
+          };
+          return c.data.modes?.test?.model ?? null;
+        }),
+      )
+      .toBe(v);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await saved('claude-sonnet-6-preview');
+  // Back to the catalog model with the keyboard: search, Enter picks the first match.
+  await box.fill('sonnet');
+  await box.press('Enter');
+  await expect(box).toHaveValue('claude-sonnet-5-5');
+  await expect(row).toContainText('Claude Sonnet 5.5');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await saved('claude-sonnet-5-5');
+
+  // The New chat dialog uses the same picker, limited to the chosen provider.
+  await page.goto(`${base()}/projects/shop/chats`);
+  await settle(page);
+  await page.getByRole('button', { name: 'New chat' }).first().click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: 'Codex' }).click();
+  const model = dialog.getByRole('combobox', { name: 'Model' });
+  await model.click();
+  await expect(dialog.getByRole('listbox').getByRole('option')).toHaveText([/gpt-6-luna/, /gpt-5\.5/]);
+  await dialog.getByRole('option', { name: /gpt-5\.5/ }).click();
+  await expect(model).toHaveValue('gpt-5.5');
+  expect(w.problems, 'model picker: errors').toEqual([]);
+});

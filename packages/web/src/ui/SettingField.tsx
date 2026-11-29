@@ -7,11 +7,11 @@
  * related, provenance chain), provenance badge, environment override, Reset to default / inherited, inline schema
  * validation. Used by platform and project settings (ConfigEditor).
  */
+import { ModelPicker } from './ModelPicker.js';
 import { useQuery } from '@tanstack/react-query';
 import {
   DEFAULT_CONFIG,
   EFFORTS,
-  MODEL_SUGGESTIONS,
   PROVIDER_EFFORTS,
   PROVIDERS,
   providerOptions,
@@ -27,7 +27,7 @@ import {
   type SettingMeta,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, CircleHelp, Plus, X } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
@@ -233,7 +233,6 @@ function TextBox({
   mono = true,
   multiline = false,
   disabled,
-  list,
   role,
 }: {
   value: string;
@@ -243,7 +242,6 @@ function TextBox({
   mono?: boolean;
   multiline?: boolean;
   disabled?: boolean | undefined;
-  list?: string;
   role?: string;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -269,7 +267,6 @@ function TextBox({
     <input
       {...common}
       type="text"
-      list={list}
       role={role}
       spellCheck={false}
       onChange={(e) => {
@@ -864,7 +861,6 @@ export function SettingInput({
   const label = meta.label;
   const nullable = settingNullable(path);
   const nullLabel = meta.nullLabel ?? 'not set';
-  const listId = useId();
   const fromText = (v: string) => onChange(v === '' && nullable ? null : v);
   let widget: ReactNode;
   switch (c.kind) {
@@ -910,25 +906,18 @@ export function SettingInput({
       break;
     }
     case 'model': {
-      const prov = providerFor(path, c, ctx);
-      const options = prov ? MODEL_SUGGESTIONS[prov] : PROVIDERS.flatMap((p) => MODEL_SUGGESTIONS[p]);
+      // Task 560: searchable catalog dropdown, any other id may be typed (warned, checked on the next run).
       widget = (
-        <>
-          <TextBox
-            value={typeof value === 'string' ? value : ''}
-            onChange={fromText}
-            label={label}
-            placeholder={meta.example ?? nullLabel}
-            list={listId}
-            role="combobox"
-            disabled={disabled}
-          />
-          <datalist id={listId}>
-            {options.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-        </>
+        <ModelPicker
+          value={typeof value === 'string' ? value : ''}
+          onChange={fromText}
+          provider={providerFor(path, c, ctx)}
+          label={label}
+          placeholder={meta.example ?? nullLabel}
+          disabled={disabled}
+          className="w-[320px] max-w-full"
+          inputClassName={FIELD}
+        />
       );
       break;
     }

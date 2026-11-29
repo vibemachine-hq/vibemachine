@@ -61,7 +61,8 @@ describe('SettingInput over the metadata registry', () => {
     expect(effort).toContain('>max</option>');
     expect(effort).not.toContain('>ultra</option>');
     expect(at('modes.dev.effort', 'medium', 'codex')).toContain('>ultra</option>');
-    expect(at('modes.dev.model')).toContain('claude-sonnet-5-5');
+    expect(at('modes.dev.model')).toContain('role="combobox"');
+    expect(at('modes.dev.model', 'claude-sonnet-5-5')).toContain('Claude Sonnet 5.5');
     expect(at('model_policy.rules')).toContain('Edit as JSON');
     // A nullable number: an explicit on/off in front, "off" shows the null label.
     expect(at('budget.daily_usd', null)).toMatch(/role="switch" aria-checked="false"/);
