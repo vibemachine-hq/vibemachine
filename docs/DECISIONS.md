@@ -1215,3 +1215,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   master under the run-secrets rule (TLS/loopback or the owner's insecure opt-in). Protocol bumped to 23, so
   protocol-21 nodes fall out of the N-1 window. The account target is checked before the code is sent because a code
   works only once; a refused code ends the login (start again).
+- 2026-11-29 (task 222, part 1): the **prod instance** (`vibem-prod`, :3200) is deployed only from a git tag
+  (`scripts/deploy-prod.sh --tag` cuts `prod-YYYYMMDD-HHMM` on a clean `main`), built from a `git archive` export so
+  uncommitted work cannot leak in; image `vibemachine:prod-<sha>` (current + previous kept). Own data volume
+  `vibem-prod-data`, own node data dir `~/.local/share/vibemachine/node-prod` (separate vault, accounts and node id,
+  so neither instance reaps the other's run containers), memory limit 768 MB (dev 512 MB: prod carries the real
+  projects), scheduler seeded on. Nothing inside VibeMachine deploys prod; prod runs deploy to :3100 only (an
+  environment `dev`), and docker-based deploy commands wait for task 402. Runbook: `docs/DOGFOODING.md`. Task Master →
+  `vibem task bulk` export is a script in that doc (decision 55), not a product feature.
