@@ -32,6 +32,17 @@ export const SecretName = named(
 /** Maximum secret value length (bytes of UTF-8 are not counted separately; 64 KiB of characters). */
 export const SECRET_VALUE_MAX = 65_536;
 
+/**
+ * What references a vault secret (task VM-65): `kind` + `id` identify the user (`git_provider` + its name, `account` +
+ * its name, …), `label` is what the UI shows ("git provider gitea-home").
+ */
+export const SecretUse = named(
+  'SecretUse',
+  z.object({ kind: z.string(), id: z.string(), label: z.string() }),
+  'Something that references a vault secret',
+);
+export type SecretUse = z.infer<typeof SecretUse>;
+
 /** Secret metadata; values are write-only and never returned. */
 export const Secret = named(
   'Secret',
@@ -40,6 +51,13 @@ export const Secret = named(
     version: Version,
     /** Project ids allowed to use the secret; empty = none (global use only by privileged jobs). */
     project_ids: z.array(Ulid),
+    /**
+     * `<kind>:<id>` of the user whose pasted value created this secret (inline secrets, task VM-65); null = created by
+     * hand (`POST /secrets`). A new value pasted into the same field rotates this secret.
+     */
+    created_for: z.string().nullable(),
+    /** Who references it now (git providers, accounts, …); set on API responses. Unused + auto-created = removable. */
+    used_by: z.array(SecretUse).optional(),
     created_at: Timestamp,
     updated_at: Timestamp,
   }),
@@ -57,6 +75,39 @@ export const SecretPut = named(
   }),
 );
 export type SecretPut = z.input<typeof SecretPut>;
+
+/**
+ * A field that takes a secret (inline secrets, task VM-65): the name of an existing vault secret (`"NAME"` or
+ * `{"secret": "NAME"}`) or a value pasted in place (`{"value": "…"}`, write-only). A value is stored in the vault under
+ * a generated name scoped to what uses it; the API keeps and returns only the name, never the value. A new value for
+ * the same field rotates the secret it created.
+ */
+export const SecretInput = named(
+  'SecretInput',
+  z.union([
+    SecretName,
+    z.strictObject({ secret: SecretName }),
+    z.strictObject({ value: z.string().trim().min(1).max(SECRET_VALUE_MAX) }),
+  ]),
+  'Vault secret name, {"secret": name} or {"value": pasted value} (stored in the vault, never echoed)',
+);
+export type SecretInput = z.infer<typeof SecretInput>;
+
+/** Auto-created secrets a change left unused (`deleted`: removed now because the caller asked to). */
+export const UnusedSecrets = named(
+  'UnusedSecrets',
+  z.object({
+    /** Auto-created secrets nothing references any more (offer to delete them). */
+    unused_secrets: z.array(SecretName),
+    /** The ones deleted by this request (`delete_secret=true`). */
+    deleted_secrets: z.array(SecretName),
+  }),
+);
+export type UnusedSecrets = z.infer<typeof UnusedSecrets>;
+
+/** `POST /secrets/cleanup`: deletes auto-created secrets nothing references (`dry_run` only lists them). */
+export const SecretCleanup = named('SecretCleanup', z.object({ dry_run: z.boolean().optional() }));
+export type SecretCleanup = z.infer<typeof SecretCleanup>;
 
 // PushSubscription: schemas/push.ts (task 86).
 

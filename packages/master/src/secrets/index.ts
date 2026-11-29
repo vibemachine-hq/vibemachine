@@ -8,3 +8,14 @@ export {
 } from './key.js';
 export { SecretVault, type SecretVaultOptions, type SecretWrite } from './vault.js';
 export { SessionSecrets, type SessionSecretSource, type SessionSecretsOptions } from './session.js';
+export {
+  InlineSecrets,
+  ownerKey,
+  redactExceptSecretInputs,
+  SECRET_INPUT_FIELDS,
+  secretInputName,
+  secretNameFrom,
+  type SecretOwner,
+  type SecretReference,
+  type SecretUseSource,
+} from './inline.js';

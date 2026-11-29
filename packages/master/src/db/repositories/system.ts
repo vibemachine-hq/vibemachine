@@ -98,12 +98,15 @@ export interface SecretPutInput {
   /** Already encrypted by the vault; stored as is. */
   value_enc: string;
   project_ids?: string[];
+  /** Set on create only (an auto-created secret keeps it when replaced); undefined = created by hand. */
+  created_for?: string;
 }
 
 const secretMeta = {
   name: secrets.name,
   version: secrets.version,
   project_ids: secrets.project_ids,
+  created_for: secrets.created_for,
   created_at: secrets.created_at,
   updated_at: secrets.updated_at,
 };
@@ -124,6 +127,7 @@ export function secretRepository({ db, now }: RepoContext) {
           name: input.name,
           value_enc: input.value_enc,
           project_ids: input.project_ids ?? [],
+          created_for: input.created_for ?? null,
           created_at: ts,
           updated_at: ts,
         })

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
-import { SecretName } from './misc.js';
+import { SecretInput, SecretName } from './misc.js';
 
 /** SPEC §4.2 */
 export const REPO_ROLES = ['workspace', 'code', 'reference'] as const;
@@ -322,7 +322,8 @@ export const GitProviderCreate = named(
     url: ProviderUrl,
     /** Organisation/user that owns project repos (default: the token's user). */
     owner: z.string().max(100).nullable().optional(),
-    token_secret: SecretRef,
+    /** Admin token: a vault secret name or `{"value": "…"}` pasted in place (auto-created `GITEA_TOKEN_<host>`). */
+    token_secret: SecretInput,
   }),
 );
 export type GitProviderCreate = z.infer<typeof GitProviderCreate>;
@@ -332,7 +333,8 @@ export const GitProviderPatch = named(
   z.object({
     url: ProviderUrl.optional(),
     owner: z.string().max(100).nullable().optional(),
-    token_secret: SecretRef.optional(),
+    /** A new `{"value"}` rotates the secret created by a pasted value; a name switches to that secret. */
+    token_secret: SecretInput.optional(),
   }),
 );
 export type GitProviderPatch = z.infer<typeof GitProviderPatch>;

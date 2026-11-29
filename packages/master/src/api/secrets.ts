@@ -1,10 +1,11 @@
-import { filtersOf, routes } from '@vibem/shared';
+import { filtersOf, routes, type Secret } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { ANSWER_KEY_SECRET } from '../push/ntfy.js';
 import { VAPID_SECRET } from '../push/service.js';
 import type { EventBus } from '../events/bus.js';
 import { HttpError } from '../errors.js';
 import { isDeployKeySecret } from '../git/ssh.js';
+import type { InlineSecrets } from '../secrets/inline.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -30,15 +31,23 @@ function refuseSystemSecret(name: string): void {
   }
 }
 
-/** `GET|POST /secrets`, `DELETE /secrets/:name` (owner only; values are write-only, API.md "Global"). */
+/**
+ * `GET|POST /secrets`, `DELETE /secrets/:name`, `POST /secrets/cleanup` (owner only; values are write-only, API.md
+ * "Global"). With `inline`, metadata carries `used_by` and cleanup removes unused auto-created secrets (task VM-65).
+ */
 export function registerSecretRoutes(
   api: FastifyInstance,
   deps: RegisterDeps,
   vault: SecretVault,
   events?: EventBus,
+  inline?: InlineSecrets,
 ): void {
+  const withUses = (list: Secret[]): Secret[] => (inline ? inline.withUses(list) : list);
   registerRoute(api, routes.listSecrets, deps, ({ query, principal }) =>
-    pageList(vault.list(), query, principal, { filters: filtersOf(routes.listSecrets), sort: (s) => [s.name] }),
+    pageList(withUses(vault.list()), query, principal, {
+      filters: filtersOf(routes.listSecrets),
+      sort: (s) => [s.name],
+    }),
   );
   // Writes and their audit events commit together (SPEC §17.3).
   const atomic = <T>(fn: () => T): T => (events ? events.atomic(fn) : fn());
@@ -65,7 +74,14 @@ export function registerSecretRoutes(
       });
       return stored;
     });
-    return secret;
+    return withUses([secret])[0]!;
+  });
+  registerRoute(api, routes.cleanupSecrets, deps, ({ body, principal }) => {
+    if (!inline) return { unused_secrets: [], deleted_secrets: [] };
+    const unused = inline.allUnused();
+    if (body.dry_run) return { unused_secrets: unused, deleted_secrets: [] };
+    const deleted = atomic(() => inline.deleteUnused(unused, actorOf(principal)));
+    return { unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
   });
   registerRoute(api, routes.deleteSecret, deps, ({ params, principal, expectVersion }) => {
     refuseSystemSecret(params.name);

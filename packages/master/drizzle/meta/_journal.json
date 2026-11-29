@@ -414,6 +414,13 @@
       "when": 1795962257445,
       "tag": "0058_run_log",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "6",
+      "when": 1795966537761,
+      "tag": "0059_secret_created_for",
+      "breakpoints": true
     }
   ]
 }

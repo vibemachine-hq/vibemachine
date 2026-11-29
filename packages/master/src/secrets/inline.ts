@@ -1,0 +1,203 @@
+/**
+ * Inline secrets (task VM-65, VM-43): every field that takes a secret accepts the name of a vault secret or a value
+ * pasted in place. A pasted value is stored in the vault under a generated name scoped to its user
+ * (`created_for = <kind>:<id>`), the user keeps only the name, and a new value for the same field rotates that secret.
+ * Users register a {@link SecretUseSource}, so the secrets list shows who uses each secret and removing a user can
+ * offer to delete the auto-created secret it leaves unused.
+ */
+import { SECRET_NAME_PATTERN, type Secret, type SecretInput, type SecretUse } from '@vibem/shared';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+import type { SecretVault } from './vault.js';
+
+/** One reference to a secret by a user. */
+export interface SecretReference extends SecretUse {
+  secret: string;
+}
+
+/** Lists the current references of one kind of user (git providers, accounts, …). */
+export type SecretUseSource = () => Iterable<SecretReference>;
+
+/** The user a field belongs to. */
+export interface SecretOwner {
+  kind: string;
+  id: string;
+  /** Name to generate for a pasted value, e.g. `GITEA_TOKEN_GITEA_LAN`; sanitised, suffixed `_2`, `_3`… when taken. */
+  suggest: string;
+  /** The secret the field references now (rotated when it was auto-created for this owner). */
+  current?: string | null;
+  /** Projects a new auto-created secret is scoped to (default: none — used by name only). */
+  projectIds?: string[];
+  /** Audit actor of the write. */
+  actor: string;
+}
+
+/** `<kind>:<id>` stored in `secrets.created_for`. */
+export const ownerKey = (kind: string, id: string): string => `${kind}:${id}`;
+
+/** A valid secret name from free text: upper case, `[A-Z0-9_]`, starting with a letter or `_`, ≤ 100 chars. */
+export function secretNameFrom(text: string): string {
+  let name = text
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .replace(/_{2,}/g, '_');
+  if (!name) name = 'SECRET';
+  if (/^[0-9]/.test(name)) name = `S_${name}`;
+  return name.slice(0, 100).replace(/_+$/, '');
+}
+
+/** Name of the secret a field input refers to, or undefined for a pasted value. */
+export function secretInputName(input: SecretInput): string | undefined {
+  if (typeof input === 'string') return input;
+  return 'secret' in input ? input.secret : undefined;
+}
+
+export class InlineSecrets {
+  private readonly sources: SecretUseSource[] = [];
+
+  constructor(
+    private readonly vault: Pick<SecretVault, 'get' | 'put' | 'delete' | 'list'>,
+    private readonly events?: Pick<EventBus, 'publish'>,
+  ) {}
+
+  /** Adds a kind of user to the `used_by` lists. */
+  addSource(source: SecretUseSource): void {
+    this.sources.push(source);
+  }
+
+  /** Every reference, by secret name. */
+  uses(): Map<string, SecretUse[]> {
+    const out = new Map<string, SecretUse[]>();
+    for (const source of this.sources) {
+      for (const { secret, kind, id, label } of source()) {
+        const list = out.get(secret) ?? [];
+        if (!list.some((u) => u.kind === kind && u.id === id)) list.push({ kind, id, label });
+        out.set(secret, list);
+      }
+    }
+    return out;
+  }
+
+  /** Secret metadata with `used_by` filled in. */
+  withUses(secrets: readonly Secret[]): Secret[] {
+    const uses = this.uses();
+    return secrets.map((s) => ({ ...s, used_by: uses.get(s.name) ?? [] }));
+  }
+
+  /**
+   * Resolves a field input to the secret name to store. A name must exist in the vault (404); a value creates the
+   * owner's secret, or rotates it when the field already references a secret auto-created for this owner. A secret
+   * created by hand is never overwritten by a pasted value (it may be shared): a new auto-named one is created.
+   */
+  resolve(input: SecretInput, owner: SecretOwner): string {
+    const named = secretInputName(input);
+    if (named !== undefined) {
+      if (!this.vault.get(named))
+        throw HttpError.notFound(`vault secret ${named} not found (vibem secret set ${named})`);
+      return named;
+    }
+    const value = (input as { value: string }).value;
+    const key = ownerKey(owner.kind, owner.id);
+    const current = owner.current ? this.vault.get(owner.current) : undefined;
+    const rotate = current?.created_for === key;
+    const name = rotate ? current.name : this.freeName(owner.suggest);
+    const stored = this.vault.put({
+      name,
+      value,
+      ...(rotate ? {} : { project_ids: owner.projectIds ?? [], created_for: key }),
+    });
+    this.events?.publish({
+      type: 'secret.put',
+      actor: owner.actor,
+      summary: rotate ? `secret ${name} rotated (${owner.kind} ${owner.id})` : `secret ${name} created for ${key}`,
+      data: { name: stored.name, created_for: key, rotated: rotate },
+    });
+    return name;
+  }
+
+  /** Of `names`, the auto-created secrets nothing references any more. */
+  unused(names: readonly (string | null | undefined)[]): string[] {
+    const uses = this.uses();
+    const out: string[] = [];
+    for (const name of new Set(names)) {
+      if (!name || uses.has(name)) continue;
+      if (this.vault.get(name)?.created_for) out.push(name);
+    }
+    return out;
+  }
+
+  /** Every auto-created secret nothing references. */
+  allUnused(): string[] {
+    return this.unused(this.vault.list().map((s) => s.name));
+  }
+
+  /** Deletes the given auto-created, unused secrets (re-checked here) and returns the deleted names. */
+  deleteUnused(names: readonly string[], actor: string): string[] {
+    const deleted: string[] = [];
+    for (const name of this.unused(names)) {
+      if (!this.vault.delete(name)) continue;
+      deleted.push(name);
+      this.events?.publish({
+        type: 'secret.deleted',
+        actor,
+        summary: `secret ${name} deleted (auto-created, no longer used)`,
+        data: { name },
+      });
+    }
+    return deleted;
+  }
+
+  /** A free secret name from `suggest` (`_2`, `_3`… when taken). */
+  private freeName(suggest: string): string {
+    const base = secretNameFrom(suggest);
+    let candidate = base;
+    for (let i = 2; this.vault.get(candidate); i++) candidate = `${base}_${i}`;
+    if (!SECRET_NAME_PATTERN.test(candidate)) throw new Error(`generated secret name is invalid: ${candidate}`);
+    return candidate;
+  }
+}
+
+/**
+ * Body fields that take a {@link SecretInput}, per route (Fastify route URL → dotted paths, `*` = every key of a map).
+ * The stored-text redaction (task 246) skips a `{"value": …}` there: a pasted secret must reach the vault intact even
+ * when the same value is already registered (two providers sharing a token). Every other field is still redacted.
+ */
+export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  '/api/v1/git/providers': ['token_secret'],
+  '/api/v1/git/providers/:name': ['token_secret'],
+};
+
+const isValueInput = (v: unknown): v is { value: unknown } =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) && Object.keys(v).length === 1 && 'value' in v;
+
+/**
+ * `redact(body)` with the `{"value"}` secret inputs at `paths` left intact (taken out first, put back afterwards).
+ * Only those exact positions are exempt, so a value smuggled into any other field is still redacted.
+ */
+export function redactExceptSecretInputs<T>(body: T, paths: readonly string[], redact: (v: T) => T): T {
+  const kept: { at: string[]; input: unknown }[] = [];
+  const walk = (node: unknown, segments: string[], at: string[]): void => {
+    if (typeof node !== 'object' || node === null || Array.isArray(node)) return;
+    const obj = node as Record<string, unknown>;
+    const [head, ...rest] = segments;
+    if (head === undefined) return;
+    for (const key of head === '*' ? Object.keys(obj) : [head]) {
+      if (!Object.hasOwn(obj, key)) continue;
+      if (rest.length) walk(obj[key], rest, [...at, key]);
+      else if (isValueInput(obj[key])) {
+        kept.push({ at: [...at, key], input: obj[key] });
+        obj[key] = null;
+      }
+    }
+  };
+  for (const path of paths) walk(body, path.split('.'), []);
+  const out = redact(body);
+  // `redact` copies only what it changed: set the inputs back along the same keys in its result.
+  for (const { at, input } of kept) {
+    let node = out as Record<string, unknown>;
+    for (const key of at.slice(0, -1)) node = node[key] as Record<string, unknown>;
+    node[at[at.length - 1]!] = input;
+  }
+  return out;
+}

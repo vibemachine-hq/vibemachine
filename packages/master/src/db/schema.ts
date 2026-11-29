@@ -524,6 +524,8 @@ export const secrets = sqliteTable('secrets', {
   version: ver(),
   value_enc: text('value_enc').notNull(),
   project_ids: json<string[]>('project_ids').notNull(),
+  /** `<kind>:<id>` of the user whose pasted value created it (inline secrets, task VM-65); null = created by hand. */
+  created_for: text('created_for'),
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),
 });

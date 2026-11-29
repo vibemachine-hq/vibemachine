@@ -1237,3 +1237,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   messages are unchanged, so N-1 nodes keep working. `run.log` events are ephemeral (live views only; the table is the
   record) so the activity feed does not fill with steps. No separate `image` step yet: the run image is pulled or
   built inside the runtime start, so it is part of `container`.
+- **2026-11-29 — Inline secrets API core (task VM-65, part of VM-43).** A secret-taking field is a `SecretInput`
+  union (`"NAME"` | `{"secret"}` | `{"value"}`); the bare string stays valid so existing clients keep working. A named
+  secret must now exist (404, as for accounts) — before, a git provider could reference a missing secret. Ownership is
+  a nullable `secrets.created_for = <kind>:<id>` column (migration 0059) instead of a link table; `used_by` is computed
+  from registered sources (accounts, git providers; later parts add theirs) so it cannot go stale. A pasted value never
+  overwrites a hand-made secret (it may be shared): only a secret auto-created for the same user is rotated. Unused
+  auto-created secrets are not deleted silently: DELETE reports them and deletes only with `delete_secret=true`, plus
+  `POST /secrets/cleanup` (a POST path, because `DELETE /secrets/unused` would collide with a secret named `unused`).
+  The CLI takes `--token -`/`@file` only, never the value as an argument (like `vibem secret set`). The task-246
+  stored-text redaction exempts exactly the registered `{"value"}` positions (`SECRET_INPUT_FIELDS`), otherwise a value
+  already in the vault (two providers sharing a token) would be stored as `[REDACTED]`.

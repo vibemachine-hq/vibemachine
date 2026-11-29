@@ -10,12 +10,14 @@ import type {
   GitProviderCreate,
   GitProviderEntry,
   GitProviderPatch,
+  SecretInput,
+  UnusedSecrets,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { GitProviderRow } from '../db/repositories/git-providers.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import type { SecretVault } from '../secrets/index.js';
+import { secretInputName, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 
 /** What services need: the provider of a project, and the one a new project gets. */
 export interface ProjectGit {
@@ -30,6 +32,8 @@ export interface GitProviderServiceDeps {
   registry: ExtensionRegistry;
   env: { gitProvider: string; giteaUrl: string | undefined; giteaOwner: string | undefined; giteaTokenSecret: string };
   vault?: Pick<SecretVault, 'reveal'>;
+  /** Resolves `token_secret` inputs (name or pasted value, task VM-65); absent = names only, unchecked. */
+  inline?: InlineSecrets;
   events?: EventBus;
   /** Builds an added Gitea instance (from `extensions.ts`: core names no implementation); none = unavailable. */
   createGitea?: (cfg: { url: string; owner: string | null; tokenSecret: string | null }) => GitProvider;
@@ -172,15 +176,41 @@ export class GitProviderService implements ProjectGit {
     if ((BUILTIN_KINDS as readonly string[]).includes(body.name) || this.repos.get(body.name)) {
       throw HttpError.conflict(`git provider ${body.name} already exists`, { reason: 'exists' });
     }
-    const row = this.repos.create({
-      name: body.name,
-      kind: body.kind,
-      url: body.url.replace(/\/+$/, ''),
-      owner: body.owner ?? null,
-      token_secret: body.token_secret,
+    const url = body.url.replace(/\/+$/, '');
+    // The pasted token's secret and the provider row commit together (a failed insert leaves no stray secret).
+    const row = this.atomic(() => {
+      const created = this.repos.create({
+        name: body.name,
+        kind: body.kind,
+        url,
+        owner: body.owner ?? null,
+        token_secret: this.tokenSecret(body.name, url, body.token_secret, null, actor),
+      });
+      this.publish('git_provider.created', created, actor, `git provider ${created.name} added (${created.url})`);
+      return created;
     });
-    this.publish('git_provider.created', row, actor, `git provider ${row.name} added (${row.url})`);
     return this.entry(row, this.repos.usage());
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.deps.events ? this.deps.events.atomic(fn) : fn();
+  }
+
+  /** `token_secret` input → secret name: a pasted value becomes (or rotates) `GITEA_TOKEN_<host>` (task VM-65). */
+  private tokenSecret(name: string, url: string, input: SecretInput, current: string | null, actor: string): string {
+    const inline = this.deps.inline;
+    if (!inline) {
+      const named = secretInputName(input);
+      if (named === undefined) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+      return named;
+    }
+    let host = name;
+    try {
+      host = new URL(url).hostname || name;
+    } catch {
+      // keep the provider name
+    }
+    return inline.resolve(input, { kind: 'git_provider', id: name, suggest: `GITEA_TOKEN_${host}`, current, actor });
   }
 
   patch(name: string, body: GitProviderPatch, ifMatch: number[] | undefined, actor: string): GitProviderEntry {
@@ -189,27 +219,45 @@ export class GitProviderService implements ProjectGit {
       throw HttpError.conflict(`${name} is configured by the master's environment (VIBEM_GIT_PROVIDER, VIBEM_GITEA_*)`);
     }
     checkVersion(row, ifMatch);
-    const updated = this.repos.update(name, {
-      ...(body.url !== undefined ? { url: body.url.replace(/\/+$/, '') } : {}),
-      ...(body.owner !== undefined ? { owner: body.owner } : {}),
-      ...(body.token_secret !== undefined ? { token_secret: body.token_secret } : {}),
-    })!;
+    const url = body.url !== undefined ? body.url.replace(/\/+$/, '') : undefined;
+    const updated = this.atomic(() => {
+      const token =
+        body.token_secret !== undefined
+          ? this.tokenSecret(name, url ?? row.url ?? '', body.token_secret, row.token_secret, actor)
+          : undefined;
+      const next = this.repos.update(name, {
+        ...(url !== undefined ? { url } : {}),
+        ...(body.owner !== undefined ? { owner: body.owner } : {}),
+        ...(token !== undefined ? { token_secret: token } : {}),
+      })!;
+      this.publish('git_provider.updated', next, actor, `git provider ${name} changed`);
+      return next;
+    });
+    this.added.delete(name); // rebuilt with the new settings (and a rotated token) on next use
     this.checks.delete(name); // the old check says nothing about the new settings
-    this.publish('git_provider.updated', updated, actor, `git provider ${name} changed`);
     return this.entry(updated, this.repos.usage());
   }
 
-  delete(name: string, actor: string): { ok: true } {
+  /**
+   * Removes an added provider. Its auto-created token secret is reported in `unused_secrets` when nothing else uses
+   * it, and deleted with `deleteSecret` (task VM-65).
+   */
+  delete(name: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {
     const row = this.row(name);
     if (row.env) throw HttpError.conflict(`${name} is a built-in or env-configured provider and cannot be removed`);
     if (row.is_default) throw HttpError.conflict(`${name} is the default provider: make another one the default first`);
     const used = this.repos.usage().get(name) ?? 0;
     if (used > 0) throw HttpError.conflict(`${used} project${used === 1 ? '' : 's'} use ${name}`, { projects: used });
-    this.repos.delete(name);
+    const result = this.atomic(() => {
+      this.repos.delete(name);
+      this.publish('git_provider.deleted', row, actor, `git provider ${name} removed`);
+      const unused = this.deps.inline?.unused([row.token_secret]) ?? [];
+      const deleted = opts.deleteSecret && unused.length ? this.deps.inline!.deleteUnused(unused, actor) : [];
+      return { unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
+    });
     this.added.delete(name);
     this.checks.delete(name);
-    this.publish('git_provider.deleted', row, actor, `git provider ${name} removed`);
-    return { ok: true };
+    return { ok: true, ...result };
   }
 
   setDefault(name: string, actor: string): GitProviderEntry {

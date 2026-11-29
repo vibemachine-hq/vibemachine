@@ -13,8 +13,8 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[]) {
-  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+async function vibem(argv: string[], stdin?: string) {
+  const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner }, ...(stdin !== undefined ? { stdin } : {}) });
   const code = await main(argv, io);
   return { code, out: io.stdout.join('\n'), err: io.stderr.join('\n') };
 }
@@ -27,6 +27,7 @@ describe('vibem git provider', () => {
     expect(ls.out).toMatch(/ {2}none\s+none\s+—\s+0 projects\s+remotes only\s+env/);
 
     expect((await vibem(['git', 'provider', 'add', 'home', '--url', 'http://gitea.lan:3000'])).code).toBe(2);
+    expect((await vibem(['secret', 'set', 'GITEA_HOME'], 'hand-made-token\n')).code).toBe(0);
     const add = await vibem([
       'git',
       'provider',
@@ -39,7 +40,9 @@ describe('vibem git provider', () => {
       '--default',
     ]);
     expect(add.code, add.err).toBe(0);
-    expect(add.out).toBe('added git provider home (http://gitea.lan:3000), the default');
+    expect(add.out).toBe(
+      'added git provider home (http://gitea.lan:3000), the default\ntoken stored in vault as GITEA_HOME',
+    );
 
     // An explicit provider for a new project (the default Gitea is not reachable from tests).
     const p = await vibem(['project', 'new', 'Shop', '--git-provider', 'builtin']);
@@ -56,5 +59,32 @@ describe('vibem git provider', () => {
     expect((await vibem(['git', 'provider', 'rm', 'home'])).out).toBe('removed git provider home');
     const test = await vibem(['git', 'provider', 'test', 'builtin']);
     expect(test.out).toMatch(/^ok builtin/);
+  });
+
+  it('--token - reads the token from stdin into an auto-created secret; set rotates it; rm --delete-secret (VM-65)', async () => {
+    const token = 'pasted-token-0123456789abcdef';
+    // Never the value itself on the command line.
+    const literal = await vibem(['git', 'provider', 'add', 'g2', '--url', 'https://g2.lan', '--token', token]);
+    expect(literal.code).toBe(2);
+    expect(literal.err).toMatch(/never the value itself/);
+    const both = ['--token', '-', '--token-secret', 'GITEA_HOME'];
+    expect((await vibem(['git', 'provider', 'add', 'g2', '--url', 'https://g2.lan', ...both], token)).code).toBe(2);
+
+    const add = await vibem(['git', 'provider', 'add', 'g2', '--url', 'https://g2.lan', '--token', '-'], `${token}\n`);
+    expect(add.code, add.err).toBe(0);
+    expect(add.out).toBe('added git provider g2 (https://g2.lan)\ntoken stored in vault as GITEA_TOKEN_G2_LAN');
+    expect(add.out).not.toContain(token);
+    const ls = await vibem(['secret', 'ls']);
+    expect(ls.out).toMatch(/GITEA_TOKEN_G2_LAN\s+v1\s+global\s+used by git provider g2\s+auto/);
+
+    const set = await vibem(['git', 'provider', 'set', 'g2', '--token', '-'], 'rotated-token-0123456789');
+    expect(set.code, set.err).toBe(0);
+    expect((await vibem(['secret', 'ls'])).out).toMatch(/GITEA_TOKEN_G2_LAN\s+v2\s/);
+
+    expect((await vibem(['secret', 'cleanup', '--dry-run'])).out).toBe('no unused auto-created secrets');
+    const rm = await vibem(['git', 'provider', 'rm', 'g2', '--delete-secret']);
+    expect(rm.code, rm.err).toBe(0);
+    expect(rm.out).toBe('removed git provider g2\ndeleted secret GITEA_TOKEN_G2_LAN');
+    expect((await vibem(['secret', 'ls'])).out).not.toContain('GITEA_TOKEN_G2_LAN');
   });
 });

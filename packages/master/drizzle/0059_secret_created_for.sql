@@ -1,0 +1,1 @@
+ALTER TABLE `secrets` ADD `created_for` text;

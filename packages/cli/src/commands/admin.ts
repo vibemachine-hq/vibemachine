@@ -1,5 +1,5 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
-import type { ConfigDocument, DangerState, Project, Repo } from '@vibem/shared';
+import type { ConfigDocument, DangerState, Project, Repo, SecretInput } from '@vibem/shared';
 import { EXPLICIT_NULL, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
@@ -102,6 +102,28 @@ async function textArg(ctx: Context, value: string | undefined): Promise<string 
   if (value === '-') return (await ctx.io.readStdin()).replace(/\r?\n$/, '');
   if (value.startsWith('@')) return ctx.io.readFile(value.slice(1));
   return value;
+}
+
+/** `--token`: a secret value pasted in place (task VM-65); `-` reads stdin, `@file` a file. */
+const tokenOpt = {
+  type: 'string',
+  value: '<-|@file>',
+  description: 'admin token read from stdin (-) or a file (@path), stored in the vault for you',
+} as const;
+
+/** `--token` (a value) or `--token-secret` (a vault secret name) as a `SecretInput`; both = usage error. */
+async function tokenInput(ctx: Context): Promise<SecretInput | undefined> {
+  const secret = ctx.str('token-secret');
+  const raw = ctx.str('token');
+  if (secret && raw !== undefined) throw new UsageError('give --token or --token-secret, not both', ctx.command);
+  if (secret) return secret;
+  // Like `secret set`: never a value on the command line (shell history, `ps`).
+  if (raw !== undefined && raw !== '-' && !raw.startsWith('@')) {
+    throw new UsageError('--token takes - (stdin) or @file, never the value itself', ctx.command);
+  }
+  const value = (await textArg(ctx, raw))?.trim();
+  if (raw !== undefined && !value) throw new UsageError('--token is empty', ctx.command);
+  return value ? { value } : undefined;
 }
 
 const projectOpt = {
@@ -711,46 +733,53 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['git', 'provider', 'add'],
-    summary: 'add a Gitea instance as git provider (owner): --url, --token-secret <vault secret>, [--owner org]',
+    summary:
+      'add a Gitea instance as git provider (owner): --url, --token - (stdin) or --token-secret <vault secret>, [--owner org]',
     args: [{ name: 'name', required: true }],
     write: true,
     options: {
       kind: { type: 'string', value: '<kind>', description: 'gitea (the only kind added at runtime)' },
       url: { type: 'string', value: '<url>', description: 'base URL, e.g. http://gitea.lan:3000' },
       owner: { type: 'string', value: '<org>', description: 'organisation/user owning project repos' },
-      'token-secret': { type: 'string', value: '<secret>', description: 'vault secret with an admin token' },
+      token: tokenOpt,
+      'token-secret': { type: 'string', value: '<secret>', description: 'existing vault secret with an admin token' },
       default: { type: 'boolean', description: 'make it the default for new projects' },
     },
     async run(ctx) {
       const kind = ctx.str('kind') ?? 'gitea';
       if (kind !== 'gitea') throw new UsageError('only --kind gitea providers are added at runtime', ctx.command);
       const url = ctx.str('url');
-      const tokenSecret = ctx.str('token-secret');
-      if (!url || !tokenSecret) throw new UsageError('--url and --token-secret are required', ctx.command);
+      const token = await tokenInput(ctx);
+      if (!url || !token) throw new UsageError('--url and --token (or --token-secret) are required', ctx.command);
       const name = ctx.arg('name') as string;
       let g = await ctx.call('addGitProvider', {
-        body: { name, kind, url, token_secret: tokenSecret, ...(ctx.str('owner') ? { owner: ctx.str('owner') } : {}) },
+        body: { name, kind, url, token_secret: token, ...(ctx.str('owner') ? { owner: ctx.str('owner') } : {}) },
       });
       if (ctx.flag('default')) g = await ctx.call('setDefaultGitProvider', { params: { name } });
-      ctx.print(g, () => [`added git provider ${g.name} (${g.url ?? ''})${g.is_default ? ', the default' : ''}`]);
+      ctx.print(g, () => [
+        `added git provider ${g.name} (${g.url ?? ''})${g.is_default ? ', the default' : ''}`,
+        ...(g.token_secret ? [`token stored in vault as ${g.token_secret}`] : []),
+      ]);
     },
   },
   {
     path: ['git', 'provider', 'set'],
-    summary: 'change an added provider: --url, --owner, --token-secret',
+    summary: 'change an added provider: --url, --owner, --token - (a new value rotates its secret), --token-secret',
     args: [{ name: 'name', required: true }],
     write: true,
     options: {
       url: { type: 'string', value: '<url>', description: 'base URL' },
       owner: { type: 'string', value: '<org>', description: 'organisation/user ("" = the token user)' },
-      'token-secret': { type: 'string', value: '<secret>', description: 'vault secret with an admin token' },
+      token: tokenOpt,
+      'token-secret': { type: 'string', value: '<secret>', description: 'existing vault secret with an admin token' },
     },
     async run(ctx) {
       const owner = ctx.str('owner');
+      const token = await tokenInput(ctx);
       const body = {
         ...(ctx.str('url') ? { url: ctx.str('url') } : {}),
         ...(owner !== undefined ? { owner: owner === '' ? null : owner } : {}),
-        ...(ctx.str('token-secret') ? { token_secret: ctx.str('token-secret') } : {}),
+        ...(token ? { token_secret: token } : {}),
       };
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const g = await ctx.call('patchGitProvider', { params: { name: ctx.arg('name') as string }, body });
@@ -762,10 +791,23 @@ export const adminCommands: Command[] = [
     summary: 'remove an added provider (not the default, not while projects use it)',
     args: [{ name: 'name', required: true }],
     write: true,
+    options: {
+      'delete-secret': {
+        type: 'boolean',
+        description: 'also delete its token secret when it was created from a pasted value and nothing else uses it',
+      },
+    },
     async run(ctx) {
       const name = ctx.arg('name') as string;
-      const r = await ctx.call('deleteGitProvider', { params: { name } });
-      ctx.print(r, () => [`removed git provider ${name}`]);
+      const r = await ctx.call('deleteGitProvider', {
+        params: { name },
+        ...(ctx.flag('delete-secret') ? { query: { delete_secret: true } } : {}),
+      });
+      ctx.print(r, () => [
+        `removed git provider ${name}`,
+        ...r.deleted_secrets.map((s) => `deleted secret ${s}`),
+        ...r.unused_secrets.map((s) => `secret ${s} is now unused: vibem secret rm ${s}`),
+      ]);
     },
   },
   {
@@ -1024,8 +1066,28 @@ export const adminCommands: Command[] = [
             s.name,
             `v${s.version}`,
             s.project_ids.length ? `projects ${s.project_ids.map((id) => slugs.get(id) ?? id).join(',')}` : 'global',
+            s.used_by?.length ? `used by ${s.used_by.map((u) => u.label).join(', ')}` : s.created_for ? 'unused' : '',
+            s.created_for ? 'auto' : '',
             `updated ${s.updated_at}`,
           ),
+      );
+    },
+  },
+  {
+    path: ['secret', 'cleanup'],
+    summary: 'delete auto-created secrets (from pasted values) that nothing uses any more',
+    write: true,
+    options: { 'dry-run': { type: 'boolean', description: 'only list them' } },
+    async run(ctx) {
+      const r = await ctx.call('cleanupSecrets', { body: ctx.flag('dry-run') ? { dry_run: true } : {} });
+      ctx.print(r, () =>
+        ctx.flag('dry-run')
+          ? r.unused_secrets.length
+            ? r.unused_secrets.map((s) => `would delete ${s}`)
+            : ['no unused auto-created secrets']
+          : r.deleted_secrets.length
+            ? r.deleted_secrets.map((s) => `deleted ${s}`)
+            : ['no unused auto-created secrets'],
       );
     },
   },

@@ -157,7 +157,13 @@ import {
 } from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
-import { SecretVault, SessionSecrets } from './secrets/index.js';
+import {
+  InlineSecrets,
+  redactExceptSecretInputs,
+  SECRET_INPUT_FIELDS,
+  SecretVault,
+  SessionSecrets,
+} from './secrets/index.js';
 import {
   DockerActionService,
   NodeDiskMonitor,
@@ -443,6 +449,21 @@ export async function buildApp({
       ...(bus ? { events: bus } : {}),
     });
   }
+  // Inline secrets (task VM-65): pasted values become auto-named vault secrets; users register as `used_by` sources.
+  const inlineSecrets = secretVault ? new InlineSecrets(secretVault, bus) : undefined;
+  if (inlineSecrets && db) {
+    inlineSecrets.addSource(function* () {
+      for (const a of db.repos.accounts.list()) {
+        if (a.secret) yield { secret: a.secret, kind: 'account', id: a.name, label: `account ${a.name}` };
+      }
+    });
+    inlineSecrets.addSource(function* () {
+      for (const g of db.repos.gitProviders.list()) {
+        if (g.token_secret)
+          yield { secret: g.token_secret, kind: 'git_provider', id: g.name, label: `git provider ${g.name}` };
+      }
+    });
+  }
   const registry = registerMasterBuiltins({ env, vault: secretVault, ...(extensions ? { registry: extensions } : {}) });
   if (git) registry.register('git', git, { replace: true });
   // Git providers (decision 59, task 411): several at once, one default for new projects, each project keeps its own.
@@ -457,6 +478,7 @@ export async function buildApp({
           env,
           createGitea: giteaFactory(secretVault),
           ...(secretVault ? { vault: secretVault } : {}),
+          ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           ...(bus ? { events: bus } : {}),
         })
       : undefined;
@@ -1388,7 +1410,11 @@ export async function buildApp({
         // A provisioning command goes to the machine, not into stored text (its audit line passes the event bus'
         // redactor): the node join token it carries must arrive intact (task 510).
         if (route === '/api/v1/provisions/:id/exec') return;
-        request.body = redactor.redactValues(request.body);
+        // Fields that take a pasted secret (`{"value"}`, task VM-65) are the one exemption: they go to the vault.
+        const secretInputs = SECRET_INPUT_FIELDS[route];
+        request.body = secretInputs
+          ? redactExceptSecretInputs(request.body, secretInputs, (b) => redactor.redactValues(b))
+          : redactor.redactValues(request.body);
       });
       if (authService) {
         const browser = new BrowserGuard({ publicHosts: env.publicHosts, allowedOrigins: env.allowedOrigins });
@@ -1764,7 +1790,7 @@ export async function buildApp({
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
       }
-      if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
+      if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus, inlineSecrets);
       if (db && accountService) {
         registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus, accountProbes, setupTokens);
       }

@@ -22,7 +22,7 @@ import {
   AuthSetupBody,
   AuthSetupInfo,
 } from '../schemas/auth.js';
-import { listOf, NonEmptyString, OkResponse, Ulid } from '../schemas/common.js';
+import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
@@ -186,8 +186,10 @@ import {
   ScheduleCreate,
   SchedulePatch,
   Secret,
+  SecretCleanup,
   SecretName,
   SecretPut,
+  UnusedSecrets,
 } from '../schemas/misc.js';
 import { Health, PreviewDnsCheck, PreviewSettings, VersionInfo, SchedulerStatus } from '../schemas/system.js';
 import {
@@ -732,11 +734,14 @@ export const routes = defineRoutes({
   deleteGitProvider: {
     method: 'DELETE',
     path: '/git/providers/:name',
-    summary: 'Remove an added provider; 409 while it is the default or projects use it',
+    summary:
+      'Remove an added provider; 409 while it is the default or projects use it. Reports the auto-created token ' +
+      'secret it leaves unused; `delete_secret=true` deletes it',
     tags: ['repos'],
     scopes: [O],
     params: GitProviderParams,
-    response: OkResponse,
+    query: z.object({ delete_secret: QueryFlag.optional() }),
+    response: OkResponse.extend(UnusedSecrets.shape),
   },
   testGitProvider: {
     method: 'POST',
@@ -3083,6 +3088,15 @@ export const routes = defineRoutes({
     scopes: [O],
     params: SecretParams,
     response: OkResponse,
+  },
+  cleanupSecrets: {
+    method: 'POST',
+    path: '/secrets/cleanup',
+    summary: 'Delete auto-created secrets (pasted values) that nothing references any more; `dry_run` only lists them',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SecretCleanup,
+    response: UnusedSecrets,
   },
   getPreferences: {
     method: 'GET',

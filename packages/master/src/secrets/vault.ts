@@ -22,6 +22,8 @@ export interface SecretWrite {
   value: string;
   /** Project ULIDs; kept on replace when undefined. */
   project_ids?: string[];
+  /** `<kind>:<id>` of the user a pasted value was stored for (set when the secret is created). */
+  created_for?: string;
 }
 
 /**
@@ -75,6 +77,7 @@ export class SecretVault {
       name: input.name,
       value_enc: this.encrypt(input.name, input.value),
       ...(input.project_ids ? { project_ids: [...new Set(input.project_ids)] } : {}),
+      ...(input.created_for ? { created_for: input.created_for } : {}),
     });
     this.register(input.name, input.value);
     return meta;

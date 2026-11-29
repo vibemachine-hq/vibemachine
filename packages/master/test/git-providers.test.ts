@@ -234,6 +234,14 @@ describe('git providers API (task 411)', () => {
       extensions: registry,
     });
     await app.ready();
+    // Named token secrets must exist in the vault (task VM-65).
+    const secret = await app.inject({
+      method: 'POST',
+      url: '/api/v1/secrets',
+      headers: { authorization: `Bearer ${tok.owner}` },
+      payload: { name: 'GITEA_HOME_TOKEN', value: 'hand-made-token' },
+    });
+    expect(secret.statusCode, secret.body).toBe(201);
   });
   afterEach(async () => {
     await app.close();

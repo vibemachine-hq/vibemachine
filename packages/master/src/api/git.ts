@@ -59,9 +59,9 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
     if (!git.providers) throw fixed();
     return git.providers.patch(params.name, body, ifMatch, actorOf(principal));
   });
-  registerRoute(api, routes.deleteGitProvider, deps, ({ params, principal }) => {
+  registerRoute(api, routes.deleteGitProvider, deps, ({ params, query, principal }) => {
     if (!git.providers) throw fixed();
-    return git.providers.delete(params.name, actorOf(principal));
+    return git.providers.delete(params.name, actorOf(principal), { deleteSecret: query.delete_secret === true });
   });
   registerRoute(api, routes.setDefaultGitProvider, deps, ({ params, principal }) => {
     if (!git.providers) throw fixed();

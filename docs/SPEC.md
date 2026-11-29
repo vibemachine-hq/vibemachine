@@ -1010,6 +1010,9 @@ event's `data.placement`.
   written through the API (tasks, memory, inbox, summaries — every JSON body except `/secrets` and `/auth/*`) has
   registered vault values of ≥ 8 characters replaced by `[REDACTED]` before it is stored (exact values only, no
   patterns; task 246).
+  *Inline secrets (task VM-43/VM-65):* every field that takes a secret accepts the value directly; the master stores it
+  as an auto-named vault secret scoped to what uses it (`created_for`), keeps only the reference, rotates it on a new
+  value and offers to delete it once unused (API.md "Inline secrets"). The secrets list shows `used_by` for each.
   Master key: `VIBEM_MASTER_KEY` (32 bytes, hex or base64), else `VIBEM_MASTER_KEY_FILE` (docker secret), else
   `<data dir>/master.key` (generated with mode 0600 on first start — back it up with the database). Secret names are
   env var names (`[A-Za-z_][A-Za-z0-9_]{0,127}`); the name is bound into the ciphertext (AAD). With a wrong key the
