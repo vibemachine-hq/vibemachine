@@ -109,6 +109,70 @@ describe('vibem run log', () => {
 });
 
 describe('vibem run start / ls / show / stop (task 267)', () => {
+  it('--system prints the run system log like the Log tab; --follow until the run ended (task VM-56)', async () => {
+    const node = m.db.repos.nodes.create({ name: 'pi-sys', arch: 'arm64', vibem_version: '0.0.0' } as never);
+    const project = m.db.repos.projects.create({ slug: 'sys', name: 'Sys' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      node_id: node.id,
+      provider: 'claude',
+      model: 'haiku',
+      effort: 'low',
+    });
+    const entry = (over: Record<string, unknown>) =>
+      m.db.repos.runLog.append({
+        run_id: run.id,
+        at: '2026-11-29T10:00:00.000Z',
+        duration_ms: null,
+        source: 'master',
+        detail: null,
+        output: null,
+        hint: null,
+        ...over,
+      } as never);
+    entry({ step: 'queued', state: 'info', detail: 'dev run started by owner (forced dev)' });
+    entry({
+      step: 'workspace',
+      state: 'failed',
+      source: 'node',
+      duration_ms: 1200,
+      output: 'fatal: remote transport file is not allowed',
+      hint: 'Check the repo remotes.',
+    });
+    const text = await vibem(['run', 'log', run.id, '--system']);
+    expect(text.code, text.err.join('\n')).toBe(0);
+    expect(text.out).toEqual([
+      '2026-11-29T10:00:00.000Z  queued info                   dev run started by owner (forced dev)',
+      '2026-11-29T10:00:00.000Z  workspace failed (1.2 s)',
+      '    | fatal: remote transport file is not allowed',
+      '    hint: Check the repo remotes.',
+    ]);
+    const asJson = await vibem(['run', 'log', run.id, '--system', '--json']);
+    expect(JSON.parse(asJson.out.join('\n'))).toMatchObject({
+      run_id: run.id,
+      items: [{ step: 'queued' }, { step: 'workspace', state: 'failed', hint: 'Check the repo remotes.' }],
+    });
+    expect((await vibem(['run', 'log', run.id, '--follow'])).code).not.toBe(0);
+
+    // --follow: new steps appear while the run goes on; it returns once the run ended.
+    const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+    let polls = 0;
+    const sleep = io.sleep!;
+    io.sleep = async (ms) => {
+      polls += 1;
+      if (polls === 1) entry({ step: 'end', state: 'failed', detail: 'failed: workspace (by node)' });
+      if (polls === 1) m.db.repos.runs.update(run.id, { status: 'failed', ended_at: new Date().toISOString() });
+      return sleep(ms);
+    };
+    expect(await main(['run', 'log', run.id, '--system', '-f'], io)).toBe(0);
+    expect(io.stdout.filter((l) => !l.startsWith(' ')).map((l) => l.split(/\s+/).slice(1, 3).join(' '))).toEqual([
+      'queued info',
+      'workspace failed',
+      'end failed',
+    ]);
+  });
+
   it('lists, shows and stops runs; start reports why no node fits', async () => {
     const project = m.db.repos.projects.create({ slug: 'runs-cli', name: 'Runs CLI' });
     const run = m.db.repos.runs.create({

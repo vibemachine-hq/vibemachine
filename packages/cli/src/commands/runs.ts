@@ -1,6 +1,7 @@
 // Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`;
 // task 267: `vibem run start|ls|show|stop`.
-import type { MessageAttachment, Run, RunControlAction, RunMonitor, RunTranscript } from '@vibem/shared';
+import type { MessageAttachment, Run, RunControlAction, RunLog, RunMonitor, RunTranscript } from '@vibem/shared';
+import { runLogEntryLines } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -575,14 +576,24 @@ export const runCommands: Command[] = [
   },
   {
     path: ['run', 'log'],
-    summary: 'print the transcript of a run (normalised events; --raw for the provider output lines)',
+    summary:
+      'print the transcript of a run (normalised events; --raw for the provider output lines; --system for its ' +
+      'lifecycle steps: placement, workspace, container, push, merge, with output and fix hints)',
     args: [{ name: 'id', required: true }],
     options: {
       raw: { type: 'boolean', description: 'provider output lines instead of normalised events' },
       after: { type: 'string', value: '<seq>', description: 'only entries after this seq' },
+      system: { type: 'boolean', description: "the run's system log (lifecycle steps) instead of the transcript" },
+      follow: {
+        type: 'boolean',
+        short: 'f',
+        description: 'with --system: keep printing new steps until the run ends (Ctrl-C stops)',
+      },
     },
     async run(ctx) {
       const id = ctx.arg('id') as string;
+      if (ctx.flag('system')) return systemLog(ctx, id);
+      if (ctx.flag('follow')) throw new UsageError('--follow works with --system', ctx.command);
       const format = ctx.flag('raw') ? 'raw' : 'normalized';
       let after: number | null = ctx.int('after', { min: 0 }) ?? 0;
       const items: Item[] = [];
@@ -604,6 +615,48 @@ export const runCommands: Command[] = [
     },
   },
 ];
+
+/** Seconds between polls of `vibem run log --system --follow`. */
+export const SYSTEM_LOG_POLL_MS = 2000;
+
+/**
+ * `vibem run log <id> --system [-f]` (task VM-56): the run's system log (GET /runs/:id/log) as the Log tab shows it;
+ * `--follow` polls for new steps until the run has ended and its log stopped growing.
+ */
+async function systemLog(ctx: Context, id: string): Promise<void> {
+  const after = ctx.int('after', { min: 0 }) ?? 0;
+  const follow = ctx.flag('follow');
+  if (follow && ctx.json) throw new UsageError('--follow streams plain text; drop --json', ctx.command);
+  const fetchLog = () => ctx.call('getRunLog', { params: { id }, query: {} }) as Promise<RunLog>;
+  const log = await fetchLog();
+  const fresh = (items: RunLog['items'], from: number) => items.filter((e) => e.seq > from);
+  if (!follow) {
+    const items = fresh(log.items, after);
+    ctx.print({ run_id: id, items }, () => (items.length ? items.flatMap(runLogEntryLines) : ['(no steps yet)']));
+    return;
+  }
+  let last = after;
+  const show = (items: RunLog['items']) => {
+    for (const e of fresh(items, last)) {
+      for (const l of runLogEntryLines(e)) ctx.out(l);
+      last = e.seq;
+    }
+  };
+  show(log.items);
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (;;) {
+    const run = await ctx.call('getRun', { params: { id } });
+    const ended = ['succeeded', 'failed', 'stopped', 'limited', 'lost', 'yielded', 'idle'].includes(run.status);
+    show((await fetchLog()).items);
+    // The end step comes last (merge entries may follow shortly after for merged runs: one more poll).
+    if (ended) {
+      await sleep(SYSTEM_LOG_POLL_MS);
+      show((await fetchLog()).items);
+      return;
+    }
+    await sleep(SYSTEM_LOG_POLL_MS);
+  }
+}
 
 /** `sha256:` + 12 hex of an image id or RepoDigest (`repo@sha256:…`) (task 275). */
 export function shortDigest(digest: string): string {
