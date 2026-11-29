@@ -11,7 +11,8 @@ import { RotateCcw, Send, Square } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
-import { attachmentsOf, buildBlocks, type Block } from '../../transcript/model.js';
+import { buildBlocks } from '../../transcript/model.js';
+import { inputsKey, mergeByTime, ownerBlocks } from '../../transcript/owner.js';
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
 import { Card, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -319,8 +320,6 @@ export function ControllerChat({
   );
 }
 
-const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
-
 /** `controller.refresh_after_tokens` of an effective config document (task 78). */
 export function refreshAfter(doc: { effective?: unknown } | undefined): number | undefined {
   const v = (doc?.effective as { controller?: { refresh_after_tokens?: unknown } } | undefined)?.controller
@@ -341,34 +340,7 @@ export function kTokens(n: number): string {
   return String(n);
 }
 
-/** The owner's messages of a session (`run.input` activity, oldest first) as transcript blocks. */
-export function ownerBlocks(events: readonly Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'>[]): Block[] {
-  return [...events]
-    .sort((a, b) => a.ts.localeCompare(b.ts))
-    .map((e) => ({
-      type: 'owner' as const,
-      key: `input-${e.id}`,
-      seq: 0,
-      at: e.ts,
-      action: 'message',
-      text: typeof e.data.text === 'string' ? e.data.text : '',
-      by: e.actor,
-      ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
-    }));
-}
-
-/** Transcript blocks with the owner's messages placed before the first block that came after them. */
-export function mergeByTime(blocks: readonly Block[], owner: readonly Block[]): Block[] {
-  if (owner.length === 0) return [...blocks];
-  const out: Block[] = [];
-  let i = 0;
-  for (const b of blocks) {
-    while (i < owner.length && owner[i]!.at <= b.at) out.push(owner[i++]!);
-    out.push(b);
-  }
-  while (i < owner.length) out.push(owner[i++]!);
-  return out;
-}
+export { mergeByTime, ownerBlocks } from '../../transcript/owner.js';
 
 /**
  * Scroll of the page's main area for a chat (task 538): jumps to the end when a chat opens (and when it switches to

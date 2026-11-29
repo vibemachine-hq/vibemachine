@@ -900,8 +900,8 @@ event's `data.placement`.
   event carry `attachments: AttachmentRef[] {artifact_id, name, mime, size, kind, path, redacted?}` (never bytes); the
   chat shows the owner's images inline up to 320 px from the artifact (click opens it full size, like tool images) and
   files as chips that open the artifact. The New chat dialog takes attachments with the first message. Not yet:
-  attachments in the Workbench quick-ask and the New workshop dialog, `vibem run say --attach`, owner messages of a taken-over run in the Run page transcript (the takeover box
-  sends attachments, the run page does not list `run.input` events).
+  attachments in the Workbench quick-ask and the New workshop dialog, `vibem run say --attach`. The Run page transcript (Transcript and Live tabs) shows the owner's messages (`run.input`) with
+  their attachments too, e.g. after a takeover (task 552).
 
 ## 11. Inbox, activity, notifications
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first

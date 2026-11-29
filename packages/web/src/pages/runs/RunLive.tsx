@@ -17,6 +17,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { buildBlocks, type Block, type Todo } from '../../transcript/model.js';
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
+import { mergeByTime, ownerBlocks, useOwnerInputs } from '../../transcript/owner.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, ResourceMeter } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -120,7 +121,11 @@ function LiveBody({
   });
   const snap = useRunTranscript(run.id, true);
   // `facts` is mutated in place; the snapshot object changes with every update.
-  const blocks = useMemo(() => buildBlocks(snap.items, snap.facts), [snap]);
+  const inputs = useOwnerInputs(run.id);
+  const blocks = useMemo(
+    () => mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])),
+    [snap, inputs.data],
+  );
   const todos = latestTodos(blocks);
   const steered = lastSteer(blocks);
   return (

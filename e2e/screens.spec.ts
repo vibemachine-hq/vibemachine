@@ -1075,6 +1075,23 @@ test('settings search: test cadence on the platform and in a project, jump with 
   await expect(row).toHaveClass(/vm-flash/);
 });
 
+test('run page: the owner’s messages (run.input) show in the transcript (task 552)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop`);
+  const runId = await page.evaluate(async () => {
+    const r = (await (await fetch('/api/v1/activity?type=run.input&limit=50')).json()) as {
+      items: { run_id: string; data: { text: string } }[];
+    };
+    return r.items.find((e) => e.data.text.startsWith('Rename the CLI flag'))!.run_id;
+  });
+  await page.goto(`${base()}/projects/shop/runs/${runId}`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).or(page.locator('[aria-label="Transcript"]'));
+  await expect(transcript.first()).toContainText('Rename the CLI flag --dry to --dry-run');
+  await expect(transcript.first()).toContainText('owner · message');
+  await check(page, w, info, 'run-owner-messages');
+});
+
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);

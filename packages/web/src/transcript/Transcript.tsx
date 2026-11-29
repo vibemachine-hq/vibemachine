@@ -26,6 +26,7 @@ import { looksLikeDiff, parseUnified, type DiffFile } from './diff.js';
 import { CodeLine, langOf } from './highlight.js';
 import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
 import { CodeBlock, Markdown } from './markdown.js';
+import { mergeByTime, ownerBlocks, useOwnerInputs } from './owner.js';
 import {
   buildBlocks,
   estimateHeight,
@@ -90,8 +91,13 @@ export function useRunTranscript(runId: string, live: boolean, fetchPage?: Fetch
 /** A run's transcript, loaded and live (task 66 embeds it in the run page). */
 export function RunTranscript({ runId, live, boxed = false }: { runId: string; live: boolean; boxed?: boolean }) {
   const snap = useRunTranscript(runId, live);
+  // The owner's messages (takeover, task 552) between the provider's blocks.
+  const inputs = useOwnerInputs(runId);
   // `facts` is mutated in place; the snapshot object changes with every update (`factsVersion`).
-  const blocks = useMemo(() => buildBlocks(snap.items, snap.facts), [snap]);
+  const blocks = useMemo(
+    () => mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])),
+    [snap, inputs.data],
+  );
   return (
     <TranscriptView
       blocks={blocks}
