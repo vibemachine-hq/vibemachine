@@ -503,6 +503,12 @@ session). Ordered by priority.
   (`allowed_projects`, or `all_projects`), empty by default, owner-only to change (`PATCH /nodes/:id/devices/:dev`,
   controllers 403); a run of another project fails to start with 409 `device_unavailable` ("not allowed for this
   project"); `device.updated` audits the list (`devices.test.ts` › task 521).
+- **G25 Attachment redaction keyed on the claimed MIME type (medium, task 556).** Security session 60: text
+  attachments are redacted only when the client claims a text type; a `.ts` sent as `video/mp2t` or a `.pem` as
+  `application/x-x509-ca-cert` reaches the workspace and the `attachment` artifact with its secrets. Pinned as
+  `it.fails` in `master/src/runs/attachments.test.ts` › 'redacts UTF-8 text files whatever type the client claims'.
+  Related (task 557, not a leak): replacing an account token rewrites the account's existing vault secret without its
+  project scope.
 
 ## 8. Maintenance
 

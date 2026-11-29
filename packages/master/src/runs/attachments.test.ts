@@ -59,6 +59,22 @@ describe('validateAttachments', () => {
     expect([...bin!.bytes]).toEqual([0, 1, 2, 0x67, 0x68, 0x70]);
   });
 
+  // Task 556 (security session 60): redaction trusts the client's claimed type. Browsers type `.ts` as video/mp2t,
+  // `.pem` as application/x-x509-ca-cert, `.key` as application/pgp-keys — plain UTF-8 text that is saved unredacted.
+  it.fails('redacts UTF-8 text files whatever type the client claims (task 556)', () => {
+    const src = 'export const token = "ghp_abcdefghijklmnopqrstuvwxyz0123";\n';
+    const out = validateAttachments(
+      [
+        { name: 'config.ts', mime: 'video/mp2t', data: b64(src) },
+        { name: 'key.pem', mime: 'application/x-x509-ca-cert', data: b64(src) },
+      ],
+      limits,
+      redact,
+      NOW,
+    );
+    for (const a of out) expect(a.bytes.toString()).not.toContain('ghp_abc');
+  });
+
   it('refuses too many, too large and unaccepted attachments (config attachments)', () => {
     const one = { name: 'a.txt', mime: 'text/plain', data: b64('x') };
     expect(() => validateAttachments(Array(11).fill(one), limits, redact, NOW)).toThrow(/at most 10 attachments/);
