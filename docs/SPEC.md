@@ -2243,6 +2243,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   certs expiry, accounts (state, logins per node), git providers (Test connection), preview DNS, tools/packages
   convergence, scheduler/outbox lag, automation failures, permissions of data dirs. Each check: ok/warn/fail + detail +
   suggested fix. Runs on demand, daily (configurable) and after upgrades; failures create inbox items.
+  *Backend (task VM-121):* `packages/master/src/doctor` — checks behind injected facts (fakes in tests), report kept in
+  `<data dir>/doctor.json`, `GET /doctor`, `POST /doctor/run`, one `node` inbox item per check and failure episode, a
+  daily run and one after an upgrade (stored report from another version). Clock skew: nodes send their clock in the
+  heartbeat `at`, the master stores `clock_skew_ms` (node − master). Git providers, preview DNS and tools convergence
+  checks are not wired yet; the daily interval is fixed at 24 h.
 - **"Diagnose with controller"** button on any failing check, node, run or job: starts a diagnostic session of the
   **global controller** (or a node-scoped session) with read access to master/node logs, journal, container logs, run
   transcripts and the self-test results. It explains the cause and proposes a **fix plan**; applying fixes is an

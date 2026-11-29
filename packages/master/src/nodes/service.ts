@@ -1488,7 +1488,15 @@ export class NodeService {
     if (!node) return;
     // Devices live in their own table (task 518), not in the stored heartbeat.
     const { devices, ...rest } = heartbeat;
-    const stamped: NodeHeartbeat = { ...rest, at: new Date(this.now()).toISOString() };
+    // The node's own clock in `at` gives the clock skew for the self-test (task VM-121); `at` becomes receipt time.
+    const received = this.now();
+    const sent = typeof rest.at === 'string' ? Date.parse(rest.at) : NaN;
+    const { clock_skew_ms: _ignored, ...fields } = rest;
+    const stamped: NodeHeartbeat = {
+      ...fields,
+      at: new Date(received).toISOString(),
+      ...(Number.isFinite(sent) ? { clock_skew_ms: sent - received } : {}),
+    };
     this.repos.nodes.recordHeartbeat(nodeId, stamped);
     if (Array.isArray(devices)) {
       try {

@@ -3,6 +3,7 @@ import {
   ARTIFACT_MAX_BYTES,
   DEFAULT_CONFIG,
   PROTOCOL_VERSION,
+  VERSION,
   buildOpenApi,
   resolveConfig,
   routes,
@@ -35,6 +36,8 @@ import Fastify, {
 import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
+import { registerDoctorRoutes } from './api/doctor.js';
+import { automationFailures, DoctorService, nodeFs, sqliteFacts, tlsCerts } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
 import {
@@ -1233,6 +1236,36 @@ export async function buildApp({
     }
     schedulerStatus = () => ({ ...sched.status(), ...(schedulerEnabled ? {} : notRunning) });
   }
+  // Self-test (SPEC §17.37, task VM-121): on demand, daily and after an upgrade (with the scheduler).
+  const doctor = db
+    ? new DoctorService({
+        deps: {
+          now,
+          version: VERSION,
+          dataDir: env.dataDir,
+          fs: nodeFs,
+          uid: process.getuid?.() ?? null,
+          db: sqliteFacts(db.sqlite),
+          nodes: () => db.repos.nodes.list(),
+          clockSkew: (n) => n.last_heartbeat?.clock_skew_ms ?? null,
+          ...(tlsMaterial ? { certs: () => tlsCerts(nodeTls?.ensure() ?? tlsMaterial) } : {}),
+          accounts: () => db.repos.accounts.list(),
+          outboxLag: () => app.outbox?.lag() ?? {},
+          automationFailures: () =>
+            automationFailures(db.repos.automations.list(), (id) => db.repos.automations.executions(id, 20)),
+        },
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        onError: (err) => app.log.warn({ err }, 'self-test'),
+      })
+    : undefined;
+  if (doctor && schedulerEnabled) {
+    app.addHook('onReady', async () => doctor.start());
+    app.addHook('preClose', async () => {
+      doctor.stop();
+      await doctor.idle();
+    });
+  }
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);
   if (nodeService && mcpService) mcpService.nodes = nodeService;
@@ -1869,6 +1902,7 @@ export async function buildApp({
         outbox?.register(automations.consumer());
         const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
+        if (doctor) registerDoctorRoutes(api, { repos: db.repos }, doctor);
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus, inlineSecrets);
       if (db && accountService) {

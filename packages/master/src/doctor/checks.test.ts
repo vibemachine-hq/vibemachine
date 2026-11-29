@@ -1,0 +1,212 @@
+// The self-test checks (SPEC §17.37, task VM-121), each against fakes.
+import type { Account, Node } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { runChecks, type DoctorDeps, type DoctorFs } from './checks.js';
+
+const NOW = Date.parse('2026-11-29T12:00:00Z');
+const GB = 1024 ** 3;
+const DAY = 86_400_000;
+
+function fakeFs(over: Partial<DoctorFs> = {}): DoctorFs {
+  return {
+    statfs: () => ({ total_bytes: 100 * GB, free_bytes: 50 * GB }),
+    stat: () => ({ mode: 0o40700, uid: 1000 }),
+    list: () => [{ name: 'master-2026-11-28.db', mtime_ms: NOW - DAY }],
+    ...over,
+  };
+}
+
+const node = (over: Partial<Node> = {}) =>
+  ({
+    id: 'N1',
+    name: 'pi',
+    status: 'ready',
+    vibem_version: '1.0.0',
+    last_heartbeat: { at: new Date(NOW).toISOString() },
+    ...over,
+  }) as unknown as Node;
+
+const account = (over: Partial<Account> = {}) =>
+  ({ id: 'A1', name: 'main', provider: 'claude', state: 'ok', nodes: ['N1'], limited_until: null, ...over }) as Account;
+
+function deps(over: Partial<DoctorDeps> = {}): DoctorDeps {
+  return {
+    now: () => NOW,
+    version: '1.0.0',
+    dataDir: '/data',
+    fs: fakeFs(),
+    uid: 1000,
+    db: { integrity: () => 'ok', migrations: () => ({ applied: 50, known: 50 }) },
+    nodes: () => [node()],
+    clockSkew: () => 200,
+    certs: () => [
+      { name: 'ca', not_after: '2036-01-01T00:00:00Z' },
+      { name: 'server', not_after: '2027-06-01T00:00:00Z' },
+    ],
+    accounts: () => [account()],
+    gitProviders: () => Promise.resolve([{ name: 'gitea', ok: true }]),
+    outboxLag: () => ({ push: 0, automations: 3 }),
+    automationFailures: () => [],
+    ...over,
+  };
+}
+
+const byId = async (d: DoctorDeps) => new Map((await runChecks(d)).map((c) => [c.id, c]));
+
+describe('runChecks', () => {
+  it('a healthy master and node: every check ok, no fixes', async () => {
+    const checks = await runChecks(deps());
+    expect(checks.map((c) => c.id)).toEqual([
+      'db',
+      'disk',
+      'backups',
+      'permissions',
+      'node.connection',
+      'node.version',
+      'node.clock',
+      'tls.ca',
+      'tls.server',
+      'account.A1',
+      'git.gitea',
+      'outbox',
+      'automations',
+    ]);
+    expect(checks.filter((c) => c.status !== 'ok')).toEqual([]);
+    expect(checks.every((c) => c.fix === null)).toBe(true);
+    expect(checks.find((c) => c.id === 'node.clock')).toMatchObject({ scope: 'node', node_id: 'N1', node_name: 'pi' });
+  });
+
+  it('skips checks whose facts are not available (local doctor without DB or nodes)', async () => {
+    const checks = await runChecks({ now: () => NOW, version: '1', dataDir: null });
+    expect(checks).toEqual([]);
+  });
+
+  it('full disk → fail; low disk → warn', async () => {
+    const full = await byId(deps({ fs: fakeFs({ statfs: () => ({ total_bytes: 100 * GB, free_bytes: 0.5 * GB }) }) }));
+    expect(full.get('disk')).toMatchObject({ status: 'fail', fix: expect.stringContaining('vibem node gc') });
+    const low = await byId(deps({ fs: fakeFs({ statfs: () => ({ total_bytes: 100 * GB, free_bytes: 10 * GB }) }) }));
+    expect(low.get('disk')?.status).toBe('warn');
+  });
+
+  it('expired certificate → fail; expiring soon → warn', async () => {
+    const m = await byId(
+      deps({
+        certs: () => [
+          { name: 'ca', not_after: '2026-11-01T00:00:00Z' },
+          { name: 'server', not_after: '2026-12-10T00:00:00Z' },
+        ],
+      }),
+    );
+    expect(m.get('tls.ca')).toMatchObject({ status: 'fail', detail: expect.stringContaining('expired') });
+    expect(m.get('tls.ca')?.fix).toContain('re-join');
+    expect(m.get('tls.server')).toMatchObject({ status: 'warn', fix: expect.stringContaining('Restart the master') });
+  });
+
+  it('offline node → fail with a fix; cordoned → warn; other version → warn; no clock check while offline', async () => {
+    const off = await runChecks(deps({ nodes: () => [node({ status: 'unreachable', vibem_version: '0.9.0' })] }));
+    expect(off.find((c) => c.id === 'node.connection')).toMatchObject({
+      status: 'fail',
+      detail: expect.stringContaining('offline'),
+      fix: expect.stringContaining('docker logs vibem-node'),
+    });
+    expect(off.find((c) => c.id === 'node.version')?.status).toBe('warn');
+    expect(off.find((c) => c.id === 'node.clock')).toBeUndefined();
+    const cordoned = await byId(deps({ nodes: () => [node({ status: 'cordoned' })] }));
+    expect(cordoned.get('node.connection')?.status).toBe('warn');
+  });
+
+  it('clock skew: 10 s → warn, 2 min → fail, unknown → no check', async () => {
+    expect((await byId(deps({ clockSkew: () => -10_000 }))).get('node.clock')).toMatchObject({
+      status: 'warn',
+      detail: expect.stringContaining('behind'),
+    });
+    expect((await byId(deps({ clockSkew: () => 120_000 }))).get('node.clock')?.status).toBe('fail');
+    expect((await byId(deps({ clockSkew: () => null }))).has('node.clock')).toBe(false);
+  });
+
+  it('invalid account → fail with a login hint; exhausted or on no node → warn', async () => {
+    const m = await runChecks(
+      deps({
+        accounts: () => [
+          account({ state: 'invalid' }),
+          account({ id: 'A2', name: 'b', state: 'exhausted' }),
+          account({ id: 'A3', name: 'c', nodes: [] }),
+        ],
+      }),
+    );
+    expect(m.find((c) => c.id === 'account.A1')).toMatchObject({
+      status: 'fail',
+      fix: expect.stringContaining('Log in'),
+    });
+    expect(m.find((c) => c.id === 'account.A2')?.status).toBe('warn');
+    expect(m.find((c) => c.id === 'account.A3')).toMatchObject({
+      status: 'warn',
+      detail: expect.stringContaining('no node'),
+    });
+  });
+
+  it('database: integrity error or pending migrations → fail; newer schema → warn', async () => {
+    const broken = await byId(
+      deps({ db: { integrity: () => 'row 3 missing', migrations: () => ({ applied: 1, known: 1 }) } }),
+    );
+    expect(broken.get('db')).toMatchObject({ status: 'fail', fix: expect.stringContaining('backups') });
+    const pending = await byId(deps({ db: { integrity: () => 'ok', migrations: () => ({ applied: 48, known: 50 }) } }));
+    expect(pending.get('db')).toMatchObject({ status: 'fail', detail: '2 of 50 migrations not applied' });
+    const newer = await byId(deps({ db: { integrity: () => 'ok', migrations: () => ({ applied: 51, known: 50 }) } }));
+    expect(newer.get('db')?.status).toBe('warn');
+  });
+
+  it('backups: none or older than a week → warn', async () => {
+    expect((await byId(deps({ fs: fakeFs({ list: () => [] }) }))).get('backups')?.status).toBe('warn');
+    const old = await byId(deps({ fs: fakeFs({ list: () => [{ name: 'a.db', mtime_ms: NOW - 9 * DAY }] }) }));
+    expect(old.get('backups')).toMatchObject({ status: 'warn', detail: expect.stringContaining('9 days') });
+  });
+
+  it('permissions: world-readable or foreign owner → fail; group-readable file → warn', async () => {
+    const world = await byId(
+      deps({ fs: fakeFs({ stat: (p) => ({ mode: p === '/data' ? 0o40755 : 0o100600, uid: 1000 }) }) }),
+    );
+    expect(world.get('permissions')).toMatchObject({
+      status: 'fail',
+      fix: expect.stringContaining('chmod -R go-rwx /data'),
+    });
+    const foreign = await byId(deps({ fs: fakeFs({ stat: () => ({ mode: 0o40700, uid: 0 }) }) }));
+    expect(foreign.get('permissions')?.status).toBe('fail');
+    const group = await byId(
+      deps({ fs: fakeFs({ stat: (p) => ({ mode: p === '/data/master.db' ? 0o100640 : 0o40700, uid: 1000 }) }) }),
+    );
+    expect(group.get('permissions')?.status).toBe('warn');
+    const missing = await byId(deps({ fs: fakeFs({ stat: () => null }) }));
+    expect(missing.get('permissions')).toMatchObject({ status: 'fail', detail: '/data does not exist' });
+  });
+
+  it('git provider down → fail; outbox lag → warn/fail; failing automations → warn', async () => {
+    const m = await byId(
+      deps({
+        gitProviders: () => Promise.resolve([{ name: 'gitea', ok: false, error: '401 Unauthorized' }]),
+        outboxLag: () => ({ push: 20_000 }),
+        automationFailures: () => [{ name: 'nightly', failures: 2, last_error: 'exit 1' }],
+      }),
+    );
+    expect(m.get('git.gitea')).toMatchObject({ status: 'fail', detail: expect.stringContaining('401') });
+    expect(m.get('outbox')).toMatchObject({ status: 'fail', detail: expect.stringContaining('push 20000') });
+    expect(m.get('automations')).toMatchObject({
+      status: 'warn',
+      detail: expect.stringContaining('nightly: 2 failures'),
+    });
+    expect((await byId(deps({ outboxLag: () => ({ push: 1500 }) }))).get('outbox')?.status).toBe('warn');
+  });
+
+  it('a check that throws is a fail, not an exception', async () => {
+    const m = await byId(
+      deps({
+        fs: fakeFs({
+          statfs: () => {
+            throw new Error('ENOENT');
+          },
+        }),
+      }),
+    );
+    expect(m.get('disk')).toMatchObject({ status: 'fail', detail: 'the check failed: ENOENT' });
+  });
+});

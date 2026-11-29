@@ -1,0 +1,172 @@
+/**
+ * The self-test service (SPEC §17.37, task VM-121): runs the checks on demand, daily and once after an upgrade (the
+ * stored report was written by another version), keeps the last report (in `<data dir>/doctor.json` when there is a
+ * data dir) and raises one `node` inbox item per failing check and episode — a check that stays failing does not raise
+ * again; once it is ok (or gone) the next failure raises a new item.
+ */
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  DoctorReport,
+  type DoctorCheck,
+  type DoctorState,
+  type DoctorStatus,
+  type DoctorTrigger,
+  type JsonObject,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+import { restrictFile } from '../fs-private.js';
+import { runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
+
+export interface DoctorServiceOptions {
+  deps: DoctorDeps;
+  checks?: readonly DoctorCheckDef[];
+  repos?: Pick<Repositories, 'inbox'>;
+  events?: EventBus;
+  /** How often the daily run is due (default 24 h); the timer looks every `tickMs` (default 15 min). */
+  dailyMs?: number;
+  tickMs?: number;
+  onError?: (err: unknown) => void;
+}
+
+/** A check result's identity across reports (episodes, inbox items). */
+export const checkKey = (c: Pick<DoctorCheck, 'id' | 'node_id'>) => (c.node_id ? `${c.id}@${c.node_id}` : c.id);
+
+const RANK: Record<DoctorStatus, number> = { ok: 0, warn: 1, fail: 2 };
+
+export class DoctorService {
+  private report: DoctorReport | null;
+  private running: Promise<DoctorReport> | null = null;
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(private readonly opts: DoctorServiceOptions) {
+    this.report = this.load();
+  }
+
+  private get file(): string | null {
+    return this.opts.deps.dataDir ? join(this.opts.deps.dataDir, 'doctor.json') : null;
+  }
+
+  private load(): DoctorReport | null {
+    if (!this.file) return null;
+    try {
+      return DoctorReport.parse(JSON.parse(readFileSync(this.file, 'utf8')));
+    } catch {
+      return null;
+    }
+  }
+
+  state(): DoctorState {
+    return { report: this.report, running: this.running !== null };
+  }
+
+  /** Runs the checks (joins a run in progress) and returns the new state. */
+  async run(trigger: DoctorTrigger, actor = 'system'): Promise<DoctorState> {
+    this.running ??= this.execute(trigger, actor).finally(() => {
+      this.running = null;
+    });
+    await this.running;
+    return this.state();
+  }
+
+  private async execute(trigger: DoctorTrigger, actor: string): Promise<DoctorReport> {
+    const { deps } = this.opts;
+    const started = deps.now();
+    const checks = await runChecks(deps, this.opts.checks);
+    const counts = { ok: 0, warn: 0, fail: 0 };
+    let status: DoctorStatus = 'ok';
+    for (const c of checks) {
+      counts[c.status]++;
+      if (RANK[c.status] > RANK[status]) status = c.status;
+    }
+    const previous = this.report;
+    const report: DoctorReport = {
+      trigger,
+      vibem_version: deps.version,
+      started_at: new Date(started).toISOString(),
+      finished_at: new Date(deps.now()).toISOString(),
+      status,
+      counts,
+      checks,
+    };
+    this.report = report;
+    if (this.file) {
+      try {
+        const tmp = `${this.file}.tmp`;
+        writeFileSync(tmp, JSON.stringify(report), { mode: 0o600 });
+        restrictFile(tmp);
+        renameSync(tmp, this.file);
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    }
+    this.raiseNewFailures(previous, report);
+    this.opts.events?.publish({
+      type: 'doctor.completed',
+      actor,
+      summary: `self-test (${trigger}): ${counts.fail} failing, ${counts.warn} warnings, ${counts.ok} ok`,
+      data: { trigger, status, counts } as unknown as JsonObject,
+    });
+    return report;
+  }
+
+  /** One inbox item per check that fails now and did not fail in the previous report. */
+  private raiseNewFailures(previous: DoctorReport | null, report: DoctorReport): void {
+    const repos = this.opts.repos;
+    if (!repos) return;
+    const failedBefore = new Set(previous?.checks.filter((c) => c.status === 'fail').map(checkKey) ?? []);
+    for (const c of report.checks) {
+      if (c.status !== 'fail' || failedBefore.has(checkKey(c))) continue;
+      try {
+        const item = repos.inbox.create({
+          project_id: null,
+          type: 'node',
+          title: `Self-test: ${c.title}${c.node_name && !c.title.includes(c.node_name) ? ` (${c.node_name})` : ''} failed`,
+          context: `${c.detail}\n\nFix: ${c.fix ?? '—'}\n\nRe-run the self-test after fixing it: \`vibem doctor\`.`,
+          urgency: 'normal',
+          created_by: 'system',
+        });
+        this.opts.events?.publish({
+          type: 'inbox.created',
+          actor: 'system',
+          ...(c.node_id ? { node_id: c.node_id } : {}),
+          summary: item.title,
+          data: item as unknown as JsonObject,
+        });
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    }
+  }
+
+  /** Starts the schedule: a run now when the stored report is from another version, then daily. */
+  start(): void {
+    if (this.timer) return;
+    const due = () => {
+      const last = this.report;
+      if (last && last.vibem_version !== this.opts.deps.version) return 'upgrade' as const;
+      if (!last || this.opts.deps.now() - Date.parse(last.finished_at) >= (this.opts.dailyMs ?? 86_400_000)) {
+        return last ? ('daily' as const) : ('upgrade' as const);
+      }
+      return null;
+    };
+    const tick = () => {
+      const trigger = due();
+      if (trigger && !this.running) this.run(trigger).catch((err: unknown) => this.opts.onError?.(err));
+    };
+    tick();
+    this.timer = setInterval(tick, this.opts.tickMs ?? 15 * 60_000);
+    this.timer.unref();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  /** Waits for a run in progress (tests, shutdown). */
+  async idle(): Promise<void> {
+    await this.running?.catch(() => undefined);
+  }
+}

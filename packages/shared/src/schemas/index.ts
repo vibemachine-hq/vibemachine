@@ -20,6 +20,7 @@ export * from './event.js';
 export * from './token.js';
 export * from './misc.js';
 export * from './history.js';
+export * from './doctor.js';
 export * from './job.js';
 export * from './config-doc.js';
 export * from './event-payloads.js';

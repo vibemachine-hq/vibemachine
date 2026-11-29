@@ -27,7 +27,10 @@ export type NodeCapacity = z.infer<typeof NodeCapacity>;
 export const NodeHeartbeat = named(
   'NodeHeartbeat',
   z.looseObject({
+    /** The node's clock when it sent the heartbeat; the master stores its own receive time here. */
     at: Timestamp.optional(),
+    /** Node clock minus master clock at receipt, in ms (set by the master from the node's `at`; task VM-121). */
+    clock_skew_ms: z.number().optional(),
     cpu: z.number().optional(),
     load: z.array(z.number()).optional(),
     /** CPU cores of the node (task 131). */

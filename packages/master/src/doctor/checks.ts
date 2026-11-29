@@ -1,0 +1,436 @@
+/**
+ * The self-test checks (SPEC §17.37, task VM-121). Every check reads its facts through {@link DoctorDeps}, so each one
+ * runs against fakes in tests and against the real master in `DoctorService`; a check whose facts are not available
+ * (no database in a local `vibem-master doctor`, no node TLS) is skipped, not failed. A check that throws becomes a
+ * `fail` with the error, never an exception out of the run.
+ */
+import type { Account, DoctorCheck, DoctorStatus, Node } from '@vibem/shared';
+
+export interface DoctorFs {
+  /** Size and free space of the filesystem holding `path`. */
+  statfs(path: string): { total_bytes: number; free_bytes: number };
+  /** Mode bits and owner of a path, or null when it does not exist. */
+  stat(path: string): { mode: number; uid: number } | null;
+  /** Files of a directory with their modification times (empty when it does not exist). */
+  list(dir: string): { name: string; mtime_ms: number }[];
+}
+
+export interface DoctorDeps {
+  now: () => number;
+  /** The master's version (`VERSION`). */
+  version: string;
+  /** The master data dir (`VIBEM_DATA_DIR`); null skips the file checks. */
+  dataDir: string | null;
+  fs?: DoctorFs;
+  /** Uid the master runs as (data dir ownership). */
+  uid?: number | null;
+  /** SQLite `PRAGMA quick_check` result and migration counts. */
+  db?: { integrity(): string; migrations(): { applied: number; known: number } };
+  nodes?: () => Node[];
+  /** Node clock minus master clock in ms from the last heartbeat (null: the node does not report its clock). */
+  clockSkew?: (node: Node) => number | null;
+  /** Internal TLS certificates with their expiry. */
+  certs?: () => { name: string; not_after: string }[];
+  accounts?: () => Account[];
+  /** Connection test of each configured git provider. */
+  gitProviders?: () => Promise<{ name: string; ok: boolean; error?: string | undefined }[]>;
+  /** Events each durable outbox consumer is behind. */
+  outboxLag?: () => Record<string, number>;
+  /** Automations whose last executions failed. */
+  automationFailures?: () => { name: string; failures: number; last_error: string | null }[];
+}
+
+type Result = Omit<DoctorCheck, 'scope' | 'node_id' | 'node_name'> &
+  Partial<Pick<DoctorCheck, 'scope' | 'node_id' | 'node_name'>>;
+
+export interface DoctorCheckDef {
+  id: string;
+  title: string;
+  /** Results of the check; empty when its facts are not available here. */
+  run(deps: DoctorDeps): Result[] | Promise<Result[]>;
+}
+
+const GB = 1024 ** 3;
+const DAY = 86_400_000;
+
+/** Free space below which the data disk warns / fails (fraction of the filesystem, and absolute). */
+export const DISK_WARN = { fraction: 0.15, bytes: 5 * GB };
+export const DISK_FAIL = { fraction: 0.05, bytes: 1 * GB };
+/** Certificates warn this long before they expire. */
+export const CERT_WARN_DAYS = 30;
+/** Node clock skew that warns / fails (ms). */
+export const SKEW_WARN_MS = 5_000;
+export const SKEW_FAIL_MS = 60_000;
+/** Newest backup older than this warns. */
+export const BACKUP_MAX_AGE_DAYS = 7;
+/** Outbox lag (events) that warns / fails. */
+export const OUTBOX_WARN = 1_000;
+export const OUTBOX_FAIL = 10_000;
+
+const ok = (id: string, title: string, detail: string, extra: Partial<Result> = {}): Result => ({
+  id,
+  title,
+  status: 'ok',
+  detail,
+  fix: null,
+  ...extra,
+});
+const bad = (
+  status: Exclude<DoctorStatus, 'ok'>,
+  id: string,
+  title: string,
+  detail: string,
+  fix: string,
+  extra: Partial<Result> = {},
+): Result => ({ id, title, status, detail, fix, ...extra });
+
+const gib = (bytes: number) => `${(bytes / GB).toFixed(1)} GB`;
+const ago = (ms: number) => {
+  const h = ms / 3_600_000;
+  return h < 48 ? `${Math.round(h)} h` : `${Math.round(h / 24)} days`;
+};
+
+const DB_TITLE = 'Database and migrations';
+const db: DoctorCheckDef = {
+  id: 'db',
+  title: DB_TITLE,
+  run: ({ db }) => {
+    if (!db) return [];
+    const integrity = db.integrity();
+    if (integrity !== 'ok') {
+      return [
+        bad(
+          'fail',
+          'db',
+          DB_TITLE,
+          `SQLite integrity check: ${integrity.slice(0, 300)}`,
+          'Stop the master, copy master.db aside and restore the newest copy from <data dir>/backups (or run `sqlite3 master.db ".recover"`).',
+        ),
+      ];
+    }
+    const m = db.migrations();
+    if (m.applied < m.known) {
+      return [
+        bad(
+          'fail',
+          'db',
+          DB_TITLE,
+          `${m.known - m.applied} of ${m.known} migrations not applied`,
+          'Restart the master: it applies pending migrations at start (a backup is written first). Check its log if it fails.',
+        ),
+      ];
+    }
+    if (m.applied > m.known) {
+      return [
+        bad(
+          'warn',
+          'db',
+          DB_TITLE,
+          `the database has ${m.applied} migrations, this version knows ${m.known} (a newer version ran on it)`,
+          'Run the newest VibeMachine version on this data dir, or restore the backup made before the upgrade.',
+        ),
+      ];
+    }
+    return [ok('db', DB_TITLE, `integrity ok, ${m.applied} migrations applied`)];
+  },
+};
+
+const disk: DoctorCheckDef = {
+  id: 'disk',
+  title: 'Disk space of the data dir',
+  run: ({ dataDir, fs }) => {
+    if (!dataDir || !fs) return [];
+    const { total_bytes, free_bytes } = fs.statfs(dataDir);
+    const fraction = total_bytes > 0 ? free_bytes / total_bytes : 0;
+    const detail = `${gib(free_bytes)} free of ${gib(total_bytes)} (${Math.round(fraction * 100)} %) at ${dataDir}`;
+    const fix =
+      'Free space on that disk: `vibem node gc <node>` removes old images and caches, archive finished projects, ' +
+      'delete old backups in <data dir>/backups — or move the data dir to a larger disk.';
+    if (fraction < DISK_FAIL.fraction || free_bytes < DISK_FAIL.bytes)
+      return [bad('fail', 'disk', disk.title, detail, fix)];
+    if (fraction < DISK_WARN.fraction || free_bytes < DISK_WARN.bytes)
+      return [bad('warn', 'disk', disk.title, detail, fix)];
+    return [ok('disk', disk.title, detail)];
+  },
+};
+
+const backups: DoctorCheckDef = {
+  id: 'backups',
+  title: 'Backups',
+  run: ({ dataDir, fs, now }) => {
+    if (!dataDir || !fs) return [];
+    const files = fs.list(`${dataDir}/backups`).filter((f) => /\.(db|sqlite3?)$/.test(f.name));
+    const fix =
+      'Copy <data dir>/master.db somewhere safe (with the master stopped, or `sqlite3 master.db ".backup out.db"`); ' +
+      'the master itself writes a copy before each migration.';
+    if (!files.length)
+      return [bad('warn', 'backups', backups.title, 'no database backup in <data dir>/backups yet', fix)];
+    const newest = files.reduce((a, b) => (b.mtime_ms > a.mtime_ms ? b : a));
+    const age = now() - newest.mtime_ms;
+    const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total)`;
+    if (age > BACKUP_MAX_AGE_DAYS * DAY) return [bad('warn', 'backups', backups.title, detail, fix)];
+    return [ok('backups', backups.title, detail)];
+  },
+};
+
+const permissions: DoctorCheckDef = {
+  id: 'permissions',
+  title: 'Data dir permissions',
+  run: ({ dataDir, fs, uid }) => {
+    if (!dataDir || !fs) return [];
+    const problems: string[] = [];
+    let worst: DoctorStatus = 'ok';
+    for (const rel of ['', '/master.db', '/secrets', '/tls', '/backups']) {
+      const path = `${dataDir}${rel}`;
+      const st = fs.stat(path);
+      if (!st) {
+        if (rel === '') {
+          problems.push(`${path} does not exist`);
+          worst = 'fail';
+        }
+        continue;
+      }
+      if (uid != null && st.uid !== uid) {
+        problems.push(`${path} is owned by uid ${st.uid}, the master runs as ${uid}`);
+        worst = 'fail';
+      }
+      if (st.mode & 0o007) {
+        problems.push(`${path} is accessible to everyone (mode ${(st.mode & 0o777).toString(8)})`);
+        worst = 'fail';
+      } else if (st.mode & 0o070 && rel !== '') {
+        problems.push(`${path} is accessible to its group (mode ${(st.mode & 0o777).toString(8)})`);
+        if (worst === 'ok') worst = 'warn';
+      }
+    }
+    if (worst === 'ok') return [ok('permissions', permissions.title, `${dataDir} is private to the master`)];
+    return [
+      bad(
+        worst,
+        'permissions',
+        permissions.title,
+        problems.join('; '),
+        `As root: \`chown -R <master user> ${dataDir} && chmod -R go-rwx ${dataDir}\`.`,
+      ),
+    ];
+  },
+};
+
+const nodes: DoctorCheckDef = {
+  id: 'node',
+  title: 'Nodes',
+  run: ({ nodes, clockSkew, version }) => {
+    if (!nodes) return [];
+    const out: Result[] = [];
+    for (const n of nodes()) {
+      const at = { scope: 'node' as const, node_id: n.id, node_name: n.name };
+      if (n.status === 'unreachable') {
+        out.push(
+          bad(
+            'fail',
+            'node.connection',
+            'Node connection',
+            `${n.name} is offline (last heartbeat ${n.last_heartbeat?.at ?? 'never'})`,
+            `Check the machine is on and the node service runs (\`docker logs vibem-node\` on it); it reconnects by itself. Remove it with \`vibem node rm ${n.name}\` if it is gone for good.`,
+            at,
+          ),
+        );
+      } else if (n.status === 'cordoned') {
+        out.push(
+          bad(
+            'warn',
+            'node.connection',
+            'Node connection',
+            `${n.name} is cordoned (takes no new runs)`,
+            `Uncordon it when it should work again: \`vibem node uncordon ${n.name}\` (an incompatible node is cordoned automatically: update it).`,
+            at,
+          ),
+        );
+      } else {
+        out.push(ok('node.connection', 'Node connection', `${n.name} is ${n.status}`, at));
+      }
+      if (n.vibem_version && n.vibem_version !== version) {
+        out.push(
+          bad(
+            'warn',
+            'node.version',
+            'Node version',
+            `${n.name} runs ${n.vibem_version}, the master ${version}`,
+            `Update the node (node page → Update, or redeploy its container with the master's image).`,
+            at,
+          ),
+        );
+      } else if (n.vibem_version) {
+        out.push(ok('node.version', 'Node version', `${n.name} runs ${n.vibem_version}`, at));
+      }
+      const skew = n.status === 'unreachable' ? null : (clockSkew?.(n) ?? null);
+      if (skew !== null) {
+        const detail = `${n.name}'s clock is ${(Math.abs(skew) / 1000).toFixed(1)} s ${skew > 0 ? 'ahead of' : 'behind'} the master`;
+        const fix = 'Enable time sync on the machine: `timedatectl set-ntp true` (systemd-timesyncd or chrony).';
+        if (Math.abs(skew) >= SKEW_FAIL_MS) out.push(bad('fail', 'node.clock', 'Node clock', detail, fix, at));
+        else if (Math.abs(skew) >= SKEW_WARN_MS) out.push(bad('warn', 'node.clock', 'Node clock', detail, fix, at));
+        else out.push(ok('node.clock', 'Node clock', detail, at));
+      }
+    }
+    return out;
+  },
+};
+
+const tls: DoctorCheckDef = {
+  id: 'tls',
+  title: 'Internal TLS certificates',
+  run: ({ certs, now }) => {
+    if (!certs) return [];
+    return certs().map((c) => {
+      const left = Date.parse(c.not_after) - now();
+      const id = `tls.${c.name}`;
+      const title = `TLS certificate: ${c.name}`;
+      const fix =
+        c.name === 'server'
+          ? 'Restart the master: it re-issues its server certificate from the internal CA when it expires soon.'
+          : 'The internal CA must be replaced: move <data dir>/tls aside, restart the master and re-join every node (`vibem node join-token`).';
+      if (left <= 0) return bad('fail', id, title, `expired on ${c.not_after}`, fix);
+      if (left < CERT_WARN_DAYS * DAY) return bad('warn', id, title, `expires in ${ago(left)} (${c.not_after})`, fix);
+      return ok(id, title, `valid until ${c.not_after}`);
+    });
+  },
+};
+
+const accounts: DoctorCheckDef = {
+  id: 'account',
+  title: 'Provider accounts',
+  run: ({ accounts }) => {
+    if (!accounts) return [];
+    return accounts().map((a) => {
+      const id = `account.${a.id}`;
+      const title = `Account ${a.name} (${a.provider})`;
+      if (a.state === 'invalid') {
+        return bad(
+          'fail',
+          id,
+          title,
+          `${a.name} is invalid (its login no longer works)`,
+          `Log in again: Settings → Accounts → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
+        );
+      }
+      if (!a.nodes.length) {
+        return bad(
+          'warn',
+          id,
+          title,
+          `${a.name} is logged in on no node`,
+          `Log it in on a node: \`vibem account login ${a.name} --node <node>\`.`,
+        );
+      }
+      if (a.state === 'exhausted') {
+        return bad(
+          'warn',
+          id,
+          title,
+          `${a.name} has used up its limits${a.limited_until ? ` until ${a.limited_until}` : ''}`,
+          'Wait for the reset, or add another account for this provider.',
+        );
+      }
+      return ok(id, title, `${a.state}, logged in on ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'}`);
+    });
+  },
+};
+
+const git: DoctorCheckDef = {
+  id: 'git',
+  title: 'Git providers',
+  run: async ({ gitProviders }) => {
+    if (!gitProviders) return [];
+    return (await gitProviders()).map((p) =>
+      p.ok
+        ? ok(`git.${p.name}`, `Git provider ${p.name}`, 'connection ok')
+        : bad(
+            'fail',
+            `git.${p.name}`,
+            `Git provider ${p.name}`,
+            `connection failed: ${(p.error ?? 'unknown error').slice(0, 300)}`,
+            'Check the provider is up and its token is valid: Settings → Git → Test connection; replace the token in the vault if it was revoked.',
+          ),
+    );
+  },
+};
+
+const outbox: DoctorCheckDef = {
+  id: 'outbox',
+  title: 'Event outbox lag',
+  run: ({ outboxLag }) => {
+    if (!outboxLag) return [];
+    const lag = outboxLag();
+    const worst = Object.entries(lag).reduce<[string, number]>((a, b) => (b[1] > a[1] ? b : a), ['', 0]);
+    if (!Object.keys(lag).length) return [ok('outbox', outbox.title, 'no durable consumers')];
+    const detail = `largest lag: ${worst[0] || '—'} ${worst[1]} events behind`;
+    const fix =
+      'A consumer (push, Telegram, automations) is stuck or failing: check the master log for its errors; it catches up by itself once the cause is fixed.';
+    if (worst[1] >= OUTBOX_FAIL) return [bad('fail', 'outbox', outbox.title, detail, fix)];
+    if (worst[1] >= OUTBOX_WARN) return [bad('warn', 'outbox', outbox.title, detail, fix)];
+    return [ok('outbox', outbox.title, detail)];
+  },
+};
+
+const automations: DoctorCheckDef = {
+  id: 'automations',
+  title: 'Automations',
+  run: ({ automationFailures }) => {
+    if (!automationFailures) return [];
+    const failing = automationFailures().filter((a) => a.failures > 0);
+    if (!failing.length) return [ok('automations', automations.title, 'no failing automations')];
+    return [
+      bad(
+        'warn',
+        'automations',
+        automations.title,
+        failing
+          .map(
+            (a) =>
+              `${a.name}: ${a.failures} failure${a.failures === 1 ? '' : 's'}${a.last_error ? ` (${a.last_error.slice(0, 120)})` : ''}`,
+          )
+          .join('; '),
+        'Open the automation (Settings → Automations), read its last executions and fix or disable it.',
+      ),
+    ];
+  },
+};
+
+/** Every check, in report order. */
+export const DOCTOR_CHECKS: readonly DoctorCheckDef[] = [
+  db,
+  disk,
+  backups,
+  permissions,
+  nodes,
+  tls,
+  accounts,
+  git,
+  outbox,
+  automations,
+];
+
+/** Runs the checks; a throwing check becomes a `fail` with its error. */
+export async function runChecks(
+  deps: DoctorDeps,
+  checks: readonly DoctorCheckDef[] = DOCTOR_CHECKS,
+): Promise<DoctorCheck[]> {
+  const out: DoctorCheck[] = [];
+  for (const c of checks) {
+    let results: Result[];
+    try {
+      results = await c.run(deps);
+    } catch (err) {
+      results = [
+        bad(
+          'fail',
+          c.id,
+          c.title,
+          `the check failed: ${(err as Error).message ?? String(err)}`.slice(0, 400),
+          'See the master log; re-run the self-test after fixing the cause.',
+        ),
+      ];
+    }
+    for (const r of results) out.push({ scope: 'master', node_id: null, node_name: null, ...r });
+  }
+  return out;
+}

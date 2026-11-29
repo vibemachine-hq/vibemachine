@@ -102,6 +102,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   diffHistory: { operationId: 'diffHistory', method: 'GET', path: '/history/diff', body: false },
   revertHistory: { operationId: 'revertHistory', method: 'POST', path: '/history/revert', body: true },
   undoHistory: { operationId: 'undoHistory', method: 'POST', path: '/history/undo', body: true },
+  getDoctor: { operationId: 'getDoctor', method: 'GET', path: '/doctor', body: false },
+  runDoctor: { operationId: 'runDoctor', method: 'POST', path: '/doctor/run', body: true },
   listMemory: { operationId: 'listMemory', method: 'GET', path: '/projects/:id/memory', body: false },
   createMemory: { operationId: 'createMemory', method: 'POST', path: '/projects/:id/memory', body: true },
   updateMemory: { operationId: 'updateMemory', method: 'PATCH', path: '/memory/:id', body: true },

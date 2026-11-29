@@ -73,6 +73,7 @@ import {
   HistoryUndo,
   HistoryUndoResult,
 } from '../schemas/history.js';
+import { DoctorRunBody, DoctorState } from '../schemas/doctor.js';
 import {
   InboxAnswerRequest,
   InboxCreate,
@@ -1202,6 +1203,25 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     body: HistoryUndo,
     response: HistoryUndoResult,
+  },
+
+  // ── Self-test ─────────────────────────────────────────────────────────────
+  getDoctor: {
+    method: 'GET',
+    path: '/doctor',
+    summary: 'The last self-test report (SPEC §17.37)',
+    tags: ['doctor'],
+    scopes: [O, CG],
+    response: DoctorState,
+  },
+  runDoctor: {
+    method: 'POST',
+    path: '/doctor/run',
+    summary: 'Run the self-test now and return its report',
+    tags: ['doctor'],
+    scopes: [O, CG],
+    body: DoctorRunBody,
+    response: DoctorState,
   },
 
   // ── Memory ────────────────────────────────────────────────────────────────

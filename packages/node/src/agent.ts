@@ -836,7 +836,10 @@ export class NodeAgent {
   private async beat(ws: WebSocketLike): Promise<void> {
     try {
       const heartbeat = await this.opts.heartbeat();
-      if (this.ws === ws && ws.readyState === OPEN) this.send({ type: 'heartbeat', heartbeat });
+      // The node's clock: the master derives the clock skew from it (self-test, task VM-121).
+      if (this.ws === ws && ws.readyState === OPEN) {
+        this.send({ type: 'heartbeat', heartbeat: { ...heartbeat, at: new Date().toISOString() } });
+      }
     } catch (err) {
       this.opts.log?.(`heartbeat failed: ${(err as Error).message}`);
     }

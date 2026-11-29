@@ -1,0 +1,150 @@
+// The self-test service (task VM-121): report, persistence, inbox items once per failure episode, schedule.
+import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { DoctorCheckDef, DoctorDeps } from './checks.js';
+import { DoctorService } from './service.js';
+
+const NOW = Date.parse('2026-11-29T12:00:00Z');
+
+function setup(opts: { dataDir?: string | null; version?: string } = {}) {
+  let now = NOW;
+  const statuses: Record<string, 'ok' | 'warn' | 'fail'> = { disk: 'ok', tls: 'ok' };
+  const checks: DoctorCheckDef[] = ['disk', 'tls'].map((id) => ({
+    id,
+    title: id,
+    run: () => [
+      { id, title: id, status: statuses[id]!, detail: `${id} detail`, fix: statuses[id] === 'ok' ? null : `fix ${id}` },
+    ],
+  }));
+  const items: { title: string; context: string; type: string }[] = [];
+  const events: { type: string; summary?: string }[] = [];
+  const deps: DoctorDeps = { now: () => now, version: opts.version ?? '2.0.0', dataDir: opts.dataDir ?? null };
+  const make = () =>
+    new DoctorService({
+      deps,
+      checks,
+      repos: {
+        inbox: {
+          create: (input: { title: string; context?: string; type: string }) => {
+            const item = { id: `I${items.length}`, title: input.title, context: input.context ?? '', type: input.type };
+            items.push(item);
+            return item;
+          },
+        } as never,
+      },
+      events: { publish: (e: { type: string; summary?: string }) => events.push(e) } as never,
+      tickMs: 3_600_000,
+    });
+  return {
+    make,
+    statuses,
+    items,
+    events,
+    deps,
+    advance: (ms: number) => {
+      now += ms;
+    },
+  };
+}
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe('DoctorService', () => {
+  it('runs the checks into a report with the worst status and counts, and publishes doctor.completed', async () => {
+    const t = setup();
+    t.statuses.tls = 'warn';
+    const svc = t.make();
+    expect(svc.state()).toEqual({ report: null, running: false });
+    const { report } = await svc.run('manual', 'owner');
+    expect(report).toMatchObject({
+      trigger: 'manual',
+      vibem_version: '2.0.0',
+      status: 'warn',
+      counts: { ok: 1, warn: 1, fail: 0 },
+    });
+    expect(report!.checks.map((c) => [c.id, c.status, c.scope])).toEqual([
+      ['disk', 'ok', 'master'],
+      ['tls', 'warn', 'master'],
+    ]);
+    expect(t.events.at(-1)).toMatchObject({ type: 'doctor.completed', summary: expect.stringContaining('1 warnings') });
+    expect(t.items).toEqual([]); // warnings raise no inbox items
+  });
+
+  it('a failing check raises one inbox item per episode', async () => {
+    const t = setup();
+    const svc = t.make();
+    t.statuses.disk = 'fail';
+    await svc.run('manual');
+    expect(t.items).toEqual([
+      { id: 'I0', title: 'Self-test: disk failed', context: expect.stringContaining('fix disk'), type: 'node' },
+    ]);
+    await svc.run('daily'); // still failing: no second item
+    expect(t.items).toHaveLength(1);
+    t.statuses.disk = 'ok';
+    await svc.run('daily');
+    t.statuses.disk = 'fail';
+    t.statuses.tls = 'fail';
+    await svc.run('daily'); // a new episode of disk, a first one of tls
+    expect(t.items.map((i) => i.title)).toEqual([
+      'Self-test: disk failed',
+      'Self-test: disk failed',
+      'Self-test: tls failed',
+    ]);
+  });
+
+  it('keeps the last report in <data dir>/doctor.json (0600) across restarts; episodes survive the restart', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-doctor-'));
+    dirs.push(dir);
+    const t = setup({ dataDir: dir });
+    t.statuses.disk = 'fail';
+    await t.make().run('manual');
+    expect(statSync(join(dir, 'doctor.json')).mode & 0o777).toBe(0o600);
+    const again = t.make();
+    expect(again.state().report).toMatchObject({ status: 'fail', trigger: 'manual' });
+    await again.run('daily');
+    expect(t.items).toHaveLength(1);
+  });
+
+  it('concurrent runs share one execution', async () => {
+    const t = setup();
+    const svc = t.make();
+    const [a, b] = await Promise.all([svc.run('manual'), svc.run('manual')]);
+    expect(a.report).toBe(b.report);
+    expect(t.events.filter((e) => e.type === 'doctor.completed')).toHaveLength(1);
+  });
+
+  it('schedule: runs at start without a report, then daily; after an upgrade it runs at start', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-doctor-'));
+    dirs.push(dir);
+    const t = setup({ dataDir: dir });
+    const svc = t.make();
+    svc.start();
+    await svc.idle();
+    expect(svc.state().report?.trigger).toBe('upgrade');
+    svc.stop();
+    // Same version, fresh report: nothing due at the next start.
+    const same = t.make();
+    same.start();
+    await same.idle();
+    expect(t.events.filter((e) => e.type === 'doctor.completed')).toHaveLength(1);
+    same.stop();
+    // A day later: daily run.
+    t.advance(86_400_000);
+    const later = t.make();
+    later.start();
+    await later.idle();
+    expect(later.state().report?.trigger).toBe('daily');
+    later.stop();
+    // Another version on the same data dir: an upgrade run right away.
+    const upgraded = setup({ dataDir: dir, version: '2.1.0' }).make();
+    upgraded.start();
+    await upgraded.idle();
+    expect(upgraded.state().report).toMatchObject({ trigger: 'upgrade', vibem_version: '2.1.0' });
+    upgraded.stop();
+  });
+});
