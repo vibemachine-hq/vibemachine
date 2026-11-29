@@ -267,6 +267,49 @@ test('screen accounts: logins per node and the device-login dialog (task 380)', 
   await expect(dialog).toHaveCount(0);
 });
 
+test('screen accounts: Refresh limits asks once and shows the provider windows (task 541)', async ({ page }, info) => {
+  const w = watch(page);
+  const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
+  const acc = accounts[0]!;
+  const real = await api<Record<string, unknown>>(page, `/accounts/${acc.id}`);
+  const resetsAt = new Date(Date.now() + 2 * 3600_000).toISOString();
+  const windows = [
+    { name: 'five_hour', utilization: 0.42, resets_at: resetsAt, status: 'allowed', window_minutes: null },
+    { name: 'seven_day', utilization: 0.24, resets_at: resetsAt, status: 'allowed', window_minutes: null },
+  ];
+  let calls = 0;
+  // The node's probe is mocked: no provider is ever called from tests.
+  await page.route(`**/api/v1/accounts/${acc.id}/refresh-limits`, (r) => {
+    calls++;
+    return r.fulfill({
+      json: {
+        status: 'ok',
+        reason: null,
+        node_id: '01NODE0000000000000000000N',
+        node_name: 'pi5-master',
+        windows,
+        account: { ...real, provider_limits: { windows, updated_at: new Date().toISOString() } },
+      },
+    });
+  });
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await page
+    .getByRole('button', { name: `Refresh limits of ${acc.name}` })
+    .filter({ visible: true })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('one tiny call')).toBeVisible();
+  await check(page, w, info, 'accounts-refresh-confirm');
+  await dialog.getByRole('button', { name: 'Refresh' }).click();
+  await expect(page.getByText('Refreshed on pi5-master').filter({ visible: true })).toBeVisible();
+  await expect(
+    page.getByRole('meter', { name: `${acc.name} 5 h window: 42 % used` }).filter({ visible: true }),
+  ).toBeVisible();
+  expect(calls).toBe(1);
+  await check(page, w, info, 'accounts-refreshed');
+});
+
 test('screen node detail', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');

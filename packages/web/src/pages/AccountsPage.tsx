@@ -9,8 +9,8 @@
  * for the global config document (so `account.*` / `config.*` live events refresh them).
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Account, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
-import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
+import type { Account, AccountRefreshResult, ConfigDocument, Node, UsageReport, UsageWindow } from '@vibem/shared';
+import { ArrowDown, ArrowUp, Plus, RefreshCw } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
@@ -19,7 +19,7 @@ import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '..
 import { useProjectMap } from '../ui/projects.js';
 import { AddAccountDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
-import { Button, Segmented } from './controls.js';
+import { Button, Dialog, Segmented } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
 import { ageLabel, providerWindow } from '../ui/limits.js';
 import { useNodeList } from './NodesPage.js';
@@ -471,6 +471,76 @@ function AccountName({ a }: { a: Account }) {
   );
 }
 
+/** Text of a refresh outcome under the account (task 541). */
+export function refreshOutcome(r: Pick<AccountRefreshResult, 'status' | 'reason' | 'node_name' | 'windows'>): string {
+  if (r.status !== 'ok') return `Refresh failed on ${r.node_name}: ${r.reason ?? 'unknown error'}`;
+  return r.windows.length
+    ? `Refreshed on ${r.node_name}`
+    : `Refreshed on ${r.node_name} — the provider reported no limit windows`;
+}
+
+/**
+ * "Refresh limits" (task 541): after a confirm, one tiny provider call on a node whose reported windows replace the
+ * bars; the outcome stays under the account until the next refresh.
+ */
+function RefreshLimits({ a, now }: { a: Account; now: number }) {
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const refresh = useMutation({
+    mutationFn: () => api.ops.refreshAccountLimits({ params: { id: a.id }, body: {} }) as Promise<AccountRefreshResult>,
+    // The answer carries the stored account: no refetch needed.
+    onSuccess: (r) => {
+      qc.setQueryData<Account[]>(ACCOUNTS_KEYS.list, (list) =>
+        list?.map((x) => (x.id === r.account.id ? r.account : x)),
+      );
+    },
+    onSettled: () => setConfirm(false),
+  });
+  const model = a.provider === 'codex' ? 'gpt-6-luna' : 'Haiku';
+  const outcome = refresh.data ? refreshOutcome(refresh.data) : refresh.error ? errorMessage(refresh.error) : null;
+  const failed = !!refresh.error || refresh.data?.status === 'failed';
+  return (
+    <div className="mt-1 min-w-0">
+      <button
+        type="button"
+        onClick={() => setConfirm(true)}
+        disabled={refresh.isPending}
+        aria-label={`Refresh limits of ${a.name}`}
+        className="inline-flex min-h-7 items-center gap-1 rounded text-[12px] text-tx2 hover:text-tx disabled:opacity-60 max-md:min-h-11"
+      >
+        <RefreshCw size={12} aria-hidden="true" className={refresh.isPending ? 'animate-spin' : ''} />
+        {refresh.isPending ? 'Asking the provider…' : 'Refresh limits'}
+      </button>
+      {outcome && !refresh.isPending ? (
+        <p className={`text-[11px] break-words ${failed ? 'text-red' : 'text-tx3'}`} aria-live="polite">
+          {outcome}
+          {refresh.data?.status === 'ok' && a.provider_limits
+            ? ` · ${ageLabel(a.provider_limits.updated_at, now)}`
+            : ''}
+        </p>
+      ) : null}
+      {confirm ? (
+        <Dialog
+          title={`Refresh limits of ${a.name}?`}
+          onClose={() => setConfirm(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button kind="primary" disabled={refresh.isPending} onClick={() => refresh.mutate()}>
+                {refresh.isPending ? 'Asking…' : 'Refresh'}
+              </Button>
+            </>
+          }
+        >
+          VibeMachine makes one tiny call with this account ({model}, low effort, &ldquo;reply OK&rdquo;) on a node and
+          shows the limits the provider reports. It uses a very small part of the account&rsquo;s limit
+          {a.secret ? '.' : '; the account must not be busy in a session on that node.'}
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}
+
 function AccountRow({ a, five, week, index, ctx }: RowProps) {
   return (
     <tr className="align-top">
@@ -479,6 +549,7 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
       </td>
       <td className="px-2 py-2.5">
         <AccountName a={a} />
+        <RefreshLimits a={a} now={ctx.now} />
       </td>
       <td className="px-2 py-2.5">
         <AccountState a={a} now={ctx.now} />
@@ -532,6 +603,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
           <WindowBar w={week} p={providerWindow(a, 'week', ctx.now)} label={`${a.name} weekly window`} now={ctx.now} />
         </div>
       </div>
+      <RefreshLimits a={a} now={ctx.now} />
       {line('Nodes', <NodeList a={a} ctx={ctx} />)}
       {line('Projects', <ProjectList a={a} ctx={ctx} />)}
       {line('Today', <span className="font-mono">{`${tokens(ctx.today.get(a.id))} tok`}</span>)}

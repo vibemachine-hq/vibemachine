@@ -13,6 +13,7 @@ import {
   dailyStacks,
   moveName,
   poolOrder,
+  refreshOutcome,
   windowUsage,
 } from './AccountsPage.js';
 import { NODES_KEYS } from './NodesPage.js';
@@ -244,5 +245,17 @@ describe('provider-reported windows (task 528)', () => {
     expect(html).toContain('35 %');
     expect(html).toContain('from provider · 3 min ago');
     expect(html).toContain('reset since report');
+  });
+});
+
+describe('refresh limits (task 541)', () => {
+  it('says where it ran, failures with the reason, and when no windows came back', () => {
+    expect(refreshOutcome({ status: 'ok', reason: null, node_name: 'pi', windows: [{} as never] })).toBe(
+      'Refreshed on pi',
+    );
+    expect(refreshOutcome({ status: 'ok', reason: null, node_name: 'pi', windows: [] })).toMatch(/no limit windows/);
+    expect(refreshOutcome({ status: 'failed', reason: 'Invalid API key', node_name: 'pi', windows: [] })).toBe(
+      'Refresh failed on pi: Invalid API key',
+    );
   });
 });
