@@ -542,6 +542,15 @@ Merge rules: objects merge key by key; arrays and label maps (`placement.*.requi
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
 Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the work modes `dev`, `test`, `merge`.
 
+**Setting metadata (task 546).** Every key's label, plain-English description, intent group (`SETTING_GROUPS`:
+agents, cadence, limits, safety, resources, tools, schedule, notifications, interface, retention, advanced), Basic vs
+Advanced flag, effect (immediate / next run / restart), risk (normal / careful / dangerous) and control hint (switch,
+select, slider, duration, chips, model, secret, json, …) live in `packages/shared/src/config/meta.ts`
+(`SETTINGS_META`, keyed by path patterns where `*` matches one segment; `settingMeta(path)`, `settingsIndex()`).
+It is the single source for the settings UI, its search and CLI help. `meta.test.ts` enforces it: every leaf of
+`ConfigSchema` has metadata, no pattern is stale, controls match the schema types, keys `danger.ts` treats as
+dangerous are `risk: dangerous` (security-gated keys at least `careful`), and the Basic set stays small.
+
 ## 6. Runs
 
 ### 6.1 Lifecycle

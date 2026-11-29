@@ -1,0 +1,1295 @@
+/**
+ * Setting metadata (task 546): label, description, intent group, Basic/Advanced, effect, risk and control hint for
+ * every config key (SPEC §5). The single source of truth the settings UI, search and CLI help read; `meta.test.ts`
+ * enforces that every leaf of {@link ConfigSchema} is covered and that controls match the schema types.
+ *
+ * Keys are path patterns where `*` matches one segment (`modes.*.effort`); the most specific pattern wins (a literal
+ * segment beats `*`, compared left to right). `{1}`, `{2}` … in a label, description or `control.providerPath` are
+ * replaced with the segments the wildcards matched (`modes.dev.effort` → `{1}` = `dev`).
+ */
+import { z } from 'zod';
+import { PROVIDERS } from '../schemas/common.js';
+import {
+  ConfigSchema,
+  DEFAULT_CONFIG,
+  NETWORK_POLICIES,
+  NOTIFICATION_CHANNELS,
+  ON_LIMIT_POLICIES,
+  PACKAGE_AGENT_POLICIES,
+  PROMPT_FORBIDDABLE,
+  RUN_AS,
+  RUN_RUNTIMES,
+} from './schema.js';
+
+/** Intent groups of the settings pages (Basic and Advanced both use them). */
+export const SETTING_GROUP_IDS = [
+  'agents',
+  'cadence',
+  'limits',
+  'safety',
+  'resources',
+  'tools',
+  'schedule',
+  'notifications',
+  'interface',
+  'retention',
+  'advanced',
+] as const;
+export type SettingGroup = (typeof SETTING_GROUP_IDS)[number];
+
+export interface SettingGroupInfo {
+  id: SettingGroup;
+  title: string;
+  description: string;
+}
+
+/** Groups in display order with a human title and a one-line description. */
+export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
+  {
+    id: 'agents',
+    title: 'How agents work',
+    description: 'Providers, models and effort per mode, run length, model policy and what the prompts ask for.',
+  },
+  {
+    id: 'cadence',
+    title: 'Testing and merging cadence',
+    description: 'When test runs happen, whether tasks need a test run to be done, and how stalls are handled.',
+  },
+  {
+    id: 'limits',
+    title: 'Limits, accounts and budget',
+    description: 'What happens at a usage limit, which accounts are used first, and how much may be spent.',
+  },
+  {
+    id: 'safety',
+    title: 'Safety and isolation',
+    description: 'Network access, container user and runtime, Docker in runs, approvals, gates and runaway guards.',
+  },
+  {
+    id: 'resources',
+    title: 'Resources and parallelism',
+    description: 'CPU, memory and disk per run, node placement, and how many runs and lanes go at once.',
+  },
+  {
+    id: 'tools',
+    title: 'Tools, packages, MCP and skills',
+    description: 'Provider CLI updates, Nix packages, MCP servers and skills available in each session mode.',
+  },
+  {
+    id: 'schedule',
+    title: 'Schedule',
+    description: 'Your timezone, when runs may start, quiet hours and when unanswered inbox items resolve themselves.',
+  },
+  {
+    id: 'notifications',
+    title: 'Notifications',
+    description: 'Channels (web push, Telegram, ntfy), which events notify where, and the morning digest.',
+  },
+  {
+    id: 'interface',
+    title: 'Interface',
+    description: 'Preferences of the web UI.',
+  },
+  {
+    id: 'retention',
+    title: 'History and cleanup',
+    description: 'How long history, deleted projects and idle workshops are kept.',
+  },
+  {
+    id: 'advanced',
+    title: 'Advanced',
+    description: 'Prompt context budgets, previews, git polling and other rarely changed internals.',
+  },
+];
+
+/** Control hint for a setting (the UI picks the widget; e.g. a select with ≤ 4 options may render segmented). */
+export type SettingControl =
+  | { kind: 'switch' }
+  | { kind: 'select'; options: readonly string[] }
+  | { kind: 'slider'; min: number; max: number; step: number }
+  | { kind: 'number'; min?: number; max?: number; step?: number }
+  | { kind: 'duration'; unit: 'minutes' | 'hours' | 'days' }
+  /** `HH:MM`. */
+  | { kind: 'time' }
+  /** `HH:MM-HH:MM`; `multiple` = a list of ranges. */
+  | { kind: 'time_range'; multiple?: boolean }
+  /** ISO date-time. */
+  | { kind: 'datetime' }
+  | { kind: 'cron' }
+  /** A list of strings or numbers; `options` = a fixed set to pick from. */
+  | { kind: 'chips'; options?: readonly string[] }
+  /** A vault secret name. */
+  | { kind: 'secret' }
+  /** A model id; `providerPath` = the config key holding the provider it belongs to. */
+  | { kind: 'model'; providerPath?: string }
+  /** A provider; `allowNone` adds `none`. */
+  | { kind: 'provider'; allowNone?: boolean }
+  | { kind: 'effort' }
+  | { kind: 'node' }
+  | { kind: 'project' }
+  /** An account name; `multiple` = an ordered list. */
+  | { kind: 'account'; multiple?: boolean }
+  | { kind: 'timezone' }
+  /** Records and complex values. */
+  | { kind: 'json' }
+  | { kind: 'text'; multiline?: boolean };
+
+export type SettingControlKind = SettingControl['kind'];
+
+export interface SettingMeta {
+  label: string;
+  description: string;
+  group: SettingGroup;
+  /** Shown on the Basic page (the handful most owners change). */
+  basic: boolean;
+  /** When a change takes effect. */
+  effect: 'immediate' | 'next_run' | 'restart';
+  /** `dangerous` weakens isolation or can cost money/data; `careful` has notable side effects. */
+  risk: 'normal' | 'careful' | 'dangerous';
+  control: SettingControl;
+  unit?: string;
+  example?: string;
+  /** Other config paths (concrete or patterns) worth showing next to this one. */
+  related?: string[];
+  /** What `null` means for a nullable key (e.g. `never`, `off`, `the master host's zone`). */
+  nullLabel?: string;
+}
+
+type Entry = Pick<SettingMeta, 'label' | 'description' | 'control'> & Partial<Omit<SettingMeta, 'group'>>;
+
+function group(g: SettingGroup, entries: Record<string, Entry>): Record<string, SettingMeta> {
+  return Object.fromEntries(
+    Object.entries(entries).map(([path, e]) => [
+      path,
+      { basic: false, effect: 'next_run', risk: 'normal', ...e, group: g } satisfies SettingMeta,
+    ]),
+  );
+}
+
+const sw = { kind: 'switch' } as const;
+const sel = (options: readonly string[]): SettingControl => ({ kind: 'select', options });
+const minutes = { kind: 'duration', unit: 'minutes' } as const;
+const hours = { kind: 'duration', unit: 'hours' } as const;
+const days = { kind: 'duration', unit: 'days' } as const;
+const num = (min?: number, max?: number): SettingControl => ({ kind: 'number', min, max });
+const chips = (options?: readonly string[]): SettingControl =>
+  options ? { kind: 'chips', options } : { kind: 'chips' };
+const json = { kind: 'json' } as const;
+const text = { kind: 'text' } as const;
+const FORBID_HELP =
+  'Pick from: system_packages, sudo, add_dependencies, ci_config, docs_spec, db_migrations, network, docker, ' +
+  'hardware, real_provider_calls. network, sudo and system_packages also change the run itself (narrow egress to the ' +
+  'allowlist, keep the run non-root); only you may remove those.';
+
+const GUARD_KEYS = {
+  api_calls: ['API calls', 'calls to the VibeMachine API (vibem CLI and MCP tools)'],
+  tasks_created: ['Tasks created', 'tasks it creates'],
+  inbox_items: ['Inbox items', 'inbox items it opens'],
+  prompt_edits: ['Prompt edits', 'prompt edits it makes'],
+  memory_entries: ['Memory entries', 'memory entries it writes'],
+} as const;
+
+function guardEntries(): Record<string, Entry> {
+  const out: Record<string, Entry> = {};
+  for (const [key, [label, what]] of Object.entries(GUARD_KEYS)) {
+    out[`guards.run.*.${key}`] = {
+      label: `${label} per {1} run`,
+      description:
+        `Runaway guard: the most ${what} a single {1} run may make. Past it further such requests are refused, ` +
+        'so a looping or prompt-injected agent cannot flood the project.',
+      control: num(1),
+    };
+    out[`guards.controller.${key}`] = {
+      label: `${label} per controller session`,
+      description:
+        `Runaway guard for controller and chat sessions: the most ${what} one session may make before further ` +
+        'requests are refused. Higher than for work runs because controllers plan for the whole project.',
+      control: num(1),
+    };
+  }
+  return out;
+}
+
+/** The registry: path pattern → metadata. */
+export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
+  ...group('agents', {
+    'modes.*.provider': {
+      label: 'Provider ({1} runs)',
+      description:
+        'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model below must belong to this ' +
+        'provider; a usage limit may still switch a run to the fallback provider.',
+      control: { kind: 'provider' },
+      related: ['modes.{1}.model', 'limits.fallback.{1}'],
+    },
+    'modes.*.model': {
+      label: 'Model ({1} runs)',
+      description:
+        'The model {1} runs use, e.g. claude-opus-5-5 for hard work or claude-sonnet-5-5 to save limits. The model ' +
+        'policy and a task’s model override can change it for a single run.',
+      control: { kind: 'model', providerPath: 'modes.{1}.provider' },
+      basic: true,
+      example: 'claude-opus-5-5',
+      related: ['modes.{1}.effort', 'model_policy.rules'],
+    },
+    'modes.*.effort': {
+      label: 'Effort ({1} runs)',
+      description:
+        'How hard the model thinks in {1} runs. Higher effort is slower and uses more of your limits but handles ' +
+        'harder tasks; each provider accepts its own subset (Claude low…max, Codex none…ultra).',
+      control: { kind: 'effort' },
+      basic: true,
+      related: ['modes.{1}.model'],
+    },
+    'modes.*.max_run_minutes': {
+      label: 'Run length ({1} runs)',
+      description:
+        'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
+        'minutes) and the run counts as completed; the next run picks up where it left off.',
+      control: minutes,
+      unit: 'min',
+    },
+    'controller.provider': {
+      label: 'Controller provider',
+      description:
+        'Which agent CLI runs the project controller (the planning session you chat with that manages tasks and ' +
+        'milestones): claude or codex.',
+      control: { kind: 'provider' },
+    },
+    'controller.model': {
+      label: 'Controller model',
+      description:
+        'The model of the project controller. It plans the roadmap, triages the inbox and answers you, so a strong ' +
+        'model pays off; applies from the next controller session.',
+      control: { kind: 'model', providerPath: 'controller.provider' },
+      basic: true,
+      example: 'claude-opus-5-5',
+    },
+    'controller.effort': {
+      label: 'Controller effort',
+      description:
+        'How hard the controller model thinks. Higher effort gives more careful plans but slower answers and more ' +
+        'usage; applies from the next controller session.',
+      control: { kind: 'effort' },
+      basic: true,
+    },
+    'controller.refresh_after_tokens': {
+      label: 'Controller refresh after',
+      description:
+        'Context size after which the controller session is refreshed: it writes a handoff and a fresh session ' +
+        'continues from it. Lower keeps answers sharp and cheaper, higher keeps more conversation in context.',
+      control: { kind: 'slider', min: 20_000, max: 500_000, step: 10_000 },
+      unit: 'tokens',
+    },
+    'model_policy.rules': {
+      label: 'Model policy rules',
+      description:
+        'Ordered rules that adjust provider, model or effort for one run; the first rule whose conditions all hold ' +
+        'wins (modes, providers, task types, labels, attempts, share of the daily budget spent). Defaults raise effort ' +
+        'for retries and architecture work and pick a cheaper model for chores and small tasks.',
+      control: json,
+      effect: 'next_run',
+      related: ['model_policy.providers', 'budget.daily_usd'],
+    },
+    'model_policy.providers': {
+      label: 'Provider profiles',
+      description:
+        'Model and effort used when a run switches to another provider, through a fallback or a policy rule that ' +
+        'names only a provider, e.g. codex → gpt-6-luna at medium effort.',
+      control: json,
+      related: ['limits.fallback.*'],
+    },
+    'prompt_builder.extra': {
+      label: 'Additional instructions (all modes)',
+      description:
+        'Free text added to the prompt of every run, e.g. project conventions the agents keep missing. Leave empty ' +
+        'for none; keep it short, it is sent with every run.',
+      control: { kind: 'text', multiline: true },
+      nullLabel: 'none',
+    },
+    'prompt_builder.*.extra': {
+      label: 'Additional instructions ({1} runs)',
+      description:
+        'Free text added only to the prompt of {1} runs, after the instructions for all modes. Leave empty for none.',
+      control: { kind: 'text', multiline: true },
+      nullLabel: 'none',
+    },
+    'prompt_builder.*.forbid': {
+      label: 'Forbidden actions ({1} runs)',
+      description: `Actions the prompt tells {1} runs not to take. ${FORBID_HELP}`,
+      control: chips(PROMPT_FORBIDDABLE),
+      risk: 'careful',
+    },
+    'prompt_builder.dev.targeted_tests': {
+      label: 'Run targeted tests before commits',
+      description:
+        'Dev runs run the tests covering their change before each commit. Turning it off makes runs faster but ' +
+        'leaves more breakage for test runs to find.',
+      control: sw,
+    },
+    'prompt_builder.dev.full_gate': {
+      label: 'Full quality gate in dev runs',
+      description:
+        'When a dev run runs the project’s full quality gate before finishing: always, if_code_changed (skipped ' +
+        'for docs-only work) or never (left to test runs).',
+      control: sel(['always', 'if_code_changed', 'never']),
+    },
+    'prompt_builder.dev.ui_checks': {
+      label: 'Browser checks in dev runs',
+      description:
+        'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
+        'checks in dev runs (test runs may still do them).',
+      control: sel(['changed_pages', 'off']),
+    },
+    'prompt_builder.dev.max_tasks': {
+      label: 'Tasks per dev run',
+      description:
+        'Most tasks a dev run works through before it ends; fewer, fuller runs save start-up overhead. Empty = keep ' +
+        'going while there is work and time.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
+      nullLabel: 'while there is work',
+    },
+    'prompt_builder.dev.subagents': {
+      label: 'Subagents in dev runs',
+      description:
+        'How many parallel subagents a dev run may use; 0 forbids them. Empty = the prompt does not mention ' +
+        'subagents and the agent decides.',
+      control: { kind: 'slider', min: 0, max: 8, step: 1 },
+      nullLabel: 'not mentioned',
+    },
+    'prompt_builder.test.max_tasks': {
+      label: 'Tasks per test run',
+      description: 'Most review tasks one test run verifies, oldest first. The rest wait for the next test run.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
+    },
+    'prompt_builder.test.full_suite': {
+      label: 'Full test suite',
+      description:
+        'every_session = each test run runs the full suites; when_review = only when tasks wait in review, ' +
+        'otherwise the run explores.',
+      control: sel(['every_session', 'when_review']),
+    },
+    'prompt_builder.test.browser_checks': {
+      label: 'Browser checks in test runs',
+      description: 'always = test runs check the UI in a real browser; never = they skip browser checks.',
+      control: sel(['always', 'never']),
+    },
+    'prompt_builder.test.may_write_tests': {
+      label: 'Test runs may write tests',
+      description:
+        'Test runs may add or fix tests (never product code). Off = they only run and report, and fixes go to dev ' +
+        'runs as tasks.',
+      control: sw,
+    },
+    'prompt_builder.test.focus': {
+      label: 'Exploratory testing focus',
+      description:
+        'Areas test runs should explore beyond the review queue, e.g. "checkout flow" or "mobile layout". Empty = ' +
+        'the agent chooses.',
+      control: chips(),
+      example: 'checkout flow',
+    },
+    'prompt_builder.merge.ask_owner': {
+      label: 'Ask you about merge conflicts',
+      description:
+        'When a merge run hands a conflict to you: product_decisions = only when the right result is a product ' +
+        'choice, always = every non-trivial conflict, never = the agent always resolves it itself.',
+      control: sel(['product_decisions', 'always', 'never']),
+    },
+  }),
+
+  ...group('cadence', {
+    'alternation.test_every_runs': {
+      label: 'Test run every N dev runs',
+      description:
+        'Count trigger: start a test run after this many dev runs even while dev work waits. Empty (the default) = ' +
+        'off; test runs then follow the review queue size and the time limit below.',
+      control: num(1),
+      nullLabel: 'off',
+      related: ['alternation.test_review_threshold', 'alternation.test_max_hours'],
+    },
+    'alternation.test_max_hours': {
+      label: 'Test at least every',
+      description:
+        'Start a test run when this many hours have passed since the last one and there was dev work since, so ' +
+        'changes do not stay unverified for long.',
+      control: hours,
+      unit: 'h',
+    },
+    'alternation.test_review_threshold': {
+      label: 'Test when this many tasks wait in review',
+      description:
+        'Start a test run as soon as this many tasks wait in review. Lower = faster feedback with more, smaller ' +
+        'test runs; higher = fewer, fuller test runs. A test run also starts when no dev work is left.',
+      control: { kind: 'slider', min: 1, max: 50, step: 1 },
+      basic: true,
+      unit: 'tasks',
+    },
+    require_test_verification: {
+      label: 'Tasks need a test run to be done',
+      description:
+        'On = a dev run moves a finished task to review and only a passing test run marks it done. Off = dev runs ' +
+        'mark tasks done themselves (faster, less verified).',
+      control: sw,
+      risk: 'careful',
+    },
+    'stall.limit': {
+      label: 'Stall after runs without progress',
+      description:
+        'After this many runs in a row without progress (no commits, task changes or memory), the project pauses ' +
+        'and a blocked inbox item explains why, so it stops burning limits.',
+      control: { kind: 'slider', min: 1, max: 10, step: 1 },
+      unit: 'runs',
+    },
+    'stall.cooldown_minutes': {
+      label: 'Stall cooldown',
+      description:
+        'How long a stalled project waits before the scheduler tries again, unless you answer the blocked item ' +
+        'first. 0 = retry right away.',
+      control: minutes,
+      unit: 'min',
+    },
+  }),
+
+  ...group('limits', {
+    'limits.on_limit': {
+      label: 'When a usage limit is hit',
+      description:
+        'What a run does when its account hits a usage limit: wait = retry when the limit resets; fallback = use ' +
+        'the next account or the fallback provider of the mode; ask = open an inbox item and let you decide.',
+      control: sel(ON_LIMIT_POLICIES),
+      basic: true,
+      effect: 'immediate',
+      related: ['limits.fallback.*', 'limits.wait.max_hours'],
+    },
+    'limits.fallback.*': {
+      label: 'Fallback provider ({1} runs)',
+      description:
+        'Provider {1} runs switch to when their provider is limited and the policy allows a fallback; none = no ' +
+        'fallback, the run waits or asks. Its model comes from the provider profiles.',
+      control: { kind: 'provider', allowNone: true },
+      related: ['model_policy.providers'],
+    },
+    'limits.wait.max_hours': {
+      label: 'Longest wait for a reset',
+      description:
+        'Under the wait policy: if the earliest reset of the provider’s accounts is further away than this, the ' +
+        'follow-up below applies instead of waiting.',
+      control: hours,
+      unit: 'h',
+    },
+    'limits.wait.then': {
+      label: 'After the longest wait',
+      description:
+        'What happens when a reset is too far away: ask = an inbox item lets you choose; fallback = runs use the ' +
+        'fallback provider until the reset.',
+      control: sel(['ask', 'fallback']),
+    },
+    'limits.account_order': {
+      label: 'Account order',
+      description:
+        'Accounts tried first, by name, in this order; accounts not listed follow by priority and name. Put the ' +
+        'account whose limits you want spent first at the top.',
+      control: { kind: 'account', multiple: true },
+      effect: 'immediate',
+    },
+    'budget.daily_usd': {
+      label: 'Daily budget',
+      description:
+        'Most the project may spend in the last 24 hours (pay-as-you-go accounts); runs stop starting once it is ' +
+        'reached and the model policy switches to cheaper models from 80 %. Empty = no budget, spending is unlimited.',
+      control: num(0),
+      basic: true,
+      risk: 'dangerous',
+      effect: 'immediate',
+      unit: 'USD',
+      nullLabel: 'no limit',
+    },
+    'budget.per_run_usd': {
+      label: 'Budget per run',
+      description:
+        'Most a single run may spend before it is stopped. Empty = no per-run cap, a long run can spend freely.',
+      control: num(0),
+      risk: 'dangerous',
+      unit: 'USD',
+      nullLabel: 'no limit',
+    },
+  }),
+
+  ...group('safety', {
+    'network.*.policy': {
+      label: 'Network ({1} runs)',
+      description:
+        'Internet access of {1} runs: full = open internet; allowlist = only the hosts listed below plus the ' +
+        'endpoints VibeMachine itself needs; none = only those required endpoints. full is convenient but lets a ' +
+        'misbehaving agent reach anything.',
+      control: sel(NETWORK_POLICIES),
+      basic: true,
+      risk: 'dangerous',
+      related: ['network.{1}.allow'],
+    },
+    'network.*.allow': {
+      label: 'Allowed hosts ({1} runs)',
+      description:
+        'Hosts {1} runs may reach when the network policy is allowlist: host names, *.domain, IPv4 addresses or ' +
+        'CIDRs (lower case). Defaults cover npm, PyPI, GitHub and Debian.',
+      control: chips(),
+      risk: 'careful',
+      example: '*.example.com',
+    },
+    'run_as.*': {
+      label: 'Container user ({1} runs)',
+      description:
+        'Who {1} runs are inside their container: user = your node user’s uid, never root; root = container root ' +
+        'with the few capabilities package managers need. root lets the agent change the whole container.',
+      control: sel(RUN_AS),
+      risk: 'dangerous',
+    },
+    'runtime.*': {
+      label: 'Runtime ({1} runs)',
+      description:
+        'Where {1} runs execute: docker = an isolated container per run (default); host = a systemd unit directly ' +
+        'on the node, with weaker isolation and no egress allowlist. Only nodes offering the runtime are picked.',
+      control: sel(RUN_RUNTIMES),
+      risk: 'dangerous',
+    },
+    'docker_in_run.enabled': {
+      label: 'Docker inside runs',
+      description:
+        'Lets runs start sibling containers through a filtered Docker socket proxy, e.g. for integration tests with ' +
+        'a database. Containers started this way share the node’s Docker, so isolation is weaker.',
+      control: sw,
+      risk: 'dangerous',
+      related: ['docker_in_run.mem_limit_mb'],
+    },
+    'docker_in_run.mem_limit_mb': {
+      label: 'Memory limit of run-started containers',
+      description:
+        'Memory cap applied to each container a run starts through Docker inside runs, so a test stack cannot ' +
+        'exhaust the node.',
+      control: { kind: 'slider', min: 256, max: 16_384, step: 256 },
+      unit: 'MB',
+      risk: 'careful',
+    },
+    gates: {
+      label: 'Gated actions',
+      description:
+        'Actions agents must get your approval for before doing them, e.g. deploy, publish, push_public, ' +
+        'delete_data, hardware_write. Removing one lets agents do it without asking.',
+      control: chips(),
+      risk: 'dangerous',
+      effect: 'immediate',
+    },
+    gate_hooks: {
+      label: 'Gate webhooks',
+      description:
+        'Per gate, a webhook the master POSTs when you approve that action (signed with a vault secret, optional ' +
+        'timeout), e.g. to trigger a CI deploy. Gates without a hook only unblock the waiting agent.',
+      control: json,
+      risk: 'careful',
+      effect: 'immediate',
+    },
+    'packages.agent_policy': {
+      label: 'Agents adding packages',
+      description:
+        'Which Nix packages agents may add during runs without asking: catalog = only catalog packages; ask = ' +
+        'every addition needs your approval; allow = any package.',
+      control: sel(PACKAGE_AGENT_POLICIES),
+      risk: 'dangerous',
+      effect: 'immediate',
+      related: ['packages.catalog'],
+    },
+    'terminal.network': {
+      label: 'Network of your terminals',
+      description:
+        'Internet access of your own workspace terminals: full = open internet regardless of the project’s policy ' +
+        '(default); project = the project’s dev network policy, like its runs.',
+      control: sel(['full', 'project']),
+      risk: 'dangerous',
+    },
+    'controllers.allow_approvals': {
+      label: 'Controllers may approve gated actions',
+      description:
+        'Danger switch: lets controllers answer approvals of gated actions (deploys, publishing, deleting data) ' +
+        'without you. Only turned on with your password and auto-reverts; use it only for a short, supervised session.',
+      control: sw,
+      risk: 'dangerous',
+      effect: 'immediate',
+    },
+    'controllers.allow_approvals_until': {
+      label: 'Controller approvals until',
+      description:
+        'When the controller-approvals danger switch turns itself off again. Empty = it stays on until you turn it ' +
+        'off.',
+      control: { kind: 'datetime' },
+      risk: 'careful',
+      effect: 'immediate',
+      nullLabel: 'until turned off',
+    },
+    'controllers.allow_security_changes': {
+      label: 'Controllers may change security settings',
+      description:
+        'Danger switch: lets controllers change security keys (network, container user, runtime, gates, ' +
+        'notifications, Docker in runs). Only turned on with your password and auto-reverts.',
+      control: sw,
+      risk: 'dangerous',
+      effect: 'immediate',
+    },
+    'controllers.allow_security_changes_until': {
+      label: 'Controller security changes until',
+      description:
+        'When the security-changes danger switch turns itself off again. Empty = it stays on until you turn it off.',
+      control: { kind: 'datetime' },
+      risk: 'careful',
+      effect: 'immediate',
+      nullLabel: 'until turned off',
+    },
+    ...guardEntries(),
+    'guards.rate.*.per_minute': {
+      label: 'Request rate ({1})',
+      description:
+        'Requests per minute a {1} credential may make to the API (token bucket). Protects the master against ' +
+        'floods; raise it only if legitimate work gets throttled.',
+      control: num(1),
+      unit: 'req/min',
+    },
+    'guards.rate.*.burst': {
+      label: 'Request burst ({1})',
+      description:
+        'How many requests a {1} credential may make at once above the steady rate before throttling starts.',
+      control: num(1),
+      unit: 'requests',
+    },
+  }),
+
+  ...group('resources', {
+    'resources.limits.cpus': {
+      label: 'CPU limit per run',
+      description:
+        'Most CPU cores one run may use; Docker enforces it. Lower keeps the node responsive, higher speeds up ' +
+        'builds and tests.',
+      control: { kind: 'slider', min: 0.5, max: 32, step: 0.5 },
+      unit: 'cores',
+    },
+    'resources.limits.memory_mb': {
+      label: 'Memory limit per run',
+      description:
+        'Most memory one run may use; past it processes in the run are killed. Raise it for memory-hungry builds ' +
+        'or browsers.',
+      control: { kind: 'slider', min: 256, max: 65_536, step: 256 },
+      unit: 'MB',
+    },
+    'resources.limits.pids': {
+      label: 'Process limit per run',
+      description: 'Most processes and threads one run may have at once; stops fork bombs and runaway test workers.',
+      control: num(1),
+      unit: 'processes',
+    },
+    'resources.limits.disk_gb': {
+      label: 'Disk limit per run',
+      description: 'Most disk space one run’s workspace may use (checkout, dependencies, build output).',
+      control: num(1),
+      unit: 'GB',
+    },
+    'resources.requests.cpus': {
+      label: 'CPU reserved per run',
+      description:
+        'CPU cores placement reserves on a node for each run, which decides how many runs fit on it. Empty = the ' +
+        'limit; a request above the limit is capped at it.',
+      control: { kind: 'slider', min: 0.5, max: 32, step: 0.5 },
+      unit: 'cores',
+      nullLabel: 'same as the limit',
+    },
+    'resources.requests.memory_mb': {
+      label: 'Memory reserved per run',
+      description:
+        'Memory placement reserves on a node for each run, which decides how many runs fit on it. Empty = the limit.',
+      control: { kind: 'slider', min: 64, max: 65_536, step: 64 },
+      unit: 'MB',
+      nullLabel: 'same as the limit',
+    },
+    'resources.requests.pids': {
+      label: 'Processes reserved per run',
+      description: 'Processes placement reserves on a node for each run. Empty = the limit.',
+      control: num(1),
+      unit: 'processes',
+      nullLabel: 'same as the limit',
+    },
+    'resources.requests.disk_gb': {
+      label: 'Disk reserved per run',
+      description: 'Disk space placement reserves on a node for each run. Empty = the limit.',
+      control: num(1),
+      unit: 'GB',
+      nullLabel: 'same as the limit',
+    },
+    'placement.*.require': {
+      label: 'Required node labels ({1} runs)',
+      description:
+        'Node labels a node must have to take {1} runs, e.g. {"arch": "amd64"} or {"gpu": "nvidia"}. Empty = any ' +
+        'node.',
+      control: json,
+      related: ['placement.{1}.prefer'],
+    },
+    'placement.*.prefer': {
+      label: 'Preferred node labels ({1} runs)',
+      description:
+        'Node labels that make a node preferred for {1} runs when several fit; other nodes are still used when ' +
+        'preferred ones are busy.',
+      control: json,
+    },
+    'cluster.max_parallel_runs': {
+      label: 'Parallel runs',
+      description:
+        'Most runs going at once across all projects and nodes. Each run uses an account’s limits and node ' +
+        'resources, so more runs finish work faster but spend limits faster.',
+      control: { kind: 'slider', min: 1, max: 16, step: 1 },
+      basic: true,
+      effect: 'immediate',
+      unit: 'runs',
+    },
+    'cluster.slice_hours': {
+      label: 'Fair share slice',
+      description:
+        'A project that has run back to back for this long while other projects wait yields after its current ' +
+        'run, so one busy project cannot starve the rest.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+    },
+    'cluster.scheduler': {
+      label: 'Start runs automatically',
+      description:
+        'on = the scheduler starts runs by itself whenever there is work, accounts and node capacity; off = runs ' +
+        'start only when you start them.',
+      control: sel(['on', 'off']),
+      basic: true,
+      effect: 'immediate',
+    },
+    'parallel.max_lanes': {
+      label: 'Parallel lanes',
+      description:
+        'How many dev runs of one project may work at once on separate lanes (branches merged back). 1 = one ' +
+        'stream of work; more lanes go faster but cause more merge work.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      risk: 'careful',
+      effect: 'immediate',
+    },
+  }),
+
+  ...group('tools', {
+    'tools.policy': {
+      label: 'Tool update policy',
+      description:
+        'Per tool (claude, codex, …) how new versions reach nodes: auto = installed automatically; notify = an ' +
+        'inbox item asks you; manual = only when you run vibem tool update.',
+      control: json,
+      effect: 'immediate',
+      example: '{"claude": "auto", "codex": "notify"}',
+    },
+    'tools.check_interval_hours': {
+      label: 'Check for tool updates every',
+      description: 'How often nodes check for new versions of provider CLIs and other tools.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+    },
+    'tools.pins': {
+      label: 'Pinned tool versions',
+      description:
+        'Exact tool versions the project’s runs use instead of the node’s current one, e.g. {"claude": "2.1.325"}; ' +
+        'installed when missing and kept while pinned. Use it when a new version breaks something.',
+      control: json,
+    },
+    'tools.require': {
+      label: 'Required tools',
+      description:
+        'Tools every run of the project needs besides its provider CLI, e.g. playwright for its own browser tests; ' +
+        'a node installs a missing one before the run starts.',
+      control: chips(),
+      example: 'playwright',
+    },
+    'tools.preinstall': {
+      label: 'Preinstalled tools',
+      description:
+        'Tools every node installs when it joins and whenever this list changes, so runs do not wait for installs.',
+      control: chips(),
+      effect: 'immediate',
+    },
+    'tools.conformance': {
+      label: 'Format check after updates',
+      description:
+        'on = after a claude/codex update a node makes one cheap real call to check the CLI output format still ' +
+        'matches; drift opens an inbox item. off = never spends that call.',
+      control: sel(['on', 'off']),
+      effect: 'immediate',
+    },
+    'tools.custom': {
+      label: 'Custom catalog tools',
+      description:
+        'Your own catalog entries: a nixpkgs package under a tool name with category and description, selectable ' +
+        'for preinstall like the built-in entries.',
+      control: json,
+      effect: 'immediate',
+    },
+    'tools.exclude': {
+      label: 'Per-node tool exclusions',
+      description:
+        'Tools a given node skips from the preinstall list, by node name, e.g. {"pi": ["playwright"]} for a small ' +
+        'board.',
+      control: json,
+      effect: 'immediate',
+    },
+    'packages.nixpkgs': {
+      label: 'nixpkgs revision',
+      description:
+        'The nixpkgs commit all Nix packages come from, so every node installs the same versions. Change it with ' +
+        'vibem pkg update-nixpkgs rather than by hand.',
+      control: text,
+      risk: 'careful',
+      effect: 'immediate',
+    },
+    'packages.channel': {
+      label: 'nixpkgs channel',
+      description: 'The channel the nixpkgs revision follows for updates and package search, e.g. nixos-26.05.',
+      control: text,
+      effect: 'immediate',
+      example: 'nixos-26.05',
+    },
+    'packages.shared': {
+      label: 'Packages on every node',
+      description:
+        'Nix packages installed into every node’s shared profile and available to all runs, e.g. ripgrep or jq.',
+      control: chips(),
+      effect: 'immediate',
+    },
+    'packages.project': {
+      label: 'Project packages',
+      description: 'Nix packages installed into this project’s profile and available to its runs only.',
+      control: chips(),
+    },
+    'packages.pins': {
+      label: 'Pinned packages',
+      description:
+        'Packages kept at another nixpkgs commit than the global revision, e.g. an older postgresql: package → ' +
+        '40-hex commit.',
+      control: json,
+    },
+    'packages.catalog': {
+      label: 'Package catalog',
+      description: 'Packages agents may add during runs without approval while “Agents adding packages” is catalog.',
+      control: chips(),
+      risk: 'careful',
+      effect: 'immediate',
+    },
+    'mcp.*': {
+      label: 'MCP servers ({1})',
+      description:
+        'MCP servers from the catalog that {1} sessions get, e.g. context7, gitea or playwright; vibem is the ' +
+        'built-in VibeMachine server. Fewer servers keep prompts smaller.',
+      control: chips(),
+    },
+    'skills.*': {
+      label: 'Skills ({1})',
+      description:
+        'Built-in or custom skills {1} sessions get; a custom skill with a built-in’s name replaces it. Unknown ' +
+        'names are skipped.',
+      control: chips(),
+    },
+    'vibem_mcp.tools.*': {
+      label: 'VibeMachine tools ({1})',
+      description:
+        'Tool groups (tasks, inbox, memory, …) or single tool names the built-in vibem MCP server offers in {1} ' +
+        'sessions. Empty = every tool the session is allowed to call.',
+      control: chips(),
+    },
+  }),
+
+  ...group('schedule', {
+    'schedule.timezone': {
+      label: 'Your timezone',
+      description:
+        'Timezone for work windows, quiet hours and the digest, e.g. Europe/Lisbon. Empty = the master host’s zone.',
+      control: { kind: 'timezone' },
+      basic: true,
+      effect: 'immediate',
+      nullLabel: 'master host’s zone',
+    },
+    'schedule.work_windows': {
+      label: 'Work windows',
+      description:
+        'Times of day runs may start, e.g. 09:00-18:00 (several allowed). Empty = any time. Running runs are not ' +
+        'cut off at the end of a window.',
+      control: { kind: 'time_range', multiple: true },
+      basic: true,
+      effect: 'immediate',
+      example: '22:00-07:00',
+    },
+    'schedule.quiet_hours': {
+      label: 'Quiet hours',
+      description: 'No notifications in this time range (urgent ones may still come through). Empty = no quiet hours.',
+      control: { kind: 'time_range' },
+      basic: true,
+      effect: 'immediate',
+      nullLabel: 'off',
+      related: ['notifications.urgent_bypass_quiet', 'inbox.pause_in_quiet_hours'],
+    },
+    'inbox.auto_resolve_minutes.*.*': {
+      label: 'Auto-resolve {1} ({2})',
+      description:
+        'How long an unanswered {1} item of {2} urgency waits before its default option applies, so agents are not ' +
+        'blocked forever. Empty = never; approvals never auto-resolve.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+      nullLabel: 'never',
+    },
+    'inbox.pause_in_quiet_hours': {
+      label: 'Pause auto-resolve during quiet hours',
+      description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',
+      control: sw,
+      effect: 'immediate',
+    },
+  }),
+
+  ...group('notifications', {
+    'notifications.channels': {
+      label: 'Notification channels',
+      description:
+        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot) or ntfy. Each ' +
+        'channel needs its own setup below.',
+      control: chips(NOTIFICATION_CHANNELS),
+      basic: true,
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.routes.*'],
+    },
+    'notifications.urgent_bypass_quiet': {
+      label: 'Urgent items bypass quiet hours',
+      description: 'On = urgent inbox items notify you even during quiet hours.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'notifications.allow_approvals': {
+      label: 'Approve from notifications',
+      description:
+        'Approval items get Approve/Reject buttons in notifications. Convenient, but anyone who can read a channel ' +
+        '(a hijacked Telegram account, a guessable ntfy topic) could approve deploys or package installs.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
+    'notifications.allow_approvals_channels.*': {
+      label: 'Approve from {1}',
+      description:
+        'Overrides “Approve from notifications” for the {1} channel: on or off for this channel only. Empty = ' +
+        'follow the general setting.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'dangerous',
+      nullLabel: 'follow the general setting',
+    },
+    'notifications.digest': {
+      label: 'Morning digest',
+      description: 'Time of a daily summary notification of what happened. Empty = no digest.',
+      control: { kind: 'time' },
+      basic: true,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'off',
+    },
+    'notifications.telegram.bot_token_secret': {
+      label: 'Telegram bot token',
+      description: 'Name of the vault secret holding the Telegram bot token. The token itself never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.telegram.chat_id': {
+      label: 'Telegram chat id',
+      description: 'Numeric id of your chat with the bot, where notifications are sent.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.ntfy.server': {
+      label: 'ntfy server',
+      description: 'ntfy server URL: the public https://ntfy.sh or your own self-hosted server.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'notifications.ntfy.topic': {
+      label: 'ntfy topic',
+      description:
+        'The ntfy topic to publish to. On a public server anyone who knows the topic can read it, so pick a long ' +
+        'random name.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.ntfy.token_secret': {
+      label: 'ntfy access token',
+      description: 'Name of the vault secret with an ntfy access token, for protected topics. Empty = no token.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'none',
+    },
+    'notifications.ui_url': {
+      label: 'VibeMachine address',
+      description:
+        'Where you open VibeMachine, e.g. http://10.0.1.140:3100: used for Open links in Telegram and ntfy and ' +
+        'for ntfy answer buttons. Empty = no links or buttons.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'no links',
+    },
+    'notifications.routes.*': {
+      label: 'Channels for {1}',
+      description:
+        'Which channels notify you of {1} events. A channel must also be enabled in Notification channels; empty ' +
+        '= this event only shows in the UI.',
+      control: chips(NOTIFICATION_CHANNELS),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+  }),
+
+  ...group('interface', {
+    'ui.send_with': {
+      label: 'Send messages with',
+      description:
+        'In every chat, controller and inbox answer: enter = Enter sends and Ctrl/Shift+Enter adds a line; ' +
+        'ctrl_enter = Ctrl+Enter sends and Enter adds a line.',
+      control: sel(['enter', 'ctrl_enter']),
+      basic: true,
+      effect: 'immediate',
+    },
+  }),
+
+  ...group('retention', {
+    'history.retention_days.*': {
+      label: 'Keep {1} history',
+      description:
+        'Days to keep old versions of {1} records; the cleanup job deletes older ones. Empty = keep all history.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'keep all',
+      risk: 'careful',
+    },
+    'trash.retention_days': {
+      label: 'Keep deleted projects',
+      description: 'Days a deleted project stays restorable before it is purged for good.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      risk: 'careful',
+    },
+    'workshop.sleep_after_days': {
+      label: 'Workshop sleeps after',
+      description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'never',
+    },
+    'workshop.archive_after_days': {
+      label: 'Archive dormant workshops after',
+      description: 'Days a workshop stays dormant before it is archived. Empty = never archive.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'never',
+    },
+  }),
+
+  ...group('advanced', {
+    'context.dynamic_budget_tokens': {
+      label: 'Dynamic context budget',
+      description:
+        'Tokens of project context (tasks, memory, handoffs) added to each run’s prompt. More context helps the ' +
+        'agent orient but costs on every run.',
+      control: { kind: 'slider', min: 1000, max: 50_000, step: 500 },
+      unit: 'tokens',
+    },
+    'context.repo_map_tokens': {
+      label: 'Repo map budget',
+      description:
+        'Tokens of repository map (file tree and top-level symbols) the node adds to the prompt after checkout. ' +
+        '0 = off.',
+      control: { kind: 'slider', min: 0, max: 50_000, step: 500 },
+      unit: 'tokens',
+    },
+    'context.code_search_tokens': {
+      label: 'Code search budget',
+      description: 'Tokens of git grep hits for the task’s terms the node adds to the prompt after checkout. 0 = off.',
+      control: { kind: 'slider', min: 0, max: 50_000, step: 500 },
+      unit: 'tokens',
+    },
+    'preview.ports': {
+      label: 'Preview ports',
+      description:
+        'Ports inside a run you may open through the preview tunnel, e.g. a dev server on 5173. Other ports stay ' +
+        'closed.',
+      control: chips(),
+      example: '5173',
+    },
+    'preview.host': {
+      label: 'Preview host',
+      description:
+        'Domain for per-run preview origins (<run>-<port>.<host>) pointing at the master via a wildcard DNS record; ' +
+        'off = path-based previews only. Empty = VIBEM_PREVIEW_HOST or <master ip>.sslip.io.',
+      control: text,
+      effect: 'immediate',
+      nullLabel: 'automatic',
+    },
+    'git.poll_minutes': {
+      label: 'Poll remotes every',
+      description: 'Minutes between checks of generic git remotes for pushes made outside VibeMachine. 0 = never poll.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+    },
+    'terminal.merge': {
+      label: 'Terminal branch on close',
+      description:
+        'What happens to a workspace terminal’s branch when it closes: auto = leftovers are committed and the ' +
+        'branch is merged (conflicts become merge tasks); manual = it is only pushed for you to merge.',
+      control: sel(['auto', 'manual']),
+      effect: 'immediate',
+    },
+  }),
+};
+
+// ---------------------------------------------------------------------------------------------------------------
+// Lookup
+
+function matchPattern(pattern: string[], path: string[]): string[] | null {
+  if (pattern.length !== path.length) return null;
+  const captured: string[] = [];
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] === '*') captured.push(path[i] as string);
+    else if (pattern[i] !== path[i]) return null;
+  }
+  return captured;
+}
+
+/** Wildcard segments matched by `pattern` in `path`, or null when it does not match. */
+export function matchSettingPattern(pattern: string, path: string): string[] | null {
+  return matchPattern(pattern.split('.'), path.split('.'));
+}
+
+/** `a` is more specific than `b`: the first segment where they differ is literal in `a`. */
+function moreSpecific(a: string[], b: string[]): boolean {
+  for (let i = 0; i < a.length; i++) {
+    const wa = a[i] === '*';
+    const wb = b[i] === '*';
+    if (wa !== wb) return !wa;
+  }
+  return false;
+}
+
+const fill = (s: string, captured: string[]) => s.replace(/\{(\d+)\}/g, (m, n) => captured[Number(n) - 1] ?? m);
+
+/** The registry pattern that applies to a concrete path (most specific match), or undefined. */
+export function settingPattern(path: string): string | undefined {
+  const segs = path.split('.');
+  let best: string[] | undefined;
+  let bestKey: string | undefined;
+  for (const key of Object.keys(SETTINGS_META)) {
+    const p = key.split('.');
+    if (!matchPattern(p, segs)) continue;
+    if (!best || moreSpecific(p, best)) {
+      best = p;
+      bestKey = key;
+    }
+  }
+  return bestKey;
+}
+
+/** Metadata of a concrete config path with `{n}` placeholders filled in; undefined when no pattern matches. */
+export function settingMeta(path: string): SettingMeta | undefined {
+  const key = settingPattern(path);
+  if (!key) return undefined;
+  const meta = SETTINGS_META[key] as SettingMeta;
+  const captured = matchSettingPattern(key, path) ?? [];
+  const control =
+    meta.control.kind === 'model' && meta.control.providerPath
+      ? { ...meta.control, providerPath: fill(meta.control.providerPath, captured) }
+      : meta.control;
+  return {
+    ...meta,
+    label: fill(meta.label, captured),
+    description: fill(meta.description, captured),
+    control,
+    ...(meta.related ? { related: meta.related.map((r) => fill(r, captured)) } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Leaf walker and index
+
+export interface ConfigLeaf {
+  path: string;
+  schema: z.ZodType;
+}
+
+/** Every leaf of a zod object schema as dotted paths (objects recurse; records, arrays and scalars are leaves). */
+export function configLeaves(schema: z.ZodType = ConfigSchema, prefix = ''): ConfigLeaf[] {
+  if (schema instanceof z.ZodObject) {
+    return Object.entries(schema.shape as Record<string, z.ZodType>).flatMap(([k, v]) =>
+      configLeaves(v, prefix ? `${prefix}.${k}` : k),
+    );
+  }
+  return [{ path: prefix, schema }];
+}
+
+/** Value at a dotted path of a nested object (undefined when absent). */
+export function valueAtPath(doc: unknown, path: string): unknown {
+  let cur: unknown = doc;
+  for (const k of path.split('.')) {
+    if (cur === null || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<string, unknown>)[k];
+  }
+  return cur;
+}
+
+export interface SettingIndexEntry {
+  path: string;
+  meta: SettingMeta;
+  default: unknown;
+}
+
+const FALLBACK_META: Omit<SettingMeta, 'label'> = {
+  description: '',
+  group: 'advanced',
+  basic: false,
+  effect: 'next_run',
+  risk: 'normal',
+  control: json,
+};
+
+let indexCache: SettingIndexEntry[] | undefined;
+
+/**
+ * Every leaf config path with its metadata and default, in schema order. A path without metadata (the test forbids
+ * that) gets a bare Advanced entry labelled with the path.
+ */
+export function settingsIndex(): readonly SettingIndexEntry[] {
+  indexCache ??= configLeaves().map(({ path }) => ({
+    path,
+    meta: settingMeta(path) ?? { ...FALLBACK_META, label: path },
+    default: valueAtPath(DEFAULT_CONFIG, path),
+  }));
+  return indexCache;
+}
+
+/** Providers selectable in a `provider` control (`none` added when `allowNone`). */
+export function providerOptions(control: Extract<SettingControl, { kind: 'provider' }>): readonly string[] {
+  return control.allowNone ? [...PROVIDERS, 'none'] : PROVIDERS;
+}
