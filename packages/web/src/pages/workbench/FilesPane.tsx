@@ -4,7 +4,7 @@
  * and content search, and the file viewer. Read-only: everything comes from `GET /projects/:id/files/*`.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { FilesDiff, FilesSearch, FilesTree, Project, Repo, Run } from '@vibem/shared';
+import type { FilesDiff, FilesSearch, FilesTree, Node, Project, Repo, Run } from '@vibem/shared';
 import { ArrowLeft, ChevronRight, File, FileDiff, Folder, FolderOpen, Search } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -63,12 +63,20 @@ export function FilesPane({ project }: { project: Project }) {
     repos.data?.[0] ??
     null;
   const source = sourceQuery({ ...state, repo: state.repo });
+  // Files come from a node's copy: with no node connected the master answers 409, which the browser logs as a failed
+  // request — skip it and say so instead (task 526).
+  const nodes = useQuery({
+    queryKey: ['nodes', 'list'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
+    staleTime: 30_000,
+  });
+  const noNode = !!nodes.data && !nodes.data.some((n) => n.status !== 'unreachable');
   const tree = useQuery({
     queryKey: filesKey(project.id, 'tree', source),
     queryFn: () => api.ops.getFilesTree({ params: { id: project.id }, query: source as never }) as Promise<FilesTree>,
     retry: false,
     // No repo, no tree: skip the request instead of logging a 404 on every visit (task 392).
-    enabled: !!repos.data && repos.data.length > 0,
+    enabled: !!repos.data && repos.data.length > 0 && !!nodes.data && !noNode,
   });
   const detailOpen = state.diff || state.path !== null;
   const base = state.base ?? repo?.merge_to ?? null;
@@ -101,7 +109,11 @@ export function FilesPane({ project }: { project: Project }) {
       ) : null}
       <div className="grid min-w-0 grid-cols-[minmax(240px,320px)_minmax(0,1fr)] items-start gap-3 max-lg:grid-cols-1">
         <Card className={detailOpen ? 'max-lg:hidden' : ''}>
-          {tree.error ? (
+          {noNode ? (
+            <p className="px-4 py-3 text-[13px] text-tx3">
+              No node is connected: files come from a node&apos;s copy of the repo and show again once a node is online.
+            </p>
+          ) : tree.error ? (
             <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
               <p className="text-red">{errorMessage(tree.error)}</p>
               <p className="text-tx3">

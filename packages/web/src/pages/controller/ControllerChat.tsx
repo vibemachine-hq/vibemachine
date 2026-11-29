@@ -25,7 +25,7 @@ export interface ControllerChatProps {
   /** Query key of the session (`GET …/controller`). */
   queryKey: readonly unknown[];
   /** The current session; a 404 means there is none yet. */
-  load: () => Promise<Run>;
+  load: () => Promise<Run | null>;
   /** The message with its attachments (task 537). */
   send: (text: string, attachments: MessageAttachment[]) => Promise<Run>;
   /** Fresh context (task 78): ends the session after a summary (`POST …/controller/refresh`). */

@@ -510,13 +510,24 @@ function RunNowButton({
   );
 }
 
+/** Run statuses after which a controller session is over (master `ENDED_RUN_STATUSES`). */
+const RUN_ENDED: ReadonlySet<string> = new Set(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
+
 /** The project's pinned controller chat (tasks 76, 406) with its context limit (task 78). */
 function ProjectControllerChat({ project }: { project: Project }) {
   const config = useProjectConfig(project.id);
   return (
     <ControllerChat
       queryKey={['projects', project.id, 'controller']}
-      load={async () => (await api.ops.getProjectController({ params: { id: project.id } })) as Run}
+      load={async () => {
+        // A project without a controller session is the normal empty state: ask the run list first, so the browser
+        // does not log a failed 404 request for it (task 526).
+        const recent = (
+          await api.ops.listRuns({ query: { project: project.id, mode: 'controller', limit: 20 } as never })
+        ).items as Run[];
+        if (!recent.some((r) => !RUN_ENDED.has(r.status))) return null;
+        return (await api.ops.getProjectController({ params: { id: project.id } })) as Run;
+      }}
       send={async (text, attachments) =>
         (await api.ops.sayProjectController({
           params: { id: project.id },
