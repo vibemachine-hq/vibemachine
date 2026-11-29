@@ -1,7 +1,7 @@
 // Schema-driven setting controls (task 547): every registry key renders its control, never a raw text field unless
 // the metadata says text; help, reset, provenance and the pure helpers.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DEFAULT_CONFIG, settingsIndex, valueAtPath } from '@vibem/shared';
+import { DEFAULT_CONFIG, settingNullable, settingsIndex, validateSetting, valueAtPath } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
@@ -135,5 +135,26 @@ describe('helpers', () => {
     expect(resolveSetting('x.y', 3).control.kind).toBe('number');
     expect(resolveSetting('x.y', ['a']).control.kind).toBe('chips');
     expect(resolveSetting('x.y', { a: 1 }).control.kind).toBe('json');
+  });
+});
+
+describe('nullable settings switched on (task 558)', () => {
+  // The on/off toggle in front of a nullable number starts from `control.min ?? 1` when the default is null
+  // (firstValue in SettingField.tsx). For `budget.daily_usd` / `budget.per_run_usd` the control is num(0) but the
+  // schema is positive(), so switching on stages 0, the row shows "Too small: expected number to be >0" and the
+  // switch stays off: a budget cannot be set from Settings.
+  it.fails('the first value of every nullable number/slider passes its schema', () => {
+    const bad: string[] = [];
+    for (const e of settingsIndex()) {
+      if (e.path.includes('*') || !settingNullable(e.path)) continue;
+      const c = e.meta.control;
+      if (e.default !== null && e.default !== undefined) continue;
+      let first: unknown;
+      if (c.kind === 'number') first = c.min ?? 1;
+      else if (c.kind === 'slider') first = c.min;
+      else continue;
+      if (validateSetting(e.path, first) !== null) bad.push(`${e.path}=${String(first)}`);
+    }
+    expect(bad).toEqual([]);
   });
 });
