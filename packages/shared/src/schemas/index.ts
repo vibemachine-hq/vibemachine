@@ -26,6 +26,7 @@ export * from './event-payloads.js';
 export * from './search.js';
 export * from './inventory.js';
 export * from './artifact.js';
+export * from './attachment.js';
 export * from './packages.js';
 export * from './files.js';
 export * from './automation.js';

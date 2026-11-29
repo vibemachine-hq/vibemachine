@@ -3,6 +3,7 @@ import { NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode, Version
 import { listQuery } from '../api/list.js';
 import { EFFORTS } from '../config/schema.js';
 import { named } from './registry.js';
+import { MessageAttachments } from './attachment.js';
 
 /** SPEC §4.6 */
 export const RunMode = named('RunMode', z.enum(RUN_MODES));
@@ -194,12 +195,27 @@ export const RunControlAction = named(
 );
 export type RunControlAction = z.infer<typeof RunControlAction>;
 
+/** A message is text, attachments (task 537) or both. */
+function hasContent(b: { text: string; attachments?: readonly unknown[] | undefined }): boolean {
+  return b.text.length > 0 || (b.attachments?.length ?? 0) > 0;
+}
+
 /** `POST /runs/:id/steer` (task 316): a message into the running session, seen by the agent at its next turn. */
-export const RunSteerRequest = named('RunSteerRequest', z.object({ text: z.string().trim().min(1).max(4000) }));
+export const RunSteerRequest = named(
+  'RunSteerRequest',
+  z
+    .object({ text: z.string().trim().max(4000), attachments: MessageAttachments.optional() })
+    .refine(hasContent, { message: 'a message needs text or attachments', path: ['text'] }),
+);
 export type RunSteerRequest = z.infer<typeof RunSteerRequest>;
 
 /** `POST /runs/:id/input` body (task 360): a user message to a controller/chat session (resumes an idle one). */
-export const RunInputRequest = named('RunInputRequest', z.object({ text: z.string().trim().min(1).max(20_000) }));
+export const RunInputRequest = named(
+  'RunInputRequest',
+  z
+    .object({ text: z.string().trim().max(20_000), attachments: MessageAttachments.optional() })
+    .refine(hasContent, { message: 'a message needs text or attachments', path: ['text'] }),
+);
 export type RunInputRequest = z.infer<typeof RunInputRequest>;
 
 /**
@@ -209,13 +225,16 @@ export type RunInputRequest = z.infer<typeof RunInputRequest>;
  */
 export const ChatStart = named(
   'ChatStart',
-  z.object({
-    text: z.string().trim().min(1).max(20_000),
-    provider: Provider.optional(),
-    model: z.string().trim().min(1).max(200).optional(),
-    effort: z.enum(EFFORTS).optional(),
-    node: z.string().optional(),
-  }),
+  z
+    .object({
+      text: z.string().trim().max(20_000),
+      attachments: MessageAttachments.optional(),
+      provider: Provider.optional(),
+      model: z.string().trim().min(1).max(200).optional(),
+      effort: z.enum(EFFORTS).optional(),
+      node: z.string().optional(),
+    })
+    .refine(hasContent, { message: 'a message needs text or attachments', path: ['text'] }),
 );
 export type ChatStart = z.infer<typeof ChatStart>;
 

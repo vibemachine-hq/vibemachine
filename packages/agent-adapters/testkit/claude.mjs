@@ -164,10 +164,23 @@ function userPrompt(line) {
   const content = msg.message?.content;
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) {
-    return content
-      .filter((c) => c?.type === 'text' && typeof c.text === 'string')
-      .map((c) => c.text)
-      .join('\n');
+    // Image blocks (task 537) show in the prompt as `[image: <media type>, <n> bytes]`, so scenarios can match or
+    // record them (`{{prompt}}`); a malformed one is refused like the API does.
+    const parts = [];
+    for (const c of content) {
+      if (c?.type === 'text' && typeof c.text === 'string') parts.push(c.text);
+      else if (c?.type === 'image') {
+        const src = c.source;
+        if (
+          src?.type !== 'base64' ||
+          typeof src.data !== 'string' ||
+          !/^image\/(png|jpeg|gif|webp)$/.test(src.media_type)
+        )
+          parts.push('[invalid image block]');
+        else parts.push(`[image: ${src.media_type}, ${Buffer.from(src.data, 'base64').length} bytes]`);
+      }
+    }
+    return parts.join('\n');
   }
   return null;
 }

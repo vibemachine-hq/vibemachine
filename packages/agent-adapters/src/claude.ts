@@ -8,7 +8,7 @@
  * that are errors (an error result or an assistant error message), never in the agent's own prose. A limit may be
  * reported by more than one line of the same turn; consumers treat `limit` events as idempotent.
  */
-import type { AgentCommand, AgentEvent, AgentRunSpec, AgentUsage, ProviderAdapter } from '@vibem/shared';
+import type { AgentCommand, AgentEvent, AgentImage, AgentRunSpec, AgentUsage, ProviderAdapter } from '@vibem/shared';
 import { isAuthFailure, limitFromText } from './limits.js';
 
 export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -67,7 +67,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       ...(spec.pluginDirs ?? []).flatMap((dir) => ['--plugin-dir', dir]),
       ...(spec.resumeSessionId ? ['--resume', spec.resumeSessionId] : []),
     ];
-    const message = { type: 'user', message: { role: 'user', content: spec.prompt } };
+    const message = { type: 'user', message: { role: 'user', content: userContent(spec.prompt, spec.images) } };
     // As root Claude Code refuses to skip permissions unless told it is in a sandbox; the container is one (task 139).
     const env = { ...spec.env, ...(spec.root ? { IS_SANDBOX: '1' } : {}) };
     // stdin stays open for steer messages (task 316); the node closes it when every message got its result.
@@ -75,14 +75,14 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
   }
 
   /** A user message of an interactive session (task 359): a plain stream-json `user` message. */
-  userMessage(text: string): string {
-    return `${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`;
+  userMessage(text: string, images?: readonly AgentImage[]): string {
+    return `${JSON.stringify({ type: 'user', message: { role: 'user', content: userContent(text, images) } })}\n`;
   }
 
   /** A steer message (task 316): one more stream-json `user` message, marked as the owner's. */
-  steer(text: string): string {
+  steer(text: string, images?: readonly AgentImage[]): string {
     const content = `[Message from the owner while you work — take it into account from now on]\n${text}`;
-    return `${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`;
+    return `${JSON.stringify({ type: 'user', message: { role: 'user', content: userContent(content, images) } })}\n`;
   }
 
   parse(line: string): AgentEvent[] {
@@ -185,6 +185,18 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     const hit = limitFromText(message, this.now());
     return { kind: 'limit', message, reason, ...(hit?.resetAt ? { resetAt: hit.resetAt } : {}) };
   }
+}
+
+/**
+ * Content of a stream-json `user` message: the plain text, or with attached images (task 537) a text block followed by
+ * one base64 `image` block per image (the Messages API shape the CLI passes on).
+ */
+export function userContent(text: string, images?: readonly AgentImage[]): string | Json[] {
+  if (!images?.length) return text;
+  return [
+    ...(text ? [{ type: 'text', text }] : []),
+    ...images.map((img) => ({ type: 'image', source: { type: 'base64', media_type: img.mediaType, data: img.data } })),
+  ];
 }
 
 /**

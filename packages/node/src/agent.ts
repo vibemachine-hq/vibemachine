@@ -10,6 +10,7 @@ import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
 import {
   MasterToNodeMessage,
   type LogsOpenMessage,
+  type NodeAttachment,
   type FilesRequest,
   type NodeBrowserOpenMessage,
   type NodeBrowserSession,
@@ -192,9 +193,9 @@ export interface NodeAgentOptions {
     /** Manual control (protocol 12, task 184). */
     control?(runId: string, action: RunControlAction): Promise<RunControlState>;
     /** A steer message into the running session (protocol 12, task 316). */
-    steer?(runId: string, text: string, by: string): Promise<void>;
-    /** A user message into an interactive session (protocol 16, task 359). */
-    input?(runId: string, text: string): Promise<void>;
+    steer?(runId: string, text: string, by: string, attachments?: readonly NodeAttachment[]): Promise<void>;
+    /** A user message into an interactive session (protocol 16, task 359); attachments since protocol 22 (task 537). */
+    input?(runId: string, text: string, attachments?: readonly NodeAttachment[]): Promise<void>;
     /** An automation script (protocol 17, task 356): resolves with its exit and output tail. */
     script?(spec: NodeScriptRunMessage['script']): Promise<object>;
   };
@@ -448,22 +449,22 @@ export class NodeAgent {
     }
     if (msg.type === 'run.input') {
       const input = this.opts.runs?.input?.bind(this.opts.runs);
-      const { run_id, text } = msg;
+      const { run_id, text, attachments } = msg;
       void this.command(
         ws,
         msg.request_id,
-        input && (() => input(run_id, text).then(() => ({ delivered: true }))),
+        input && (() => input(run_id, text, attachments ?? []).then(() => ({ delivered: true }))),
         'this node has no interactive sessions',
       );
       return;
     }
     if (msg.type === 'run.steer') {
       const steer = this.opts.runs?.steer?.bind(this.opts.runs);
-      const { run_id, text, by } = msg;
+      const { run_id, text, by, attachments } = msg;
       void this.command(
         ws,
         msg.request_id,
-        steer && (() => steer(run_id, text, by).then(() => ({ delivered: true }))),
+        steer && (() => steer(run_id, text, by, attachments ?? []).then(() => ({ delivered: true }))),
         'this node cannot steer runs',
       );
       return;

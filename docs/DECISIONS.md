@@ -1173,3 +1173,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   0` into the workspace container, whose bounding set was empty (cap-drop ALL + no-new-privileges, task 236), so apt
   and su failed. Only an owner root workspace terminal's container now starts with Docker's defaults (runtime flag
   `rootShell`); agent runs, chats and non-root terminals are unchanged (`packages/node/test/root-terminal.it.test.ts`).
+- 2026-11-29 (agent, task 537): **Chat attachments travel inline with the message.** Images and files are base64 in
+  the message body (`attachments`, those routes allow ~34 MB; config `attachments` caps count and sizes, ≤ 24 MB per
+  message) instead of a separate upload step: one request, no orphaned uploads, and the run (and so the artifact's
+  owner) exists by the time they are stored — for a chat/controller opened by the message too. Images are downscaled
+  in the browser (no image library on the master; the master only checks sizes and the image signature). Every
+  attachment is an artifact of the run (new kind `attachment`, 30 days) and a file in the session workspace under
+  `attachments/<date>/<HHMMSS>-<name>`: the time prefix keeps pasted `image.png`s apart, the directory is in
+  `.git/info/exclude` so autocommits and WIP commits never pick it up; the agent commits a file with `git add -f` when
+  it belongs in the repo. Images go to Claude as image blocks (and are saved too, so the agent can reference them) and
+  to Codex as `--image <path>` (placed first in argv because `exec --image` takes several values). Text files are
+  redacted with the log redaction rules before they are saved, stored or sent. Node protocol bumped to 22 (the master
+  sends attachments only to nodes of 22+), so protocol-20 nodes fall out of the N-1 window. The node writes into the
+  run-owned workspace with `lstat`/`realpath`-checked directories and `O_EXCL|O_NOFOLLOW` files; a race between the
+  directory check and the create remains theoretically possible while the run's container is live, but it can only
+  ever create a new file with the owner's own attachment, never overwrite one.

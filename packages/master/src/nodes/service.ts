@@ -8,6 +8,7 @@ import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
   MasterToNodeMessage,
+  NodeAttachment,
   NodeAccountLoginDoneMessage,
   NodeCommandResultMessage,
   FilesRequest,
@@ -197,6 +198,8 @@ export const BROWSER_OPEN_TIMEOUT_MS = 10 * 60_000;
 export const FILES_TIMEOUT_MS = 60_000;
 /** Terminals (task 480): TTY execs in containers, `terminal.attach` streams. */
 export const TERMINAL_PROTOCOL = 21;
+/** `attachments` on `run.start` / `run.input` / `run.steer` (task 537). */
+export const ATTACHMENTS_PROTOCOL = 22;
 /** A kill waits up to its grace period (≤ 120 s) inside the node. */
 export const RUN_CONTROL_TIMEOUT_MS = 150_000;
 /** A converge may bootstrap Nix and download large closures on a Pi. */
@@ -614,7 +617,7 @@ export class NodeService {
   async startRun(nodeId: string, run: NodeRunStartMessage['run']): Promise<void> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      RUNS_PROTOCOL,
+      run.attachments?.length ? ATTACHMENTS_PROTOCOL : RUNS_PROTOCOL,
       'runs',
       RUN_START_TIMEOUT_MS,
       (request_id) => ({ type: 'run.start', request_id, run }),
@@ -661,13 +664,26 @@ export class NodeService {
   }
 
   /** `run.steer` on the run's node (protocol 12, task 316): the message is in the session's input. */
-  async runSteer(nodeId: string, runId: string, text: string, by: string): Promise<void> {
+  async runSteer(
+    nodeId: string,
+    runId: string,
+    text: string,
+    by: string,
+    attachments?: NodeAttachment[],
+  ): Promise<void> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      RUN_CONTROL_PROTOCOL,
-      'steer',
+      attachments?.length ? ATTACHMENTS_PROTOCOL : RUN_CONTROL_PROTOCOL,
+      attachments?.length ? 'attachments' : 'steer',
       RUN_START_TIMEOUT_MS,
-      (request_id) => ({ type: 'run.steer', request_id, run_id: runId, text, by }),
+      (request_id) => ({
+        type: 'run.steer',
+        request_id,
+        run_id: runId,
+        text,
+        by,
+        ...(attachments?.length ? { attachments } : {}),
+      }),
     );
     if (!res.ok) {
       throw HttpError.conflict(res.error?.message ?? 'the node could not deliver the message', {
@@ -677,13 +693,19 @@ export class NodeService {
   }
 
   /** `run.input` (protocol 16, task 359): a user message into the run's interactive session. */
-  async runInput(nodeId: string, runId: string, text: string): Promise<void> {
+  async runInput(nodeId: string, runId: string, text: string, attachments?: NodeAttachment[]): Promise<void> {
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,
-      INTERACTIVE_PROTOCOL,
-      'interactive sessions',
+      attachments?.length ? ATTACHMENTS_PROTOCOL : INTERACTIVE_PROTOCOL,
+      attachments?.length ? 'attachments' : 'interactive sessions',
       RUN_START_TIMEOUT_MS,
-      (request_id) => ({ type: 'run.input', request_id, run_id: runId, text }),
+      (request_id) => ({
+        type: 'run.input',
+        request_id,
+        run_id: runId,
+        text,
+        ...(attachments?.length ? { attachments } : {}),
+      }),
     );
     if (!res.ok) {
       throw HttpError.conflict(res.error?.message ?? 'the node could not deliver the message', {

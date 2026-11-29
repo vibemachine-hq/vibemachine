@@ -29,6 +29,7 @@ import { randomBytes } from 'node:crypto';
 import { chmod, lchown, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  ATTACHMENTS_DIR,
   GENERATED_RULES_FILES,
   generatedRules,
   isGeneratedRules,
@@ -424,6 +425,8 @@ export class WorkspaceManager {
       await writeFile(
         join(ws, '.git', 'info', 'exclude'),
         `# vibem: nested session repos\n${nested.join('\n')}\n` +
+          // Files the owner attached to messages (task 537): committed only if the agent adds them on purpose.
+          `# vibem: chat attachments\n/${ATTACHMENTS_DIR}/\n` +
           (rules.length ? `# vibem: rule files generated from ${RULES_SOURCE}\n${rules.join('\n')}\n` : ''),
       );
     }

@@ -1898,3 +1898,138 @@ describe('RunExecutor cleanup (task 403)', () => {
     expect(released).toEqual([RUN, '01M8A0000000000000000000R3']);
   });
 });
+
+describe('RunExecutor attachments (task 537)', () => {
+  const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
+  const LOG = Buffer.from('line 1\nline 2\n').toString('base64');
+  const image = (name = 'shot.png') => ({
+    path: `attachments/2026-11-29/${name}`,
+    mime: 'image/png',
+    kind: 'image' as const,
+    data: PNG,
+    artifact_id: '01M8A0000000000000000000A1',
+  });
+  const file = { path: 'attachments/2026-11-29/build.log', mime: 'text/plain', kind: 'file' as const, data: LOG };
+  const result = JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'ok', session_id: 'S' });
+  let ws: string;
+  const make = () => {
+    const ex = new RunExecutor({
+      runtime,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: ws,
+            metaDir: join(tmp, 'meta'),
+            mounts: [],
+            user: '1000:1000',
+            repos: [],
+            env: {},
+          }),
+        release: () => Promise.resolve(),
+      },
+      dataDir: data,
+      locks,
+      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+      image: 'vibemachine-run:dev',
+      masterUrl: 'http://master:3100',
+      stopGraceMs: 10,
+      inputQuietMs: 20,
+      interactiveIdleMs: 5000,
+    });
+    ex.attach(channel);
+    return ex;
+  };
+  beforeEach(async () => {
+    ws = join(tmp, 'ws');
+    await mkdir(ws);
+  });
+  const content = (line: string) => (JSON.parse(line) as { message: { content: unknown } }).message.content;
+
+  it('Claude: the opening message carries image blocks; every attachment is saved under attachments/<date>/', async () => {
+    const ex = make();
+    runtime.script({ hang: true, output: [result] });
+    await ex.start(
+      run({
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        mode: 'chat',
+        interactive: { idle_minutes: 5 },
+        attachments: [image(), file],
+      }),
+    );
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    expect(content(runtime.started.at(-1)!.stdin!)).toEqual([
+      { type: 'text', text: expect.stringContaining('Run cat note.txt') },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } },
+    ]);
+    expect(readFileSync(join(ws, 'attachments/2026-11-29/build.log'), 'utf8')).toBe('line 1\nline 2\n');
+    expect(readFileSync(join(ws, 'attachments/2026-11-29/shot.png')).toString('base64')).toBe(PNG);
+
+    // A later message with an image: the next stream-json user message; the file lands next to the others.
+    await until(() => events.some((e) => e.events.some((x) => x.kind === 'result')));
+    await ex.input(RUN, 'and this one', [image('second.png')]);
+    const [input] = [...runtime.input.values()];
+    expect(content(input!.data.at(-1)!)).toEqual([
+      { type: 'text', text: 'and this one' },
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG } },
+    ]);
+    expect(existsSync(join(ws, 'attachments/2026-11-29/second.png'))).toBe(true);
+    // The same message again (resumed after a refused live delivery) finds its file already there: no error note.
+    await ex.input(RUN, 'again', [image('second.png')]);
+    expect(content(input!.data.at(-1)!)).toEqual([{ type: 'text', text: 'again' }, expect.anything()]);
+    await ex.stop(RUN, 'done', true);
+    await until(() => exitReport() !== undefined);
+  });
+
+  it('steer with an image: image block on stdin, the owner event lists the attachment (no bytes)', async () => {
+    const ex = make();
+    runtime.script({ hang: true });
+    await ex.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    await ex.steer(RUN, 'like this', 'owner', [image()]);
+    const [input] = [...runtime.input.values()];
+    expect((content(input!.data[0]!) as { type: string }[]).map((c) => c.type)).toEqual(['text', 'image']);
+    expect(events.at(-1)!.events).toEqual([
+      {
+        kind: 'owner',
+        action: 'steer',
+        text: 'like this',
+        by: 'owner',
+        attachments: [
+          {
+            artifact_id: '01M8A0000000000000000000A1',
+            name: 'shot.png',
+            mime: 'image/png',
+            size: 16,
+            kind: 'image',
+            path: 'attachments/2026-11-29/shot.png',
+          },
+        ],
+      },
+    ]);
+    await ex.stop(RUN, 'done', true);
+    await until(() => exitReport() !== undefined);
+  });
+
+  it('Codex: images go as --image <saved path>; a symlinked attachments dir is refused and noted', async () => {
+    const ex = make();
+    runtime.script({ output: codexFixture('tool-call') });
+    await ex.start(run({ attachments: [image()] }));
+    await until(() => exitReport() !== undefined);
+    const argv = runtime.started.at(-1)!.argv;
+    expect(argv.slice(2, 4)).toEqual(['--image', join(ws, 'attachments/2026-11-29/shot.png')]);
+
+    // The run replaced the directory with a symlink to somewhere else: nothing is written there.
+    reports.length = 0;
+    await rm(join(ws, 'attachments'), { recursive: true });
+    const outside = join(tmp, 'outside');
+    await mkdir(outside);
+    execFileSync('ln', ['-s', outside, join(ws, 'attachments')]);
+    runtime.script({ output: codexFixture('tool-call') });
+    await ex.start(run({ attachments: [file] }));
+    await until(() => exitReport() !== undefined);
+    expect(existsSync(join(outside, '2026-11-29'))).toBe(false);
+    expect(runtime.started.at(-1)!.stdin).toContain('(Not saved in the workspace: attachments/2026-11-29/build.log');
+  });
+});

@@ -42,6 +42,18 @@ export interface AgentRunSpec {
   env?: Readonly<Record<string, string>>;
   /** The CLI runs as root in its container (config `run_as: root`, task 139). */
   root?: boolean;
+  /** Images attached to the prompt (task 537): Claude sends them as image blocks, Codex as `--image <path>`. */
+  images?: readonly AgentImage[];
+}
+
+/** An image the owner attached to a message (task 537). */
+export interface AgentImage {
+  /** `image/png`, `image/jpeg`, `image/gif` or `image/webp`. */
+  mediaType: string;
+  /** The bytes as base64. */
+  data: string;
+  /** Absolute path of the saved copy inside the runtime (the session workspace). */
+  path: string;
 }
 
 export interface AgentCommand {
@@ -107,7 +119,10 @@ export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> 
    * A steer message as the stdin line the running CLI reads (task 316; sessions started with `stdinOpen`). Absent =
    * the provider takes no live input (Codex exec).
    */
-  steer?(text: string): string;
-  /** A user message of an interactive session (task 359) as the stdin line the CLI reads; absent = no live input. */
-  userMessage?(text: string): string;
+  steer?(text: string, images?: readonly AgentImage[]): string;
+  /**
+   * A user message of an interactive session (task 359) as the stdin line the CLI reads, with attached images (task
+   * 537); absent = no live input.
+   */
+  userMessage?(text: string, images?: readonly AgentImage[]): string;
 }

@@ -65,6 +65,43 @@ describe('CodexAdapter.command', () => {
   });
 });
 
+describe('CodexAdapter images (task 537)', () => {
+  it('passes attached images as --image <saved path> before the other flags, also on resume', () => {
+    const images = [
+      { mediaType: 'image/png', data: 'x', path: '/ws/attachments/2026-11-29/a.png' },
+      { mediaType: 'image/jpeg', data: 'y', path: '/ws/attachments/2026-11-29/b.jpg' },
+    ];
+    const fresh = adapter.command({ runId: 'R', prompt: 'p', model: 'm', effort: 'low', cwd: '/ws', images });
+    expect(fresh.argv.slice(0, 7)).toEqual([
+      'codex',
+      'exec',
+      '--image',
+      '/ws/attachments/2026-11-29/a.png',
+      '--image',
+      '/ws/attachments/2026-11-29/b.jpg',
+      '--json',
+    ]);
+    const resumed = adapter.command({
+      runId: 'R',
+      prompt: 'p',
+      model: 'm',
+      effort: 'low',
+      cwd: '/ws',
+      resumeSessionId: 'T-1',
+      images: images.slice(0, 1),
+    });
+    expect(resumed.argv.slice(0, 6)).toEqual([
+      'codex',
+      'exec',
+      'resume',
+      '--image',
+      '/ws/attachments/2026-11-29/a.png',
+      '--json',
+    ]);
+    expect(resumed.argv.slice(-2)).toEqual(['T-1', '-']);
+  });
+});
+
 describe('CodexAdapter effort levels (codex-cli 0.172)', () => {
   it('passes none…ultra through and maps the refused `minimal` to `none`', () => {
     const effortArg = (effort: string) =>

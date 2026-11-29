@@ -57,6 +57,9 @@ export class CodexAdapter implements ProviderAdapter {
     const env: Record<string, string> = { ...spec.env };
     if (spec.mcpConfigPath) throw new Error('codex: MCP servers are passed as configOverrides, not a config file');
     const common = [
+      // Attached images (task 537): the saved copies in the workspace (`exec` and `exec resume` both take `--image`).
+      // First, so a flag always follows: `exec`'s `--image` takes several values and would swallow a session id.
+      ...(spec.images ?? []).filter((img) => img.path).flatMap((img) => ['--image', img.path]),
       '--json',
       // Runs are sandboxed by their container; Codex's own sandbox (landlock/seccomp) does not nest in Docker. The
       // flag works the same as container root (`spec.root`, task 139): Codex needs no extra marker.

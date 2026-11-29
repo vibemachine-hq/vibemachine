@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ATTACHMENT_BODY_LIMIT } from '../schemas/attachment.js';
 import { Account, AccountCreate, AccountLoginPrompt, AccountLoginRequest, AccountPatch } from '../schemas/account.js';
 import {
   AuthChangePasswordBody,
@@ -1563,6 +1564,7 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunSteerRequest,
     response: Run,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   getProjectController: {
     method: 'GET',
@@ -1584,6 +1586,7 @@ export const routes = defineRoutes({
     params: ProjectParams,
     body: RunInputRequest,
     response: Run,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   getGlobalController: {
     method: 'GET',
@@ -1603,6 +1606,7 @@ export const routes = defineRoutes({
     scopes: [O],
     body: RunInputRequest,
     response: Run,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   startChat: {
     method: 'POST',
@@ -1617,6 +1621,7 @@ export const routes = defineRoutes({
     body: ChatStart,
     response: Run,
     status: 201,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   refreshProjectController: {
     method: 'POST',
@@ -1651,6 +1656,7 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunInputRequest,
     response: Run,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   controlRun: {
     method: 'POST',
