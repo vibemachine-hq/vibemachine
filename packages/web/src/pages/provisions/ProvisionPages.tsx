@@ -22,6 +22,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
 
 export const PROVISION_KEYS = {
@@ -145,7 +146,11 @@ export function ProvisionsCard() {
           const s = latest(p.id);
           const active = s && !ENDED.has(s.status);
           return (
-            <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]">
+            <li
+              key={p.id}
+              {...(s ? rowProps() : {})}
+              className={`${s ? ROW : ''} flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-2.5 text-[13px]`}
+            >
               {/* At least ~14rem for the name: on a phone the session link and button wrap below it (task 516). */}
               <div className="min-w-[min(100%,14rem)] flex-1">
                 <div className="flex min-w-0 items-center gap-2">
@@ -159,7 +164,7 @@ export function ProvisionsCard() {
                 </div>
               </div>
               {s ? (
-                <Link
+                <RowLink
                   to={`/nodes/provisions/${s.id}`}
                   className="flex items-center gap-2 text-[12px] text-tx2 hover:text-tx"
                   aria-label={`Provisioning session of ${p.name}`}
@@ -167,7 +172,7 @@ export function ProvisionsCard() {
                   <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
                   {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
                   <span className="text-ac">Open</span>
-                </Link>
+                </RowLink>
               ) : null}
               {!active ? (
                 <Button

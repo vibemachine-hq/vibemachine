@@ -12,6 +12,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, StatusPill, type Tone } from '../../ui/kit.js';
+import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
 
 export const envKey = (projectId: string) => ['projects', projectId, 'environments'] as const;
@@ -283,7 +284,8 @@ function DeploymentsTable({ deployments, loading }: { deployments: readonly Depl
           {deployments.map((d) => (
             <li
               key={d.id}
-              className="grid grid-cols-[minmax(80px,120px)_110px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1"
+              {...(d.job_id || d.inbox_item_id ? rowProps() : {})}
+              className={`${d.job_id || d.inbox_item_id ? ROW : ''} grid grid-cols-[minmax(80px,120px)_110px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-1`}
             >
               <span className="font-mono font-semibold">{d.environment}</span>
               <span>
@@ -298,13 +300,13 @@ function DeploymentsTable({ deployments, loading }: { deployments: readonly Depl
               </span>
               <span className="text-[12px] max-md:col-start-2 max-md:row-start-1 max-md:justify-self-end">
                 {d.job_id ? (
-                  <Link className="text-blue hover:underline" to={`/jobs?job=${d.job_id}`}>
+                  <RowLink className="text-blue hover:underline" to={`/jobs?job=${d.job_id}`}>
                     Job log
-                  </Link>
+                  </RowLink>
                 ) : d.inbox_item_id ? (
-                  <Link className="text-blue hover:underline" to={`/inbox?item=${d.inbox_item_id}`}>
+                  <RowLink className="text-blue hover:underline" to={`/inbox?item=${d.inbox_item_id}`}>
                     Approval
-                  </Link>
+                  </RowLink>
                 ) : null}
               </span>
               {d.status === 'failed' && d.error ? (

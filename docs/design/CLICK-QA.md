@@ -75,3 +75,41 @@ Counts: controls clicked · navigations · dialogs/drawers · in-page changes (i
 | project-runs | — | 21 · nav 14 · dlg 0 · ui 3 · dead 1 |
 | project-chats | — | 13 · nav 10 · dlg 0 · ui 3 · dead 0 |
 | project-workbench | — | 17 · nav 13 · dlg 0 · ui 3 · dead 0 |
+
+## Whole-row click targets (task 534)
+
+Owner feedback: only the name in a list row was clickable. Every list row/card with a primary destination is now
+clickable as a whole through one helper, `packages/web/src/ui/rowlink.tsx`: the row keeps one real primary target
+(`RowLink` = a router `<a>`, or `RowButton` for open/expand without a URL, both marked `data-row-link`); the row gets
+`ROW` (pointer, `hover:bg-s2`, the same background while the target has keyboard focus) and `rowProps()` (`onClick` +
+`onAuxClick`). A click on empty space or plain text activates the target; Ctrl/⌘/Shift-click and middle-click open a
+link row in a new tab; keyboard focus and Enter use the real link. Nested buttons, links, inputs, toggles, menus and
+`[data-row-stop]` keep their own behaviour, and a click that ends a text selection does nothing — so text stays
+selectable (why this is not an absolutely positioned overlay link, which would block selection).
+
+| List | Row target |
+|---|---|
+| Projects (table + phone cards, one markup) | project page `/projects/<slug>` |
+| Runs (project tab, desktop table) | run page; phone cards were already one whole `<a>` |
+| Dashboard › Nodes | node page `/nodes/<id>` (live runs and inbox rows were already whole links) |
+| Inbox cards | open the item's detail (the card's header button); phone quick-answer buttons stay separate |
+| Activity rows (page and Dashboard feed) | the row's contextual link (inbox item / run / chat / controller / task); rows without one stay plain |
+| Jobs (desktop table) | job drawer `?job=<id>`; phone cards were already whole buttons |
+| Nodes (table + phone cards) | node page `/nodes/<id>` |
+| Node detail › Runs on this node | run page (when the project is known) |
+| Nodes › Provisioning (probes) | the probe's provisioning session, when it has one |
+| Milestones cards | milestone details drawer; Tasks link, Details and move buttons keep working |
+| Settings › MCP servers | the server's editor drawer; the enable toggle stays separate |
+| Automations › Recent executions | the execution's result link (run / job / inbox), when it has one |
+| Environments › Deployments | Job log or Approval link, when present |
+
+Already whole-row before this task (unchanged): Chats list, Memory entries, Skills list, Search results (projects,
+tasks, memory, files), History versions, Runs phone cards, Jobs phone cards, Dashboard live runs and inbox, More menu.
+
+Deliberately not clickable (no primary destination; only explicit actions): Accounts (no account page; order arrows,
+policies), Containers (no detail page; Logs/Terminal/Stop/Remove are actions, the run link is a cross-reference),
+Packages, Automations rule cards and Schedules (Edit/Run/Delete/toggle buttons; a whole-card click opening the editor
+would be surprising next to Deploy/Run now), Environments cards, project MCP matrix (toggles only), Secrets / vault /
+tokens tables (actions only), Repos cards (Edit/Remove), History undo plan. The Board is handled separately.
+
+E2E: `interaction: clicking empty space in a Projects row opens the project (task 534)` in `e2e/screens.spec.ts`.

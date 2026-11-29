@@ -13,6 +13,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, clock } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
+import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { useProjects } from '../ui/projects.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -489,13 +490,13 @@ function InboxCard({
   const pending = mutations.answer.isPending && mutations.answer.variables?.id === item.id;
   return (
     <article
-      className={`min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
+      {...rowProps()}
+      className={`${ROW} min-w-0 overflow-hidden rounded-lg border border-l-[3px] bg-s1 max-md:rounded-xl ${
         selected ? 'border-tx3 bg-s2' : 'border-bd'
       }`}
       style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
     >
-      <button
-        type="button"
+      <RowButton
         onClick={onSelect}
         aria-current={selected ? 'true' : undefined}
         className="flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12"
@@ -516,7 +517,7 @@ function InboxCard({
             ))}
           </span>
         ) : null}
-      </button>
+      </RowButton>
       {quick ? (
         <div className="hidden px-3 pb-3 max-md:block">
           <OptionButtons

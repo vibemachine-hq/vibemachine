@@ -14,6 +14,7 @@ import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
 import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
+import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
@@ -248,12 +249,15 @@ function ProjectRow({ project, lastRun, today }: { project: Project; lastRun: Ru
   const m = currentMilestone(ms.data ?? []);
   const href = `/projects/${encodeURIComponent(project.slug)}`;
   return (
-    <li className="grid grid-cols-[minmax(0,1.6fr)_76px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5">
+    <li
+      {...rowProps()}
+      className={`${ROW} grid grid-cols-[minmax(0,1.6fr)_76px_minmax(0,2fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_64px] items-center gap-3 px-4 py-3 text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1.5`}
+    >
       <div className="min-w-0">
         <div className="flex min-w-0 items-center gap-1.5">
-          <Link to={href} className="min-w-0 truncate font-[650] hover:underline" title={project.name}>
+          <RowLink to={href} className="min-w-0 truncate font-[650] hover:underline" title={project.name}>
             {project.name}
-          </Link>
+          </RowLink>
           <KindPill kind={project.kind} />
           <DormantPill project={project} />
         </div>
