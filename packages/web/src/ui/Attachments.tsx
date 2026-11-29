@@ -1,0 +1,234 @@
+/**
+ * Attachments in message composers (task 537): one hook and two pieces shared by every composer (controller, global
+ * controller, manual chats, steer, takeover). Paste (Ctrl+V of a screenshot or copied files), drag & drop onto the
+ * composer, the file picker (paperclip) and — useful on a phone — the camera/gallery picker (`accept="image/*"`).
+ * Prepared attachments show as thumbnails/chips with a remove button until the message is sent.
+ */
+import type { MessageAttachment } from '@vibem/shared';
+import { FileText, ImagePlus, Paperclip, X } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import {
+  DEFAULT_ATTACHMENT_LIMITS,
+  draftsProblem,
+  filesOf,
+  formatSize,
+  prepareFile,
+  toPayload,
+  type AttachmentDraft,
+  type AttachmentLimits,
+} from './attachments.js';
+import { useGlobalEffectiveConfig } from './slots.js';
+
+export interface ComposerAttachments {
+  drafts: AttachmentDraft[];
+  limits: AttachmentLimits;
+  /** Files are being read/downscaled. */
+  busy: boolean;
+  /** The last problem (a file too large, unreadable, too many). */
+  error: string | null;
+  /** Over the count/total limits: the message cannot be sent like this. */
+  problem: string | null;
+  add(files: readonly File[], pasted?: boolean): Promise<void>;
+  remove(id: string): void;
+  clear(): void;
+  payload(): MessageAttachment[];
+  /** For the composer's textarea/input: pasted files become attachments, pasted text stays text. */
+  onPaste(e: ClipboardEvent): void;
+  /** A file is dragged over the composer. */
+  dragging: boolean;
+  /** Spread on the composer's container. */
+  dropProps: {
+    onDragEnter(e: DragEvent): void;
+    onDragOver(e: DragEvent): void;
+    onDragLeave(e: DragEvent): void;
+    onDrop(e: DragEvent): void;
+  };
+}
+
+const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');
+
+/** The composer's attachments with the owner's limits (config `attachments`). */
+export function useComposerAttachments(): ComposerAttachments {
+  const effective = useGlobalEffectiveConfig().data as { attachments?: Partial<AttachmentLimits> } | undefined;
+  const limits = useMemo(() => ({ ...DEFAULT_ATTACHMENT_LIMITS, ...effective?.attachments }), [effective]);
+  const [drafts, setDrafts] = useState<AttachmentDraft[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const depth = useRef(0);
+
+  const add = useCallback(
+    async (files: readonly File[], pasted = false) => {
+      if (files.length === 0) return;
+      setError(null);
+      setPending((n) => n + files.length);
+      const problems: string[] = [];
+      for (const file of files) {
+        try {
+          const draft = await prepareFile(file, limits, pasted);
+          setDrafts((prev) => [...prev, draft]);
+        } catch (err) {
+          problems.push(err instanceof Error ? err.message : String(err));
+        } finally {
+          setPending((n) => n - 1);
+        }
+      }
+      if (problems.length) setError(problems.join(' '));
+    },
+    [limits],
+  );
+
+  return {
+    drafts,
+    limits,
+    busy: pending > 0,
+    error,
+    problem: draftsProblem(drafts, limits),
+    add,
+    remove: (id) => setDrafts((prev) => prev.filter((d) => d.id !== id)),
+    clear: () => {
+      setDrafts([]);
+      setError(null);
+    },
+    payload: () => toPayload(drafts),
+    onPaste: (e) => {
+      const files = filesOf(e.clipboardData);
+      if (files.length === 0) return;
+      e.preventDefault();
+      void add(files, true);
+    },
+    dragging,
+    dropProps: {
+      onDragEnter: (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth.current++;
+        setDragging(true);
+      },
+      onDragOver: (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      },
+      onDragLeave: (e) => {
+        if (!hasFiles(e)) return;
+        depth.current = Math.max(0, depth.current - 1);
+        if (depth.current === 0) setDragging(false);
+      },
+      onDrop: (e) => {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        depth.current = 0;
+        setDragging(false);
+        void add(filesOf(e.dataTransfer));
+      },
+    },
+  };
+}
+
+/** Paperclip (any file) and photo (camera or gallery on a phone) pickers. */
+export function AttachButtons({ att, disabled = false }: { att: ComposerAttachments; disabled?: boolean }) {
+  const files = useRef<HTMLInputElement>(null);
+  const photos = useRef<HTMLInputElement>(null);
+  const pick = (input: HTMLInputElement | null) => input?.click();
+  const onChange = (e: { currentTarget: HTMLInputElement }) => {
+    const list = [...(e.currentTarget.files ?? [])];
+    e.currentTarget.value = '';
+    void att.add(list);
+  };
+  const btn =
+    'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx2 hover:bg-s3 hover:text-tx disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 max-md:w-11';
+  return (
+    <>
+      <button
+        type="button"
+        className={btn}
+        disabled={disabled}
+        onClick={() => pick(files.current)}
+        title="Attach files — or paste / drop them here"
+        aria-label="Attach files"
+      >
+        <Paperclip size={15} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className={btn}
+        disabled={disabled}
+        onClick={() => pick(photos.current)}
+        title="Attach a photo or image"
+        aria-label="Attach a photo"
+      >
+        <ImagePlus size={15} aria-hidden="true" />
+      </button>
+      <input ref={files} type="file" multiple hidden data-testid="attach-files" onChange={onChange} />
+      <input
+        ref={photos}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        data-testid="attach-photos"
+        onChange={onChange}
+      />
+    </>
+  );
+}
+
+/** Thumbnails (images) and chips (files) with remove buttons, plus problems; nothing while empty. */
+export function AttachmentTray({ att }: { att: ComposerAttachments }) {
+  const note = att.problem ?? att.error;
+  if (att.drafts.length === 0 && !att.busy && !note) return null;
+  return (
+    <div className="flex flex-col gap-1.5" aria-label="Attachments">
+      {att.drafts.length || att.busy ? (
+        <ul className="flex flex-wrap items-end gap-2">
+          {att.drafts.map((d) => (
+            <li
+              key={d.id}
+              className="relative flex items-center gap-2 rounded-md border border-bd bg-s2 p-1 pr-7 text-[12px]"
+              title={`${d.name} · ${formatSize(d.size)}${d.note ? ` · ${d.note}` : ''}`}
+            >
+              {d.preview ? (
+                <img
+                  src={d.preview}
+                  alt={d.name}
+                  className="h-14 w-14 rounded object-cover max-md:h-16 max-md:w-16"
+                  data-testid="attachment-thumb"
+                />
+              ) : (
+                <FileText size={18} aria-hidden="true" className="ml-1 shrink-0 text-tx3" />
+              )}
+              <span className="flex max-w-[160px] min-w-0 flex-col">
+                <span className="truncate font-mono text-[11px] text-tx">{d.name}</span>
+                <span className="truncate text-[11px] text-tx3">
+                  {formatSize(d.size)}
+                  {d.note ? ` · ${d.note}` : ''}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => att.remove(d.id)}
+                aria-label={`Remove ${d.name}`}
+                className="absolute top-0.5 right-0.5 inline-flex h-6 w-6 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-tx max-md:h-8 max-md:w-8"
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+          {att.busy ? <li className="px-1 py-2 text-[12px] text-tx3">Preparing…</li> : null}
+        </ul>
+      ) : null}
+      {note ? <p className="text-[12px] text-red">{note}</p> : null}
+    </div>
+  );
+}
+
+/** Drop hint over a composer while a file is dragged onto it. */
+export function DropOverlay({ att }: { att: ComposerAttachments }) {
+  if (!att.dragging) return null;
+  return (
+    <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-lg border-2 border-dashed border-ac bg-[color-mix(in_srgb,var(--ac)_10%,transparent)] text-[13px] font-semibold text-ac">
+      Drop to attach
+    </div>
+  );
+}

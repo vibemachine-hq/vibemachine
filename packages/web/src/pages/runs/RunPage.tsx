@@ -5,7 +5,8 @@
  * active runs: control bar, processes, ports, child containers; tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Project, Run, Task } from '@vibem/shared';
+import type { MessageAttachment, Project, Run, Task } from '@vibem/shared';
+import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { ChevronLeft, Lock, Send, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -147,11 +148,23 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
 /** `inline`: below the Live tab's own scrolling transcript box — not sticky, so it never covers the box (task 365). */
 function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
   const [text, setText] = useState('');
-  const steer = useRunAction<{ text: string }>(run, (body) => api.ops.steerRun({ params: { id: run.id }, body }));
+  const att = useComposerAttachments();
+  const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
+    api.ops.steerRun({ params: { id: run.id }, body }),
+  );
   const send = () => {
     const t = text.trim();
-    if (!t) return;
-    steer.mutate({ text: t }, { onSuccess: () => setText('') });
+    if ((!t && att.drafts.length === 0) || att.busy || att.problem) return;
+    const attachments = att.payload();
+    steer.mutate(
+      { text: t, ...(attachments.length ? { attachments } : {}) },
+      {
+        onSuccess: () => {
+          setText('');
+          att.clear();
+        },
+      },
+    );
   };
   return (
     <form
@@ -159,24 +172,34 @@ function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
       // strip so transcript text never shows between the box and the nav (task 355).
       className={
         inline
-          ? 'flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1'
+          ? 'relative flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1'
           : 'sticky bottom-0 z-10 flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]'
       }
       onSubmit={(e) => {
         e.preventDefault();
         send();
       }}
+      {...att.dropProps}
     >
+      <DropOverlay att={att} />
+      <AttachmentTray att={att} />
       <div className="flex gap-2">
+        <AttachButtons att={att} />
         <input
           aria-label="Steer"
           value={text}
           maxLength={4000}
           onChange={(e) => setText(e.target.value)}
+          onPaste={att.onPaste}
           placeholder="Send a note to the running agent"
           className="h-9 min-w-0 flex-1 rounded-md border border-ac bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
         />
-        <Button type="submit" kind="primary" disabled={!text.trim() || steer.isPending} label="Send">
+        <Button
+          type="submit"
+          kind="primary"
+          disabled={(!text.trim() && att.drafts.length === 0) || att.busy || Boolean(att.problem) || steer.isPending}
+          label="Send"
+        >
           <Send size={14} aria-hidden="true" />
         </Button>
       </div>

@@ -158,7 +158,12 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
       <ControllerChat
         queryKey={['runs', chatId]}
         load={async () => (await api.ops.getRun({ params: { id: chatId } })) as Run}
-        send={async (text) => (await api.ops.inputRun({ params: { id: chatId }, body: { text } })) as Run}
+        send={async (text, attachments) =>
+          (await api.ops.inputRun({
+            params: { id: chatId },
+            body: { text, ...(attachments.length ? { attachments } : {}) },
+          })) as Run
+        }
         end={async () => {
           const r = (await api.ops.stopRun({ params: { id: chatId }, body: {} })) as Run;
           void qc.invalidateQueries({ queryKey: chatsKey(project.id) });

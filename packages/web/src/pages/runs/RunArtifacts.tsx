@@ -72,6 +72,7 @@ const KIND_TONE: Record<Artifact['kind'], Tone> = {
   build: 'yellow',
   diff: 'ac',
   other: 'gray',
+  attachment: 'ac',
 };
 const kindLabel = (k: Artifact['kind']) => k.replace('_', ' ');
 

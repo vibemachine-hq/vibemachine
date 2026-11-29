@@ -491,7 +491,12 @@ function ProjectControllerChat({ project }: { project: Project }) {
     <ControllerChat
       queryKey={['projects', project.id, 'controller']}
       load={async () => (await api.ops.getProjectController({ params: { id: project.id } })) as Run}
-      send={async (text) => (await api.ops.sayProjectController({ params: { id: project.id }, body: { text } })) as Run}
+      send={async (text, attachments) =>
+        (await api.ops.sayProjectController({
+          params: { id: project.id },
+          body: { text, ...(attachments.length ? { attachments } : {}) },
+        })) as Run
+      }
       refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
       contextLimit={refreshAfter(config.data)}
       scope={`controller:${project.slug}`}

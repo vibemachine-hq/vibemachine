@@ -14,6 +14,7 @@ import {
   Diamond,
   Loader2,
   Lock,
+  Paperclip,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -31,6 +32,7 @@ import {
   resultSummary,
   statsOf,
   type Block,
+  type OwnerAttachment,
   type Todo,
   type ToolImage,
   type ToolResult,
@@ -349,6 +351,7 @@ function BlockRow({
             <span title={fullTime(block.at)}>{clock(block.at)}</span>
           </p>
           {block.text ? <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">{block.text}</p> : null}
+          {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
         </div>
       );
     case 'session':
@@ -511,6 +514,77 @@ function ResultView({ result }: { result: ToolResult }) {
       ) : null}
     </div>
   );
+}
+
+/** The artifact holding an attachment (`GET /artifacts/:id/content`, same origin, the owner's session). */
+const artifactUrl = (id: string) => `/api/v1/artifacts/${encodeURIComponent(id)}/content`;
+
+/**
+ * Images and files the owner sent with a message (task 537): images inline up to 320 px like tool images (click opens
+ * the full image), files as chips that open/download the artifact.
+ */
+export function OwnerAttachments({ items }: { items: readonly OwnerAttachment[] }) {
+  const images = items.filter((a) => a.kind === 'image' && a.artifactId && RASTER.test(a.mime));
+  const files = items.filter((a) => !images.includes(a));
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5">
+      {images.length ? (
+        <div className="flex flex-wrap gap-2">
+          {images.map((a) => (
+            <a
+              key={a.path || a.name}
+              href={artifactUrl(a.artifactId!)}
+              target="_blank"
+              rel="noreferrer"
+              className="block max-w-full"
+              title={`${a.name} · ${a.path}`}
+            >
+              <img
+                src={artifactUrl(a.artifactId!)}
+                alt={a.name}
+                loading="lazy"
+                data-testid="owner-image"
+                className="max-h-[320px] max-w-full rounded-md border border-bd bg-[repeating-conic-gradient(var(--s3)_0_25%,transparent_0_50%)] bg-[length:16px_16px] object-contain"
+              />
+            </a>
+          ))}
+        </div>
+      ) : null}
+      {files.length ? (
+        <ul className="flex flex-wrap gap-1.5">
+          {files.map((a) => {
+            const label = (
+              <>
+                <Paperclip size={12} aria-hidden="true" className="shrink-0" />
+                <span className="truncate">{a.name}</span>
+                <span className="shrink-0 text-tx3">{fileSize(a.size)}</span>
+              </>
+            );
+            const cls =
+              'inline-flex max-w-[320px] items-center gap-1 rounded border border-bd bg-s1 px-1.5 py-0.5 font-mono text-[11px] text-tx2';
+            return (
+              <li key={a.path || a.name} title={a.path}>
+                {a.artifactId ? (
+                  <a href={artifactUrl(a.artifactId)} target="_blank" rel="noreferrer" className={`${cls} hover:bg-s2`}>
+                    {label}
+                  </a>
+                ) : (
+                  <span className={cls}>{label}</span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+const RASTER = /^image\/(png|jpeg|gif|webp)$/;
+
+function fileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 /** Raster images only; the payload must be base64 (no markup can get in through a data URL). */
