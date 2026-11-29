@@ -1,5 +1,10 @@
 # CLAUDE.md — VibeMachine (rules for agents building it)
 
+> **Running under VibeMachine (since 2026-11-29).** This project moved from LegacyAgent to VibeMachine. Use `vibem`
+> (tasks, inbox, memory, handoff) for the backlog and questions. Ignore the LegacyAgent-specific parts below:
+> `PROGRESS.md` protocol (Owner notes/Blocked/Log), Task Master (`task-master`, `.taskmaster/`, `tm.py`), `.legacyagent/`
+> control files, `tm-request`. Project rules, safety rules and commands below still apply.
+
 ## What this is
 VibeMachine: self-hosted platform for autonomous development by Claude Code and Codex agents on the owner's
 machines (master + nodes, Docker runtime, inbox, controllers). Read in this order: `README.md`, `docs/SPEC.md`,
