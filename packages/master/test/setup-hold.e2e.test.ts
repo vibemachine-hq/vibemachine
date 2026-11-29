@@ -50,7 +50,8 @@ describe('setup failure hold (VM-49) and run system log (VM-54) end to end', () 
     expect(n).toBe(2);
 
     // The world keeps the global switch off (tick() drives passes); turn it on to read the status the project page shows.
-    const cfg = w.db.repos.config.get() as { data: { cluster: Record<string, unknown> } } | Record<string, unknown>;
+    const cfg = w.db.repos.config.get() as unknown as
+      { data: { cluster: Record<string, unknown> } } | Record<string, unknown>;
     const data = ('data' in cfg ? cfg.data : cfg) as { cluster: Record<string, unknown> };
     w.db.repos.config.put({ ...data, cluster: { ...data.cluster, scheduler: 'on' } } as never);
     const sched = await w.api<unknown>('GET', '/scheduler');
