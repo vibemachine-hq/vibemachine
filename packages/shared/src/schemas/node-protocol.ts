@@ -352,6 +352,39 @@ export const NodeAccountProbeMessage = z.object({
 });
 export type NodeAccountProbeMessage = z.infer<typeof NodeAccountProbeMessage>;
 
+/**
+ * Master → node (protocol 23, task 545): run `claude setup-token` in a throwaway run-image container (pty via
+ * util-linux `script`, `HOME=/tmp`, no account mount) and answer with `command.result {url, expires_at}` once the CLI
+ * printed its authorize URL. The container waits for the code (`account.setup_token_code`) until it expires.
+ */
+export const NodeSetupTokenMessage = z.object({
+  type: z.literal('account.setup_token'),
+  request_id: z.string().min(1).max(64),
+  login_id: Ulid,
+});
+export type NodeSetupTokenMessage = z.infer<typeof NodeSetupTokenMessage>;
+
+/**
+ * Master → node (protocol 23, task 545): the code the owner pasted after signing in; the node types it into the CLI
+ * and answers `command.result {token}` with the long-lived token it printed (only ever sent to the master; never
+ * logged). Error codes `not_found` (no such login or it ended), `bad_code` (the CLI printed no token), `failed`.
+ */
+export const NodeSetupTokenCodeMessage = z.object({
+  type: z.literal('account.setup_token_code'),
+  request_id: z.string().min(1).max(64),
+  login_id: Ulid,
+  code: z.string().trim().min(1).max(2000),
+});
+export type NodeSetupTokenCodeMessage = z.infer<typeof NodeSetupTokenCodeMessage>;
+
+/** Master → node (protocol 23, task 545): stop a pending `claude setup-token` (the owner closed the dialog). */
+export const NodeSetupTokenCancelMessage = z.object({
+  type: z.literal('account.setup_token_cancel'),
+  request_id: z.string().min(1).max(64),
+  login_id: Ulid,
+});
+export type NodeSetupTokenCancelMessage = z.infer<typeof NodeSetupTokenCancelMessage>;
+
 /** `command.result.result` of an `account.probe`. */
 export const AccountProbeResult = z.object({
   status: z.enum(['ok', 'failed']),
@@ -1127,6 +1160,9 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeToolsRollbackMessage,
   NodeAccountLoginMessage,
   NodeAccountProbeMessage,
+  NodeSetupTokenMessage,
+  NodeSetupTokenCodeMessage,
+  NodeSetupTokenCancelMessage,
   NodePackagesConvergeMessage,
   NodePackagesListMessage,
   NodePackagesGcMessage,

@@ -196,3 +196,47 @@ export const AccountRefreshResult = named(
   'A limits refresh: one cheap call (cheapest model, low effort, "reply OK") on a node (SPEC §17.30.1)',
 );
 export type AccountRefreshResult = z.infer<typeof AccountRefreshResult>;
+
+/** `POST /accounts/setup-token` body (task 545): optionally the node that runs `claude setup-token`. */
+export const SetupTokenStart = named('SetupTokenStart', z.object({ node: NonEmptyString.optional() }));
+export type SetupTokenStart = z.infer<typeof SetupTokenStart>;
+
+/** A `claude setup-token` waiting on a node for the owner's sign-in (task 545). */
+export const SetupTokenPrompt = named(
+  'SetupTokenPrompt',
+  z.object({
+    login_id: Ulid,
+    node_id: Ulid,
+    node_name: z.string(),
+    /** Claude's authorize URL: sign in there, then paste the code it shows. */
+    url: z.string(),
+    expires_at: Timestamp,
+  }),
+  'Open the URL, sign in with the Claude subscription, paste the code shown (SPEC §17.30.1)',
+);
+export type SetupTokenPrompt = z.infer<typeof SetupTokenPrompt>;
+
+/**
+ * `POST /accounts/setup-token/:login_id` body (task 545): the pasted code and where the token goes — a new Claude
+ * subscription account (`create`) or an existing Claude account (`account`, re-login; replaces its credential like
+ * `PATCH {credential}`). Exactly one of them.
+ */
+export const SetupTokenFinish = named(
+  'SetupTokenFinish',
+  z
+    .object({
+      code: z.string().trim().min(1).max(2000),
+      account: NonEmptyString.optional(),
+      create: z
+        .object({
+          name: NonEmptyString,
+          priority: z.int().optional(),
+          allowed_projects: z.array(NonEmptyString).optional(),
+        })
+        .optional(),
+    })
+    .refine((b) => (b.account === undefined) !== (b.create === undefined), {
+      message: 'give exactly one of `account` (re-login) and `create` (new account)',
+    }),
+);
+export type SetupTokenFinish = z.input<typeof SetupTokenFinish>;

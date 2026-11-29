@@ -8,6 +8,9 @@ import {
   AccountPatch,
   AccountRefreshRequest,
   AccountRefreshResult,
+  SetupTokenFinish,
+  SetupTokenPrompt,
+  SetupTokenStart,
 } from '../schemas/account.js';
 import {
   AuthChangePasswordBody,
@@ -261,6 +264,7 @@ const ProjectPromptParams = z.object({ id: described(NonEmptyString, 'Project UL
 const PromptParams = z.object({ name: PromptName });
 const SecretParams = z.object({ name: SecretName });
 const AccountParams = z.object({ id: described(NonEmptyString, 'Account ULID or name') });
+const SetupTokenParams = z.object({ login_id: Ulid });
 const NodeParams = z.object({ id: described(NonEmptyString, 'Node ULID or name') });
 const NodeToolParams = NodeParams.extend({ name: described(NonEmptyString.max(64), 'Tool name (claude, codex)') });
 const ContainerParams = NodeParams.extend({
@@ -2972,6 +2976,38 @@ export const routes = defineRoutes({
     params: AccountParams,
     body: AccountRefreshRequest,
     response: AccountRefreshResult,
+  },
+  startSetupToken: {
+    method: 'POST',
+    path: '/accounts/setup-token',
+    summary:
+      'Claude "Log in here": run `claude setup-token` on a node and return its sign-in URL; finish with the code ' +
+      '(task 545)',
+    tags: ['accounts'],
+    scopes: [O],
+    body: SetupTokenStart,
+    response: SetupTokenPrompt,
+  },
+  finishSetupToken: {
+    method: 'POST',
+    path: '/accounts/setup-token/:login_id',
+    summary:
+      'Finish a Claude "Log in here" with the pasted code: the token goes straight into the vault of a new or an ' +
+      'existing Claude account (task 545)',
+    tags: ['accounts'],
+    scopes: [O],
+    params: SetupTokenParams,
+    body: SetupTokenFinish,
+    response: Account,
+  },
+  cancelSetupToken: {
+    method: 'DELETE',
+    path: '/accounts/setup-token/:login_id',
+    summary: 'Stop a pending Claude "Log in here" (task 545)',
+    tags: ['accounts'],
+    scopes: [O],
+    params: SetupTokenParams,
+    response: OkResponse,
   },
 
   // ── API tokens ────────────────────────────────────────────────────────────
