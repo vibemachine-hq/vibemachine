@@ -1,0 +1,1328 @@
+/**
+ * Schema-driven setting controls (task 547, SPEC §5 setting metadata): `SettingInput` renders the widget a config
+ * key's metadata asks for — switch, segmented/dropdown, slider + number with unit, duration picker, time and time
+ * window pickers, cron with a human preview, chip editors, vault secret picker with inline create, pickers for
+ * providers/models/efforts/accounts/nodes/projects/timezones — and JSON only behind "Edit as JSON". `SettingField` is
+ * one settings row around it: human label with the key small/mono, help (description, default, effect, example,
+ * related, provenance chain), provenance badge, environment override, Reset to default / inherited, inline schema
+ * validation. Used by platform and project settings (ConfigEditor).
+ */
+import { useQuery } from '@tanstack/react-query';
+import {
+  DEFAULT_CONFIG,
+  EFFORTS,
+  MODEL_SUGGESTIONS,
+  PROVIDER_EFFORTS,
+  PROVIDERS,
+  providerOptions,
+  settingMeta,
+  settingNullable,
+  validateSetting,
+  valueAtPath,
+  type Account,
+  type Node,
+  type Provider,
+  type Secret,
+  type SettingControl,
+  type SettingMeta,
+} from '@vibem/shared';
+import { ArrowDown, ArrowUp, CircleHelp, Plus, X } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { api } from '../lib/api.js';
+import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
+import { SECRETS_KEY, SecretDialog } from '../pages/settings/VaultSettings.js';
+import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLayer, type ConfigRow } from './config.js';
+import { Pill } from './kit.js';
+import { useProjects } from './projects.js';
+
+const FIELD =
+  'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
+
+/** Lets a control read another key (the provider a model or effort belongs to). */
+export interface SettingContext {
+  valueOf: (path: string) => unknown;
+}
+
+const NO_CONTEXT: SettingContext = { valueOf: () => undefined };
+
+/** Metadata of a path; keys the registry does not know get a control guessed from the value. */
+export function resolveSetting(path: string, value: unknown): SettingMeta {
+  const meta = settingMeta(path);
+  if (meta) return meta;
+  const control: SettingControl =
+    typeof value === 'boolean'
+      ? { kind: 'switch' }
+      : typeof value === 'number'
+        ? { kind: 'number' }
+        : typeof value === 'string'
+          ? { kind: 'text' }
+          : Array.isArray(value) && value.every((v) => typeof v !== 'object' || v === null)
+            ? { kind: 'chips' }
+            : { kind: 'json' };
+  return {
+    label: keyLabel(path),
+    description: '',
+    group: 'advanced',
+    basic: false,
+    effect: 'next_run',
+    risk: 'normal',
+    control,
+  };
+}
+
+// ── Durations ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+type DurationBase = 'minutes' | 'hours' | 'days';
+const DURATION_UNITS: Record<DurationBase, readonly { unit: string; label: string; factor: number }[]> = {
+  minutes: [
+    { unit: 'm', label: 'min', factor: 1 },
+    { unit: 'h', label: 'hours', factor: 60 },
+    { unit: 'd', label: 'days', factor: 1440 },
+  ],
+  hours: [
+    { unit: 'h', label: 'hours', factor: 1 },
+    { unit: 'd', label: 'days', factor: 24 },
+  ],
+  days: [{ unit: 'd', label: 'days', factor: 1 }],
+};
+
+/** The largest unit that shows `value` (in `base` units) as a whole number: 120 minutes → 2 h. */
+export function splitDuration(value: number, base: DurationBase): { amount: number; unit: string } {
+  const units = DURATION_UNITS[base];
+  for (let i = units.length - 1; i > 0; i--) {
+    const u = units[i]!;
+    if (value > 0 && value % u.factor === 0) return { amount: value / u.factor, unit: u.unit };
+  }
+  return { amount: value, unit: units[0]!.unit };
+}
+
+/** Quick picks per base unit (in base units). */
+const DURATION_PRESETS: Record<DurationBase, readonly number[]> = {
+  minutes: [30, 60, 120, 1440],
+  hours: [1, 4, 24],
+  days: [7, 30, 90],
+};
+
+function durationLabel(value: number, base: DurationBase): string {
+  const { amount, unit } = splitDuration(value, base);
+  return `${amount}${unit}`;
+}
+
+// ── Cron ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** A human line for common 5-field cron expressions; null when it is something else. */
+export function describeCron(expr: string): string | null {
+  const f = expr.trim().split(/\s+/);
+  if (f.length !== 5) return null;
+  const [m, h, dom, mon, dow] = f as [string, string, string, string, string];
+  const every = /^\*\/(\d+)$/;
+  if (every.test(m) && h === '*' && dom === '*' && mon === '*' && dow === '*')
+    return `every ${every.exec(m)![1]} minutes`;
+  if (!/^\d+$/.test(m)) return null;
+  if (h === '*' && dom === '*' && mon === '*' && dow === '*') return `every hour at minute ${m}`;
+  if (!/^\d+$/.test(h) || mon !== '*') return null;
+  const at = `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
+  if (dom === '*' && dow === '*') return `every day at ${at}`;
+  if (dom === '*' && dow === '1-5') return `weekdays at ${at}`;
+  if (dom === '*' && /^[0-6]$/.test(dow)) return `every ${DAYS[Number(dow)]} at ${at}`;
+  if (/^\d+$/.test(dom) && dow === '*') return `on day ${dom} of every month at ${at}`;
+  return null;
+}
+
+// ── Date-times ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+const pad = (n: number) => String(n).padStart(2, '0');
+function localInput(iso: unknown): string {
+  if (typeof iso !== 'string') return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// ── Inputs ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** A value a nullable control starts from when switched on. */
+function firstValue(control: SettingControl, fallback: unknown): unknown {
+  if (fallback !== null && fallback !== undefined) return fallback;
+  switch (control.kind) {
+    case 'number':
+      return control.min ?? 1;
+    case 'slider':
+      return control.min;
+    case 'duration':
+      return control.unit === 'minutes' ? 60 : 1;
+    case 'time':
+      return '08:00';
+    case 'time_range':
+      return control.multiple ? [] : '23:00-08:00';
+    case 'datetime':
+      return new Date(Date.now() + 3600_000).toISOString();
+    case 'switch':
+      return false;
+    case 'select':
+      return control.options[0];
+    default:
+      return '';
+  }
+}
+
+/** Kinds where an empty value means `null` (no separate "off" switch). */
+const EMPTY_IS_NULL: ReadonlySet<SettingControl['kind']> = new Set([
+  'text',
+  'secret',
+  'timezone',
+  'model',
+  'json',
+  'chips',
+  'cron',
+  'node',
+  'project',
+  'account',
+]);
+
+function NumberBox({
+  value,
+  onChange,
+  label,
+  min,
+  max,
+  step,
+  disabled,
+  width = 'w-24',
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  label: string;
+  min?: number | undefined;
+  max?: number | undefined;
+  step?: number | undefined;
+  disabled?: boolean | undefined;
+  width?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      inputMode="decimal"
+      aria-label={label}
+      value={draft ?? String(value)}
+      min={min}
+      max={max}
+      step={step ?? 'any'}
+      disabled={disabled}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value.trim() !== '' && Number.isFinite(n)) onChange(n);
+      }}
+      onBlur={() => setDraft(null)}
+      className={`${FIELD} ${width} font-mono`}
+    />
+  );
+}
+
+function TextBox({
+  value,
+  onChange,
+  label,
+  placeholder,
+  mono = true,
+  multiline = false,
+  disabled,
+  list,
+  role,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  placeholder?: string | undefined;
+  mono?: boolean;
+  multiline?: boolean;
+  disabled?: boolean | undefined;
+  list?: string;
+  role?: string;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? value;
+  const common = {
+    'aria-label': label,
+    value: shown,
+    placeholder,
+    disabled,
+    onBlur: () => setDraft(null),
+  };
+  return multiline ? (
+    <textarea
+      {...common}
+      rows={Math.min(8, Math.max(2, shown.split('\n').length))}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onChange(e.target.value);
+      }}
+      className={`${FIELD} h-auto w-full py-1.5 ${mono ? 'font-mono text-[12px]' : ''}`}
+    />
+  ) : (
+    <input
+      {...common}
+      type="text"
+      list={list}
+      role={role}
+      spellCheck={false}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onChange(e.target.value);
+      }}
+      className={`${FIELD} w-full max-w-[420px] ${mono ? 'font-mono text-[12px]' : ''}`}
+    />
+  );
+}
+
+function SelectBox({
+  value,
+  options,
+  onChange,
+  label,
+  labels,
+  disabled,
+}: {
+  value: string;
+  options: readonly string[];
+  onChange: (v: string) => void;
+  label: string;
+  labels?: Record<string, string>;
+  disabled?: boolean | undefined;
+}) {
+  const all = options.includes(value) ? options : [value, ...options];
+  return (
+    <select
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      className={`${FIELD} max-w-[320px]`}
+    >
+      {all.map((o) => (
+        <option key={o} value={o}>
+          {labels?.[o] ?? o}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** `select` options: ≤ 4 as a segmented control, more as a dropdown. */
+function Choice({
+  value,
+  options,
+  onChange,
+  label,
+  labels,
+  disabled,
+}: {
+  value: string;
+  options: readonly string[];
+  onChange: (v: string) => void;
+  label: string;
+  labels?: Record<string, string>;
+  disabled?: boolean | undefined;
+}) {
+  if (options.length <= 4 && options.includes(value)) {
+    return (
+      <Segmented
+        value={value}
+        options={options}
+        onChange={onChange}
+        label={label}
+        labels={labels}
+        disabled={!!disabled}
+      />
+    );
+  }
+  return (
+    <SelectBox value={value} options={options} onChange={onChange} label={label} labels={labels} disabled={disabled} />
+  );
+}
+
+function DurationInput({
+  value,
+  base,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: number;
+  base: DurationBase;
+  onChange: (v: number) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const split = splitDuration(value, base);
+  const [unit, setUnit] = useState(split.unit);
+  const units = DURATION_UNITS[base];
+  const u = units.find((x) => x.unit === unit) ?? units[0]!;
+  const amount = value / u.factor;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <NumberBox
+        key={u.unit}
+        value={Number.isInteger(amount) ? amount : Number(amount.toFixed(2))}
+        onChange={(n) => onChange(Math.round(n * u.factor))}
+        label={label}
+        min={0}
+        disabled={disabled}
+      />
+      {units.length > 1 ? (
+        <select
+          aria-label={`${label} unit`}
+          value={u.unit}
+          disabled={disabled}
+          onChange={(e) => setUnit(e.target.value)}
+          className={`${FIELD} w-[84px]`}
+        >
+          {units.map((x) => (
+            <option key={x.unit} value={x.unit}>
+              {x.label}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <span className="text-[12px] text-tx3">days</span>
+      )}
+      <span className="flex gap-1 max-md:hidden">
+        {DURATION_PRESETS[base].map((p) => (
+          <button
+            key={p}
+            type="button"
+            disabled={disabled}
+            aria-pressed={p === value}
+            onClick={() => {
+              setUnit(splitDuration(p, base).unit);
+              onChange(p);
+            }}
+            className={`h-6 rounded border px-1.5 font-mono text-[11px] ${
+              p === value ? 'border-ac text-ac' : 'border-bd text-tx3 hover:text-tx'
+            }`}
+          >
+            {durationLabel(p, base)}
+          </button>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+const RANGE = /^(\d\d:\d\d)-(\d\d:\d\d)$/;
+
+function TimeRange({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const m = RANGE.exec(value);
+  const [from, to] = m ? [m[1]!, m[2]!] : ['', ''];
+  return (
+    <span className="flex items-center gap-1.5">
+      <input
+        type="time"
+        aria-label={`${label} from`}
+        value={from}
+        disabled={disabled}
+        onChange={(e) => e.target.value && onChange(`${e.target.value}-${to || e.target.value}`)}
+        className={`${FIELD} w-[110px] font-mono`}
+      />
+      <span className="text-tx3">–</span>
+      <input
+        type="time"
+        aria-label={`${label} to`}
+        value={to}
+        disabled={disabled}
+        onChange={(e) => e.target.value && onChange(`${from || e.target.value}-${e.target.value}`)}
+        className={`${FIELD} w-[110px] font-mono`}
+      />
+    </span>
+  );
+}
+
+function ChipsInput({
+  value,
+  options,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: readonly (string | number)[];
+  options?: readonly string[] | undefined;
+  onChange: (v: (string | number)[]) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const [draft, setDraft] = useState('');
+  if (options) {
+    return (
+      <span className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
+        {options.map((o) => {
+          const on = value.includes(o);
+          return (
+            <button
+              key={o}
+              type="button"
+              aria-pressed={on}
+              disabled={disabled}
+              onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}
+              className={`h-7 rounded-md border px-2 font-mono text-[11px] max-md:h-9 ${
+                on
+                  ? 'border-ac bg-[color-mix(in_srgb,var(--ac)_12%,transparent)] text-tx'
+                  : 'border-bd text-tx3 hover:text-tx'
+              }`}
+            >
+              {o}
+            </button>
+          );
+        })}
+      </span>
+    );
+  }
+  const numeric = value.length > 0 && value.every((v) => typeof v === 'number');
+  const add = () => {
+    const parts = draft
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    const items = parts.map((p) => (numeric && Number.isFinite(Number(p)) ? Number(p) : p));
+    onChange([...value, ...items.filter((i) => !value.includes(i))]);
+    setDraft('');
+  };
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="flex min-h-6 flex-wrap gap-1.5">
+        {value.length === 0 ? <span className="text-[12px] text-tx3">none</span> : null}
+        {value.map((t) => (
+          <Tag
+            key={String(t)}
+            removeLabel={`Remove ${t}`}
+            onRemove={disabled ? undefined : () => onChange(value.filter((x) => x !== t))}
+          >
+            {String(t)}
+          </Tag>
+        ))}
+      </div>
+      <span className="flex max-w-[420px] gap-1.5">
+        <input
+          type="text"
+          data-role="chip-input"
+          aria-label={`Add to ${label}`}
+          placeholder="Add… (comma-separated)"
+          value={draft}
+          disabled={disabled}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              add();
+            }
+          }}
+          className={`${FIELD} flex-1 font-mono text-[12px]`}
+        />
+        <Button onClick={add} disabled={disabled || !draft.trim()}>
+          Add
+        </Button>
+      </span>
+    </div>
+  );
+}
+
+function TimeRanges({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: readonly string[];
+  onChange: (v: string[]) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5" role="group" aria-label={label}>
+      {value.length === 0 ? <span className="text-[12px] text-tx3">none — any time</span> : null}
+      {value.map((r, i) => (
+        <span key={`${r}-${i}`} className="flex items-center gap-1.5">
+          <TimeRange
+            value={r}
+            label={`${label} ${i + 1}`}
+            disabled={disabled}
+            onChange={(v) => onChange(value.map((x, j) => (j === i ? v : x)))}
+          />
+          <Button
+            square
+            label={`Remove window ${i + 1}`}
+            disabled={disabled}
+            onClick={() => onChange(value.filter((_, j) => j !== i))}
+          >
+            <X size={13} aria-hidden="true" />
+          </Button>
+        </span>
+      ))}
+      <span>
+        <Button disabled={disabled} onClick={() => onChange([...value, '09:00-18:00'])}>
+          <Plus size={13} aria-hidden="true" /> Add window
+        </Button>
+      </span>
+    </div>
+  );
+}
+
+function SecretPicker({
+  value,
+  onChange,
+  label,
+  nullLabel,
+  disabled,
+}: {
+  value: string | null;
+  onChange: (v: string | null) => void;
+  label: string;
+  nullLabel: string;
+  disabled?: boolean | undefined;
+}) {
+  const [creating, setCreating] = useState(false);
+  const secrets = useQuery({
+    queryKey: SECRETS_KEY,
+    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
+  });
+  const names = (secrets.data ?? []).map((s) => s.name);
+  if (value && !names.includes(value)) names.unshift(value);
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <select
+        aria-label={label}
+        value={value ?? ''}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value || null)}
+        className={`${FIELD} max-w-[320px] font-mono text-[12px]`}
+      >
+        <option value="">{nullLabel}</option>
+        {names.map((n) => (
+          <option key={n} value={n}>
+            {n}
+          </option>
+        ))}
+      </select>
+      <Button disabled={disabled} onClick={() => setCreating(true)}>
+        <Plus size={13} aria-hidden="true" /> New secret
+      </Button>
+      {creating ? (
+        <SecretDialog
+          project={undefined}
+          existing={secrets.data ?? []}
+          replacing={null}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
+    </span>
+  );
+}
+
+function AccountPicker({
+  value,
+  multiple,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: unknown;
+  multiple: boolean;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const accounts = useQuery({
+    queryKey: ['accounts', 'list'],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+  });
+  const names = (accounts.data ?? []).map((a) => a.name);
+  if (!multiple) {
+    return (
+      <SelectBox
+        value={typeof value === 'string' ? value : ''}
+        options={['', ...names]}
+        labels={{ '': 'none' }}
+        onChange={(v) => onChange(v || null)}
+        label={label}
+        disabled={disabled}
+      />
+    );
+  }
+  const list = Array.isArray(value) ? (value as string[]) : [];
+  const rest = names.filter((n) => !list.includes(n));
+  const move = (i: number, d: number) => {
+    const next = [...list];
+    const [x] = next.splice(i, 1);
+    next.splice(i + d, 0, x!);
+    onChange(next);
+  };
+  return (
+    <div className="flex flex-col gap-1" role="group" aria-label={label}>
+      <ol className="flex flex-col gap-1">
+        {list.length === 0 ? <li className="text-[12px] text-tx3">no order — by priority</li> : null}
+        {list.map((n, i) => (
+          <li key={n} className="flex items-center gap-1.5">
+            <span className="w-5 text-right font-mono text-[11px] text-tx3">{i + 1}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx">{n}</span>
+            <Button square label={`Move ${n} up`} disabled={disabled || i === 0} onClick={() => move(i, -1)}>
+              <ArrowUp size={13} aria-hidden="true" />
+            </Button>
+            <Button
+              square
+              label={`Move ${n} down`}
+              disabled={disabled || i === list.length - 1}
+              onClick={() => move(i, 1)}
+            >
+              <ArrowDown size={13} aria-hidden="true" />
+            </Button>
+            <Button
+              square
+              label={`Remove ${n}`}
+              disabled={disabled}
+              onClick={() => onChange(list.filter((x) => x !== n))}
+            >
+              <X size={13} aria-hidden="true" />
+            </Button>
+          </li>
+        ))}
+      </ol>
+      {rest.length ? (
+        <select
+          aria-label={`Add to ${label}`}
+          value=""
+          disabled={disabled}
+          onChange={(e) => e.target.value && onChange([...list, e.target.value])}
+          className={`${FIELD} max-w-[260px]`}
+        >
+          <option value="">Add account…</option>
+          {rest.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      ) : null}
+    </div>
+  );
+}
+
+function NodePicker(props: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const nodes = useQuery({
+    queryKey: ['nodes', 'list'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
+  });
+  const names = (nodes.data ?? []).map((n) => n.name);
+  return (
+    <SelectBox
+      value={typeof props.value === 'string' ? props.value : ''}
+      options={['', ...names]}
+      labels={{ '': 'any node' }}
+      onChange={(v) => props.onChange(v || null)}
+      label={props.label}
+      disabled={props.disabled}
+    />
+  );
+}
+
+function ProjectPicker(props: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const projects = useProjects();
+  const slugs = (projects.data ?? []).map((p) => p.slug);
+  return (
+    <SelectBox
+      value={typeof props.value === 'string' ? props.value : ''}
+      options={['', ...slugs]}
+      labels={{ '': 'none' }}
+      onChange={(v) => props.onChange(v || null)}
+      label={props.label}
+      disabled={props.disabled}
+    />
+  );
+}
+
+function timezones(): string[] {
+  try {
+    return (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? [];
+  } catch {
+    return [];
+  }
+}
+
+function JsonInput({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const [text, setText] = useState<string | null>(null);
+  let parsed: { ok: true; value: unknown } | { ok: false } = { ok: false };
+  if (text !== null) {
+    try {
+      parsed = { ok: true, value: text.trim() === '' ? null : JSON.parse(text) };
+    } catch {
+      parsed = { ok: false };
+    }
+  }
+  if (text === null) {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 truncate font-mono text-[12px] text-tx2" title={showValue(value)}>
+          {displayValue('', value)}
+        </span>
+        <Button disabled={disabled} onClick={() => setText(editText(value))}>
+          Edit as JSON
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <div className="flex w-full flex-col gap-1.5">
+      <textarea
+        aria-label={`${label} as JSON`}
+        value={text}
+        rows={Math.min(12, Math.max(3, text.split('\n').length))}
+        onChange={(e) => setText(e.target.value)}
+        className={`${FIELD} h-auto w-full py-2 font-mono text-[12px]`}
+      />
+      <span className="flex items-center gap-2">
+        <span className="flex-1 text-[12px]">
+          {parsed.ok ? null : <span className="text-red">Not valid JSON.</span>}
+        </span>
+        <Button onClick={() => setText(null)}>Cancel</Button>
+        <Button
+          kind="primary"
+          disabled={!parsed.ok}
+          onClick={() => {
+            if (!parsed.ok) return;
+            onChange(parsed.value);
+            setText(null);
+          }}
+        >
+          Apply
+        </Button>
+      </span>
+    </div>
+  );
+}
+
+/** The provider a model/effort control belongs to: `providerPath`, else the sibling `provider` key. */
+function providerFor(path: string, control: SettingControl, ctx: SettingContext): Provider | null {
+  const p =
+    control.kind === 'model' && control.providerPath
+      ? ctx.valueOf(control.providerPath)
+      : ctx.valueOf(path.replace(/[^.]+$/, 'provider'));
+  return typeof p === 'string' && (PROVIDERS as readonly string[]).includes(p) ? (p as Provider) : null;
+}
+
+/** The widget of one setting (`data-control` = the metadata control kind). */
+export function SettingInput({
+  path,
+  meta,
+  value,
+  onChange,
+  ctx = NO_CONTEXT,
+  disabled,
+}: {
+  path: string;
+  meta: SettingMeta;
+  value: unknown;
+  onChange: (v: unknown) => void;
+  ctx?: SettingContext;
+  disabled?: boolean | undefined;
+}) {
+  const c = meta.control;
+  const label = meta.label;
+  const nullable = settingNullable(path);
+  const nullLabel = meta.nullLabel ?? 'not set';
+  const listId = useId();
+  const fromText = (v: string) => onChange(v === '' && nullable ? null : v);
+  let widget: ReactNode;
+  switch (c.kind) {
+    case 'switch':
+      widget = (
+        <Toggle
+          on={value === true}
+          label={label}
+          onChange={onChange}
+          disabled={disabled}
+          danger={meta.risk === 'dangerous'}
+        />
+      );
+      break;
+    case 'select':
+      widget = (
+        <Choice value={String(value ?? '')} options={c.options} onChange={onChange} label={label} disabled={disabled} />
+      );
+      break;
+    case 'provider':
+      widget = (
+        <Choice
+          value={String(value ?? '')}
+          options={providerOptions(c)}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+          labels={{ claude: 'Claude', codex: 'Codex', none: 'none' }}
+        />
+      );
+      break;
+    case 'effort': {
+      const prov = providerFor(path, c, ctx);
+      widget = (
+        <SelectBox
+          value={String(value ?? '')}
+          options={prov ? PROVIDER_EFFORTS[prov] : EFFORTS}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+        />
+      );
+      break;
+    }
+    case 'model': {
+      const prov = providerFor(path, c, ctx);
+      const options = prov ? MODEL_SUGGESTIONS[prov] : PROVIDERS.flatMap((p) => MODEL_SUGGESTIONS[p]);
+      widget = (
+        <>
+          <TextBox
+            value={typeof value === 'string' ? value : ''}
+            onChange={fromText}
+            label={label}
+            placeholder={meta.example ?? nullLabel}
+            list={listId}
+            role="combobox"
+            disabled={disabled}
+          />
+          <datalist id={listId}>
+            {options.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </>
+      );
+      break;
+    }
+    case 'slider': {
+      const n = typeof value === 'number' ? value : c.min;
+      widget = (
+        <span className="flex w-full max-w-[420px] items-center gap-2">
+          <input
+            type="range"
+            aria-label={`${label} slider`}
+            min={c.min}
+            max={c.max}
+            step={c.step}
+            value={Math.min(c.max, Math.max(c.min, n))}
+            disabled={disabled}
+            onChange={(e) => onChange(Number(e.target.value))}
+            className="min-w-0 flex-1 accent-[var(--ac)]"
+          />
+          <NumberBox value={n} onChange={onChange} label={label} min={c.min} step={c.step} disabled={disabled} />
+          {meta.unit ? <span className="text-[12px] text-tx3">{meta.unit}</span> : null}
+        </span>
+      );
+      break;
+    }
+    case 'number':
+      widget = (
+        <span className="flex items-center gap-2">
+          <NumberBox
+            value={typeof value === 'number' ? value : (c.min ?? 0)}
+            onChange={onChange}
+            label={label}
+            min={c.min}
+            max={c.max}
+            step={c.step}
+            disabled={disabled}
+          />
+          {meta.unit ? <span className="text-[12px] text-tx3">{meta.unit}</span> : null}
+        </span>
+      );
+      break;
+    case 'duration':
+      widget = (
+        <DurationInput
+          value={typeof value === 'number' ? value : 0}
+          base={c.unit}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+        />
+      );
+      break;
+    case 'time':
+      widget = (
+        <input
+          type="time"
+          aria-label={label}
+          value={typeof value === 'string' ? value : ''}
+          disabled={disabled}
+          onChange={(e) => e.target.value && onChange(e.target.value)}
+          className={`${FIELD} w-[120px] font-mono`}
+        />
+      );
+      break;
+    case 'time_range':
+      widget = c.multiple ? (
+        <TimeRanges
+          value={Array.isArray(value) ? (value as string[]) : []}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+        />
+      ) : (
+        <TimeRange
+          value={typeof value === 'string' ? value : ''}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+        />
+      );
+      break;
+    case 'datetime':
+      widget = (
+        <input
+          type="datetime-local"
+          aria-label={label}
+          value={localInput(value)}
+          disabled={disabled}
+          onChange={(e) => e.target.value && onChange(new Date(e.target.value).toISOString())}
+          className={`${FIELD} w-[220px] font-mono`}
+        />
+      );
+      break;
+    case 'cron': {
+      const human = typeof value === 'string' ? describeCron(value) : null;
+      widget = (
+        <span className="flex w-full flex-col gap-1">
+          <TextBox
+            value={typeof value === 'string' ? value : ''}
+            onChange={fromText}
+            label={label}
+            placeholder="0 2 * * *"
+            role="textbox"
+            disabled={disabled}
+          />
+          <span className="text-[12px] text-tx3">{human ?? (value ? 'custom schedule' : nullLabel)}</span>
+        </span>
+      );
+      break;
+    }
+    case 'chips':
+      widget = (
+        <ChipsInput
+          value={Array.isArray(value) ? (value as (string | number)[]) : []}
+          options={c.options}
+          onChange={onChange}
+          label={label}
+          disabled={disabled}
+        />
+      );
+      break;
+    case 'secret':
+      widget = (
+        <SecretPicker
+          value={typeof value === 'string' ? value : null}
+          onChange={onChange}
+          label={label}
+          nullLabel={nullLabel}
+          disabled={disabled}
+        />
+      );
+      break;
+    case 'account':
+      widget = (
+        <AccountPicker value={value} multiple={!!c.multiple} onChange={onChange} label={label} disabled={disabled} />
+      );
+      break;
+    case 'node':
+      widget = <NodePicker value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'project':
+      widget = <ProjectPicker value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'timezone':
+      widget = (
+        <SelectBox
+          value={typeof value === 'string' ? value : ''}
+          options={['', ...timezones()]}
+          labels={{ '': nullLabel }}
+          onChange={(v) => onChange(v || null)}
+          label={label}
+          disabled={disabled}
+        />
+      );
+      break;
+    case 'json':
+      widget = <JsonInput value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'text':
+      widget = (
+        <TextBox
+          value={typeof value === 'string' ? value : ''}
+          onChange={fromText}
+          label={label}
+          placeholder={value === null ? nullLabel : meta.example}
+          multiline={!!c.multiline}
+          disabled={disabled}
+        />
+      );
+      break;
+  }
+  // A nullable key whose control cannot express "empty": an explicit on/off in front (off = null).
+  if (nullable && !EMPTY_IS_NULL.has(c.kind) && c.kind !== 'switch') {
+    const on = value !== null && value !== undefined;
+    const dflt = valueAtPath(DEFAULT_CONFIG, path);
+    return (
+      <span data-control={c.kind} className="flex min-w-0 flex-wrap items-center gap-2">
+        <Toggle
+          on={on}
+          label={`${label}: set`}
+          disabled={disabled}
+          onChange={(v) => onChange(v ? firstValue(c, dflt) : null)}
+        />
+        {on ? widget : <span className="text-[12px] text-tx3">{nullLabel}</span>}
+      </span>
+    );
+  }
+  return (
+    <span data-control={c.kind} className="flex min-w-0 flex-wrap items-center gap-2">
+      {widget}
+    </span>
+  );
+}
+
+// ── The row ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+const EFFECT: Record<SettingMeta['effect'], string> = {
+  immediate: 'immediately',
+  next_run: 'from the next run',
+  restart: 'after a master restart',
+};
+
+const LAYER_TONE: Record<ConfigLayer, 'tx3' | 'blue' | 'yellow' | 'teal'> = {
+  default: 'tx3',
+  global: 'tx3',
+  project: 'blue',
+  mode: 'yellow',
+  task: 'teal',
+};
+
+/** Outlined micro badge: global/default tx3, project blue, mode yellow, task teal (DESIGN §4 `ProvenanceBadge`). */
+export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
+  const c = `var(--${LAYER_TONE[source]})`;
+  return (
+    <span
+      className="inline-flex h-[16px] shrink-0 items-center rounded-[3px] border px-1 text-[10px] font-bold tracking-[.04em] uppercase"
+      style={{ color: c, borderColor: `color-mix(in srgb, ${c} 55%, transparent)` }}
+    >
+      {source}
+    </span>
+  );
+}
+
+export type SettingEdit = { kind: 'set'; value: unknown } | { kind: 'reset' };
+
+/**
+ * One setting: label, key, help, provenance, the control and Reset. Changes go to `onEdit` (staged by the page's
+ * Save bar); a value the schema refuses stays local with the schema's message.
+ */
+export function SettingField({
+  row,
+  layer,
+  edit,
+  serverError,
+  selected = false,
+  onSelect,
+  onEdit,
+  onUndo,
+  ctx = NO_CONTEXT,
+}: {
+  row: ConfigRow;
+  /** The layer this page edits. */
+  layer: 'global' | 'project';
+  edit: SettingEdit | undefined;
+  serverError?: string | undefined;
+  selected?: boolean;
+  onSelect?: (() => void) | undefined;
+  onEdit: (edit: SettingEdit) => void;
+  onUndo: () => void;
+  ctx?: SettingContext;
+}) {
+  const meta = resolveSetting(row.path, row.value);
+  const [help, setHelp] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const own = row.source === layer;
+  const lower = row.overridden.at(-1);
+  const value = edit ? (edit.kind === 'set' ? edit.value : lower?.value) : row.value;
+  const readOnly = isReadOnly(row.path);
+  const dflt = valueAtPath(DEFAULT_CONFIG, row.path);
+  const change = (v: unknown) => {
+    const err = validateSetting(row.path, v);
+    setError(err);
+    if (err) return;
+    if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
+    else onEdit({ kind: 'set', value: v });
+  };
+  const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
+  const danger = meta.risk === 'dangerous';
+  const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
+  const shownError = error ?? serverError;
+  return (
+    <li
+      data-setting={row.path}
+      className={`flex flex-col gap-1.5 px-4 py-2.5 ${selected ? 'bg-s2' : ''}`}
+      style={
+        edit
+          ? { boxShadow: 'inset 3px 0 0 var(--ac)' }
+          : danger
+            ? { boxShadow: 'inset 3px 0 0 color-mix(in srgb, var(--red) 70%, transparent)' }
+            : undefined
+      }
+    >
+      <div className="flex min-w-0 items-start gap-2">
+        <div className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {onSelect ? (
+              <button
+                type="button"
+                onClick={onSelect}
+                aria-expanded={selected}
+                className="min-w-0 truncate text-left text-[13px] text-tx hover:underline"
+                title={`${row.path} — where the value comes from`}
+              >
+                {meta.label}
+              </button>
+            ) : (
+              <span className="min-w-0 truncate text-[13px] text-tx">{meta.label}</span>
+            )}
+            <button
+              type="button"
+              aria-label={`Help: ${meta.label}`}
+              aria-expanded={help}
+              onClick={() => setHelp((h) => !h)}
+              className={`inline-flex size-5 shrink-0 items-center justify-center rounded text-tx3 hover:text-tx max-md:size-8 ${help ? 'text-tx' : ''}`}
+            >
+              <CircleHelp size={13} aria-hidden="true" />
+            </button>
+            {danger ? (
+              <Pill tone="red">dangerous</Pill>
+            ) : meta.risk === 'careful' ? (
+              <Pill tone="yellow">careful</Pill>
+            ) : null}
+          </span>
+          <span className="truncate font-mono text-[11px] text-tx3">{row.path}</span>
+        </div>
+        <span className="flex shrink-0 items-center gap-1.5">
+          {row.env_override ? <Pill tone="yellow">env</Pill> : null}
+          <ProvenanceBadge source={source} />
+          {edit ? (
+            <Button onClick={onUndo}>Undo</Button>
+          ) : own && !readOnly ? (
+            <Button onClick={() => onEdit({ kind: 'reset' })} title={resetLabel}>
+              Reset
+            </Button>
+          ) : null}
+        </span>
+      </div>
+      {readOnly ? (
+        <span className="flex items-center gap-2 text-[12px]">
+          <span className="font-mono text-tx">{displayValue(row.path, row.value)}</span>
+          <Link to="/settings/security" className="text-blue hover:underline">
+            Danger zone
+          </Link>
+        </span>
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <SettingInput path={row.path} meta={meta} value={value} onChange={change} ctx={ctx} />
+          {own && !edit && lower && showValue(lower.value) !== showValue(row.value) ? (
+            <span
+              className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
+              title={`${lower.source} value`}
+            >
+              {displayValue(row.path, lower.value)}
+            </span>
+          ) : null}
+        </div>
+      )}
+      {row.env_override ? (
+        <p className="text-[12px] font-semibold text-yellow">
+          {`Overridden by the environment (${row.env_override.name}): ${showValue(row.env_override.value)} — the stored value has no effect.`}
+        </p>
+      ) : null}
+      {shownError ? <p className="text-[12px] text-red">{shownError}</p> : null}
+      {help ? (
+        <section
+          aria-label={`About ${meta.label}`}
+          className="flex flex-col gap-1.5 rounded-md border border-bd bg-s1 px-3 py-2 text-[12px] text-tx2"
+        >
+          {meta.description ? <p className="text-[13px] text-tx">{meta.description}</p> : null}
+          <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-0.5 max-md:grid-cols-1">
+            <dt className="text-tx3">Default</dt>
+            <dd className="font-mono break-all">{displayValue(row.path, dflt)}</dd>
+            <dt className="text-tx3">Takes effect</dt>
+            <dd>{EFFECT[meta.effect]}</dd>
+            {meta.example ? (
+              <>
+                <dt className="text-tx3">Example</dt>
+                <dd className="font-mono break-all">{meta.example}</dd>
+              </>
+            ) : null}
+            {meta.related?.length ? (
+              <>
+                <dt className="text-tx3">Related</dt>
+                <dd className="flex flex-wrap gap-x-2">
+                  {meta.related.map((r) => (
+                    <span key={r} className="font-mono">
+                      {r}
+                    </span>
+                  ))}
+                </dd>
+              </>
+            ) : null}
+            <dt className="text-tx3">Value from</dt>
+            <dd className="flex flex-wrap items-center gap-1.5">
+              {[...row.overridden, { source: row.source, value: row.value }].map((c, i, all) => (
+                <span key={`${c.source}-${i}`} className="inline-flex items-center gap-1">
+                  <ProvenanceBadge source={c.source} />
+                  <span className={`font-mono ${i === all.length - 1 ? 'text-ac' : 'text-tx3 line-through'}`}>
+                    {displayValue(row.path, c.value)}
+                  </span>
+                </span>
+              ))}
+            </dd>
+          </dl>
+        </section>
+      ) : null}
+    </li>
+  );
+}

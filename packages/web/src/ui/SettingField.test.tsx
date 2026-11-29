@@ -1,0 +1,139 @@
+// Schema-driven setting controls (task 547): every registry key renders its control, never a raw text field unless
+// the metadata says text; help, reset, provenance and the pure helpers.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { DEFAULT_CONFIG, settingsIndex, valueAtPath } from '@vibem/shared';
+import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import type { ConfigRow } from './config.js';
+import { describeCron, resolveSetting, SettingField, SettingInput, splitDuration } from './SettingField.js';
+
+const wrap = (node: ReactNode) =>
+  renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <StaticRouter location="/settings">{node}</StaticRouter>
+    </QueryClientProvider>,
+  );
+
+/** `<input …>` tags that are free text: no type/`type="text"`, not a combobox, chip adder or cron box. */
+function rawTextInputs(html: string): string[] {
+  return (html.match(/<input[^>]*>/g) ?? []).filter((tag) => {
+    const type = /type="([^"]+)"/.exec(tag)?.[1] ?? 'text';
+    if (type !== 'text') return false;
+    return !/role="combobox"|data-role="chip-input"|role="textbox"/.test(tag);
+  });
+}
+
+describe('SettingInput over the metadata registry', () => {
+  it('renders the metadata control for every key; free text and JSON only where the metadata says so', () => {
+    const ctx = { valueOf: (p: string) => valueAtPath(DEFAULT_CONFIG, p) };
+    for (const e of settingsIndex()) {
+      const value = e.default;
+      const html = wrap(
+        <SettingInput path={e.path} meta={e.meta} value={value} onChange={() => undefined} ctx={ctx} />,
+      );
+      expect(html, e.path).toContain(`data-control="${e.meta.control.kind}"`);
+      if (e.meta.control.kind !== 'text') expect(rawTextInputs(html), e.path).toEqual([]);
+      // JSON never shows as an open text area by default: only behind "Edit as JSON".
+      if (e.meta.control.kind !== 'text') expect(html, e.path).not.toContain('<textarea');
+    }
+  });
+
+  it('picks widgets by kind: switch, segmented, dropdown, slider, duration, time, chips, effort per provider', () => {
+    const at = (path: string, value: unknown = valueAtPath(DEFAULT_CONFIG, path), provider = 'claude') =>
+      wrap(
+        <SettingInput
+          path={path}
+          meta={resolveSetting(path, value)}
+          value={value}
+          onChange={() => undefined}
+          ctx={{ valueOf: (p) => (p.endsWith('.provider') ? provider : valueAtPath(DEFAULT_CONFIG, p)) }}
+        />,
+      );
+    expect(at('require_test_verification')).toContain('role="switch"');
+    expect(at('limits.on_limit')).toMatch(/role="radiogroup"|<select/);
+    expect(at('controller.refresh_after_tokens')).toContain('type="range"');
+    expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);
+    expect(at('notifications.digest')).toContain('type="time"');
+    expect(at('schedule.quiet_hours')).toContain('type="time"');
+    const effort = at('modes.dev.effort');
+    expect(effort).toContain('>max</option>');
+    expect(effort).not.toContain('>ultra</option>');
+    expect(at('modes.dev.effort', 'medium', 'codex')).toContain('>ultra</option>');
+    expect(at('modes.dev.model')).toContain('claude-sonnet-5-5');
+    expect(at('model_policy.rules')).toContain('Edit as JSON');
+    // A nullable number: an explicit on/off in front, "off" shows the null label.
+    expect(at('budget.daily_usd', null)).toMatch(/role="switch" aria-checked="false"/);
+  });
+});
+
+describe('SettingField', () => {
+  const row = (r: Partial<ConfigRow> & { path: string; value: unknown }): ConfigRow => ({
+    source: 'default',
+    overridden: [],
+    ...r,
+  });
+  const field = (r: ConfigRow, layer: 'global' | 'project' = 'global') =>
+    wrap(
+      <ul>
+        <SettingField row={r} layer={layer} edit={undefined} onEdit={() => undefined} onUndo={() => undefined} />
+      </ul>,
+    );
+
+  it('human label, mono key, help button, provenance; Reset only for this layer’s override', () => {
+    const html = field(row({ path: 'modes.dev.effort', value: 'medium' }));
+    expect(html).toContain('Effort (dev runs)');
+    expect(html).toContain('modes.dev.effort');
+    expect(html).toContain('aria-label="Help: Effort (dev runs)"');
+    expect(html).toContain('>default</span>');
+    expect(html).not.toContain('>Reset</button>');
+    const own = field(
+      row({
+        path: 'modes.dev.effort',
+        value: 'high',
+        source: 'project',
+        overridden: [{ source: 'default', value: 'medium' }],
+      }),
+      'project',
+    );
+    expect(own).toContain('title="Reset to inherited"');
+    expect(own).toMatch(/line-through[^>]*>medium/);
+  });
+
+  it('dangerous settings are marked; env overrides are called out; Danger-zone keys are read-only', () => {
+    expect(field(row({ path: 'docker_in_run.enabled', value: false }))).toContain('>dangerous<');
+    const env = field(
+      row({ path: 'cluster.scheduler', value: true, env_override: { name: 'VIBEM_SCHEDULER_LOCK', value: false } }),
+    );
+    expect(env).toContain('Overridden by the environment (VIBEM_SCHEDULER_LOCK)');
+    const ro = field(row({ path: 'controllers.allow_approvals', value: false }));
+    expect(ro).toContain('Danger zone');
+    expect(ro).not.toContain('role="switch"');
+  });
+});
+
+describe('helpers', () => {
+  it('splitDuration picks the largest whole unit', () => {
+    expect(splitDuration(120, 'minutes')).toEqual({ amount: 2, unit: 'h' });
+    expect(splitDuration(1440, 'minutes')).toEqual({ amount: 1, unit: 'd' });
+    expect(splitDuration(90, 'minutes')).toEqual({ amount: 90, unit: 'm' });
+    expect(splitDuration(48, 'hours')).toEqual({ amount: 2, unit: 'd' });
+    expect(splitDuration(0, 'minutes')).toEqual({ amount: 0, unit: 'm' });
+  });
+
+  it('describeCron reads common schedules', () => {
+    expect(describeCron('0 2 * * *')).toBe('every day at 02:00');
+    expect(describeCron('30 9 * * 1-5')).toBe('weekdays at 09:30');
+    expect(describeCron('*/15 * * * *')).toBe('every 15 minutes');
+    expect(describeCron('0 3 * * 0')).toBe('every Sunday at 03:00');
+    expect(describeCron('0 0 1,15 * *')).toBeNull();
+  });
+
+  it('unknown keys get a control guessed from the value', () => {
+    expect(resolveSetting('x.y', true).control.kind).toBe('switch');
+    expect(resolveSetting('x.y', 3).control.kind).toBe('number');
+    expect(resolveSetting('x.y', ['a']).control.kind).toBe('chips');
+    expect(resolveSetting('x.y', { a: 1 }).control.kind).toBe('json');
+  });
+});

@@ -13,39 +13,17 @@ import { Button } from '../pages/controls.js';
 import {
   buildPatch,
   displayValue,
-  editText,
-  isReadOnly,
   keyLabel,
-  parseValue,
   configFieldErrors,
   showValue,
-  type ConfigLayer,
   type ConfigRow,
   type PendingEdit,
 } from './config.js';
-import { Card, CardHeader, SCROLL_FADE, toneVar, type Tone } from './kit.js';
+import { Card, CardHeader, SCROLL_FADE } from './kit.js';
+import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
 
-const LAYER_TONE: Record<ConfigLayer, Tone> = {
-  default: 'tx3',
-  global: 'tx3',
-  project: 'blue',
-  mode: 'yellow',
-  task: 'teal',
-};
-
-/** Outlined micro badge: global/default tx3, project blue, mode yellow, task teal. */
-export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
-  const c = toneVar(LAYER_TONE[source]);
-  return (
-    <span
-      className="inline-flex h-[16px] shrink-0 items-center rounded-[3px] border px-1 text-[10px] font-bold tracking-[.04em] uppercase"
-      style={{ color: c, borderColor: `color-mix(in srgb, ${c} 55%, transparent)` }}
-    >
-      {source}
-    </span>
-  );
-}
+export { ProvenanceBadge } from './SettingField.js';
 
 /** 150–200 px vertical list of settings sections; a horizontal scroller on phones. */
 export function SettingsSubNav<K extends string>({
@@ -95,6 +73,7 @@ export function SettingsSubNav<K extends string>({
 
 export function ConfigTable({
   rows,
+  allRows = rows,
   layer,
   pending,
   selected,
@@ -104,6 +83,8 @@ export function ConfigTable({
   errors,
 }: {
   rows: readonly ConfigRow[];
+  /** Every row of the document (a model picker reads its provider from another section). */
+  allRows?: readonly ConfigRow[];
   /** The layer this page edits. */
   layer: 'global' | 'project';
   pending: ReadonlyMap<string, PendingEdit>;
@@ -114,175 +95,33 @@ export function ConfigTable({
   onUndo: (path: string) => void;
   errors?: ReadonlyMap<string, string>;
 }) {
-  const [editing, setEditing] = useState<string | null>(null);
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
+  const ctx: SettingContext = {
+    valueOf: (path) => {
+      const p = pending.get(path);
+      const row = allRows.find((r) => r.path === path);
+      if (p?.kind === 'set') return p.value;
+      if (p?.kind === 'reset') return row?.overridden.at(-1)?.value;
+      return row?.value;
+    },
+  };
   return (
     <ul className="divide-y divide-bd" aria-label="Config keys">
       {rows.map((r) => (
-        <ConfigRowView
+        <SettingField
           key={r.path}
           row={r}
           layer={layer}
           edit={pending.get(r.path)}
-          error={pending.has(r.path) ? errors?.get(r.path) : undefined}
+          serverError={pending.has(r.path) ? errors?.get(r.path) : undefined}
           selected={selected === r.path}
-          editing={editing === r.path}
           onSelect={() => onSelect(selected === r.path ? null : r.path)}
-          onStartEdit={() => {
-            onSelect(r.path);
-            setEditing(r.path);
-          }}
-          onDone={(edit) => {
-            setEditing(null);
-            if (edit) onEdit(r.path, edit);
-          }}
+          onEdit={(edit) => onEdit(r.path, edit)}
           onUndo={() => onUndo(r.path)}
+          ctx={ctx}
         />
       ))}
     </ul>
-  );
-}
-
-function ConfigRowView({
-  row,
-  layer,
-  edit,
-  error,
-  selected,
-  editing,
-  onSelect,
-  onStartEdit,
-  onDone,
-  onUndo,
-}: {
-  row: ConfigRow;
-  layer: 'global' | 'project';
-  edit: PendingEdit | undefined;
-  error?: string | undefined;
-  selected: boolean;
-  editing: boolean;
-  onSelect: () => void;
-  onStartEdit: () => void;
-  onDone: (edit: PendingEdit | null) => void;
-  onUndo: () => void;
-}) {
-  const own = row.source === layer;
-  const readOnly = isReadOnly(row.path);
-  const lower = row.overridden.at(-1);
-  const show = (v: unknown) => displayValue(row.path, v);
-  return (
-    <li
-      className={`flex flex-col gap-1.5 px-4 py-2 ${selected ? 'bg-s2' : ''}`}
-      style={edit ? { boxShadow: 'inset 3px 0 0 var(--ac)' } : undefined}
-    >
-      <div className="flex min-w-0 items-center gap-3 max-md:flex-wrap max-md:gap-x-2 max-md:gap-y-1">
-        <button
-          type="button"
-          onClick={onSelect}
-          aria-expanded={selected}
-          className="group flex min-w-0 flex-1 flex-col text-left max-md:basis-full"
-          title={`${row.path} — explain`}
-        >
-          <span className="truncate text-[13px] text-tx group-hover:underline">{keyLabel(row.path)}</span>
-          <span className="truncate font-mono text-[11px] text-tx3">{row.path}</span>
-        </button>
-        <span className="flex max-w-[60%] min-w-0 items-center justify-end gap-2 max-md:max-w-full max-md:flex-1 max-md:justify-start">
-          {edit ? (
-            <span className="min-w-0 truncate font-mono text-[12px] text-ac">
-              {edit.kind === 'reset' ? `reset → ${show(lower?.value)}` : show(edit.value)}
-            </span>
-          ) : (
-            <>
-              <span className="min-w-0 truncate font-mono text-[12px] text-tx" title={showValue(row.value)}>
-                {show(row.value)}
-              </span>
-              {/* An override equal to the lower value strikes nothing out ("always always", task 355). */}
-              {own && lower && showValue(lower.value) !== showValue(row.value) ? (
-                <span className="min-w-0 shrink-[4] truncate font-mono text-[11px] text-tx3 line-through max-md:hidden">
-                  {show(lower.value)}
-                </span>
-              ) : null}
-            </>
-          )}
-          <ProvenanceBadge source={edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source} />
-        </span>
-        <span className="flex shrink-0 gap-1">
-          {edit ? (
-            <Button onClick={onUndo}>Undo</Button>
-          ) : readOnly ? (
-            <span className="px-1 text-[11px] text-tx3">Danger zone</span>
-          ) : (
-            <>
-              <Button onClick={onStartEdit}>Override</Button>
-              {own ? <Button onClick={() => onDone({ kind: 'reset' })}>Reset</Button> : null}
-            </>
-          )}
-        </span>
-      </div>
-      {error ? <p className="text-[12px] text-red">{error}</p> : null}
-      {editing ? <ValueEditor row={row} onDone={onDone} /> : null}
-      {selected && !editing ? (
-        // Below lg the side Explain card is hidden: the provenance shows right under the key (task 349).
-        <section className="rounded-md border border-bd bg-s1 lg:hidden" aria-label={`Explain ${row.path}`}>
-          <ExplainPanel row={row} compact />
-        </section>
-      ) : null}
-    </li>
-  );
-}
-
-function ValueEditor({ row, onDone }: { row: ConfigRow; onDone: (edit: PendingEdit | null) => void }) {
-  const [text, setText] = useState(editText(row.value));
-  const parsed = parseValue(text, row.value);
-  const multiline = row.value !== null && typeof row.value === 'object';
-  const field =
-    'w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[12px] text-tx placeholder:text-tx3 hover:border-tx3';
-  const apply = () => parsed.ok && onDone({ kind: 'set', value: parsed.value });
-  return (
-    <form
-      className="flex flex-col gap-1.5"
-      onSubmit={(e) => {
-        e.preventDefault();
-        apply();
-      }}
-    >
-      {typeof row.value === 'boolean' ? (
-        <select
-          aria-label={`Value of ${row.path}`}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          className={`${field} h-8 max-md:h-11`}
-        >
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
-      ) : multiline ? (
-        <textarea
-          aria-label={`Value of ${row.path}`}
-          value={text}
-          rows={Math.min(10, Math.max(3, text.split('\n').length))}
-          onChange={(e) => setText(e.target.value)}
-          className={`${field} py-2`}
-        />
-      ) : (
-        <input
-          aria-label={`Value of ${row.path}`}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          className={`${field} h-8 max-md:h-11`}
-          autoFocus
-        />
-      )}
-      <div className="flex items-center gap-2">
-        <span className="flex-1 text-[12px] text-tx3">
-          {parsed.ok ? 'Pending until you save.' : <span className="text-red">{`Expected ${parsed.error}.`}</span>}
-        </span>
-        <Button onClick={() => onDone(null)}>Cancel</Button>
-        <Button type="submit" kind="primary" disabled={!parsed.ok}>
-          Apply
-        </Button>
-      </div>
-    </form>
   );
 }
 
@@ -453,6 +292,7 @@ export function ConfigSectionPanel({
         />
         <ConfigTable
           rows={rows}
+          allRows={allRows}
           layer={layer}
           pending={editing.pending}
           selected={editing.selected}

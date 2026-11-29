@@ -153,14 +153,16 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('title="Project overrides">1</span>');
   });
 
-  it('a config section: effective value, provenance, struck-through lower value, Override/Reset', () => {
+  it('a config section: setting controls with provenance, struck-through lower value, Reset (task 547)', () => {
     const html = render('/projects/shop/settings?section=models');
     expect(html).toContain('modes.dev.model');
-    expect(html).toContain('claude-sonnet-5-5');
-    expect(html).toMatch(/line-through[^"]*">claude-opus-5-5/);
+    expect(html).toContain('Model (dev runs)');
+    expect(html).toMatch(/role="combobox"[^>]*value="claude-sonnet-5-5"|value="claude-sonnet-5-5"[^>]*role="combobox"/);
+    expect(html).toMatch(/line-through[^>]*>claude-opus-5-5/);
     expect(html).toContain('>project</span>');
-    expect(html).toContain('>Reset</button>');
-    expect(html).toContain('>Override</button>');
+    expect(html).toContain('title="Reset to inherited"');
+    expect(html).toContain('data-control="effort"');
+    expect(html).not.toContain('>Override</button>');
     expect(html).toContain('Select a key to see where its value comes from');
     expect(html).not.toContain('budget.daily_usd');
   });

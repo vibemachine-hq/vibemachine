@@ -223,7 +223,7 @@ export function Secrets({
 }
 
 /** Add or replace a secret: name (fixed when replacing), write-only value, scope (global or projects). */
-function SecretDialog({
+export function SecretDialog({
   project,
   existing,
   replacing,
