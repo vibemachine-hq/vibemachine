@@ -1836,12 +1836,15 @@ export const routes = defineRoutes({
   deleteMcp: {
     method: 'DELETE',
     path: '/mcp/:name',
-    summary: 'Remove an owner-defined MCP server (built-ins can only be disabled)',
+    summary:
+      'Remove an owner-defined MCP server (built-ins can only be disabled). Reports the auto-created secrets it ' +
+      'leaves unused; `delete_secret=true` deletes them',
     tags: ['mcp'],
     scopes: [O, CG],
     destructive: true,
     params: z.object({ name: NonEmptyString }),
-    response: OkResponse,
+    query: z.object({ delete_secret: QueryFlag.optional() }),
+    response: OkResponse.extend(UnusedSecrets.shape),
   },
   listBrowsers: {
     method: 'GET',

@@ -5,7 +5,7 @@
  * with tools and tokens, Install for node-installable servers, Delete for custom ones. Built-ins keep their command.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { McpCheckList, McpServer, Secret } from '@vibem/shared';
+import type { McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
@@ -14,6 +14,7 @@ import { Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
+import { SecretField } from '../../ui/SecretField.js';
 import {
   createBody,
   formProblems,
@@ -30,6 +31,7 @@ import {
   TRANSPORTS,
   WORK_MODES,
   type McpForm,
+  type PendingSecret,
 } from './model.js';
 
 const input =
@@ -89,6 +91,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
         : api.ops.createMcp({ body: createBody(form) as never }),
     onSuccess: () => {
       done();
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // pasted secrets were created or rotated
       onClose();
     },
   });
@@ -99,10 +102,21 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
   const install = useMutation({
     mutationFn: () => api.ops.installMcp({ params: { name: server!.name }, body: {} }),
   });
+  const [deleteSecrets, setDeleteSecrets] = useState(true);
+  // Secrets auto-created for this server that nothing else uses (inline secrets, task VM-67): offered for deletion.
+  const owned = server ? ownedSecrets(server.name, secrets.data) : [];
   const del = useMutation({
-    mutationFn: () => api.ops.deleteMcp({ params: { name: server!.name } }, { ifVersion: server!.version }),
+    mutationFn: () =>
+      api.ops.deleteMcp(
+        {
+          params: { name: server!.name },
+          ...(owned.length && deleteSecrets ? { query: { delete_secret: true } } : {}),
+        },
+        { ifVersion: server!.version },
+      ),
     onSuccess: () => {
       done();
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY });
       onClose();
     },
   });
@@ -291,13 +305,19 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                   className={area}
                 />
               </Labeled>
-              <SecretField
+              <PairsField
                 label="Environment"
                 hint="KEY=value per line; values: literal, ${RUN_ENV} or {{secret:NAME}} from the vault."
                 value={form.env}
                 onChange={(v) => set('env', v)}
                 secrets={secrets.data ?? []}
                 onPick={(n) => insertSecret('env', n)}
+              />
+              <PasteSecret
+                field="env"
+                server={form.name || server?.name || ''}
+                pending={form.pending}
+                onChange={(p) => set('pending', p)}
               />
             </>
           ) : (
@@ -312,13 +332,19 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
                   className={`${input} font-mono`}
                 />
               </Labeled>
-              <SecretField
+              <PairsField
                 label="Headers"
                 hint="Name: value per line; put tokens in the vault: Authorization: Bearer {{secret:NAME}}."
                 value={form.headers}
                 onChange={(v) => set('headers', v)}
                 secrets={secrets.data ?? []}
                 onPick={(n) => insertSecret('headers', n)}
+              />
+              <PasteSecret
+                field="headers"
+                server={form.name || server?.name || ''}
+                pending={form.pending}
+                onChange={(p) => set('pending', p)}
               />
             </>
           )}
@@ -432,6 +458,21 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
           }
         >
           <p>Projects that enable it in a mode report it as missing until you add it again.</p>
+          {owned.length ? (
+            <label className="mt-3 flex items-start gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deleteSecrets}
+                onChange={(e) => setDeleteSecrets(e.target.checked)}
+              />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {`Also delete ${owned.length === 1 ? 'its secret' : 'its secrets'} `}
+                <span className="font-mono">{owned.join(', ')}</span> from the vault (created from pasted values;
+                nothing else uses {owned.length === 1 ? 'it' : 'them'})
+              </span>
+            </label>
+          ) : null}
           {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
         </Dialog>
       ) : null}
@@ -440,7 +481,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
 }
 
 /** A KEY/value textarea with a vault secret picker that appends a `{{secret:NAME}}` line. */
-function SecretField({
+function PairsField({
   label,
   hint,
   value,
@@ -489,6 +530,120 @@ function SecretField({
         className={area}
       />
       <span className="text-[11px] text-tx3">{hint}</span>
+    </div>
+  );
+}
+
+/** Vault secrets auto-created for MCP server `name` that no other user references. */
+export function ownedSecrets(name: string, secrets: readonly Secret[] | undefined): string[] {
+  return (secrets ?? [])
+    .filter(
+      (s) =>
+        s.created_for === `mcp_server:${name}` &&
+        (s.used_by ?? []).every((u) => u.kind === 'mcp_server' && u.id === name),
+    )
+    .map((s) => s.name);
+}
+
+/**
+ * "Add a secret" for env vars / headers (inline secrets, task VM-67): a name plus the shared SecretField — paste the
+ * value (stored in the vault as `MCP_<SERVER>_<KEY>` on save) or pick an existing secret. Pending entries are listed
+ * until the drawer is saved; for a header, paste e.g. `Bearer <token>` (the scheme stays in the header).
+ */
+function PasteSecret({
+  field,
+  server,
+  pending,
+  onChange,
+}: {
+  field: 'env' | 'headers';
+  server: string;
+  pending: readonly PendingSecret[];
+  onChange: (p: PendingSecret[]) => void;
+}) {
+  const [key, setKey] = useState('');
+  const [value, setValue] = useState<SecretInput | null>(null);
+  const [open, setOpen] = useState(false);
+  const mine = pending.filter((p) => p.field === field);
+  const validKey = field === 'env' ? /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key) : /^[A-Za-z0-9-]{1,128}$/.test(key);
+  const add = () => {
+    if (!validKey || !value) return;
+    const input = typeof value === 'string' ? { secret: value } : value;
+    onChange([...pending.filter((p) => !(p.field === field && p.key === key)), { field, key, input }]);
+    setKey('');
+    setValue(null);
+    setOpen(false);
+  };
+  const label = field === 'env' ? 'environment variable' : 'header';
+  const autoName = (k: string) =>
+    `MCP_${server}_${k}`
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/_+$/, '');
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {mine.length ? (
+        <ul className="flex flex-col gap-1" aria-label={`Secret ${label}s to store`}>
+          {mine.map((p) => (
+            <li
+              key={p.key}
+              className="flex min-w-0 items-center gap-2 rounded-md border border-bd bg-s1 px-2 py-1 text-[12px]"
+            >
+              <KeyRound size={12} className="shrink-0 text-tx3" aria-hidden="true" />
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                <span className="font-mono">{p.key}</span>
+                <span className="text-tx3">
+                  {'value' in p.input
+                    ? ` · pasted value, stored in the vault on save as ${autoName(p.key)}`
+                    : ` · vault secret ${p.input.secret}`}
+                </span>
+              </span>
+              <button
+                type="button"
+                aria-label={`Remove ${p.key}`}
+                className="text-tx3 hover:text-tx"
+                onClick={() => onChange(pending.filter((q) => q !== p))}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {open ? (
+        <div className="flex min-w-0 flex-col gap-2 rounded-md border border-bd p-2">
+          <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx3">
+            {field === 'env' ? 'Variable name' : 'Header name'}
+            <input
+              aria-label={`Secret ${label} name`}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder={field === 'env' ? 'API_KEY' : 'Authorization'}
+              spellCheck={false}
+              className={`${input} font-mono`}
+            />
+          </label>
+          <SecretField
+            label="Secret"
+            value={value}
+            onChange={setValue}
+            placeholder={field === 'env' ? 'Paste the value' : 'Paste e.g. Bearer <token>'}
+          />
+          <span className="flex justify-end gap-1.5">
+            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button kind="primary" disabled={!validKey || !value} onClick={add}>
+              {`Add ${label}`}
+            </Button>
+          </span>
+        </div>
+      ) : (
+        <span>
+          <Button onClick={() => setOpen(true)}>
+            <KeyRound size={13} aria-hidden="true" />
+            {field === 'env' ? 'Add a secret variable' : 'Add a secret header'}
+          </Button>
+        </span>
+      )}
     </div>
   );
 }

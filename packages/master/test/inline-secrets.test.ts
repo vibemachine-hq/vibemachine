@@ -12,7 +12,8 @@ import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/fake.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
-import { SecretVault } from '../src/secrets/index.js';
+import { McpService } from '../src/mcp/index.js';
+import { InlineSecrets, SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
 
 class NamedFake extends FakeGitProvider {
@@ -156,6 +157,134 @@ describe('inline secrets: git provider token (task VM-65)', () => {
     }
     expect(eventsText()).toContain('GITEA_TOKEN_GITEA_LAN');
     expect(logs.length).toBeGreaterThan(0);
+  });
+
+  it('MCP env vars and headers: pasted values become MCP_<SERVER>_<KEY>, rotate, owner only (VM-67)', async () => {
+    const KEY = 'mcp-pasted-api-key-0123456789';
+    const BEARER = 'mcp-pasted-bearer-0123456789';
+    const created = await api('POST', '/mcp', {
+      name: 'search',
+      transport: 'stdio',
+      command: 'search-mcp',
+      env: { API_KEY: { value: KEY }, REGION: 'eu' },
+    });
+    expect(created.statusCode, created.body).toBe(200);
+    expect(created.json().env).toEqual({ API_KEY: '{{secret:MCP_SEARCH_API_KEY}}', REGION: 'eu' });
+    expect(vault.reveal('MCP_SEARCH_API_KEY')).toBe(KEY);
+    const web = await api('POST', '/mcp', {
+      name: 'web',
+      transport: 'http',
+      url: 'https://mcp.example.test/mcp',
+      headers: { Authorization: { value: `Bearer ${BEARER}` } },
+    });
+    expect(web.statusCode, web.body).toBe(200);
+    expect(web.json().headers).toEqual({ Authorization: 'Bearer {{secret:MCP_WEB_AUTHORIZATION}}' });
+    expect(vault.reveal('MCP_WEB_AUTHORIZATION')).toBe(BEARER);
+    expect((await secrets()).find((s) => s.name === 'MCP_SEARCH_API_KEY')).toMatchObject({
+      created_for: 'mcp_server:search',
+      used_by: [{ kind: 'mcp_server', id: 'search', label: 'MCP server search' }],
+    });
+
+    // A new value rotates the same secret; a picked secret becomes a reference.
+    const rotated = await api('PATCH', '/mcp/search', { env: { API_KEY: { value: 'rotated-key-0123456789' } } });
+    expect(rotated.statusCode, rotated.body).toBe(200);
+    expect(rotated.json().env).toEqual({ API_KEY: '{{secret:MCP_SEARCH_API_KEY}}' });
+    expect(vault.reveal('MCP_SEARCH_API_KEY')).toBe('rotated-key-0123456789');
+    await api('POST', '/secrets', { name: 'SHARED_KEY', value: 'shared-value-1234' });
+    const picked = await api('PATCH', '/mcp/web', { headers: { Authorization: { secret: 'SHARED_KEY' } } });
+    expect(picked.json().headers).toEqual({ Authorization: '{{secret:SHARED_KEY}}' });
+
+    // A global controller may write MCP servers (after the owner confirms), but never paste secret values.
+    const service = new McpService({ repos: db.repos, vault, inline: new InlineSecrets(vault) });
+    expect(() =>
+      service.create(
+        { name: 'sneaky', transport: 'stdio', command: 'x', env: { TOKEN: { value: 'ctl-value-0123456789' } } },
+        { actor: 'controller:global', owner: false },
+      ),
+    ).toThrow(/only the owner can store a secret value \(env.TOKEN\)/);
+    expect(vault.list().some((s) => s.name.startsWith('MCP_SNEAKY'))).toBe(false);
+
+    // Removing the server reports / deletes its unused auto-created secrets; web's own secret is unused already.
+    expect((await api('DELETE', '/mcp/web')).json()).toEqual({
+      ok: true,
+      unused_secrets: [],
+      deleted_secrets: [],
+    });
+    expect((await api('POST', '/secrets/cleanup', { dry_run: true })).json().unused_secrets).toEqual([
+      'MCP_WEB_AUTHORIZATION',
+    ]);
+    expect((await api('DELETE', '/mcp/search?delete_secret=true')).json()).toEqual({
+      ok: true,
+      unused_secrets: [],
+      deleted_secrets: ['MCP_SEARCH_API_KEY'],
+    });
+    for (const value of [KEY, BEARER, 'rotated-key-0123456789', 'ctl-value-0123456789']) {
+      expect(eventsText()).not.toContain(value);
+      expect(logs).not.toContain(value);
+    }
+  });
+
+  it('Telegram bot token and ntfy token settings take a pasted value (VM-67)', async () => {
+    const BOT = '123456:telegram-pasted-token-abcdef';
+    const res = await api('PATCH', '/config', {
+      notifications: {
+        telegram: { bot_token_secret: { value: BOT }, chat_id: '42' },
+        ntfy: { token_secret: { value: 'tk_ntfy-pasted-0123456789' } },
+      },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().data.notifications).toMatchObject({
+      telegram: { bot_token_secret: 'TELEGRAM_BOT_TOKEN', chat_id: '42' },
+      ntfy: { token_secret: 'NTFY_TOKEN' },
+    });
+    expect(res.body).not.toContain(BOT);
+    expect(vault.reveal('TELEGRAM_BOT_TOKEN')).toBe(BOT);
+    expect((await secrets()).find((s) => s.name === 'TELEGRAM_BOT_TOKEN')).toMatchObject({
+      created_for: 'setting:notifications.telegram.bot_token_secret',
+      used_by: [
+        {
+          kind: 'setting',
+          id: 'notifications.telegram.bot_token_secret',
+          label: 'setting Telegram bot token',
+        },
+      ],
+    });
+    // A new value rotates the same secret.
+    const again = await api('PATCH', '/config', {
+      notifications: { telegram: { bot_token_secret: { value: '123456:rotated-telegram-token' } } },
+    });
+    expect(again.json().data.notifications.telegram.bot_token_secret).toBe('TELEGRAM_BOT_TOKEN');
+    expect(vault.reveal('TELEGRAM_BOT_TOKEN')).toBe('123456:rotated-telegram-token');
+    // Clearing the setting leaves the secret unused (cleanup offers it); {"secret"} picks one by name.
+    await api('POST', '/secrets', { name: 'MY_NTFY', value: 'tk_my-ntfy-0123456789' });
+    await api('PATCH', '/config', {
+      notifications: { telegram: { bot_token_secret: null }, ntfy: { token_secret: { secret: 'MY_NTFY' } } },
+    });
+    expect((await api('POST', '/secrets/cleanup', { dry_run: true })).json().unused_secrets).toEqual([
+      'NTFY_TOKEN',
+      'TELEGRAM_BOT_TOKEN',
+    ]);
+    for (const value of [BOT, 'tk_ntfy-pasted-0123456789', '123456:rotated-telegram-token']) {
+      expect(eventsText()).not.toContain(value);
+      expect(logs).not.toContain(value);
+    }
+  });
+
+  it('a gate hook HMAC secret takes a pasted value (VM-67)', async () => {
+    const HMAC = 'gate-hmac-pasted-0123456789';
+    const res = await api('PATCH', '/config', {
+      gate_hooks: { deploy: { webhook: 'https://ci.example.test/hook', secret: { value: HMAC } } },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json().data.gate_hooks).toEqual({
+      deploy: { webhook: 'https://ci.example.test/hook', secret: 'GATE_DEPLOY_HMAC' },
+    });
+    expect(vault.reveal('GATE_DEPLOY_HMAC')).toBe(HMAC);
+    expect((await secrets()).find((s) => s.name === 'GATE_DEPLOY_HMAC')?.used_by).toEqual([
+      { kind: 'setting', id: 'gate_hooks.deploy.secret', label: 'gate hook deploy' },
+    ]);
+    expect(eventsText()).not.toContain(HMAC);
+    expect(logs).not.toContain(HMAC);
   });
 
   it('rejects unknown fields next to a value and an empty value', async () => {

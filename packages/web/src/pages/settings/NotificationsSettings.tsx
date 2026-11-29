@@ -10,7 +10,7 @@ import {
   type NotifyEvent,
   type PushSendResult,
   type PushSubscription,
-  type Secret,
+  type SecretInput,
 } from '@vibem/shared';
 import { BellRing, Send, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -21,7 +21,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Segmented, Toggle } from '../controls.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
-import { SECRETS_KEY } from './VaultSettings.js';
+import { SecretField } from '../../ui/SecretField.js';
 
 export const PUSH_KEY = ['push', 'subscriptions'] as const;
 
@@ -344,11 +344,6 @@ const TG = 'notifications.telegram';
 function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
   const on = channels.includes('telegram');
-  const secret = configValue(rows, editing, `${TG}.bot_token_secret`) as string | null | undefined;
-  const secrets = useQuery({
-    queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
-  });
   const test = useMutation({
     mutationFn: () => api.ops.testTelegram({}) as Promise<{ ok: boolean; error: string | null }>,
   });
@@ -397,21 +392,13 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           Send notifications to Telegram
         </label>
         <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-          <label className="flex min-w-0 flex-col gap-1">
-            Bot token (a secret)
-            <select
-              value={secret ?? ''}
-              onChange={(e) => stageValue(rows, editing, `${TG}.bot_token_secret`, e.target.value || null)}
-              className="h-10 w-full rounded-md border border-bd bg-bg px-3 font-mono text-[13px] text-tx"
-            >
-              <option value="">{secrets.isPending ? 'Loading…' : 'Pick a secret…'}</option>
-              {(secrets.data ?? []).map((x) => (
-                <option key={x.name} value={x.name}>
-                  {x.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${TG}.bot_token_secret`}
+            label="Bot token"
+            placeholder="Paste the token from @BotFather"
+          />
           <label className="flex min-w-0 flex-col gap-1">
             Chat id
             <TextKey
@@ -426,9 +413,9 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           </label>
         </div>
         <p className="text-tx3">
-          Create a bot with @BotFather, store its token under Secrets, send your bot a message, and put your chat id
-          here (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with
-          text. Approvals take a button (see Approvals from notifications).
+          Create a bot with @BotFather, paste its token above, send your bot a message, and put your chat id here
+          (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with text.
+          Approvals take a button (see Approvals from notifications).
         </p>
       </div>
     </Card>
@@ -486,12 +473,7 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
   const on = channels.includes('ntfy');
   const server = configValue(rows, editing, `${NT}.server`) as string | undefined;
   const topic = configValue(rows, editing, `${NT}.topic`) as string | null | undefined;
-  const secret = configValue(rows, editing, `${NT}.token_secret`) as string | null | undefined;
   const uiUrl = configValue(rows, editing, 'notifications.ui_url') as string | null | undefined;
-  const secrets = useQuery({
-    queryKey: SECRETS_KEY,
-    queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
-  });
   const test = useMutation({
     mutationFn: () => api.ops.testNtfy({}) as Promise<{ ok: boolean; error: string | null }>,
   });
@@ -573,21 +555,15 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
             ) : null}
           </label>
         </div>
-        <label className="flex min-w-0 flex-col gap-1 md:max-w-[50%]">
-          Access token (a secret, for a protected server)
-          <select
-            value={secret ?? ''}
-            onChange={(e) => stageValue(rows, editing, `${NT}.token_secret`, e.target.value || null)}
-            className="h-10 w-full rounded-md border border-bd bg-bg px-3 font-mono text-[13px] text-tx"
-          >
-            <option value="">none</option>
-            {(secrets.data ?? []).map((x) => (
-              <option key={x.name} value={x.name}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="md:max-w-[50%]">
+          <SecretSetting
+            rows={rows}
+            editing={editing}
+            path={`${NT}.token_secret`}
+            label="Access token (for a protected server)"
+            placeholder="Paste the ntfy access token"
+          />
+        </div>
         {publicServer ? (
           <p className="text-yellow">
             On the public ntfy.sh anyone who knows the topic can read it — keep it long and random, or run your own
@@ -613,6 +589,58 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
       <NtfyCard rows={rows} editing={editing} />
       <RoutingCard rows={rows} editing={editing} />
       <ApprovalsCard rows={rows} editing={editing} />
+    </div>
+  );
+}
+
+/**
+ * A secret-name setting edited with the shared SecretField (inline secrets, task VM-67): a pasted value is staged as
+ * `{"value"}` and stored in the vault by the master on Save; a picked secret is staged as its name; Remove clears it.
+ */
+function SecretSetting({
+  rows,
+  editing,
+  path,
+  label,
+  placeholder,
+}: {
+  rows: readonly ConfigRow[];
+  editing: ConfigEditing;
+  path: string;
+  label: string;
+  placeholder: string;
+}) {
+  const stored = rows.find((r) => r.path === path)?.value;
+  const current = typeof stored === 'string' && stored ? stored : null;
+  const staged = editing.pending.get(path);
+  const value: SecretInput | null =
+    staged?.kind === 'set' && staged.value !== null && typeof staged.value === 'object'
+      ? (staged.value as SecretInput)
+      : staged?.kind === 'set' && typeof staged.value === 'string'
+        ? { secret: staged.value }
+        : null;
+  const cleared = staged?.kind === 'set' && staged.value === null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <SecretField
+        label={label}
+        current={cleared ? null : current}
+        value={value}
+        placeholder={placeholder}
+        onChange={(v) => {
+          if (v === null) editing.undo(path);
+          else stageValue(rows, editing, path, typeof v === 'string' ? v : 'secret' in v ? v.secret : v);
+        }}
+      />
+      {current && !cleared ? (
+        <span>
+          <Button
+            onClick={() => stageValue(rows, editing, path, null)}
+          >{`Remove ${label.split(' (')[0]!.toLowerCase()}`}</Button>
+        </span>
+      ) : cleared ? (
+        <span className="text-[12px] text-tx3">Removed on save (the vault secret stays; Settings › Secrets).</span>
+      ) : null}
     </div>
   );
 }

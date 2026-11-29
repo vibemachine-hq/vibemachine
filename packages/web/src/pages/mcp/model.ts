@@ -2,7 +2,7 @@
  * MCP management (task 138, SPEC §13, DESIGN `McpRow` / MCP drawer / project switch matrix): pure helpers — the kind
  * pill of a catalog entry, cost colouring, the edit form ⇄ API body, `KEY=value` lists, and the per-mode lists.
  */
-import type { McpCheck, McpServer, McpServerCreate, McpServerPatch } from '@vibem/shared';
+import type { McpCheck, McpServer, McpServerCreate, McpServerPatch, SecretInput } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
 export const MCP_KEY = ['mcp', 'list'] as const;
@@ -106,6 +106,28 @@ export interface McpForm {
   modes: string[];
   enabled: boolean;
   notes: string;
+  /**
+   * Env vars / headers whose secret is pasted or picked in the drawer (inline secrets, task VM-67): sent as
+   * `{"value"}` / `{"secret"}`, stored by the master as `{{secret:…}}`. They override a same-named text line.
+   */
+  pending: PendingSecret[];
+}
+
+export interface PendingSecret {
+  field: 'env' | 'headers';
+  key: string;
+  input: Exclude<SecretInput, string>;
+}
+
+/** The text pairs plus the pending secrets of `field` (pending entries win). */
+function withPending(
+  f: McpForm,
+  field: 'env' | 'headers',
+  map: Record<string, string>,
+): Record<string, string | SecretInput> {
+  const out: Record<string, string | SecretInput> = { ...map };
+  for (const p of f.pending) if (p.field === field) out[p.key] = p.input;
+  return out;
 }
 
 export function mcpForm(s?: McpServer): McpForm {
@@ -127,6 +149,7 @@ export function mcpForm(s?: McpServer): McpForm {
     modes: [...(s?.default_modes ?? [])],
     enabled: s?.enabled ?? true,
     notes: s?.notes ?? '',
+    pending: [],
   };
 }
 
@@ -172,9 +195,9 @@ function fields(f: McpForm): McpServerPatch {
           .map((a) => a.trim())
           .filter(Boolean)
       : [],
-    env: parsePairs(f.env).map,
+    env: withPending(f, 'env', parsePairs(f.env).map) as McpServerPatch['env'],
     url: stdio ? null : f.url.trim(),
-    headers: stdio ? {} : parsePairs(f.headers, ':').map,
+    headers: stdio ? {} : (withPending(f, 'headers', parsePairs(f.headers, ':').map) as McpServerPatch['headers']),
     install:
       stdio && f.installKind
         ? {

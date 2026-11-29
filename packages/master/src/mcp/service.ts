@@ -24,6 +24,8 @@ import {
   type McpServer,
   type McpServerCreate,
   type McpServerPatch,
+  type McpValueInput,
+  type UnusedSecrets,
   type Project,
   type Provider,
   type RunMode,
@@ -40,7 +42,7 @@ import type { McpServerInput } from '../db/repositories/schedules.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { JobRunner } from '../jobs/index.js';
-import type { SecretVault } from '../secrets/index.js';
+import { ownerKey, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 import { parseMcpImport } from './import.js';
 import type { NodeMcpCheckResult } from '../nodes/service.js';
 
@@ -87,8 +89,20 @@ export interface McpServiceDeps {
   now?: () => number;
   /** Needed for writes: `{{secret:…}}` must exist; import stores detected secrets. */
   vault?: SecretVault;
+  /** Turns `{"value"}` env/header inputs into auto-created vault secrets (inline secrets, task VM-67). */
+  inline?: InlineSecrets;
   events?: EventBus;
 }
+
+/** Who writes an entry: the audit actor, and whether it may paste secret values (owner only, task VM-67). */
+export interface McpWriter {
+  actor: string;
+  owner: boolean;
+}
+const OWNER: McpWriter = { actor: 'owner', owner: true };
+
+/** `{{secret:NAME}}` anywhere in a stored value → NAME (the first one). */
+const SECRET_REF_ONE = /\{\{secret:([A-Za-z_][A-Za-z0-9_]*)\}\}/;
 
 /** Env/header keys whose literal values are secrets. */
 const SECRET_KEY =
@@ -138,25 +152,83 @@ export class McpService {
   }
 
   /** `POST /mcp` — an owner-defined server. */
-  create(input: McpServerCreate): McpServer {
+  create(input: McpServerCreate, writer: McpWriter = OWNER): McpServer {
     if (this.repos.mcpCatalog.get(input.name)) throw HttpError.conflict(`MCP server ${input.name} already exists`);
-    const { project, ...rest } = input;
+    const { project, env, headers, ...rest } = input;
     const projectId = project !== undefined ? this.projectId(project) : null;
-    const entry: McpServerInput = {
-      ...rest,
-      builtin: false,
-      scope: projectId ? 'project' : 'global',
-      project_id: projectId,
-    };
-    this.validate(entry);
-    const created = this.repos.mcpCatalog.upsert(entry);
-    this.audit('mcp.created', created);
-    return created;
+    // Pasted secrets and the entry commit together: a refused entry leaves no stray vault secret.
+    return this.atomic(() => {
+      const entry: McpServerInput = {
+        ...rest,
+        ...(env !== undefined ? { env: this.resolveValues(input.name, 'env', env, {}, writer) } : {}),
+        ...(headers !== undefined ? { headers: this.resolveValues(input.name, 'headers', headers, {}, writer) } : {}),
+        builtin: false,
+        scope: projectId ? 'project' : 'global',
+        project_id: projectId,
+      };
+      this.validate(entry);
+      const created = this.repos.mcpCatalog.upsert(entry);
+      this.audit('mcp.created', created, writer.actor);
+      return created;
+    });
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.deps.events ? this.deps.events.atomic(fn) : fn();
+  }
+
+  /**
+   * Env/header inputs → stored text (task VM-67): `{"secret"}` becomes `{{secret:NAME}}`; `{"value"}` (owner only)
+   * becomes the auto-created vault secret `MCP_<SERVER>_<KEY>` — rotated when the key already references a secret
+   * created for this server — with an auth scheme (`Bearer `, `Basic `, `Token `) kept in a header.
+   */
+  private resolveValues(
+    server: string,
+    field: 'env' | 'headers',
+    input: Record<string, McpValueInput>,
+    current: Record<string, string>,
+    writer: McpWriter,
+  ): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const [key, v] of Object.entries(input)) {
+      if (typeof v === 'string') out[key] = v;
+      else if ('secret' in v) out[key] = `{{secret:${v.secret}}}`;
+      else {
+        if (!writer.owner)
+          throw new HttpError(403, 'forbidden', `only the owner can store a secret value (${field}.${key})`);
+        if (!this.deps.inline) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+        const scheme = field === 'headers' ? /^(Bearer|Basic|Token)\s+(\S.*)$/i.exec(v.value) : null;
+        const name = this.deps.inline.resolve(
+          { value: scheme ? scheme[2]! : v.value },
+          {
+            kind: 'mcp_server',
+            id: server,
+            suggest: `MCP_${server}_${key}`,
+            current: SECRET_REF_ONE.exec(current[key] ?? '')?.[1] ?? null,
+            actor: writer.actor,
+          },
+        );
+        out[key] = scheme ? `${scheme[1]} {{secret:${name}}}` : `{{secret:${name}}}`;
+      }
+    }
+    return out;
   }
 
   /** `PATCH /mcp/:name` (If-Match). */
-  patch(name: string, patch: McpServerPatch, ifMatch?: number[]): McpServer {
+  patch(name: string, input: McpServerPatch, ifMatch?: number[], writer: McpWriter = OWNER): McpServer {
+    return this.atomic(() => this.patchNow(name, input, ifMatch, writer));
+  }
+
+  private patchNow(name: string, input: McpServerPatch, ifMatch: number[] | undefined, writer: McpWriter): McpServer {
     const current = checkVersion(this.get(name), ifMatch);
+    const { env, headers, ...plain } = input;
+    const patch: Partial<McpServer> = {
+      ...plain,
+      ...(env !== undefined ? { env: this.resolveValues(name, 'env', env, current.env, writer) } : {}),
+      ...(headers !== undefined
+        ? { headers: this.resolveValues(name, 'headers', headers, current.headers, writer) }
+        : {}),
+    } as Partial<McpServer>;
     if (current.builtin) {
       const fixed = BUILTIN_FIXED.find(
         (k) => patch[k] !== undefined && JSON.stringify(patch[k]) !== JSON.stringify(current[k]),
@@ -169,17 +241,34 @@ export class McpService {
     const updated = this.repos.mcpCatalog.update(name, stripUndefined(patch) as Partial<McpServer>) ?? next;
     // How the server starts may have changed: its old checks say nothing about it any more (task 137).
     if (CHECK_FIELDS.some((k) => patch[k] !== undefined)) this.repos.mcpChecks.clear(name);
-    this.audit('mcp.updated', updated);
+    this.audit('mcp.updated', updated, writer.actor);
     return updated;
   }
 
-  /** `DELETE /mcp/:name` — built-ins can only be disabled (the master would seed them again). */
-  delete(name: string): { ok: true } {
+  /**
+   * `DELETE /mcp/:name` — built-ins can only be disabled (the master would seed them again). Reports the vault
+   * secrets auto-created for it that nothing else uses (`deleteSecrets` deletes them, task VM-67).
+   */
+  delete(name: string, opts: { actor?: string; deleteSecrets?: boolean } = {}): UnusedSecrets & { ok: true } {
     const current = this.get(name);
     if (current.builtin) throw HttpError.conflict('built-in MCP servers cannot be removed; disable them instead');
-    this.repos.mcpCatalog.delete(name);
-    this.audit('mcp.deleted', current);
-    return { ok: true };
+    const actor = opts.actor ?? 'owner';
+    return this.atomic(() => {
+      this.repos.mcpCatalog.delete(name);
+      this.audit('mcp.deleted', current, actor);
+      const inline = this.deps.inline;
+      const unused = inline ? inline.unused(mcpSecretRefs([current])).filter((n) => this.createdFor(n, name)) : [];
+      const deleted = opts.deleteSecrets && unused.length ? inline!.deleteUnused(unused, actor) : [];
+      return {
+        ok: true as const,
+        unused_secrets: unused.filter((n) => !deleted.includes(n)),
+        deleted_secrets: deleted,
+      };
+    });
+  }
+
+  private createdFor(secret: string, server: string): boolean {
+    return this.deps.vault?.get(secret)?.created_for === ownerKey('mcp_server', server);
   }
 
   /**
@@ -201,7 +290,7 @@ export class McpService {
         if (!map) continue;
         const out: Record<string, string> = {};
         for (const [k, v] of Object.entries(map)) {
-          out[k] = this.importValue(server.name, field, k, v, secrets, values);
+          out[k] = this.importValue(server.name, field, k, v as string, secrets, values); // parsed text, never objects
         }
         server[field] = out;
       }
@@ -222,7 +311,12 @@ export class McpService {
       try {
         const { project: _p, ...rest } = server;
         this.validate(
-          { ...rest, builtin: false, scope: projectId ? 'project' : 'global', project_id: projectId },
+          {
+            ...(rest as Omit<McpServerInput, 'builtin' | 'scope' | 'project_id'>),
+            builtin: false,
+            scope: projectId ? 'project' : 'global',
+            project_id: projectId,
+          },
           new Set(values.keys()),
         );
       } catch (err) {
@@ -234,7 +328,14 @@ export class McpService {
     if (!dryRun) {
       if (values.size > 0 && !this.deps.vault) throw new HttpError(500, 'internal', 'no vault to store secrets');
       for (const [name, value] of values) {
-        this.deps.vault!.put({ name, value, project_ids: projectId ? [projectId] : [] });
+        const server = secrets.find((f) => f.secret === name)?.server;
+        this.deps.vault!.put({
+          name,
+          value,
+          project_ids: projectId ? [projectId] : [],
+          // Created for the server it was found in (inline secrets, task VM-67): listed as used by it, cleaned up.
+          ...(server && !this.deps.vault!.get(name) ? { created_for: ownerKey('mcp_server', server) } : {}),
+        });
       }
       for (const server of accepted) {
         if (this.repos.mcpCatalog.get(server.name)) this.repos.mcpCatalog.delete(server.name);
@@ -582,10 +683,10 @@ export class McpService {
     return scheme ? `${scheme[1]} {{secret:${secret}}}` : `{{secret:${secret}}}`;
   }
 
-  private audit(type: string, entry: McpServer): void {
+  private audit(type: string, entry: McpServer, actor = 'owner'): void {
     this.deps.events?.publish({
       type,
-      actor: 'owner',
+      actor,
       ...(entry.project_id ? { project_id: entry.project_id } : {}),
       summary: `${type.replace('mcp.', 'MCP server ')} ${entry.name}`,
       data: { name: entry.name, scope: entry.scope, enabled: entry.enabled },

@@ -20,7 +20,9 @@ import {
   type DangerSwitchRequest,
   resolveConfig,
   RUNTIME_MAPPED_FORBID,
+  SECRET_VALUE_MAX,
   validateConfigOverrides,
+  valueAtPath,
   WORK_MODES,
   type ConfigDocument,
   type ConfigOverrides,
@@ -30,6 +32,19 @@ import {
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { secretNameFrom, secretSettingPaths, type InlineSecrets } from '../secrets/inline.js';
+
+/** `doc` with `value` set at the dotted `path` (objects created on the way). */
+function setAtPath(doc: JsonObject, path: string, value: string): JsonObject {
+  const parts = path.split('.');
+  let node = doc as Record<string, unknown>;
+  for (const key of parts.slice(0, -1)) {
+    if (typeof node[key] !== 'object' || node[key] === null) node[key] = {};
+    node = node[key] as Record<string, unknown>;
+  }
+  node[parts[parts.length - 1]!] = value;
+  return doc;
+}
 
 export interface ConfigServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'config' | 'projects'> };
@@ -40,6 +55,21 @@ export interface ConfigServiceOptions {
   verifyOwnerPassword?: (password: string, ip?: string) => Promise<boolean>;
   /** Config paths an environment variable overrides at runtime (task 530): path → variable and effective value. */
   envOverrides?: Record<string, { name: string; value: unknown }>;
+  /** Resolves `{"value"}` / `{"secret"}` at secret-name settings (inline secrets, task VM-67). */
+  inline?: InlineSecrets;
+}
+
+export { SECRET_SETTING_PATHS, secretSettingPaths } from '../secrets/inline.js';
+
+/**
+ * The auto-created secret's name for a setting: `notifications.telegram.bot_token_secret` → `TELEGRAM_BOT_TOKEN`,
+ * `gate_hooks.deploy.secret` → `GATE_DEPLOY_HMAC`.
+ */
+export function settingSecretName(path: string): string {
+  const parts = path.split('.');
+  if (parts[0] === 'gate_hooks') return secretNameFrom(`GATE_${parts[1] ?? ''}_HMAC`);
+  const tail = (parts.length > 1 ? parts.slice(1) : parts).join('_').replace(/_secret$/i, '');
+  return secretNameFrom(tail);
 }
 
 export interface ConfigView {
@@ -206,6 +236,49 @@ export class ConfigService {
     return explain.map((e) => (env[e.path] ? { ...e, env_override: env[e.path] } : e));
   }
 
+  /**
+   * A patch with the `{"value"}` / `{"secret"}` inputs at secret settings replaced by secret names (task VM-67): a
+   * pasted value becomes (or rotates) the vault secret `<SETTING>` created for this setting — owner only.
+   */
+  private resolveSecrets(
+    patch: JsonObject,
+    before: JsonObject,
+    layer: string,
+    actor: string,
+    writer: ConfigWriter,
+  ): JsonObject {
+    let out = patch;
+    for (const path of secretSettingPaths(patch)) {
+      const input = valueAtPath(patch, path);
+      if (typeof input !== 'object' || input === null || Array.isArray(input)) continue;
+      const keys = Object.keys(input);
+      const isValue = keys.length === 1 && typeof (input as { value?: unknown }).value === 'string';
+      const isSecret = keys.length === 1 && typeof (input as { secret?: unknown }).secret === 'string';
+      if (!isValue && !isSecret) continue; // e.g. {"$null": true}: left to the merge patch
+      let name: string;
+      if (isSecret) name = (input as { secret: string }).secret;
+      else {
+        if (!writer.owner) throw new HttpError(403, 'forbidden', `only the owner can store a secret value (${path})`);
+        if (!this.opts.inline) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+        const value = (input as { value: string }).value.trim();
+        if (!value || value.length > SECRET_VALUE_MAX) throw HttpError.badRequest(`${path}: empty or too long value`);
+        const current = valueAtPath(before, path);
+        name = this.opts.inline.resolve(
+          { value },
+          {
+            kind: 'setting',
+            id: layer === 'global' ? path : `${layer}:${path}`,
+            suggest: settingSecretName(path),
+            current: typeof current === 'string' ? current : null,
+            actor,
+          },
+        );
+      }
+      out = setAtPath(out === patch ? structuredClone(patch) : out, path, name);
+    }
+    return out;
+  }
+
   global(view: ConfigView = {}): ConfigDocument {
     const stored = this.repos.config.get();
     const data = stored?.data ?? {};
@@ -243,6 +316,7 @@ export class ConfigService {
       const stored = this.repos.config.get();
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
       const before = stored?.data ?? {};
+      patch = this.resolveSecrets(patch, before, 'global', actor, writer);
       const next = this.validated('global', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
         global: doc,
       }));
@@ -284,6 +358,7 @@ export class ConfigService {
       checkVersion(current, ifMatch);
       const before = current.config_overrides;
       const global = this.globalData();
+      patch = this.resolveSecrets(patch, before, `project:${current.slug}`, actor, writer);
       const next = this.validated('project', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
         global,
         project: doc,

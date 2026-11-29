@@ -1248,3 +1248,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   The CLI takes `--token -`/`@file` only, never the value as an argument (like `vibem secret set`). The task-246
   stored-text redaction exempts exactly the registered `{"value"}` positions (`SECRET_INPUT_FIELDS`), otherwise a value
   already in the vault (two providers sharing a token) would be stored as `[REDACTED]`.
+- **2026-11-29 — Inline secrets for MCP, notifications and gate hooks (task VM-67).** MCP env/header values accept
+  `{"value"}`/`{"secret"}` next to plain text, so existing clients keep working; a pasted value is owner-only (a global
+  controller may write MCP servers after confirmation, but must not mint vault secrets). Settings take the inputs at the
+  paths whose control is `secret` plus `gate_hooks.*.secret` (gate hooks are a JSON-edited map, so no dedicated form);
+  the config service resolves them inside the patch transaction (a refused patch leaves no secret). Owner key of a
+  setting is `setting:<path>` (`setting:project:<slug>:<path>` for a project layer). Secrets found by `POST /mcp/import`
+  are now marked `created_for = mcp_server:<name>` too, so they show as used and can be cleaned up. Automation webhook
+  `secret` (an automation action, not a gate hook) is left for a follow-up.

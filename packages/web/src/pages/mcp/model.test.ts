@@ -131,6 +131,23 @@ describe('mcp model (task 138)', () => {
     expect(patchBody({ ...mcpForm(b), command: 'other', enabled: false }, b)).toEqual({ enabled: false });
   });
 
+  it('pending pasted/picked secrets go into env/headers as {value}/{secret} and win over text lines (VM-67)', () => {
+    const s = server({ transport: 'stdio', command: 'x', url: null, headers: {}, env: { API_KEY: 'old' } });
+    const form = {
+      ...mcpForm(s),
+      pending: [
+        { field: 'env' as const, key: 'API_KEY', input: { value: 'pasted' } },
+        { field: 'env' as const, key: 'OTHER', input: { secret: 'SHARED' } },
+        { field: 'headers' as const, key: 'Authorization', input: { value: 'Bearer t' } },
+      ],
+    };
+    expect(patchBody(form, s)).toEqual({ env: { API_KEY: { value: 'pasted' }, OTHER: { secret: 'SHARED' } } });
+    expect(createBody({ ...form, name: 'n' }).env).toEqual({
+      API_KEY: { value: 'pasted' },
+      OTHER: { secret: 'SHARED' },
+    });
+  });
+
   it('mode lists toggle; projects see global and their own servers', () => {
     expect(toggled(['a', 'b'], 'c', true)).toEqual(['a', 'b', 'c']);
     expect(toggled(['a', 'b'], 'a', false)).toEqual(['b']);

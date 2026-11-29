@@ -285,11 +285,22 @@ export const McpServer = named(
 );
 export type McpServer = z.infer<typeof McpServer>;
 
+/**
+ * An env/header value on write (inline secrets, task VM-67): the text (literal, `${VAR}`, `{{secret:NAME}}`), or a
+ * secret pasted in place (`{"value"}`, owner only; stored as `MCP_<SERVER>_<KEY>` and kept as `{{secret:…}}` — an
+ * auth scheme such as `Bearer ` stays in the header) or picked (`{"secret": "NAME"}` = `{{secret:NAME}}`).
+ */
+export const McpValueInput = z.union([
+  z.string().max(4096),
+  z.strictObject({ value: z.string().trim().min(1).max(4096) }),
+  z.strictObject({ secret: SecretName }),
+]);
+export type McpValueInput = z.infer<typeof McpValueInput>;
 const McpEnvMap = z
-  .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'env names are env var names'), z.string().max(4096))
+  .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, 'env names are env var names'), McpValueInput)
   .refine((m) => Object.keys(m).length <= 64, { message: 'at most 64 entries' });
 const McpHeaderMap = z
-  .record(z.string().regex(/^[A-Za-z0-9-]{1,128}$/, 'header names are tokens'), z.string().max(4096))
+  .record(z.string().regex(/^[A-Za-z0-9-]{1,128}$/, 'header names are tokens'), McpValueInput)
   .refine((m) => Object.keys(m).length <= 64, { message: 'at most 64 entries' });
 
 /** Writable fields of an owner-defined server (`POST /mcp`, `PATCH /mcp/:name`). */

@@ -18,6 +18,8 @@ import {
   type Run,
   type SchedulerStatus,
   type VersionInfo,
+  SETTINGS_META,
+  valueAtPath,
 } from '@vibem/shared';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
@@ -81,7 +83,7 @@ import { registerSearchRoutes } from './api/search.js';
 import { registerConfigRoutes } from './api/config.js';
 import { registerPreferencesRoutes } from './api/preferences.js';
 import { PreferencesService } from './preferences/service.js';
-import { ConfigService } from './config/index.js';
+import { ConfigService, secretSettingPaths } from './config/index.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { WorkshopSleep } from './projects/workshop.js';
@@ -205,7 +207,14 @@ import { registerRoute } from './api/register.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { BudgetMonitor, UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
-import { MCP_INSTALL_JOB, McpService, mcpInstallRunner, seedMcpCatalog, usableWithGit } from './mcp/index.js';
+import {
+  MCP_INSTALL_JOB,
+  McpService,
+  mcpInstallRunner,
+  mcpSecretRefs,
+  seedMcpCatalog,
+  usableWithGit,
+} from './mcp/index.js';
 import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
@@ -677,6 +686,7 @@ export async function buildApp({
     ? new ConfigService({
         db,
         now,
+        ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(env.schedulerLocked
           ? { envOverrides: { 'cluster.scheduler': { name: 'VIBEM_SCHEDULER_LOCK', value: 'off' } } }
           : {}),
@@ -770,9 +780,35 @@ export async function buildApp({
         allowInsecureSecrets: env.nodeSecretsInsecure === true,
         now,
         ...(secretVault ? { vault: secretVault } : {}),
+        ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  if (inlineSecrets && db) {
+    // Secret-name settings (Telegram bot token, ntfy token…) in the global layer and every project's overrides.
+    inlineSecrets.addSource(function* () {
+      const layers: [string, unknown][] = [['global', db.repos.config.get()?.data]];
+      for (const p of db.repos.projects.list()) layers.push([`project:${p.slug}`, p.config_overrides]);
+      for (const [layer, data] of layers) {
+        for (const path of secretSettingPaths(data)) {
+          const secret = valueAtPath(data, path);
+          if (typeof secret !== 'string' || !secret) continue;
+          const what = path.startsWith('gate_hooks.')
+            ? `gate hook ${path.split('.')[1]}`
+            : `setting ${SETTINGS_META[path]?.label ?? path}`;
+          const label = `${what}${layer === 'global' ? '' : ` (${layer.slice(8)})`}`;
+          yield { secret, kind: 'setting', id: layer === 'global' ? path : `${layer}:${path}`, label };
+        }
+      }
+    });
+    inlineSecrets.addSource(function* () {
+      for (const m of db.repos.mcpCatalog.list()) {
+        for (const secret of mcpSecretRefs([m])) {
+          yield { secret, kind: 'mcp_server', id: m.name, label: `MCP server ${m.name}` };
+        }
+      }
+    });
+  }
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
   // reach them lazily.
   let automationScripts: AutomationScripts | undefined;

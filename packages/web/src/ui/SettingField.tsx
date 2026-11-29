@@ -31,7 +31,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../lib/api.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
-import { SECRETS_KEY, SecretDialog } from '../pages/settings/VaultSettings.js';
+import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLayer, type ConfigRow } from './config.js';
 import { Pill } from './kit.js';
 import { useProjects } from './projects.js';
@@ -580,6 +580,10 @@ function TimeRanges({
   );
 }
 
+/**
+ * A secret-name setting: pick a vault secret (or none), or paste a value in place — staged as `{"value"}` and stored
+ * in the vault by the master on save (inline secrets, task VM-67).
+ */
 function SecretPicker({
   value,
   onChange,
@@ -587,46 +591,60 @@ function SecretPicker({
   nullLabel,
   disabled,
 }: {
-  value: string | null;
-  onChange: (v: string | null) => void;
+  value: unknown;
+  onChange: (v: unknown) => void;
   label: string;
   nullLabel: string;
   disabled?: boolean | undefined;
 }) {
-  const [creating, setCreating] = useState(false);
+  const pasted = typeof value === 'object' && value !== null && 'value' in value ? String(value.value) : null;
+  const [pasting, setPasting] = useState(pasted !== null);
   const secrets = useQuery({
     queryKey: SECRETS_KEY,
     queryFn: async () => (await api.ops.listSecrets({ query: { limit: 200 } })).items as Secret[],
   });
+  const name = typeof value === 'string' ? value : null;
   const names = (secrets.data ?? []).map((s) => s.name);
-  if (value && !names.includes(value)) names.unshift(value);
+  if (name && !names.includes(name)) names.unshift(name);
   return (
     <span className="flex flex-wrap items-center gap-1.5">
-      <select
-        aria-label={label}
-        value={value ?? ''}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value || null)}
-        className={`${FIELD} max-w-[320px] font-mono text-[12px]`}
-      >
-        <option value="">{nullLabel}</option>
-        {names.map((n) => (
-          <option key={n} value={n}>
-            {n}
-          </option>
-        ))}
-      </select>
-      <Button disabled={disabled} onClick={() => setCreating(true)}>
-        <Plus size={13} aria-hidden="true" /> New secret
-      </Button>
-      {creating ? (
-        <SecretDialog
-          project={undefined}
-          existing={secrets.data ?? []}
-          replacing={null}
-          onClose={() => setCreating(false)}
+      {pasting ? (
+        <input
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          aria-label={`${label}: paste the value`}
+          placeholder="Paste value (stored in the vault)"
+          value={pasted ?? ''}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value ? { value: e.target.value } : null)}
+          className={`${FIELD} max-w-[320px] font-mono text-[12px]`}
         />
-      ) : null}
+      ) : (
+        <select
+          aria-label={label}
+          value={name ?? ''}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value || null)}
+          className={`${FIELD} max-w-[320px] font-mono text-[12px]`}
+        >
+          <option value="">{nullLabel}</option>
+          {names.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      )}
+      <Button
+        disabled={disabled}
+        onClick={() => {
+          if (pasting) onChange(null);
+          setPasting((p) => !p);
+        }}
+      >
+        {pasting ? 'Use existing secret' : 'Paste value'}
+      </Button>
     </span>
   );
 }
@@ -1040,13 +1058,7 @@ export function SettingInput({
       break;
     case 'secret':
       widget = (
-        <SecretPicker
-          value={typeof value === 'string' ? value : null}
-          onChange={onChange}
-          label={label}
-          nullLabel={nullLabel}
-          disabled={disabled}
-        />
+        <SecretPicker value={value} onChange={onChange} label={label} nullLabel={nullLabel} disabled={disabled} />
       );
       break;
     case 'account':

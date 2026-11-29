@@ -250,7 +250,11 @@ export function useConfigEditing(
   const save = useMutation({
     mutationFn: (v: { body: Record<string, unknown>; version: number }) => patch(v.body, v.version),
     onSuccess: () => setPending(new Map()),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ['config'] }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['config'] });
+      // A secret pasted into a setting created or rotated a vault secret, and `used_by` changes with the config.
+      void qc.invalidateQueries({ queryKey: ['secrets'] });
+    },
   });
   return {
     pending,

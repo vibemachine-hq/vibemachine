@@ -5,7 +5,7 @@
  * Users register a {@link SecretUseSource}, so the secrets list shows who uses each secret and removing a user can
  * offer to delete the auto-created secret it leaves unused.
  */
-import { SECRET_NAME_PATTERN, type Secret, type SecretInput, type SecretUse } from '@vibem/shared';
+import { SECRET_NAME_PATTERN, SETTINGS_META, type Secret, type SecretInput, type SecretUse } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { SecretVault } from './vault.js';
@@ -163,9 +163,41 @@ export class InlineSecrets {
  * The stored-text redaction (task 246) skips a `{"value": …}` there: a pasted secret must reach the vault intact even
  * when the same value is already registered (two providers sharing a token). Every other field is still redacted.
  */
+/**
+ * Settings whose value is a vault secret name (task VM-67): control `secret` (Telegram bot token, ntfy token) and the
+ * HMAC secret of each gate hook; `*` = every key of that map.
+ */
+export const SECRET_SETTING_PATHS: readonly string[] = [
+  ...Object.entries(SETTINGS_META)
+    .filter(([path, m]) => m.control.kind === 'secret' && !path.includes('*'))
+    .map(([path]) => path),
+  'gate_hooks.*.secret',
+];
+
+/** The concrete paths of `doc` matching {@link SECRET_SETTING_PATHS} (only those present). */
+export function secretSettingPaths(doc: unknown): string[] {
+  const out: string[] = [];
+  const walk = (node: unknown, segments: string[], at: string[]): void => {
+    if (typeof node !== 'object' || node === null || Array.isArray(node)) return;
+    const [head, ...rest] = segments;
+    const obj = node as Record<string, unknown>;
+    for (const key of head === '*' ? Object.keys(obj) : [head!]) {
+      if (!Object.hasOwn(obj, key)) continue;
+      if (rest.length) walk(obj[key], rest, [...at, key]);
+      else out.push([...at, key].join('.'));
+    }
+  };
+  for (const pattern of SECRET_SETTING_PATHS) walk(doc, pattern.split('.'), []);
+  return out;
+}
+
 export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  '/api/v1/config': SECRET_SETTING_PATHS,
+  '/api/v1/projects/:id/config': SECRET_SETTING_PATHS,
   '/api/v1/git/providers': ['token_secret'],
   '/api/v1/git/providers/:name': ['token_secret'],
+  '/api/v1/mcp': ['env.*', 'headers.*'],
+  '/api/v1/mcp/:name': ['env.*', 'headers.*'],
 };
 
 const isValueInput = (v: unknown): v is { value: unknown } =>

@@ -180,6 +180,11 @@ function withUnit(n: number, unit: Unit | null): string {
  */
 export function displayValue(path: string, v: unknown): string {
   if (v === null || v === undefined) return 'not set';
+  // A secret pasted into a secret setting (inline secrets, task VM-67) is never shown, not even while pending.
+  if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1) {
+    if ('value' in v) return '•••••••• (pasted, stored in the vault on save)';
+    if ('secret' in v && typeof v.secret === 'string') return v.secret;
+  }
   if (typeof v === 'boolean') return v ? 'on' : 'off';
   if (typeof v === 'number') return withUnit(v, keyUnit(path));
   if (typeof v === 'string') return v === '' ? 'empty' : v;

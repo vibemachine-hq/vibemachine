@@ -111,3 +111,71 @@ test('a Gitea provider added by pasting its token; the vault shows it used by th
   expect(responses.join('\n')).not.toContain(token);
   expect(problems).toEqual([]);
 });
+
+test('an MCP env var and the Telegram bot token pasted inline become vault secrets (VM-67)', async ({ page }, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  const responses: string[] = [];
+  page.on('response', (r) => {
+    if (r.url().includes('/api/v1/'))
+      void r.text().then(
+        (t) => responses.push(t),
+        () => undefined,
+      );
+  });
+  const server = `search-${info.project.name}`;
+  const key = `mcp-e2e-key-${info.project.name}-0123456789`;
+  const bot = `123456:e2e-telegram-${info.project.name}-abcdef`;
+  const secretName = `MCP_SEARCH_${info.project.name.toUpperCase()}_API_KEY`;
+
+  // MCP: a new server with a secret env var pasted in the drawer.
+  await page.goto(`${base()}/settings?section=mcp`);
+  await page.getByRole('button', { name: 'Add server' }).click();
+  await page.getByLabel('Server name').fill(server);
+  await page.getByLabel('Command', { exact: true }).fill('search-mcp');
+  await page.getByRole('button', { name: 'Add a secret variable' }).click();
+  await page.getByLabel('Secret environment variable name').fill('API_KEY');
+  await page.getByLabel('Secret value').fill(key);
+  await page.getByRole('button', { name: 'Add environment variable' }).click();
+  await expect(page.getByRole('list', { name: 'Secret environment variables to store' })).toContainText(
+    `API_KEY · pasted value, stored in the vault on save as ${secretName}`,
+  );
+  await page.getByRole('list', { name: 'Secret environment variables to store' }).scrollIntoViewIfNeeded();
+  await shot(page, info, 'inline-secret-mcp-env');
+  await page.locator('aside').getByRole('button', { name: 'Add server' }).click();
+  await expect(page.locator('aside')).toHaveCount(0);
+  const mcp = (await (await page.request.get(`${base()}/api/v1/mcp/${server}`)).json()) as { env: object };
+  expect(mcp.env).toEqual({ API_KEY: `{{secret:${secretName}}}` });
+
+  // Telegram: paste the bot token, save, and see where it is stored.
+  await page.goto(`${base()}/settings?section=notifications`);
+  await page.getByLabel('Bot token value').fill(bot);
+  await shot(page, info, 'inline-secret-telegram-pasted');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText(/unsaved change/)).toHaveCount(0);
+  await expect(page.getByTestId('secret-stored-in').first()).toContainText(
+    'Stored in vault as TELEGRAM_BOT_TOKEN · used by setting Telegram bot token',
+  );
+  await shot(page, info, 'inline-secret-telegram-saved');
+
+  // The vault lists both as used; no response ever carried a pasted value.
+  await page.goto(`${base()}/settings?section=secrets`);
+  await expect(page.getByRole('row').filter({ hasText: secretName })).toContainText(`MCP server ${server}`);
+  await expect(page.getByRole('row').filter({ hasText: 'TELEGRAM_BOT_TOKEN' })).toContainText(
+    'setting Telegram bot token',
+  );
+  await shot(page, info, 'inline-secret-vault-list-2');
+  expect(responses.join('\n')).not.toContain(key);
+  expect(responses.join('\n')).not.toContain(bot);
+
+  // Clean up for the other viewport: the server (with its secret) and the Telegram token.
+  expect((await page.request.delete(`${base()}/api/v1/mcp/${server}?delete_secret=true`)).ok()).toBe(true);
+  await page.request.patch(`${base()}/api/v1/config`, {
+    data: { notifications: { telegram: { bot_token_secret: null } } },
+  });
+  await page.request.delete(`${base()}/api/v1/secrets/TELEGRAM_BOT_TOKEN`);
+  expect(problems).toEqual([]);
+});
