@@ -1,7 +1,8 @@
 /**
  * New → Workshop (task 331, SPEC §17.34, DESIGN `NewWorkshop`): one sentence is enough — the name is derived from it,
  * the folder and its repo are created automatically and the first chat opens with the sentence. Existing repos (an
- * upstream tool) can be attached as read-only references, fetched fresh before every chat and runbook run.
+ * upstream tool) can be attached as read-only references, fetched fresh before every chat and runbook run. The first
+ * message takes attachments like every chat composer (task 551: paste, drop or pick screenshots and files).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run } from '@vibem/shared';
@@ -10,6 +11,7 @@ import { Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 
@@ -66,6 +68,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [text, setText] = useState('');
+  const att = useComposerAttachments();
   const [name, setName] = useState<string | null>(null);
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [step, setStep] = useState<string | null>(null);
@@ -90,7 +93,10 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
       });
     }
     doing('starting the first chat');
-    return (await api.ops.startChat({ params: { id: projectId }, body: { text: text.trim() } })) as Run;
+    return (await api.ops.startChat({
+      params: { id: projectId },
+      body: { text: text.trim(), ...(att.drafts.length ? { attachments: att.payload() } : {}) },
+    })) as Run;
   };
   const create = useMutation({
     mutationFn: async () => {
@@ -129,7 +135,9 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
           <Button onClick={onClose}>Cancel</Button>
           <Button
             kind="primary"
-            disabled={!created && (!text.trim() || problem !== null || create.isPending)}
+            disabled={
+              !created && (!text.trim() || problem !== null || att.busy || Boolean(att.problem) || create.isPending)
+            }
             onClick={() => {
               if (!created) return create.mutate();
               onClose();
@@ -143,18 +151,27 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="flex flex-col gap-3 text-[12px] text-tx2">
         <p className="text-tx3">Chat-first, for ad-hoc or rare work — no backlog or autonomous loop.</p>
-        <label className="flex flex-col gap-1">
-          What do you want to do? One sentence is enough.
-          <textarea
-            value={text}
-            rows={3}
-            maxLength={20_000}
-            autoFocus
-            onChange={(e) => setText(e.target.value)}
-            placeholder="Clean up the living-room TV over adb: remove bloatware and ads, keep Netflix and YouTube working."
-            className="min-h-[80px] w-full resize-y rounded-md border border-ac bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
-          />
-        </label>
+        <div className="relative flex flex-col gap-1" {...att.dropProps}>
+          <DropOverlay att={att} />
+          <label className="flex flex-col gap-1">
+            What do you want to do? One sentence is enough.
+            <textarea
+              value={text}
+              rows={3}
+              maxLength={20_000}
+              autoFocus
+              onChange={(e) => setText(e.target.value)}
+              onPaste={att.onPaste}
+              placeholder="Clean up the living-room TV over adb: remove bloatware and ads, keep Netflix and YouTube working."
+              className="min-h-[80px] w-full resize-y rounded-md border border-ac bg-bg px-3 py-2 text-[13px] text-tx placeholder:text-tx3"
+            />
+          </label>
+          <AttachmentTray att={att} />
+          <div className="flex items-center gap-2">
+            <AttachButtons att={att} disabled={create.isPending} />
+            <span className="text-tx3">Screenshots and files go with the first message — paste or drop them here.</span>
+          </div>
+        </div>
         <label className="flex flex-col gap-1">
           Name
           <input

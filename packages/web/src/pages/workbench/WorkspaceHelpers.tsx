@@ -3,12 +3,13 @@
  * changes: committed and merged when it ends; system changes: gone with the container) and the two ways to make a
  * system change permanent — add a Nix package to the project's list (`POST /packages`, every node installs it), or
  * ask the project controller to turn the commands typed in this terminal (its shell history) into
- * `.vibemachine/Dockerfile` lines for review.
+ * `.vibemachine/Dockerfile` lines for review — with screenshots or files attached like any controller message (task 551).
  */
 import { useMutation } from '@tanstack/react-query';
 import type { Project, Terminal } from '@vibem/shared';
 import { useEffect, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
+import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { Note } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 
@@ -105,7 +106,8 @@ function AddPackageDialog({ project, onClose }: { project: Project; onClose: () 
   );
 }
 
-function DockerfileDialog({
+/** The Workbench quick-ask to the project controller (exported for tests). */
+export function DockerfileDialog({
   terminal,
   project,
   onClose,
@@ -123,11 +125,15 @@ function DockerfileDialog({
   const load = history.mutate;
   useEffect(() => load(), [load]);
   const commands = (text ?? '').split('\n').filter((l) => l.trim() !== '');
+  const att = useComposerAttachments();
   const ask = useMutation({
     mutationFn: () =>
       api.ops.sayProjectController({
         params: { id: project.id },
-        body: { text: dockerfileRequest(terminal, commands) } as never,
+        body: {
+          text: dockerfileRequest(terminal, commands),
+          ...(att.drafts.length ? { attachments: att.payload() } : {}),
+        },
       }),
   });
   return (
@@ -143,14 +149,19 @@ function DockerfileDialog({
         ) : (
           <>
             <Button onClick={onClose}>Cancel</Button>
-            <Button kind="primary" disabled={commands.length === 0 || ask.isPending} onClick={() => ask.mutate()}>
+            <Button
+              kind="primary"
+              disabled={commands.length === 0 || att.busy || Boolean(att.problem) || ask.isPending}
+              onClick={() => ask.mutate()}
+            >
               {ask.isPending ? 'Sending…' : 'Ask the controller'}
             </Button>
           </>
         )
       }
     >
-      <div className="flex flex-col gap-2">
+      <div className="relative flex flex-col gap-2" {...att.dropProps}>
+        <DropOverlay att={att} />
         <p>
           The commands typed in this terminal. Remove what should not become part of the image; the project controller
           turns the rest into <code className="font-mono">.vibemachine/Dockerfile</code> lines on a branch for your
@@ -163,11 +174,21 @@ function DockerfileDialog({
             aria-label="Commands"
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onPaste={att.onPaste}
             rows={10}
             spellCheck={false}
             className="min-h-[160px] w-full rounded-md border border-bd bg-s1 p-2 font-mono text-[12px] text-tx"
           />
         ) : null}
+        <AttachmentTray att={att} />
+        {ask.isSuccess ? null : (
+          <div className="flex items-center gap-2">
+            <AttachButtons att={att} disabled={ask.isPending} />
+            <span className="text-[12px] text-tx3">
+              Add a screenshot or file for context — or paste / drop it here.
+            </span>
+          </div>
+        )}
         {text !== null && commands.length === 0 ? (
           <Note>No commands yet — type them in the terminal first (bash shells only).</Note>
         ) : null}

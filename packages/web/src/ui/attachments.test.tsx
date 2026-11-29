@@ -1,9 +1,13 @@
 // Composer attachments (task 537): image box math, pasted names, limits, payload, and what the transcript shows.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Run } from '@vibem/shared';
+import type { Project, Run, Terminal } from '@vibem/shared';
+import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ControllerChat, ownerBlocks } from '../pages/controller/ControllerChat.js';
+import { DockerfileDialog } from '../pages/workbench/WorkspaceHelpers.js';
+import { NewWorkshopDialog } from '../pages/workshop/NewWorkshop.js';
 import { buildBlocks } from '../transcript/model.js';
 import { TranscriptView } from '../transcript/Transcript.js';
 import {
@@ -129,5 +133,28 @@ describe('composer attachments (task 537)', () => {
     expect(html).toContain('aria-label="Attach a photo"');
     expect(html).toMatch(/<input type="file" accept="image\/\*" multiple=""/);
     expect(html).toContain('paste or drop images and files');
+  });
+
+  it('the Workbench quick-ask and the New workshop dialog take attachments too (task 551)', () => {
+    const wrap = (node: ReactNode) =>
+      renderToString(
+        <QueryClientProvider client={new QueryClient()}>
+          <MemoryRouter>{node}</MemoryRouter>
+        </QueryClientProvider>,
+      );
+    const quickAsk = wrap(
+      <DockerfileDialog
+        terminal={{ id: '01M8T00000000000000000ABCD', branch: 'vibem/term-x' } as Terminal}
+        project={{ id: 'P1', slug: 'demo', name: 'Demo' } as Project}
+        onClose={() => {}}
+      />,
+    );
+    const workshop = wrap(<NewWorkshopDialog onClose={() => {}} />);
+    for (const html of [quickAsk, workshop]) {
+      expect(html).toContain('aria-label="Attach files"');
+      expect(html).toContain('aria-label="Attach a photo"');
+      expect(html).toMatch(/<input type="file" accept="image\/\*" multiple=""/);
+      expect(html).toMatch(/paste \/ drop it here|paste or drop them here/);
+    }
   });
 });
