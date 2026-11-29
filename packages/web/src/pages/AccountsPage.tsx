@@ -14,13 +14,14 @@ import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
-import { tokens, usd } from '../ui/format.js';
+import { tokens } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AddAccountDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
 import { Button, Segmented } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
+import { ageLabel, providerWindow } from '../ui/limits.js';
 import { useNodeList } from './NodesPage.js';
 
 export const ACCOUNTS_KEYS = {
@@ -238,8 +239,6 @@ export function AccountsPage() {
     five: windowUsage(a.usage_windows.five_hour, WINDOW_MS.five_hour, now),
     week: windowUsage(a.usage_windows.weekly, WINDOW_MS.weekly, now),
   }));
-  const max5 = Math.max(1, ...rows.map((r) => r.five.tokens));
-  const maxW = Math.max(1, ...rows.map((r) => r.week.tokens));
   const canMove = config.data !== undefined && !patch.isPending;
   const move = (name: string, dir: -1 | 1) => {
     if (!config.data) return;
@@ -247,7 +246,7 @@ export function AccountsPage() {
     const next = moveName(names, name, dir);
     if (next !== names) patch.mutate({ limits: { account_order: next }, version: config.data.version });
   };
-  const ctx: RowCtx = { max5, maxW, nodeNames, projects, canMove, move, last: rows.length - 1, now, today };
+  const ctx: RowCtx = { nodeNames, projects, canMove, move, last: rows.length - 1, now, today };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
   const setView = (v: View) => {
@@ -327,8 +326,6 @@ export function AccountsPage() {
 
 type Win = ReturnType<typeof windowUsage>;
 type RowCtx = {
-  max5: number;
-  maxW: number;
   nodeNames: Map<string, string>;
   projects: ReturnType<typeof useProjectMap>;
   canMove: boolean;
@@ -372,29 +369,33 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
   );
 }
 
-function WindowBar({ w, max, label, now }: { w: Win; max: number; label: string; now: number }) {
-  const pct = (w.tokens / max) * 100;
+function WindowBar({ w, p, label, now }: { w: Win; p: ReturnType<typeof providerWindow>; label: string; now: number }) {
+  // Task 528: the bar is the provider-reported, account-wide share; VibeMachine's own tokens are secondary info.
+  const pct = p?.pct ?? 0;
+  const tone = pct >= 90 ? 'red' : pct >= 70 ? 'yellow' : 'blue';
+  const reset = p ? (p.resetAt ? `resets ${resetLabel(p.resetAt, now)}` : p.stale ? 'reset since report' : '') : '';
   return (
     <div className="min-w-0">
-      {/* The reset time wraps under the tokens instead of being cut off in a narrow column (task 410). */}
+      {/* The reset time wraps under the share instead of being cut off in a narrow column (task 410). */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
-        <span className="font-mono text-tx2">{tokens(w.tokens)}</span>
-        <span className="whitespace-nowrap text-tx3">
-          {w.resetAt ? `resets ${resetLabel(w.resetAt, now)}` : 'idle'}
-        </span>
+        <span className={`font-mono ${p ? 'text-tx' : 'text-tx3'}`}>{p ? `${pct} %` : 'unknown'}</span>
+        <span className="whitespace-nowrap text-tx3">{reset}</span>
       </div>
       <span
         className="mt-1 block h-1.5 overflow-hidden rounded-full bg-s3"
         role="meter"
-        aria-label={`${label}: ${tokens(w.tokens)} tokens`}
-        aria-valuenow={Math.round(pct)}
+        aria-label={p ? `${label}: ${pct} % used` : `${label}: unknown`}
+        aria-valuenow={p ? pct : undefined}
         aria-valuemin={0}
         aria-valuemax={100}
       >
-        <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: toneVar('blue') }} />
+        {p ? (
+          <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: toneVar(tone) }} />
+        ) : null}
       </span>
-      <div className="mt-0.5 truncate font-mono text-[11px] text-tx3">
-        {w.runs} runs · {usd(w.cost_usd)}
+      <div className="mt-0.5 text-[11px] break-words text-tx3">
+        {p ? `from provider · ${ageLabel(p.updatedAt, now)}` : 'updates after the first use'}
+        <span className="font-mono">{` · ${tokens(w.tokens)} tok via VibeMachine`}</span>
       </div>
     </div>
   );
@@ -483,10 +484,10 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
         <AccountState a={a} now={ctx.now} />
       </td>
       <td className="px-2 py-2.5">
-        <WindowBar w={five} max={ctx.max5} label={`${a.name} 5 h window`} now={ctx.now} />
+        <WindowBar w={five} p={providerWindow(a, 'five', ctx.now)} label={`${a.name} 5 h window`} now={ctx.now} />
       </td>
       <td className="px-2 py-2.5">
-        <WindowBar w={week} max={ctx.maxW} label={`${a.name} weekly window`} now={ctx.now} />
+        <WindowBar w={week} p={providerWindow(a, 'week', ctx.now)} label={`${a.name} weekly window`} now={ctx.now} />
       </td>
       <td className="px-2 py-2.5">
         <NodeList a={a} ctx={ctx} />
@@ -524,11 +525,11 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <div className="text-[11px] text-tx3">5 h</div>
-          <WindowBar w={five} max={ctx.max5} label={`${a.name} 5 h window`} now={ctx.now} />
+          <WindowBar w={five} p={providerWindow(a, 'five', ctx.now)} label={`${a.name} 5 h window`} now={ctx.now} />
         </div>
         <div>
           <div className="text-[11px] text-tx3">Weekly</div>
-          <WindowBar w={week} max={ctx.maxW} label={`${a.name} weekly window`} now={ctx.now} />
+          <WindowBar w={week} p={providerWindow(a, 'week', ctx.now)} label={`${a.name} weekly window`} now={ctx.now} />
         </div>
       </div>
       {line('Nodes', <NodeList a={a} ctx={ctx} />)}

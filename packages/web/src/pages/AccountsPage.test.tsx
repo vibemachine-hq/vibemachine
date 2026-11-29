@@ -47,6 +47,7 @@ const account = (over: Partial<Account>): Account =>
     secret: null,
     state_reason: null,
     node_states: {},
+    provider_limits: null,
     ...over,
   }) as Account;
 
@@ -136,7 +137,10 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toContain('until ');
     expect(html).toContain('50k');
     expect(html).toContain('910k');
-    expect(html).toContain('resets ');
+    // Task 528: without a provider report the windows are unknown, not 0 %; tokens are VibeMachine's share only.
+    expect(html).toContain('unknown');
+    expect(html).toContain('updates after the first use');
+    expect(html).toContain('50k tok via VibeMachine');
     expect(html).toContain('pi5');
     expect(html).toContain('refresh token used');
     expect(html).toContain('Shop');
@@ -192,5 +196,53 @@ describe('accounts usage and add dialog (task 393)', () => {
     expect(credentialOptions('codex', 'subscription')).toEqual(['node']);
     expect(credentialOptions('codex', 'api_key')).toEqual(['secret']);
     expect(credentialOptions('claude', 'api_key')).toEqual(['secret']);
+  });
+});
+
+describe('provider-reported windows (task 528)', () => {
+  it('bars show the provider share with its reset and age; a past reset means 0 % since the report', async () => {
+    const { providerWindow, ageLabel } = await import('../ui/limits.js');
+    const at = (msFromNow: number) => new Date(NOW + msFromNow).toISOString();
+    const a = account({
+      provider_limits: {
+        updated_at: at(-3 * 60_000),
+        windows: [
+          {
+            name: 'five_hour',
+            utilization: 0.35,
+            resets_at: at(2 * 3_600_000),
+            status: 'allowed',
+            window_minutes: null,
+          },
+          { name: 'seven_day', utilization: 0.24, resets_at: at(-60_000), status: 'allowed', window_minutes: null },
+        ],
+      },
+    });
+    expect(providerWindow(a, 'five', NOW)).toMatchObject({ pct: 35, resetAt: at(2 * 3_600_000), stale: false });
+    expect(providerWindow(a, 'week', NOW)).toMatchObject({ pct: 0, resetAt: null, stale: true });
+    expect(providerWindow(account({}), 'five', NOW)).toBeNull();
+    // Codex names its windows primary/secondary.
+    const codex = account({
+      provider_limits: {
+        updated_at: at(0),
+        windows: [{ name: 'secondary', utilization: 0.19, resets_at: null, status: null, window_minutes: 10080 }],
+      },
+    });
+    expect(providerWindow(codex, 'week', NOW)?.pct).toBe(19);
+    expect(ageLabel(at(-3 * 60_000), NOW)).toBe('3 min ago');
+    const html = render((c) => {
+      c.setQueryData(ACCOUNTS_KEYS.config, {
+        layer: 'global',
+        project_id: null,
+        data: {},
+        version: 1,
+        updated_at: null,
+        effective: { limits: {} },
+      });
+      c.setQueryData(ACCOUNTS_KEYS.list, [a]);
+    });
+    expect(html).toContain('35 %');
+    expect(html).toContain('from provider · 3 min ago');
+    expect(html).toContain('reset since report');
   });
 });

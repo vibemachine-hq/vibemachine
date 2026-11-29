@@ -2,7 +2,7 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CodexAdapter } from '@vibem/agent-adapters';
+import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -308,5 +308,43 @@ describe('logins cut off by a master restart (task 290)', () => {
     expect(failed[1]!.error).toBe('the master restarted during the login; start it again');
     // Idempotent: the failure is an outcome now.
     expect(svc.failInterruptedLogins()).toBe(0);
+  });
+});
+
+describe('AccountService provider limits (task 528)', () => {
+  it('the recorded Claude stream fills the account-wide windows; a later partial report keeps the other window', () => {
+    const acc = svc.create({ provider: 'claude', name: 'claude-limits', kind: 'subscription' }, 'owner');
+    expect(svc.load(acc.id).provider_limits).toBeNull();
+    const adapter = new ClaudeCodeAdapter();
+    const lines = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', 'agent-adapters', 'test', 'fixtures', 'claude', 'tool-call.jsonl'),
+      'utf8',
+    ).split('\n');
+    for (const ev of lines.flatMap((l) => adapter.parse(l))) svc.observe(runOf(acc.id), ev);
+    const limits = svc.load(acc.id).provider_limits!;
+    expect(limits.updated_at).toBe(new Date(clock).toISOString());
+    expect(limits.windows).toEqual([
+      {
+        name: 'five_hour',
+        utilization: 0.34,
+        resets_at: new Date(1795609800 * 1000).toISOString(),
+        status: 'allowed',
+        window_minutes: null,
+      },
+      {
+        name: 'seven_day',
+        utilization: 0.09,
+        resets_at: new Date(1795834800 * 1000).toISOString(),
+        status: 'allowed',
+        window_minutes: null,
+      },
+    ]);
+    // Still `ok`: a report below the limit never limits the account.
+    expect(svc.load(acc.id).state).toBe('ok');
+    svc.observe(runOf(acc.id), { kind: 'rate_windows', windows: [{ name: 'five_hour', utilization: 0.5 }] });
+    expect(svc.load(acc.id).provider_limits!.windows.map((w) => [w.name, w.utilization])).toEqual([
+      ['five_hour', 0.5],
+      ['seven_day', 0.09],
+    ]);
   });
 });

@@ -292,6 +292,28 @@ r.accounts.update(codex.id, {
   },
 });
 r.accounts.update(claude.id, { usage_windows: { five_hour: win(120, 160_000, 3), weekly: win(3000, 900_000, 21) } });
+// Provider-reported windows (task 528): claude-max has a report from 3 min ago, codex-pi none yet (shows "unknown").
+r.accounts.update(claude.id, {
+  provider_limits: {
+    updated_at: new Date(Date.now() - 3 * 60_000).toISOString(),
+    windows: [
+      {
+        name: 'five_hour',
+        utilization: 0.16,
+        resets_at: new Date(Date.now() + 2 * 3_600_000).toISOString(),
+        status: 'allowed',
+        window_minutes: null,
+      },
+      {
+        name: 'seven_day',
+        utilization: 0.74,
+        resets_at: new Date(Date.now() + 4 * 86_400_000).toISOString(),
+        status: 'allowed',
+        window_minutes: null,
+      },
+    ],
+  },
+});
 r.accounts.update(codex.id, {
   limited_until: new Date(now + 70 * 60_000).toISOString(),
   usage_windows: { five_hour: win(200, 240_000, 5), weekly: win(3000, 400_000, 9) },

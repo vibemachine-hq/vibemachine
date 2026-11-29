@@ -424,6 +424,10 @@ export class AccountService {
       this.nodeLoginOk(run);
       return;
     }
+    if (ev.kind === 'rate_windows') {
+      this.recordProviderLimits(run.account_id, ev.windows);
+      return;
+    }
     if (ev.kind === 'error' && ev.reason === 'auth' && run.node_id) {
       // A node login is per node: only this node's copy is refused (task 215). Vault accounts fall through.
       const account = this.opts.repos.accounts.get(run.account_id);
@@ -441,6 +445,37 @@ export class AccountService {
     } else if (ev.kind === 'error' && ev.reason === 'auth') {
       this.setState(run, 'invalid', null, ev.message);
     }
+  }
+
+  /**
+   * Provider-reported windows (task 528): the account-wide truth for the limit bars. Windows the report omits keep their
+   * last value (a report may carry only some windows); the newest report's time is `updated_at`.
+   */
+  recordProviderLimits(
+    accountId: string,
+    windows: readonly {
+      name: string;
+      utilization: number;
+      resetsAt?: string;
+      status?: string;
+      windowMinutes?: number;
+    }[],
+  ): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account || windows.length === 0) return;
+    const byName = new Map((account.provider_limits?.windows ?? []).map((w) => [w.name, w]));
+    for (const w of windows) {
+      byName.set(w.name, {
+        name: w.name,
+        utilization: Math.max(0, w.utilization),
+        resets_at: w.resetsAt ?? null,
+        status: w.status ?? null,
+        window_minutes: w.windowMinutes ?? null,
+      });
+    }
+    this.opts.repos.accounts.update(accountId, {
+      provider_limits: { windows: [...byName.values()], updated_at: new Date(this.now()).toISOString() },
+    });
   }
 
   /** A session authenticated: remember it for the node login (`last_ok_at`). */

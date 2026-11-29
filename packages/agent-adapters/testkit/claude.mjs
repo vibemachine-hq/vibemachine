@@ -400,6 +400,15 @@ class ClaudeStream {
           resetsAt: ceilMinute(Date.now() / 1000 + 3 * 3600),
           rateLimitType: 'five_hour',
           isUsingOverage: false,
+          // Account-wide windows like the real CLI (task 528); `VIBEM_MOCK_UTILIZATION` sets the 5 h share.
+          unifiedWindows: {
+            five_hour: {
+              utilization: Number(process.env.VIBEM_MOCK_UTILIZATION ?? '0.16'),
+              resetsAt: ceilMinute(Date.now() / 1000 + 3 * 3600),
+              status: 'allowed',
+            },
+            seven_day: { utilization: 0.24, resetsAt: ceilMinute(Date.now() / 1000 + 4 * 86400), status: 'allowed' },
+          },
         },
         uuid: randomUUID(),
         session_id: this.session.id,

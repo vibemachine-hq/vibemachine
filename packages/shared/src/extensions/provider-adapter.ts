@@ -80,6 +80,14 @@ export type AgentEvent =
    * window (`usage`, wait for the reset) from exhausted spend/credits (`credits`, account `exhausted`); default usage.
    */
   | { kind: 'limit'; resetAt?: string; message: string; reason?: 'usage' | 'credits' }
+  /**
+   * Account-wide limit windows the provider reported (task 528; Claude `rate_limit_event.unifiedWindows`): `utilization`
+   * 0–1, `resetsAt` ISO. Sent on every report, not only when a limit is hit.
+   */
+  | {
+      kind: 'rate_windows';
+      windows: { name: string; utilization: number; resetsAt?: string; status?: string; windowMinutes?: number }[];
+    }
   | { kind: 'result'; ok: boolean; summary?: string }
   /** `reason: 'auth'` = the account's login is unusable (expired/rotated token, bad key): re-login needed (task 41). */
   | { kind: 'error'; message: string; reason?: 'auth' }

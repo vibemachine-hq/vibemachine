@@ -661,7 +661,14 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `limit` inbox item per project and provider (options `wait`, default, and `fallback` when a fallback provider is
   configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
   `limits.account_order` (names), then priority, then name. Account `usage_windows` (`five_hour`, `weekly`) add every
-  usage event and count ended runs; a window restarts at the first usage after it elapsed.
+  usage event and count ended runs; a window restarts at the first usage after it elapsed. These are **VibeMachine's
+  share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
+  session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization
+  0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
+  with `updated_at`). The Accounts page and the Dashboard draw the limit bars from them (share, provider reset time,
+  "from provider · <age>"), VibeMachine's tokens as secondary text; an account without a report shows **unknown —
+  updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report.
+  Codex windows (rollout `rate_limits`) and a "Refresh now" probe call follow in tasks 540/541.
 - Budgets (task 55, `packages/master/src/usage/budget.ts`), checked after every recorded usage event and before the
   scheduler starts a project: a run whose cost reaches the project's effective `budget.per_run_usd` is stopped (reason
   `budget: …`) with one non-blocking `limit` item; the next run has a fresh budget. `budget.daily_usd` set in the

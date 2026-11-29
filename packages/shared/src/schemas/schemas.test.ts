@@ -229,6 +229,10 @@ const account = {
   state: 'limited',
   limited_until: TS,
   usage_windows: { five_hour: window, weekly: window },
+  provider_limits: {
+    updated_at: TS,
+    windows: [{ name: 'five_hour', utilization: 0.16, resets_at: TS, status: 'allowed', window_minutes: null }],
+  },
   allowed_projects: [],
   secret: null,
   state_reason: null,

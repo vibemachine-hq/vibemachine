@@ -14,7 +14,9 @@ import { CLAUDE_MOCK_VERSION, CODEX_MOCK_VERSION, installMockTools, parseScenari
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const fixtureLines = (provider: string, name: string) =>
   readFileSync(join(FIXTURES, provider, `${name}.jsonl`), 'utf8').split('\n');
-const kinds = (events: AgentEvent[]) => events.map((e) => e.kind);
+// Account-wide limit windows (task 528) depend on the CLI version and when it reports them: not part of the shape.
+const drop = (events: AgentEvent[]) => events.filter((e) => e.kind !== 'rate_windows');
+const kinds = (events: AgentEvent[]) => drop(events).map((e) => e.kind);
 const ofKind = <K extends AgentEvent['kind']>(events: AgentEvent[], kind: K) =>
   events.filter((e): e is Extract<AgentEvent, { kind: K }> => e.kind === kind);
 
@@ -100,10 +102,10 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     expect(r.code).toBe(0);
     const recorded = fixtureLines('claude', 'tool-call').flatMap((l) => claude.parse(l));
     expect(kinds(r.events)).toEqual(kinds(recorded));
-    expect(r.events[1]).toEqual({ kind: 'tool', name: 'Read', input: { file_path: join(cwd, 'note.txt') } });
-    expect(r.events[2]).toEqual({ kind: 'text', text: 'pineapple' });
-    expect(r.events[3]).toMatchObject({ kind: 'usage', model: 'claude-haiku-5-5', usage: { requests: 2 } });
-    expect(r.events[4]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
+    expect(drop(r.events)[1]).toEqual({ kind: 'tool', name: 'Read', input: { file_path: join(cwd, 'note.txt') } });
+    expect(drop(r.events)[2]).toEqual({ kind: 'text', text: 'pineapple' });
+    expect(drop(r.events)[3]).toMatchObject({ kind: 'usage', model: 'claude-haiku-5-5', usage: { requests: 2 } });
+    expect(drop(r.events)[4]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
     // The tool result carries the real file content.
     const toolResult = r.lines.map((l) => JSON.parse(l)).find((e) => e.type === 'user');
     expect(toolResult.message.content[0].content).toContain('the secret word is pineapple');
@@ -269,7 +271,7 @@ describe('mock codex: conformance with the Codex fixtures', () => {
     expect(kinds(r.events)).toEqual(kinds(fixture));
     // Identical tool events (apart from the workspace path).
     expect(r.events.slice(1, 3)).toEqual(fixture.slice(1, 3));
-    expect(r.events[3]).toEqual({
+    expect(drop(r.events)[3]).toEqual({
       kind: 'tool',
       name: 'apply_patch',
       input: { changes: [{ path: join(cwd, 'answer.txt'), kind: 'add' }] },

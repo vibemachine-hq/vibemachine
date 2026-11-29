@@ -28,6 +28,38 @@ export const UsageWindow = named(
 export type UsageWindow = z.infer<typeof UsageWindow>;
 
 /**
+ * Account-wide limit windows as the provider reports them (task 528): Claude's stream-json `rate_limit_event`
+ * (`unifiedWindows.<name>.utilization` 0–1, `resetsAt`, `status`), Codex's rate limits (used percent of the primary /
+ * secondary window). They include use outside VibeMachine (other machines, the owner's own chats), so they are the
+ * source of truth for the limit bars; locally counted tokens (`usage_windows`) are only VibeMachine's share.
+ */
+export const ProviderLimitWindow = named(
+  'ProviderLimitWindow',
+  z.object({
+    /** Provider window name: `five_hour`, `seven_day`, `seven_day_opus`, … (Codex: `primary`, `secondary`). */
+    name: z.string(),
+    /** Used share 0–1. */
+    utilization: z.number().min(0),
+    resets_at: Timestamp.nullable(),
+    /** Provider status (`allowed`, `allowed_warning`, `rejected`), null when not reported. */
+    status: z.string().nullable(),
+    /** Window length in minutes when the provider says (Codex), else null. */
+    window_minutes: z.int().nullable(),
+  }),
+);
+export type ProviderLimitWindow = z.infer<typeof ProviderLimitWindow>;
+
+export const ProviderLimits = named(
+  'ProviderLimits',
+  z.object({
+    windows: z.array(ProviderLimitWindow),
+    /** When the provider last reported them. */
+    updated_at: Timestamp,
+  }),
+);
+export type ProviderLimits = z.infer<typeof ProviderLimits>;
+
+/**
  * State of a node-local login on one node (SPEC §17.30.1, task 215): `invalid` after the provider refused it in a run
  * there (e.g. a used refresh token) — placement skips the pair until a re-login or `vibem account set --state ok
  * --node`. Vault-backed accounts have no per-node state (one credential everywhere: the account itself turns invalid).
@@ -62,6 +94,8 @@ export const Account = named(
     state: AccountState,
     limited_until: Timestamp.nullable(),
     usage_windows: z.object({ five_hour: UsageWindow, weekly: UsageWindow }),
+    /** Provider-reported windows (task 528); null = unknown until the first session reports them. */
+    provider_limits: ProviderLimits.nullable(),
     /** Empty = all projects. */
     allowed_projects: z.array(Ulid),
     /**

@@ -1163,3 +1163,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   seeds `cluster.scheduler` once (only `0` writes anything, since on is the default). A hard lock for safety is
   `VIBEM_SCHEDULER_LOCK=off`. `scripts/deploy-dev.sh` no longer forces it off: it passes a seed only when
   `VIBEM_DEV_SCHEDULER=0|1` is given, otherwise Settings decides (an instance without a stored value starts on).
+- 2026-11-29 (agent, task 528): **Limit bars come from the provider.** Claude reports account-wide windows in every
+  `rate_limit_event` (`unifiedWindows`), so the master stores them per account (`provider_limits`, migration 0055) and
+  the UI shows that share (16 % / 24 % on the owner's claude-bio account instead of full token bars). `codex exec
+  --json` prints no rate limits (only the session rollout file under the account's `CODEX_HOME` has `rate_limits`
+  primary/secondary): reading it on the node after a session is task 540; the "Refresh now" minimal call (and the
+  Add-account wizard's test step using it) is task 541. Until then Codex accounts show "unknown".

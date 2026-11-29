@@ -105,11 +105,29 @@ describe('ClaudeCodeAdapter.command', () => {
 describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
   it('normal run with a tool call: session, tool, text, usage of the turn, result', () => {
     const events = parseAll(fixture('tool-call'));
-    expect(events.map((e) => e.kind)).toEqual(['session', 'tool', 'text', 'usage', 'result']);
+    expect(events.map((e) => e.kind)).toEqual(['session', 'tool', 'rate_windows', 'text', 'usage', 'result']);
+    // Task 528: the account-wide windows of every rate_limit_event, not only rejected ones.
+    expect(events.find((e) => e.kind === 'rate_windows')).toEqual({
+      kind: 'rate_windows',
+      windows: [
+        {
+          name: 'five_hour',
+          utilization: 0.34,
+          resetsAt: new Date(1795609800 * 1000).toISOString(),
+          status: 'allowed',
+        },
+        {
+          name: 'seven_day',
+          utilization: 0.09,
+          resetsAt: new Date(1795834800 * 1000).toISOString(),
+          status: 'allowed',
+        },
+      ],
+    });
     expect(events[0]).toEqual({ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' });
     expect(events[1]).toEqual({ kind: 'tool', name: 'Read', input: { file_path: '/workspace/note.txt' } });
-    expect(events[2]).toEqual({ kind: 'text', text: 'pineapple' });
-    expect(events[3]).toEqual({
+    expect(events[3]).toEqual({ kind: 'text', text: 'pineapple' });
+    expect(events[4]).toEqual({
       kind: 'usage',
       model: 'claude-haiku-5-5',
       usage: {
@@ -121,7 +139,7 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
         cost_usd: 0.0016957500000000004,
       },
     });
-    expect(events[4]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
+    expect(events[5]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
     // An allowed rate_limit_event is not a limit.
     expect(ofKind(events, 'limit')).toEqual([]);
   });

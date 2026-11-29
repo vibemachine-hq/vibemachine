@@ -134,12 +134,32 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
 
   private rateLimit(ev: Json): AgentEvent[] {
     const info = obj(ev.rate_limit_info);
-    if (info?.status !== 'rejected') return [];
+    const out: AgentEvent[] = [];
+    // Account-wide windows (task 528): reported on every event, including use outside VibeMachine.
+    const unified = obj(info?.unifiedWindows);
+    const windows = Object.entries(unified ?? {}).flatMap(([name, raw]) => {
+      const w = obj(raw);
+      if (!w || typeof w.utilization !== 'number' || !Number.isFinite(w.utilization)) return [];
+      return [
+        {
+          name,
+          utilization: Math.max(0, w.utilization),
+          ...(typeof w.resetsAt === 'number' ? { resetsAt: new Date(w.resetsAt * 1000).toISOString() } : {}),
+          ...(typeof w.status === 'string' ? { status: w.status } : {}),
+        },
+      ];
+    });
+    if (windows.length > 0) out.push({ kind: 'rate_windows', windows });
+    if (info?.status !== 'rejected') return out;
     const resetAt = typeof info.resetsAt === 'number' ? new Date(info.resetsAt * 1000).toISOString() : undefined;
     const window = typeof info.rateLimitType === 'string' ? ` (${info.rateLimitType})` : '';
-    return [
-      { kind: 'limit', message: `usage limit reached${window}`, reason: 'usage', ...(resetAt ? { resetAt } : {}) },
-    ];
+    out.push({
+      kind: 'limit',
+      message: `usage limit reached${window}`,
+      reason: 'usage',
+      ...(resetAt ? { resetAt } : {}),
+    });
+    return out;
   }
 
   private result(ev: Json): AgentEvent[] {

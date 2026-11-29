@@ -74,6 +74,7 @@ import type {
   Urgency,
   Usage,
   UsageWindow,
+  ProviderLimits,
   WorkMode,
 } from '@vibem/shared';
 
@@ -290,6 +291,8 @@ export const accounts = sqliteTable(
     state: text('state').$type<AccountState>().notNull().default('ok'),
     limited_until: text('limited_until'),
     usage_windows: json<{ five_hour: UsageWindow; weekly: UsageWindow }>('usage_windows').notNull(),
+    /** Provider-reported limit windows (task 528); null = unknown. */
+    provider_limits: json<ProviderLimits | null>('provider_limits'),
     allowed_projects: json<string[]>('allowed_projects').notNull(),
     secret: text('secret'),
     state_reason: text('state_reason'),

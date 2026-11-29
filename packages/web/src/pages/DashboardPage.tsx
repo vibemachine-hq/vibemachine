@@ -32,6 +32,7 @@ import { runHref, useProjectMap } from '../ui/projects.js';
 import { GLOBAL_EFFECTIVE_KEY, runSlots, useGlobalEffectiveConfig, type EffectiveConfig } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeState } from './NodesPage.js';
+import { providerWindow } from '../ui/limits.js';
 
 const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
 /** Run modes that take a run slot (SPEC §7): controller and chat sessions do not (task 432). */
@@ -575,7 +576,6 @@ function AccountsCard({
     const w = liveWindow(a);
     return w.input + w.output + w.cache_read + w.cache_write;
   };
-  const max = Math.max(1, ...(accounts ?? []).map(used));
   return (
     <Card>
       <CardHeader
@@ -599,12 +599,15 @@ function AccountsCard({
                     <span className="truncate">{a.name}</span>
                     <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
                     {a.state !== 'ok' && <StatusPill status={a.state} />}
-                    <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">{tokens(used(a))}</span>
+                    <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">
+                      {providerWindow(a, 'five') ? `${providerWindow(a, 'five')!.pct} %` : 'unknown'}
+                    </span>
                   </div>
+                  {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens as the label. */}
                   <ResourceMeter
-                    label={`${liveWindow(a).runs} runs`}
+                    label={`${tokens(used(a))} tok`}
                     tone={a.state === 'ok' ? 'blue' : 'ac'}
-                    pct={(used(a) / max) * 100}
+                    pct={providerWindow(a, 'five')?.pct ?? 0}
                     value={
                       a.limited_until
                         ? `until ${new Date(a.limited_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
