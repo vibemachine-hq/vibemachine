@@ -203,6 +203,12 @@ export const TERMINAL_PROTOCOL = 21;
 export const ACCOUNT_PROBE_PROTOCOL = 22;
 /** The call itself is capped at 120 s on the node (plus image start and the account lock). */
 export const ACCOUNT_PROBE_TIMEOUT_MS = 180_000;
+/** Claude "Log in here" (task 545): `account.setup_token*`. */
+export const SETUP_TOKEN_PROTOCOL = 23;
+/** The node waits up to 60 s for the URL (plus image and CLI start). */
+export const SETUP_TOKEN_START_TIMEOUT_MS = 120_000;
+/** The node waits up to 60 s for the token after typing the code. */
+export const SETUP_TOKEN_CODE_TIMEOUT_MS = 90_000;
 /** `attachments` on `run.start` / `run.input` / `run.steer` (task 537). */
 export const ATTACHMENTS_PROTOCOL = 22;
 /** A kill waits up to its grace period (≤ 120 s) inside the node. */
@@ -421,6 +427,69 @@ export class NodeService {
     pending.add(account.id);
     this.pendingLogins.set(node.id, pending);
     return { url: r.url, code: r.code, expires_at: r.expires_at };
+  }
+
+  /**
+   * Claude "Log in here" (protocol 23, task 545): `claude setup-token` on the node; resolves with its authorize URL.
+   * Node error codes come back as {@link HttpError}s (`busy` → 409, `no_prompt`/`failed` → 502).
+   */
+  async setupTokenStart(ref: string, loginId: string): Promise<{ url: string; expires_at: string }> {
+    const res = await this.setupTokenRequest(ref, SETUP_TOKEN_START_TIMEOUT_MS, (request_id) => ({
+      type: 'account.setup_token',
+      request_id,
+      login_id: loginId,
+    }));
+    const r = res ?? {};
+    if (typeof r.url !== 'string' || !/^https:\/\//.test(r.url) || typeof r.expires_at !== 'string') {
+      throw new HttpError(502, 'unavailable', 'the node sent an invalid sign-in URL');
+    }
+    return { url: r.url, expires_at: r.expires_at };
+  }
+
+  /** The owner's code for a pending `claude setup-token`; resolves with the long-lived token (never log it). */
+  async setupTokenCode(ref: string, loginId: string, code: string): Promise<string> {
+    const r = await this.setupTokenRequest(ref, SETUP_TOKEN_CODE_TIMEOUT_MS, (request_id) => ({
+      type: 'account.setup_token_code',
+      request_id,
+      login_id: loginId,
+      code,
+    }));
+    if (typeof r?.token !== 'string' || !/^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}$/.test(r.token)) {
+      throw new HttpError(502, 'unavailable', 'the node sent no valid Claude token');
+    }
+    return r.token;
+  }
+
+  /** Stops a pending `claude setup-token` (best effort). */
+  async setupTokenCancel(ref: string, loginId: string): Promise<void> {
+    await this.setupTokenRequest(ref, 15_000, (request_id) => ({
+      type: 'account.setup_token_cancel',
+      request_id,
+      login_id: loginId,
+    }));
+  }
+
+  private async setupTokenRequest(
+    ref: string,
+    timeoutMs: number,
+    message: (requestId: string) => MasterToNodeMessage,
+  ): Promise<Record<string, unknown> | undefined> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      SETUP_TOKEN_PROTOCOL,
+      'Claude logins',
+      timeoutMs,
+      message,
+    );
+    if (res.ok) return res.result;
+    const code = res.error?.code ?? 'failed';
+    const msg = res.error?.message ?? 'the node could not run the Claude login';
+    if (code === 'unsupported') throw HttpError.conflict(msg, { reason: 'node_unsupported' });
+    if (code === 'busy') throw HttpError.conflict(msg, { reason: 'busy' });
+    if (code === 'not_found') throw HttpError.notFound(msg);
+    if (code === 'bad_code') throw HttpError.badRequest(msg, { reason: 'bad_code' });
+    throw new HttpError(502, 'unavailable', msg, { reason: code });
   }
 
   /**

@@ -7,3 +7,4 @@ export {
   type AccountServiceOptions,
 } from './service.js';
 export { AccountProbes, type AccountProbesOptions } from './probe.js';
+export { SetupTokens, type SetupTokensOptions } from './setup-token.js';

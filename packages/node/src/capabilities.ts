@@ -36,6 +36,7 @@ import {
 import type { TunnelResolver } from './tunnel.js';
 import { checkOnNode, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
 import { probeAccount, type AccountProbeOptions } from './account-probe.js';
+import { SETUP_TOKEN_TTL_MS, SetupTokenLogins } from './setup-token.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { hostRuntimeMode } from './host/detect.js';
 import { HostRuntime, hostCommands } from './host/runtime.js';
@@ -81,6 +82,7 @@ export type NodeCapabilityOptions = Required<
     | 'terminals'
     | 'accountLogin'
     | 'accountProbe'
+    | 'setupToken'
     | 'allowInsecureSecrets'
   >
 > & {
@@ -110,6 +112,7 @@ export const NODE_CAPABILITIES = [
   'terminals',
   'accountLogin',
   'accountProbe',
+  'setupToken',
   'tools',
   'allowInsecureSecrets',
   'runs',
@@ -286,6 +289,13 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     ...(nodeUser ? { user: nodeUser } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
+  const setupToken = new SetupTokenLogins({
+    runtime: input.runtime ?? new DockerRuntime({ engine: engine(SETUP_TOKEN_TTL_MS + 60_000) }),
+    dataDir: input.dataDir,
+    image: runImage,
+    ...(nodeUser ? { user: nodeUser } : {}),
+    ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+  });
   const nix = new NixManager({
     storeDir: input.dataDir.path('nix'),
     runner:
@@ -407,6 +417,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       return login.start(key, provider, onDone);
     },
     accountProbe: (probe, secrets) => probeAccount(probe, secrets, probeOpts),
+    setupToken,
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
   };
 }

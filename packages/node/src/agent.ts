@@ -166,6 +166,16 @@ export interface NodeAgentOptions {
     secrets: () => Promise<Record<string, string>>,
   ) => Promise<object>;
   /**
+   * `account.setup_token*` (protocol 23, task 545): Claude "Log in here" — `claude setup-token` in a throwaway
+   * container; `start` resolves with the authorize URL, `code` with the token (sent to the master only). Without it
+   * `unsupported`.
+   */
+  setupToken?: {
+    start(loginId: string): Promise<{ url: string; expires_at: string }>;
+    code(loginId: string, code: string): Promise<{ token: string }>;
+    cancel(loginId: string): Promise<boolean>;
+  };
+  /**
    * Called when the node's account logins changed (a device login ended, accounts were wiped) so cached facts such as
    * the heartbeat's account list are rescanned at once (task 281: a stale list dropped a fresh login for 5 min).
    */
@@ -533,6 +543,22 @@ export class NodeAgent {
             this.accountsChanged();
           }));
       void this.command(ws, msg.request_id, handler, 'this node cannot run account logins');
+      return;
+    }
+    if (
+      msg.type === 'account.setup_token' ||
+      msg.type === 'account.setup_token_code' ||
+      msg.type === 'account.setup_token_cancel'
+    ) {
+      const st = this.opts.setupToken;
+      const handler =
+        st &&
+        (msg.type === 'account.setup_token'
+          ? () => st.start(msg.login_id)
+          : msg.type === 'account.setup_token_code'
+            ? () => st.code(msg.login_id, msg.code)
+            : async () => ({ cancelled: await st.cancel(msg.login_id) }));
+      void this.command(ws, msg.request_id, handler, 'this node cannot run Claude logins');
       return;
     }
     if (msg.type === 'account.probe') {

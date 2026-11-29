@@ -70,6 +70,7 @@ const TOOLS = ['Task', 'Bash', 'Edit', 'Read', 'Write', 'WebFetch', 'WebSearch']
 
 /** @param {string[]} argv arguments after the binary */
 export async function runClaude(argv) {
+  if (argv[0] === 'setup-token') return setupToken();
   const parsed = parseArgs(argv, { values: VALUES, flags: FLAGS, aliases: ALIASES });
   if (parsed.error) return fail(`error: unknown option '${parsed.error}'`);
   const { opts, positional } = parsed;
@@ -587,4 +588,52 @@ function claudeMcp(file) {
     return { name, env };
   });
   return mcpSummary(servers);
+}
+
+/** The mock's long-lived token: the real format (`sk-ant-oat01-…`), never a real credential. */
+export const MOCK_SETUP_TOKEN = `sk-ant-oat01-MOCK${'x'.repeat(60)}-mockAA`;
+
+/**
+ * `claude setup-token` (task 545): plays the screen Claude Code 2.1 draws in a pty — recorded on 2026-11-29 (spaces as
+ * cursor moves, the URL inside an OSC 8 hyperlink, the "Paste code" prompt) — then reads the code (up to Enter, raw
+ * in a TTY) and prints the long-lived token. `VIBEM_MOCK_SETUP_TOKEN=fail` (or a code without `#`) refuses the code.
+ */
+async function setupToken() {
+  const sp = (text) => text.replace(/ /g, '\u001b[1C');
+  const url =
+    'https://claude.com/cai/oauth/authorize?code=true&client_id=mock&response_type=code&redirect_uri=' +
+    'https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&state=mockstate';
+  await writeLine(`\u001b7\u001b8${sp('Welcome to Claude Code v2.1.325-mock')}\r`);
+  await writeLine(
+    sp('This will guide you through long-lived (1-year) auth token setup for your Claude account.') + '\r',
+  );
+  await writeLine(sp("Browser didn't open? Use the url below to sign in (c to copy)") + '\r');
+  await writeLine(`\u001b]8;id=mock;${url}\u0007${url}\u001b]8;;\u0007\r`);
+  await writeLine(sp('Paste code here if prompted > ') + '\r');
+  const code = await readCode();
+  if (process.env.VIBEM_MOCK_SETUP_TOKEN === 'fail' || !code.includes('#')) {
+    await writeLine(sp('OAuth error: Invalid code. Please make sure the full code was copied') + '\r');
+    return 1;
+  }
+  await writeLine(sp('✓ Long-lived authentication token created successfully!') + '\r');
+  await writeLine(sp('Your OAuth token (valid for 1 year):') + '\r');
+  await writeLine(`${MOCK_SETUP_TOKEN}\r`);
+  await writeLine(sp("Store this token securely. You won't be able to see it again.") + '\r');
+  return 0;
+}
+
+/** One line of input up to CR/LF; raw mode in a TTY (the real CLI is an Ink app). */
+async function readCode() {
+  if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  process.stdin.setEncoding('utf8');
+  let buf = '';
+  for await (const chunk of process.stdin) {
+    buf += chunk;
+    const end = buf.search(/[\r\n]/);
+    if (end >= 0) {
+      process.stdin.pause();
+      return buf.slice(0, end).trim();
+    }
+  }
+  return buf.trim();
 }

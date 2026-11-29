@@ -1,6 +1,6 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import type { AccountProbes, AccountService } from '../accounts/index.js';
+import type { AccountProbes, AccountService, SetupTokens } from '../accounts/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
@@ -16,11 +16,25 @@ export function registerAccountRoutes(
   nodes?: NodeService,
   events?: EventBus,
   probes?: AccountProbes,
+  setupTokens?: SetupTokens,
 ): void {
   // Limits refresh (task 541): one cheap provider call on a node, waits for its answer.
   registerRoute(api, routes.refreshAccountLimits, deps, async ({ params, body, principal }) => {
     if (!probes) throw new HttpError(503, 'unavailable', 'no node registry on this master');
     return probes.refresh(params.id, body, actorOf(principal));
+  });
+  // Claude "Log in here" (task 545): `claude setup-token` on a node, the token straight into the vault.
+  registerRoute(api, routes.startSetupToken, deps, ({ body, principal }) => {
+    if (!setupTokens) throw new HttpError(503, 'unavailable', 'no node registry on this master');
+    return setupTokens.start(body, actorOf(principal));
+  });
+  registerRoute(api, routes.finishSetupToken, deps, ({ params, body, principal }) => {
+    if (!setupTokens) throw new HttpError(503, 'unavailable', 'no node registry on this master');
+    return setupTokens.finish(params.login_id, body, actorOf(principal));
+  });
+  registerRoute(api, routes.cancelSetupToken, deps, ({ params }) => {
+    if (!setupTokens) throw new HttpError(503, 'unavailable', 'no node registry on this master');
+    return setupTokens.cancel(params.login_id);
   });
   // Device login on a node (task 281): node-local logins only; vault accounts store a fresh credential instead.
   registerRoute(api, routes.loginAccount, deps, async ({ params, body, principal }) => {

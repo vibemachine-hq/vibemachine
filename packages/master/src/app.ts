@@ -48,7 +48,7 @@ import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
-import { AccountProbes, AccountService } from './accounts/index.js';
+import { AccountProbes, AccountService, SetupTokens } from './accounts/index.js';
 import {
   attachmentArtifacts,
   ENDED_RUN_STATUSES,
@@ -769,6 +769,7 @@ export async function buildApp({
     : undefined;
   // Limits refresh probes (task 541); built once the node service exists, read lazily by its secrets hook.
   let accountProbes: AccountProbes | undefined;
+  let setupTokens: SetupTokens | undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
@@ -859,6 +860,12 @@ export async function buildApp({
       : undefined;
   if (accountService && nodeService) {
     accountProbes = new AccountProbes({
+      accounts: accountService,
+      nodes: nodeService,
+      ...(bus ? { events: bus } : {}),
+      allowInsecure: env.nodeSecretsInsecure === true,
+    });
+    setupTokens = new SetupTokens({
       accounts: accountService,
       nodes: nodeService,
       ...(bus ? { events: bus } : {}),
@@ -1731,7 +1738,7 @@ export async function buildApp({
       }
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus);
       if (db && accountService) {
-        registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus, accountProbes);
+        registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus, accountProbes, setupTokens);
       }
       if (db && nodeService) {
         registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);

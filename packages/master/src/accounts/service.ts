@@ -87,6 +87,11 @@ export class AccountService {
     return account;
   }
 
+  /** Is the name taken (task 545 checks before a one-time code is spent)? */
+  exists(name: string): boolean {
+    return this.opts.repos.accounts.getByName(name) != null;
+  }
+
   create(input: AccountCreate, actor: string): Account {
     if (this.opts.repos.accounts.getByName(input.name)) {
       throw HttpError.conflict(`an account named ${input.name} already exists`);
