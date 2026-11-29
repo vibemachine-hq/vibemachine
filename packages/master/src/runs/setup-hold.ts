@@ -39,8 +39,8 @@ export function setupErrorKey(reason: string | null | undefined): string {
     .toLowerCase();
 }
 
-/** What the owner can do about a setup error (a hint, not a diagnosis). */
-export function setupFixHint(reason: string): string {
+/** What the owner can do about a setup error (a hint, not a diagnosis); null when nothing specific matches. */
+export function fixHint(reason: string): string | null {
   if (/remote transport|has no remote|clone|fetch|repository not found|could not read from remote/i.test(reason)) {
     return 'Check the repo remotes and their credentials (Repos page, or `vibem repo ls` / `vibem repo set <repo> --remote <url>`).';
   }
@@ -52,7 +52,12 @@ export function setupFixHint(reason: string): string {
   }
   if (/install|tool/i.test(reason)) return 'Check the tool install on the node (Nodes page, tools).';
   if (/node|placement|dispatch/i.test(reason)) return 'Check that a suitable node is connected (Nodes page).';
-  return 'Fix the cause, then answer this item to resume the loop.';
+  return null;
+}
+
+/** {@link fixHint} for the setup-hold inbox item, with a generic fallback. */
+export function setupFixHint(reason: string): string {
+  return fixHint(reason) ?? 'Fix the cause, then answer this item to resume the loop.';
 }
 
 export interface SetupHold {

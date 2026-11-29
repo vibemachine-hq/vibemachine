@@ -12,6 +12,7 @@ import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import type { TaskService } from '../tasks/service.js';
+import type { RunLogService } from './run-log.js';
 
 /** Project prompt merge runs get (agent-editable: merge runs refine it, every edit is a version). */
 export const MERGE_RULES_PROMPT = 'merge-rules';
@@ -44,6 +45,8 @@ export interface RepoMerge {
 
 export interface MergeServiceOptions {
   repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'>;
+  /** The run's system log (task VM-54): one `merge` entry per repo. */
+  runLog?: Pick<RunLogService, 'record'>;
   git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'>;
   /** Providers per project (task 411); preferred over `git`. */
   gitFor?: Pick<ProjectGit, 'forProject'>;
@@ -270,6 +273,13 @@ export class MergeService {
             ? `conflicts with ${m.base}: merge task ${m.task}`
             : `could not be merged into ${m.base}: ${'message' in r ? r.message : r.status}`;
     if (r.status === 'error' || r.status === 'missing') this.opts.log?.('run merge failed', { run_id: run.id, ...m });
+    if (!this.terminals.has(run.id)) {
+      this.opts.runLog?.record(run.id, {
+        step: 'merge',
+        state: r.status === 'conflict' ? 'warn' : r.status === 'error' || r.status === 'missing' ? 'failed' : 'ok',
+        detail: `${m.branch} (${m.repo}) ${what}`,
+      });
+    }
     this.opts.events?.publish({
       type:
         r.status === 'conflict'

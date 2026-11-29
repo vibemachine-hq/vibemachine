@@ -325,6 +325,76 @@ describe('node join and channel (task 30)', () => {
     expect((await t.call<Node>('GET', '/nodes/prev')).body.status).toBe('ready');
   });
 
+  it('run.step (task VM-54): stored in the run system log, redacted; withheld from a protocol 23 master', async () => {
+    const t = await setup();
+    expect((await t.call('POST', '/secrets', { name: 'GIT_PUSH_TOKEN', value: 'vault-secret-value-123' })).status).toBe(
+      201,
+    );
+    const project = t.db.repos.projects.create({ slug: 'steps', name: 'Steps' });
+    const connect = async (name: string, proto: number) => {
+      const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
+      const joined = await joinMaster({ master: t.url, joinToken: jt, name, hello: nodeHello() });
+      const agent = new NodeAgent({
+        master: t.url,
+        token: joined.token,
+        hello: () => nodeHello({ proto }),
+        heartbeat: () => ({}),
+        initialBackoffMs: 20,
+      });
+      cleanups.push(() => agent.stop());
+      agent.start();
+      await until(() => agent.state === 'connected');
+      const run = t.db.repos.runs.create({
+        project_id: project.id,
+        node_id: joined.node.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never) as { id: string };
+      return { agent, run };
+    };
+    const step = (runId: string) =>
+      ({
+        type: 'run.step',
+        run_id: runId,
+        step: 'workspace',
+        state: 'failed',
+        at: new Date().toISOString(),
+        duration_ms: 1200,
+        detail: 'workspace, lib on vibem/run-x',
+        output: 'fatal: could not read from remote: token vault-secret-value-123 rejected',
+      }) as const;
+    const cur = await connect('steps-now', PROTOCOL_VERSION);
+    cur.agent.reportRun(step(cur.run.id));
+    type Log = {
+      items: { step: string; state: string; source: string; output: string; hint: string | null }[];
+      text?: string;
+    };
+    await until(async () => (await t.call<Log>('GET', `/runs/${cur.run.id}/log`)).body.items.length > 0);
+    const log = (await t.call<Log>('GET', `/runs/${cur.run.id}/log?format=text`)).body;
+    expect(log.items[0]).toMatchObject({ step: 'workspace', state: 'failed', source: 'node' });
+    expect(log.items[0]!.output).not.toContain('vault-secret-value-123');
+    expect(log.items[0]!.hint).toMatch(/repo remotes/);
+    expect(log.text).toContain('workspace failed (1.2 s)');
+    // A master that agreed on protocol 23 never gets the message (it would reject the unknown type).
+    const old = await connect('steps-old', PROTOCOL_VERSION - 1);
+    old.agent.reportRun(step(old.run.id));
+    old.agent.reportRun({
+      type: 'run.exit',
+      run_id: old.run.id,
+      outcome: 'failed',
+      reason: 'x',
+      exit_code: null,
+      oom: false,
+      killed: false,
+      at: new Date().toISOString(),
+    });
+    await until(() => (t.db.repos.runs.get(old.run.id) as { status: string }).status === 'failed');
+    expect((await t.call<Log>('GET', `/runs/${old.run.id}/log`)).body.items.map((e) => e.step)).toEqual(['end']);
+    expect(old.agent.state).toBe('connected');
+  });
+
   it('rejects non-node tokens on the channel and bad join requests', async () => {
     const t = await setup();
     const ws = new WebSocket(`${t.url.replace('http', 'ws')}/api/v1/nodes/ws`, {

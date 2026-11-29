@@ -38,6 +38,7 @@ import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
+import type { RunLogService } from './run-log.js';
 import { resourceRefusal, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 import {
@@ -113,6 +114,8 @@ export interface RunServiceOptions {
   controllerRefreshSummary?: (run: Run, reason: string) => void;
   /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
   afterEnd?: (run: Run) => void;
+  /** The run's system log (task VM-54): queued, placement, dispatch and end steps. */
+  runLog?: Pick<RunLogService, 'record'>;
   /** Parallel lanes (SPEC §17.35, task 475): a lane by key/ULID (404 unknown) and the open lane holding a task. */
   lanes?: { load(project: Project, ref: string): Lane; ofTask(task: Task): Lane | undefined };
   /** Where message attachments are stored (task 537: artifacts of the run); without it they are only delivered. */
@@ -445,6 +448,18 @@ export class RunService {
       });
       return created;
     });
+    this.opts.runLog?.record(run.id, {
+      step: 'queued',
+      state: 'info',
+      detail: `${runMode} run started by ${actor} (${choice.reason})`,
+    });
+    this.opts.runLog?.record(run.id, {
+      step: 'placement',
+      state: 'ok',
+      detail:
+        `node ${node.name}; ${profile.provider} ${profile.model} (${profile.effort})` +
+        `${account ? `; account ${account.name}` : ''}${asRoot ? '; as root' : ''}${profile.reason ? ` — ${profile.reason}` : ''}`,
+    });
     // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side),
     // with its attachments stored as artifacts of the new run (task 537).
     const prepared = await this.prepareAttachments(run, attached, actor);
@@ -468,12 +483,19 @@ export class RunService {
       });
     }
     if (this.dispatcher) {
+      this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'started', detail: `to node ${node.name}` });
       try {
         await this.dispatcher.start(
           run,
           message ? { message, ...(prepared.node.length ? { attachments: prepared.node } : {}) } : {},
         );
+        this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'ok' });
       } catch (err) {
+        this.opts.runLog?.record(run.id, {
+          step: 'dispatch',
+          state: 'failed',
+          output: err instanceof Error ? err.message : String(err),
+        });
         return this.end(
           run,
           'failed',
@@ -957,6 +979,13 @@ export class RunService {
   /** Ends a run with `status` and publishes `run.ended`. */
   end(run: Run, status: Run['status'], reason: string, actor: string): Run {
     const ended = this.endRecord(run, status, reason, actor);
+    // A run that never got past setup keeps the hint on the step that failed (task VM-54).
+    this.opts.runLog?.record(run.id, {
+      step: 'end',
+      state: status === 'succeeded' ? 'ok' : status === 'failed' ? 'failed' : 'warn',
+      detail: `${status}${reason ? `: ${reason}` : ''} (by ${actor})`,
+      ...(status === 'failed' && ended.started_at ? { hint: null } : {}),
+    });
     try {
       this.opts.afterEnd?.(ended);
     } catch (err) {

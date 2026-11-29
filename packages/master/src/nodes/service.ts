@@ -24,6 +24,7 @@ import type {
   NodeDockerActionMessage,
   NodeDockerResultMessage,
   NodeRunExitMessage,
+  NodeRunStepMessage,
   NodeRunStartMessage,
   NodeScriptRunMessage,
   NodeRunStatusMessage,
@@ -231,6 +232,8 @@ export class NodeService {
     | {
         status(nodeId: string, msg: NodeRunStatusMessage): void;
         exit(nodeId: string, msg: NodeRunExitMessage): void;
+        /** `run.step` (protocol 24, task VM-54); optional for older wiring. */
+        step?(nodeId: string, msg: NodeRunStepMessage): void;
         /** The node's live sessions at (re)connect: its other active runs are lost (task 269). */
         lost(nodeId: string, activeRuns: readonly string[]): void;
       }
@@ -1332,6 +1335,10 @@ export class NodeService {
     }
     if (msg.type === 'run.exit') {
       this.runReports?.exit(nodeId, msg);
+      return;
+    }
+    if (msg.type === 'run.step') {
+      this.runReports?.step?.(nodeId, msg);
       return;
     }
     if (msg.type === 'account.login_done') {

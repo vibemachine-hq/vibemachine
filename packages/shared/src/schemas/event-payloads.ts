@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
 import { Task } from './task.js';
-import { Run, RunControlAction, RunControlState } from './run.js';
+import { Run, RunControlAction, RunControlState, RunLogEntry } from './run.js';
 import { Ulid } from './common.js';
 import { Account, AccountState } from './account.js';
 import { Job } from './job.js';
@@ -225,6 +225,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
   .define(v1('run.queued', loose({ run: Run })))
+  // A step of the run's system log (task VM-54), for live views.
+  .define(v1('run.log', loose({ run_id: z.string(), entry: RunLogEntry })))
   // What went into a run's prompt (task 46): sections in order with token estimates and the included ids.
   .define(
     v1(

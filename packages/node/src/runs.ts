@@ -11,6 +11,10 @@ import {
   planRunNetwork,
   SCRIPT_OUTPUT_MAX_BYTES,
   VIBEM_LABELS,
+  RUN_LOG_OUTPUT_MAX,
+  type RunLogState,
+  type RunLogStep,
+  type NodeRunStepMessage,
   type AgentEvent,
   type AgentImage,
   type NodeAttachment,
@@ -94,7 +98,8 @@ export interface RunChannel {
   requestSecrets(runId: string): Promise<Record<string, string>>;
   runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
   closeRun(runId: string): Promise<void>;
-  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage): void;
+  /** Lifecycle reports; `run.step` (task VM-54) goes only to masters on protocol ≥ 24 (the agent checks). */
+  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage): void;
   /** A resumed run continues its transcript after `seq` (task 360). */
   continueTranscript?(runId: string, seq: number): Promise<void>;
 }
@@ -1239,6 +1244,32 @@ export class RunExecutor {
       oom: false,
       killed: false,
     };
+    // The run's system log (task VM-54): one open step at a time; a failure closes it with the error as output.
+    let secretValues: string[] = [];
+    const mask = (text: string) =>
+      secretValues.reduce((t, v) => (v.length >= 6 ? t.split(v).join('***') : t), text).slice(-RUN_LOG_OUTPUT_MAX);
+    let open: { step: RunLogStep; at: number } | null = null;
+    const report = (step: RunLogStep, state: RunLogState, extra: { detail?: string; output?: string; ms?: number }) =>
+      channel.reportRun({
+        type: 'run.step',
+        run_id: run.id,
+        step,
+        state,
+        at: new Date(this.now()).toISOString(),
+        ...(extra.ms !== undefined ? { duration_ms: Math.max(0, Math.round(extra.ms)) } : {}),
+        ...(extra.detail ? { detail: mask(extra.detail).slice(0, 500) } : {}),
+        ...(extra.output ? { output: mask(extra.output) } : {}),
+      });
+    const begin = (step: RunLogStep, detail?: string) => {
+      open = { step, at: this.now() };
+      report(step, 'started', detail ? { detail } : {});
+    };
+    const done = (state: RunLogState = 'ok', extra: { detail?: string; output?: string } = {}) => {
+      const o = open as { step: RunLogStep; at: number } | null;
+      if (!o) return;
+      open = null;
+      report(o.step, state, { ...extra, ms: this.now() - o.at });
+    };
     let prompt = run.prompt;
     let contextSections: WorktreeContextSection[] | undefined;
     let browser: BrowserAttachment | null | undefined;
@@ -1247,10 +1278,14 @@ export class RunExecutor {
       // A resumed interactive run (task 360): its transcript continues after what the master stores.
       if (run.transcript_after) await channel.continueTranscript?.(run.id, run.transcript_after);
       // The session env first: it carries the run's git credentials for cloning (task 269).
+      begin('secrets');
       const secrets = await channel.requestSecrets(run.id);
+      secretValues = Object.values(secrets).filter((v) => v.length >= 6);
+      done('ok', { detail: Object.keys(secrets).length ? `names: ${Object.keys(secrets).sort().join(', ')}` : 'none' });
       credentials = gitCredentials(secrets);
       remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
       ssh = sshCredentials(secrets);
+      begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
       ws = await this.opts.workspace.prepare({
         projectSlug: run.project_slug,
         sessionId: run.id,
@@ -1260,6 +1295,9 @@ export class RunExecutor {
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
+      });
+      done('ok', {
+        detail: ws.repos.map((r) => `${r.name}${r.branch ? ` → ${r.branch}` : ' (read-only)'}`).join(', '),
       });
       entry.wsDir = ws.dir;
       // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
@@ -1279,6 +1317,7 @@ export class RunExecutor {
       }
       // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
       // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
+      begin('tools');
       if (this.opts.ensureProvider && !run.tools?.[run.provider]) {
         try {
           const installed = await this.opts.ensureProvider(run.provider);
@@ -1358,6 +1397,18 @@ export class RunExecutor {
         if (await this.opts.ensureTool(name, version)) this.opts.log?.(`installed pinned ${name} ${version}`);
       }
       const pins = { ...mcpPins, ...projectPins };
+      done('ok', {
+        detail: [
+          lease ? 'account login leased' : null,
+          Object.keys(pins).length
+            ? `pins: ${Object.entries(pins)
+                .map(([k, v]) => `${k} ${v}`)
+                .join(', ')}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join('; '),
+      });
       const session = await this.opts.dataDir.sessionData({
         ...(lease ? { account: lease } : {}),
         provider: run.provider,
@@ -1477,6 +1528,7 @@ export class RunExecutor {
           });
         }
       }
+      begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${this.opts.image}`);
       entry.handle = await runtime.start({
         runId: run.id,
         image: this.opts.image,
@@ -1514,6 +1566,7 @@ export class RunExecutor {
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       });
       const handle = entry.handle;
+      done('ok');
       if (entry.host) {
         entry.hostShell = {
           user: !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : run.as_root ? '0:0' : ws.user,
@@ -1590,7 +1643,13 @@ export class RunExecutor {
       if (entry.keepSession && exit.outcome === 'stopped')
         exit = { ...exit, outcome: 'idle', reason: entry.stopReason! };
       // Post-run git only after the container is gone (task 220: nothing of the run can still write the repos).
+      begin('push');
       git = await this.postRun(run, ws, credentials, remoteCreds ?? {}, ssh);
+      const pushed = Object.entries(git.branches ?? {});
+      done(git.git_errors?.length ? 'warn' : 'ok', {
+        detail: pushed.length ? pushed.map(([repo, b]) => `${repo} → ${b}`).join(', ') : 'nothing to push',
+        ...(git.git_errors?.length ? { output: git.git_errors.join('\n') } : {}),
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       exit = entry.stopReason
@@ -1598,6 +1657,8 @@ export class RunExecutor {
         : { ...exit, outcome: 'failed', reason: message.slice(0, 2000) };
       this.opts.log?.(`run ${run.id}: ${message}`);
     } finally {
+      // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
+      if (open) done(exit.outcome === 'failed' ? 'failed' : 'warn', { output: exit.reason });
       if (entry.timer) clearTimeout(entry.timer);
       if (entry.input?.quiet) clearTimeout(entry.input.quiet);
       if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);

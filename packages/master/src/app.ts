@@ -205,6 +205,7 @@ import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
 import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
+import { RunLogService } from './runs/run-log.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
@@ -924,6 +925,15 @@ export async function buildApp({
         now,
       })
     : undefined;
+  // The runs' system logs (task VM-54): lifecycle steps of the master and the nodes, redacted.
+  const runLog = db
+    ? new RunLogService({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        redact: (text) => redactor.redactString(text),
+        now,
+      })
+    : undefined;
   // Repeated identical setup failures hold the project's loop (task VM-49).
   const setupHold = db
     ? new SetupHoldMonitor({
@@ -941,6 +951,7 @@ export async function buildApp({
         db,
         repos: db.repos,
         now,
+        ...(runLog ? { runLog } : {}),
         ...(laneService
           ? {
               lanes: {
@@ -1046,6 +1057,7 @@ export async function buildApp({
           now,
           git: gitProvider,
           gitFor: projectGit,
+          ...(runLog ? { runLog } : {}),
           ...(skillService ? { skills: skillService } : {}),
           // A resumed interactive session continues its transcript (task 360).
           ...(transcriptService ? { transcriptSeq: (runId: string) => transcriptService.lastSeq(runId) } : {}),
@@ -1056,6 +1068,7 @@ export async function buildApp({
           // (task 333).
           merges: new MergeService({
             repos: db.repos,
+            ...(runLog ? { runLog } : {}),
             git: gitProvider,
             gitFor: projectGit,
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
@@ -1087,6 +1100,7 @@ export async function buildApp({
     nodeService.runReports = {
       status: (nodeId, msg) => runDispatcher.onStatus(nodeId, msg),
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
+      step: (nodeId, msg) => runDispatcher.onStep(nodeId, msg),
       lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
     };
   }
@@ -1918,6 +1932,7 @@ export async function buildApp({
           previewHost ? () => previewHost.suffix() : undefined,
           runSummaries,
           globalController,
+          runLog,
         );
       if (db) {
         // Task 530: the Settings switch's effective state and why each project runs or waits.

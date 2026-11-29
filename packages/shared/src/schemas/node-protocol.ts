@@ -24,7 +24,7 @@ import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect } from './device.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
-import { RunControlAction } from './run.js';
+import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from './run.js';
 import { RunSkill } from './skill.js';
 import { TerminalKind } from './terminal.js';
 import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
@@ -951,6 +951,24 @@ export const NodeRunStatusMessage = z.object({
 });
 export type NodeRunStatusMessage = z.infer<typeof NodeRunStatusMessage>;
 
+/**
+ * Node → master (protocol 24, task VM-54): a step of the run's system log — secrets, workspace, tools, image, container,
+ * session, push — with the step's output (stderr tail, redacted on the node). Sent only to masters on protocol ≥ 24.
+ */
+export const NodeRunStepMessage = z.object({
+  type: z.literal('run.step'),
+  run_id: Ulid,
+  step: RunLogStep,
+  state: RunLogState,
+  at: Timestamp,
+  duration_ms: z.int().min(0).nullable().optional(),
+  detail: z.string().max(500).nullable().optional(),
+  output: z.string().max(RUN_LOG_OUTPUT_MAX).nullable().optional(),
+});
+export type NodeRunStepMessage = z.infer<typeof NodeRunStepMessage>;
+/** First protocol with `run.step`. */
+export const RUN_STEP_PROTOCOL = 24;
+
 /** Node → master: the session ended; `outcome` is the node's reading of exit code + the adapter's events. */
 export const NodeRunExitMessage = z.object({
   type: z.literal('run.exit'),
@@ -1106,6 +1124,7 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeCommandResultMessage,
   NodeRunStatusMessage,
   NodeRunExitMessage,
+  NodeRunStepMessage,
   NodeAccountLoginDoneMessage,
   TunnelResponseMessage,
   TunnelDataMessage,

@@ -12,7 +12,7 @@ import { currentCorrelation } from '../observability/context.js';
 import { Redactor } from '../redact.js';
 
 /** Live-only event types: high volume, not written to the audit log and not replayed on resume. */
-export const EPHEMERAL_EVENT_TYPES: ReadonlySet<string> = new Set(['run.event', 'node.heartbeat']);
+export const EPHEMERAL_EVENT_TYPES: ReadonlySet<string> = new Set(['run.event', 'run.log', 'node.heartbeat']);
 
 const REPLAY_PAGE = 500;
 /** Most events one resume replays; a client further behind reloads state instead. */

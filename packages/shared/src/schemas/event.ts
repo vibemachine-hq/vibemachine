@@ -11,6 +11,7 @@ export const EVENT_TYPES = [
   'run.queued',
   'run.started',
   'run.event',
+  'run.log',
   'run.ended',
   'inbox.created',
   'inbox.answered',

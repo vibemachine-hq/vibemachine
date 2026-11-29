@@ -65,6 +65,8 @@ import type {
   RepoMirror,
   RepoRole,
   RunCommit,
+  RunLogState,
+  RunLogStep,
   RunMode,
   RunStatus,
   TaskMode,
@@ -1126,3 +1128,26 @@ export const gitProviders = sqliteTable('git_providers', {
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),
 });
+
+/**
+ * The run's system log (task VM-54): lifecycle steps of the master and the node, kept with the run (deleted with it).
+ * `output` is redacted before it is stored.
+ */
+export const runLog = sqliteTable(
+  'run_log',
+  {
+    seq: integer('seq').primaryKey({ autoIncrement: true }),
+    run_id: text('run_id')
+      .notNull()
+      .references(() => runs.id, { onDelete: 'cascade' }),
+    step: text('step').$type<RunLogStep>().notNull(),
+    state: text('state').$type<RunLogState>().notNull(),
+    at: text('at').notNull(),
+    duration_ms: integer('duration_ms'),
+    source: text('source').$type<'master' | 'node'>().notNull(),
+    detail: text('detail'),
+    output: text('output'),
+    hint: text('hint'),
+  },
+  (t) => [index('run_log_run_idx').on(t.run_id, t.seq)],
+);

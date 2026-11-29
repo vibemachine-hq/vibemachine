@@ -483,6 +483,75 @@ export const RunTranscript = named(
 );
 export type RunTranscript = z.infer<typeof RunTranscript>;
 
+/**
+ * The run's system log (task VM-54, SPEC §6.5.1): the lifecycle steps of a run besides the agent's transcript — what
+ * the master did (queued, placement, dispatch, end, merge) and what the node did (secrets, workspace, tools, image,
+ * container, session, push), with times, durations, the step's output (git/docker stderr; redacted) and a fix hint
+ * for a failed step.
+ */
+export const RUN_LOG_STEPS = [
+  'queued',
+  'placement',
+  'dispatch',
+  'secrets',
+  'workspace',
+  'tools',
+  'image',
+  'container',
+  'session',
+  'push',
+  'end',
+  'merge',
+] as const;
+export const RunLogStep = named('RunLogStep', z.enum(RUN_LOG_STEPS));
+export type RunLogStep = z.infer<typeof RunLogStep>;
+/** `started`: the step began (a later entry of the same step ends it); `info`: a fact without duration. */
+export const RUN_LOG_STATES = ['started', 'ok', 'warn', 'failed', 'info'] as const;
+export const RunLogState = named('RunLogState', z.enum(RUN_LOG_STATES));
+export type RunLogState = z.infer<typeof RunLogState>;
+/** Longest stored output of one step (the tail is kept). */
+export const RUN_LOG_OUTPUT_MAX = 8000;
+
+export const RunLogEntry = named(
+  'RunLogEntry',
+  z.object({
+    seq: z.int(),
+    step: RunLogStep,
+    state: RunLogState,
+    at: Timestamp,
+    /** How long the step took (set on the entry that ends it). */
+    duration_ms: z.int().min(0).nullable(),
+    source: z.enum(['master', 'node']),
+    /** One line: the node and account chosen, a cache hit, the exit code, … */
+    detail: z.string().nullable(),
+    /** The step's output (stderr tail, redacted), at most {@link RUN_LOG_OUTPUT_MAX} chars. */
+    output: z.string().nullable(),
+    /** What the owner can do about a failed step. */
+    hint: z.string().nullable(),
+  }),
+);
+export type RunLogEntry = z.infer<typeof RunLogEntry>;
+
+export const RunLogQuery = named(
+  'RunLogQuery',
+  z.object({
+    /** `text`: the log as plain text (download). */
+    format: z.enum(['json', 'text']).optional(),
+  }),
+);
+export type RunLogQuery = z.input<typeof RunLogQuery>;
+
+export const RunLog = named(
+  'RunLog',
+  z.object({
+    run_id: Ulid,
+    items: z.array(RunLogEntry),
+    /** The log as text (with `format=text`). */
+    text: z.string().optional(),
+  }),
+);
+export type RunLog = z.infer<typeof RunLog>;
+
 /** `GET /usage` (task 157): usage time series from 1-minute buckets. */
 export const UsageQuery = named(
   'UsageQuery',

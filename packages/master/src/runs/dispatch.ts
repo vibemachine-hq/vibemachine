@@ -8,6 +8,7 @@ import {
   type McpServer,
   type NodeAttachment,
   type NodeRunExitMessage,
+  type NodeRunStepMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
   type Redactor,
@@ -34,6 +35,7 @@ import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
+import type { RunLogService } from './run-log.js';
 import type { DeviceService } from '../nodes/devices.js';
 
 export interface NodeRunDispatcherOptions {
@@ -62,6 +64,8 @@ export interface NodeRunDispatcherOptions {
   git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> & { readonly name?: string };
   /** Providers per project (decision 59, task 411); preferred over `git`. */
   gitFor?: Pick<ProjectGit, 'forProject'>;
+  /** The run's system log (task VM-54): node steps (`run.step`) and the session start. */
+  runLog?: Pick<RunLogService, 'record'>;
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
   /** Host devices of the run's tasks (task 519): locked and passed into the container. */
@@ -255,6 +259,29 @@ export class NodeRunDispatcher implements RunDispatcher {
     };
     if (this.opts.events) this.opts.events.atomic(apply);
     else apply();
+    this.opts.runLog?.record(run.id, {
+      step: 'session',
+      state: 'info',
+      at: msg.at,
+      detail:
+        `agent started: ${run.provider} ${msg.cli_version ? `CLI ${msg.cli_version} ` : ''}in ${msg.image}` +
+        (msg.image_digest ? ` (${msg.image_digest.slice(0, 19)})` : ''),
+    });
+  }
+
+  /** `run.step` from the run's node (protocol 24, task VM-54): a step of the run's system log. */
+  onStep(nodeId: string, msg: NodeRunStepMessage): void {
+    const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
+    if (!run || run.node_id !== nodeId) return;
+    this.opts.runLog?.record(run.id, {
+      step: msg.step,
+      state: msg.state,
+      source: 'node',
+      at: msg.at,
+      ...(msg.duration_ms !== undefined ? { duration_ms: msg.duration_ms } : {}),
+      detail: msg.detail ?? null,
+      output: msg.output ?? null,
+    });
   }
 
   /** `run.exit` from the run's node: final status, run tokens revoked. */

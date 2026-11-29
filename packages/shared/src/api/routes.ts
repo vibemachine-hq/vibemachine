@@ -166,6 +166,8 @@ import {
   RunStart,
   RunSummary,
   RunTranscript,
+  RunLog,
+  RunLogQuery,
   RunTranscriptQuery,
   UsageQuery,
   UsageReport,
@@ -1469,6 +1471,19 @@ export const routes = defineRoutes({
     params: IdParams,
     query: RunTranscriptQuery,
     response: RunTranscript,
+  },
+  getRunLog: {
+    method: 'GET',
+    path: '/runs/:id/log',
+    summary:
+      'System log of a run: lifecycle steps of the master and the node (placement, workspace, image, container, push, ' +
+      'merge, …) with times, durations, redacted output and a fix hint for a failed step (task VM-54); format=text ' +
+      'adds the log as plain text',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    query: RunLogQuery,
+    response: RunLog,
   },
   getRunMonitor: {
     method: 'GET',

@@ -18,6 +18,7 @@ import type { GlobalController, RunService, RunSummaries } from '../runs/index.j
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
+import { runLogText, type RunLogService } from '../runs/run-log.js';
 
 const ACTIVE = new Set(['starting', 'running']);
 
@@ -96,6 +97,8 @@ export function registerRunRoutes(
   summaries?: RunSummaries,
   /** `GET|POST /controller` (task 77). */
   globalController?: GlobalController,
+  /** `GET /runs/:id/log` (task VM-54). */
+  runLog?: Pick<RunLogService, 'list'>,
 ): void {
   if (runs && summaries) {
     registerRoute(api, routes.writeRunSummary, deps, ({ params, body, principal }) => {
@@ -195,6 +198,11 @@ export function registerRunRoutes(
   registerRoute(api, routes.getRunMonitor, deps, ({ params }) => {
     if (!nodes) throw new HttpError(503, 'unavailable', 'this master has no nodes');
     return runMonitor(deps.repos, nodes, transcripts, params.id, previewSuffix);
+  });
+  registerRoute(api, routes.getRunLog, deps, ({ params, query }) => {
+    if (!deps.repos.runs.get(params.id)) throw HttpError.notFound('run not found');
+    const items = runLog?.list(params.id) ?? [];
+    return { run_id: params.id, items, ...(query.format === 'text' ? { text: runLogText(items) } : {}) };
   });
   registerRoute(api, routes.getRunTranscript, deps, ({ params, query }) =>
     transcripts.read(params.id, {

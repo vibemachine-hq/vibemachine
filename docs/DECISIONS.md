@@ -1230,3 +1230,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   owner (what `getRepo` finds); another provider's name, a provider without repos or a missing repo → 400
   `provider_ref_unresolvable`. Rows saved earlier with a raw ref refuse a run start with 409 `repo_unresolved_ref`
   (save the remote again to resolve it). Before, refs were stored as typed and reached the node as a local path.
+- **2026-11-29 — Run system log (task VM-54).** Stored in its own table `run_log` (FK to the run, cascade) rather
+  than the transcript files: steps come from two sources (master and node) and are read as structured entries. Node
+  steps travel as the new node → master message `run.step` (protocol 24); a node sends it only when the `welcome`
+  agreed on ≥ 24, so a protocol-23 master never sees an unknown type (which would close the channel). Master → node
+  messages are unchanged, so N-1 nodes keep working. `run.log` events are ephemeral (live views only; the table is the
+  record) so the activity feed does not fill with steps. No separate `image` step yet: the run image is pulled or
+  built inside the runtime start, so it is part of `container`.

@@ -597,6 +597,15 @@ of all settings plus the settings sections, and jump to the platform or project 
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.
+8. **System log** (task VM-54): besides the agent's transcript every run has a system log of its lifecycle steps
+   (`run_log` table, deleted with the run): `queued`, `placement` (node, model, account and why), `dispatch`, `end`
+   (status, reason) and `merge` (one per repo) from the master; `secrets` (names only), `workspace`, `tools`,
+   `container` and `push` from the node (`run.step`, protocol 24 — older masters get none), `session` (agent
+   started, image, CLI) from the node's `run.status`. Each entry: `step, state (started|ok|warn|failed|info), at,
+   duration_ms` (the entry that ends a step), `source`, a one-line `detail`, the step's `output` (stderr tail ≤ 8000
+   chars; secret values masked on the node and redacted again on the master) and a fix `hint` for a failed step
+   (from the error text, else the step's default). Entries stream as the ephemeral event `run.log {run_id, entry}`;
+   `GET /runs/:id/log` serves them (`format=text` adds the plain text).
 
 ### 6.2 Mode choice (per project, at run start)
 `merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default

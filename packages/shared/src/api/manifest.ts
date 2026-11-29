@@ -129,6 +129,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRunStats: { operationId: 'getRunStats', method: 'GET', path: '/runs/stats', body: false },
   getRun: { operationId: 'getRun', method: 'GET', path: '/runs/:id', body: false },
   getRunTranscript: { operationId: 'getRunTranscript', method: 'GET', path: '/runs/:id/transcript', body: false },
+  getRunLog: { operationId: 'getRunLog', method: 'GET', path: '/runs/:id/log', body: false },
   getRunMonitor: { operationId: 'getRunMonitor', method: 'GET', path: '/runs/:id/monitor', body: false },
   startRun: { operationId: 'startRun', method: 'POST', path: '/projects/:id/runs', body: true },
   getNextMode: { operationId: 'getNextMode', method: 'GET', path: '/projects/:id/next-mode', body: false },

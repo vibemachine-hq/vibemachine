@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import type { AgentEvent, NodeRunExitMessage, NodeRunStatusMessage } from '@vibem/shared';
+import type { AgentEvent, NodeRunExitMessage, NodeRunStatusMessage, NodeRunStepMessage } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
@@ -39,6 +39,7 @@ let runtime: FakeRuntime;
 let prepared: PrepareInput[];
 let events: { line: string; events: readonly AgentEvent[] }[];
 let reports: (NodeRunStatusMessage | NodeRunExitMessage)[];
+let steps: NodeRunStepMessage[];
 let closed: string[];
 let secretsAsked: string[];
 let executor: RunExecutor;
@@ -56,7 +57,7 @@ const channel: RunChannel = {
     closed.push(runId);
     return Promise.resolve();
   },
-  reportRun: (msg) => reports.push(msg),
+  reportRun: (msg) => (msg.type === 'run.step' ? steps.push(msg) : reports.push(msg)),
 };
 
 function run(extra: Partial<RunStart> = {}): RunStart {
@@ -99,6 +100,7 @@ beforeEach(async () => {
   prepared = [];
   events = [];
   reports = [];
+  steps = [];
   closed = [];
   secretsAsked = [];
   executor = new RunExecutor({
@@ -739,6 +741,64 @@ describe('RunExecutor', () => {
     expect(runtime.started).toHaveLength(0);
     expect(exitReport()?.outcome).toBe('failed');
     expect(reports.map((r) => r.type)).toEqual(['run.exit']);
+  });
+
+  it('system log (task VM-54): each step with its duration; secret names only, never values', async () => {
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run());
+    await until(() => exitReport() !== undefined);
+    expect(steps.map((s) => `${s.step}:${s.state}`)).toEqual([
+      'secrets:started',
+      'secrets:ok',
+      'workspace:started',
+      'workspace:ok',
+      'tools:started',
+      'tools:ok',
+      'container:started',
+      'container:ok',
+      'push:started',
+      'push:ok',
+    ]);
+    for (const s of steps.filter((x) => x.state !== 'started')) expect(s.duration_ms).toBeGreaterThanOrEqual(0);
+    expect(steps[1]!.detail).toBe('names: CLAUDE_CODE_OAUTH_TOKEN, VIBEM_TOKEN');
+    expect(steps.find((s) => s.step === 'container')!.detail).toBe('image vibemachine-run:dev');
+    expect(JSON.stringify(steps)).not.toContain('sk-ant-oat01-x');
+    expect(JSON.stringify(steps)).not.toContain('vbm_run_token');
+  });
+
+  it('system log (task VM-54): a workspace failure closes the step failed with the git error, secrets masked', async () => {
+    const ex = new RunExecutor({
+      runtime,
+      workspace: {
+        prepare: () =>
+          Promise.reject(
+            new Error(
+              'workspace: git fetch failed: fatal: Authentication failed for http://x:vbm_run_token@git/o/r.git',
+            ),
+          ),
+      },
+      dataDir: data,
+      locks,
+      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+      image: 'vibemachine-run:dev',
+      masterUrl: 'http://master:3100',
+      accountWaitMs: 200,
+      stopGraceMs: 10,
+    });
+    ex.attach(channel);
+    await ex.start(run());
+    await until(() => exitReport() !== undefined);
+    expect(runtime.started).toHaveLength(0);
+    expect(steps.map((s) => `${s.step}:${s.state}`)).toEqual([
+      'secrets:started',
+      'secrets:ok',
+      'workspace:started',
+      'workspace:failed',
+    ]);
+    const failed = steps.at(-1)!;
+    expect(failed.output).toContain('fatal: Authentication failed for http://x:***@git/o/r.git');
+    expect(failed.output).not.toContain('vbm_run_token');
+    expect(exitReport()).toMatchObject({ outcome: 'failed' });
   });
 
   it('a node stop (drain) abandons a run waiting for its account lease, so no lock is taken afterwards (task 471)', async () => {
