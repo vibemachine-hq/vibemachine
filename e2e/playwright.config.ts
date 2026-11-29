@@ -6,7 +6,13 @@
  * `VIBEM_E2E_SCHEME=dark` runs everything in the dark theme (design audits, task 372; pair it with another
  * `VIBEM_E2E_SHOTS` directory).
  */
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig } from '@playwright/test';
+
+// The owner's login state of this run (task 554): one file per run, so two concurrent `pnpm e2e` runs (two agents on
+// the host) never delete each other's state. Set once in the main process; the workers inherit it.
+process.env.VIBEM_E2E_STATE ??= join(process.env.VIBEM_E2E_TMP ?? tmpdir(), `vibem-e2e-state-${process.pid}.json`);
 
 export default defineConfig({
   testDir: '.',
@@ -21,7 +27,7 @@ export default defineConfig({
   outputDir: '/var/tmp/VibeMachine-shots/e2e-results',
   use: {
     headless: true,
-    storageState: '/var/tmp/vibem-e2e-state.json',
+    storageState: process.env.VIBEM_E2E_STATE,
     trace: 'off',
     colorScheme: process.env.VIBEM_E2E_SCHEME === 'dark' ? 'dark' : 'light',
   },

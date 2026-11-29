@@ -938,7 +938,7 @@ test('pins: pin from the header and the list menu, drag + keyboard reorder synce
     await page.reload();
     await settle(page);
     await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Sync Music', 'Shop']);
-    const other = await browser.newContext({ storageState: '/var/tmp/vibem-e2e-state.json' });
+    const other = await browser.newContext({ storageState: process.env.VIBEM_E2E_STATE! });
     try {
       const p2 = await other.newPage();
       await p2.goto(`${base()}/`);

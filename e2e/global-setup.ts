@@ -69,12 +69,14 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
       sameSite: 'Lax' as const,
     };
   });
-  writeFileSync('/var/tmp/vibem-e2e-state.json', JSON.stringify({ cookies, origins: [] }));
+  // Per-run path from playwright.config.ts (task 554).
+  const state = process.env.VIBEM_E2E_STATE!;
+  writeFileSync(state, JSON.stringify({ cookies, origins: [] }), { mode: 0o600 });
   process.env.VIBEM_E2E_BASE = base;
   return async () => {
     master.kill('SIGTERM');
     await new Promise((r) => (master.exitCode !== null ? r(null) : master.once('exit', r)));
     rmSync(dir, { recursive: true, force: true });
-    rmSync('/var/tmp/vibem-e2e-state.json', { force: true });
+    rmSync(state, { force: true });
   };
 }
