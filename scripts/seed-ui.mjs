@@ -421,6 +421,23 @@ function controllerSession(project, status, text, mode = 'controller', repeat = 
   );
   return session;
 }
+// Two earlier Shop controller sessions (task VM-96): a fresh context with its summary and one that ended in an error;
+// the chat loads them above the idle one on demand, each closed by a divider.
+for (const [minAgo, status, reason, text] of [
+  [300, 'stopped', 'refreshed (by owner)', 'Which tasks block the v1.4 release?'],
+  [120, 'failed', 'claude exited 1: API overloaded', 'Draft the release notes for v1.4'],
+]) {
+  const earlier = controllerSession(shop, status, text);
+  r.runs.update(earlier.id, { started_at: iso(minAgo), ended_at: iso(minAgo - 20), reason });
+  r.memory.create({
+    project_id: shop.id,
+    kind: 'run_summary',
+    title: `controller run ${earlier.id.slice(-6)}: ${status === 'stopped' ? 'refreshed' : 'ended'} (${reason})`,
+    body: '### Open items\n- SH-12 [in_progress] Checkout with VAT per country',
+    tags: [`run:${earlier.id.toLowerCase()}`, 'controller', status === 'stopped' ? 'refresh' : 'ended'],
+    source: 'system',
+  });
+}
 controllerSession(shop, 'idle', 'Plan the checkout milestone: what is missing before we can ship v1.4?');
 controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
 // Manual chats (task 80): one idle, one ended, in Shop. The idle one is long (several screens) so a chat that opens

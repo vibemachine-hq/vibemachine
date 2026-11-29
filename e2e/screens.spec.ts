@@ -240,6 +240,43 @@ test('screen global controller: composer at the bottom with a short transcript (
   expect(w.problems, 'controller-global: errors').toEqual([]);
 });
 
+test('screen controller history: earlier sessions load above with why-it-ended dividers (VM-96)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const more = page.getByRole('button', { name: /^Show earlier session/ });
+  await expect(more).toHaveText('Show earlier session (2 more)');
+  await more.click();
+  await expect(
+    page.getByRole('separator', { name: 'Session ended: Error: claude exited 1: API overloaded' }),
+  ).toBeVisible();
+  await expect(more).toHaveText('Show earlier session (1 more)');
+  await more.click();
+  await expect(more).toHaveCount(0);
+  const fresh = page.getByRole('separator', { name: 'Session ended: Fresh context (by owner)' });
+  await expect(fresh).toBeVisible();
+  await expect(fresh.getByRole('link', { name: 'Summary' })).toHaveAttribute(
+    'href',
+    /\/projects\/shop\/memory\?entry=/,
+  );
+  // Oldest first: the fresh-context divider comes before the error one, the current session last.
+  const order = await page
+    .getByRole('separator', { name: /^Session ended/ })
+    .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  expect(order).toEqual([
+    'Session ended: Fresh context (by owner)',
+    'Session ended: Error: claude exited 1: API overloaded',
+  ]);
+  await fresh.scrollIntoViewIfNeeded();
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'controller-history.png') });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+  expect(overflow, 'controller-history: horizontal scrolling').toBe(false);
+  expect(w.problems, 'controller-history: errors').toEqual([]);
+});
+
 test('screen run log: failed run opens on it, running and finished timelines, runs list expander (VM-55)', async ({
   page,
 }, info) => {

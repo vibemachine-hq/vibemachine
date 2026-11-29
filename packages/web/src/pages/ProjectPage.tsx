@@ -538,6 +538,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
       contextLimit={refreshAfter(config.data)}
       scope={`controller:${project.slug}`}
       confirmActor={`controller:${project.id}`}
+      history
       projectId={project.id}
       placeholder="Message the controller"
       intro={

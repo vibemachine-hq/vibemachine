@@ -18,6 +18,7 @@ import { Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
+import { EarlierSessions } from './EarlierSessions.js';
 import { useComposerKeys } from '../../ui/composer.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 
@@ -45,6 +46,11 @@ export interface ControllerChatProps {
   confirmActor?: string | undefined;
   /** Project whose `run.*` events refresh the chat (the session's project). */
   projectId?: string | undefined;
+  /**
+   * Controllers (task VM-96): earlier sessions of the project can be loaded above the current one, each closed by a
+   * divider saying why it ended. Manual chats are separate sessions and leave it off.
+   */
+  history?: boolean;
   /** Shown while there is no session yet. */
   intro: ReactNode;
   placeholder: string;
@@ -80,6 +86,7 @@ export function ControllerChat({
   scope,
   confirmActor,
   projectId,
+  history = false,
   intro,
   placeholder,
 }: ControllerChatProps) {
@@ -100,6 +107,11 @@ export function ControllerChat({
       q.state.data ? (['queued', 'starting'].includes(q.state.data.status) ? 2000 : 30_000) : false,
   });
   const run = session.data ?? null;
+  // The project of the history: given, else the session's (kept after a fresh context leaves no session).
+  const [historyProject, setHistoryProject] = useState<string | null>(projectId ?? null);
+  useEffect(() => {
+    if (!historyProject && run?.project_id) setHistoryProject(run.project_id);
+  }, [historyProject, run?.project_id]);
   // The session's node (task 430): a running session on an unreachable node takes no message.
   const sessionOpen = run?.status === 'running' || run?.status === 'idle';
   const node = useQuery({
@@ -265,12 +277,17 @@ export function ControllerChat({
         <Note tone="red">{errorMessage(session.error)}</Note>
       ) : session.isPending ? (
         <Note>Loading…</Note>
-      ) : run ? (
-        <div className="flex-1">
-          <ChatTranscript run={run} onCount={setCount} />
-        </div>
       ) : (
-        <div className="flex-1 px-4 py-6 text-[13px] text-tx2">{intro}</div>
+        <div className="flex-1">
+          {history && historyProject ? (
+            <EarlierSessions projectId={historyProject} currentId={run?.id ?? null} Transcript={ChatTranscript} />
+          ) : null}
+          {run ? (
+            <ChatTranscript run={run} onCount={setCount} />
+          ) : (
+            <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
+          )}
+        </div>
       )}
       {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
           paints the page background over main's bottom padding (phone: the bottom-nav strip), so nothing shows below it. */}
