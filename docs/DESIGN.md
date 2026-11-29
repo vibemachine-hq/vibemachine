@@ -178,9 +178,36 @@ No emoji in UI.
 - **Project · Controller** (`Controller`): pinned chat (header shows scope, model, context usage `118k / 150k` and
   "Fresh context" button); tool calls collapsed; controller results summarised as task lists with status pills;
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
-- **Project · Board** (`Board`): toolbar (Kanban/List, milestone, source, labels, mode filters, + Task); columns
-  backlog, ready, in progress, review, verified, done, waiting (horizontal scroll); blocked/waiting/rejected are
-  flags on cards, plus the waiting column; drawer open on SM-312.
+- **Project · Board** (`Board`): toolbar (Kanban/Lanes/List, milestone, source, labels, mode filters, chips
+  "Blocked / waiting ·N" and "Cancelled", **Board** settings popover, + Task); drawer open on SM-312. Kanban since
+  task 535 (supersedes the artboard's seven columns with horizontal scroll):
+  - **Columns** (default set): **To do** = ready cards, then a "Not ready yet (backlog) ·N" divider (tooltip "Agents
+    only take Ready tasks") with the backlog cards below it, dimmed until hovered · **In progress** (blocked/waiting
+    cards stay here with their badge; the "Blocked / waiting" chip narrows the board to them) · **Review** (verified
+    cards stay here with a green `verified` badge) · **Done** (latest 10 by done time, "Show all N" / "Show latest
+    10"). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
+    one column per status — backlog, ready, in progress, review, verified, done, blocked, waiting.
+  - **Fit the screen**: columns share the width (`flex 1 1 200px`, min 200 px, wrap to a second row instead of
+    scrolling sideways — no horizontal scroll at ≥ 1280 px with the four default columns); each column scrolls on its
+    own (max height = viewport − header/toolbar) under a sticky 40 px header (colour dot, name, count, "N ready" on To
+    do, collapse `«`). A collapsed column is a 44 px strip (expand `»`, dot, count, vertical name) and still accepts
+    drops. Board settings: Columns Simple/Classic, Cards Comfortable/Compact (compact = one-line title, flags inline, no
+    source tag or meta line), "Expand N collapsed columns". Column set, density and collapsed columns are remembered
+    per browser (localStorage `vm-board`).
+  - **Phone** (≤ 767 px): one column at a time; a segmented switcher (40 px, label + count per column) above it opens
+    the first column with cards by default; collapse is off.
+  - **Moving cards** (each move = the one legal status action, as in the drawer; illegal moves are refused before any
+    request and the reason shows as a red line above the board for a few seconds): pointer drag — the card lifts into
+    a preview that follows the pointer (shadow, 1.5° tilt, accent ring) while the original stays at 40 %; legal zones
+    get a dashed accent outline, the zone under the pointer an accent fill and a dashed insertion slot, refused zones
+    fade to 50 % with the reason as tooltip; columns and the page auto-scroll near their edges; Esc cancels. Touch:
+    long-press (350 ms) starts the drag, an earlier move scrolls as usual; on phones the switcher tabs are drop
+    targets. Keyboard: a focused card moves with Alt+←/→ (previous/next column) and Alt+↑/↓ (across the To do
+    divider) and keeps focus. Every card has a ⋮ "Move to…" menu listing only the legal destinations (any status,
+    e.g. verified, blocked with the note prompt, cancelled). Dropping backlog cards above the divider reopens them
+    (ready); there is no owner action back to the backlog, so dropping a ready card below it is refused.
+  - The whole card opens the drawer (click, Enter/Space); the ⋮ menu and other nested controls keep their own
+    behaviour and never start a drag. Lanes (task 114) stay a swimlane view of their own.
 - **Run** (`Run`): breadcrumb, mode + status pills, Terminal / Takeover (primary) / Stop (danger); meta line (node,
   account, model+effort, image digest, tokens in/out/cache); time bar; read-only banner; transcript; right panel:
   task, agent todo list, branches per repo, devices.

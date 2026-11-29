@@ -1,0 +1,25 @@
+// Pointer drag & drop helpers (task 535): insertion slot and edge auto-scroll.
+import { describe, expect, it } from 'vitest';
+import { edgeSpeed, insertionIndex } from './dnd.js';
+
+describe('pointer drag helpers (task 535)', () => {
+  it('insertion index: before the first item whose midpoint is below the pointer', () => {
+    expect(insertionIndex([], 50)).toBe(0);
+    expect(insertionIndex([20, 60, 100], 10)).toBe(0);
+    expect(insertionIndex([20, 60, 100], 40)).toBe(1);
+    expect(insertionIndex([20, 60, 100], 99)).toBe(2);
+    expect(insertionIndex([20, 60, 100], 140)).toBe(3);
+  });
+
+  it('edge speed: scrolls toward the near edge, faster closer to it, still in the middle', () => {
+    expect(edgeSpeed(300, 0, 600)).toBe(0);
+    expect(edgeSpeed(40, 0, 600)).toBeLessThan(0);
+    expect(edgeSpeed(560, 0, 600)).toBeGreaterThan(0);
+    expect(Math.abs(edgeSpeed(2, 0, 600))).toBeGreaterThan(Math.abs(edgeSpeed(40, 0, 600)));
+    expect(edgeSpeed(-20, 0, 600)).toBe(-16);
+    expect(edgeSpeed(620, 0, 600)).toBe(16);
+    // A tiny container still has a still middle.
+    expect(edgeSpeed(30, 0, 60)).toBe(0);
+    expect(edgeSpeed(5, 5, 5)).toBe(0);
+  });
+});

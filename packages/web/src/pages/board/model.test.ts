@@ -5,6 +5,17 @@ import { createClient, type FetchInit, type FetchLike } from '@vibem/shared/ligh
 import { describe, expect, it } from 'vitest';
 import {
   actOnTask,
+  boardColumns,
+  columnOfStatus,
+  columnViews,
+  DEFAULT_PREFS,
+  dropFor,
+  moveTargets,
+  neighbourZone,
+  parsePrefs,
+  phoneColumn,
+  toggleCollapsed,
+  zonesOf,
   clearedFilters,
   isFiltered,
   createBody,
@@ -248,6 +259,7 @@ describe('cards, columns and filters (task 63)', () => {
       label: 'ui',
       mode: 'dev',
       q: 'vat',
+      stuck: false,
       showCancelled: false,
     });
     expect(parseFilter(new URLSearchParams('source=bogus&mode=x')).source).toBeNull();
@@ -386,5 +398,142 @@ describe('create / edit / move flows against a fake master (task 63)', () => {
     const b = await moveTask(r, 'blocked', 'need an API key', client);
     expect(b.status).toBe('blocked');
     expect(calls.at(-1)).toMatchObject({ path: `/tasks/${t.id}/block`, body: { note: 'need an API key' } });
+  });
+});
+
+describe('board columns (task 535)', () => {
+  const simple = boardColumns('simple', false);
+  const zone = (id: string) => zonesOf(simple).find((z) => z.id === id)!;
+
+  it('default set: To do (ready + backlog below the divider), In progress, Review, Done; cancelled on request', () => {
+    expect(simple.map((c) => c.id)).toEqual(['todo', 'in_progress', 'review', 'done']);
+    expect(zonesOf(simple).map((z) => z.id)).toEqual(['todo', 'todo:backlog', 'in_progress', 'review', 'done']);
+    expect(
+      boardColumns('simple', true)
+        .map((c) => c.id)
+        .at(-1),
+    ).toBe('cancelled');
+    // Every status has exactly one home column; blocked / waiting live in In progress, verified in Review.
+    const home = (s: TaskStatus) => columnOfStatus(boardColumns('simple', true), s)?.id;
+    expect(home('backlog')).toBe('todo');
+    expect(home('ready')).toBe('todo');
+    expect(home('blocked')).toBe('in_progress');
+    expect(home('waiting')).toBe('in_progress');
+    expect(home('verified')).toBe('review');
+    expect(home('cancelled')).toBe('cancelled');
+    expect(columnOfStatus(simple, 'cancelled')).toBeUndefined();
+  });
+
+  it('classic set: one column per status, cancelled on request', () => {
+    expect(boardColumns('classic', false).map((c) => c.id)).toEqual([
+      'backlog',
+      'ready',
+      'in_progress',
+      'review',
+      'verified',
+      'done',
+      'blocked',
+      'waiting',
+    ]);
+    expect(boardColumns('classic', true)).toHaveLength(9);
+    expect(boardColumns('classic', false).every((c) => !c.backlog && c.statuses.length === 1)).toBe(true);
+  });
+
+  it('column views: ready above, backlog below; counts both; Done newest first and cut until Show all', () => {
+    const t = (n: number, over: Partial<Task>) => task({ id: `t${n}`, key: `SH-${n}`, ...over });
+    const list = [
+      t(1, { status: 'backlog', priority: 3 }),
+      t(2, { status: 'ready', priority: 1 }),
+      t(3, { status: 'backlog', priority: 0 }),
+      t(4, { status: 'blocked' }),
+      t(5, { status: 'verified' }),
+      ...[6, 7, 8].map((n) => t(n, { status: 'done', done_at: `2026-11-2${n - 5}T00:00:00.000Z` })),
+    ];
+    const views = columnViews(list, simple, { doneLimit: 2 });
+    const todo = views[0]!;
+    expect(todo.tasks.map((x) => x.key)).toEqual(['SH-2']);
+    expect(todo.backlog.map((x) => x.key)).toEqual(['SH-3', 'SH-1']);
+    expect(todo.count).toBe(3);
+    expect(views[1]!.tasks.map((x) => x.key)).toEqual(['SH-4']);
+    expect(views[2]!.tasks.map((x) => x.key)).toEqual(['SH-5']);
+    const done = views[3]!;
+    expect(done.tasks.map((x) => x.key)).toEqual(['SH-8', 'SH-7']);
+    expect(done.count).toBe(3);
+    expect(done.hidden).toBe(1);
+    expect(columnViews(list, simple, { doneLimit: 2, showAllDone: true })[3]!.tasks).toHaveLength(3);
+  });
+
+  it('drops: across the divider backlog → ready reopens; ready → backlog and other illegal moves are refused', () => {
+    expect(dropFor(task({ status: 'backlog' }), zone('todo'))).toMatchObject({ ok: true, action: 'reopen' });
+    expect(dropFor(task({ status: 'ready' }), zone('todo:backlog'))).toMatchObject({ ok: false });
+    // Already there: no request, no complaint.
+    expect(dropFor(task({ status: 'ready' }), zone('todo'))).toBeNull();
+    expect(dropFor(task({ status: 'blocked' }), zone('in_progress'))).toBeNull();
+    expect(dropFor(task({ status: 'verified' }), zone('review'))).toBeNull();
+    expect(dropFor(task({ status: 'ready' }), zone('in_progress'))).toMatchObject({ ok: true, action: 'start' });
+    expect(dropFor(task({ status: 'in_progress' }), zone('review'))).toMatchObject({ ok: true, action: 'review' });
+    expect(dropFor(task({ status: 'review' }), zone('done'))).toMatchObject({ ok: true, action: 'done' });
+    expect(dropFor(task({ status: 'backlog' }), zone('in_progress'))).toMatchObject({ ok: false });
+  });
+
+  it('keyboard moves: Alt+←/→ between columns, Alt+↑/↓ across the To do divider', () => {
+    expect(neighbourZone(simple, 'ready', 'right')?.id).toBe('in_progress');
+    expect(neighbourZone(simple, 'backlog', 'right')?.id).toBe('in_progress');
+    expect(neighbourZone(simple, 'in_progress', 'left')?.id).toBe('todo');
+    expect(neighbourZone(simple, 'blocked', 'right')?.id).toBe('review');
+    expect(neighbourZone(simple, 'ready', 'left')).toBeNull();
+    expect(neighbourZone(simple, 'done', 'right')).toBeNull();
+    expect(neighbourZone(simple, 'backlog', 'up')?.id).toBe('todo');
+    expect(neighbourZone(simple, 'ready', 'down')?.id).toBe('todo:backlog');
+    expect(neighbourZone(simple, 'ready', 'up')).toBeNull();
+    expect(neighbourZone(simple, 'review', 'down')).toBeNull();
+    expect(neighbourZone(boardColumns('classic', false), 'review', 'right')?.id).toBe('verified');
+  });
+
+  it('"Move to…" lists exactly the legal destinations', () => {
+    expect(moveTargets(task({ status: 'ready' }))).toEqual(['in_progress', 'done', 'blocked', 'cancelled']);
+    expect(moveTargets(task({ status: 'review', owner_review: true }))).toEqual([
+      'ready',
+      'verified',
+      'done',
+      'blocked',
+      'cancelled',
+    ]);
+    expect(moveTargets(task({ status: 'review' }))).not.toContain('verified');
+  });
+
+  it('phone switcher: the chosen column, else the first with cards, else the first', () => {
+    const views = columnViews([task({ status: 'review' })], simple);
+    expect(phoneColumn(views, null)).toBe('review');
+    expect(phoneColumn(views, 'done')).toBe('done');
+    expect(phoneColumn(views, 'bogus')).toBe('review');
+    expect(phoneColumn(columnViews([], simple), null)).toBe('todo');
+    expect(phoneColumn([], null)).toBeUndefined();
+  });
+
+  it('board settings: parsed field by field, collapsed columns toggle', () => {
+    expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs('not json')).toEqual(DEFAULT_PREFS);
+    expect(parsePrefs('{"columns":"classic","density":"compact","collapsed":["done",3]}')).toEqual({
+      columns: 'classic',
+      density: 'compact',
+      collapsed: ['done'],
+    });
+    expect(parsePrefs('{"columns":"odd","collapsed":"done"}')).toEqual(DEFAULT_PREFS);
+    const one = toggleCollapsed(DEFAULT_PREFS, 'done');
+    expect(one.collapsed).toEqual(['done']);
+    expect(toggleCollapsed(one, 'done').collapsed).toEqual([]);
+    expect(DEFAULT_PREFS.collapsed).toEqual([]);
+  });
+
+  it('stuck filter: only blocked / waiting; cleared with the other filters', () => {
+    const f = parseFilter(new URLSearchParams('stuck=1'));
+    expect(f.stuck).toBe(true);
+    expect(isFiltered(f)).toBe(true);
+    expect(matchesFilter(task({ status: 'blocked' }), f)).toBe(true);
+    expect(matchesFilter(task({ status: 'waiting' }), f)).toBe(true);
+    expect(matchesFilter(task({ status: 'ready' }), f)).toBe(false);
+    expect(clearedFilters(new URLSearchParams('stuck=1&view=list')).toString()).toBe('view=list');
+    expect(taskFlags(task({ status: 'verified' })).map((x) => x.label)).toEqual(['verified']);
   });
 });
