@@ -8,7 +8,6 @@ import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { MOCK_SETUP_TOKEN } from '../../agent-adapters/testkit/claude.mjs';
 import { NodeDataDir } from '../src/data-dir.js';
 import { DockerRuntime } from '../src/docker/runtime.js';
 import { SetupTokenLogins } from '../src/setup-token.js';
@@ -44,7 +43,10 @@ describe.skipIf(!enabled)('claude setup-token relay against Docker with the mock
       const id = '01M8A0000000000000000000ST';
       const prompt = await logins.start(id);
       expect(prompt.url).toMatch(/^https:\/\/claude\.com\/cai\/oauth\/authorize\?code=true&client_id=mock/);
-      await expect(logins.code(id, 'mockcode#mockstate')).resolves.toEqual({ token: MOCK_SETUP_TOKEN });
+      // The mock's token (`MOCK_SETUP_TOKEN` in testkit/claude.mjs).
+      await expect(logins.code(id, 'mockcode#mockstate')).resolves.toEqual({
+        token: `sk-ant-oat01-MOCK${'x'.repeat(60)}-mockAA`,
+      });
 
       const bad = '01M8A0000000000000000000SB';
       await logins.start(bad);
