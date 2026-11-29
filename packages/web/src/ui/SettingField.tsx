@@ -1212,40 +1212,50 @@ export function SettingField({
             : undefined
       }
     >
-      <div className="flex min-w-0 items-start gap-2">
-        <div className="flex min-w-0 flex-1 flex-col">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {/* Narrow: label + badges, the control below; wide (container ≥ 42rem): label | control | badges. */}
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1.5 @2xl:grid-cols-[minmax(180px,32%)_minmax(0,1fr)_auto]">
+        <div className="flex min-w-0 flex-col @2xl:pt-1">
+          <span className="min-w-0 leading-5 [&>*]:align-middle">
             {onSelect ? (
-              <button
-                type="button"
+              // A span, not a button: a button is always inline-block, so a long label would push the help icon to its
+              // own line.
+              <span
+                role="button"
+                tabIndex={0}
                 onClick={onSelect}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelect();
+                  }
+                }}
                 aria-expanded={selected}
-                className="min-w-0 truncate text-left text-[13px] text-tx hover:underline"
+                className="cursor-pointer text-[13px] break-words text-tx hover:underline"
                 title={`${row.path} — where the value comes from`}
               >
                 {meta.label}
-              </button>
+              </span>
             ) : (
-              <span className="min-w-0 truncate text-[13px] text-tx">{meta.label}</span>
+              <span className="text-[13px] break-words text-tx">{meta.label}</span>
             )}
             <button
               type="button"
               aria-label={`Help: ${meta.label}`}
               aria-expanded={help}
               onClick={() => setHelp((h) => !h)}
-              className={`inline-flex size-5 shrink-0 items-center justify-center rounded text-tx3 hover:text-tx max-md:size-8 ${help ? 'text-tx' : ''}`}
+              className={`ml-1 inline-flex size-5 shrink-0 items-center justify-center rounded text-tx3 hover:text-tx max-md:size-7 ${help ? 'text-tx' : ''}`}
             >
               <CircleHelp size={13} aria-hidden="true" />
             </button>
-            {danger ? (
-              <Pill tone="red">dangerous</Pill>
-            ) : meta.risk === 'careful' ? (
-              <Pill tone="yellow">careful</Pill>
+            {danger || meta.risk === 'careful' ? (
+              <span className="ml-1.5 inline-flex">
+                <Pill tone={danger ? 'red' : 'yellow'}>{danger ? 'dangerous' : 'careful'}</Pill>
+              </span>
             ) : null}
           </span>
           <span className="truncate font-mono text-[11px] text-tx3">{row.path}</span>
         </div>
-        <span className="flex shrink-0 items-center gap-1.5">
+        <span className="flex shrink-0 items-center gap-1.5 @2xl:col-start-3 @2xl:row-start-1 @2xl:min-h-8">
           {row.env_override ? <Pill tone="yellow">env</Pill> : null}
           <ProvenanceBadge source={source} />
           {edit ? (
@@ -1256,34 +1266,36 @@ export function SettingField({
             </Button>
           ) : null}
         </span>
-      </div>
-      {readOnly ? (
-        <span className="flex items-center gap-2 text-[12px]">
-          <span className="font-mono text-tx">{displayValue(row.path, row.value)}</span>
-          <Link to="/settings/security" className="text-blue hover:underline">
-            Danger zone
-          </Link>
-        </span>
-      ) : (
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <SettingInput
-            path={row.path}
-            meta={meta}
-            value={value}
-            onChange={change}
-            ctx={ctx}
-            disabled={!!row.env_override}
-          />
-          {own && !edit && lower && showValue(lower.value) !== showValue(row.value) ? (
-            <span
-              className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
-              title={`${lower.source} value`}
-            >
-              {displayValue(row.path, lower.value)}
+        <div className="col-span-2 min-w-0 @2xl:col-span-1 @2xl:col-start-2 @2xl:row-start-1">
+          {readOnly ? (
+            <span className="flex min-h-8 items-center gap-2 text-[12px]">
+              <span className="font-mono text-tx">{displayValue(row.path, row.value)}</span>
+              <Link to="/settings/security" className="text-blue hover:underline">
+                Danger zone
+              </Link>
             </span>
-          ) : null}
+          ) : (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <SettingInput
+                path={row.path}
+                meta={meta}
+                value={value}
+                onChange={change}
+                ctx={ctx}
+                disabled={!!row.env_override}
+              />
+              {own && !edit && lower && showValue(lower.value) !== showValue(row.value) ? (
+                <span
+                  className="min-w-0 truncate font-mono text-[11px] text-tx3 line-through max-md:hidden"
+                  title={`${lower.source} value`}
+                >
+                  {displayValue(row.path, lower.value)}
+                </span>
+              ) : null}
+            </div>
+          )}
         </div>
-      )}
+      </div>
       {hint ? <p className="text-[12px] text-tx3">{hint}</p> : null}
       {row.env_override ? (
         <p className="text-[12px] font-semibold text-yellow">

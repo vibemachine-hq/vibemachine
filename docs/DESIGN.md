@@ -421,6 +421,19 @@ lock the owner out. The "History" pointer goes to Activity until the History scr
 Updates & backups (M8) are placeholders naming their tasks. On General, Tools and Preview DNS, edits share the one
 sticky Save bar ("Save · N changes").
 
+*Task 548 (owner feedback 531):* **General** is now every platform setting in the metadata's intent groups (How agents
+work, Testing and merging cadence, Limits accounts and budget, Safety and isolation, Resources and parallelism, Tools,
+Schedule, Notifications, Interface, History and cleanup, Advanced), each a card with title, one-line description and
+`SettingField` rows. A **Basic / Advanced** segmented control on top (`?advanced=1`): Basic shows the ~20 keys most
+owners change, each group's header says how many more Advanced holds, and groups without Basic keys collapse to a
+dashed "N advanced settings · Show" line. The cadence group has a **Preset** bar (Balanced = the defaults, Thorough,
+Cheap; "Custom" when the values match none). The account order card (states, manage link) sits under Limits; the
+scheduler's effective state is the line under its key; Trusted networks stays a read-only card. MCP, Skills and
+Prompt builder keys are not repeated — the group description links their sections. **All keys** is gone from the
+sub-nav: `?section=advanced|models|limits|other` open General with Advanced on. Dangerous keys carry a red left edge
+and a `dangerous` pill (red switch), careful ones a `careful` pill. In a container ≥ 42rem a row is label | control |
+badges, narrower it stacks (label + badges, the control below).
+
 - **First-run setup** (`SetupWizard`, `SetupPhone`): centered flow, no app chrome. `SetupStepper` (done = green check,
   current = accent number) for setup code → owner password → tools to preinstall → git provider. Step 3 (drawn):
   preset chips (Recommended / Minimal / None / Custom), live size total "≈ 1.3 GB per node", catalog grouped by

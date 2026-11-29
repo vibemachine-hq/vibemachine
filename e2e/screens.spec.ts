@@ -1006,6 +1006,33 @@ test('settings: add a secret in the dialog, see it in the table, delete it (task
   await expect(page.getByRole('cell', { name, exact: true })).toHaveCount(0);
 });
 
+test('settings: Basic shows few settings, Advanced the rest, a preset stages its values, help (tasks 547, 548)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings`);
+  await settle(page);
+  const rows = page.locator('[data-setting]');
+  const basic = await rows.count();
+  expect(basic).toBeGreaterThan(5);
+  expect(basic).toBeLessThan(40);
+  await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(0);
+  await check(page, w, info, 'settings-general-basic');
+  // A preset stages its values; the slider follows; Discard drops them (nothing is saved by this test).
+  await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
+  await expect(page.getByText('2 unsaved changes')).toBeVisible();
+  await expect(page.getByRole('spinbutton', { name: 'Test when this many tasks wait in review' })).toHaveValue('3');
+  await page.getByRole('button', { name: 'Discard' }).click();
+  await page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }).click();
+  await expect(page).toHaveURL(/advanced=1/);
+  await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(1);
+  expect(await rows.count()).toBeGreaterThan(basic * 3);
+  // Help opens the description and the default.
+  await page.getByRole('button', { name: 'Help: Stall cooldown' }).click();
+  await expect(page.locator('[data-setting="stall.cooldown_minutes"] section')).toContainText('Default');
+  await check(page, w, info, 'settings-general-advanced');
+});
+
 test('interaction: job drawer with log (task 375)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/jobs`);

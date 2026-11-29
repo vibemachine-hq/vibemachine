@@ -109,7 +109,7 @@ export function ConfigTable({
     },
   };
   return (
-    <ul className="divide-y divide-bd" aria-label="Config keys">
+    <ul className="@container divide-y divide-bd" aria-label="Config keys">
       {rows.map((r) => (
         <SettingField
           key={r.path}
