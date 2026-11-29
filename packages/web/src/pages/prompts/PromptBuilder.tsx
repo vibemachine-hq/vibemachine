@@ -357,7 +357,9 @@ function OptionRow({
             onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
             className={field}
           >
-            <option value="">{def.none}</option>
+            {def.none !== undefined || value === null || value === undefined ? (
+              <option value="">{def.none ?? '–'}</option>
+            ) : null}
             {Array.from({ length: Math.min(def.max, 20) + 1 }, (_, i) => i)
               .filter((i) => def.key !== 'max_tasks' || i > 0)
               .map((i) => (

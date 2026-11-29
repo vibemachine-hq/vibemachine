@@ -3,6 +3,7 @@
 // executing their tool calls (files, git commits, `vibem …`) as local processes (no Docker, no subscription), and
 // asserts the platform outcome: task states, inbox items, run statuses, merged commits.
 import { afterEach, describe, expect, it } from 'vitest';
+import type { Run } from '@vibem/shared';
 import { createWorld, type World } from './scenarios/world.js';
 
 let world: World | undefined;
@@ -199,6 +200,46 @@ describe('loop scenarios (task 218)', () => {
       expect(titles.filter((t) => t.startsWith('Follow-up'))).toEqual(['Follow-up 1', 'Follow-up 2', 'Follow-up 3']);
       const [item] = world.inbox('blocked');
       expect(item?.title).toMatch(/guard/i);
+    },
+  );
+  it(
+    'batching (task 532): 9 small tasks with a dependency chain finish in one dev run and one test run',
+    { timeout: 180_000 },
+    async () => {
+      world = await createWorld();
+      world.byMode = { dev: 'loop-dev-batch', test: 'loop-test-batch' };
+      // Like the owner's csv2json backlog: a chain (2 → 1, 3 → 2, 4/5 → 3) plus independent tasks.
+      const keys: string[] = [];
+      for (let i = 1; i <= 9; i++) {
+        const dep = i === 2 ? keys[0] : i === 3 ? keys[1] : i === 4 || i === 5 ? keys[2] : undefined;
+        keys.push((await world.addTask(`Small task ${i}`, dep ? { depends_on: [dep] } : {})).key);
+      }
+
+      const runs: Run[] = [];
+      for (let i = 0; i < 6; i++) {
+        const started = await world.tick();
+        if (started.length === 0) break;
+        // One work run per project at a time: never a second test run beside the first.
+        expect(started).toHaveLength(1);
+        expect(started[0], world.diagnose(started[0])).toMatchObject({ status: 'succeeded' });
+        runs.push(started[0]!);
+      }
+      const modes = runs.map((r) => r.mode);
+      expect(modes.filter((m) => m === 'dev').length).toBeLessThanOrEqual(2);
+      expect(modes.filter((m) => m === 'test').length).toBeLessThanOrEqual(2);
+      expect(modes).toEqual(['dev', 'test']);
+      for (const key of keys) expect(world.task(key), key).toMatchObject({ status: 'done' });
+      // Tasks per run (shown in the run list): every task by the dev run, every task by the test run.
+      const [dev, test] = runs.map((r) => world!.db.repos.runs.get(r.id)!);
+      expect(dev!.task_ids).toHaveLength(9);
+      expect(test!.task_ids).toHaveLength(9);
+      // The test run's prompt carried the whole review queue, not only its first task.
+      const ctx = world.db.repos.events
+        .list({ type: 'run.context' })
+        .find((e) => e.run_id === test!.id && !(e.data as { worktree?: boolean }).worktree);
+      const sections = (ctx!.data as { sections: { name: string; ids: string[] }[] }).sections;
+      const listed = sections.filter((x) => x.name === 'task' || x.name === 'queue').flatMap((x) => x.ids);
+      expect(listed.sort()).toEqual([...keys].sort());
     },
   );
 });

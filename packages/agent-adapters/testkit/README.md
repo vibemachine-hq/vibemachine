@@ -118,7 +118,8 @@ one cheap real call through it (`packages/node/src/conformance.ts`, SPEC §17.31
 
 Loop scenarios (task 218; they call `vibem`, so they need a run with the CLI and a master): `loop-dev` (takes the
 next task, writes a non-empty `src/*.txt`, fixes empty ones, commits, `task review`, summary), `loop-dev-broken` (the
-same with an empty file), `loop-test` (runs the sample project's `test.sh` and verifies or rejects the task),
+same with an empty file), `loop-test` (runs the sample project's `test.sh` and verifies or rejects the task), `loop-dev-batch` /
+`loop-test-batch` (task 532: a dev run working through every ready task, a test run verifying the whole review queue),
 `loop-dev-shared` (changes `src/shared.txt`, for a merge conflict), `loop-merge` (merges the conflicting run branch
 named by the merge task, keeps both sides, `task review`), `loop-runaway` (files tasks in a loop until the run guard
 stops it). The scenario suite `packages/master/test/scenarios.e2e.test.ts` runs them against a real master and node

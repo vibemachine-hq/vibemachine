@@ -33,7 +33,7 @@ export const WORKSHOP_NOTE =
   '(steps with {{input}} placeholders; `vibem runbook ls` lists the existing ones).';
 
 export type ContextSectionName =
-  'harness' | 'merge_rules' | 'state' | 'run' | 'task' | 'answers' | 'memory' | 'summary';
+  'harness' | 'merge_rules' | 'state' | 'run' | 'task' | 'queue' | 'answers' | 'memory' | 'summary';
 
 export interface ContextSection {
   name: ContextSectionName;
@@ -53,6 +53,8 @@ export interface ContextInput {
   /** The run's task (its own or the next actionable one), with the answered inbox items linked to it. */
   task: Task | null;
   answers: readonly InboxItem[];
+  /** Test runs (task 532): the other tasks in review to verify in this run, oldest first (already capped). */
+  queue?: readonly Task[];
   /** Candidate memory (decisions, facts, notes), any order; relevance and order are decided here. */
   memory: readonly Memory[];
   lastSummary: Memory | null;
@@ -94,6 +96,12 @@ function taskBlock(task: Task): string {
   const open = task.assumptions.filter(isOpenAssumption);
   if (open.length) lines.push('', 'Open assumptions:', ...open.map((a) => `- ${a}`));
   return lines.join('\n');
+}
+
+/** One review task of a test run's queue: key, title and its acceptance criteria in short. */
+function queueLine(t: Task): string {
+  const acc = t.acceptance.map((a) => `  - ${a.length > 200 ? `${a.slice(0, 200)}…` : a}`);
+  return [`- ${t.key} — ${t.title}`, ...acc.slice(0, 5)].join('\n');
 }
 
 function answerLine(i: InboxItem): string {
@@ -177,6 +185,13 @@ export function assembleContext(input: ContextInput): AssembledContext {
     left -= estimateTokens(text);
   };
 
+  if (input.queue?.length) {
+    group(
+      'queue',
+      `## Also in review — verify these in this run too (${input.queue.length}, oldest first)`,
+      input.queue.map((t) => ({ id: t.key, line: queueLine(t) })),
+    );
+  }
   group(
     'answers',
     '## Owner answers on this task',

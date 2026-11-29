@@ -1149,3 +1149,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   task can name a label). Devices exposed before the migration therefore reach no run until the owner picks projects
   (Edit device › Projects, or `vibem device set <node> <dev> --projects slug,…|all`). Only the owner changes it; the
   internal project cannot be picked.
+- 2026-11-29 (agent, task 532): **Fewer, fuller runs.** The owner's csv2json loop on :3100 (9 small tasks → 5 dev + 9
+  test runs) had two causes, both fixed: (1) dev runs ended because a task whose dependency was in `review` was not
+  ready (only `done` unblocked it) — now `review` satisfies a dependency for dev and test selection (the dependency's
+  run branch is merged already; merge tasks still wait for `done`); (2) test runs verified only the task named in
+  their prompt — the prompt now lists the whole review queue (oldest first, `prompt_builder.test.max_tasks`, default
+  10) and the harness says to verify all of it. Defaults changed: `prompt_builder.dev.max_tasks` 10 (was unlimited),
+  `alternation.test_every_runs` null = off (was 2), `alternation.test_review_threshold` 10 (was 5, aligned with
+  LegacyAgent's review threshold). Unedited dev/test harness prompts upgrade automatically. If a dependency is later
+  rejected, its dependents stay in review/ready — the rejection note and the test run decide what follows.

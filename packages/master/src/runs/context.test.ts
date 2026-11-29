@@ -68,6 +68,23 @@ const input = (over: Partial<ContextInput> = {}): ContextInput => ({
   ...over,
 });
 
+describe('test run review queue (task 532)', () => {
+  it('lists the other review tasks after the task, with their acceptance, within the budget', () => {
+    const queue = [
+      task({ id: id(2), key: 'BB-8', title: 'Coupons', status: 'review', acceptance: ['10% off'] }),
+      task({ id: id(3), key: 'BB-9', title: 'Shipping', status: 'review', acceptance: [] }),
+    ];
+    const a = assembleContext(input({ run: { id: 'RUN2', mode: 'test' }, task: task({ status: 'review' }), queue }));
+    const q = a.sections.find((s) => s.name === 'queue');
+    expect(q?.ids).toEqual(['BB-8', 'BB-9']);
+    expect(a.prompt).toContain('## Also in review — verify these in this run too (2, oldest first)');
+    expect(a.prompt).toContain('- BB-8 — Coupons\n  - 10% off');
+    expect(a.prompt.indexOf('## Your task: BB-7')).toBeLessThan(a.prompt.indexOf('BB-8'));
+    // Without a queue (dev runs) there is no such section.
+    expect(assembleContext(input()).sections.some((s) => s.name === 'queue')).toBe(false);
+  });
+});
+
 describe('assembleContext (task 46)', () => {
   it('orders harness → state → run → task → answers → summary → memory and is deterministic', () => {
     const a = assembleContext(input());

@@ -193,7 +193,8 @@ export class TaskService {
   /**
    * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks with mode dev|any;
    * test: `review` tasks to verify (any mode and type, merge tasks too) and `ready` tasks with mode test|any; merge:
-   * `ready` merge tasks — with every dependency `done` (missing dependencies block) and requirements satisfiable.
+   * `ready` merge tasks — with every dependency `done` (dev/test: `done` or `review`, task 532; missing dependencies
+   * block) and requirements satisfiable.
    * Ready merge tasks only go to merge runs; a merge task in review is verified by a test run like any other. Order: priority, milestone order (tasks without a milestone last), `source=owner` first, age, key.
    * `answers` are the answered (not yet resolved) inbox items linked to the task.
    */
@@ -207,7 +208,10 @@ export class TaskService {
     } = {},
   ): { task: Task | null; answers: InboxItem[] } {
     const repos = this.repos;
-    const depsDone = (t: Task) => t.depends_on.every((id) => repos.tasks.get(id)?.status === 'done');
+    // A dependency in `review` already unblocks dev and test work (task 532): its run branch is merged, so the next
+    // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
+    const satisfied = new Set(mode === 'merge' ? ['done'] : ['done', 'review']);
+    const depsDone = (t: Task) => t.depends_on.every((id) => satisfied.has(repos.tasks.get(id)?.status ?? ''));
     const placeable = this.opts.requirementsSatisfiable ?? (() => true);
     let found: Task | null = null;
     // A run's own unfinished task comes first (task 301): a `--task` run, or the task it already started.

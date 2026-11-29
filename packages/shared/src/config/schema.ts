@@ -135,7 +135,8 @@ function build() {
       refresh_after_tokens: z.number().int().positive(),
     }),
     alternation: obj({
-      test_every_runs: z.number().int().positive(),
+      /** Count trigger (null = off, the default): a test run every N dev runs even while dev work waits (task 532). */
+      test_every_runs: z.number().int().positive().nullable(),
       test_max_hours: z.number().positive(),
       test_review_threshold: z.number().int().positive(),
     }),
@@ -379,6 +380,8 @@ function build() {
         extra: extraText,
       }),
       test: obj({
+        /** Most review tasks a test run verifies, oldest first (task 532). */
+        max_tasks: z.number().int().min(1).max(100),
         /** Full suites every test run, or only when tasks wait in review. */
         full_suite: z.enum(['every_session', 'when_review']),
         browser_checks: z.enum(['always', 'never']),
@@ -600,7 +603,7 @@ export const DEFAULT_CONFIG: Config = {
     merge: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low', max_run_minutes: 30 },
   },
   controller: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', refresh_after_tokens: 150000 },
-  alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5 },
+  alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 },
   require_test_verification: true,
   stall: { limit: 3, cooldown_minutes: 60 },
   limits: {
@@ -754,12 +757,13 @@ export const DEFAULT_CONFIG: Config = {
       targeted_tests: true,
       full_gate: 'always',
       ui_checks: 'changed_pages',
-      max_tasks: null,
+      max_tasks: 10,
       subagents: null,
       forbid: [],
       extra: null,
     },
     test: {
+      max_tasks: 10,
       full_suite: 'every_session',
       browser_checks: 'always',
       may_write_tests: true,

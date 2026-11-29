@@ -138,6 +138,9 @@ export function RunsPage({ project }: { project: Project }) {
                     <th className="px-2 py-2 font-normal">Node · account</th>
                     <th className="px-2 py-2 font-normal">Model</th>
                     <th className="px-2 py-2 font-normal">Started</th>
+                    <th className="px-2 py-2 text-right font-normal" title="Tasks the run worked on">
+                      Tasks
+                    </th>
                     <th className="px-2 py-2 text-right font-normal">Duration</th>
                     <th className="px-2 py-2 text-right font-normal">Tokens</th>
                     <th className="px-4 py-2 text-right font-normal">Cost</th>
@@ -193,6 +196,9 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
       <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
         {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
       </td>
+      <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
+        {run.task_ids.length || '–'}
+      </td>
       <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2">{runDuration(run) ?? '–'}</td>
       <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
         {`${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
@@ -202,6 +208,12 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
       </td>
     </tr>
   );
+}
+
+/** "3 tasks" — the tasks a run worked on (task 532: fewer, fuller runs). */
+function taskCountLabel(run: Run): string {
+  const n = run.task_ids.length;
+  return n === 1 ? '1 task' : `${n} tasks`;
 }
 
 function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames }) {
@@ -223,6 +235,7 @@ function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames
         </span>
         <span className="flex gap-3 font-mono text-[11px] text-tx3">
           {dur ? <span>{dur}</span> : null}
+          {run.task_ids.length ? <span>{taskCountLabel(run)}</span> : null}
           <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>
           {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
           {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}

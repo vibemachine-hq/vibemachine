@@ -1,7 +1,8 @@
 /**
  * Mode choice at run start (SPEC §6.2, task 47): `merge` when a merge task is actionable → the owner's forced mode
  * (`vibem run start --mode …`, once) → `test` when it is due (≥ `test_review_threshold` tasks in review, every
- * `test_every_runs` dev runs, or `test_max_hours` since the last test with dev runs since) or when there is only test
+ * `test_every_runs` dev runs when that count trigger is set, or `test_max_hours` since the last test with dev runs
+ * since) or when there is only test
  * work → `dev` when a dev task is actionable → nothing (no work in any mode). The counters come from the run history;
  * nothing extra is stored.
  */
@@ -44,7 +45,8 @@ export function chooseMode(i: ModeInput): ModeChoice {
     if (i.review >= a.test_review_threshold) {
       return { mode: 'test', reason: `${i.review} tasks in review (threshold ${a.test_review_threshold})` };
     }
-    if (i.devRunsSinceTest >= a.test_every_runs) {
+    // The count trigger is off by default (task 532): tiny dev runs must not each be followed by a test run.
+    if (a.test_every_runs !== null && i.devRunsSinceTest >= a.test_every_runs) {
       return {
         mode: 'test',
         reason: `${i.devRunsSinceTest} dev runs since the last test (every ${a.test_every_runs})`,

@@ -97,6 +97,23 @@ describe('ordering', () => {
     await call('POST', `/tasks/${blocked.key}/cancel`);
     expect(await nextKey()).not.toBe(waiting.key);
   });
+
+  it('a dependency in review unblocks dev and test work, not merge work (task 532)', async () => {
+    const dep = await create({ title: 'dep', priority: 3 });
+    const after = await create({ title: 'builds on dep', priority: 0, depends_on: [dep.id] });
+    mdb.repos.tasks.update(dep.id, { status: 'review' });
+    expect(await nextKey('?mode=dev')).toBe(after.key);
+    // The dependent task in review too: one test run verifies both (its higher priority goes first, dep in review).
+    mdb.repos.tasks.update(after.id, { status: 'review' });
+    expect(await nextKey('?mode=test')).toBe(after.key);
+    mdb.repos.tasks.update(after.id, { status: 'done' });
+    expect(await nextKey('?mode=test')).toBe(dep.key);
+    // Merge tasks still wait for done.
+    const dep2 = await create({ title: 'dep2' });
+    mdb.repos.tasks.update(dep2.id, { status: 'review' });
+    await create({ title: 'merge it', type: 'merge', depends_on: [dep2.id] });
+    expect(await nextKey('?mode=merge')).toBeNull();
+  });
 });
 
 describe('modes', () => {

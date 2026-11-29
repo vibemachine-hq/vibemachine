@@ -120,12 +120,16 @@ function devSteps(o: Builder['dev']): HarnessBlock {
     }
     step3 = step(3, parts.join(' '));
   }
-  let step6 = '6. Then `vibem next`; finish when it has nothing for you.';
+  // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.
+  let step6 = step(
+    6,
+    'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.',
+  );
   if (o.max_tasks !== null) {
-    options.push('prompt_builder.dev.max_tasks');
+    if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.dev.max_tasks) options.push('prompt_builder.dev.max_tasks');
     step6 = step(
       6,
-      `Then \`vibem next\`; finish when it has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run.`,
+      `Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is ready too. Finish when \`vibem next\` has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run — not earlier.`,
     );
   }
   const text = `## This run
@@ -149,6 +153,16 @@ function testSteps(o: Builder['test']): HarnessBlock {
       "When tasks wait in review, run the project's full test suites (unit, integration, e2e) and its quality gate; otherwise run the fast suites only.",
     );
   }
+  // One test run verifies the whole review queue (task 532), not only the first task.
+  if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.test.max_tasks) options.push('prompt_builder.test.max_tasks');
+  const step2 = step(
+    2,
+    `Verify every task in review, oldest first, up to ${o.max_tasks} in this run — the run context lists them (\`vibem task ls --status review\` for the rest). For each, check its acceptance criteria yourself: run it, use it, try edge cases and failure paths. Reading the diff or the tests is not enough.`,
+  );
+  const step6 = step(
+    6,
+    `Finish when every listed task is verified or rejected (or ${o.max_tasks} are done) and the suites have run — not after the first task.`,
+  );
   let step5 = '5. You may add or fix tests; product code changes belong to development runs (file a task).';
   if (!o.may_write_tests) {
     options.push('prompt_builder.test.may_write_tests');
@@ -157,14 +171,13 @@ function testSteps(o: Builder['test']): HarnessBlock {
   const text = `## This run
 You verify the work of development runs; you do not build features.
 ${step1}
-2. For each task in review (\`vibem task ls --status review\`, oldest first) check its acceptance criteria yourself:
-   run it, use it, try edge cases and failure paths. Reading the diff or the tests is not enough.
+${step2}
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
 4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
    holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
 ${step5}
-6. Finish when every task in review is verified or rejected and the suites have run.`;
+${step6}`;
   return { id: 'test.steps', text, options };
 }
 

@@ -39,6 +39,14 @@ describe('chooseMode (SPEC §6.2)', () => {
     ['no work at all', { dev: false }, null, /no work/],
     ['dev runs since test but no dev task', { dev: false, devRunsSinceTest: 3 }, 'test', /3 dev runs/],
   ];
+  it('count trigger off (the default, task 532): dev work goes on until the threshold, no work or max hours', () => {
+    const off = { ...base.alternation, test_every_runs: null };
+    const at = (input: Partial<ModeInput>) => chooseMode({ ...base, alternation: off, ...input }).mode;
+    expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 3 })).toBe('dev');
+    expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 5 })).toBe('test');
+    expect(at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(1), test: true, review: 1, dev: false })).toBe('test');
+    expect(at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(5), test: true, review: 1 })).toBe('test');
+  });
   it.each(cases)('%s', (_name, input, mode, reason) => {
     const c = chooseMode({ ...base, ...input });
     expect(c.mode).toBe(mode);

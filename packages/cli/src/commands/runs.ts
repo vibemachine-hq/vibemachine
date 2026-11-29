@@ -157,7 +157,7 @@ export const runCommands: Command[] = [
             ? [
                 `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
                   `  review: ${i.review}/${i.alternation.test_review_threshold}` +
-                  `  dev runs since test: ${i.dev_runs_since_test}/${i.alternation.test_every_runs}` +
+                  `  dev runs since test: ${i.dev_runs_since_test}/${i.alternation.test_every_runs ?? 'off'}` +
                   `  last test: ${lastTest(i.last_test_at, i.ever_tested)} (max ${i.alternation.test_max_hours} h)`,
               ]
             : []),
@@ -184,7 +184,15 @@ export const runCommands: Command[] = [
       }
       await ctx.list(
         (query) => ctx.call('listRuns', { query: { ...(query as object), ...extra } as never }),
-        (r) => line(r.id, r.mode, runState(r), `${r.provider} ${r.model}`, r.created_at),
+        (r) =>
+          line(
+            r.id,
+            r.mode,
+            runState(r),
+            `${r.provider} ${r.model}`,
+            r.task_ids.length === 1 ? '1 task' : `${r.task_ids.length} tasks`,
+            r.created_at,
+          ),
       );
     },
   },

@@ -593,7 +593,12 @@ export class NodeRunDispatcher implements RunDispatcher {
       config.prompt_builder[mode].forbid.includes('network') && configured.policy === 'full'
         ? { ...configured, policy: 'allowlist' as const }
         : configured;
-    const { task, ...context } = this.context(run, project, config.context.dynamic_budget_tokens);
+    const { task, ...context } = this.context(
+      run,
+      project,
+      config.context.dynamic_budget_tokens,
+      config.prompt_builder.test.max_tasks,
+    );
     // Worktree context providers on the node (task 164): repo map + code search for the task's terms.
     const { repo_map_tokens, code_search_tokens } = config.context;
     const worktreeContext =
@@ -694,7 +699,12 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** Inputs of the run's prompt from the stores, assembled by {@link assembleContext} (SPEC §6.3, task 46). */
-  private context(run: Run, project: Project, budget: number): AssembledContext & { task: Task | null } {
+  private context(
+    run: Run,
+    project: Project,
+    budget: number,
+    testMaxTasks = 10,
+  ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
     const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
@@ -716,6 +726,17 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0]) task = repos.tasks.get(run.task_ids[0]) ?? null;
     const memory = repos.memory?.list(project.id, { current_only: true }) ?? [];
+    // A test run sees the whole review queue (task 532), oldest first, so one session verifies all of it.
+    const queue =
+      run.mode === 'test'
+        ? repos.tasks
+            .list(project.id, { status: 'review' })
+            .filter((t) => t.id !== task?.id)
+            .sort(
+              (a, b) => a.created_at.localeCompare(b.created_at) || a.key.localeCompare(b.key, 'en', { numeric: true }),
+            )
+            .slice(0, Math.max(0, testMaxTasks - (task?.status === 'review' ? 1 : 0)))
+        : [];
     const assembled = assembleContext({
       run: { id: run.id, mode: run.mode },
       project,
@@ -724,6 +745,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       state: memory.find((m) => m.kind === 'state') ?? null,
       task,
       answers,
+      ...(queue.length ? { queue } : {}),
       memory,
       lastSummary:
         memory.find((m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id))) ??

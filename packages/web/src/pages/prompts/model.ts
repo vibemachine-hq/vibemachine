@@ -27,7 +27,8 @@ export const RUNTIME_FORBIDS = new Set(['network', 'sudo', 'system_packages']);
 export type OptionDef =
   | { key: string; label: string; kind: 'bool'; hint?: string }
   | { key: string; label: string; kind: 'enum'; choices: readonly (readonly [string, string])[]; hint?: string }
-  | { key: string; label: string; kind: 'count'; max: number; none: string; hint?: string }
+  /** `none`: label of the null choice; without it the option takes a number only. */
+  | { key: string; label: string; kind: 'count'; max: number; none?: string; hint?: string }
   | { key: string; label: string; kind: 'forbid'; hint?: string }
   | { key: string; label: string; kind: 'list'; hint?: string };
 
@@ -99,6 +100,13 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
         },
         { key: 'may_write_tests', label: 'May add or fix tests (never product code)', kind: 'bool' },
         { key: 'focus', label: 'Exploratory focus', kind: 'list', hint: 'One area per line.' },
+        {
+          key: 'max_tasks',
+          label: 'Review tasks per run',
+          kind: 'count',
+          max: 100,
+          hint: 'One test run verifies this many tasks in review, oldest first.',
+        },
       ],
     },
     { title: 'Allowed actions', options: [FORBID] },

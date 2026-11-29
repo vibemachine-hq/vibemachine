@@ -52,12 +52,14 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2bde5196539bfe10f15c8d61b7e9c1545b78bebdc665faa245b3577d6e2183bf', // task 44
     '898b5e81f9385189444b5633b5640771a0f6e32bd9565c41d1ad605171fd8143', // task 54
     '7412e97fda5ee2d17440be656549c79279b437abbc12bcee3f47414f929eca64', // task 53
+    '055ed1beba0259663720a22074c6abde30d9ca977665f4d4b70c61902132ee54', // task 532 (keep going through the backlog, 10 tasks per run)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
     '7e94e444da58e715d14beb7bc1b2a12dd73de0c9c1cc6265109c9893a4a504b8',
     '5b2d2e0d5213127e30cc2baca04d16288ed6e1882026d96e1021b7f7ef2e54ee', // task 54
     '0d1363309e53bf63262d9eecca1c2d987f79a599d6e1c9358c9f0f26f3869bb2', // task 53
+    '9e5e28fbec441bd6c2010ab76a6c1e99c0117f44ad769ae03fe405da2ecaea4b', // task 532 (verify the whole review queue)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

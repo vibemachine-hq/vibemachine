@@ -1,0 +1,18 @@
+# Loop batching (task 532): a dev run keeps taking tasks with `vibem next` (dependencies in review count as met) and
+# implements each — a non-empty src/<KEY>.txt, a commit, `task review` — until there is no task or 10 are done.
+name: loop-dev-batch
+turns:
+  - steps:
+      - text: Working through the backlog.
+      - shell: >-
+          n=0; while [ "$n" -lt 10 ]; do
+          key=$(vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task?.key ?? ""');
+          [ -n "$key" ] || break;
+          vibem task start "$key" >/dev/null || exit 1;
+          mkdir -p src && echo implemented > "src/$key.txt";
+          git add -A && git -c user.name=mock -c user.email=mock@example.invalid commit -qm "feat: implement $key ($key)" || exit 1;
+          vibem task review "$key" -m "Implemented in src/$key.txt; test.sh passes." >/dev/null || exit 1;
+          n=$((n + 1)); done; echo "implemented $n tasks"
+      - vibem: summary "Worked through the ready tasks and sent them to review."
+      - text: Sent the ready tasks to review.
+    usage: { input: 3000, output: 600, cost_usd: 0.1 }

@@ -1,0 +1,15 @@
+# Loop batching (task 532): a test run verifies every task in review in one session — runs the project's test.sh once
+# and verifies (or rejects) each task listed by `vibem task ls --status review`.
+name: loop-test-batch
+turns:
+  - steps:
+      - text: Verifying every task in review.
+      - shell: >-
+          keys=$(vibem task ls --status review --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).items.map((t) => t.key).join(" ")');
+          if sh test.sh; then ok=1; else ok=0; fi;
+          for key in $keys; do
+          if [ "$ok" = 1 ]; then vibem task verify "$key" -m "test.sh passes." >/dev/null || exit 1;
+          else vibem task reject "$key" -m "test.sh fails: an src/*.txt file is empty." >/dev/null || exit 1; fi;
+          done; echo "checked: $keys"
+      - vibem: summary "Verified every task in review."
+    usage: { input: 1500, output: 200, cost_usd: 0.03 }

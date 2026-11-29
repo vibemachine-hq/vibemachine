@@ -290,7 +290,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   (task 51).
 - `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
-- **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done`, requirements satisfiable on the
+- **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
+  task 532 — the dependency's run branch is already merged, so work goes on and one test run verifies both; merge
+  tasks still wait for `done`), requirements satisfiable on the
   current node, mode matches; order by priority, milestone order, `source=owner` first on ties, then age.
   Per mode (task 20): dev = `ready` tasks with mode dev|any; test = `review` tasks to verify plus `ready` tasks with
   mode test|any; merge = `ready` merge tasks (merge tasks never go to dev runs; a merge task the merge run handed to
@@ -480,7 +482,7 @@ modes:
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after_tokens: 150000 }
-alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5 }
+alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
 require_test_verification: true
 stall: { limit: 3, cooldown_minutes: 60 }
 limits:
@@ -561,12 +563,20 @@ Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the 
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.
 
 ### 6.2 Mode choice (per project, at run start)
-`merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs, or `test_max_hours` since
+`merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
+since task 532), or `test_max_hours` since
 last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →
 otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`). Task 47: counters come from the run
 history (dev runs started since the last test run, its start time); count/time-based tests need a dev run since the
 last test; a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26).
+**Batching (task 532, owner M5.5 feedback):** fewer, fuller runs. A dev run keeps taking tasks (`vibem next`, a task
+whose dependencies are in review is ready) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
+done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
+`prompt_builder.test.max_tasks` (default 10) — instead of only the task the run started for. With the count trigger
+off, a test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
+`test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
+list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`).
 
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):
@@ -614,7 +624,8 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   "no push" → credential helper without remotes), so the prompt and the runtime agree.
 - Task 142 (implementation): the options are config `prompt_builder` (layered global → project, validated, with
   history and provenance like every key): `extra` (all modes), `dev {targeted_tests, full_gate always|if_code_changed|
-  never, ui_checks changed_pages|off, max_tasks, subagents, forbid[], extra}`, `test {full_suite every_session|
+  never, ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[], extra}`,
+  `test {max_tasks (review tasks per run, default 10), full_suite every_session|
   when_review, browser_checks always|never, may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
   product_decisions|always|never, forbid[], extra}`; `forbid` takes system_packages, sudo, add_dependencies,
   ci_config, docs_spec, db_migrations, network, docker, hardware, real_provider_calls. The block library is
