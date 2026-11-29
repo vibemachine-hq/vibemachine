@@ -1,0 +1,152 @@
+// Claude "Log in here (recommended)" (task 545): method order/default, the prompt step, the finish bodies, errors.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Account, SetupTokenPrompt } from '@vibem/shared';
+import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../lib/api.js';
+import {
+  AddAccountDialog,
+  CredentialDialog,
+  DEFAULT_METHOD,
+  METHODS,
+  loginTarget,
+  reloginModes,
+  suggestName,
+  type Method,
+} from './AccountAdd.js';
+import { finishBody, loginProblem, SetupTokenLogin, SetupTokenPromptView } from './AccountAddLogin.js';
+
+const wrap = (node: ReactNode) =>
+  renderToString(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>);
+
+const account = (over: Partial<Account> = {}) =>
+  ({
+    id: '01JACC00000000000000000001',
+    provider: 'claude',
+    name: 'claude-main',
+    kind: 'subscription',
+    secret: 'VIBEM_ACCOUNT_CLAUDE_MAIN',
+    state: 'invalid',
+    version: 3,
+    nodes: [],
+    node_states: {},
+    ...over,
+  }) as unknown as Account;
+
+const prompt: SetupTokenPrompt = {
+  login_id: '01JLOGIN000000000000000001',
+  node_id: '01JNODE0000000000000000001',
+  node_name: 'pi5-master',
+  url: 'https://claude.ai/oauth/authorize?code=true&client_id=abc&state=' + 'x'.repeat(300),
+  expires_at: '2026-11-29T10:09:30.000Z',
+};
+const now = Date.parse('2026-11-29T10:00:00.000Z');
+
+describe('Add account wizard: Claude methods (task 545)', () => {
+  it('lists "Log in here (recommended)" first and as the default, then paste a setup token, then the API key', () => {
+    const claude = (Object.keys(METHODS) as Method[]).filter((k) => METHODS[k].provider === 'claude');
+    expect(claude).toEqual(['claude-login', 'claude-token', 'anthropic-key']);
+    expect(DEFAULT_METHOD).toBe('claude-login');
+    expect(METHODS['claude-login'].title).toContain('Log in here (recommended)');
+    expect(METHODS['claude-token'].title).toContain('Paste a setup token');
+    expect(suggestName('claude-login', ['claude-main'])).toBe('claude-main-2');
+    const html = wrap(<AddAccountDialog onClose={() => {}} />);
+    const login = html.indexOf('Log in here (recommended)');
+    const paste = html.indexOf('Paste a setup token');
+    const key = html.indexOf('Anthropic API key');
+    expect(login).toBeGreaterThan(-1);
+    expect(login).toBeLessThan(paste);
+    expect(paste).toBeLessThan(key);
+  });
+
+  it('the wizard finishes with `create` (name, priority, projects); an empty name keeps Finish off', () => {
+    expect(loginTarget(' claude-main ', '', [])).toEqual({ create: { name: 'claude-main' } });
+    expect(loginTarget('claude-2', '5', ['01JPRJ'])).toEqual({
+      create: { name: 'claude-2', priority: 5, allowed_projects: ['01JPRJ'] },
+    });
+    expect(loginTarget('  ', '', [])).toBeNull();
+    expect(finishBody(' abc#def ', loginTarget('claude-main', '', [])!)).toEqual({
+      code: 'abc#def',
+      create: { name: 'claude-main' },
+    });
+  });
+});
+
+describe('re-login dialog: "Log in here" (task 545)', () => {
+  it('Claude subscriptions get "Log in here" first and by default; API keys only paste', () => {
+    expect(reloginModes(account())).toEqual(['login', 'paste']);
+    expect(reloginModes(account({ kind: 'api_key' }))).toEqual(['paste']);
+    expect(reloginModes(account({ provider: 'codex', kind: 'api_key' }))).toEqual(['paste']);
+    const html = wrap(<CredentialDialog account={account()} onClose={() => {}} />);
+    expect(html).toContain('Log in here (recommended)');
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Log in here \(recommended\)/);
+    expect(html).toContain('A node runs `claude setup-token`');
+    expect(html).toContain('>Start<');
+    expect(html).not.toContain('>Save<');
+    const key = wrap(<CredentialDialog account={account({ kind: 'api_key' })} onClose={() => {}} />);
+    expect(key).not.toContain('Log in here');
+    expect(key).toContain('New API key');
+  });
+
+  it('the re-login finishes with `account`, never `create`', () => {
+    expect(finishBody('code-1', { account: '01JACC00000000000000000001' })).toEqual({
+      code: 'code-1',
+      account: '01JACC00000000000000000001',
+    });
+    const html = wrap(<SetupTokenLogin target={{ account: 'claude-main' }} onDone={() => {}} />);
+    expect(html).toContain('>Start<');
+  });
+});
+
+describe('the sign-in prompt (task 545)', () => {
+  it('shows the "Open sign-in page" link and Copy URL, never the URL as text; node, expiry, code input, Finish', () => {
+    const html = renderToString(
+      <SetupTokenPromptView
+        prompt={prompt}
+        now={now}
+        code=""
+        onCode={() => {}}
+        canFinish={false}
+        finishing={false}
+        onFinish={() => {}}
+      />,
+    );
+    expect(html).toMatch(
+      /<a href="https:\/\/claude\.ai\/oauth\/authorize[^"]*" target="_blank" rel="noopener noreferrer"/,
+    );
+    expect(html).toContain('Open sign-in page');
+    expect(html).toContain('Copy URL');
+    // The URL appears only in the href (escaped `&amp;`), not as visible text.
+    expect(html.split('claude.ai/oauth/authorize').length - 1).toBe(1);
+    expect(html).toContain('Running on pi5-master');
+    expect(html).toContain('expires in 9:30');
+    expect(html).toContain('Paste the code');
+    expect(html).toMatch(/<input[^>]*placeholder="Code from the sign-in page"/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Finish<\/button>/);
+    const ready = renderToString(
+      <SetupTokenPromptView
+        prompt={prompt}
+        now={now}
+        code="abc"
+        onCode={() => {}}
+        canFinish
+        finishing={false}
+        onFinish={() => {}}
+      />,
+    );
+    expect(ready).not.toMatch(/disabled=""[^>]*>Finish</);
+  });
+
+  it('errors: no node → paste fallback; refused code / expired → start again; name taken → fix and finish again', () => {
+    const err = (status: number, reason?: string) =>
+      new ApiError(status, 'x', 'name already taken', reason ? { reason } : undefined);
+    expect(loginProblem(err(409, 'node_unavailable'), 'start')).toMatchObject({ fallback: true, restart: true });
+    expect(loginProblem(err(409, 'node_unavailable'), 'start').message).toContain('Paste a setup token');
+    expect(loginProblem(err(502), 'start')).toMatchObject({ restart: true });
+    expect(loginProblem(err(400, 'bad_code'), 'finish')).toMatchObject({ restart: true });
+    expect(loginProblem(err(400, 'bad_code'), 'finish').message).toContain('refused the code');
+    expect(loginProblem(err(404), 'finish').message).toContain('expired');
+    expect(loginProblem(err(409), 'finish')).toEqual({ message: 'Name already taken.', restart: false });
+  });
+});

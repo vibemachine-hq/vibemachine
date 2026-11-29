@@ -1,19 +1,21 @@
 /**
  * Accounts › "+ Account" (task 527, owner M5.5 feedback): one wizard, no detour through Settings › Secrets.
- * 1. Method — Claude: paste a setup token; Codex: device login on a node; Anthropic / OpenAI API key.
+ * 1. Method — Claude: "Log in here" (a node runs `claude setup-token`, task 545; recommended, the default) or paste a
+ *    setup token; Codex: device login on a node; Anthropic / OpenAI API key.
  * 2. Details — name (prefilled), the token/key (sent as `credential`; the master stores it as `VIBEM_ACCOUNT_<NAME>`)
  *    or the node; Advanced: an existing vault secret instead, pool priority, allowed projects.
  * 3. Test (optional) — the limits refresh of task 541: one tiny call, the account's bars fill from the provider.
  * A Codex device login continues in the device-login dialog. {@link CredentialDialog} is the same paste step for a
- * re-login of a vault account (`PATCH credential`).
+ * re-login of a vault account (`PATCH credential`), with "Log in here" first for Claude subscriptions.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, AccountKind, AccountRefreshResult, Node, Provider } from '@vibem/shared';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useProjectMap } from '../ui/projects.js';
+import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
-import { Button, Dialog } from './controls.js';
+import { Button, Dialog, Segmented } from './controls.js';
 import { useNodeList } from './NodesPage.js';
 
 export type Credential = 'secret' | 'node';
@@ -25,25 +27,39 @@ export function credentialOptions(provider: Provider, kind: AccountKind): Creden
   return ['secret', 'node'];
 }
 
-export type Method = 'claude-token' | 'codex-device' | 'anthropic-key' | 'openai-key';
+export type Method = 'claude-login' | 'claude-token' | 'anthropic-key' | 'codex-device' | 'openai-key';
 
+export const DEFAULT_METHOD: Method = 'claude-login';
+
+/** The wizard's methods in display order (Claude first: "Log in here" is recommended and the default). */
 export const METHODS: Record<
   Method,
-  { provider: Provider; kind: AccountKind; title: string; hint: string; field?: string; placeholder?: string }
+  {
+    provider: Provider;
+    kind: AccountKind;
+    title: string;
+    hint: string;
+    /** The details step's title ("Add <heading>"; default the title). */
+    heading?: string;
+    field?: string;
+    placeholder?: string;
+  }
 > = {
+  'claude-login': {
+    provider: 'claude',
+    kind: 'subscription',
+    title: 'Claude subscription — Log in here (recommended)',
+    heading: 'Claude subscription',
+    hint: 'A node runs `claude setup-token`; you sign in in a new tab and paste the code.',
+  },
   'claude-token': {
     provider: 'claude',
     kind: 'subscription',
-    title: 'Claude subscription',
+    title: 'Claude subscription — Paste a setup token',
+    heading: 'Claude subscription',
     hint: 'Paste a setup token — one token, valid on every node.',
     field: 'Setup token',
     placeholder: 'sk-ant-oat01-…',
-  },
-  'codex-device': {
-    provider: 'codex',
-    kind: 'subscription',
-    title: 'Codex subscription',
-    hint: 'Device login on a node — you confirm a code in the browser.',
   },
   'anthropic-key': {
     provider: 'claude',
@@ -52,6 +68,12 @@ export const METHODS: Record<
     hint: 'Pay-as-you-go key for Claude.',
     field: 'API key',
     placeholder: 'sk-ant-api03-…',
+  },
+  'codex-device': {
+    provider: 'codex',
+    kind: 'subscription',
+    title: 'Codex subscription',
+    hint: 'Device login on a node — you confirm a code in the browser.',
   },
   'openai-key': {
     provider: 'codex',
@@ -70,6 +92,23 @@ export function suggestName(method: Method, taken: readonly string[]): string {
   const used = new Set(taken);
   if (!used.has(base)) return base;
   for (let i = 2; ; i++) if (!used.has(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+/** Where a wizard's "Log in here" puts the token: a new account with the wizard's name/priority/projects. */
+export function loginTarget(
+  name: string,
+  priority: string,
+  projects: readonly string[],
+): { create: { name: string; priority?: number; allowed_projects?: string[] } } | null {
+  const b = createBody({ method: 'claude-login', name, credential: '', existingSecret: '', priority, projects });
+  if (!b.name) return null;
+  return {
+    create: {
+      name: b.name,
+      ...(b.priority !== undefined ? { priority: b.priority } : {}),
+      ...(b.allowed_projects ? { allowed_projects: b.allowed_projects } : {}),
+    },
+  };
 }
 
 /** The request body of the wizard's create call. */
@@ -112,7 +151,7 @@ type Step = 'method' | 'details' | 'test';
 export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; onCreated?: (a: Account) => void }) {
   const qc = useQueryClient();
   const [step, setStep] = useState<Step>('method');
-  const [method, setMethod] = useState<Method>('claude-token');
+  const [method, setMethod] = useState<Method>(DEFAULT_METHOD);
   const accounts = useQuery({
     queryKey: ['accounts', 'list'],
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
@@ -145,15 +184,19 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
       }) as Promise<Account>,
     onSuccess: (a) => {
       void qc.invalidateQueries({ queryKey: ['accounts'] });
-      onCreated?.(a);
       setCredential('');
-      if (method === 'codex-device' && node) setDevice({ account: a, node });
-      else {
-        setCreated(a);
-        setStep('test');
-      }
+      if (method === 'codex-device' && node) {
+        onCreated?.(a);
+        setDevice({ account: a, node });
+      } else added(a);
     },
   });
+  /** Created (the create call, or a finished "Log in here"): on to the Test step. */
+  const added = (a: Account) => {
+    onCreated?.(a);
+    setCreated(a);
+    setStep('test');
+  };
 
   if (device) return <DeviceLoginDialog {...device} onClose={onClose} />;
 
@@ -168,7 +211,9 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
     setStep('details');
   };
   const needsCredential = !!m.field && !existingSecret;
+  const login = method === 'claude-login';
   const valid =
+    !login &&
     name.trim().length > 0 &&
     (!needsCredential || credential.trim().length > 0) &&
     (method !== 'codex-device' || !!node);
@@ -190,7 +235,7 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
               type="button"
               role="listitem"
               onClick={() => chooseMethod(k)}
-              className="flex min-h-[72px] flex-col items-start gap-1 rounded-md border border-bd bg-s2 px-3 py-2.5 text-left hover:border-ac hover:bg-s3"
+              className={`${k === DEFAULT_METHOD ? 'col-span-2 max-md:col-span-1 ' : ''}flex min-h-[72px] flex-col items-start gap-1 rounded-md border border-bd bg-s2 px-3 py-2.5 text-left hover:border-ac hover:bg-s3`}
             >
               <span className="text-[13px] font-[650] text-tx">{METHODS[k].title}</span>
               <span className="text-[12px] text-tx3">{METHODS[k].hint}</span>
@@ -203,18 +248,30 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
 
   return (
     <Dialog
-      title={`Add ${m.title}`}
+      title={`Add ${m.heading ?? m.title}`}
       onClose={onClose}
       actions={
         <>
           <Button onClick={() => setStep('method')}>Back</Button>
-          <Button kind="primary" disabled={!valid || create.isPending} onClick={() => submit()}>
-            {create.isPending ? 'Adding…' : method === 'codex-device' ? 'Add and log in' : 'Add account'}
-          </Button>
+          {login ? null : (
+            <Button kind="primary" disabled={!valid || create.isPending} onClick={() => submit()}>
+              {create.isPending ? 'Adding…' : method === 'codex-device' ? 'Add and log in' : 'Add account'}
+            </Button>
+          )}
         </>
       }
     >
-      <form className="flex flex-col gap-3" onSubmit={submit}>
+      <form className="flex min-w-0 flex-col gap-3" onSubmit={submit}>
+        {login ? (
+          <>
+            <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
+            <SetupTokenLogin
+              target={loginTarget(name, priority, projects)}
+              onDone={added}
+              onFallback={() => setMethod('claude-token')}
+            />
+          </>
+        ) : null}
         {method === 'claude-token' ? (
           <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
             <span>
@@ -377,12 +434,22 @@ function TestStep({ account, onClose }: { account: Account; onClose: () => void 
   );
 }
 
+export type ReloginMode = 'login' | 'paste';
+
+/** The re-login methods of an account: Claude subscriptions get "Log in here" first (task 545). */
+export function reloginModes(account: Pick<Account, 'provider' | 'kind'>): ReloginMode[] {
+  return account.provider === 'claude' && account.kind === 'subscription' ? ['login', 'paste'] : ['paste'];
+}
+
 /**
  * Re-login of a vault account (task 527): paste a fresh token/key; the master replaces the secret's value and sets the
- * account back to ok. Then the same optional test.
+ * account back to ok. Claude subscriptions can instead "Log in here" (task 545, the default): the token from a node's
+ * `claude setup-token` replaces the credential the same way. Then the same optional test.
  */
 export function CredentialDialog({ account, onClose }: { account: Account; onClose: () => void }) {
   const qc = useQueryClient();
+  const modes = reloginModes(account);
+  const [mode, setMode] = useState<ReloginMode>(modes[0]!);
   const [value, setValue] = useState('');
   const [done, setDone] = useState<Account | null>(null);
   const save = useMutation({
@@ -410,42 +477,65 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={!value.trim() || save.isPending} onClick={() => submit()}>
-            {save.isPending ? 'Saving…' : 'Save'}
-          </Button>
+          {mode === 'paste' ? (
+            <Button kind="primary" disabled={!value.trim() || save.isPending} onClick={() => submit()}>
+              {save.isPending ? 'Saving…' : 'Save'}
+            </Button>
+          ) : null}
         </>
       }
     >
-      <form className="flex flex-col gap-3" onSubmit={submit}>
-        {claude ? (
-          <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
-            <span>Create a fresh token with Claude Code and paste it below:</span>
-            <CopyRow value="claude setup-token" id="relogin-setup-token-cmd" label="Command" />
-          </div>
-        ) : null}
-        <label className="flex flex-col gap-1">
-          <span className="text-[12px] text-tx3">{claude ? 'New setup token' : 'New API key'}</span>
-          <input
-            className={`${field} font-mono`}
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={value}
-            autoFocus
-            onChange={(e) => setValue(e.target.value)}
+      {modes.length > 1 ? (
+        <div className="mb-3">
+          <Segmented
+            label="How to log in"
+            value={mode}
+            options={modes}
+            onChange={setMode}
+            labels={{ login: 'Log in here (recommended)', paste: 'Paste a setup token' }}
           />
-          <span className="text-[12px] text-tx3">
+        </div>
+      ) : null}
+      {mode === 'login' ? (
+        <div className="flex min-w-0 flex-col gap-3">
+          <p className="text-[12px] text-tx2">{LOGIN_HELP}</p>
+          <SetupTokenLogin target={{ account: account.id }} onDone={setDone} onFallback={() => setMode('paste')} />
+          <p className="text-[12px] text-tx3">
             {`Replaces the value of ${account.secret ?? 'its vault secret'}; the account is back to ok.`}
-          </span>
-          {account.secret && !account.secret.startsWith('VIBEM_ACCOUNT_') ? (
-            <span className="text-[12px] text-yellow">
-              {`${account.secret} is a vault secret of yours: other accounts, repos or MCP servers using it get the new value too (its project scope stays).`}
-            </span>
+          </p>
+        </div>
+      ) : (
+        <form className="flex flex-col gap-3" onSubmit={submit}>
+          {claude ? (
+            <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
+              <span>Create a fresh token with Claude Code and paste it below:</span>
+              <CopyRow value="claude setup-token" id="relogin-setup-token-cmd" label="Command" />
+            </div>
           ) : null}
-        </label>
-        {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
-        <button type="submit" hidden />
-      </form>
+          <label className="flex flex-col gap-1">
+            <span className="text-[12px] text-tx3">{claude ? 'New setup token' : 'New API key'}</span>
+            <input
+              className={`${field} font-mono`}
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              value={value}
+              autoFocus
+              onChange={(e) => setValue(e.target.value)}
+            />
+            <span className="text-[12px] text-tx3">
+              {`Replaces the value of ${account.secret ?? 'its vault secret'}; the account is back to ok.`}
+            </span>
+            {account.secret && !account.secret.startsWith('VIBEM_ACCOUNT_') ? (
+              <span className="text-[12px] text-yellow">
+                {`${account.secret} is a vault secret of yours: other accounts, repos or MCP servers using it get the new value too (its project scope stays).`}
+              </span>
+            ) : null}
+          </label>
+          {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+          <button type="submit" hidden />
+        </form>
+      )}
     </Dialog>
   );
 }
