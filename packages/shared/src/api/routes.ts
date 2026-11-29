@@ -174,7 +174,7 @@ import {
   SecretName,
   SecretPut,
 } from '../schemas/misc.js';
-import { Health, PreviewDnsCheck, PreviewSettings, VersionInfo } from '../schemas/system.js';
+import { Health, PreviewDnsCheck, PreviewSettings, VersionInfo, SchedulerStatus } from '../schemas/system.js';
 import {
   CrossProjectRequest,
   CrossProjectRequestResult,
@@ -1476,6 +1476,15 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: ProjectParams,
     response: NextModeView,
+  },
+  getSchedulerStatus: {
+    method: 'GET',
+    path: '/scheduler',
+    summary:
+      'Whether the scheduler starts runs (Settings switch, env lock) and, per project, why a run is active, starts next or waits (task 530)',
+    tags: ['runs'],
+    scopes: [O, C],
+    response: SchedulerStatus,
   },
   getProjectContainers: {
     method: 'GET',

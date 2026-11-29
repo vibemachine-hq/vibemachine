@@ -1,9 +1,11 @@
 import {
   API_PREFIX,
   ARTIFACT_MAX_BYTES,
+  DEFAULT_CONFIG,
   PROTOCOL_VERSION,
   buildOpenApi,
   resolveConfig,
+  routes,
   type ConfigOverrides,
   parseQueryString,
   type Health,
@@ -14,6 +16,7 @@ import {
   type Provider,
   type Repo,
   type Run,
+  type SchedulerStatus,
   type VersionInfo,
 } from '@vibem/shared';
 import { join } from 'node:path';
@@ -189,6 +192,7 @@ import {
   packageGcRunner,
   packageSyncRunner,
 } from './packages/service.js';
+import { registerRoute } from './api/register.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
 import { BudgetMonitor, UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
@@ -646,12 +650,23 @@ export async function buildApp({
     ? new ConfigService({
         db,
         now,
+        ...(env.schedulerLocked
+          ? { envOverrides: { 'cluster.scheduler': { name: 'VIBEM_SCHEDULER_LOCK', value: 'off' } } }
+          : {}),
         ...(bus ? { events: bus } : {}),
         ...(authService
           ? { verifyOwnerPassword: (pw: string, ip?: string) => authService.verifyPassword(pw, ip) }
           : {}),
       })
     : undefined;
+  // `VIBEM_SCHEDULER` only seeds `cluster.scheduler` (task 530): written once while the global config does not set it;
+  // from then on the Settings switch wins at runtime.
+  if (configService && env.schedulerSeed && db) {
+    const cluster = (db.repos.config.get()?.data ?? {}).cluster as { scheduler?: unknown } | undefined;
+    if (cluster?.scheduler === undefined && env.schedulerSeed !== DEFAULT_CONFIG.cluster.scheduler) {
+      configService.patchGlobal({ cluster: { scheduler: env.schedulerSeed } }, 'system');
+    }
+  }
   if (configService) {
     let dangerTimer: NodeJS.Timeout | undefined;
     app.addHook('onReady', async () => {
@@ -1039,8 +1054,13 @@ export async function buildApp({
   }
   // Scheduler (SPEC §7, task 48): only when enabled (server.ts, VIBEM_SCHEDULER) — test masters never start runs alone.
   let scheduler: Scheduler | undefined;
-  if (schedulerEnabled && db && runService && runDispatcher) {
+  let schedulerStatus: (() => SchedulerStatus) | undefined;
+  const notRunning = { enabled: false, reason: 'this master runs without a scheduler (a test or tooling instance)' };
+  // Built whenever runs can start so `GET /scheduler` can explain why runs start or not (task 530); it only ticks when
+  // enabled (server.ts) — test masters never start runs alone.
+  if (db && runService && runDispatcher) {
     const sched = new Scheduler({
+      lockedBy: env.schedulerLocked ? 'VIBEM_SCHEDULER_LOCK' : null,
       repos: db.repos,
       runs: runService,
       ...(laneService
@@ -1068,13 +1088,16 @@ export async function buildApp({
         : {}),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
     });
-    scheduler = sched;
-    if (bus) {
-      const off = bus.subscribe((event) => sched.onEvent(event));
-      app.addHook('onClose', async () => void off());
+    if (schedulerEnabled) {
+      scheduler = sched;
+      if (bus) {
+        const off = bus.subscribe((event) => sched.onEvent(event));
+        app.addHook('onClose', async () => void off());
+      }
+      app.addHook('onReady', async () => sched.start());
+      app.addHook('preClose', async () => sched.stop());
     }
-    app.addHook('onReady', async () => sched.start());
-    app.addHook('preClose', async () => sched.stop());
+    schedulerStatus = () => ({ ...sched.status(), ...(schedulerEnabled ? {} : notRunning) });
   }
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);
@@ -1850,6 +1873,21 @@ export async function buildApp({
           runSummaries,
           globalController,
         );
+      if (db) {
+        // Task 530: the Settings switch's effective state and why each project runs or waits.
+        registerRoute(
+          api,
+          routes.getSchedulerStatus,
+          { repos: db.repos },
+          () =>
+            schedulerStatus?.() ?? {
+              ...notRunning,
+              setting: 'off' as const,
+              locked_by: null,
+              projects: [],
+            },
+        );
+      }
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {

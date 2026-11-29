@@ -38,6 +38,8 @@ export interface ConfigServiceOptions {
   now?: () => number;
   /** Verifies the owner password for turning a danger switch on (rate-limited by the auth service). */
   verifyOwnerPassword?: (password: string, ip?: string) => Promise<boolean>;
+  /** Config paths an environment variable overrides at runtime (task 530): path → variable and effective value. */
+  envOverrides?: Record<string, { name: string; value: unknown }>;
 }
 
 export interface ConfigView {
@@ -188,7 +190,7 @@ export class ConfigService {
       const resolved = resolveConfig(layers as { global: ConfigOverrides; project?: ConfigOverrides });
       return {
         effective: resolved.config as unknown as JsonObject,
-        ...(view.explain ? { explain: resolved.explain } : {}),
+        ...(view.explain ? { explain: this.markEnv(resolved.explain) } : {}),
       };
     } catch (err) {
       if (err instanceof ConfigValidationError) {
@@ -196,6 +198,12 @@ export class ConfigService {
       }
       throw err;
     }
+  }
+
+  /** Marks the leaves an environment variable overrides at runtime (task 530, e.g. `VIBEM_SCHEDULER_LOCK`). */
+  private markEnv<T extends { path: string }>(explain: T[]): T[] {
+    const env = this.opts.envOverrides ?? {};
+    return explain.map((e) => (env[e.path] ? { ...e, env_override: env[e.path] } : e));
   }
 
   global(view: ConfigView = {}): ConfigDocument {

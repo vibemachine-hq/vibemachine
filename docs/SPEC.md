@@ -722,8 +722,13 @@ the run page's message box, `vibem run say`) resume the same provider session in
   wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
   recently run (never-run first). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is
-  skipped and logged once per reason. Off when config `cluster.scheduler: off` or the master runs with
-  `VIBEM_SCHEDULER=0` (the vibem-dev deploy does, unless `VIBEM_DEV_SCHEDULER=1`); test masters never schedule.
+  skipped and logged once per reason. Off when config `cluster.scheduler: off` — the **Settings switch**, effective at
+  runtime without a restart (task 530). `VIBEM_SCHEDULER` only seeds that setting: written once at startup while the
+  global config does not set it, then the switch wins; `VIBEM_SCHEDULER_LOCK=off` is a hard lock (the switch shows
+  "locked by environment", config explain marks the leaf with `env_override`). `GET /scheduler` reports the effective
+  state and, per project, why a run is active, starts next, has no work or waits (paused, taken over, cooldown, work
+  window, no node, refused start with its reason, no free slot); the UI shows a "Scheduler is off" banner with Turn on
+  on the Dashboard and project pages, and the project's reason. Test masters never schedule.
 
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices

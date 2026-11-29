@@ -1158,3 +1158,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `alternation.test_every_runs` null = off (was 2), `alternation.test_review_threshold` 10 (was 5, aligned with
   LegacyAgent's review threshold). Unedited dev/test harness prompts upgrade automatically. If a dependency is later
   rejected, its dependents stay in review/ready — the rejection note and the test run decide what follows.
+- 2026-11-29 (agent, task 530): **The scheduler switch is the Settings value.** Supersedes the env half of the task 48
+  decision: `VIBEM_SCHEDULER` no longer disables the scheduler process-wide (that hid it while Settings said on); it
+  seeds `cluster.scheduler` once (only `0` writes anything, since on is the default). A hard lock for safety is
+  `VIBEM_SCHEDULER_LOCK=off`. `scripts/deploy-dev.sh` no longer forces it off: it passes a seed only when
+  `VIBEM_DEV_SCHEDULER=0|1` is given, otherwise Settings decides (an instance without a stored value starts on).

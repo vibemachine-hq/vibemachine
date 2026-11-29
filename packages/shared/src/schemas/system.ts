@@ -63,3 +63,31 @@ export const PreviewDnsCheck = named(
   'Whether a random preview host name resolves to the master',
 );
 export type PreviewDnsCheck = z.infer<typeof PreviewDnsCheck>;
+
+/** Per-project scheduler state (task 530): a work run is active, would start now, has no work, or waits (reason). */
+export const SCHEDULER_PROJECT_STATES = ['running', 'ready', 'idle', 'waiting'] as const;
+export type SchedulerProjectState = (typeof SCHEDULER_PROJECT_STATES)[number];
+
+/** `GET /scheduler` (task 530): whether the scheduler starts runs, and why each project runs or not. */
+export const SchedulerStatus = named(
+  'SchedulerStatus',
+  z.object({
+    /** The scheduler starts runs (setting on and not locked by the environment). */
+    enabled: z.boolean(),
+    /** Config `cluster.scheduler` (the Settings switch). */
+    setting: z.enum(['on', 'off']),
+    /** The env variable that locks it off (`VIBEM_SCHEDULER_LOCK`), else null. */
+    locked_by: z.string().nullable(),
+    /** Why nothing starts for any project (off, locked, no node), else null. */
+    reason: z.string().nullable(),
+    projects: z.array(
+      z.object({
+        project_id: z.string(),
+        slug: z.string(),
+        state: z.enum(SCHEDULER_PROJECT_STATES),
+        reason: z.string(),
+      }),
+    ),
+  }),
+);
+export type SchedulerStatus = z.infer<typeof SchedulerStatus>;

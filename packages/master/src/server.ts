@@ -84,7 +84,7 @@ export async function startMaster(
       db,
       vault,
       ...(nodeTls ? { nodeTls } : {}),
-      scheduler: env.scheduler !== false,
+      scheduler: true,
       webRoot: findWebRoot(),
       ...(transcripts ? { transcripts } : {}),
     });

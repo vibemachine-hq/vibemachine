@@ -23,6 +23,8 @@ import {
   type Project,
   type Run,
   type RunStart,
+  type SchedulerProjectState,
+  type SchedulerStatus,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { ModeChoice } from '../runs/mode.js';
@@ -56,6 +58,8 @@ export interface SchedulerOptions {
    * main stream) has a dev task now. Without it every project is one stream.
    */
   lanes?: { open(projectId: string): Lane[]; hasDevWork(projectId: string, lane: string | null): boolean };
+  /** Env hard lock (task 530, `VIBEM_SCHEDULER_LOCK=off`): the variable's name; the scheduler never starts runs. */
+  lockedBy?: string | null;
   /** Cooldown end of a project (ms) after stalls (task 49); none when omitted. */
   cooldownUntil?: (project: Project) => number | null;
   now?: () => number;
@@ -164,6 +168,7 @@ export class Scheduler {
     const result: SchedulerPass = { started: [], refused: [], yielded: [] };
     // Cheap exits first: a pass runs after every task/inbox event, so it must not even resolve the config when it
     // cannot start anything (task 310).
+    if (this.opts.lockedBy) return { ...result, skipped: 'off' };
     if (this.opts.hasNodes && !this.opts.hasNodes()) return { ...result, skipped: 'no_nodes' };
     const global = this.globalConfig();
     if (global.cluster.scheduler === 'off') return { ...result, skipped: 'off' };
@@ -246,6 +251,88 @@ export class Scheduler {
       }
     }
     return result;
+  }
+
+  /**
+   * Why runs start or not (task 530, `GET /scheduler`): the global state and, per project the loop serves, whether a
+   * run is active, would start on the next pass, or why it waits. Read-only: the same checks as a pass, no start.
+   */
+  status(): SchedulerStatus {
+    const global = this.globalConfig();
+    const setting = global.cluster.scheduler;
+    const hasNodes = this.opts.hasNodes ? this.opts.hasNodes() : true;
+    const off = this.opts.lockedBy
+      ? `locked off by the environment (${this.opts.lockedBy})`
+      : setting === 'off'
+        ? 'the scheduler is off — runs start only manually'
+        : null;
+    const { repos } = this.opts;
+    const active = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) =>
+      WORK_MODES.has(r.mode),
+    );
+    const takenOver = new Set(
+      repos.runs
+        .list({ status: 'idle' })
+        .filter((r) => r.takeover)
+        .map((r) => r.project_id),
+    );
+    const now = this.now;
+    const full = active.length >= global.cluster.max_parallel_runs;
+    const projects: SchedulerStatus['projects'] = [];
+    for (const project of repos.projects.list()) {
+      if (project.internal || project.kind === 'workshop' || ['archived', 'deleted', 'done'].includes(project.status)) {
+        continue;
+      }
+      const entry = (state: SchedulerProjectState, reason: string) =>
+        projects.push({ project_id: project.id, slug: project.slug, state, reason });
+      const running = active.filter((r) => r.project_id === project.id);
+      if (running.length > 0) {
+        entry('running', `${running.map((r) => `${r.mode} run`).join(', ')} running`);
+        continue;
+      }
+      if (project.status === 'paused') {
+        entry('waiting', 'the project is paused');
+        continue;
+      }
+      if (takenOver.has(project.id)) {
+        entry('waiting', 'the owner took over a run (release it to continue)');
+        continue;
+      }
+      if (off) {
+        entry('waiting', off);
+        continue;
+      }
+      if (!hasNodes) {
+        entry('waiting', 'no node is connected');
+        continue;
+      }
+      const config = this.projectConfig(project);
+      const cooldown = this.opts.cooldownUntil?.(project) ?? null;
+      if (cooldown !== null && cooldown > now) {
+        entry('waiting', `cooling down until ${new Date(cooldown).toISOString()} (stalls or budget)`);
+        continue;
+      }
+      if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) {
+        entry('waiting', 'outside its work windows');
+        continue;
+      }
+      const choice = this.opts.selectMode(project, config);
+      if (choice.mode === null) {
+        entry('idle', choice.reason);
+        continue;
+      }
+      const refused = this.reported.get(project.id);
+      if (refused) entry('waiting', `${choice.mode} run cannot start: ${refused}`);
+      else if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
+      else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})`);
+    }
+    return {
+      enabled: off === null,
+      setting,
+      locked_by: this.opts.lockedBy ?? null,
+      reason: off ?? (hasNodes ? null : 'no node is connected'),
+      projects,
+    };
   }
 
   /** Records why a project could not start (logged once per distinct reason). */

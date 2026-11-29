@@ -423,3 +423,57 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect((await laneScheduler().tick()).started).toHaveLength(0);
   });
 });
+
+describe('Scheduler status (task 530)', () => {
+  it('explains per project why a run is active, starts next, has no work or waits', async () => {
+    node('pi', 5);
+    const a = project('a');
+    project('b');
+    project('idle', { work: false });
+    const paused = project('paused');
+    mdb.repos.projects.update(paused.id, { status: 'paused' } as never);
+    const s = scheduler();
+    const before = s.status();
+    expect(before).toMatchObject({ enabled: true, setting: 'on', locked_by: null, reason: null });
+    const state = (slug: string) => s.status().projects.find((p) => p.slug === slug);
+    expect(state('a')).toMatchObject({
+      state: 'ready',
+      reason: expect.stringMatching(/^dev run starts on the next pass/),
+    });
+    expect(state('idle')).toMatchObject({ state: 'idle', reason: 'no work in any mode' });
+    expect(state('paused')).toMatchObject({ state: 'waiting', reason: 'the project is paused' });
+    await s.tick();
+    expect(state('a')).toMatchObject({ state: 'running', reason: 'dev run running' });
+    expect(a.id).toBe(state('a')!.project_id);
+    // The Settings switch off: every waiting project says so, and a pass starts nothing.
+    endRun('a');
+    setGlobal({ cluster: { scheduler: 'off' } });
+    expect(s.status()).toMatchObject({
+      enabled: false,
+      setting: 'off',
+      reason: expect.stringMatching(/scheduler is off/),
+    });
+    expect(state('a')).toMatchObject({ state: 'waiting', reason: expect.stringMatching(/scheduler is off/) });
+    expect(await s.tick()).toMatchObject({ skipped: 'off' });
+    // Back on at runtime: the next pass starts again (no restart).
+    setGlobal({ cluster: { scheduler: 'on' } });
+    expect((await s.tick()).started.map((x) => x.project)).toContain('a');
+  });
+
+  it('an env lock wins over the switch; without nodes the reason says so', async () => {
+    project('a');
+    const locked = scheduler({ lockedBy: 'VIBEM_SCHEDULER_LOCK' });
+    expect(locked.status()).toMatchObject({
+      enabled: false,
+      setting: 'on',
+      locked_by: 'VIBEM_SCHEDULER_LOCK',
+      reason: 'locked off by the environment (VIBEM_SCHEDULER_LOCK)',
+    });
+    node('pi');
+    expect(await locked.tick()).toMatchObject({ skipped: 'off', started: [] });
+    connected.clear();
+    const s = scheduler({ hasNodes: () => connected.size > 0 });
+    expect(s.status()).toMatchObject({ enabled: true, reason: 'no node is connected' });
+    expect(s.status().projects[0]).toMatchObject({ state: 'waiting', reason: 'no node is connected' });
+  });
+});

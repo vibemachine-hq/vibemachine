@@ -166,6 +166,19 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['run', 'scheduler'],
+    summary: 'whether the scheduler starts runs and why each project runs, starts next or waits',
+    async run(ctx) {
+      const r = await ctx.call('getSchedulerStatus', {});
+      ctx.print(r, () => [
+        `scheduler ${r.enabled ? 'on' : 'off'}  setting: ${r.setting}` +
+          (r.locked_by ? `  locked by ${r.locked_by}` : '') +
+          (r.reason ? `  — ${r.reason}` : ''),
+        ...r.projects.map((p) => line(p.slug, p.state, p.reason)),
+      ]);
+    },
+  },
+  {
     path: ['run', 'ls'],
     summary: 'list runs, newest first (--project, --node, --status, --mode, --since)',
     list: true,

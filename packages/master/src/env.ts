@@ -13,8 +13,13 @@ export interface MasterEnv {
   logLevel: string;
   /** Max time for graceful shutdown before the process exits anyway. */
   shutdownTimeoutMs: number;
-  /** `VIBEM_SCHEDULER=0` keeps the scheduler from starting runs (SPEC §7, task 48); default on. */
-  scheduler?: boolean;
+  /**
+   * `VIBEM_SCHEDULER` (task 530): only the **initial** value of config `cluster.scheduler` — written once at startup
+   * while the global config does not set it; afterwards the Settings switch wins at runtime. null = not given.
+   */
+  schedulerSeed?: 'on' | 'off' | null;
+  /** `VIBEM_SCHEDULER_LOCK=off` (task 530): a hard lock — the scheduler never starts runs, the switch shows it. */
+  schedulerLocked?: boolean;
   /** `VIBEM_TRUSTED_CIDRS`: individual client addresses that get an owner session without a password (SPEC §12). */
   trustedCidrs: string[];
   /** `VIBEM_TRUSTED_PROXIES`: reverse proxies whose `X-Forwarded-For` / `-Proto` headers are honoured. */
@@ -167,7 +172,8 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     host,
     logLevel,
     shutdownTimeoutMs,
-    scheduler: !['0', 'false', 'off'].includes((env.VIBEM_SCHEDULER ?? '').trim().toLowerCase()),
+    schedulerSeed: switchValue(env.VIBEM_SCHEDULER),
+    schedulerLocked: switchValue(env.VIBEM_SCHEDULER_LOCK) === 'off',
     trustedCidrs,
     trustedProxies,
     publicHosts,
@@ -221,4 +227,12 @@ function parseIntVar(
     return fallback;
   }
   return value;
+}
+
+/** An on/off env switch (`0`/`false`/`off` → off, `1`/`true`/`on` → on); null when unset or unrecognised. */
+function switchValue(raw: string | undefined): 'on' | 'off' | null {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (['0', 'false', 'off'].includes(v)) return 'off';
+  if (['1', 'true', 'on'].includes(v)) return 'on';
+  return null;
 }

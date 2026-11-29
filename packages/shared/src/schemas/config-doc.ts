@@ -14,6 +14,8 @@ export const ConfigExplainItem = named(
     value: z.unknown(),
     source: ConfigLayerName,
     overridden: z.array(z.object({ source: ConfigLayerName, value: z.unknown() })),
+    /** The environment variable that overrides this value at runtime (task 530); the stored value has no effect. */
+    env_override: z.object({ name: z.string(), value: z.unknown() }).optional(),
   }),
 );
 

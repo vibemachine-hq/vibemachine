@@ -25,6 +25,14 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_NODE_TLS: '1' }).nodeTls).toBe(true);
   });
 
+  it('VIBEM_SCHEDULER only seeds the switch; VIBEM_SCHEDULER_LOCK=off locks it (task 530)', () => {
+    expect(loadEnv({ VIBEM_SCHEDULER: '0' })).toMatchObject({ schedulerSeed: 'off', schedulerLocked: false });
+    expect(loadEnv({ VIBEM_SCHEDULER: 'on' })).toMatchObject({ schedulerSeed: 'on' });
+    expect(loadEnv({ VIBEM_SCHEDULER: 'maybe' })).toMatchObject({ schedulerSeed: null });
+    expect(loadEnv({ VIBEM_SCHEDULER_LOCK: 'off' })).toMatchObject({ schedulerLocked: true });
+    expect(loadEnv({ VIBEM_SCHEDULER_LOCK: '1' })).toMatchObject({ schedulerLocked: false });
+  });
+
   it('uses defaults', () => {
     expect(loadEnv({})).toEqual({
       role: 'master+node',
@@ -34,7 +42,8 @@ describe('loadEnv', () => {
       host: '0.0.0.0',
       logLevel: 'info',
       shutdownTimeoutMs: 30_000,
-      scheduler: true,
+      schedulerSeed: null,
+      schedulerLocked: false,
       trustedCidrs: [],
       trustedProxies: [],
       publicHosts: [],
