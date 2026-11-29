@@ -249,6 +249,8 @@ export class RunService {
       };
       /** The scheduler's lane for this dev run (null = the main stream); wins over `body.lane`. */
       lane?: Lane | null;
+      /** Only the checks and the placement, nothing is created (see {@link preflight}). */
+      dryRun?: boolean;
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
@@ -364,6 +366,8 @@ export class RunService {
       runtime,
       placementLabels,
     );
+    // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
+    if (opts.dryRun) return undefined as unknown as Run;
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     const asRoot =
       config.run_as[mode] === 'root' &&
@@ -613,6 +617,17 @@ export class RunService {
     return this.opts.repos.runs.get(run.id) as Run;
   }
 
+  /**
+   * Throws what {@link start} would throw for this start right now (project state, budget, repos, placement) without
+   * creating anything (task 543).
+   */
+  async preflight(
+    project: Project,
+    opts: { interactive: { mode: 'controller' | 'chat'; message?: string } },
+  ): Promise<void> {
+    await this.start(project, {}, 'system', { ...opts, dryRun: true });
+  }
+
   /** The project's pinned controller session (task 76): its newest controller run that is not over, or null. */
   controllerOf(project: Project): Run | null {
     const runs = this.opts.repos.runs
@@ -632,13 +647,19 @@ export class RunService {
     if (current?.status === 'idle') {
       const limit = this.config(project).controller.refresh_after_tokens;
       const used = sessionContextTokens(current);
-      if (used >= limit) {
-        await this.refreshSession(current, 'system', `automatic: ~${used} context tokens ≥ ${limit}`);
-        current = null;
-      } else if (!current.session_ref) {
-        // Nothing to resume (the provider never reported a session): carry on in a fresh session with a summary
-        // instead of refusing the message (task 430).
-        await this.refreshSession(current, 'system', 'the idle session could not be resumed');
+      const why =
+        used >= limit
+          ? `automatic: ~${used} context tokens ≥ ${limit}`
+          : // Nothing to resume (the provider never reported a session): carry on in a fresh session with a summary
+            // instead of refusing the message (task 430).
+            !current.session_ref
+            ? 'the idle session could not be resumed'
+            : null;
+      if (why) {
+        // The fresh session must be able to start before the idle one is ended (task 543): otherwise a refused start
+        // (no node can take it) would leave the owner with neither.
+        await this.preflight(project, { interactive: { mode: 'controller', message: text } });
+        await this.refreshSession(current, 'system', why);
         current = null;
       }
     }

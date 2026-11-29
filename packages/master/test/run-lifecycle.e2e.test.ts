@@ -816,6 +816,16 @@ describe('interactive sessions (task 360)', () => {
     expect(fourth.status, JSON.stringify(fourth.body)).toBe(200);
     expect(fourth.body.id).not.toBe(third.body.id);
     expect(t.db.repos.runs.get(third.body.id)!.reason).toContain('could not be resumed');
+
+    // No node can take a fresh session: the message is refused and the idle session stays (task 543).
+    await until(() => t.db.repos.runs.get(fourth.body.id)!.status === 'idle');
+    t.db.repos.runs.update(fourth.body.id, { session_ref: null } as never);
+    t.agent.stop();
+    await until(() => !t.app.nodes!.connected(t.node.id));
+    const refused = await t.call('POST', '/projects/demo/controller', { text: 'Anyone?' });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(t.db.repos.runs.get(fourth.body.id)).toMatchObject({ status: 'idle' });
+    expect((await t.call<{ id: string }>('GET', '/projects/demo/controller')).body.id).toBe(fourth.body.id);
   }, 30_000);
 
   it('the global controller (task 77): internal project, controller:global scope, global tool set and harness', async () => {
