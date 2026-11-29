@@ -2085,3 +2085,94 @@ test('node detail: rename from the header; the old name still opens it (VM-102)'
   await expect(page.getByRole('heading', { level: 1, name: node.name })).toBeVisible();
   expect(w.problems, 'node rename: errors').toEqual([]);
 });
+
+// Settings › Diagnostics and the node page's self-test card (task VM-123). The self-test is mocked: a real run on
+// the shared seeded master would raise inbox items other screens count.
+test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin names; node card', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: (Item & { name?: string })[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  const at = new Date().toISOString();
+  const mk = (o: Record<string, unknown>) => ({
+    scope: 'master',
+    node_id: null,
+    node_name: null,
+    status: 'ok',
+    fix: null,
+    ...o,
+  });
+  const checks = [
+    mk({ id: 'db', title: 'Database and migrations', detail: 'integrity ok, 62 migrations applied' }),
+    mk({
+      id: 'disk',
+      title: 'Disk space of the data dir',
+      status: 'fail',
+      detail: '0.4 GB free of 29.1 GB (1 %) at /var/lib/vibemachine/master-data-directory-with-a-long-path/data',
+      fix: 'Free space on that disk: `vibem node gc <node>` removes old images and caches, archive finished projects, delete old backups in <data dir>/backups — or move the data dir to a larger disk.',
+    }),
+    mk({
+      id: 'tls.server',
+      title: 'TLS certificate: server',
+      status: 'warn',
+      detail: 'expires in 12 days (2026-12-11T00:00:00.000Z)',
+      fix: 'Restart the master: it re-issues its server certificate from the internal CA when it expires soon.',
+    }),
+    mk({
+      id: 'node.connection',
+      title: 'Node connection',
+      scope: 'node',
+      node_id: node.id,
+      node_name: node.name,
+      status: 'fail',
+      detail: `${node.name} is offline (last heartbeat 2026-11-29T08:00:00.000Z)`,
+      fix: 'Check the machine is on and the node service runs (`docker logs vibem-node` on it); it reconnects by itself.',
+    }),
+    mk({
+      id: 'node.clock',
+      title: 'Node clock',
+      scope: 'node',
+      node_id: node.id,
+      node_name: node.name,
+      detail: '0.3 s ahead',
+    }),
+    mk({
+      id: 'node.connection',
+      title: 'Node connection',
+      scope: 'node',
+      node_id: 'N-cyr',
+      node_name: 'вузол-бухгалтерії-з-дуже-довгою-назвою',
+      status: 'warn',
+      detail: 'вузол-бухгалтерії-з-дуже-довгою-назвою is cordoned (takes no new runs)',
+      fix: 'Uncordon it when it should work again: `vibem node uncordon вузол-бухгалтерії-з-дуже-довгою-назвою`.',
+    }),
+  ];
+  const report = {
+    trigger: 'manual',
+    vibem_version: '0.9.0',
+    started_at: at,
+    finished_at: at,
+    status: 'fail',
+    counts: { ok: 2, warn: 2, fail: 2 },
+    checks,
+  };
+  let state: { report: unknown; running: boolean } = { report: null, running: false };
+  await page.route('**/api/v1/doctor', (r) => r.fulfill({ json: state }));
+  await page.route('**/api/v1/doctor/run', async (r) => {
+    state = { report, running: false };
+    await new Promise((res) => setTimeout(res, 300));
+    await r.fulfill({ json: state });
+  });
+  await page.goto(`${base()}/settings/diagnostics`);
+  await expect(page.getByText('No self-test yet', { exact: false })).toBeVisible();
+  await check(page, w, info, 'settings-diagnostics-empty');
+  await page.getByRole('button', { name: 'Run now' }).click();
+  await expect(page.getByText('2 failing · 2 warnings · 2 ok')).toBeVisible();
+  await expect(page.getByRole('link', { name: `Node ${node.name}` })).toBeVisible();
+  await check(page, w, info, 'settings-diagnostics-report');
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await expect(page.getByRole('heading', { name: 'Self-test' })).toBeVisible();
+  await expect(page.getByText(`${node.name} is offline`, { exact: false })).toBeVisible();
+  await check(page, w, info, 'node-detail-self-test');
+});

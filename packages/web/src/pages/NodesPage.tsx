@@ -34,6 +34,7 @@ import {
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
+import { NodeChecksCard } from './settings/DiagnosticsSettings.js';
 import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
 
 export const NODES_KEYS = {
@@ -518,6 +519,7 @@ function NodeDetail() {
         </div>
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <LiveCard node={n} />
+          <NodeChecksCard nodeId={n.id} />
           <SettingsCard node={n} />
           <DiskCard node={n} />
         </div>

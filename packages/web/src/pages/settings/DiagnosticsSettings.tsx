@@ -1,0 +1,192 @@
+/**
+ * Settings › Diagnostics (SPEC §17.37, task VM-123): the last self-test report — a summary with Run now, then the
+ * checks of the master and of each node, every warn/fail with its fix. The node page shows its own checks
+ * ({@link NodeChecksCard}).
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { DoctorCheck, DoctorState, DoctorStatus } from '@vibem/shared';
+import { RefreshCw } from 'lucide-react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { ago, fullTime } from '../../ui/format.js';
+import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Button } from '../controls.js';
+
+export const DOCTOR_KEY = ['doctor'] as const;
+
+export function useDoctor() {
+  return useQuery({
+    queryKey: DOCTOR_KEY,
+    queryFn: () => api.ops.getDoctor({}) as Promise<DoctorState>,
+    staleTime: 30_000,
+  });
+}
+
+export function useRunDoctor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.ops.runDoctor({ body: {} }) as Promise<DoctorState>,
+    onSuccess: (state) => qc.setQueryData(DOCTOR_KEY, state),
+  });
+}
+
+const TONE: Record<DoctorStatus, Tone> = { ok: 'green', warn: 'yellow', fail: 'red' };
+const RANK: Record<DoctorStatus, number> = { fail: 0, warn: 1, ok: 2 };
+const TRIGGER = { manual: 'run by hand', daily: 'daily run', upgrade: 'after an upgrade' } as const;
+
+/** Failures first, then warnings, then ok — in report order within each. */
+export function sortedChecks(checks: readonly DoctorCheck[]): DoctorCheck[] {
+  return checks
+    .map((c, i) => [c, i] as const)
+    .sort((a, b) => RANK[a[0].status] - RANK[b[0].status] || a[1] - b[1])
+    .map(([c]) => c);
+}
+
+/** Checks grouped by where they ran: the master first, then each node by name. */
+export function groupChecks(
+  checks: readonly DoctorCheck[],
+): { key: string; title: string; nodeId: string | null; checks: DoctorCheck[] }[] {
+  const groups = new Map<string, { key: string; title: string; nodeId: string | null; checks: DoctorCheck[] }>();
+  for (const c of checks) {
+    const key = c.node_id ?? 'master';
+    if (!groups.has(key))
+      groups.set(key, {
+        key,
+        title: c.node_id ? `Node ${c.node_name ?? c.node_id}` : 'Master',
+        nodeId: c.node_id,
+        checks: [],
+      });
+    groups.get(key)!.checks.push(c);
+  }
+  return [...groups.values()].sort((a, b) =>
+    a.nodeId === null ? -1 : b.nodeId === null ? 1 : a.title.localeCompare(b.title),
+  );
+}
+
+export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
+  return (
+    <ul className="divide-y divide-bd">
+      {sortedChecks(checks).map((c) => (
+        <li key={`${c.id}@${c.node_id ?? ''}`} className="flex min-w-0 items-start gap-3 px-4 py-2.5 text-[13px]">
+          <span className="flex w-9 shrink-0 justify-center">
+            <Pill tone={TONE[c.status]}>{c.status}</Pill>
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="font-[600] [overflow-wrap:anywhere]">{c.title}</p>
+            <p className="text-tx2 [overflow-wrap:anywhere]">{c.detail}</p>
+            {c.status !== 'ok' && c.fix ? (
+              <p className="mt-1 text-tx [overflow-wrap:anywhere]">
+                <span className="text-tx3">Fix: </span>
+                {c.fix}
+              </p>
+            ) : null}
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RunButton({ run, running }: { run: ReturnType<typeof useRunDoctor>; running: boolean }) {
+  const busy = run.isPending || running;
+  return (
+    <Button kind="primary" onClick={() => run.mutate()} disabled={busy}>
+      <RefreshCw size={14} aria-hidden="true" className={busy ? 'animate-spin' : ''} />
+      {busy ? 'Running…' : 'Run now'}
+    </Button>
+  );
+}
+
+export function DiagnosticsSettings() {
+  const q = useDoctor();
+  const run = useRunDoctor();
+  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  if (!q.data) return <Note>Loading…</Note>;
+  const { report, running } = q.data;
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <Card>
+        <div className="flex min-w-0 flex-wrap items-center gap-3 px-4 py-4">
+          <div className="min-w-0 flex-1">
+            {report ? (
+              <>
+                <p className="flex flex-wrap items-center gap-2">
+                  <Pill tone={TONE[report.status]}>
+                    {report.status === 'ok' ? 'all ok' : report.status === 'warn' ? 'warnings' : 'failing'}
+                  </Pill>
+                  <span className="text-[13px] text-tx2">
+                    {`${report.counts.fail} failing · ${report.counts.warn} warning${report.counts.warn === 1 ? '' : 's'} · ${report.counts.ok} ok`}
+                  </span>
+                </p>
+                <p className="mt-1 text-[12px] text-tx3" title={fullTime(report.finished_at)}>
+                  {`Last self-test ${ago(report.finished_at)} (${TRIGGER[report.trigger]}, version ${report.vibem_version})`}
+                </p>
+              </>
+            ) : (
+              <p className="text-[13px] text-tx2">
+                No self-test yet. It runs daily and after each upgrade; run it now to check the master and every node.
+              </p>
+            )}
+          </div>
+          <RunButton run={run} running={running} />
+        </div>
+        {run.error ? <Note tone="red">{errorMessage(run.error)}</Note> : null}
+        <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
+          Failing checks also create an inbox item. When the master itself is down, run{' '}
+          <code className="font-mono">vibem-master doctor</code> inside its container.
+        </p>
+      </Card>
+      {report
+        ? groupChecks(report.checks).map((g) => (
+            <Card key={g.key}>
+              <CardHeader
+                title={
+                  g.nodeId ? (
+                    <Link className="hover:underline" to={`/nodes/${g.nodeId}`}>
+                      {g.title}
+                    </Link>
+                  ) : (
+                    g.title
+                  )
+                }
+                right={<span className="font-mono">{g.checks.length}</span>}
+              />
+              <CheckList checks={g.checks} />
+            </Card>
+          ))
+        : null}
+    </div>
+  );
+}
+
+/** The node's own checks from the last self-test (node page). */
+export function NodeChecksCard({ nodeId }: { nodeId: string }) {
+  const q = useDoctor();
+  const run = useRunDoctor();
+  const report = q.data?.report;
+  const checks = report?.checks.filter((c) => c.node_id === nodeId) ?? [];
+  return (
+    <Card>
+      <CardHeader
+        title="Self-test"
+        right={report ? <span title={fullTime(report.finished_at)}>{ago(report.finished_at)}</span> : null}
+      />
+      {q.error ? (
+        <Note tone="red">{errorMessage(q.error)}</Note>
+      ) : !q.data ? (
+        <Note>Loading…</Note>
+      ) : checks.length ? (
+        <CheckList checks={checks} />
+      ) : (
+        <Note>{report ? 'The last self-test has no checks for this node yet.' : 'No self-test yet.'}</Note>
+      )}
+      <div className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2">
+        <RunButton run={run} running={q.data?.running ?? false} />
+        <Link to="/settings/diagnostics" className="text-[12px] text-blue hover:underline">
+          All checks
+        </Link>
+      </div>
+      {run.error ? <Note tone="red">{errorMessage(run.error)}</Note> : null}
+    </Card>
+  );
+}

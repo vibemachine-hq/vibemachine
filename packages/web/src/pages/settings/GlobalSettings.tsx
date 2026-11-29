@@ -25,6 +25,7 @@ import { Button } from '../controls.js';
 import { Secrets, SettingsHeader, Tokens } from './VaultSettings.js';
 import { NotificationsSettings } from './NotificationsSettings.js';
 import { AboutSettings } from './AboutSettings.js';
+import { DiagnosticsSettings } from './DiagnosticsSettings.js';
 import { configValue, GeneralSettings } from './GeneralSettings.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { GitSettings } from './GitSettings.js';
@@ -56,6 +57,7 @@ type SectionKey =
   | 'secrets'
   | 'tokens'
   | 'updates'
+  | 'diagnostics'
   | 'about';
 
 /** The mockups' 14 sections (task 376), then "All keys" for every config key (DESIGN.md § Settings deviations). */
@@ -74,6 +76,7 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'secrets', label: 'Secrets' },
   { key: 'tokens', label: 'API tokens' },
   { key: 'updates', label: 'Updates & backups' },
+  { key: 'diagnostics', label: 'Diagnostics' },
   { key: 'about', label: 'About' },
 ];
 /** Old links: the Danger zone lives in Security; the former config-only sections are groups of All keys. */
@@ -211,6 +214,8 @@ export function GlobalSettings() {
           <Secrets adding={adding} onAdding={setAdding} />
         ) : section === 'tokens' ? (
           <Tokens creating={creating} onCreating={setCreating} />
+        ) : section === 'diagnostics' ? (
+          <DiagnosticsSettings />
         ) : section === 'about' ? (
           <AboutSettings />
         ) : later ? (

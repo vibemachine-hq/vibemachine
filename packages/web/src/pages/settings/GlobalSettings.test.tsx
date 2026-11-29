@@ -306,7 +306,7 @@ function render(path: string) {
 }
 
 describe('global settings (task 326)', () => {
-  it("sub-nav: the mockups' 14 sections in order; All keys became General › Advanced (tasks 376, 548)", () => {
+  it("sub-nav: the mockups' 14 sections in order (+ Diagnostics, VM-123); All keys became General › Advanced (tasks 376, 548)", () => {
     expect(SETTINGS_NAV.map((n) => n.label)).toEqual([
       'General',
       'Security',
@@ -322,6 +322,7 @@ describe('global settings (task 326)', () => {
       'Secrets',
       'API tokens',
       'Updates & backups',
+      'Diagnostics',
       'About',
     ]);
   });
