@@ -38,7 +38,7 @@ describe('vibem-mcp in sessions (task 350)', () => {
     expect(ctl.schema_tokens).toBe(lean);
     // The default still costs well under half of the full tool list.
     expect(lean).toBeLessThan(toolsContextCost(allMcpTools()) / 2);
-    expect(lean).toBeLessThan(13_200); // ≈ 13.0k with lanes (task 474) and the unready action (task 542)
+    expect(lean).toBeLessThan(13_300); // ≈ 13.2k with lanes (task 474), the unready action (task 542), wait_owner (VM-113)
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).

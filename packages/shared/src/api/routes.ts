@@ -947,8 +947,7 @@ export const routes = defineRoutes({
   waitOwner: {
     method: 'POST',
     path: '/tasks/:id/wait-owner',
-    summary:
-      "Wait for the owner's check: an owner_task inbox item with the steps, the task waits on it (Done → done, Failed → ready with the note)",
+    summary: 'Hand a check to the owner (owner_task item; the task waits on it)',
     tags: ['tasks'],
     scopes: [O, R, C],
     params: TaskParams,
