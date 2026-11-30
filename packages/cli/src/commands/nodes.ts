@@ -1,6 +1,13 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
 import type { ApiToken, DevicePatch, Node, NodeSystemInfo } from '@vibem/shared';
-import { reserveExplanation } from '@vibem/shared/light';
+import {
+  formatNodeSetting,
+  NODE_SETTING_GROUPS,
+  NODE_SETTINGS,
+  nodeSettingDefaultText,
+  parseNodeSettingText,
+  reserveExplanation,
+} from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -52,6 +59,40 @@ function amounts(a: { cpus: number | null; memory_mb: number | null; disk_gb: nu
     a.pids !== undefined && a.pids !== null ? `pids ${a.pids}` : '',
   ].filter(Boolean);
   return parts.length ? parts.join(', ') : 'unknown (no heartbeat yet)';
+}
+
+/** `vibem node set --help` after the options: every node setting by group with its default (task VM-134). */
+function settingsHelp(): string[] {
+  const out = ['settings (--set key=value; changes apply to new runs and placement; "default" resets):'];
+  for (const group of NODE_SETTING_GROUPS) {
+    out.push('', `  ${group}:`);
+    for (const m of NODE_SETTINGS.filter((s) => s.group === group)) {
+      const kind = m.options ? m.options.join('|') : m.type === 'status' ? 'vibem node cordon|uncordon|drain' : m.type;
+      out.push(`    ${m.key}  (${kind}; default ${nodeSettingDefaultText(m)})`, `        ${m.description}`);
+    }
+  }
+  return out;
+}
+
+/** `vibem node settings` lines: per group, key = effective value, the default and whether the owner set it. */
+function settingsLines(n: Node): string[] {
+  const set = new Set([
+    ...Object.keys(n.settings ?? {}),
+    ...Object.entries(n.resources).flatMap(([section, v]) =>
+      Object.keys(v ?? {}).map((k) => `${section === 'limits_per_run_max' ? 'per_run_max' : section}.${k}`),
+    ),
+  ]);
+  const out: string[] = [];
+  for (const group of NODE_SETTING_GROUPS) {
+    out.push(`${group}:`);
+    for (const m of NODE_SETTINGS.filter((s) => s.group === group)) {
+      const value = formatNodeSetting(m, n.effective_settings?.[m.key]);
+      out.push(
+        line(`  ${m.key}`, value, set.has(m.key) ? 'set' : '', `default ${oneLine(nodeSettingDefaultText(m), 60)}`),
+      );
+    }
+  }
+  return out;
 }
 
 /** Keys per option: pids is allocatable-only (the master rejects it for reserve and per-run max). */
@@ -210,11 +251,28 @@ export const nodeCommands: Command[] = [
     },
   },
   {
+    path: ['node', 'settings'],
+    summary: "a node's settings: effective value, default and whether the owner set it, per group (task VM-134)",
+    args: [{ name: 'node', required: true }],
+    async run(ctx) {
+      const n = await ctx.call('getNode', { params: { id: ctx.arg('node') as string } });
+      ctx.print({ settings: n.settings ?? {}, effective_settings: n.effective_settings ?? {} }, () => settingsLines(n));
+    },
+  },
+  {
     path: ['node', 'set'],
-    summary: 'change node settings: name, resources (allocatable, reserve, per-run max), labels, taints',
+    summary:
+      'change node settings: any knob with --set key=value (list below), name, resources, max runs, labels, taints',
     args: [{ name: 'node', required: true }],
     write: true,
+    details: settingsHelp,
     options: {
+      set: {
+        type: 'string',
+        multiple: true,
+        value: '<key=value>',
+        description: 'a node setting (repeatable; lists comma-separated; value "default" resets)',
+      },
       name: { type: 'string', value: '<new>', description: 'rename (runs, logins and placement keep it)' },
       allocatable: {
         type: 'string',
@@ -264,6 +322,21 @@ export const nodeCommands: Command[] = [
       }
       const taints = ctx.strs('taint');
       if (taints.length) body.taints = taints.filter((t) => t !== 'none');
+      const sets = ctx.strs('set');
+      if (sets.length) {
+        const settings: Record<string, unknown> = {};
+        for (const kv of sets) {
+          const i = kv.indexOf('=');
+          if (i < 1)
+            throw new UsageError('--set must be key=value (vibem node set --help lists the keys)', ctx.command);
+          try {
+            settings[kv.slice(0, i).trim()] = parseNodeSettingText(kv.slice(0, i).trim(), kv.slice(i + 1));
+          } catch (err) {
+            throw new UsageError((err as Error).message, ctx.command);
+          }
+        }
+        body.settings = settings;
+      }
       const projects = ctx
         .strs('projects')
         .flatMap((p) => p.split(','))
@@ -276,8 +349,13 @@ export const nodeCommands: Command[] = [
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const n = await ctx.call('patchNode', { params: { id: ctx.arg('node') as string }, body: body as never });
       if (!body.name) ctx.renamedHint('node', ctx.arg('node') as string, n.name);
+      const changed = Object.keys((body.settings as Record<string, unknown> | undefined) ?? {});
       ctx.print(n, () => [
         `${n.name}: max runs ${n.capacity.max_runs}; allocatable ${amounts(n.effective_resources.allocatable)}; per-run max ${amounts(n.effective_resources.limits_per_run_max)}`,
+        ...changed.map((k) => {
+          const meta = NODE_SETTINGS.find((m) => m.key === k);
+          return `  ${k} = ${meta ? formatNodeSetting(meta, n.effective_settings?.[k]) : '?'}`;
+        }),
         ...n.effective_resources.warnings.map((w) => `warning: ${w}`),
       ]);
     },

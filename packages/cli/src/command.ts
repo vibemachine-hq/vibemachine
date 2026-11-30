@@ -32,6 +32,8 @@ export interface Command {
   list?: boolean;
   /** Adds `--if-version <n>` (If-Match). */
   write?: boolean;
+  /** More help lines after the options (e.g. the node settings catalog, task VM-134). */
+  details?: () => string[];
   run(ctx: Context): Promise<number | void>;
 }
 
@@ -218,7 +220,15 @@ export function helpOf(cmd: Command): string[] {
       `${o.short ? `-${o.short}, ` : '    '}--${name}${o.value ? ` ${o.value}` : ''}`,
       o.description,
     ]);
-  return [`usage: ${usageOf(cmd)}`, '', cmd.summary, '', 'options:', ...columns(rows, 24, 40)];
+  return [
+    `usage: ${usageOf(cmd)}`,
+    '',
+    cmd.summary,
+    '',
+    'options:',
+    ...columns(rows, 24, 40),
+    ...(cmd.details ? ['', ...cmd.details()] : []),
+  ];
 }
 
 /** Top-level help: every command, grouped by its first word. */
