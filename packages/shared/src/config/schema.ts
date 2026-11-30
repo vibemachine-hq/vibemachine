@@ -548,6 +548,15 @@ function build() {
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     doctor: obj({
       interval_hours: z.number().int().min(1).max(168),
+      /**
+       * Health watch (task VM-142): the cheap checks every `tick_minutes` (0 = off); an item opens after `fail_after`
+       * bad ticks in a row and resolves after `recover_after` good ones.
+       */
+      watch: obj({
+        tick_minutes: z.number().int().min(0).max(60),
+        fail_after: z.number().int().min(1).max(30),
+        recover_after: z.number().int().min(1).max(30),
+      }),
     }),
     /**
      * Workspace terminals (SPEC §14.1, task 495): `auto` merges the terminal branch into `merge_to` when the terminal
@@ -870,7 +879,7 @@ export const DEFAULT_CONFIG: Config = {
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   trash: { retention_days: 7 },
-  doctor: { interval_hours: 24 },
+  doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
   parallel: { max_lanes: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },

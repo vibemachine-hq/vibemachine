@@ -2397,6 +2397,15 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   the check passes again; "Runs cannot start" (VM-117) uses `placement:<project id>`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145.
+- **Health watch** (task VM-142, part B): with the scheduler, the cheap checks — disk, backups, nodes (connection,
+  version, container runtime, clock), accounts, git providers, outbox lag, automations — run every
+  `doctor.watch.tick_minutes` (default 2, 0 = off) and open / resolve health items within one tick, sharing the
+  self-test's `doctor:` keys (one failure, one item). Flap damping: an item opens after `fail_after` (default 2) bad
+  ticks in a row — fail = urgent, warn = normal, a warn turning into a fail becomes urgent — and resolves after
+  `recover_after` (default 3) good ones; a check that no longer reports (node removed) counts as good. The expensive
+  checks (database integrity, permissions, TLS, preview DNS, node tools) stay in the daily self-test, which no longer
+  resolves an item whose check still warns. Not yet watched: environment health URLs and a stuck job queue (no check
+  exists for them yet).
 
 ### 17.38 Schedules (task 104)
 Cron-like recurring actions, per project or global: "every night at 3 start a test run", "every Monday create a task to

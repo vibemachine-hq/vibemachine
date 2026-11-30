@@ -1225,6 +1225,31 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'h',
     },
+    'doctor.watch.tick_minutes': {
+      label: 'Health watch every',
+      description:
+        'Minutes between the quick health checks (disks, backups, nodes, accounts, git providers, outbox, ' +
+        'automations) that open and resolve "system health" inbox items by themselves. 0 = off; the full self-test ' +
+        'still runs on its schedule.',
+      control: num(0),
+      effect: 'immediate',
+      unit: 'min',
+    },
+    'doctor.watch.fail_after': {
+      label: 'Health item after bad checks in a row',
+      description:
+        'How many quick checks in a row must fail or warn before an inbox item opens — higher ignores short blips.',
+      control: num(1),
+      effect: 'immediate',
+    },
+    'doctor.watch.recover_after': {
+      label: 'Resolve after good checks in a row',
+      description:
+        'How many quick checks in a row must pass before an open health item resolves itself — higher avoids ' +
+        'items that flap open and closed.',
+      control: num(1),
+      effect: 'immediate',
+    },
     'context.dynamic_budget_tokens': {
       label: 'Dynamic context budget',
       description:

@@ -64,6 +64,11 @@ export class DoctorService {
     }
   }
 
+  /** The facts the checks read (shared with the health watch, task VM-142). */
+  get deps(): DoctorDeps {
+    return this.opts.deps;
+  }
+
   state(): DoctorState {
     return { report: this.report, running: this.running !== null };
   }
@@ -128,9 +133,11 @@ export class DoctorService {
     const health = new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: this.opts.deps.now });
     const failing = new Set<string>();
     for (const c of report.checks) {
-      if (c.status !== 'fail') continue;
+      if (c.status === 'ok') continue;
       const key = `doctor:${checkKey(c)}`;
+      // A warning keeps an item the health watch (task VM-142) opened for it; only failures raise one here.
       failing.add(key);
+      if (c.status !== 'fail') continue;
       try {
         health.raise({
           key,

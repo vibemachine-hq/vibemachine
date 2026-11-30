@@ -240,6 +240,7 @@ import { noNodeFits, runResources } from './runs/resources.js';
 import { RunLogService, runLogText } from './runs/run-log.js';
 import { ReviewWatchdog } from './tasks/review-watchdog.js';
 import { LiveAnswers } from './inbox/live-answers.js';
+import { HealthWatch } from './doctor/watch.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
@@ -1362,6 +1363,21 @@ export async function buildApp({
   if (doctor && schedulerEnabled) {
     app.addHook('onReady', async () => doctor.start());
     app.addHook('preClose', async () => doctor.stop());
+  }
+  // Health watch (task VM-142): the cheap checks every few minutes, health items with flap damping (with the scheduler).
+  if (doctor && db && schedulerEnabled) {
+    const watch = new HealthWatch({
+      deps: doctor.deps,
+      repos: db.repos,
+      ...(bus ? { events: bus } : {}),
+      config: () => {
+        const global = db.repos.config.get()?.data as ConfigOverrides | undefined;
+        return resolveConfig(global ? { global } : {}).config.doctor.watch;
+      },
+      onError: (err) => app.log.warn({ err }, 'health watch'),
+    });
+    app.addHook('onReady', async () => watch.start());
+    app.addHook('preClose', async () => watch.stop());
   }
   // In-progress tasks no active run holds go back to ready (task VM-128): at startup and every 10 minutes, with the
   // scheduler (the release when a run ends does not depend on this). The stuck-in-review watchdog (VM-138) shares it.
