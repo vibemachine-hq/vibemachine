@@ -1,0 +1,147 @@
+/**
+ * Everything about a node's machine on its page (task VM-133): hardware, disks, OS, Docker, host runtime, network and
+ * VibeMachine, from the heartbeat's `system` facts (collected once a minute) and the live heartbeat. Older nodes send
+ * no `system`: the card says so instead of showing empty rows.
+ */
+import type { Node, NodeSystemInfo } from '@vibem/shared';
+import type { ReactNode } from 'react';
+import { Card, CardHeader, Note } from '../ui/kit.js';
+import { ago } from '../ui/format.js';
+import { Field } from './controls.js';
+
+const gb = (mb: number) => (mb >= 1024 ? `${Math.round(mb / 102.4) / 10} GB` : `${Math.round(mb)} MB`);
+
+/** `3 d 4 h`, `5 h 12 min`, `7 min`. */
+export function uptimeText(s: number): string {
+  const d = Math.floor(s / 86_400);
+  const h = Math.floor((s % 86_400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d) return `${d} d ${h} h`;
+  if (h) return `${h} h ${m} min`;
+  return `${m} min`;
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="min-w-0 px-4 py-2.5">
+      <h3 className="mb-1 text-[12px] font-semibold text-tx2">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+const mono = (v: ReactNode) => <span className="break-words font-mono text-[12px]">{v}</span>;
+const or = (v: string | null | undefined, fallback = '—') => (v ? v : fallback);
+
+export function NodeSystemCard({ node: n }: { node: Node }) {
+  const hb = n.last_heartbeat;
+  const sys = hb?.system as NodeSystemInfo | undefined;
+  return (
+    <Card>
+      <CardHeader
+        title="System"
+        right={sys ? <span title={sys.collected_at}>collected {ago(sys.collected_at)}</span> : null}
+      />
+      {!sys ? (
+        <div className="px-4 py-3">
+          <Note>
+            {hb
+              ? 'This node does not report system facts yet (it runs an older VibeMachine, or the first collection is still running).'
+              : 'No heartbeat yet.'}
+          </Note>
+        </div>
+      ) : (
+        <div className="grid md:grid-cols-2">
+          <div className="min-w-0 divide-y divide-bd md:border-r md:border-bd">
+            <Group title="Hardware">
+              <Field label="CPU">
+                {mono(`${or(sys.cpu.model, 'unknown')} · ${sys.cpu.cores} cores · ${sys.os.arch}`)}
+              </Field>
+              <Field label="Memory">
+                {mono(hb?.ram ? `${gb(hb.ram.total_mb)} (${gb(hb.ram.free_mb)} free)` : '—')}
+              </Field>
+              <Field label="Swap">
+                {mono(
+                  sys.swap && sys.swap.total_mb > 0
+                    ? `${gb(sys.swap.total_mb)} (${gb(sys.swap.free_mb)} free)`
+                    : 'none',
+                )}
+              </Field>
+              <Field label="Temperature">
+                {mono(
+                  `${typeof hb?.temperature === 'number' ? `${Math.round(hb.temperature)} °C` : '—'}${hb?.throttling && hb.throttling !== '0x0' ? ` · throttling ${hb.throttling}` : ''}`,
+                )}
+              </Field>
+            </Group>
+            <Group title="Disks">
+              {sys.mounts.length === 0 ? (
+                <span className="text-[13px] text-tx3">none reported</span>
+              ) : (
+                <ul className="space-y-0.5" aria-label="Mounts">
+                  {sys.mounts.map((m) => (
+                    <li key={m.path} className="flex min-w-0 justify-between gap-3 font-mono text-[12px]">
+                      <span className="min-w-0 truncate" title={m.path}>
+                        {m.path} <span className="text-tx3">{m.fs}</span>
+                      </span>
+                      <span className="shrink-0 text-tx2">{`${gb(m.free_mb)} free of ${gb(m.total_mb)}`}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Group>
+            <Group title="Operating system">
+              <Field label="OS">{mono(or(sys.os.name))}</Field>
+              <Field label="Kernel">{mono(sys.os.kernel)}</Field>
+              <Field label="Host name">{mono(sys.hostname)}</Field>
+              <Field label="Uptime">{mono(uptimeText(sys.uptime_s))}</Field>
+            </Group>
+          </div>
+          <div className="min-w-0 divide-y divide-bd border-bd max-md:border-t">
+            <Group title="Docker">
+              {sys.docker ? (
+                <>
+                  <Field label="Version">{mono(or(sys.docker.version))}</Field>
+                  <Field label="Storage">{mono(`${or(sys.docker.storage_driver)} · ${or(sys.docker.root_dir)}`)}</Field>
+                  <Field label="cgroup">
+                    {mono(
+                      `v${or(sys.docker.cgroup_version, '?')} · ${or(sys.docker.cgroup_driver)}${sys.docker.rootless ? ' · rootless' : ''}`,
+                    )}
+                  </Field>
+                  <Field label="Runtimes">{mono(sys.docker.runtimes.join(', ') || '—')}</Field>
+                </>
+              ) : (
+                <span className="text-[13px] text-tx3">not reachable from the node</span>
+              )}
+            </Group>
+            <Group title="Host">
+              <Field label="systemd">{mono(or(sys.host.systemd, 'none'))}</Field>
+              <Field label="Host runtime">{mono(or(sys.host.host_runtime))}</Field>
+              <Field label="Node runs">{mono(sys.host.in_container ? 'in a container' : 'on the host')}</Field>
+            </Group>
+            <Group title="Network">
+              <Field label="Addresses">
+                {mono(sys.network.addresses.map((a) => `${a.address} (${a.iface})`).join(', ') || '—')}
+              </Field>
+              <Field label="Master">{mono(or(sys.network.master_url))}</Field>
+              <Field label="Clock skew">
+                {mono(typeof hb?.clock_skew_ms === 'number' ? `${Math.round(hb.clock_skew_ms)} ms` : '—')}
+              </Field>
+            </Group>
+            <Group title="VibeMachine">
+              <Field label="Version">{mono(`${sys.vibem.version} · protocol ${sys.vibem.protocol}`)}</Field>
+              <Field label="Data dir">{mono(or(sys.vibem.data_dir))}</Field>
+              <Field label="Tools">
+                {mono(
+                  Object.entries(hb?.clis ?? {})
+                    .map(([k, v]) => `${k} ${v}`)
+                    .join(', ') || '—',
+                )}
+              </Field>
+              <Field label="Accounts">{mono((hb?.accounts ?? []).join(', ') || 'none')}</Field>
+            </Group>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}

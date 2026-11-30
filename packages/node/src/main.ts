@@ -3,6 +3,8 @@ import { parseArgs } from 'node:util';
 import type { DiscoveredDevice, NodeInventory } from '@vibem/shared';
 import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
 import { DockerEngine } from './docker/engine.js';
+import { collectSystemInfo } from './system-info.js';
+import { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
 import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
@@ -14,7 +16,7 @@ import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
-import { MetricsCollector } from './metrics.js';
+import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 import type { PushTransport } from '@vibem/shared/webpush';
 
@@ -157,6 +159,15 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       runtimes: () => caps.runs.runtimes(),
       // GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an NVIDIA GPU is present.
       devices: io.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),
+      // System facts for the node page and `vibem node show` (task VM-133), once a minute.
+      system: () =>
+        collectSystemInfo({
+          probe: realProbe,
+          dockerInfo: () => new DockerEngine().json<Record<string, unknown>>('GET', '/info'),
+          masterUrl: cfg.master,
+          dataDir: dataDir.root,
+          hostRuntime: describeHostRuntimeMode(hostRuntimeMode(io.env)),
+        }),
     });
     const caps = nodeCapabilities({
       dataDir,

@@ -37,6 +37,7 @@ import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard } from './settings/DiagnosticsSettings.js';
+import { NodeSystemCard } from './NodeSystemCard.js';
 import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
 
 export const NODES_KEYS = {
@@ -518,6 +519,7 @@ function NodeDetail() {
           <ResourcesCard node={n} />
           <RunsCard node={n} />
           <DevicesCard node={n} />
+          <NodeSystemCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <LiveCard node={n} />

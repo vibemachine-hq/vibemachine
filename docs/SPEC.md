@@ -204,6 +204,14 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
   containers, the session dirs of runs without a running container (uncommitted work of a lost run is not kept) and
   treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task 274).
+- **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
+  minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
+  (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and
+  driver, rootless, runtimes), host (systemd version, the host-runtime mode `root`/`sudo`/`off: <why>` — the node never
+  runs sudo to find out — and whether the node is containerised), non-loopback addresses, the master URL without
+  credentials, VibeMachine version/protocol and data dir. No environment, tokens or keys. Shown on the node page
+  ("System" card) and by `vibem node show` (summary lines; `--json` the whole node with `last_heartbeat.system`); the
+  live metrics, devices, disk usage, Docker inventory, resources and runs keep their own cards.
 - **Heartbeat fields** (task 31): `cpu` = busy share of all cores since the previous heartbeat (%), `load` (1/5/15
   min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —

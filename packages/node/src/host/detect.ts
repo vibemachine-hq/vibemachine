@@ -63,3 +63,9 @@ export function hostRuntimeMode(
   }
   return { enabled: true, sudo: false, user };
 }
+
+/** One line for the node's system facts (task VM-133): `root (runs as 1001:1001)`, `sudo`, `off: <why>`. */
+export function describeHostRuntimeMode(mode: HostRuntimeMode): string {
+  if (!mode.enabled) return `off: ${mode.why}`;
+  return mode.sudo ? 'sudo' : `root${mode.user ? ` (runs as ${mode.user})` : ''}`;
+}

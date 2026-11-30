@@ -128,6 +128,46 @@ r.nodes.update(node.id, {
     temperature: 64.2,
     throttling: '0x0',
     running_runs: [],
+    clis: { claude: '2.1.332', codex: '0.172.0', git: '2.47.3', docker: '28.5.1' },
+    accounts: ['claude/claude-main'],
+    clock_skew_ms: 12,
+    // System facts (task VM-133).
+    system: {
+      collected_at: new Date(now - 20_000).toISOString(),
+      hostname: 'pi5-master',
+      os: { name: 'Debian GNU/Linux 13 (trixie)', kernel: '6.12.47+rpt-rpi-2712', arch: 'arm64' },
+      uptime_s: 1_210_000,
+      cpu: { model: 'Cortex-A76', cores: 4 },
+      swap: { total_mb: 2047, free_mb: 1500 },
+      mounts: [
+        { path: '/', fs: 'ext4', total_mb: 480_000, free_mb: 300_000 },
+        { path: '/boot/firmware', fs: 'vfat', total_mb: 510, free_mb: 430 },
+        {
+          path: '/mnt/very/long/mount/point/for/the/backup/disk/of/the/owner',
+          fs: 'btrfs',
+          total_mb: 3_800_000,
+          free_mb: 2_100_000,
+        },
+      ],
+      docker: {
+        version: '28.5.1',
+        storage_driver: 'overlayfs',
+        root_dir: '/var/lib/docker',
+        cgroup_version: '2',
+        cgroup_driver: 'systemd',
+        rootless: false,
+        runtimes: ['io.containerd.runc.v2', 'runc'],
+      },
+      host: { systemd: 'systemd 257 (257.7-1)', host_runtime: 'root (runs as 1001:1001)', in_container: true },
+      network: {
+        addresses: [
+          { iface: 'eth0', address: '10.0.1.20' },
+          { iface: 'wlan0', address: 'fe80::1c2a:3bff:fe4d:5e6f' },
+        ],
+        master_url: 'https://10.0.1.20:3200',
+      },
+      vibem: { version: '0.4.0', protocol: 27, data_dir: '/var/lib/vibemachine' },
+    },
   },
 });
 // Provisioning (task 512): two machines that ran the bootstrap line, each with a plan waiting for the owner — `gpu box`

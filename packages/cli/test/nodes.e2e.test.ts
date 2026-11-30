@@ -48,6 +48,20 @@ describe('vibem node', () => {
           workspaces_mb: 34,
           total_mb: 1234,
         },
+        // System facts (task VM-133).
+        system: {
+          collected_at: '2026-11-25T12:00:00.000Z',
+          hostname: 'pi5',
+          os: { name: 'Debian GNU/Linux 13 (trixie)', kernel: '6.12.47', arch: 'arm64' },
+          uptime_s: 7200,
+          cpu: { model: 'Cortex-A76', cores: 4 },
+          swap: null,
+          mounts: [{ path: '/', fs: 'ext4', total_mb: 480_000, free_mb: 300_000 }],
+          docker: null,
+          host: { systemd: 'systemd 257', host_runtime: 'sudo', in_container: false },
+          network: { addresses: [{ iface: 'eth0', address: '10.0.1.20' }], master_url: 'http://10.0.1.5:3100' },
+          vibem: { version: '0.4.0', protocol: 27, data_dir: '/var/lib/vibemachine' },
+        },
       }),
     });
     agent.start();
@@ -64,6 +78,16 @@ describe('vibem node', () => {
       const show = await vibem(['node', 'show', 'pi-5']);
       expect(show.out).toContain('status: ready');
       expect(show.out).toContain('ram: 6000 of 8000 MB free');
+      // System facts summary (task VM-133); --json carries the full facts and no secrets.
+      expect(show.out).toContain('system: pi5 · Debian GNU/Linux 13 (trixie) · kernel 6.12.47 · up 2 h');
+      expect(show.out).toContain('cpu model: Cortex-A76 · 4 cores · arm64');
+      expect(show.out).toContain('mounts: / ext4 293 GB/468.8 GB free');
+      expect(show.out).toContain('host: systemd systemd 257 · host runtime sudo · on the host');
+      expect(show.out).toContain('network: 10.0.1.20 (eth0)');
+      const full = await vibem(['node', 'show', 'pi-5', '--json']);
+      const parsed = JSON.parse(full.out.join('\n')) as { last_heartbeat: { system: { hostname: string } } };
+      expect(parsed.last_heartbeat.system.hostname).toBe('pi5');
+      expect(full.out.join('\n')).not.toMatch(/vbm_[A-Za-z0-9]|"token"/);
       // Task 132: VibeMachine disk usage (no disk totals in this heartbeat, so no budget).
       expect(show.out).toContain('vibem disk: 1234 of ? MB');
       // Task 131: resources (heartbeat has no cpus/disk here: only memory is known) and node set.

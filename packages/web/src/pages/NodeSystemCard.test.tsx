@@ -1,0 +1,64 @@
+// Node page System card (task VM-133): every section from the heartbeat's system facts; older nodes get a note.
+import type { Node } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { NodeSystemCard, uptimeText } from './NodeSystemCard.js';
+
+const system = {
+  collected_at: new Date().toISOString(),
+  hostname: 'pi5',
+  os: { name: 'Debian GNU/Linux 13 (trixie)', kernel: '6.12.47', arch: 'arm64' },
+  uptime_s: 90_061,
+  cpu: { model: 'Cortex-A76', cores: 4 },
+  swap: { total_mb: 2048, free_mb: 1024 },
+  mounts: [{ path: '/', fs: 'ext4', total_mb: 480_000, free_mb: 300_000 }],
+  docker: {
+    version: '28.5.1',
+    storage_driver: 'overlayfs',
+    root_dir: '/var/lib/docker',
+    cgroup_version: '2',
+    cgroup_driver: 'systemd',
+    rootless: false,
+    runtimes: ['runc'],
+  },
+  host: { systemd: 'systemd 257', host_runtime: 'off: no systemd', in_container: true },
+  network: { addresses: [{ iface: 'eth0', address: '10.0.1.20' }], master_url: 'https://10.0.1.20:3200' },
+  vibem: { version: '0.4.0', protocol: 27, data_dir: '/var/lib/vibemachine' },
+};
+const node = (hb: object | null) => ({ last_heartbeat: hb }) as unknown as Node;
+
+describe('NodeSystemCard (task VM-133)', () => {
+  it('shows hardware, disks, OS, Docker, host, network and VibeMachine sections', () => {
+    const html = renderToString(
+      <NodeSystemCard
+        node={node({ ram: { total_mb: 8062, free_mb: 4000 }, temperature: 61, clis: { codex: '0.172.0' }, system })}
+      />,
+    );
+    for (const text of [
+      'Cortex-A76 · 4 cores · arm64',
+      '7.9 GB (3.9 GB free)',
+      '2 GB (1 GB free)',
+      '293 GB free of 468.8 GB',
+      'Debian GNU/Linux 13 (trixie)',
+      '1 d 1 h',
+      'overlayfs · /var/lib/docker',
+      'v2 · systemd',
+      'off: no systemd',
+      'in a container',
+      '10.0.1.20 (eth0)',
+      'https://10.0.1.20:3200',
+      '0.4.0 · protocol 27',
+      'codex 0.172.0',
+    ]) {
+      expect(html, text).toContain(text);
+    }
+    expect(html).not.toContain('undefined');
+  });
+
+  it('older nodes and nodes without a heartbeat get a note', () => {
+    expect(renderToString(<NodeSystemCard node={node({ cpu: 3 })} />)).toContain('does not report system facts yet');
+    expect(renderToString(<NodeSystemCard node={node(null)} />)).toContain('No heartbeat yet.');
+    expect(uptimeText(420)).toBe('7 min');
+    expect(uptimeText(3 * 3600 + 120)).toBe('3 h 2 min');
+  });
+});

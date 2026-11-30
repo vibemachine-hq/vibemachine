@@ -25,6 +25,57 @@ export const NodeCapacity = named(
 export type NodeCapacity = z.infer<typeof NodeCapacity>;
 
 /**
+ * System facts of a node (task VM-133): everything about the machine that is not a live metric, collected at most once
+ * a minute and sent with the heartbeat (`system`). Never contains secrets: no environment, no tokens, the master URL
+ * without credentials. Fields a node cannot learn are null.
+ */
+export const NodeSystemInfo = named(
+  'NodeSystemInfo',
+  z.looseObject({
+    collected_at: Timestamp,
+    hostname: z.string().max(255),
+    os: z.object({ name: z.string().max(200).nullable(), kernel: z.string().max(200), arch: z.string().max(50) }),
+    uptime_s: z.number(),
+    cpu: z.object({ model: z.string().max(200).nullable(), cores: z.number() }),
+    swap: z.object({ total_mb: z.number(), free_mb: z.number() }).nullable(),
+    /** Real filesystems (no tmpfs/proc/overlay), with free space. */
+    mounts: z
+      .array(z.object({ path: z.string().max(500), fs: z.string().max(50), total_mb: z.number(), free_mb: z.number() }))
+      .max(50),
+    docker: z
+      .object({
+        version: z.string().max(50).nullable(),
+        storage_driver: z.string().max(50).nullable(),
+        root_dir: z.string().max(500).nullable(),
+        cgroup_version: z.string().max(10).nullable(),
+        cgroup_driver: z.string().max(50).nullable(),
+        rootless: z.boolean(),
+        runtimes: z.array(z.string().max(50)).max(20),
+      })
+      .nullable(),
+    host: z.object({
+      /** `systemctl --version` first line, null without systemd. */
+      systemd: z.string().max(100).nullable(),
+      /** Host runtime of the node (task 467): `root`, `sudo` (development) or `off: <why>`; null = not reported. */
+      host_runtime: z.string().max(300).nullable(),
+      /** The node runs inside a container. */
+      in_container: z.boolean(),
+    }),
+    network: z.object({
+      addresses: z.array(z.object({ iface: z.string().max(50), address: z.string().max(100) })).max(50),
+      /** The master URL the node connects to, without credentials. */
+      master_url: z.string().max(500).nullable(),
+    }),
+    vibem: z.object({
+      version: z.string().max(50),
+      protocol: z.number(),
+      data_dir: z.string().max(500).nullable(),
+    }),
+  }),
+);
+export type NodeSystemInfo = z.infer<typeof NodeSystemInfo>;
+
+/**
  * Last heartbeat (SPEC §3.3). The node protocol is specified in detail later; known fields are typed, unknown
  * fields are kept.
  */
@@ -70,6 +121,8 @@ export const NodeHeartbeat = named(
     run_stats: z.record(z.string(), z.object({ cpu_pct: z.number().nullable(), memory_mb: z.number() })).optional(),
     /** Devices discovered on the node (task 518); the master keeps them as `Device`s, not in the stored heartbeat. */
     devices: z.array(DiscoveredDevice).max(200).optional(),
+    /** System facts (task VM-133), at most once a minute; older nodes send none. */
+    system: NodeSystemInfo.optional(),
   }),
 );
 export type NodeHeartbeat = z.infer<typeof NodeHeartbeat>;

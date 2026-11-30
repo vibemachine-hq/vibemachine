@@ -7,6 +7,11 @@
 import { hostname } from 'node:os';
 import {
   MetricsCollector,
+  collectSystemInfo,
+  describeHostRuntimeMode,
+  hostRuntimeMode,
+  DockerEngine,
+  realProbe,
   discoverDevices,
   NodeAgent,
   nodeCapabilities,
@@ -29,7 +34,14 @@ import {
   type ToolRegistry,
   type TunnelResolver,
 } from '@vibem/node';
-import { NodeName, type DiscoveredDevice, type Node, type NodeInventory, type Runtime } from '@vibem/shared';
+import {
+  NodeName,
+  type DiscoveredDevice,
+  type Node,
+  type NodeInventory,
+  type NodeSystemInfo,
+  type Runtime,
+} from '@vibem/shared';
 import type { NodeService } from './service.js';
 
 export interface LocalNodeOptions {
@@ -62,6 +74,8 @@ export interface LocalNodeOptions {
   containerLogs?: NodeAgentOptions['containerLogs'];
   /** Remove leftover run containers at start (task 269; the master's own start sets it, tests leave it off). */
   reapOrphans?: boolean;
+  /** System facts (task VM-133; tests); default: this machine. */
+  system?: () => Promise<NodeSystemInfo>;
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
   runtime?: Runtime;
   /** Host runtime (task 472); default: from `VIBEM_HOST_RUNTIME` like `vibem-node run`, null = none. */
@@ -111,6 +125,17 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     runtimes: () => caps.runs.runtimes(),
     // Devices plugged into the master's machine (task 518).
     devices: opts.devices ?? (() => discoverDevices()),
+    // System facts for the node page (task VM-133).
+    system:
+      opts.system ??
+      (() =>
+        collectSystemInfo({
+          probe: opts.probe ?? realProbe,
+          dockerInfo: () => new DockerEngine().json<Record<string, unknown>>('GET', '/info'),
+          masterUrl: opts.url,
+          dataDir: opts.dataDir.root,
+          hostRuntime: describeHostRuntimeMode(hostRuntimeMode(opts.env ?? process.env)),
+        })),
   });
   // Same capabilities as `vibem-node run` (task 254).
   const caps = nodeCapabilities({
