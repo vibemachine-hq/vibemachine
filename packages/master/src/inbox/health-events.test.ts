@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
-import { HealthEvents, nodeOfflineKey } from './health-events.js';
+import { crashLoopKey, HealthEvents, jobLoopKey, limitWaitKey, nodeOfflineKey, oomKey } from './health-events.js';
 
 let db: MasterDatabase;
 let events: EventBus;
@@ -42,5 +42,106 @@ describe('HealthEvents (task VM-165)', () => {
     expect(h.onEvent({ type: 'run.ended', data: {} })).toBeNull();
     expect(h.onEvent(status('ready'))).toBeNull();
     expect(db.repos.inbox.list()).toEqual([]);
+  });
+});
+
+describe('HealthEvents: crash loops, OOM kills, limit waits (task VM-167)', () => {
+  let projectId: string;
+  beforeEach(() => {
+    projectId = db.repos.projects.create({ slug: 'shop', name: 'Shop' }).id;
+  });
+
+  /** A work run of the project that ended now with `status` / `reason`, and its `run.ended` event. */
+  const ended = (status: string, reason = 'x', extra: { mode?: string; provider?: string } = {}) => {
+    const run = db.repos.runs.create({
+      project_id: projectId,
+      mode: extra.mode ?? 'dev',
+      provider: extra.provider ?? 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    const done = db.repos.runs.update(run.id, { status, reason, ended_at: new Date().toISOString() } as never);
+    return { type: 'run.ended', data: { run: done, reason } };
+  };
+  const open = () => db.repos.inbox.list({ status: 'open', type: 'health' });
+
+  it('three failed work runs in a row raise one crash-loop item; a success resolves it; no run is started', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    expect(h.onEvent(ended('failed', 'boom 1'))).toBeNull();
+    expect(h.onEvent(ended('failed', 'boom 2', { mode: 'chat' }))).toBeNull(); // chats do not count
+    expect(h.onEvent(ended('failed', 'boom 3'))).toBeNull();
+    const item = h.onEvent(ended('failed', 'boom 4'));
+    expect(item).toMatchObject({
+      type: 'health',
+      title: 'Runs of Shop keep failing',
+      dedup_key: crashLoopKey(projectId),
+      project_id: projectId,
+      created_by: 'system',
+    });
+    expect(item!.context).toContain('boom 4');
+    expect(h.onEvent(ended('failed', 'boom 5'))!.id).toBe(item!.id); // no duplicate
+    const done = h.onEvent(ended('succeeded'));
+    expect(done).toMatchObject({ id: item!.id, status: 'resolved' });
+    expect(open()).toEqual([]);
+    // Only the runs this test ended exist: nothing was started for the item.
+    expect(db.repos.runs.list().every((r) => r.ended_at)).toBe(true);
+  });
+
+  it('a success in between breaks the streak', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    h.onEvent(ended('failed'));
+    h.onEvent(ended('failed'));
+    h.onEvent(ended('succeeded'));
+    expect(h.onEvent(ended('failed'))).toBeNull();
+    expect(open()).toEqual([]);
+  });
+
+  it('an OOM kill raises an item at once with the memory fix; a success resolves it', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    const item = h.onEvent(ended('failed', 'oom: the run exceeded its memory limit'));
+    expect(item).toMatchObject({ dedup_key: oomKey(projectId), urgency: 'normal' });
+    expect(item!.title).toBe('Shop: a run was killed for using too much memory');
+    expect(item!.context).toContain('vibem config set -p shop resources.limits.memory_mb');
+    expect(h.onEvent(ended('succeeded'))).toMatchObject({ id: item!.id, status: 'resolved' });
+  });
+
+  it('a limited run raises a low-urgency wait item unless a limit question is open; a run of that provider resolves it', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    const item = h.onEvent(ended('limited', 'usage limit'));
+    expect(item).toMatchObject({ dedup_key: limitWaitKey(projectId, 'claude'), urgency: 'low' });
+    expect(item!.title).toBe('Runs of Shop wait for claude usage limits');
+    // Another provider's run does not end the wait; a claude run that got through does.
+    h.onEvent(ended('failed', 'x', { provider: 'codex' }));
+    expect(db.repos.inbox.get(item!.id)?.status).toBe('open');
+    h.onEvent(ended('failed', 'x'));
+    expect(db.repos.inbox.get(item!.id)?.status).toBe('resolved');
+    // Policy `ask` already put a `limit` question in the inbox: no second item.
+    db.repos.inbox.create({
+      project_id: projectId,
+      type: 'limit',
+      title: 'claude accounts are limited',
+      context: '<!-- vibem-limit:claude:2026-12-01T00:00:00.000Z -->',
+      created_by: 'system',
+    });
+    expect(h.onEvent(ended('limited', 'usage limit'))).toBeNull();
+  });
+
+  it('three failed jobs of one kind in a row raise one item; a success of that kind resolves it', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    const job = (status: string, kind = 'automation_script', id = 'J1') => ({
+      type: 'job.finished',
+      data: { job: { id, kind, status, project_id: null, node_id: null, error: 'exit 1' } },
+    });
+    expect(h.onEvent(job('failed'))).toBeNull();
+    expect(h.onEvent(job('failed', 'tool_update'))).toBeNull(); // another kind
+    expect(h.onEvent(job('failed'))).toBeNull();
+    expect(h.onEvent(job('cancelled'))).toBeNull(); // neither breaks nor counts
+    const item = h.onEvent(job('failed', 'automation_script', 'J3'));
+    expect(item).toMatchObject({
+      dedup_key: jobLoopKey('automation_script', null),
+      title: 'automation_script jobs keep failing',
+    });
+    expect(item!.context).toContain('vibem job show J3');
+    expect(h.onEvent(job('succeeded'))).toMatchObject({ id: item!.id, status: 'resolved' });
   });
 });

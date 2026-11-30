@@ -5,8 +5,19 @@
  * - `node.status` → `unreachable`: "Node <name> is offline" (urgent), key `doctor:node.connection@<node id>` — the
  *   same key as the self-test and the health watch (VM-142), so the three never make two items for one outage; any
  *   other status of a node that has an open item (back `ready`, draining, cordoned, removed) resolves it.
+ * - Run crash loop (VM-167): {@link CRASH_LOOP_RUNS} failed work runs (dev/test/merge) of a project in a row within
+ *   {@link CRASH_LOOP_WINDOW_MS} → "Runs of <project> keep failing", key `crash-loop:<project>`; the project's next
+ *   succeeded work run resolves it.
+ * - Job crash loop (VM-167): {@link CRASH_LOOP_JOBS} failed jobs of one kind (per project, or global) in a row within
+ *   the window → key `job-loop:<kind>@<project|global>`; the next succeeded job of that kind resolves it. The streak
+ *   lives in memory (a restart starts counting again; an open item stays open in the database).
+ * - OOM kill (VM-167): a run ending with reason `oom…` (the node saw the kernel kill it) → key `oom:<project>`; the
+ *   project's next succeeded run resolves it.
+ * - Usage-limit wait (VM-167): a work run ending `limited` → low-urgency "Runs of <project> wait for <provider>
+ *   limits", key `limit-wait:<project>:<provider>`, unless the project already has an open `limit` question (policy
+ *   `ask`, accounts/limits.ts); the next run of that provider that is not limited resolves it.
  */
-import type { InboxItem, Node } from '@vibem/shared';
+import { WORK_MODES, type InboxItem, type Job, type Node, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from './health.js';
@@ -14,21 +25,42 @@ import { HealthItems } from './health.js';
 /** Key of a node's connection item (shared with `doctor:` checks, `checkKey` of `node.connection`). */
 export const nodeOfflineKey = (nodeId: string) => `doctor:node.connection@${nodeId}`;
 
+/** Failed work runs of a project in a row that make a crash loop, and the window they must fall in. */
+export const CRASH_LOOP_RUNS = 3;
+export const CRASH_LOOP_WINDOW_MS = 60 * 60_000;
+/** Failed jobs of one kind in a row that make a crash loop (same window). */
+export const CRASH_LOOP_JOBS = 3;
+
+export const crashLoopKey = (projectId: string) => `crash-loop:${projectId}`;
+export const jobLoopKey = (kind: string, projectId: string | null) => `job-loop:${kind}@${projectId ?? 'global'}`;
+export const oomKey = (projectId: string) => `oom:${projectId}`;
+export const limitWaitKey = (projectId: string, provider: string) => `limit-wait:${projectId}:${provider}`;
+
+const WORK = new Set<string>(WORK_MODES);
+
 export interface HealthEventsDeps {
-  repos: Pick<Repositories, 'inbox'>;
+  repos: Pick<Repositories, 'inbox'> & Partial<Pick<Repositories, 'runs' | 'projects' | 'accounts'>>;
   events?: Pick<EventBus, 'publish'> | undefined;
   now?: () => number;
 }
 
 export class HealthEvents {
   private readonly health: HealthItems;
+  /** Failure streaks of job kinds: key → times of the failures in a row. */
+  private readonly jobStreaks = new Map<string, number[]>();
 
-  constructor(deps: HealthEventsDeps) {
+  constructor(private readonly deps: HealthEventsDeps) {
     this.health = new HealthItems({ repos: deps.repos, events: deps.events, ...(deps.now ? { now: deps.now } : {}) });
   }
 
-  /** A bus event; returns the item raised or resolved, if any. Never throws. */
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /** A bus event; returns the item raised or resolved, if any. */
   onEvent(event: { type: string; data?: unknown }): InboxItem | null {
+    if (event.type === 'run.ended') return this.runEnded((event.data as { run?: Run } | undefined)?.run);
+    if (event.type === 'job.finished') return this.jobFinished((event.data as { job?: Job } | undefined)?.job);
     if (event.type !== 'node.status') return null;
     const node = event.data as Partial<Node> & { node_id?: string };
     const id = node.id ?? node.node_id;
@@ -49,5 +81,119 @@ export class HealthEvents {
       }).item;
     }
     return this.health.resolve(key, `${node.name ?? 'the node'} is ${node.status === 'ready' ? 'back' : node.status}`);
+  }
+
+  private projectName(projectId: string): string {
+    return this.deps.repos.projects?.get(projectId)?.name ?? projectId;
+  }
+
+  private runEnded(run: Run | undefined): InboxItem | null {
+    if (!run?.project_id || !WORK.has(run.mode)) return null;
+    const p = run.project_id;
+    if (run.status === 'succeeded') {
+      // Each episode ends with a good run; return the first item it resolved (tests), resolve all.
+      const done = [
+        this.health.resolve(crashLoopKey(p), `run ${run.id} succeeded`),
+        this.health.resolve(oomKey(p), `run ${run.id} succeeded`),
+        this.health.resolve(limitWaitKey(p, run.provider), `a ${run.provider} run got through`),
+      ];
+      return done.find((x) => x) ?? null;
+    }
+    if (run.status !== 'limited' && run.status !== 'queued') {
+      this.health.resolve(limitWaitKey(p, run.provider), `a ${run.provider} run got through`);
+    }
+    if (run.status === 'limited') return this.limitWait(run);
+    if (run.status !== 'failed') return null;
+    if (/^oom\b/i.test(run.reason ?? '')) {
+      const name = this.projectName(p);
+      return this.health.raise({
+        key: oomKey(p),
+        project_id: p,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        run_id: run.id,
+        title: `${name}: a run was killed for using too much memory`,
+        context:
+          `Run ${run.id} (${run.mode}) exceeded its memory limit and the kernel killed it (${run.reason}).\n\n` +
+          `Fix: raise the project's \`resources.limits.memory_mb\` (\`vibem config set -p ` +
+          `${this.deps.repos.projects?.get(p)?.slug ?? '<project>'} resources.limits.memory_mb <MB>\`; at most the node's per-run maximum), or make the work use less memory (fewer test ` +
+          'workers, smaller builds).\n\nThis item resolves itself when a run of the project succeeds.',
+      }).item;
+    }
+    return this.crashLoop(run);
+  }
+
+  private crashLoop(run: Run): InboxItem | null {
+    const runs = this.deps.repos.runs;
+    if (!runs) return null;
+    const since = new Date(this.now() - CRASH_LOOP_WINDOW_MS).toISOString();
+    const ended = runs
+      .list({ project_id: run.project_id, limit: 50 })
+      .filter((r) => WORK.has(r.mode) && r.ended_at && r.ended_at >= since && r.status !== 'stopped')
+      .sort((a, b) => (a.ended_at! < b.ended_at! ? 1 : a.ended_at! > b.ended_at! ? -1 : 0))
+      .slice(0, CRASH_LOOP_RUNS);
+    if (ended.length < CRASH_LOOP_RUNS || !ended.every((r) => r.status === 'failed')) return null;
+    const name = this.projectName(run.project_id);
+    return this.health.raise({
+      key: crashLoopKey(run.project_id),
+      project_id: run.project_id,
+      title: `Runs of ${name} keep failing`,
+      context:
+        `The last ${CRASH_LOOP_RUNS} work runs of ${name} failed within ${CRASH_LOOP_WINDOW_MS / 60_000} min:\n` +
+        ended.map((r) => `- ${r.id} (${r.mode}): ${(r.reason ?? 'no reason').slice(0, 300)}`).join('\n') +
+        '\n\nFix: open the runs and their logs (or "Diagnose with controller" on one of them); a broken setup, ' +
+        'missing credential or a task that cannot be done are the usual causes. Pause the project meanwhile if the ' +
+        'runs cost limits.\n\nThis item resolves itself when a run of the project succeeds.',
+    }).item;
+  }
+
+  private limitWait(run: Run): InboxItem | null {
+    const p = run.project_id;
+    // The `ask` policy already asks the owner with a `limit` item: no second item about the same wait.
+    const asked = this.deps.repos.inbox
+      .list({ project_id: p, status: 'open', type: 'limit' })
+      .some((i) => i.context.includes(`vibem-limit:${run.provider}:`));
+    if (asked) return null;
+    const resets = (this.deps.repos.accounts?.list({ provider: run.provider }) ?? [])
+      .filter((a) => a.allowed_projects.length === 0 || a.allowed_projects.includes(p))
+      .filter((a) => a.state === 'limited' && a.limited_until && Date.parse(a.limited_until) > this.now())
+      .map((a) => a.limited_until!)
+      .sort();
+    const name = this.projectName(p);
+    return this.health.raise({
+      key: limitWaitKey(p, run.provider),
+      project_id: p,
+      title: `Runs of ${name} wait for ${run.provider} usage limits`,
+      context:
+        `Every ${run.provider} account ${name} may use hit its usage limit (run ${run.id}); runs wait` +
+        `${resets[0] ? ` until the earliest reset at ${resets[0]}` : ' for the reset'} (policy \`limits.on_limit\`).` +
+        '\n\nNothing to do unless the wait is too long: add an account, or set `limits.on_limit: fallback` to use ' +
+        'the fallback provider meanwhile.\n\nThis item resolves itself when a run of that provider gets through.',
+      urgency: 'low',
+    }).item;
+  }
+
+  private jobFinished(job: Job | undefined): InboxItem | null {
+    if (!job || (job.status !== 'failed' && job.status !== 'succeeded')) return null;
+    const key = jobLoopKey(job.kind, job.project_id);
+    if (job.status === 'succeeded') {
+      this.jobStreaks.delete(key);
+      return this.health.resolve(key, `job ${job.id} succeeded`);
+    }
+    const now = this.now();
+    const streak = [...(this.jobStreaks.get(key) ?? []), now].filter((t) => now - t <= CRASH_LOOP_WINDOW_MS);
+    this.jobStreaks.set(key, streak.slice(-CRASH_LOOP_JOBS));
+    if (streak.length < CRASH_LOOP_JOBS) return null;
+    const where = job.project_id ? ` of ${this.projectName(job.project_id)}` : '';
+    return this.health.raise({
+      key,
+      project_id: job.project_id,
+      ...(job.node_id ? { node_id: job.node_id } : {}),
+      title: `${job.kind} jobs${where} keep failing`,
+      context:
+        `${CRASH_LOOP_JOBS} ${job.kind} jobs${where} failed in a row within ${CRASH_LOOP_WINDOW_MS / 60_000} min. ` +
+        `Last error (job ${job.id}): ${(job.error ?? 'no error recorded').slice(0, 1500)}\n\nFix: open the job ` +
+        `log (\`vibem job show ${job.id}\`) or "Diagnose with controller" on the job.\n\nThis item resolves itself ` +
+        `when a ${job.kind} job succeeds.`,
+    }).item;
   }
 }

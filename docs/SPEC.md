@@ -2400,7 +2400,17 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
-  `node_offline` push already announces it). Crash loops, OOM kills and limit waits follow (VM-167).
+  `node_offline` push already announces it). Task VM-167 adds, in the same subscriber (`run.ended`, `job.finished`):
+  a **run crash loop** — the last 3 ended work runs (dev/test/merge; stopped ones skipped) of a project all failed
+  within 60 min → "Runs of <project> keep failing" (`crash-loop:<project>`); an **OOM kill** — a run failing with
+  reason `oom…` → "<project>: a run was killed for using too much memory" with the `resources.limits.memory_mb` fix
+  (`oom:<project>`), both resolved by the project's next succeeded work run; a **job crash loop** — 3 failed jobs of
+  one kind and project (or global) in a row within 60 min (`job-loop:<kind>@<project|global>`, streak kept in memory),
+  resolved by the next succeeded job of that kind; a **usage-limit wait** — a work run ending `limited` → low-urgency
+  (not pushed) "Runs of <project> wait for <provider> usage limits" with the earliest reset
+  (`limit-wait:<project>:<provider>`), not raised while the `ask` policy's `limit` question is open, resolved by the
+  next run of that provider that is not limited. A setup-failure hold (`blocked`, VM-49) may come with a crash-loop
+  item: the hold asks to resume, the health item says the project is unwell.
 - **Scripted items as health** (task VM-166, part C): the older code-raised items use the helper and type `health`,
   each with a key and, where code can see the recovery, resolving themselves: a run stopped at its disk quota
   (`disk-quota:<run>`) or by a guard (`guard:<run>`); a node's disk budget full after GC (`disk-full:<node>`, resolved
