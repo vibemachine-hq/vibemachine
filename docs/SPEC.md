@@ -311,6 +311,13 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.
 
+- **Released tasks** (task VM-128): when a run ends in a terminal state (succeeded, failed, stopped, lost, yielded,
+  limited) every task it holds that is still `in_progress` (and no other active run holds) goes back to `ready`: the
+  handoff and assumptions stay, a first line names the run that released it, `attempts + 1` only when the run failed
+  (`task.updated` with `data.action: released`). An `idle` interactive session keeps its task (it resumes). With the
+  scheduler on, the master also releases `in_progress` tasks no active run holds at startup and every 10 minutes
+  (30-minute grace for tasks moved by hand).
+
 ### 4.4 Milestone
 `id, project_id, key (M0…), title, acceptance, order, status (open|done), checked ({at, by, note} | null)`. Done when
 all its tasks are done and a test run checked the milestone acceptance (task 21): the status is derived — recomputed

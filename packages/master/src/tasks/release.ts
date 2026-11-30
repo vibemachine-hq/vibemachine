@@ -1,0 +1,108 @@
+/**
+ * Releasing a run's tasks (task VM-128): a task that is still `in_progress` when the run holding it ends would never be
+ * given out again (dev candidates are `ready` tasks; an `in_progress` task is only picked by its own run). When a run
+ * ends in a terminal state, its `in_progress` tasks go back to `ready` — handoff and assumptions kept, a line saying
+ * which run released them first in the handoff, `attempts + 1` only when the run failed (a lost run or one the owner
+ * stopped is not the task's fault). {@link reconcileOrphanTasks} does the same for `in_progress` tasks no active run
+ * holds (master restarts, runs that vanished), at startup and periodically.
+ */
+import type { JsonObject, Run, RunStatus, Task } from '@vibem/shared';
+import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+
+export interface ReleaseDeps {
+  repos: Pick<Repositories, 'tasks' | 'runs'> & Partial<Pick<Repositories, 'history'>>;
+  events?: Pick<EventBus, 'publish'> | undefined;
+  now?: () => number;
+}
+
+/** Runs that still hold their tasks: active, or an interactive session that may resume (`idle`). */
+const HOLDING: readonly RunStatus[] = ['queued', 'starting', 'running', 'idle'];
+
+const HANDOFF_MAX = 65_536;
+
+function release(deps: ReleaseDeps, task: Task, run: Pick<Run, 'id' | 'status'> | null, reason: string, actor: string) {
+  const counts = run?.status === 'failed';
+  const at = new Date((deps.now ?? Date.now)()).toISOString();
+  const line = run
+    ? `Released from run ${run.id} (${run.status}: ${reason}) at ${at}; continue from this handoff.`
+    : `Released at ${at}: ${reason}; continue from this handoff.`;
+  const handoff = [line, task.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, HANDOFF_MAX);
+  const updated =
+    deps.repos.tasks.update(task.id, {
+      status: 'ready',
+      handoff,
+      ...(counts ? { attempts: task.attempts + 1 } : {}),
+    }) ?? task;
+  const event = deps.events?.publish({
+    type: 'task.updated',
+    project_id: task.project_id,
+    actor,
+    summary: `${task.key}: in_progress → ready (released: ${run ? `run ${run.status}` : reason})`,
+    task_id: task.id,
+    ...(run ? { run_id: run.id } : {}),
+    data: {
+      task: updated,
+      action: 'released',
+      from: 'in_progress',
+      to: 'ready',
+      reason,
+      ...(run ? { run: run.id, run_status: run.status } : {}),
+      attempt_counted: counts,
+    } as unknown as JsonObject,
+  });
+  if (event) deps.repos.history?.linkEvent('task', task.id, event.seq);
+  return updated;
+}
+
+/** A run ended: its tasks still `in_progress` (held by no other active run) go back to `ready`. */
+export function releaseRunTasks(deps: ReleaseDeps, run: Run, reason: string, actor = 'system'): Task[] {
+  if (!TERMINAL_RUN_STATUSES.has(run.status)) return [];
+  const out: Task[] = [];
+  for (const id of run.task_ids) {
+    const task = deps.repos.tasks.get(id);
+    if (!task || task.status !== 'in_progress') continue;
+    if (heldElsewhere(deps, task, run.id)) continue;
+    out.push(release(deps, task, run, reason, actor));
+  }
+  return out;
+}
+
+function heldElsewhere(deps: ReleaseDeps, task: Task, exceptRun: string | null): boolean {
+  return HOLDING.some((status) =>
+    deps.repos.runs
+      .list({ project_id: task.project_id, status })
+      .some((r) => r.id !== exceptRun && r.task_ids.includes(task.id)),
+  );
+}
+
+/**
+ * `in_progress` tasks that no active (or resumable) run holds are released (startup and a periodic tick). A task
+ * moved to `in_progress` by the owner or a controller by hand (no run ever held it) is left alone when it changed
+ * within `graceMs` (default 30 min).
+ */
+export function reconcileOrphanTasks(
+  deps: ReleaseDeps & { repos: ReleaseDeps['repos'] & Pick<Repositories, 'projects'> },
+  graceMs = 30 * 60_000,
+): Task[] {
+  const now = (deps.now ?? Date.now)();
+  const out: Task[] = [];
+  for (const project of deps.repos.projects.list()) {
+    for (const task of deps.repos.tasks.list(project.id, { status: 'in_progress' })) {
+      if (heldElsewhere(deps, task, null)) continue;
+      if (now - Date.parse(task.updated_at) < graceMs) continue;
+      const last = deps.repos.runs.list({ project_id: task.project_id }).find((r) => r.task_ids.includes(task.id));
+      out.push(
+        release(
+          deps,
+          task,
+          last ? { id: last.id, status: last.status } : null,
+          last ? 'its run is no longer active' : 'no run holds it',
+          'system',
+        ),
+      );
+    }
+  }
+  return out;
+}

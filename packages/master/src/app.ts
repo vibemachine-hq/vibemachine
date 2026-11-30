@@ -238,6 +238,7 @@ import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
 import { noNodeFits, runResources } from './runs/resources.js';
 import { RunLogService, runLogText } from './runs/run-log.js';
+import { reconcileOrphanTasks } from './tasks/release.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
@@ -1351,6 +1352,25 @@ export async function buildApp({
   if (doctor && schedulerEnabled) {
     app.addHook('onReady', async () => doctor.start());
     app.addHook('preClose', async () => doctor.stop());
+  }
+  // In-progress tasks no active run holds go back to ready (task VM-128): at startup and every 10 minutes, with the
+  // scheduler (the release when a run ends does not depend on this).
+  if (db && schedulerEnabled) {
+    const reconcile = () => {
+      try {
+        const released = reconcileOrphanTasks({ repos: db.repos, ...(bus ? { events: bus } : {}), now });
+        if (released.length) app.log.info({ tasks: released.map((t) => t.key) }, 'released orphaned in-progress tasks');
+      } catch (err) {
+        app.log.warn({ err }, 'releasing orphaned tasks failed');
+      }
+    };
+    let timer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      reconcile();
+      timer = setInterval(reconcile, 10 * 60_000);
+      timer.unref();
+    });
+    app.addHook('preClose', async () => clearInterval(timer));
   }
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);

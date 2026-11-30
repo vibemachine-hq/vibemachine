@@ -1322,3 +1322,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   so test runs do not pick it again and the review queue (VM-88 gate) is not clogged. The owner's `done` finishes the
   task directly (the owner's check replaces verify and owner review), anything else is a `reject` with the note. The
   watchdog, the inbox checklist UI, answers in every queued task's context and live steering are VM-138..VM-141.
+- **2026-11-30 — A run's in-progress tasks are released when it ends (task VM-128).** Dev candidates are `ready`
+  tasks and an `in_progress` task is only picked by the run holding it, so a task left in progress by an ended run was
+  never given out again. The release happens in the run's end transaction (no extra component to fail), plus a
+  reconciliation for restarts/lost runs. It is a `task.updated` event (`action: released`) rather than a new event
+  type; attempts count only for failed runs (a lost run or one the owner stopped is not the task's fault).

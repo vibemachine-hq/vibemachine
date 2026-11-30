@@ -33,6 +33,7 @@ import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { releaseRunTasks, type ReleaseDeps } from '../tasks/release.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
@@ -1022,6 +1023,13 @@ export class RunService {
         reason,
         ended_at: new Date(this.now()).toISOString(),
       }) as Run;
+      // Its tasks still in progress go back to ready (task VM-128): nothing else would give them out again.
+      releaseRunTasks(
+        { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
+        ended,
+        reason,
+        actor,
+      );
       this.opts.events?.publish({
         type: 'run.ended',
         actor,
