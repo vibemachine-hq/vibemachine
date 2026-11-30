@@ -204,7 +204,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     node's per-run max is capped at it with a note — runs never wait for it. Default node reserve: 0 CPU (CPU limits
     only throttle; run containers get a low CPU weight instead) and memory max(768 MB, 10 % of RAM) capped at 4 GB.
     Every run keeps a hard memory limit (never unlimited) plus a high OOM score and `memory.high` below the limit, so
-    the kernel reclaims and kills run processes before AgentWebUI, the master or the node. Requests still drive
+    the kernel reclaims and kills run processes before the master, the node or other host services. Requests still drive
     placement. **Concurrent runs**: a run with an automatic memory limit that starts next to others gets
     min(per-run max, allocatable − the memory limits of the node's other active runs), with its request as the
     floor; automatic CPU is not shared (all of the per-run max: throttling plus CPU weight keep runs fair).
