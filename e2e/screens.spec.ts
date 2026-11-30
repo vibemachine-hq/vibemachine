@@ -1220,12 +1220,63 @@ test('interaction: inbox item with a long Cyrillic question', async ({ page }, i
   await check(page, w, info, 'inbox-detail');
 });
 
+test('inbox: system health — shell badge, recovered and muted in the archive, mute from the item (VM-145)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects`);
+  await settle(page);
+  const badge = page.getByRole('link', { name: /open system health item/ });
+  await expect(badge).toBeVisible();
+  await badge.click();
+  await expect(page).toHaveURL(/\/inbox\?type=health/);
+  await settle(page);
+  await expect(page.getByText('Container runtime (pi5-node-2): failing')).toBeVisible();
+  await check(page, w, info, 'inbox-health-open');
+
+  await page.goto(`${base()}/inbox?type=health&view=archive`);
+  await settle(page);
+  await expect(page.getByText('recovered after 3 h 12 min')).toBeVisible();
+  await expect(page.getByText(/muted until/).first()).toBeVisible();
+  await check(page, w, info, 'inbox-health-archive');
+
+  const items = await api<{ items: { id: string; title: string }[] }>(page, '/inbox?status=open&type=health');
+  const target = items.items.find((i) => i.title.startsWith('Container runtime'))!;
+  // Muting is mocked so the seeded item (and the badge other specs see) stays open: after Mute, the item reads muted.
+  let mutedItem: Record<string, unknown> | null = null;
+  await page.route(`**/api/v1/inbox/${target.id}/mute`, async (r) => {
+    const res = await page.request.get(`${base()}/api/v1/inbox/${target.id}`);
+    const item = (await res.json()) as { thread: unknown[] };
+    const at = new Date().toISOString();
+    mutedItem = {
+      ...item,
+      status: 'resolved',
+      muted_until: new Date(Date.now() + 4 * 3_600_000).toISOString(),
+      thread: [...item.thread, { by: 'owner', text: 'Muted for 4 h: no new item for this check before then.', at }],
+    };
+    return r.fulfill({ status: 200, json: mutedItem });
+  });
+  await page.route(`**/api/v1/inbox/${target.id}`, (r) =>
+    mutedItem ? r.fulfill({ status: 200, json: mutedItem }) : r.continue(),
+  );
+  await page.goto(`${base()}/inbox?type=health&item=${target.id}`);
+  await settle(page);
+  const section = page.locator('section:has(> h3:text-is("Mute this check"))');
+  await expect(section).toContainText('doctor:node.runtime@');
+  await check(page, w, info, 'inbox-health-detail');
+  await section.getByRole('combobox').selectOption({ label: '4 hours' });
+  await section.getByRole('button', { name: 'Mute' }).click();
+  await expect(section.getByRole('button', { name: 'Unmute' })).toBeVisible();
+  await check(page, w, info, 'inbox-health-muted');
+});
+
 test('inbox: a Re-login account item offers Re-login with the credential dialog (task 555)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = await api<{ items: { id: string; name: string; secret: string | null }[] }>(page, '/accounts');
   const vault = accounts.items.find((a) => a.secret)!;
-  const items = await api<{ items: { id: string }[] }>(page, '/inbox?status=open');
-  const target = items.items[0]!.id;
+  const items = await api<{ items: { id: string; type: string }[] }>(page, '/inbox?status=open');
+  // Not a system health item: those get a Mute section of their own (VM-145).
+  const target = items.items.find((i) => i.type !== 'health')!.id;
   // Seeded items carry no account: present one as a re-login item of a vault account (only the API shape is mocked).
   await page.route(`**/api/v1/inbox/${target}`, async (r) => {
     const res = await r.fetch();
@@ -1249,8 +1300,9 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   page,
 }, info) => {
   const w = watch(page);
-  const items = await api<{ items: { id: string }[] }>(page, '/inbox?status=open');
-  const target = items.items[0]!.id;
+  const items = await api<{ items: { id: string; type: string }[] }>(page, '/inbox?status=open');
+  // Not a system health item: those get a Mute section of their own (VM-145).
+  const target = items.items.find((i) => i.type !== 'health')!.id;
   const steps = [
     '1. Run `scripts/gitea-it.sh` on the host — it starts a throwaway Gitea, runs the integration test and removes it again; a very long line that has to wrap on a phone without scrolling sideways',
     '2. Відкрийте http://10.0.1.20:3100 і перевірте, що 日本語 і кирилиця читаються',
@@ -1302,6 +1354,8 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   await expect.poll(() => answers.length).toBe(2);
   expect(answers[1]).toEqual({ option: 'done', text: 'step 1: port 3118 busy' });
   await expect(page.getByRole('button', { name: 'Discuss' })).toBeVisible();
+  // Refetches after the answers may still be in the mocked handler when the page closes ("Response has been disposed").
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('interaction: clicking empty space in a Projects row opens the project (task 534)', async ({ page }) => {

@@ -665,6 +665,43 @@ r.inbox.create({
   run_id: null,
   created_by: 'system',
 });
+// System health items (task VM-145): one open (the shell badge), one that recovered, one muted.
+const health = (key, title, context, urgency, status = 'open', extra = {}) => {
+  const it = r.inbox.create({
+    project_id: null,
+    type: 'health',
+    title,
+    context,
+    urgency,
+    dedup_key: key,
+    created_by: 'system',
+  });
+  if (status !== 'open' || extra.muted_until) r.inbox.update(it.id, { status, ...extra });
+  return it;
+};
+health(
+  'doctor:node.runtime@01JDEMONODE0000000000000002',
+  'Container runtime (pi5-node-2): failing',
+  'docker info failed: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n\nFix: start Docker on ' +
+    'the node (systemctl start docker).\n\nSeen on 2 checks in a row by the health watch; this item resolves itself ' +
+    'once the check passes again.',
+  'urgent',
+);
+health(
+  'doctor:disk@master',
+  'Disk of the master: warning',
+  'The data disk is 91 % full (7.1 of 7.8 GB).\n\nRecovered after 3 h 12 min: 64 % used after the trash was emptied.',
+  'normal',
+  'resolved',
+);
+health(
+  'doctor:backups',
+  'Backups: Останнє резервне копіювання старше 2 днів',
+  'The last backup is 2 days old.\n\nFix: check the backup job.',
+  'normal',
+  'resolved',
+  { muted_until: new Date(Date.now() + 86_400_000).toISOString() },
+);
 
 const ev = (type, project, summary, minAgo, extra = {}) =>
   r.events.append({ type, project_id: project?.id ?? null, actor: extra.actor ?? 'system', summary, ...extra });
