@@ -372,6 +372,10 @@ export const runCommands: Command[] = [
           ['mcp', r.stamps.mcp.map((m) => `${m.name}@${m.version ?? `r${m.revision}`}`)],
           // Skills delivered to the session (`name@version`, task 145/416).
           ['skills', r.stamps.skills ?? []],
+          // The node's automatic mounts and env names (task VM-135) and what its settings capped (task VM-134).
+          ['node mounts', (r.stamps.node_mounts ?? []).map((m) => `${m.source} → ${m.target} (${m.mode})`)],
+          ['node env', r.stamps.node_env ?? []],
+          ['node caps', r.stamps.node_caps ?? []],
         ]),
       );
     },

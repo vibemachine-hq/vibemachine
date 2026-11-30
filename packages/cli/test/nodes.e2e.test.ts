@@ -198,6 +198,47 @@ describe('vibem node', () => {
         expect(text).toContain(`    ${k}  (`);
       }
       expect(text).toContain('runtime.network_ceiling  (full|allowlist|none; default full)');
+      // Task VM-135: automatic mounts and env vars.
+      const added = await vibem([
+        'node',
+        'mount',
+        'add',
+        'pi-5',
+        '/srv/models',
+        '--target',
+        '/data/models',
+        '--required',
+        '--modes',
+        'dev,test',
+      ]);
+      expect(added.code, added.err.join('\n')).toBe(0);
+      const mounts = await vibem(['node', 'mount', 'ls', 'pi-5']);
+      expect(mounts.out).toContain('m1  /srv/models → /data/models  ro  modes dev, test  required');
+      expect(mounts.out.some((l) => l.startsWith('(node)  /vibem/cache  rw  built in'))).toBe(true);
+      const forbidden = await vibem(['node', 'mount', 'add', 'pi-5', '/home/pi/.claude', '--target', '/data/c']);
+      expect(forbidden.code).toBe(1);
+      expect(forbidden.err.join('\n')).toContain('hard rule 5');
+      expect((await vibem(['node', 'env', 'set', 'pi-5', 'HF_HOME=/data/models'])).code).toBe(0);
+      const sec = await vibem([
+        'node',
+        'env',
+        'set',
+        'pi-5',
+        'HF_TOKEN',
+        '--secret',
+        'HUB_TOKEN',
+        '--projects',
+        'shop',
+      ]);
+      expect(sec.out).toEqual(['HF_HOME  /data/models  all', 'HF_TOKEN  secret:HUB_TOKEN  projects shop']);
+      expect((await vibem(['node', 'env', 'set', 'pi-5', 'X'])).code).toBe(2);
+      expect((await vibem(['node', 'env', 'set', 'pi-5', 'PATH=/x'])).code).toBe(1);
+      expect((await vibem(['node', 'env', 'unset', 'pi-5', 'HF_HOME'])).out).toEqual([
+        'HF_TOKEN  secret:HUB_TOKEN  projects shop',
+      ]);
+      expect((await vibem(['node', 'mount', 'rm', 'pi-5', '/data/models'])).out).toContain(
+        'no automatic mounts (vibem node mount add <node> <host path>)',
+      );
       const json = await vibem(['node', 'ls', '--json']);
       expect((JSON.parse(json.out.join('\n')) as { items: { name: string }[] }).items[0]?.name).toBe('pi-5');
       expect((await vibem(['node', 'show', 'nope'])).code).toBe(1);

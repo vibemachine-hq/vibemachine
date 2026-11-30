@@ -25,6 +25,14 @@ export {
   parseNodeSettingText,
 } from './schemas/node-settings-meta.js';
 export {
+  NODE_BUILTIN_MOUNTS,
+  NODE_MOUNT_MODES,
+  nodeEnvNameProblem,
+  nodeMountSourceProblem,
+  nodeMountTargetProblem,
+  nodeScopeLabel,
+} from './schemas/node-mounts-rules.js';
+export {
   ATTACHMENT_IMAGE_TYPES,
   ATTACHMENT_MAX_FILES,
   ATTACHMENT_TOTAL_MAX_MB,

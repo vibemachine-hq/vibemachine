@@ -2,6 +2,8 @@
 import type { ApiToken, DevicePatch, Node, NodeSystemInfo } from '@vibem/shared';
 import {
   formatNodeSetting,
+  NODE_BUILTIN_MOUNTS,
+  nodeScopeLabel,
   NODE_SETTING_GROUPS,
   NODE_SETTINGS,
   nodeSettingDefaultText,
@@ -370,6 +372,128 @@ export const nodeCommands: Command[] = [
     },
   },
   {
+    path: ['node', 'mount', 'ls'],
+    summary: "a node's automatic mounts: host path → path in runs, ro|rw, scope, required (task VM-135)",
+    args: [{ name: 'node', required: true }],
+    async run(ctx) {
+      const n = await ctx.call('getNode', { params: { id: ctx.arg('node') as string } });
+      ctx.print({ mounts: n.mounts ?? [], builtin: NODE_BUILTIN_MOUNTS }, () => mountLines(n));
+    },
+  },
+  {
+    path: ['node', 'mount', 'add'],
+    summary:
+      'mount a host path of the node into runs automatically (read-only unless --rw; a controller needs the owner to confirm rw)',
+    args: [
+      { name: 'node', required: true },
+      { name: 'source', required: true },
+    ],
+    write: true,
+    options: {
+      target: { type: 'string', value: '<path>', description: 'path inside runs (default: the host path)' },
+      rw: { type: 'boolean', description: 'read-write (default read-only)' },
+      required: {
+        type: 'boolean',
+        description: 'runs of the scope fail when the source is missing (default: skipped)',
+      },
+      projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'only runs of these projects' },
+      modes: {
+        type: 'string',
+        multiple: true,
+        value: '<mode,…>',
+        description: 'only these modes: dev, test, merge, controller, chat, terminal',
+      },
+      description: { type: 'string', value: '<text>', description: 'what it is for' },
+    },
+    async run(ctx) {
+      const target = ctx.str('target');
+      const description = ctx.str('description');
+      const n = await ctx.call('addNodeMount', {
+        params: { id: ctx.arg('node') as string },
+        body: {
+          source: ctx.arg('source') as string,
+          ...(target ? { target } : {}),
+          mode: ctx.flag('rw') ? 'rw' : 'ro',
+          required: ctx.flag('required'),
+          scope: scopeOf(ctx),
+          ...(description ? { description } : {}),
+        },
+      });
+      ctx.print(n.mounts ?? [], () => mountLines(n));
+    },
+  },
+  {
+    path: ['node', 'mount', 'rm'],
+    summary: 'remove an automatic mount of the node (by id m1, target or source path)',
+    args: [
+      { name: 'node', required: true },
+      { name: 'mount', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const n = await ctx.call('removeNodeMount', {
+        params: { id: ctx.arg('node') as string, mount: ctx.arg('mount') as string },
+      });
+      ctx.print(n.mounts ?? [], () => mountLines(n));
+    },
+  },
+  {
+    path: ['node', 'env', 'ls'],
+    summary: "a node's automatic env vars: name, value or vault secret, scope (task VM-135)",
+    args: [{ name: 'node', required: true }],
+    async run(ctx) {
+      const n = await ctx.call('getNode', { params: { id: ctx.arg('node') as string } });
+      ctx.print(n.env ?? [], () => envLines(n));
+    },
+  },
+  {
+    path: ['node', 'env', 'set'],
+    summary: 'pass an env var into runs on the node: NAME=value, or NAME --secret <vault secret> (project-scoped)',
+    args: [
+      { name: 'node', required: true },
+      { name: 'var', required: true },
+    ],
+    write: true,
+    options: {
+      secret: {
+        type: 'string',
+        value: '<name>',
+        description: 'a vault secret (delivered only to runs of projects it is scoped to); give NAME without =value',
+      },
+      projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'only runs of these projects' },
+      modes: { type: 'string', multiple: true, value: '<mode,…>', description: 'only these modes' },
+    },
+    async run(ctx) {
+      const raw = ctx.arg('var') as string;
+      const eq = raw.indexOf('=');
+      const secret = ctx.str('secret');
+      const name = eq >= 0 ? raw.slice(0, eq) : raw;
+      if (eq >= 0 === (secret !== undefined)) {
+        throw new UsageError('give NAME=value, or NAME with --secret <vault secret>', ctx.command);
+      }
+      const n = await ctx.call('setNodeEnv', {
+        params: { id: ctx.arg('node') as string, name },
+        body: { ...(secret !== undefined ? { secret } : { value: raw.slice(eq + 1) }), scope: scopeOf(ctx) },
+      });
+      ctx.print(n.env ?? [], () => envLines(n));
+    },
+  },
+  {
+    path: ['node', 'env', 'unset'],
+    summary: 'stop passing an env var into runs on the node',
+    args: [
+      { name: 'node', required: true },
+      { name: 'name', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const n = await ctx.call('unsetNodeEnv', {
+        params: { id: ctx.arg('node') as string, name: ctx.arg('name') as string },
+      });
+      ctx.print(n.env ?? [], () => envLines(n));
+    },
+  },
+  {
     path: ['node', 'token', 'create'],
     summary: 'create a single-use join token (then on the node: vibem-node join --master URL --token T)',
     options: {
@@ -536,6 +660,46 @@ export const deviceCommands: Command[] = [
     },
   },
 ];
+
+/** `--projects` / `--modes` (repeatable, comma-separated) as a mount/env scope. */
+function scopeOf(ctx: Context): { projects?: string[]; modes?: never[] } {
+  const list = (name: string) =>
+    ctx
+      .strs(name)
+      .flatMap((v) => v.split(','))
+      .map((v) => v.trim())
+      .filter(Boolean);
+  const projects = list('projects');
+  const modes = list('modes');
+  return { ...(projects.length ? { projects } : {}), ...(modes.length ? { modes: modes as never[] } : {}) };
+}
+
+/** `vibem node mount ls` lines: the node's own mounts (not editable), then the owner's. */
+function mountLines(n: Node): string[] {
+  return [
+    ...NODE_BUILTIN_MOUNTS.map((m) => line('(node)', m.target, m.mode, `built in: ${m.description}`)),
+    ...(n.mounts ?? []).map((m) =>
+      line(
+        m.id,
+        `${m.source} → ${m.target}`,
+        m.mode,
+        nodeScopeLabel(m.scope),
+        m.required ? 'required' : 'optional',
+        m.description ? oneLine(m.description, 60) : '',
+      ),
+    ),
+    ...(n.mounts?.length ? [] : ['no automatic mounts (vibem node mount add <node> <host path>)']),
+  ];
+}
+
+/** `vibem node env ls` lines (secret values are never shown, only the vault name). */
+function envLines(n: Node): string[] {
+  return (n.env ?? []).length
+    ? (n.env ?? []).map((e) =>
+        line(e.name, e.secret ? `secret:${e.secret}` : oneLine(e.value ?? '', 80), nodeScopeLabel(e.scope)),
+      )
+    : ['no automatic env vars (vibem node env set <node> NAME=value)'];
+}
 
 /** `cpus 2 of 3, memory 4096 of 6144 MB, disk 40 of 437 GB (2 active runs)` (task 277). */
 function requestedLine(n: Node): string | undefined {
