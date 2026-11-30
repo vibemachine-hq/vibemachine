@@ -103,6 +103,12 @@ describe('vibem git provider', () => {
     expect((await vibem(['secret', 'ls'])).out).not.toContain('GITEA_TOKEN_G2_LAN');
   });
 
+  it('rm --help lists --delete-secret (VM-91)', async () => {
+    const help = await vibem(['git', 'provider', 'rm', '--help']);
+    expect(help.code).toBe(0);
+    expect(help.out).toMatch(/^ {6}--delete-secret {2,}also delete its token secret/m);
+  });
+
   it('repo add --credential-value - stores a pasted credential as REPO_<PROJECT>_<REPO> (VM-68)', async () => {
     expect((await vibem(['project', 'new', 'Cred', '--git-provider', 'builtin'])).code).toBe(0);
     const bad = await vibem([
