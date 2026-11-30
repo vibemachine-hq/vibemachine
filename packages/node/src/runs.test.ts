@@ -101,6 +101,7 @@ beforeEach(async () => {
   events = [];
   reports = [];
   steps = [];
+  wsWarnings = undefined;
   closed = [];
   secretsAsked = [];
   executor = new RunExecutor({
@@ -116,6 +117,7 @@ beforeEach(async () => {
           user: '1000:1000',
           repos: [],
           env: { GIT_CONFIG_GLOBAL: '/meta/gitconfig' },
+          ...(wsWarnings ? { warnings: wsWarnings } : {}),
         };
         return Promise.resolve(ws);
       },
@@ -135,6 +137,9 @@ afterEach(async () => {
   // A stopped run may still be creating its cache dirs (task VM-89): retry ENOTEMPTY instead of failing.
   await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
+
+/** Notes the fake workspace reports (task VM-69). */
+let wsWarnings: string[] | undefined;
 
 describe('RunExecutor', () => {
   it('runtime host (task 467): runs on the host runtime, reports image host, no manual control; refused without one', async () => {
@@ -765,6 +770,18 @@ describe('RunExecutor', () => {
     expect(steps.find((s) => s.step === 'container')!.detail).toBe('image vibemachine-run:dev');
     expect(JSON.stringify(steps)).not.toContain('sk-ant-oat01-x');
     expect(JSON.stringify(steps)).not.toContain('vbm_run_token');
+  });
+
+  it('workspace notes (VM-69): an empty remote is a warn step with the notes and reaches the prompt', async () => {
+    wsWarnings = ['code: the remote has no main branch yet (empty repo); the merge creates main'];
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run());
+    await until(() => exitReport() !== undefined);
+    const ws = steps.find((s) => s.step === 'workspace' && s.state !== 'started')!;
+    expect(ws.state).toBe('warn');
+    expect(ws.output).toContain('the remote has no main branch yet');
+    expect(runtime.started[0]!.stdin).toContain('## Workspace notes\n- code: the remote has no main branch yet');
+    expect(exitReport()?.outcome).toBe('succeeded');
   });
 
   it('system log (task VM-54): a workspace failure closes the step failed with the git error, secrets masked', async () => {
