@@ -90,7 +90,7 @@ describe('secret and API token renames (task VM-105)', () => {
     });
     expect(hook.statusCode, hook.body).toBe(200);
     // An account, a git provider, a repo with a mirror, an automation and an MCP server.
-    db.repos.accounts.create({ provider: 'claude', name: 'claude-api', kind: 'api', secret: name });
+    db.repos.accounts.create({ provider: 'claude', name: 'claude-api', kind: 'api_key', secret: name });
     const provider = await api('POST', '/git/providers', {
       name: 'gitea-home',
       kind: 'gitea',
@@ -215,7 +215,7 @@ describe('secret and API token renames (task VM-105)', () => {
     // The env-seeded provider takes its secret name from VIBEM_GITEA_TOKEN_SECRET: the rename is refused, listing it,
     // and nothing changes.
     db.repos.gitProviders.create({ name: 'gitea', kind: 'gitea', env: true, token_secret: 'A_SECRET' });
-    db.repos.accounts.create({ provider: 'claude', name: 'claude-api', kind: 'api', secret: 'A_SECRET' });
+    db.repos.accounts.create({ provider: 'claude', name: 'claude-api', kind: 'api_key', secret: 'A_SECRET' });
     const refused = await api('PATCH', '/secrets/A_SECRET', { name: 'RENAMED' });
     expect(refused.statusCode).toBe(409);
     expect(refused.json().error).toMatchObject({
