@@ -126,6 +126,11 @@ class FakeSocket implements WebSocketLike {
     this.readyState = 3;
     this.onclose?.({ code, reason: '' });
   }
+  /** What `ws` does when the master refuses the upgrade: an error naming the status, then close 1006. */
+  refuse(status: number): void {
+    this.onerror?.({ message: `Unexpected server response: ${status}` });
+    this.drop();
+  }
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 10));
@@ -148,10 +153,11 @@ describe('probe client (task 503)', () => {
     error: null,
   };
 
-  const setup = (status = 201) => {
+  const setup = (status = 201, token: string | null = 'vbm_prov_x', probeId = '01M8P0000000000000000000AA') => {
     const sockets: FakeSocket[] = [];
     const ran: string[] = [];
     const registered: unknown[] = [];
+    const logs: string[] = [];
     writeFileSync(
       join(dir, 'probe.env'),
       'VIBEM_MASTER=https://pi:3100\nVIBEM_PROVISION_TOKEN=vbm_prov_x\nVIBEM_CA_FILE=/c\n',
@@ -163,7 +169,8 @@ describe('probe client (task 503)', () => {
     };
     const client = new ProbeClient({
       master: 'https://pi:3100',
-      token: 'vbm_prov_x',
+      token: token ?? undefined,
+      log: (m) => logs.push(m),
       statePath: join(dir, 'probe.state'),
       envPath: join(dir, 'probe.env'),
       hello: () => ({ proto: 1, version: '0.4.0', hostname: 'gpu-box', arch: 'amd64', os: 'Debian' }),
@@ -177,14 +184,14 @@ describe('probe client (task 503)', () => {
         registered.push(body);
         return Promise.resolve(
           status === 201
-            ? { status, body: { probe: { id: '01M8P0000000000000000000AA', name: 'gpu box' }, secret: 'vbm_probe_s' } }
+            ? { status, body: { probe: { id: probeId, name: 'gpu box' }, secret: `vbm_probe_${probeId.slice(-2)}` } }
             : { status, body: { error: { message: 'invalid, used or expired provisioning token' } } },
         );
       },
       run,
       initialBackoffMs: 5,
     });
-    return { client, sockets, ran, registered };
+    return { client, sockets, ran, registered, logs };
   };
 
   it('registers once: state 0600, the token leaves the env file, the next start reuses the state', async () => {
@@ -193,13 +200,73 @@ describe('probe client (task 503)', () => {
     expect(registered).toHaveLength(1);
     expect(JSON.parse(readFileSync(join(dir, 'probe.state'), 'utf8'))).toEqual({
       probe_id: '01M8P0000000000000000000AA',
-      secret: 'vbm_probe_s',
+      secret: 'vbm_probe_AA',
     });
     expect(statSync(join(dir, 'probe.state')).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(dir, 'probe.env'), 'utf8')).toBe('VIBEM_MASTER=https://pi:3100\nVIBEM_CA_FILE=/c\n');
-    const again = setup();
+    // A restart: the token is gone from the env file, the state is used.
+    const again = setup(201, null);
     expect(await again.client.ensureRegistered()).toBe(true);
     expect(again.registered).toEqual([]);
+  });
+
+  it('an old state and a new token (a new bootstrap line): registers anew; a used token falls back to the state (task VM-176)', async () => {
+    const old = setup(201, 'vbm_prov_old', '01M8P0000000000000000000OL');
+    await old.client.ensureRegistered();
+    const fresh = setup(201, 'vbm_prov_new', '01M8P0000000000000000000NW');
+    expect(await fresh.client.ensureRegistered()).toBe(true);
+    expect(fresh.registered).toEqual([expect.objectContaining({ token: 'vbm_prov_new' })]);
+    expect(JSON.parse(readFileSync(join(dir, 'probe.state'), 'utf8')).probe_id).toBe('01M8P0000000000000000000NW');
+    // A token that was used already (restart before it left the env file): the saved registration.
+    const used = setup(401, 'vbm_prov_new');
+    expect(await used.client.ensureRegistered()).toBe(true);
+    expect(used.logs.join('\n')).toContain('using the saved registration (probe 01M8P0000000000000000000NW)');
+    expect(readFileSync(join(dir, 'probe.env'), 'utf8')).not.toContain('VIBEM_PROVISION_TOKEN');
+  });
+
+  it('a failing connection keeps retrying and logs why; it never ends by itself (task VM-176)', async () => {
+    const { client, sockets, logs } = setup();
+    await client.ensureRegistered();
+    client.start();
+    let ended = false;
+    void client.exited.then(() => (ended = true));
+    sockets[0]!.onerror?.({ message: 'connect ECONNREFUSED 10.0.1.5:3100' });
+    sockets[0]!.drop();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(sockets.length).toBeGreaterThanOrEqual(2);
+    sockets.at(-1)!.drop(4409);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(logs).toContain('connection closed (code 1006; connect ECONNREFUSED 10.0.1.5:3100)');
+    expect(logs).toContain('connection closed (code 4409)');
+    // The same close again within a minute: not logged again.
+    const n = logs.length;
+    const last = sockets.at(-1)!;
+    last.drop(4409);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(logs.length).toBe(n);
+    expect(ended).toBe(false);
+    client.stop();
+  });
+
+  it('the master rejects the saved secret: registers again with a token, else exits 78 with a clear message (task VM-176)', async () => {
+    // With a token (the bootstrap line still in the env): a new registration, then a connection with the new secret.
+    const a = setup(201, 'vbm_prov_x', '01M8P0000000000000000000AB');
+    await a.client.ensureRegistered();
+    a.client.start();
+    a.sockets[0]!.refuse(401);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(a.registered).toHaveLength(2);
+    expect(a.sockets.at(-1)!.headers).toEqual({ authorization: 'Bearer vbm_probe_AB' });
+    a.client.stop();
+    // Without a token: exit 78 and a message that says what to do.
+    const b = setup(201, null);
+    expect(await b.client.ensureRegistered()).toBe(true);
+    b.client.start();
+    b.sockets[0]!.refuse(401);
+    expect(await b.client.exited).toBe(PROBE_EXIT_UNREGISTERED);
+    expect(b.logs.join('\n')).toMatch(/the master does not know this probe .*run a new bootstrap line/);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(b.sockets).toHaveLength(1);
   });
 
   it('a dead token without state does not register (the unit stops on exit 78)', async () => {
@@ -213,7 +280,7 @@ describe('probe client (task 503)', () => {
     await client.ensureRegistered();
     client.start();
     const ws = sockets[0]!;
-    expect(ws.headers).toEqual({ authorization: 'Bearer vbm_probe_s' });
+    expect(ws.headers).toEqual({ authorization: 'Bearer vbm_probe_AA' });
     ws.open();
     expect(ws.sent[0]).toMatchObject({ type: 'hello', hello: { hostname: 'gpu-box' } });
     ws.deliver({ type: 'welcome', probe_id: '01M8P0000000000000000000AA', name: 'gpu box' });

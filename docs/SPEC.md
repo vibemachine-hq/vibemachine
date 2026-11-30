@@ -2341,7 +2341,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   build and its systemd end-to-end test are task 504.
   *Probe (task 503):* `vibem-probe` registers once (`POST /probes/register` uses the provisioning token up; its secret
   goes to `/etc/vibemachine/probe.state` 0600 and the token is removed from `probe.env`; a dead token without state
-  exits 78, which the unit does not restart), holds `WS /probes/ws` over the pinned CA, reports an inventory (OS,
+  exits 78, which the unit does not restart). A token in `probe.env` (a bootstrap line ran after the last
+  registration) wins over an older state, and the bootstrap line itself stops an earlier probe and removes its state;
+  when the master rejects the saved secret the probe registers again with a token, or exits 78 saying a new bootstrap
+  line is needed. It never ends by itself while it waits: failed connections are retried with back-off and logged
+  (code, reason, error; the same text at most once a minute) — task VM-176. It holds `WS /probes/ws` over the pinned
+  CA, reports an inventory (OS,
   kernel, CPU/RAM/swap, filesystems, block devices, GPUs + NVIDIA driver, KVM, desktop (display manager), SSH,
   Docker/Podman/Nix, network) and runs commands as root (argv or `sh -c` script, own process group, killed at the
   timeout, output capped at 256 KiB per stream) **only for a session the master opened on it** — refused on both sides

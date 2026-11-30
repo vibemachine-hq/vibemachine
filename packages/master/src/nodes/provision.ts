@@ -203,6 +203,12 @@ curl -fsS --max-time 600 --cacert "$TMP/ca.pem" "https://$MASTER_HOST/bootstrap/
   || fail "cannot download the probe for $ARCH from https://$MASTER_HOST (the address must be in the master's certificate: VIBEM_PUBLIC_HOSTS)"
 gzip -dc "$TMP/vibem-probe.gz" > "$TMP/vibem-probe" || fail 'the probe download is damaged'
 
+# A new line replaces an earlier probe on this machine (task VM-176): its identity may be gone on the master.
+if [ -f "$CONF/probe.state" ]; then
+  systemctl stop vibem-probe.service >/dev/null 2>&1 || true
+  rm -f "$CONF/probe.state"
+  say "replaced the earlier probe on this machine (its old registration is dropped)"
+fi
 install -d -m 0755 "$PREFIX"
 install -m 0755 "$TMP/vibem-probe" "$PREFIX/vibem-probe"
 install -d -m 0700 "$CONF"

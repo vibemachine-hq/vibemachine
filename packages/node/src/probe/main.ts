@@ -51,7 +51,10 @@ export async function probeMain(io: {
   });
   if (!(await client.ensureRegistered())) return PROBE_EXIT_UNREGISTERED;
   client.start();
-  await io.stopSignal;
+  // Stays up until stopped or the client cannot go on (task VM-176): never a silent exit 0 while waiting.
+  const keepAlive = setInterval(() => undefined, 60_000);
+  const code = await Promise.race([io.stopSignal.then(() => 0), client.exited]);
+  clearInterval(keepAlive);
   client.stop();
-  return 0;
+  return code;
 }

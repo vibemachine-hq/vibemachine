@@ -89,6 +89,11 @@ describe('provisioning tokens (task 420)', () => {
     expect(p.script(token, undefined)).toMatch(/not usable/);
     expect(p.script(token, '[fd00::1]:3100')).toContain("MASTER_HOST='[fd00::1]:3100'");
     expect(service(null).script(token, 'pi.local')).toMatch(/no internal TLS/);
+    // A new line replaces an earlier probe (task VM-176): stopped, its state removed before the new env is written.
+    const replace = script.indexOf('rm -f "$CONF/probe.state"');
+    expect(replace).toBeGreaterThan(0);
+    expect(script.indexOf('systemctl stop vibem-probe.service')).toBeLessThan(replace);
+    expect(replace).toBeLessThan(script.indexOf('cat > "$CONF/probe.env"'));
   });
 
   it('the script is valid POSIX sh (sh -n, and dash when installed)', () => {

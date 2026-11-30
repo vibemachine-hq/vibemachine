@@ -69,35 +69,73 @@ export class ProbeClient {
   private backoff: number;
   private retry: NodeJS.Timeout | undefined;
   private state: ProbeState | null = null;
+  /** The last connection error (`ws` reports a refused upgrade only there: "Unexpected server response: 401"). */
+  private lastError = '';
+  /** Repeated identical close logs are rate-limited (task VM-176). */
+  private lastCloseLog = { text: '', at: 0 };
+  private finish: (code: number) => void = () => undefined;
+  /**
+   * Resolves with an exit code when the probe cannot go on by itself (task VM-176): 78 when the master does not know
+   * it and there is no token to register again, or when the master needs another probe version.
+   */
+  readonly exited: Promise<number> = new Promise((resolve) => (this.finish = resolve));
 
   constructor(private readonly opts: ProbeClientOptions) {
     this.backoff = opts.initialBackoffMs ?? 1000;
+  }
+
+  private fatal(code: number, msg: string): void {
+    this.log(msg);
+    this.stopped = true;
+    if (this.retry) clearTimeout(this.retry);
+    this.finish(code);
   }
 
   private log(msg: string): void {
     this.opts.log?.(msg);
   }
 
-  /** Loads the state or registers; returns false when it cannot register (no state, dead token). */
+  /**
+   * Registers with the provisioning token when there is one (a token on disk means a bootstrap line ran after the last
+   * registration, which drops the token: it wins over an older state, task VM-176), else loads the state. Returns false
+   * when it cannot register (no state, dead token).
+   */
   async ensureRegistered(): Promise<boolean> {
+    let saved: ProbeState | null = null;
     try {
       const raw = JSON.parse(await readFile(this.opts.statePath, 'utf8')) as Partial<ProbeState>;
-      if (raw.probe_id && raw.secret) {
-        this.state = { probe_id: raw.probe_id, secret: raw.secret };
-        return true;
-      }
+      if (raw.probe_id && raw.secret) saved = { probe_id: raw.probe_id, secret: raw.secret };
     } catch {
       // not registered yet
     }
     if (!this.opts.token) {
+      if (saved) {
+        this.state = saved;
+        return true;
+      }
       this.log('not registered and no provisioning token: run the bootstrap line again');
       return false;
     }
-    const res = await this.opts.register(this.opts.master, { token: this.opts.token, hello: this.opts.hello() });
+    if (await this.registerWithToken(this.opts.token)) return true;
+    // The token is used up (e.g. a restart before it was dropped from the env file): the saved identity, if any.
+    if (saved) {
+      this.log(`using the saved registration (probe ${saved.probe_id})`);
+      this.state = saved;
+      return true;
+    }
+    return false;
+  }
+
+  /** Registers with the token and saves the state; false when the master refuses the token (used or expired). */
+  private async registerWithToken(token: string): Promise<boolean> {
+    const res = await this.opts.register(this.opts.master, { token, hello: this.opts.hello() });
     if (res.status !== 201) {
       const msg = (res.body as { error?: { message?: string } } | null)?.error?.message ?? `HTTP ${res.status}`;
       this.log(`registration refused: ${msg}`);
-      if (res.status === 401) return false;
+      if (res.status === 401) {
+        await this.dropToken();
+        return false;
+      }
       throw new Error(`registration failed: ${msg}`);
     }
     const reg = res.body as ProbeRegistered;
@@ -167,17 +205,68 @@ export class ProbeClient {
       if (this.socket === ws) this.socket = null;
       this.sessions.clear();
       if (this.stopped) return;
+      const error = this.lastError;
+      this.lastError = '';
       if (ev.code === PROBE_WS_CLOSE.protocol) {
-        this.log(`the master needs another probe version (${ev.reason}); stopping`);
-        this.stopped = true;
+        this.fatal(PROBE_EXIT_UNREGISTERED, `the master needs another probe version (${ev.reason}); stopping`);
         return;
       }
       const wait = this.backoff;
       this.backoff = Math.min(this.backoff * 2, this.opts.maxBackoffMs ?? 30_000);
-      this.retry = setTimeout(() => this.connect(), wait);
-      this.retry.unref?.();
+      this.logClose(
+        `connection closed (code ${ev.code}${ev.reason ? `, ${ev.reason}` : ''}${error ? `; ${error}` : ''})`,
+      );
+      // The master does not know this probe's secret (removed there, another master): register again with a token.
+      if (/\b401\b/.test(error)) {
+        void this.reRegister().then((ok) => {
+          if (ok) this.schedule(wait);
+        });
+        return;
+      }
+      this.schedule(wait);
     };
-    ws.onerror = () => undefined;
+    ws.onerror = (ev) => {
+      const msg =
+        (ev as { message?: unknown; error?: { message?: unknown } } | null)?.message ??
+        (ev as { error?: { message?: unknown } } | null)?.error?.message;
+      this.lastError = typeof msg === 'string' ? msg : 'connection error';
+    };
+  }
+
+  /**
+   * The next connection attempt. The timer keeps the process alive (task VM-176: an `unref`ed one let the probe end
+   * with exit 0 while it had nothing else to do).
+   */
+  private schedule(wait: number): void {
+    if (this.stopped) return;
+    this.retry = setTimeout(() => this.connect(), wait);
+  }
+
+  /** Logs a close, the same text at most once a minute. */
+  private logClose(text: string): void {
+    const now = Date.now();
+    if (text === this.lastCloseLog.text && now - this.lastCloseLog.at < 60_000) return;
+    this.lastCloseLog = { text, at: now };
+    this.log(text);
+  }
+
+  /** The master rejected the saved secret: register with the token, or end with 78 when there is none. */
+  private async reRegister(): Promise<boolean> {
+    if (!this.opts.token) {
+      this.fatal(
+        PROBE_EXIT_UNREGISTERED,
+        `the master does not know this probe (probe ${this.state?.probe_id ?? '?'}): run a new bootstrap line from Nodes > Add node`,
+      );
+      return false;
+    }
+    try {
+      if (await this.registerWithToken(this.opts.token)) return true;
+      this.fatal(PROBE_EXIT_UNREGISTERED, 'the master refused the provisioning token: run a new bootstrap line');
+      return false;
+    } catch (err) {
+      this.log(`registering again failed: ${(err as Error).message}; retrying`);
+      return true;
+    }
   }
 
   private async handle(msg: MasterToProbeMessage): Promise<void> {
