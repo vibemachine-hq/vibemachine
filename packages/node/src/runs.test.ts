@@ -2052,6 +2052,28 @@ describe('RunExecutor attachments (task 537)', () => {
   });
   const content = (line: string) => (JSON.parse(line) as { message: { content: unknown } }).message.content;
 
+  it('a work run saves its task files under attachments/task-<KEY>/; images reach the CLI (task VM-150)', async () => {
+    const ex = make();
+    runtime.script({ output: [result] });
+    await ex.start(
+      run({
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        mode: 'dev',
+        attachments: [
+          { ...image(), path: 'attachments/task-VM-7/101500-badge.png' },
+          { ...file, path: 'attachments/task-VM-7/101501-cart.log' },
+        ],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(readFileSync(join(ws, 'attachments/task-VM-7/101501-cart.log'), 'utf8')).toBe('line 1\nline 2\n');
+    expect(readFileSync(join(ws, 'attachments/task-VM-7/101500-badge.png')).toString('base64')).toBe(PNG);
+    // The image goes to the CLI as image input (Claude: an image block in the stream-json opening message).
+    const started = runtime.started.at(-1)!;
+    expect(JSON.stringify(started)).toContain(PNG);
+  });
+
   it('Claude: the opening message carries image blocks; every attachment is saved under attachments/<date>/', async () => {
     const ex = make();
     runtime.script({ hang: true, output: [result] });

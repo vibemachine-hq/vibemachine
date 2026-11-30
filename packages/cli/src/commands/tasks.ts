@@ -15,6 +15,20 @@ const taskAttachOpt = {
   description: 'attach a file to the new task (repeatable): screenshots, logs, specs',
 } as const;
 
+/** Names of the files attached to a task itself (task VM-150); none when the master is older. */
+async function taskFileNames(ctx: Context, taskId: string): Promise<string[]> {
+  try {
+    const list = await ctx.call('listTaskAttachments', { params: { id: taskId }, query: { limit: 100 } });
+    // The API lists newest first; show them in the order they were attached.
+    return list.items
+      .filter((a) => a.run_id === null)
+      .map((a) => a.name)
+      .reverse();
+  } catch {
+    return [];
+  }
+}
+
 /** `attached 101500-layout.png  screenshot  48 KB  01M8…` */
 function attachmentLine(a: Pick<Artifact, 'id' | 'name' | 'kind' | 'size'>): string {
   return line('attached', a.name, a.kind, kb(a.size), a.id);
@@ -520,7 +534,18 @@ export const taskCommands: Command[] = [
         params: { id: ctx.project() },
         query: mode ? { mode } : {},
       });
-      ctx.print(next, () => formatTaskNext(next, mode ? { mode } : {}).split('\n'));
+      // The task's attached files (task VM-150): named, with the command that saves them into the workspace.
+      const files = next.task && !ctx.json ? await taskFileNames(ctx, next.task.id) : [];
+      ctx.print(next, () => [
+        ...formatTaskNext(next, mode ? { mode } : {}).split('\n'),
+        ...(files.length && next.task
+          ? [
+              '',
+              `Attached files (${files.length}): ${files.slice(0, 8).join(', ')}${files.length > 8 ? ', …' : ''}`,
+              `\`vibem task files ${next.task.key}\` saves them into attachments/task-${next.task.key}/ — look at them first.`,
+            ]
+          : []),
+      ]);
     },
   },
   textCommand('handoff', 'replace the latest handoff note of a task (text, - for stdin or @file)'),

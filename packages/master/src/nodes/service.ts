@@ -43,6 +43,7 @@ import {
   PROTOCOL_VERSION,
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
+  TASK_ATTACHMENTS_PROTOCOL,
   DISK_GC_TARGET,
   NodeDiskGcResult,
   NodeToolChange,
@@ -748,6 +749,12 @@ export class NodeService {
     const proto = this.protocolOf(nodeId);
     if (run.max_run_minutes === null && proto !== null && proto < NO_TIME_LIMIT_PROTOCOL) {
       run = { ...run, max_run_minutes: LEGACY_MAX_RUN_MINUTES };
+    }
+    // A node before protocol 26 refuses `attachments/task-<KEY>/` paths (task VM-150): it gets the message ones only.
+    if (run.attachments?.length && proto !== null && proto < TASK_ATTACHMENTS_PROTOCOL) {
+      const kept = run.attachments.filter((a) => !a.path.startsWith('attachments/task-'));
+      const { attachments: _all, ...rest } = run;
+      run = kept.length ? { ...rest, attachments: kept } : rest;
     }
     const res = await this.request<NodeCommandResultMessage>(
       nodeId,

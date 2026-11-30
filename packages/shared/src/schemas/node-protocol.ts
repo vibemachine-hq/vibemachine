@@ -976,6 +976,12 @@ export const RUN_STEP_PROTOCOL = 24;
  * longest limit it accepts instead.
  */
 export const NO_TIME_LIMIT_PROTOCOL = 25;
+/**
+ * Protocol 26 (task VM-150): `run.start.attachments` may also carry a task's files under `attachments/task-<KEY>/`.
+ * An older node's schema refuses those paths, so it gets the message attachments only (the prompt names
+ * `vibem task files <KEY>` instead).
+ */
+export const TASK_ATTACHMENTS_PROTOCOL = 26;
 /** The longest `max_run_minutes` a protocol-24 node accepts. */
 export const LEGACY_MAX_RUN_MINUTES = 24 * 60;
 

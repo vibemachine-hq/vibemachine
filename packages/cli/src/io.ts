@@ -50,6 +50,7 @@ export async function processIO(): Promise<CliIO> {
     fetch: nodeFetch,
     readBytes: (p) => fs.readFile(p),
     writeBytes: async (p, data, opts) => {
+      await fs.mkdir(path.dirname(p), { recursive: true });
       await fs.writeFile(p, data, { mode: 0o644, flag: opts?.overwrite ? 'w' : 'wx' });
     },
     writeStdout: (data) =>

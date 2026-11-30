@@ -32,6 +32,9 @@ everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`, \`vibem
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
   the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
+- Screenshots and files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what
+  a task is about, attach them to it (\`vibem task attach <KEY> <path>…\`, \`vibem task add … --attach <path>\`, or MCP
+  \`add_task_attachments\` with \`{path}\` items) so the run on the task gets them.
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
 `;
 
@@ -77,6 +80,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
     '3b780fbe76e2dbfad48cca9f634998562a3cce7ca2f06cbb10b11a5c33adee4c', // task 44
     'a6aa8fa1a42d38549f1240c64b8b55bb51429893a748628664a1cac85aad8565', // task 147 (destructive calls need the owner's confirmation)
+    '093978d3f486158d4a6b8cf8e7b9baea084e7bef845b2d63bb8d6bb6acf43a35', // task VM-150 (attach the owner's files to tasks)
   ],
 };
 

@@ -149,6 +149,38 @@ export const artifactCommands: Command[] = [
     },
   },
   {
+    path: ['task', 'files'],
+    summary:
+      "save a task's attached files into attachments/task-<KEY>/ (runs: the workspace; git-excluded there) — task VM-150",
+    args: [{ name: 'key', required: true }],
+    options: {
+      dir: { type: 'string', value: '<dir>', description: 'target directory (default attachments/task-<KEY>)' },
+    },
+    async run(ctx) {
+      const ref = ctx.arg('key') as string;
+      const task = await ctx.call('getTask', { params: { id: ref } });
+      const list = await ctx.call('listTaskAttachments', { params: { id: task.id }, query: { limit: 500 } });
+      // Oldest first (the API lists newest first): the order they were attached.
+      const own = list.items.filter((a) => a.run_id === null).reverse();
+      if (!ctx.io.writeBytes) throw new UsageError('this CLI build cannot write binary files', ctx.command);
+      const dir = (ctx.str('dir') ?? `attachments/task-${task.key}`).replace(/\/+$/, '');
+      const saved: { id: string; name: string; kind: string; file: string; size: number }[] = [];
+      for (const a of own) {
+        const res = await raw(ctx, 'GET', `/artifacts/${encodeURIComponent(a.id)}/content`);
+        const data = new Uint8Array(await res.arrayBuffer());
+        const file = `${dir}/${a.name}`;
+        // Saving again refreshes the copy (the agent may have edited or deleted it).
+        await ctx.io.writeBytes(file, data, { overwrite: true });
+        saved.push({ id: a.id, name: a.name, kind: a.kind, file, size: data.byteLength });
+      }
+      ctx.print({ task: task.key, dir, files: saved }, () =>
+        saved.length
+          ? saved.map((f) => `saved ${f.file} (${f.kind}, ${bytes(f.size)})`)
+          : [`no files attached to ${task.key}`],
+      );
+    },
+  },
+  {
     path: ['artifact', 'rm'],
     summary: 'remove an artifact',
     args: [{ name: 'id', required: true }],

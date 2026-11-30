@@ -35,6 +35,8 @@ reads and changes everything: projects (\`vibem project ls|show|new|set\`), task
    (\`vibem milestone add -p <slug> --acc …\`, \`vibem task add -p <slug> …\` with acceptance criteria, sized for one session, with
    dependencies), record the agreed decisions as memory of the project (\`vibem memory add -p <slug> --kind decision\`)
    and tell the owner what exists now. The project's own controller and runs take over from there.
+   Screenshots and files the owner sent with the request (\`attachments/<date>/\` in your workspace) go onto the tasks
+   they belong to: \`vibem task attach -p <slug> <KEY> <path>…\` or \`vibem task add … --attach <path>\`.
 
 ## Workshops (quick create)
 For one-off or rarely revisited hands-on work ("clean up the TCL TV", "tweak the tablet") create a **workshop** at once,

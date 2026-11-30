@@ -69,8 +69,16 @@ export const AttachmentRef = named(
 );
 export type AttachmentRef = z.infer<typeof AttachmentRef>;
 
-/** Workspace path of a node attachment: `attachments/<YYYY-MM-DD>/<file name>` (no other directories). */
-export const ATTACHMENT_PATH = /^attachments\/\d{4}-\d{2}-\d{2}\/[A-Za-z0-9._][A-Za-z0-9 ._()+,=@-]{0,199}$/;
+/**
+ * Workspace path of a node attachment: `attachments/<YYYY-MM-DD>/<file name>` (message attachments) or
+ * `attachments/task-<KEY>/<file name>` (a task's files for the run on it, protocol 26, task VM-150); no other
+ * directories.
+ */
+export const ATTACHMENT_PATH =
+  /^attachments\/(?:\d{4}-\d{2}-\d{2}|task-[A-Za-z][A-Za-z0-9]{0,19}-\d{1,9})\/[A-Za-z0-9._][A-Za-z0-9 ._()+,=@-]{0,199}$/;
+
+/** Workspace directory of a task's attachments in a run (task VM-150): `attachments/task-VM-12`. */
+export const taskAttachmentDir = (key: string): string => `attachments/task-${key}`;
 
 /** An attachment as the master hands it to the node (protocol 22): where to save it and the bytes. */
 export const NodeAttachment = z.object({

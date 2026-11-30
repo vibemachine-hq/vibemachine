@@ -167,3 +167,40 @@ describe('task attachments from the CLI (task VM-149)', () => {
     expect((await vibem(['task', 'attach', task.key], files)).code).not.toBe(0);
   });
 });
+
+describe('task files in a run (task VM-150)', () => {
+  it('vibem next names the attached files; vibem task files saves them into attachments/task-<KEY>/', async () => {
+    const project = m.db.repos.projects.create({ slug: 'tfiles', name: 'TFiles' });
+    const task = m.db.repos.tasks.create({ project_id: project.id, title: 'Badge', status: 'ready' } as never);
+    const files = { '/tmp/shot.png': PNG, 'cart.log': new TextEncoder().encode('badge=3\n') };
+    expect((await vibem(['task', 'attach', task.key, '/tmp/shot.png', 'cart.log'], files)).code).toBe(0);
+
+    // `next` is the agents' command: a project controller token here.
+    const ctl = m.tokens.create({ scope: `controller:${project.id}` }).secret;
+    const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: ctl } });
+    const nextCode = await main(['next', '-p', 'tfiles'], io);
+    expect(nextCode, io.stderr.join('\n')).toBe(0);
+    const out = io.stdout.join('\n');
+    expect(out).toContain(`${task.key} Badge`);
+    expect(out).toMatch(/Attached files \(2\): \d{6}-shot\.png, \d{6}-cart\.log/);
+    expect(out).toContain(`\`vibem task files ${task.key}\` saves them into attachments/task-${task.key}/`);
+
+    const get = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+    const filesCode = await main(['task', 'files', task.key], get);
+    expect(filesCode, get.stderr.join('\n')).toBe(0);
+    const saved = [...get.bytes.keys()].filter((k) => k.startsWith(`attachments/task-${task.key}/`)).sort();
+    expect(saved).toHaveLength(2);
+    expect(Buffer.from(get.bytes.get(saved.find((k) => k.endsWith('shot.png'))!)!).equals(PNG)).toBe(true);
+    expect(new TextDecoder().decode(get.bytes.get(saved.find((k) => k.endsWith('cart.log'))!))).toBe('badge=3\n');
+    expect(get.stdout[0]).toMatch(new RegExp(`^saved attachments/task-${task.key}/\\d{6}-shot\\.png \\(screenshot, `));
+
+    // A task without files says so; --dir picks the target.
+    const empty = m.db.repos.tasks.create({ project_id: project.id, title: 'Empty' } as never);
+    const none = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+    expect(await main(['task', 'files', empty.key], none)).toBe(0);
+    expect(none.stdout).toEqual([`no files attached to ${empty.key}`]);
+    const dir = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
+    expect(await main(['task', 'files', task.key, '--dir', 'out/'], dir)).toBe(0);
+    expect([...dir.bytes.keys()].filter((k) => k.startsWith('out/'))).toHaveLength(2);
+  });
+});

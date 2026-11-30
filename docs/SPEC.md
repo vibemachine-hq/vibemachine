@@ -1405,7 +1405,13 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    artifacts **without a run** (`run_id` null, store key `tasks/<task id>/<name>`), linked to the task — images as
    `screenshot`, other files as `attachment` — so retention keeps them while the task is open. `GET
    /tasks/:id/attachments` lists them together with the artifacts runs linked to the task. The drawer UI (VM-148),
-   CLI/MCP by path (VM-149: `vibem task attach`, `task add --attach`, MCP `add_task_attachments` with `{path}` items) and delivery into the workspace of a run on the task (VM-150) build on it.
+   CLI/MCP by path (VM-149: `vibem task attach`, `task add --attach`, MCP `add_task_attachments` with `{path}` items) and delivery to runs build on it: a run whose prompt names a task (its own, or the next actionable one) gets the
+   task's own files (oldest first, within config `attachments` `max_files`/`total_max_mb`) in `run.start.attachments`
+   under `attachments/task-<KEY>/<name>` (git-excluded like message attachments; images also as image input) and a
+   prompt section "Files attached to <KEY>" naming them and anything left out (VM-150, node protocol 26; an older
+   node gets the prompt section only). `vibem next` names a task's files and `vibem task files <KEY> [--dir d]`
+   saves them, for the later tasks of a run. Controllers are told to attach the owner's chat screenshots to the tasks
+   they describe.
 6. **Worktree per run.** The node keeps one bare/mirror clone per repo per project and creates a **separate session
    repo per run** (and per chat/takeover) on `vibem/run-<id>`; removed after merge/retention. No two sessions share a
    working directory or a git dir, which makes parallel runs (M9), chats and takeover safe. Layout (tasks 35, 154,

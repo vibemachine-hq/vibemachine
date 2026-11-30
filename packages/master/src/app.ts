@@ -50,6 +50,7 @@ import {
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
+import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import {
   PreviewSessions,
   registerPreviewHosts,
@@ -1166,6 +1167,25 @@ export async function buildApp({
           gitFor: projectGit,
           ...(runLog ? { runLog } : {}),
           ...(skillService ? { skills: skillService } : {}),
+          // The task's files into the run's workspace and prompt (task VM-150).
+          ...(artifactService
+            ? {
+                taskFiles: taskFilesLoader(
+                  {
+                    list: (task) =>
+                      db.repos.artifacts
+                        .list({ project_id: task.project_id })
+                        .filter((a) => a.run_id === null && a.task_ids.includes(task.id)),
+                    read: async (a) => readArtifact(await artifactService.content(artifactService.load(a.id))),
+                  },
+                  (projectId) =>
+                    resolveConfig({
+                      global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+                      project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+                    }).config.attachments,
+                ),
+              }
+            : {}),
           // A resumed interactive session continues its transcript (task 360).
           ...(transcriptService ? { transcriptSeq: (runId: string) => transcriptService.lastSeq(runId) } : {}),
           log: (msg, data) => app.log.warn(data ?? {}, msg),

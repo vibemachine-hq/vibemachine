@@ -3,6 +3,7 @@ import {
   pathInGlobs,
   MCP_COMMAND_TOOLS,
   resolveConfig,
+  taskAttachmentDir,
   type ConfigOverrides,
   type JsonObject,
   type McpServer,
@@ -28,6 +29,7 @@ import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merg
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
 import { stampHash } from './stamps.js';
+import { sizeLabel } from './attachments.js';
 import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
@@ -72,6 +74,11 @@ export interface NodeRunDispatcherOptions {
   devices?: Pick<DeviceService, 'acquire' | 'release'>;
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
   skills?: Pick<SkillService, 'forRun'>;
+  /**
+   * The files attached to the run's task (task VM-150), within the config `attachments` limits: saved by the node
+   * under `attachments/task-<KEY>/` and named in the prompt; images also go to the CLI as image input.
+   */
+  taskFiles?: (task: Task) => Promise<TaskFiles>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -118,11 +125,17 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   async start(run: Run, opts: { message?: string; attachments?: NodeAttachment[] } = {}): Promise<void> {
     if (!run.node_id) throw new Error('the run has no node');
-    const { payload, context } = this.payload(run);
+    const { payload, context, task } = this.payload(run);
+    // The task's files (task VM-150): into the workspace, named before an interactive first message.
+    const files = task && this.opts.taskFiles ? await this.loadTaskFiles(run, task) : null;
+    if (task && files && (files.files.length || files.skipped)) {
+      payload.prompt = `${payload.prompt.trimEnd()}\n\n${taskFilesNote(task.key, files)}\n`;
+      if (files.files.length) payload.attachments = taskFileAttachments(task.key, files.files);
+    }
     // An interactive session's first user message follows the assembled context (task 360).
     if (opts.message) payload.prompt = `${payload.prompt.trimEnd()}\n\n${opts.message}\n`;
     // Its attachments (task 537) are saved into the workspace by the node; images go to the CLI as image input.
-    if (opts.attachments?.length) payload.attachments = opts.attachments;
+    if (opts.attachments?.length) payload.attachments = [...(payload.attachments ?? []), ...opts.attachments];
     // The prompt as sent, with the run's own id masked so runs of one prompt share the hash (SPEC §17.7);
     // prompt-builder blocks and options join with task 142.
     const promptHash = stampHash(payload.prompt.replaceAll(run.id, '{run}'));
@@ -145,6 +158,20 @@ export class NodeRunDispatcher implements RunDispatcher {
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);
+  }
+
+  /** The task's files; a failure is logged and the run starts without them (the prompt names `vibem task files`). */
+  private async loadTaskFiles(run: Run, task: Task): Promise<TaskFiles> {
+    try {
+      return await this.opts.taskFiles!(task);
+    } catch (err) {
+      this.opts.log?.('loading the task files for a run failed', {
+        run_id: run.id,
+        task: task.key,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return { files: [], skipped: 0 };
+    }
   }
 
   /** The devices the run's tasks require (`requirements.devices` labels), locked for it (task 519). */
@@ -600,7 +627,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     await Promise.all([...this.gitQueue.values()]);
   }
 
-  private payload(run: Run): { payload: NodeRunStartMessage['run']; context: AssembledContext } {
+  private payload(run: Run): { payload: NodeRunStartMessage['run']; context: AssembledContext; task: Task | null } {
     const { repos } = this.opts;
     const project = repos.projects.get(run.project_id);
     if (!project) throw new Error('the run has no project');
@@ -695,7 +722,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       ...((skills) => (skills.length ? { skills } : {}))(this.runSkills(project, run.mode)),
       repos: projectRepos.map(runStartRepo),
     };
-    return { payload, context };
+    return { payload, context, task };
   }
 
   private runSkills(project: Project, mode: Run['mode']): RunSkill[] {
@@ -821,4 +848,54 @@ export function runStartRepo(r: Repo): NodeRunStartMessage['run']['repos'][numbe
     push_allow: r.push_allow,
     push_deny: r.push_deny,
   };
+}
+
+/** A file attached to a task, read for a run on it (task VM-150). */
+export interface TaskFile {
+  name: string;
+  mime: string;
+  kind: 'image' | 'file';
+  size: number;
+  /** The bytes as base64. */
+  data: string;
+  artifact_id: string;
+}
+
+/** A task's files for a run: those within the limits, and how many were left out. */
+export interface TaskFiles {
+  files: TaskFile[];
+  skipped: number;
+}
+
+/** The node attachments of a task's files: `attachments/task-<KEY>/<name>`. */
+export function taskFileAttachments(key: string, files: readonly TaskFile[]): NodeAttachment[] {
+  return files.map((f) => ({
+    path: `${taskAttachmentDir(key)}/${f.name}`,
+    mime: f.mime,
+    kind: f.kind,
+    data: f.data,
+    artifact_id: f.artifact_id,
+  }));
+}
+
+/** What the prompt says about the task's files (task VM-150). */
+export function taskFilesNote(key: string, { files, skipped }: TaskFiles): string {
+  const dir = taskAttachmentDir(key);
+  const lines = [`## Files attached to ${key}`];
+  if (files.length) {
+    lines.push(
+      'The owner attached these files to the task; they are in your workspace (git-excluded, not committed):',
+      ...files.map(
+        (f) =>
+          `- ${dir}/${f.name} (${f.mime}, ${sizeLabel(f.size)})${f.kind === 'image' ? ' — also sent to you as an image' : ''}`,
+      ),
+    );
+  }
+  if (skipped) {
+    lines.push(
+      `${skipped === 1 ? 'One more file is' : `${skipped} more files are`} attached but over the attachment limits of a prompt.`,
+    );
+  }
+  lines.push(`\`vibem task files ${key}\` saves them (again) into ${dir}/; use it for every later task you take too.`);
+  return lines.join('\n');
 }

@@ -6,6 +6,7 @@ import {
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
   PROTOCOL_VERSION,
+  TASK_ATTACHMENTS_PROTOCOL,
   type NodeRunStartMessage,
 } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -92,6 +93,8 @@ describe('run.start time limit by node protocol (task VM-87)', () => {
     await svc.startRun(current.id, RUN);
     expect(sockNew.starts()[0]!.max_run_minutes).toBeNull();
 
+    // A protocol-24 node only connects while the master accepts it (N-1); from protocol 26 on it is cordoned.
+    if (NO_TIME_LIMIT_PROTOCOL - 1 < PROTOCOL_VERSION - 1) return;
     const old = mdb.repos.nodes.create({ name: 'old', arch: 'arm64' });
     const sockOld = new FakeSocket();
     svc.attach(old.id, sockOld);
@@ -100,5 +103,35 @@ describe('run.start time limit by node protocol (task VM-87)', () => {
     await svc.startRun(old.id, RUN);
     await svc.startRun(old.id, { ...RUN, mode: 'dev', max_run_minutes: 120 });
     expect(sockOld.starts().map((r) => r.max_run_minutes)).toEqual([LEGACY_MAX_RUN_MINUTES, 120]);
+  });
+});
+
+describe('run.start task files by node protocol (task VM-150)', () => {
+  it('protocol 26 gets attachments/task-<KEY>/ files; protocol 25 only the message ones', async () => {
+    const att = (path: string) => ({ path, mime: 'text/plain', kind: 'file' as const, data: 'aGk=' });
+    const run = {
+      ...RUN,
+      attachments: [att('attachments/task-VM-7/101500-a.log'), att('attachments/2026-11-30/101500-b.log')],
+    } as NodeRunStartMessage['run'];
+    const current = mdb.repos.nodes.create({ name: 'n26', arch: 'arm64' });
+    const s26 = new FakeSocket();
+    svc.attach(current.id, s26);
+    s26.hello(TASK_ATTACHMENTS_PROTOCOL);
+    await flush();
+    await svc.startRun(current.id, run);
+    expect(s26.starts()[0]!.attachments!.map((a) => a.path)).toEqual([
+      'attachments/task-VM-7/101500-a.log',
+      'attachments/2026-11-30/101500-b.log',
+    ]);
+    const old = mdb.repos.nodes.create({ name: 'n25', arch: 'arm64' });
+    const s25 = new FakeSocket();
+    svc.attach(old.id, s25);
+    s25.hello(TASK_ATTACHMENTS_PROTOCOL - 1);
+    await flush();
+    await svc.startRun(old.id, run);
+    await svc.startRun(old.id, { ...run, attachments: [att('attachments/task-VM-7/101500-a.log')] });
+    const starts = s25.starts();
+    expect(starts[0]!.attachments!.map((a) => a.path)).toEqual(['attachments/2026-11-30/101500-b.log']);
+    expect(starts[1]!.attachments).toBeUndefined();
   });
 });

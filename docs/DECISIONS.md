@@ -1357,3 +1357,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   task is open). They come in as base64 JSON validated exactly like message attachments, so limits and redaction are
   the same everywhere; agents send `{path}` items to MCP `add_task_attachments` and vibem-mcp reads the files (VM-149). There is no inline `attachments` field on create/update: a create plus one attach call keeps the lean controller tool set small. Images become
   `screenshot`, other files `attachment`, so existing kind filters and viewers apply.
+- **2026-11-30 — Task files reach runs at start and on demand (task VM-150).** The master reads the task's own files
+  (not the artifacts runs produced) when it starts a run whose prompt names that task and sends them in
+  `run.start.attachments` under `attachments/task-<KEY>/` (node protocol 26; the master accepts N-1, so protocol-24
+  nodes are now cordoned like any N-2 node). Dev runs pick later tasks themselves with `vibem next`, which names the
+  files, and `vibem task files <KEY>` fetches them — no new node message is needed for those.

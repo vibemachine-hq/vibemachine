@@ -1007,3 +1007,84 @@ describe('interactive sessions (task 360)', () => {
     }
   });
 });
+
+describe('NodeRunDispatcher task files (task VM-150)', () => {
+  const file = (name: string, kind: 'image' | 'file', mime: string) => ({
+    name,
+    mime,
+    kind,
+    size: 2048,
+    data: Buffer.from(name).toString('base64'),
+    artifact_id: '01M8A00000000000000000ART1',
+  });
+
+  it('a run on a task gets its files under attachments/task-<KEY>/ and the prompt names them; images as images', async () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Fix the cart badge' } as never);
+    const asked: string[] = [];
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (node, run) => {
+          sent.push({ node, run });
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      redactor,
+      taskFiles: (t) => {
+        asked.push(t.key);
+        return Promise.resolve({
+          files: [file('101500-badge.png', 'image', 'image/png'), file('101501-cart.log', 'file', 'text/plain')],
+          skipped: 1,
+        });
+      },
+    });
+    await d.start(mkRun({ task_ids: [task.id] } as never));
+    expect(asked).toEqual([task.key]);
+    const msg = sent.at(-1)!.run;
+    expect(msg.attachments!.map((a) => [a.path, a.kind])).toEqual([
+      [`attachments/task-${task.key}/101500-badge.png`, 'image'],
+      [`attachments/task-${task.key}/101501-cart.log`, 'file'],
+    ]);
+    expect(msg.prompt).toContain(`## Files attached to ${task.key}`);
+    expect(msg.prompt).toContain(
+      `- attachments/task-${task.key}/101500-badge.png (image/png, 2 KB) — also sent to you as an image`,
+    );
+    expect(msg.prompt).toContain(`- attachments/task-${task.key}/101501-cart.log (text/plain, 2 KB)`);
+    expect(msg.prompt).toContain('One more file is attached but over the attachment limits');
+    expect(msg.prompt).toContain(`\`vibem task files ${task.key}\``);
+    // The files follow the task block in the prompt.
+    expect(msg.prompt.indexOf('## Files attached')).toBeGreaterThan(msg.prompt.indexOf('## Your task'));
+  });
+
+  it('no files: nothing added; a failing loader is logged and the run still starts', async () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'No files' } as never);
+    const logs: string[] = [];
+    const mk = (taskFiles: () => Promise<{ files: never[]; skipped: number }>) =>
+      new NodeRunDispatcher({
+        repos: mdb.repos,
+        nodes: {
+          startRun: (node, run) => {
+            sent.push({ node, run });
+            return Promise.resolve();
+          },
+          stopRun: () => Promise.resolve(true),
+        },
+        runs,
+        tokens,
+        events,
+        redactor,
+        taskFiles,
+        log: (m) => logs.push(m),
+      });
+    await mk(() => Promise.resolve({ files: [], skipped: 0 })).start(mkRun({ task_ids: [task.id] } as never));
+    expect(sent.at(-1)!.run.attachments).toBeUndefined();
+    expect(sent.at(-1)!.run.prompt).not.toContain('Files attached');
+    await mk(() => Promise.reject(new Error('store down'))).start(mkRun({ task_ids: [task.id] } as never));
+    expect(sent.at(-1)!.run.prompt).not.toContain('Files attached');
+    expect(logs).toContain('loading the task files for a run failed');
+  });
+});
