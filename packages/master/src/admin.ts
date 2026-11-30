@@ -34,9 +34,10 @@ const USAGE = `usage (local admin, run inside the master container: docker exec 
       --keep-sessions. Works without the old password; recorded in the activity log as ${ADMIN_ACTOR}.
   vibem-master token create [--name NAME] [--scope owner] [--expires-at ISO]
       Creates an API token and prints its secret once (stdout). Default name "admin@local", scope "owner".
-  vibem-master doctor [--json]
+  vibem-master doctor [--fix] [--json]
       Self-test of the data dir without a running master: disk, backups, permissions, the database (read-only:
-      integrity, migrations, stored nodes and accounts) and TLS certificates. Exit 1 when a check fails.`;
+      integrity, migrations, stored nodes and accounts) and TLS certificates. Exit 1 when a check fails.
+      --fix applies the safe local fixes (data dir permissions), lists the rest with their hints and checks again.`;
 
 export function isAdminCommand(arg: string | undefined): boolean {
   return arg === '--help' || arg === 'help' || (ADMIN_COMMANDS as readonly string[]).includes(arg ?? '');
@@ -72,7 +73,7 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
   let db: MasterDatabase | undefined;
   try {
     if (command === 'doctor') {
-      const unknown = rest.find((a) => a !== '--json');
+      const unknown = rest.find((a) => a !== '--json' && a !== '--fix');
       if (unknown) {
         io.err(`error: unknown option ${unknown}\n${USAGE}`);
         return 64;

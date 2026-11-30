@@ -1303,3 +1303,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   are now unique per project / among global schedules (409 on create and rename) because the CLI addresses them by
   name; existing duplicates stay until renamed. Automations are addressed by id only, so their names stay non-unique.
   The CLI resolves old names via `GET /activity` (owner and controller tokens, the only ones these commands accept).
+- **2026-11-30 — Diagnose with controller through the probe and the existing confirmations (task VM-30).** The
+  diagnostic session is the global controller's own session: `POST /diagnose` (owner) sends it a brief (subject,
+  related self-test results, node state, recent events, log tail); no separate node-scoped session kind. Root access to
+  a machine goes only through its provisioning probe (matched by name/hostname, a diagnostic probe session per call,
+  every command audited as `probe.exec`): `POST /diagnostics/inspect` runs reading commands only (the provisioning
+  inspection allowlist) without approval; `POST /diagnostics/fix` is a destructive route, so the owner approves the
+  exact plan via the task-147 confirmation (409 → inbox → repeat with `X-Vibem-Confirm`). A step the provisioning guard
+  classes as network (SSH/VPN/firewall), disk or kernel/bootloader must be a plan of its own (422
+  `danger_needs_own_plan`, checked before an approval is raised), which makes the approval per step. A machine without
+  a probe gets 409 `no_probe` with the bootstrap hint (probes are removed once a machine became a node, task 511). The
+  route registry now validates a request (and a route's own pre-check) before asking for a confirmation, so invalid
+  calls never raise approval items. `vibem-master doctor --fix` only fixes data-dir permissions (the one local fix that
+  is safe without the master) and lists the rest.

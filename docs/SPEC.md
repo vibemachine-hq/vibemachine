@@ -2254,7 +2254,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   and exits 1 when a check fails. `vibem-master doctor [--json]` (local admin, inside the master container) runs the
   checks that need no running master — disk, backups, permissions, the database opened read-only (integrity,
   migrations, the stored nodes and accounts), TLS files — next to a running master or with it stopped; it writes
-  nothing (`--fix` is not implemented yet).
+  nothing (`--fix`: see below).
 - **"Diagnose with controller"** button on any failing check, node, run or job: starts a diagnostic session of the
   **global controller** (or a node-scoped session) with read access to master/node logs, journal, container logs, run
   transcripts and the self-test results. It explains the cause and proposes a **fix plan**; applying fixes is an
@@ -2262,6 +2262,18 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   (SSH/VPN/network) or the bootloader without explicit per-step approval. After fixes, the self-test re-runs and the
   result is attached to the session. The master's own failures that prevent sessions (e.g. DB unavailable) fall back to a
   local `vibem-master doctor --fix` CLI with the same checks.
+  *Implementation (task VM-30):* \`POST /diagnose {kind: check|node|run|job, id, node_id?, note?}\` (owner; buttons on
+  failing checks in Settings → Diagnostics and the node card, the node page, failed runs and failed jobs) sends the
+  global controller a brief: the subject, related self-test results, the node's heartbeat facts and probe, recent
+  events and the run/job log tail; the chat opens. The controller reads logs through the existing routes and the
+  machine through \`POST /diagnostics/inspect\` (reading commands only, as root through the machine's connected probe,
+  audited) and applies a plan with \`POST /diagnostics/fix {node|probe, reason, steps[{title, command}]}\`: destructive,
+  so the owner approves the exact plan; a step changing remote access, disks or the kernel/bootloader must be a plan of
+  its own (one approval per such step). The steps run in order (stop at the first failure), then the self-test re-runs
+  (trigger \`fix\`) and is returned to the controller, or posted to its session when the owner applied the plan. CLI:
+  \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`).
+  \`vibem-master doctor --fix\` makes the data dir private again (go-rwx), lists the remaining problems with their hints
+  and re-runs the checks.
 
 ### 17.38 Schedules (task 104)
 Cron-like recurring actions, per project or global: "every night at 3 start a test run", "every Monday create a task to

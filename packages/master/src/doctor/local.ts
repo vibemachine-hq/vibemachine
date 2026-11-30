@@ -2,9 +2,13 @@
  * `vibem-master doctor` (SPEC §17.37, task VM-122): the self-test without a running master — for when the master
  * itself is down (no API, a broken or locked database). It reads the data dir directly: disk space, backups,
  * permissions, the database file (opened read-only: integrity, migrations, then nodes and accounts as last stored)
- * and the TLS certificates. Never migrates, never takes the master lock, writes nothing.
+ * and the TLS certificates. Never migrates, never takes the master lock, writes nothing — except `--fix` (task VM-30,
+ * the fallback of "Diagnose with controller" when the master cannot start a session): it applies the local fixes that
+ * are safe without the master (data dir permissions: `go-rwx` on the data dir, the database and `secrets/`, `tls/`,
+ * `backups/` recursively; symlinks are not followed), lists what it cannot fix with each hint, and runs the checks
+ * again.
  */
-import { existsSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { VERSION, type DoctorCheck, type DoctorReport, type DoctorStatus } from '@vibem/shared';
@@ -45,12 +49,64 @@ function databaseUnusable(dbPath: string, error: string): DoctorCheckDef {
   };
 }
 
+/** Removes group/other access below `path` (no symlinks followed); returns the paths changed. */
+export function privatize(path: string, recursive: boolean): string[] {
+  const changed: string[] = [];
+  const walk = (p: string, depth: number) => {
+    let st;
+    try {
+      st = lstatSync(p);
+    } catch {
+      return;
+    }
+    if (st.isSymbolicLink()) return;
+    if (st.mode & 0o077) {
+      chmodSync(p, st.mode & 0o700);
+      changed.push(p);
+    }
+    if (recursive && st.isDirectory() && depth < 20) for (const name of readdirSync(p)) walk(join(p, name), depth + 1);
+  };
+  walk(path, 0);
+  return changed;
+}
+
+/** `vibem-master doctor --fix`: the safe local fixes, then the checks again (their report and exit code). */
+async function fixLocally(args: string[], io: LocalDoctorIo): Promise<{ code: number; report: DoctorReport }> {
+  const rest = args.filter((a) => a !== '--fix');
+  const first = await runLocalDoctor([...rest.filter((a) => a !== '--json'), '--quiet'], io);
+  const env = loadEnv(io.env);
+  const lines: string[] = [];
+  for (const c of first.report.checks.filter((x) => x.status !== 'ok')) {
+    if (c.id === 'permissions') {
+      const changed = [
+        ...privatize(env.dataDir, false),
+        ...(env.dbPath !== ':memory:' && existsSync(env.dbPath) ? privatize(env.dbPath, false) : []),
+        ...['secrets', 'tls', 'backups'].flatMap((d) => privatize(join(env.dataDir, d), true)),
+      ];
+      const owner = process.getuid?.();
+      const foreign = owner !== undefined && statSync(env.dataDir).uid !== owner;
+      lines.push(
+        `fixed: ${c.title}: removed group/other access from ${changed.length} path${changed.length === 1 ? '' : 's'}${foreign ? ' (ownership needs root: run the chown of the hint)' : ''}`,
+      );
+    } else {
+      lines.push(`not fixable here: ${c.title}${c.node_name ? ` (${c.node_name})` : ''} — ${c.fix ?? c.detail}`);
+    }
+  }
+  if (!rest.includes('--json')) {
+    io.out(lines.length ? lines.join('\n') : 'nothing to fix');
+    io.out('');
+  }
+  return runLocalDoctor(rest, io);
+}
+
 /** Runs the local checks; returns the report (also printed unless `--json` prints it as JSON) and the exit code. */
 export async function runLocalDoctor(
   args: string[],
   io: LocalDoctorIo,
 ): Promise<{ code: number; report: DoctorReport }> {
+  if (args.includes('--fix')) return fixLocally(args, io);
   const json = args.includes('--json');
+  const quiet = args.includes('--quiet');
   const now = io.now ?? Date.now;
   const env = loadEnv(io.env);
   const dbPath = env.dbPath === ':memory:' ? null : env.dbPath;
@@ -110,6 +166,7 @@ export async function runLocalDoctor(
       counts,
       checks,
     };
+    if (quiet) return { code: status === 'fail' ? 1 : 0, report };
     if (json) io.out(JSON.stringify(report, null, 2));
     else {
       io.out(`local self-test of ${env.dataDir} (the master's own view: vibem doctor)`);

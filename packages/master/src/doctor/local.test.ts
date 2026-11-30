@@ -97,8 +97,27 @@ describe('vibem-master doctor', () => {
     expect(await runAdmin(['doctor', '--json'], io)).toBe(1);
     const report = JSON.parse(out.join('\n')) as DoctorReport;
     expect(report).toMatchObject({ trigger: 'manual', status: 'fail' });
-    expect(await runAdmin(['doctor', '--fix'], io)).toBe(64);
-    expect(err.join('\n')).toContain('unknown option --fix');
+    expect(await runAdmin(['doctor', '--repair'], io)).toBe(64);
+    expect(err.join('\n')).toContain('unknown option --repair');
     expect(readFileSync(join(dir, 'vibemachine.db')).length).toBeGreaterThan(0);
+  });
+
+  it('--fix (VM-30): makes the data dir private again, lists what it cannot fix, and checks again', async () => {
+    seed();
+    mkdirSync(join(dir, 'secrets'), { mode: 0o700 });
+    writeFileSync(join(dir, 'secrets', 'key'), 'x', { mode: 0o600 });
+    chmodSync(join(dir, 'secrets', 'key'), 0o644);
+    chmodSync(join(dir, 'secrets'), 0o755);
+    chmodSync(join(dir, 'vibemachine.db'), 0o644);
+    const before = await doctor();
+    expect(before.report.checks.find((c) => c.id === 'permissions')?.status).toBe('fail');
+    const { report, text } = await doctor(['--fix']);
+    expect(text).toMatch(/fixed: Data dir permissions: removed group\/other access from \d+ paths/);
+    expect(text).toMatch(/not fixable here: Node connection \(pi\) — Check the machine/);
+    expect(report.checks.find((c) => c.id === 'permissions')?.status).toBe('ok');
+    expect(statSync(join(dir, 'secrets', 'key')).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, 'secrets')).mode & 0o777).toBe(0o700);
+    // Nothing left to fix: the second --fix changes nothing.
+    expect((await doctor(['--fix'])).text).not.toContain('fixed:');
   });
 });
