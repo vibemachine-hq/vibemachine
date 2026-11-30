@@ -679,12 +679,13 @@ const health = (key, title, context, urgency, status = 'open', extra = {}) => {
   if (status !== 'open' || extra.muted_until) r.inbox.update(it.id, { status, ...extra });
   return it;
 };
+// `master-down` never resolves itself (the master's self-test would resolve a seeded `doctor:` item of a fake node).
 health(
-  'doctor:node.runtime@01JDEMONODE0000000000000002',
-  'Container runtime (pi5-node-2): failing',
-  'docker info failed: Cannot connect to the Docker daemon at unix:///var/run/docker.sock.\n\nFix: start Docker on ' +
-    'the node (systemctl start docker).\n\nSeen on 2 checks in a row by the health watch; this item resolves itself ' +
-    'once the check passes again.',
+  'master-down',
+  'The master was unreachable for 12 min',
+  'Nodes could not reach the master — the process, its database or the network was down — so the inbox and the ' +
+    "master's notifications were unavailable meanwhile. The nodes alerted on their own.\n\n" +
+    '- pi5-node-2: 03:12–03:24 (alerted via ntfy)',
   'urgent',
 );
 health(

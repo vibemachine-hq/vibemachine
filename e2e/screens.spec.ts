@@ -1231,7 +1231,7 @@ test('inbox: system health — shell badge, recovered and muted in the archive, 
   await badge.click();
   await expect(page).toHaveURL(/\/inbox\?type=health/);
   await settle(page);
-  await expect(page.getByText('Container runtime (pi5-node-2): failing')).toBeVisible();
+  await expect(page.getByText('The master was unreachable for 12 min')).toBeVisible();
   await check(page, w, info, 'inbox-health-open');
 
   await page.goto(`${base()}/inbox?type=health&view=archive`);
@@ -1241,7 +1241,7 @@ test('inbox: system health — shell badge, recovered and muted in the archive, 
   await check(page, w, info, 'inbox-health-archive');
 
   const items = await api<{ items: { id: string; title: string }[] }>(page, '/inbox?status=open&type=health');
-  const target = items.items.find((i) => i.title.startsWith('Container runtime'))!;
+  const target = items.items.find((i) => i.title.startsWith('The master was unreachable'))!;
   // Muting is mocked so the seeded item (and the badge other specs see) stays open: after Mute, the item reads muted.
   let mutedItem: Record<string, unknown> | null = null;
   await page.route(`**/api/v1/inbox/${target.id}/mute`, async (r) => {
@@ -1262,7 +1262,7 @@ test('inbox: system health — shell badge, recovered and muted in the archive, 
   await page.goto(`${base()}/inbox?type=health&item=${target.id}`);
   await settle(page);
   const section = page.locator('section:has(> h3:text-is("Mute this check"))');
-  await expect(section).toContainText('doctor:node.runtime@');
+  await expect(section).toContainText('master-down');
   await check(page, w, info, 'inbox-health-detail');
   await section.getByRole('combobox').selectOption({ label: '4 hours' });
   await section.getByRole('button', { name: 'Mute' }).click();
