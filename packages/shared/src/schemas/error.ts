@@ -33,6 +33,11 @@ export const ERROR_CODES = [
    * (409, task VM-88): `details {review, threshold}`; finish the current task and end the run.
    */
   'review_queue_full',
+  /**
+   * A work run with less than `modes.<mode>.min_minutes_for_new_task` left asked for a task it has not claimed (409,
+   * task VM-84): `details {minutes_left, threshold}`; finish and hand over the tasks it has, then end the run.
+   */
+  'too_late_in_run',
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
 ] as const;

@@ -97,6 +97,10 @@ describe('NodeRunDispatcher', () => {
       expect.objectContaining({ name: 'workspace', role: 'workspace', remote: 'http://git/a.git' }),
     ]);
     expect(msg.prompt).toContain(`## Your task: ${task.key} — Add a README`);
+    // Task VM-84: the checkpoint-handoff rule and the run's deadline (limit 120 min, margin 30 min).
+    expect(msg.prompt).toContain('Keep the handoff current: after every commit and before every long');
+    expect(msg.prompt).toMatch(/Time limit: 120 min — this run ends at \d{4}-\d\d-\d\dT\d\d:\d\dZ/);
+    expect(msg.prompt).toContain('Take no new task with less than 30 min left');
     expect(mdb.repos.events.list({ type: 'run.context' })[0]?.data).toMatchObject({ dropped: [] });
     expect(JSON.stringify({ ...msg, context: undefined })).not.toMatch(/vbm_|token/i);
     expect(mdb.repos.runs.get(run.id)?.status).toBe('starting');

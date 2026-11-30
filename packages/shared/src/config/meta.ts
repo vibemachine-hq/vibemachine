@@ -258,6 +258,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: minutes,
       unit: 'min',
     },
+    'modes.*.min_minutes_for_new_task': {
+      label: 'No new task in the last … ({1} runs)',
+      description:
+        'A {1} run with fewer minutes than this left before its run length takes no new task: it finishes and hands ' +
+        'over the ones it has, so a time-out never cuts off a task without its handoff. At most a quarter of the run ' +
+        'length applies; 0 = no such rule.',
+      control: minutes,
+      unit: 'min',
+      related: ['modes.{1}.max_run_minutes'],
+    },
     'controller.provider': {
       label: 'Controller provider',
       description:

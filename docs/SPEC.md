@@ -529,6 +529,8 @@ modes:
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
+# min_minutes_for_new_task (task VM-84; defaults dev 30, test 15, merge 0): no new task with less left, at most a
+#   quarter of max_run_minutes
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
 alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
 require_test_verification: true
@@ -979,6 +981,13 @@ event's `data.placement`.
   interactive session gets `CLAUDE_CONFIG_DIR`/`CODEX_HOME` in its kept session dir (`sessions/<id>/<provider>-config`,
   removed with the session), so a resume finds the history (task 404).
   **No wall-clock limit** (owner decision, task VM-87): controller and chat sessions never time out —
+  **Handing over before the limit** (task VM-84, part A): a work run's prompt says when it ends (run context: "Time
+  limit: N min — this run ends at <UTC time>", computed at dispatch) and that it keeps its tasks' handoffs current —
+  after every commit and before every long step (gate, builds, e2e, image builds): done with SHAs, left, how to
+  verify, gate status. With less than `modes.<mode>.min_minutes_for_new_task` left (capped at a quarter of the limit;
+  the owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
+  `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. Parts B–D (time-left message,
+  richer automatic handoff, limit and config drift in the run view) are tasks VM-169–VM-171.
   `modes.*.max_run_minutes` applies to work runs only (dev/test/merge and taken-over runs); `run.start` of a controller
   or chat carries `max_run_minutes: null`, also on resume, and the node arms no timer. A session ends only on Fresh
   context (manual, or the automatic refresh at `controller.refresh_after_tokens`), the owner's Stop (or an explicit

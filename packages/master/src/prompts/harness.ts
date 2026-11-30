@@ -72,6 +72,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '1f0ac075f5f23ba849026c47ad744d03d9060830e4f0e8350cf20cca9d57e1e7', // task VM-88 (end the run at a full review queue)
     '53893421315aacd715952dbf6e9b8c2cd6fff62bd600e559d5ff04f51032bb4e', // task VM-89 (package caches persist per project)
     '86928932b7ae6d23261b29b62df863d059d0f502cbb80d3a5e9d181dcd67806d', // task VM-113 (owner checks: wait-owner)
+    '18a98ee9deeb4d53d4e555f45fc620aa4b92181f63db6c010441c46d2231b54d', // task VM-84 (checkpoint handoffs, no new task near the deadline)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -81,6 +82,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '9e5e28fbec441bd6c2010ab76a6c1e99c0117f44ad769ae03fe405da2ecaea4b', // task 532 (verify the whole review queue)
     '7a9dfd6b7b56274c4a8687bf14e71b7d5f1f2aff397c8a6e7684390bfc6b788b', // task VM-89 (package caches persist per project)
     '6fb5588294a5e7ce467cb38abd595f22d3ccda667864f7818b677d61f30e12a5', // task VM-113 (owner checks: wait-owner)
+    '4c694b69d2140909083f0a82a776040b1e3dc42ef53d02e943a91f81f0e57d09', // task VM-84 (checkpoint handoffs, no new task near the deadline)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -88,6 +90,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '1a6f8febd0f783d3c52dca2915382ffaca2f3cfffc9d09da919be92b40c9aea9', // task 54
     '27e2c9f486b5eacb12c7b3517268f01e2a163494c51627ab489b63a9f7c2823e', // task 53
     'd781758560090ff93f4042a12fe89c9787448304e49b7b6f87a216b4ac557592', // task VM-89 (package caches persist per project)
+    'eca8244d2f21b57759c1dc5ea7afbd7e7cf02a1713a7304bde017726c29ceba6', // task VM-84 (checkpoint handoffs, no new task near the deadline)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

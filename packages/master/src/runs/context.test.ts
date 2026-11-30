@@ -2,7 +2,7 @@
 // answers on it, clipped so the queue fits the budget.
 import type { InboxItem, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { assembleContext } from './context.js';
+import { assembleContext, deadlineLine } from './context.js';
 
 const task = (key: string, over: Partial<Task> = {}): Task =>
   ({
@@ -85,5 +85,19 @@ describe('test run queue (task VM-140)', () => {
     expect(line.endsWith('…')).toBe(true);
     const answer = ctx.prompt.split('\n').find((l) => l.includes('→ yyy'))!;
     expect(answer.length).toBeLessThan(320);
+  });
+});
+
+describe('run deadline in the run context (task VM-84)', () => {
+  it('names the limit, the end time in UTC and the no-new-task margin; work runs only', () => {
+    const deadline = { at: '2026-11-30T15:33:07.123Z', limit_minutes: 120, min_minutes_for_new_task: 30 };
+    expect(deadlineLine(deadline)).toBe(
+      'Time limit: 120 min — this run ends at 2026-11-30T15:33Z (UTC; `date -u` shows the time now). Take no new ' +
+        'task with less than 30 min left: finish, hand over, write the summary.',
+    );
+    expect(deadlineLine({ ...deadline, min_minutes_for_new_task: 0 })).not.toMatch(/no new task/);
+    const ctx = assembleContext({ ...base, task: null, budgetTokens: 4000, deadline });
+    expect(ctx.prompt).toContain('this run ends at 2026-11-30T15:33Z');
+    expect(assembleContext({ ...base, task: null, budgetTokens: 4000 }).prompt).not.toContain('Time limit:');
   });
 });

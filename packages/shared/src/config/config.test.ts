@@ -32,18 +32,21 @@ describe('defaults', () => {
       model: 'claude-opus-5-5',
       effort: 'medium',
       max_run_minutes: 120,
+      min_minutes_for_new_task: 30,
     });
     expect(c.modes.test).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 60,
+      min_minutes_for_new_task: 15,
     });
     expect(c.modes.merge).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 30,
+      min_minutes_for_new_task: 0,
     });
     expect(c.controller).toEqual({
       provider: 'claude',
@@ -185,6 +188,7 @@ describe('resolveConfig layering and provenance', () => {
       model: 'claude-sonnet-5-5',
       effort: 'max',
       max_run_minutes: 120,
+      min_minutes_for_new_task: 30,
     });
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20 },

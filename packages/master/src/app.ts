@@ -1823,7 +1823,7 @@ export async function buildApp({
           new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
           taskService,
         );
-        registerTaskRoutes(api, { repos: db.repos }, taskService);
+        registerTaskRoutes(api, { repos: db.repos, now }, taskService);
         // Environments and deployments (SPEC §17.12, task 160): deploy actions run like automation scripts.
         const deployments = jobs
           ? new DeploymentService({

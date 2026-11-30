@@ -45,6 +45,11 @@ export interface ContextSection {
 
 export interface ContextInput {
   run: { id: string; mode: string };
+  /**
+   * Work runs (task VM-84): the time limit and when it ends (from the dispatch), and the "no new task" margin — the
+   * run context names the deadline so the agent can plan its tasks and hand over in time.
+   */
+  deadline?: { at: string; limit_minutes: number; min_minutes_for_new_task: number } | undefined;
   project: { name: string; slug: string; kind?: 'product' | 'workshop' };
   /** Body of the mode's harness prompt; null → a minimal built-in instruction. */
   harness: string | null;
@@ -156,6 +161,17 @@ export function relevantMemory(memory: readonly Memory[], task: Task | null): Me
     .map((x) => x.m);
 }
 
+/** The run context's deadline line (task VM-84). */
+export function deadlineLine(d: NonNullable<ContextInput['deadline']>): string {
+  const at = d.at.replace(/:\d\d(\.\d+)?Z$/, 'Z');
+  return (
+    `Time limit: ${d.limit_minutes} min — this run ends at ${at} (UTC; \`date -u\` shows the time now).` +
+    (d.min_minutes_for_new_task > 0
+      ? ` Take no new task with less than ${d.min_minutes_for_new_task} min left: finish, hand over, write the summary.`
+      : '')
+  );
+}
+
 export function assembleContext(input: ContextInput): AssembledContext {
   const parts: string[] = [];
   const sections: ContextSection[] = [];
@@ -179,6 +195,7 @@ export function assembleContext(input: ContextInput): AssembledContext {
   const dropped: string[] = [];
   const run =
     `## Run context\n${input.run.mode} run ${input.run.id} of project "${input.project.name}" (${input.project.slug}).` +
+    (input.deadline ? `\n${deadlineLine(input.deadline)}` : '') +
     (input.project.kind === 'workshop' ? `\n${WORKSHOP_NOTE}` : '');
   add('run', run);
   left -= estimateTokens(run);

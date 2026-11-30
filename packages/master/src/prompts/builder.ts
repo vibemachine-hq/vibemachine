@@ -29,6 +29,10 @@ it may be killed at any moment.
   You cannot push: the node pushes this run's branch afterwards and VibeMachine merges it.
 - Before you leave a task, write its handoff: what is done, what is left, how to verify, traps. Before you finish,
   write the run summary: \`vibem summary "<what moved, what is open, what comes next>"\`.
+- The run ends at its time limit (see Run context). Keep the handoff current: after every commit and before every long
+  step (full gate, builds, e2e, image builds) update it with \`vibem handoff <KEY>\` — done (with commit SHAs), left,
+  how to verify, gate status. Near the limit take no new task (\`vibem next\` then answers \`too_late_in_run\`):
+  finish, hand over and write the run summary.
 - Ask the owner only when you cannot continue without them: options and a default. Otherwise pick the most
   reasonable option, record it with \`vibem assume\` and go on.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file

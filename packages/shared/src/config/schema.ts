@@ -114,6 +114,11 @@ function build() {
     model: z.string().min(1),
     effort: z.enum(EFFORTS),
     max_run_minutes: z.number().int().positive(),
+    /**
+     * Task VM-84: with fewer minutes than this left before the run's limit, `task next`/`task start` of a new task
+     * answer 409 `too_late_in_run` (the run finishes and hands over its own tasks instead); 0 = never.
+     */
+    min_minutes_for_new_task: z.number().int().min(0).max(1440),
   });
   const labels = z.record(z.string(), z.string());
   const count = z.number().int().positive();
@@ -660,9 +665,27 @@ export const DEFAULT_EGRESS_ALLOW: string[] = [
 
 export const DEFAULT_CONFIG: Config = {
   modes: {
-    dev: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', max_run_minutes: 120 },
-    test: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low', max_run_minutes: 60 },
-    merge: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low', max_run_minutes: 30 },
+    dev: {
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'medium',
+      max_run_minutes: 120,
+      min_minutes_for_new_task: 30,
+    },
+    test: {
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'low',
+      max_run_minutes: 60,
+      min_minutes_for_new_task: 15,
+    },
+    merge: {
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'low',
+      max_run_minutes: 30,
+      min_minutes_for_new_task: 0,
+    },
   },
   controller: {
     provider: 'claude',

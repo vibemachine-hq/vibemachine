@@ -1,0 +1,74 @@
+/**
+ * No new task near the deadline (task VM-84): a work run (dev/test/merge) with fewer than
+ * `modes.<mode>.min_minutes_for_new_task` minutes left before its time limit takes no new task — `task next` and
+ * `task start` of one it has not claimed answer 409 `too_late_in_run` with the minutes left; its own tasks stay
+ * allowed, so it finishes and hands them over instead of being cut off mid-task by the time-out.
+ */
+import { resolveConfig, WORK_MODES, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+
+type WorkMode = (typeof WORK_MODES)[number];
+const isWork = (mode: string): mode is WorkMode => (WORK_MODES as readonly string[]).includes(mode);
+
+export interface RunDeadline {
+  /** When the run's time limit ends (ms). */
+  at: number;
+  /** The effective limit (min): the owner's live change (`control.max_run_minutes`) or the mode's config. */
+  limit_minutes: number;
+  /**
+   * No new task with fewer minutes left (0 = never): `modes.<mode>.min_minutes_for_new_task`, at most a quarter of the
+   * limit, so a short run length never blocks a run's first tasks.
+   */
+  min_minutes_for_new_task: number;
+}
+
+/** The deadline of a started work run, or null (not started, interactive, invalid config). */
+export function runDeadline(
+  repos: object,
+  project: Project,
+  run: Pick<Run, 'mode' | 'started_at' | 'control'>,
+): RunDeadline | null {
+  if (!isWork(run.mode) || !run.started_at) return null;
+  let mode;
+  try {
+    mode = resolveConfig({
+      global: ((repos as Partial<Pick<Repositories, 'config'>>).config?.get()?.data ?? {}) as ConfigOverrides,
+      project: project.config_overrides as ConfigOverrides,
+    }).config.modes[run.mode];
+  } catch {
+    return null; // an invalid config never blocks work
+  }
+  const limit = run.control?.max_run_minutes ?? mode.max_run_minutes;
+  return {
+    at: Date.parse(run.started_at) + limit * 60_000,
+    limit_minutes: limit,
+    min_minutes_for_new_task: Math.min(mode.min_minutes_for_new_task, Math.floor(limit / 4)),
+  };
+}
+
+/**
+ * 409 `too_late_in_run` when a work run near its deadline asks for a task it has not claimed (`taskId`; null = `task
+ * next` found none of its own).
+ */
+export function checkRunDeadline(
+  repos: object,
+  project: Project,
+  run: Pick<Run, 'mode' | 'started_at' | 'control' | 'task_ids'> | undefined,
+  taskId: string | null,
+  now: number = Date.now(),
+): void {
+  if (!run) return;
+  if (taskId !== null && run.task_ids.includes(taskId)) return;
+  const d = runDeadline(repos, project, run);
+  if (!d || d.min_minutes_for_new_task === 0) return;
+  const left = Math.max(0, Math.floor((d.at - now) / 60_000));
+  if (left >= d.min_minutes_for_new_task) return;
+  throw new HttpError(
+    409,
+    'too_late_in_run',
+    `${left} min left in this run (no new task with less than ${d.min_minutes_for_new_task} min): finish and hand ` +
+      'over the tasks you have, write the run summary and end the run',
+    { minutes_left: left, threshold: d.min_minutes_for_new_task },
+  );
+}

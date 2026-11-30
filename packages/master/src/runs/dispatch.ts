@@ -649,6 +649,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       project,
       config.context.dynamic_budget_tokens,
       config.prompt_builder.test.max_tasks,
+      INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode],
     );
     // Worktree context providers on the node (task 164): repo map + code search for the task's terms.
     const { repo_map_tokens, code_search_tokens } = config.context;
@@ -756,6 +757,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     project: Project,
     budget: number,
     testMaxTasks = 10,
+    limits: { max_run_minutes: number; min_minutes_for_new_task: number } | null = null,
   ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
     const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
@@ -791,6 +793,19 @@ export class NodeRunDispatcher implements RunDispatcher {
         : [];
     const assembled = assembleContext({
       run: { id: run.id, mode: run.mode },
+      // The run starts right after this: its deadline is now + the mode's limit (task VM-84).
+      ...(limits
+        ? {
+            deadline: {
+              at: new Date(this.now() + limits.max_run_minutes * 60_000).toISOString(),
+              limit_minutes: limits.max_run_minutes,
+              min_minutes_for_new_task: Math.min(
+                limits.min_minutes_for_new_task,
+                Math.floor(limits.max_run_minutes / 4),
+              ),
+            },
+          }
+        : {}),
       project,
       harness,
       mergeRules: mergeRules ?? null,

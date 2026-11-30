@@ -2,6 +2,7 @@ import { filterKinds, routes, TASK_FILTERS, type TaskAction } from '@vibem/share
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { TaskService } from '../tasks/index.js';
+import { checkRunDeadline } from '../tasks/deadline.js';
 import { checkReviewGate } from '../tasks/review-gate.js';
 import { actorOf } from './actor.js';
 import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
@@ -22,7 +23,12 @@ type ActionRoute = (typeof routes)[
   | 'cancelTask'];
 
 /** Tasks API (API.md "Tasks and milestones"): CRUD, status actions per role, handoff, assumptions, bulk. */
-export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, service: TaskService): void {
+export function registerTaskRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps & { now?: () => number },
+  service: TaskService,
+): void {
+  const now = deps.now ?? Date.now;
   const project = (ref: string) => {
     const p = deps.repos.projects.resolve(ref);
     if (!p) throw HttpError.notFound('project not found');
@@ -73,6 +79,10 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
     if (runId && mode === 'dev') {
       checkReviewGate(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task?.id ?? null);
     }
+    // Near its deadline a run takes no new task (task VM-84); its own ones it finishes.
+    if (runId && next.task) {
+      checkRunDeadline(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task.id, now());
+    }
     return next;
   });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
@@ -95,11 +105,15 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
     registerRoute<ActionRoute>(api, route, deps, ({ params, body, principal, expectVersion }) => {
       const task = expectVersion(service.load(params.id));
       const grant = principal?.grant;
-      // A dev run at a full review queue starts no new task (task VM-88); its own ones it finishes.
+      // A dev run at a full review queue (task VM-88) or near its deadline (task VM-84) starts no new task; its own
+      // ones it finishes.
       if (name === 'start' && grant?.kind === 'run') {
         const run = deps.repos.runs.get(grant.run);
         const project = deps.repos.projects.get(task.project_id);
-        if (project) checkReviewGate(deps.repos, project, run ?? undefined, task.id);
+        if (project) {
+          checkReviewGate(deps.repos, project, run ?? undefined, task.id);
+          checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
+        }
       }
       return service.act(task, name, who(principal), body.note);
     });
