@@ -56,12 +56,19 @@ export interface DeploymentServiceDeps {
    * note why, so it cannot be approved afterwards.
    */
   closeApproval?: (itemId: string, why: string, actor: string) => void;
-  /** Opens a non-blocking inbox item about a failed deployment. */
-  reportFailure: (input: { project_id: string; title: string; context: string }) => void;
+  /**
+   * Opens a `health` item about a failed deployment (task VM-166): one per environment and failure episode (`key`,
+   * {@link deployFailureKey}); {@link resolveFailure} ends it when a later deployment there succeeds.
+   */
+  reportFailure: (input: { project_id: string; key: string; title: string; context: string }) => void;
+  resolveFailure?: (key: string, note: string) => void;
   fetch?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
+
+/** Key of an environment's "deployment failed" health item (task VM-166). */
+export const deployFailureKey = (environmentId: string) => `deploy:${environmentId}`;
 
 export class DeploymentService {
   private readonly now: () => number;
@@ -321,6 +328,11 @@ export class DeploymentService {
           ended_at: this.iso(),
         })!;
         this.publishDeployment('deployment.succeeded', done, 'system', `${env.name} deployed`);
+        try {
+          this.deps.resolveFailure?.(deployFailureKey(env.id), `deployment ${d.id} succeeded`);
+        } catch {
+          // the deployment still succeeded
+        }
         return { deployment_id: d.id, commits: res.commits } as JsonObject;
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
@@ -346,6 +358,7 @@ export class DeploymentService {
     try {
       this.deps.reportFailure({
         project_id: d.project_id,
+        key: deployFailureKey(d.environment_id),
         title: `Deployment of ${project?.slug ?? 'the project'} to ${d.environment} failed`,
         context:
           `Deployment ${d.id} (${env ? `\`${env.deploy.command}\`` : 'environment removed'}) failed:\n\n${message}` +

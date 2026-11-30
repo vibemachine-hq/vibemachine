@@ -369,13 +369,20 @@ describe('automations API + outbox (task 159)', () => {
         await app.outbox!.idle();
       }
       expect(failures()).toHaveLength(1);
-      expect(failures()[0]).toMatchObject({ title: 'Automation hook-fail failed (3 times)', blocking: false });
+      expect(failures()[0]).toMatchObject({
+        title: 'Automation hook-fail failed (3 times)',
+        blocking: false,
+        type: 'health',
+        dedup_key: `failure:automation:${rule.id}`,
+      });
+      const failureId = failures()[0]!.id;
       expect(failures()[0]!.thread.length).toBeGreaterThanOrEqual(2);
 
       status = 200;
       await api('POST', '/projects/beta/tasks', { title: 'Task ok' });
       await app.outbox!.idle();
       expect(failures()).toHaveLength(0);
+      expect(db.repos.inbox.get(failureId)?.context).toMatch(/Recovered after .*: it succeeded again\./);
       const log = (await api('GET', `/automations/${rule.id}/executions`)).json().items as AutomationExecution[];
       expect(log.map((e) => e.status).sort()).toEqual(['failed', 'failed', 'failed', 'succeeded']);
     } finally {

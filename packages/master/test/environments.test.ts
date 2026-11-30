@@ -28,6 +28,8 @@ function harness(opts: { fail?: string; health?: number[] } = {}) {
   const queued: { deployment_id: string }[] = [];
   const asked: string[] = [];
   const failures: string[] = [];
+  const keys: string[] = [];
+  const resolved: string[] = [];
   const executed: string[] = [];
   const statuses = [...(opts.health ?? [])];
   let t = Date.parse('2026-11-27T10:00:00.000Z');
@@ -53,7 +55,11 @@ function harness(opts: { fail?: string; health?: number[] } = {}) {
       asked.push(title);
       return '01JITEM0000000000000000001';
     },
-    reportFailure: ({ title, context }) => failures.push(`${title}: ${context.split('\n')[0]}`),
+    reportFailure: ({ key, title, context }) => {
+      keys.push(key);
+      failures.push(`${title}: ${context.split('\n')[0]}`);
+    },
+    resolveFailure: (key) => resolved.push(key),
     fetch: (async () => new Response('', { status: statuses.shift() ?? 503 })) as typeof fetch,
     now: () => t,
     sleep: async (ms) => void (t += ms),
@@ -68,7 +74,7 @@ function harness(opts: { fail?: string; health?: number[] } = {}) {
       progress: () => undefined,
       log: (l: string) => logs.push(l),
     }) as unknown as JobContext;
-  return { project, service, queued, asked, failures, executed, ctx, logs };
+  return { project, service, queued, asked, failures, keys, resolved, statuses, executed, ctx, logs };
 }
 
 describe('DeploymentService (task 160)', () => {
@@ -117,6 +123,12 @@ describe('DeploymentService (task 160)', () => {
     expect(h.failures).toEqual([
       expect.stringMatching(/^Deployment of shop to staging failed: Deployment .* failed:$/),
     ]);
+    // One health item per environment (VM-166); the next good deployment there resolves it.
+    expect(h.keys).toEqual([`deploy:${env.id}`]);
+    h.statuses.push(200);
+    const again = h.service.deploy(env.id, 'owner');
+    await h.service.runner()(h.ctx(again.id));
+    expect(h.resolved).toEqual([`deploy:${env.id}`]);
 
     db.close();
     db = memoryDb();

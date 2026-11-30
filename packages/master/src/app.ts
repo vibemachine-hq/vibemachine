@@ -1846,12 +1846,16 @@ export async function buildApp({
                 inbox.message(item, `Closed: ${why}.`, 'system');
                 inbox.resolve(db.repos.inbox.get(itemId) ?? item, { kind: 'owner', actor });
               },
-              reportFailure: ({ project_id, title, context }) =>
-                void inbox.create(
-                  { type: 'blocked', blocking: false, project_id, title, context, urgency: 'normal' },
-                  null,
-                  { kind: 'owner', actor: 'system' },
-                ),
+              // Failed deploys are health items (task VM-166), resolved by the environment's next good deployment.
+              reportFailure: ({ project_id, key, title, context }) =>
+                void new HealthItems({ repos: db.repos, events: bus, now }).raise({
+                  key,
+                  project_id,
+                  title,
+                  context: `${context}\n\nThis item resolves itself when a later deployment there succeeds.`,
+                }),
+              resolveFailure: (key, note) =>
+                void new HealthItems({ repos: db.repos, events: bus, now }).resolve(key, note),
             })
           : undefined;
         if (deployments && jobs) {
@@ -1871,21 +1875,19 @@ export async function buildApp({
               actor,
             }),
           // One open failure item per rule, updated by later failures, resolved by the next success (task 362).
+          // Failures are health items keyed by the rule (task VM-166), updated by later failures and resolved by the
+          // next success (task 362).
           reportFailure: (projectId, input, actor) => {
+            const health = new HealthItems({ repos: db.repos, events: bus, now });
             const open = automationFailureItems(db.repos, actor)[0];
             if (!open) {
-              const item = inbox.create(
-                {
-                  type: 'blocked',
-                  blocking: false,
-                  ...(projectId ? { project_id: projectId } : {}),
-                  title: `${input.label ?? 'Automation'} ${input.name} failed`,
-                  context: input.context,
-                  urgency: 'normal',
-                },
-                null,
-                { kind: 'owner', actor },
-              );
+              const { item } = health.raise({
+                key: `failure:${actor}`,
+                ...(projectId ? { project_id: projectId } : {}),
+                title: `${input.label ?? 'Automation'} ${input.name} failed`,
+                context: input.context,
+                by: actor,
+              });
               return { id: item.id, count: 1 };
             }
             const count = failureCount(open.title) + 1;
@@ -1898,9 +1900,11 @@ export async function buildApp({
             return { id: open.id, count };
           },
           resolveFailure: (actor) => {
+            const health = new HealthItems({ repos: db.repos, events: bus, now });
             let n = 0;
             for (const item of automationFailureItems(db.repos, actor)) {
-              inbox.resolve(item, { kind: 'owner', actor });
+              if (item.type === 'health' && item.dedup_key) health.resolve(item.dedup_key, 'it succeeded again');
+              else inbox.resolve(item, { kind: 'owner', actor }); // items from before VM-166
               n++;
             }
             return n;
