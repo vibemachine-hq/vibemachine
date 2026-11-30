@@ -28,7 +28,7 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'tool', label: 'tool' },
   { key: 'nix', label: 'nix' },
   { key: 'mcp', label: 'mcp' },
-  { key: 'image', label: 'in the image' },
+  { key: 'image', label: 'image' },
 ];
 
 const field =
