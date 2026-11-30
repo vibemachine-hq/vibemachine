@@ -46,6 +46,9 @@ it may be killed at any moment.
   file the job writes, with a time limit; \`pgrep -f <pattern>\` matches your own wait loop — never wait on it.
 - Every container you start has a memory limit and no restart policy; tear test stacks down when done. Keep
   parallelism moderate (\`-j2\`, few test workers): the node may be small and shared.
+- Docker in the run (\`DOCKER_HOST\` set): ports you publish bind to the host, out of your reach — create a network
+  (\`docker network create\`), start test services on it and reach them by container name. Integration suites that
+  need Docker run here, not "on the host only". No \`docker\` CLI yet? \`vibem pkg install docker-client\`.
 - Package caches (npm, pnpm, yarn, pip, uv, cargo, Go, Gradle, …) persist per project in \`/vibem/cache\`, and pnpm
   and yarn are on PATH: installing dependencies again is cheap, no \`corepack enable\` needed.
 - Before you finish, stop everything you started (servers, watchers, containers, background jobs).`;

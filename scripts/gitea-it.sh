@@ -5,18 +5,20 @@
 #
 # Without Docker (run containers, task VM-178): VIBEM_TEST_GITEA_BIN=<path to a gitea binary> runs the binary
 # instead, with its data in a temporary directory that is removed afterwards.
+#
+# Inside a run with Docker-in-run (task VM-109) the container listens on the test port on a network of its own and is
+# reached by container name (scripts/it-docker.sh); on the host it publishes 127.0.0.1:<port> as before.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 port="${VIBEM_TEST_GITEA_PORT:-3118}"
-name=vibem-test-gitea
 image="${VIBEM_TEST_GITEA_IMAGE:-gitea/gitea:1.22}"
 bin="${VIBEM_TEST_GITEA_BIN:-}"
-if command -v ss >/dev/null && ss -ltn | grep -q ":${port} "; then
-  echo "port ${port} is busy; set VIBEM_TEST_GITEA_PORT to a free port in 3101-3119" >&2
-  exit 2
-fi
-url="http://127.0.0.1:${port}"
 if [ -n "$bin" ]; then
+  if command -v ss >/dev/null && ss -ltn | grep -q ":${port} "; then
+    echo "port ${port} is busy; set VIBEM_TEST_GITEA_PORT to a free port in 3101-3119" >&2
+    exit 2
+  fi
+  url="http://127.0.0.1:${port}"
   work="$(mktemp -d /tmp/vibem-test-gitea.XXXXXX)"
   pid=""
   cleanup() {
@@ -55,14 +57,19 @@ EOF
     >"$work/web.log" 2>&1 &
   pid=$!
 else
-  cleanup() { docker rm -f -v "$name" >/dev/null 2>&1 || true; }
-  trap cleanup EXIT
-  cleanup
-  docker run -d --name "$name" --memory 512m --memory-swap 512m --pids-limit 256 \
-    -p "127.0.0.1:${port}:3000" \
+  # shellcheck source=it-docker.sh
+  . scripts/it-docker.sh
+  it_setup vibem-test-gitea "$port" 3000
+  name="$it_name"
+  url="http://${it_host}:${it_port}"
+  trap it_cleanup EXIT
+  it_cleanup
+  it_network
+  docker run -d --name "$name" --memory 512m --memory-swap 512m --pids-limit 256 "${it_publish[@]}" \
     -e GITEA__security__INSTALL_LOCK=true \
     -e GITEA__database__DB_TYPE=sqlite3 \
-    -e GITEA__server__ROOT_URL="http://127.0.0.1:${port}/" \
+    -e GITEA__server__HTTP_PORT="$it_inner" \
+    -e GITEA__server__ROOT_URL="${url}/" \
     -e GITEA__server__DISABLE_SSH=true \
     -e GITEA__service__DISABLE_REGISTRATION=true \
     -e GITEA__mailer__ENABLED=false \

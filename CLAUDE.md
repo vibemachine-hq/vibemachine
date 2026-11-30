@@ -42,6 +42,12 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `VIBEM_IT_DOCKER=1` also enables `packages/master/test/bootstrap.it.test.ts` (the script in a plain container).
 - ntfy channel (task 289): `scripts/ntfy-it.sh` starts a throwaway `vibem-test-ntfy` (64 MB, port 3116), runs
   `packages/master/test/ntfy.it.test.ts` against it and removes it.
+- Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
+  itself (`scripts/it-docker.sh`: the service gets a network of its own, listens on the test port and is reached by
+  container name `vibem-test-<suite>-<run id suffix>`; published ports would bind to the host only). They need the
+  `docker` CLI (`vibem pkg install docker-client`). A handoff must not call them host-only. `probe-it.sh` and
+  `compose-smoke.sh` stay host-only: they bind-mount host paths (the probe binary; the host Docker socket and data
+  dirs), which the run's Docker proxy refuses, and the probe boots systemd as PID 1.
 - Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file), full gate once at the end of
   a session.
 

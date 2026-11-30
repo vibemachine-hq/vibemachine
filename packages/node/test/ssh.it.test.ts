@@ -12,8 +12,10 @@ import { generateDeployKey, HOST_KEY_FAILURE, KnownHosts, publicKeyOf } from '..
 import { WorkspaceManager, type WorkspaceRepo } from '../src/workspace.js';
 
 const port = process.env.VIBEM_IT_SSH_PORT;
+/** 127.0.0.1 on the host; the container's name inside a run with Docker-in-run (task VM-109). */
+const sshHost = process.env.VIBEM_IT_SSH_HOST ?? '127.0.0.1';
 const container = process.env.VIBEM_IT_SSH_CONTAINER ?? 'vibem-test-ssh';
-const remote = `ssh://git@127.0.0.1:${port}/srv/r.git`;
+const remote = `ssh://git@${sshHost}:${port}/srv/r.git`;
 const inContainer = (...args: string[]) =>
   execFileSync('docker', ['exec', '-u', 'git', container, ...args], { encoding: 'utf8' }).trim();
 const repo = (over: Partial<WorkspaceRepo> = {}): WorkspaceRepo => ({
@@ -48,7 +50,8 @@ describe.skipIf(!port)('SSH remotes with a deploy key (task 323)', () => {
 
   it('pins the host key on first connect', async () => {
     await kh.ensure([remote]);
-    expect(kh.lines([remote])).toMatch(new RegExp(`^\\[127\\.0\\.0\\.1\\]:${port} (ssh-|ecdsa-)`));
+    const escaped = sshHost.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    expect(kh.lines([remote])).toMatch(new RegExp(`^\\[${escaped}\\]:${port} (ssh-|ecdsa-)`));
   });
 
   it('refuses SSH without a deploy key, and the key until it is added on the remote', async () => {
@@ -110,7 +113,7 @@ describe.skipIf(!port)('SSH remotes with a deploy key (task 323)', () => {
     );
     expect(err?.message).toMatch(HOST_KEY_FAILURE);
     expect(await kh.recheck(remote, null)).toBe('changed');
-    const host = `[127.0.0.1]:${port}`;
+    const host = `[${sshHost}]:${port}`;
     expect(mdb.repos.knownHosts.get(host)?.pending_keys?.length).toBeGreaterThan(0);
     expect(kh.accept(host)).not.toBeNull();
     const p = await wm.prepare({ ...input, ssh: ssh() });
