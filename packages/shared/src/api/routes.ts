@@ -1864,10 +1864,10 @@ export const routes = defineRoutes({
     method: 'POST',
     path: '/tasks/:id/attachments',
     summary:
-      'Attach screenshots/files to a task (task VM-147): validated like message attachments (config `attachments`), ' +
+      'Attach screenshots/files to a task (agents: `{path}` of a local file): validated like message attachments (config `attachments`), ' +
       'stored as artifacts linked to the task without a run (images `screenshot`, other files `attachment`), kept ' +
       'while the task is open. Run tokens: tasks of their run',
-    tags: ['artifacts'],
+    tags: ['tasks', 'artifacts'],
     scopes: [O, C, R],
     params: TaskParams,
     body: TaskAttachmentsRequest,

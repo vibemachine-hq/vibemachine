@@ -3,7 +3,8 @@
  * the API routes (`@vibem/shared` mcp), every call through the API with the session's token — `VIBEM_API` /
  * `VIBEM_TOKEN` (or the `vibem login` config file), so scope rules are the API's. `VIBEM_MCP_TOOLS` limits the tools
  * (`tasks,inbox,memory` groups and/or tool names). Logs go to stderr only (stdout is the protocol). Message tools
- * (`input_run`, `steer_run`, `say_project_controller`, `say_global_controller`, `start_chat`) also take local files as
+ * (`input_run`, `steer_run`, `say_project_controller`, `say_global_controller`, `start_chat`) and `add_task_attachments`
+ * (task VM-149) also take local files as
  * `body.attachments: [{path}]` (task 551): read here and sent as `{name, mime, data}` like the web composers.
  */
 import { randomUUID } from 'node:crypto';

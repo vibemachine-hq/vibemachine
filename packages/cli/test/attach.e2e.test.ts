@@ -131,3 +131,39 @@ describe('vibem --attach (task 551)', () => {
     expect((await vibem(['project', 'new', 'Other', '--attach', 'gone.txt'])).code).toBe(2);
   });
 });
+
+describe('task attachments from the CLI (task VM-149)', () => {
+  it('task attach sends files to a task; task add --attach creates the task with them; a missing file creates nothing', async () => {
+    const project = m.db.repos.projects.create({ slug: 'tattach', name: 'TAttach' });
+    const task = m.db.repos.tasks.create({ project_id: project.id, title: 'Layout bug' } as never);
+    const files = { '/tmp/shot.png': PNG, 'notes/repro.md': new TextEncoder().encode('1. open cart\n') };
+    const attach = await vibem(['task', 'attach', task.key, '/tmp/shot.png', 'notes/repro.md'], files);
+    expect(attach.code, attach.err.join('\n')).toBe(0);
+    expect(attach.out).toHaveLength(2);
+    expect(attach.out[0]).toMatch(/^attached\s+\d{6}-shot\.png\s+screenshot\s+1 KB\s+\w{26}$/);
+    expect(attach.out[1]).toMatch(/^attached\s+\d{6}-repro\.md\s+attachment/);
+    const stored = m.db.repos.artifacts.list({ project_id: project.id });
+    expect(stored.map((a) => [a.run_id, a.task_ids, a.kind])).toEqual([
+      [null, [task.id], 'screenshot'],
+      [null, [task.id], 'attachment'],
+    ]);
+
+    const add = await vibem(
+      ['task', 'add', 'Checkout 500', '-p', 'tattach', '--attach', '/tmp/shot.png', '--json'],
+      files,
+    );
+    expect(add.code, add.err.join('\n')).toBe(0);
+    const made = JSON.parse(add.out.join('\n')) as { id: string; key: string; attachments: { kind: string }[] };
+    expect(made.attachments.map((a) => a.kind)).toEqual(['screenshot']);
+    expect(
+      m.db.repos.artifacts.list({ project_id: project.id }).filter((a) => a.task_ids.includes(made.id)),
+    ).toHaveLength(1);
+
+    const before = m.db.repos.tasks.list(project.id as never).length;
+    const missing = await vibem(['task', 'add', 'Nope', '-p', 'tattach', '--attach', '/tmp/missing.png'], files);
+    expect(missing.code).not.toBe(0);
+    expect(missing.err.join('\n')).toContain('cannot attach /tmp/missing.png: no such file');
+    expect(m.db.repos.tasks.list(project.id as never).length).toBe(before);
+    expect((await vibem(['task', 'attach', task.key], files)).code).not.toBe(0);
+  });
+});

@@ -20,6 +20,7 @@ function setup() {
       getAuthMe: () => Promise.resolve({ scope: 'owner' }),
       inputRun: op('inputRun'),
       sayProjectController: op('sayProjectController'),
+      addTaskAttachments: op('addTaskAttachments'),
     },
   } as unknown as VibemClient;
   const files = new Map<string, Uint8Array>([['/work/shot.png', PNG]]);
@@ -80,5 +81,28 @@ describe('vibem-mcp attachments (task 551)', () => {
     expect(missing.result.isError).toBe(true);
     expect(missing.result.content[0].text).toBe('cannot attach /work/nope.log: no such file');
     expect(calls).toHaveLength(1);
+  });
+
+  it("add_task_attachments takes {path} too: a controller attaches the owner's screenshot to a task (VM-149)", async () => {
+    const { calls, rpc } = setup();
+    const tools = (await rpc('tools/list')).result.tools as { name: string; group?: string; inputSchema: any }[];
+    const tool = tools.find((t) => t.name === 'add_task_attachments')!;
+    expect(tool.inputSchema.properties.body.properties.attachments.items.anyOf[0]).toMatchObject({
+      required: ['path'],
+    });
+    const res = await rpc('tools/call', {
+      name: 'add_task_attachments',
+      arguments: { id: 'VM-7', body: { attachments: [{ path: '/work/shot.png' }] } },
+    });
+    expect(res.result.isError).toBeUndefined();
+    expect(calls).toEqual([
+      [
+        'addTaskAttachments',
+        {
+          params: { id: 'VM-7' },
+          body: { attachments: [{ name: 'shot.png', mime: 'image/png', data: PNG.toString('base64') }] },
+        },
+      ],
+    ]);
   });
 });

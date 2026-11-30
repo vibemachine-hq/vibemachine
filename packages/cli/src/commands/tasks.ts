@@ -1,10 +1,27 @@
 // Task, next, handoff/assume, milestone, request and history commands (task 195, API.md "Tasks and milestones",
 // "Global" → history).
-import type { HistoryEntity, HistoryEntry, MilestoneView, Task, TaskAction } from '@vibem/shared';
+import type { Artifact, HistoryEntity, HistoryEntry, MilestoneView, Task, TaskAction } from '@vibem/shared';
 import { formatTaskNext, TASK_ACTIONS } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
+import { readAttachments } from '../attachments.js';
+
+/** `--attach <file>` (repeatable) on `task add` (task VM-149). */
+const taskAttachOpt = {
+  type: 'string',
+  multiple: true,
+  value: '<file>',
+  description: 'attach a file to the new task (repeatable): screenshots, logs, specs',
+} as const;
+
+/** `attached 101500-layout.png  screenshot  48 KB  01M8…` */
+function attachmentLine(a: Pick<Artifact, 'id' | 'name' | 'kind' | 'size'>): string {
+  return line('attached', a.name, a.kind, kb(a.size), a.id);
+}
+
+const kb = (bytes: number) =>
+  bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 /** `prefix + value`, or nothing when the value is missing (projected `--fields` items, nullable fields). */
 const pre = (prefix: string, value: unknown) =>
@@ -395,6 +412,7 @@ export const taskCommands: Command[] = [
       project: projectOpt,
       ...taskFieldOptions,
       backlog: { type: 'boolean', description: 'create in backlog instead of ready' },
+      attach: taskAttachOpt,
     },
     async run(ctx) {
       const project = ctx.project();
@@ -403,8 +421,36 @@ export const taskCommands: Command[] = [
         ...(await taskFields(ctx, () => Promise.resolve(project))),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
       };
+      // Files are read before the task exists: a missing file creates nothing (task VM-149).
+      const files = ctx.strs('attach');
+      const attachments = files.length ? await readAttachments(ctx.io, files) : [];
       const t = await ctx.call('createTask', { params: { id: project }, body: body as never });
-      ctx.print(t, () => [`created ${taskLine(t)}`]);
+      if (attachments.length === 0) {
+        ctx.print(t, () => [`created ${taskLine(t)}`]);
+        return;
+      }
+      const added = await ctx.call('addTaskAttachments', { params: { id: t.id }, body: { attachments } });
+      ctx.print({ ...t, attachments: added.items }, () => [
+        `created ${taskLine(t)}`,
+        ...added.items.map((a) => attachmentLine(a)),
+      ]);
+    },
+  },
+  {
+    path: ['task', 'attach'],
+    summary:
+      'attach files to a task (screenshots, logs, specs): runs on the task get them in their workspace; list with `artifact ls --task`',
+    args: [
+      { name: 'key', required: true },
+      { name: 'file', required: true, rest: true },
+    ],
+    async run(ctx) {
+      const attachments = await readAttachments(ctx.io, ctx.args.file as string[]);
+      const res = await ctx.call('addTaskAttachments', {
+        params: { id: ctx.arg('key') as string },
+        body: { attachments },
+      });
+      ctx.print(res, () => res.items.map((a) => attachmentLine(a)));
     },
   },
   {

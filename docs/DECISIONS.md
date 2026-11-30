@@ -1355,5 +1355,5 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   controller, or a run for its own tasks) attaches to a task are stored as ordinary artifacts with `run_id` null and the
   task in `task_ids`, instead of a separate table: one store, one content route, one retention rule (kept while a linked
   task is open). They come in as base64 JSON validated exactly like message attachments, so limits and redaction are
-  the same everywhere; that body is not exposed as an MCP tool — agents attach by path (VM-149). Images become
+  the same everywhere; agents send `{path}` items to MCP `add_task_attachments` and vibem-mcp reads the files (VM-149). There is no inline `attachments` field on create/update: a create plus one attach call keeps the lean controller tool set small. Images become
   `screenshot`, other files `attachment`, so existing kind filters and viewers apply.
