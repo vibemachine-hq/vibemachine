@@ -64,6 +64,10 @@ run or job; it carries the facts the master has. Find the cause before proposing
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
   the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
+- What you create takes \`source: controller\` (\`owner\` is rejected); put the origin into the text ("Owner request
+  <date>: …"). Task status changes through actions (\`vibem task reopen <KEY>\`, \`vibem task unready <KEY>\`), not
+  \`task set\`. Set \`depends_on\` of a chain once its keys exist, then re-read it.
+- Answer the owner in their language; everything written into projects is English.
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
 `;
 

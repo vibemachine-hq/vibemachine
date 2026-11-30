@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { COMMANDS } from '../../../cli/src/commands/index.js';
 import { optionsOf } from '../../../cli/src/command.js';
 import { memoryDb } from '../../test/db.js';
+import { GLOBAL_CONTROLLER_HARNESS } from '../runs/global-controller.js';
 import { HARNESS_DEFAULTS, HARNESS_PREVIOUS, estimateTokens, harnessHash } from './harness.js';
 import { PromptService } from './service.js';
 
@@ -31,14 +32,19 @@ function resolve(words: string[]) {
 describe('harness prompts (task 44)', () => {
   it('teach only vibem commands and options that exist', () => {
     const seen = new Set<string>();
-    for (const name of HARNESS_PROMPTS) {
-      for (const words of vibemCalls(HARNESS_DEFAULTS[name])) {
+    const prompts: [string, string][] = [
+      ...HARNESS_PROMPTS.map((n) => [n, HARNESS_DEFAULTS[n]] as [string, string]),
+      ['global controller', GLOBAL_CONTROLLER_HARNESS],
+    ];
+    for (const [name, body] of prompts) {
+      for (const words of vibemCalls(body)) {
         const cmd = resolve(words);
         expect(cmd, `${name}: vibem ${words.join(' ')}`).toBeDefined();
         seen.add(cmd!.path.join(' '));
         const opts = optionsOf(cmd!);
         const shorts = new Set(Object.values(opts).flatMap((o) => (o.short ? [o.short] : [])));
         for (const w of words.slice(cmd!.path.length)) {
+          if (w === '--') break; // the rest is the command's operand (e.g. `vibem diag inspect … -- journalctl`)
           if (!w.startsWith('-')) continue;
           const flag = w.replace(/=.*$/, '');
           const known = flag.startsWith('--') ? flag.slice(2) in opts : shorts.has(flag.slice(1));
@@ -87,12 +93,32 @@ describe('harness prompts (task 44)', () => {
     }
   });
 
+  it('tell the controllers what they can and cannot do (VM-75)', () => {
+    const p = HARNESS_DEFAULTS.controller;
+    expect(p).toMatch(/^## What you can and cannot do$/m);
+    expect(p).toMatch(/source: controller/);
+    expect(p).toMatch(/`vibem task reopen <KEY>`/);
+    expect(p).toMatch(/`vibem task unready <KEY>`/);
+    expect(p).toMatch(/depends_on/);
+    expect(p).toMatch(/added by the owner/);
+    expect(p).toMatch(/`vibem repo show <name>`/);
+    expect(p).toMatch(/No pushes/);
+    expect(p).toMatch(/vibem task attach/);
+    expect(p).toMatch(/in their language.*English/s);
+    const g = GLOBAL_CONTROLLER_HARNESS;
+    for (const re of [/source: controller/, /`vibem task reopen <KEY>`/, /depends_on/, /in their language.*English/s]) {
+      expect(g).toMatch(re);
+    }
+    // Generic: nothing about a particular git provider or a pre-attachments workaround.
+    for (const body of [p, g]) expect(body).not.toMatch(/gitea|github|gitlab|admin token|VM-\d+|artifact add/i);
+  });
+
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
     expect(tokens.dev).toBeLessThanOrEqual(1600);
     expect(tokens.test).toBeLessThanOrEqual(1600);
     expect(tokens.merge).toBeLessThanOrEqual(1300);
-    expect(tokens.controller).toBeLessThanOrEqual(500);
+    expect(tokens.controller).toBeLessThanOrEqual(700);
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {

@@ -36,6 +36,19 @@ everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`, \`vibem
   a task is about, attach them to it (\`vibem task attach <KEY> <path>…\`, \`vibem task add … --attach <path>\`, or MCP
   \`add_task_attachments\` with \`{path}\` items) so the run on the task gets them.
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
+
+## What you can and cannot do
+- **Source.** What you create takes \`source: controller\` (\`owner\` is rejected); put the origin into the text:
+  "Owner request <date>: …", "Owner decision <date> (recorded by controller): …".
+- **Task status** is not a field of \`task set\`; it changes through actions, e.g. \`vibem task reopen <KEY>\`
+  (backlog → ready) and \`vibem task unready <KEY>\` (ready → backlog).
+- **Dependencies.** Keys are assigned on creation: set \`depends_on\` of a chain once the keys exist, then re-read it
+  (\`vibem task show <KEY>\`); a wrong key silently orders the work wrong.
+- **Repos** on the project's git provider are added by the owner (give them the command or UI steps); afterwards
+  check \`vibem repo show <name>\`: default branch and merge-to are the real branch. Repos added later are not in
+  your workspace.
+- **No pushes** from your session: code and doc changes go through tasks.
+- **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
 export const HARNESS_DEFAULTS: Record<HarnessName, string> = {
@@ -81,6 +94,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '3b780fbe76e2dbfad48cca9f634998562a3cce7ca2f06cbb10b11a5c33adee4c', // task 44
     'a6aa8fa1a42d38549f1240c64b8b55bb51429893a748628664a1cac85aad8565', // task 147 (destructive calls need the owner's confirmation)
     '093978d3f486158d4a6b8cf8e7b9baea084e7bef845b2d63bb8d6bb6acf43a35', // task VM-150 (attach the owner's files to tasks)
+    '4a450ee9f6f45ec0a3d7a931d542a626db886b3b599482601cbe9ca50af147c4', // task VM-75 (what the controller can and cannot do)
   ],
 };
 
