@@ -123,6 +123,12 @@ export const RunStamps = named(
      * Absent when nothing was capped.
      */
     node_caps: z.array(z.string()).optional(),
+    /**
+     * The node's automatic mounts this run got (task VM-135): `source → target (ro|rw)`; and the names of the node env
+     * vars it got (values are never stamped). Absent when the node has none for the run.
+     */
+    node_mounts: z.array(z.object({ source: z.string(), target: z.string(), mode: z.enum(['ro', 'rw']) })).optional(),
+    node_env: z.array(z.string()).optional(),
   }),
   'What shaped a run (SPEC §17.7)',
 );

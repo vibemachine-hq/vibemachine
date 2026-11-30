@@ -502,7 +502,7 @@ export class HostRuntime implements Runtime {
     const user = userOf(spec.user);
     if (!user || isRoot(user) || !/^\d+$/.test(user.uid) || !/^\d+$/.test(user.gid)) return;
     for (const m of spec.mounts ?? []) {
-      if (m.readonly !== false) continue;
+      if (m.readonly !== false || m.keepOwner) continue;
       const source = m.type === 'volume' ? this.volumeDir(m.source) : m.source;
       const st = await stat(source).catch(() => null);
       if (!st || (String(st.uid) === user.uid && String(st.gid) === user.gid)) continue;

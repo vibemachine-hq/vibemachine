@@ -756,6 +756,28 @@ export const NodeRunStartMessage = z.object({
     /** DNS servers and `host:ip` entries of run containers (node settings `runtime.dns`/`runtime.extra_hosts`). */
     dns: z.array(z.string().max(64)).max(5).optional(),
     extra_hosts: z.array(z.string().max(300)).max(50).optional(),
+    /**
+     * The node's automatic mounts matching this run (task VM-135): host `source` → `target`, `readonly` unless the
+     * owner approved rw. The node re-checks each source (forbidden paths, its data dir) on the real path; a missing
+     * `required` source fails the run before its container starts, a missing optional one is skipped. Older masters
+     * send none.
+     */
+    node_mounts: z
+      .array(
+        z.object({
+          source: z.string().min(1).max(1000),
+          target: z.string().min(1).max(1000),
+          readonly: z.boolean(),
+          required: z.boolean(),
+        }),
+      )
+      .max(50)
+      .optional(),
+    /**
+     * Plain env vars of the node matching this run (task VM-135); the lowest env layer (the workspace, master and CLI
+     * env win). Secret-backed ones come with `secrets.request`.
+     */
+    node_env: z.record(z.string().max(128), z.string().max(4096)).optional(),
     network: z.object({
       policy: z.enum(['full', 'allowlist', 'none']),
       allow: z.array(z.string().max(255)).max(500),

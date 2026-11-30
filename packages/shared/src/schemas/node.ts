@@ -5,9 +5,11 @@ import { named } from './registry.js';
 import { parseWorkWindow } from '../config/schedule.js';
 import { nodeReserveMemoryMb, NODE_RESERVE_DEFAULT } from './node-reserve.js';
 import { NodeEffectiveSettings, NodeSettings, nodeSetting } from './node-settings.js';
+import { NodeEnvVar, NodeMount } from './node-mounts.js';
 
 export * from './node-reserve.js';
 export * from './node-settings.js';
+export * from './node-mounts.js';
 
 /** SPEC §4.7 */
 export const NODE_STATUSES = ['ready', 'cordoned', 'draining', 'unreachable'] as const;
@@ -411,6 +413,12 @@ export const Node = named(
     settings: NodeSettings.optional(),
     /** Effective value of every catalog key (stored settings, resources, capacity, labels, …; task VM-134). */
     effective_settings: NodeEffectiveSettings.optional(),
+    /**
+     * Host paths and env vars the node passes into runs of their scope (task VM-135). Secret env vars show the vault
+     * secret's name, never a value. Absent from older masters.
+     */
+    mounts: z.array(NodeMount).optional(),
+    env: z.array(NodeEnvVar).optional(),
     devices: z.array(Device),
     /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests

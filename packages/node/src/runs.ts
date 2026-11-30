@@ -5,6 +5,7 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
+import { checkNodeMounts } from './node-mounts.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import {
   managedLabels,
@@ -27,6 +28,7 @@ import {
   type RunControlAction,
   type RunControlState,
   type Runtime,
+  type RuntimeMount,
   type RuntimeHandle,
   type ScriptRunResult,
   runPressureLimits,
@@ -1281,9 +1283,33 @@ export class RunExecutor {
     let contextSections: WorktreeContextSection[] | undefined;
     let browser: BrowserAttachment | null | undefined;
     let exited = false;
+    let nodeMounts: RuntimeMount[] = [];
     try {
       // A resumed interactive run (task 360): its transcript continues after what the master stores.
       if (run.transcript_after) await channel.continueTranscript?.(run.id, run.transcript_after);
+      // The node's automatic mounts (task VM-135): checked first, so a missing required source refuses the run
+      // before anything is cloned or installed.
+      if (run.node_mounts?.length) {
+        const tools = this.opts.dataDir.path?.('tools');
+        const checked = await checkNodeMounts(run.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
+        if (checked.refused) {
+          report('placement', 'failed', { detail: checked.refused });
+          exit = { ...exit, outcome: 'failed', reason: `placement refused on this node: ${checked.refused}` };
+          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+          return;
+        }
+        nodeMounts = checked.mounts;
+        report('placement', checked.skipped.length ? 'warn' : 'info', {
+          detail: [
+            nodeMounts.length
+              ? `node mounts: ${nodeMounts.map((m) => `${m.source} → ${m.target} (${m.readonly ? 'ro' : 'rw'})`).join(', ')}`
+              : null,
+            checked.skipped.length ? `skipped: ${checked.skipped.join('; ')}` : null,
+          ]
+            .filter(Boolean)
+            .join('; '),
+        });
+      }
       // The session env first: it carries the run's git credentials for cloning (task 269).
       begin('secrets');
       const secrets = await channel.requestSecrets(run.id);
@@ -1547,11 +1573,11 @@ export class RunExecutor {
         runId: run.id,
         image,
         argv: command.argv,
-        // Later layers win: workspace git env < node data dir < master env (secrets) < MCP server env < network < the
-        // CLI's own. Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer. The MCP
+        // Later layers win: node env (task VM-135) < workspace git env < node data dir < master env (secrets) < MCP
+        // server env < network < the CLI's own. Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer. The MCP
         // servers' resolved env may hold secrets (a git token, vault secrets), so it travels with them.
         ...splitSecretEnv(
-          { ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl },
+          { ...run.node_env, ...ws.env, ...session.env, VIBEM_API: this.opts.masterUrl },
           { ...visibleSecrets, ...withMcp?.env },
           { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
         ),
@@ -1559,7 +1585,7 @@ export class RunExecutor {
         ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
         ...(command.stdinOpen ? { stdinOpen: true } : {}),
         ...(Object.keys(files).length ? { files } : {}),
-        mounts: [...ws.mounts, ...session.mounts, ...dockerMounts],
+        mounts: [...ws.mounts, ...session.mounts, ...dockerMounts, ...nodeMounts],
         // Host devices the master granted the run (task 519); the host runtime has no device passthrough.
         ...(run.devices?.length && !entry.host
           ? { devices: run.devices.map((d) => ({ path: d.path, readonly: d.protect === 'readonly' })) }

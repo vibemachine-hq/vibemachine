@@ -29,6 +29,7 @@ import { HealthItems, toolInstallKey } from '../inbox/health.js';
 import type { NodeService } from '../nodes/index.js';
 import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
 import { applyNodeCeilings } from './node-ceilings.js';
+import { runNodeMounts } from '../nodes/mounts.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
@@ -171,9 +172,43 @@ export class NodeRunDispatcher implements RunDispatcher {
         detail: `node settings: ${caps.join('; ')}`,
       });
     }
+    const mounts = this.nodeMounts(run, payload);
+    if (mounts.node_mounts || mounts.node_env) {
+      // The node's automatic mounts and env (task VM-135): stamped (paths, mode, env names) and in the system log.
+      this.opts.repos.runs.update(run.id, { stamps: mounts });
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'ok',
+        detail: [
+          mounts.node_mounts?.length
+            ? `node mounts: ${mounts.node_mounts.map((m) => `${m.source} → ${m.target} (${m.mode})`).join(', ')}`
+            : null,
+          mounts.node_env?.length ? `node env: ${mounts.node_env.join(', ')}` : null,
+        ]
+          .filter(Boolean)
+          .join('; '),
+      });
+    }
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);
+  }
+
+  /**
+   * The node's automatic mounts and plain env matching the run's project and mode (task VM-135) onto the start
+   * message; returns the stamp. Secret-backed env comes with the session secrets.
+   */
+  private nodeMounts(
+    run: Run,
+    payload: NodeRunStartMessage['run'],
+  ): { node_mounts?: { source: string; target: string; mode: 'ro' | 'rw' }[]; node_env?: string[] } {
+    const node = run.node_id ? this.opts.repos.nodes?.get(run.node_id) : undefined;
+    if (!node) return {};
+    const project = this.opts.repos.projects.get(run.project_id);
+    const m = runNodeMounts(node, { projectId: run.project_id, projectSlug: project?.slug, mode: run.mode });
+    if (m.node_mounts) payload.node_mounts = m.node_mounts;
+    if (m.node_env) payload.node_env = m.node_env;
+    return m.stamp;
   }
 
   /** The node's settings as a ceiling on the start message (task VM-134); the notes of what was capped. */
@@ -243,6 +278,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (after > 0) payload.transcript_after = after;
     this.attachDevices(run, payload);
     this.nodeCeilings(run, payload);
+    this.nodeMounts(run, payload);
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);

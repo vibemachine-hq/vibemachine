@@ -85,6 +85,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import { TunnelClient } from './tunnel.js';
 import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
+import { withEnv, withMount, withoutEnv, withoutMount } from './mounts.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
 
@@ -109,6 +110,8 @@ export interface NodeServiceOptions {
   devices?: Pick<DeviceService, 'sync'>;
   /** Sweep interval of `start()` (default 10 s). */
   sweepMs?: number;
+  /** Host trees never mounted into runs besides the built-in list (the master's data dir; task VM-135). */
+  mountForbidden?: readonly string[];
   unreachableAfterMs?: number;
   helloTimeoutMs?: number;
   heartbeatIntervalMs?: number;
@@ -1318,6 +1321,61 @@ export class NodeService {
       });
     }
     return updated;
+  }
+
+  /**
+   * `POST /nodes/:id/mounts` (task VM-135): a host path the node passes into runs of its scope. Forbidden sources and
+   * reserved targets are refused with 400; rw from a controller is confirmed by the owner (route `destructive`).
+   */
+  addMount(ref: string, input: unknown, actor = 'owner'): Node {
+    const node = this.load(ref);
+    const { mounts, added } = withMount(node.mounts ?? [], input, this.opts.mountForbidden);
+    const updated = this.repos.nodes.update(node.id, { mounts }) ?? node;
+    this.auditMounts(updated, actor, `mount ${added.id} added: ${added.source} → ${added.target} (${added.mode})`, {
+      mount: added,
+    });
+    return updated;
+  }
+
+  /** `DELETE /nodes/:id/mounts/:mount` (task VM-135): by id, target or source. */
+  removeMount(ref: string, mountRef: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    const { mounts, removed } = withoutMount(node.mounts ?? [], mountRef);
+    const updated = this.repos.nodes.update(node.id, { mounts }) ?? node;
+    this.auditMounts(updated, actor, `mount ${removed.id} removed: ${removed.source} → ${removed.target}`, {
+      mount: removed,
+    });
+    return updated;
+  }
+
+  /** `PUT /nodes/:id/env/:name` (task VM-135): a value or a vault secret reference (never a secret value). */
+  setEnv(ref: string, name: string, input: unknown, actor = 'owner'): Node {
+    const node = this.load(ref);
+    const { env, set } = withEnv(node.env ?? [], name, input);
+    const updated = this.repos.nodes.update(node.id, { env }) ?? node;
+    this.auditMounts(updated, actor, `env ${name} set${set.secret ? ` from secret ${set.secret}` : ''}`, {
+      env: { name, ...(set.secret ? { secret: set.secret } : {}), scope: set.scope },
+    });
+    return updated;
+  }
+
+  /** `DELETE /nodes/:id/env/:name` (task VM-135). */
+  unsetEnv(ref: string, name: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    const { env } = withoutEnv(node.env ?? [], name);
+    const updated = this.repos.nodes.update(node.id, { env }) ?? node;
+    this.auditMounts(updated, actor, `env ${name} removed`, { env: { name } });
+    return updated;
+  }
+
+  private auditMounts(node: Node, actor: string, what: string, data: Record<string, unknown>): void {
+    this.opts.events?.publish({
+      type: 'node.updated',
+      actor,
+      node_id: node.id,
+      summary: `node ${node.name}: ${what}`,
+      data: { node_id: node.id, fields: [Object.keys(data)[0] === 'env' ? 'env' : 'mounts'], ...data } as JsonObject,
+    });
   }
 
   /** Creates a single-use join token (`join` scope, 1 h by default). */

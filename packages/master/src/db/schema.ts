@@ -54,6 +54,8 @@ import type {
   MilestoneStatus,
   ModelOverride,
   NodeCapacity,
+  NodeEnvVar,
+  NodeMount,
   NodeResourceSettings,
   NodeHeartbeat,
   NodeStatus,
@@ -282,6 +284,13 @@ export const nodes = sqliteTable('nodes', {
   settings: json<Record<string, unknown>>('settings')
     .notNull()
     .default(sql`'{}'`),
+  /** Automatic mounts and env vars of runs on this node (task VM-135). */
+  mounts: json<NodeMount[]>('mounts')
+    .notNull()
+    .default(sql`'[]'`),
+  env: json<NodeEnvVar[]>('env')
+    .notNull()
+    .default(sql`'[]'`),
   version: ver(),
 });
 

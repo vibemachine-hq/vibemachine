@@ -177,6 +177,18 @@ export function registerNodeRoutes(
     settleOffers(await nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal))),
   );
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
+  registerRoute(api, routes.addNodeMount, deps, ({ params, body, principal }) =>
+    nodes.addMount(params.id, body, actorOf(principal)),
+  );
+  registerRoute(api, routes.removeNodeMount, deps, ({ params, principal }) =>
+    nodes.removeMount(params.id, params.mount, actorOf(principal)),
+  );
+  registerRoute(api, routes.setNodeEnv, deps, ({ params, body, principal }) =>
+    nodes.setEnv(params.id, params.name, body, actorOf(principal)),
+  );
+  registerRoute(api, routes.unsetNodeEnv, deps, ({ params, principal }) =>
+    nodes.unsetEnv(params.id, params.name, actorOf(principal)),
+  );
   registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => ({
     ...nodes.createJoinToken(body),
     ca_fingerprint: ca ? ca().fingerprint : null,

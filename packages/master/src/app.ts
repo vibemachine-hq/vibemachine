@@ -201,6 +201,7 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerDeviceRoutes, registerNodeRoutes } from './api/nodes.js';
+import { runNodeMounts } from './nodes/mounts.js';
 import {
   registerBootstrapRoutes,
   registerProbeRoutes,
@@ -977,6 +978,7 @@ export async function buildApp({
           db,
           tokens: tokenService,
           now,
+          mountForbidden: [env.dataDir],
           ...(accountService ? { accounts: accountService } : {}),
           ...(deviceService ? { devices: deviceService } : {}),
           ...(transcriptService ? { transcripts: transcriptService } : {}),
@@ -995,6 +997,30 @@ export async function buildApp({
                     allowInsecure: env.nodeSecretsInsecure === true,
                     // Vault secrets referenced by the run's MCP servers (`{{secret:NAME}}`, task 136).
                     sources: [
+                      // Node env vars backed by vault secrets (task VM-135): only secrets scoped to the run's project.
+                      (run: { id: string; project_id: string; node_id: string }): Record<string, string> => {
+                        const r = db.repos.runs.get(run.id);
+                        const node = r ? db.repos.nodes.get(run.node_id) : undefined;
+                        if (!r || !node?.env?.some((e) => e.secret)) return {};
+                        const project = db.repos.projects.get(r.project_id);
+                        const out: Record<string, string> = {};
+                        const { secret_env } = runNodeMounts(node, {
+                          projectId: r.project_id,
+                          projectSlug: project?.slug,
+                          mode: r.mode,
+                        });
+                        for (const e of secret_env) {
+                          try {
+                            out[e.name] = secretVault.reveal(e.secret, { projectId: r.project_id });
+                          } catch (err) {
+                            app.log.warn(
+                              { run_id: r.id, env: e.name, secret: e.secret, err: (err as Error).message },
+                              'node env secret not delivered',
+                            );
+                          }
+                        }
+                        return out;
+                      },
                       ...(mcpService
                         ? [
                             (run: { id: string }) => {

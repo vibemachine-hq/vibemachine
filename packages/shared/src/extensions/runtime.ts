@@ -105,6 +105,11 @@ export interface RuntimeMount {
   target: string;
   readonly?: boolean;
   type?: 'bind' | 'volume';
+  /**
+   * The owner's host path (node mounts, task VM-135): a runtime never changes its ownership (the host runtime hands
+   * other rw mounts to the run user).
+   */
+  keepOwner?: boolean;
 }
 
 export interface RuntimeExit {
