@@ -1351,3 +1351,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `check()` stays ok while listing what is degraded, so a regular token is a supported setup, not an error. How runs
   reach provider repos without machine accounts (deploy keys vs. a master git proxy) is decided and built in VM-146;
   until then runs of projects on a regular-mode provider get no Gitea credential.
+- **2026-11-30 — Task attachments are run-less artifacts (task VM-74, API part VM-147).** Files the owner (or a
+  controller, or a run for its own tasks) attaches to a task are stored as ordinary artifacts with `run_id` null and the
+  task in `task_ids`, instead of a separate table: one store, one content route, one retention rule (kept while a linked
+  task is open). They come in as base64 JSON validated exactly like message attachments, so limits and redaction are
+  the same everywhere; that body is not exposed as an MCP tool — agents attach by path (VM-149). Images become
+  `screenshot`, other files `attachment`, so existing kind filters and viewers apply.

@@ -2223,7 +2223,18 @@ export async function buildApp({
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
-      if (db && artifactService) await registerArtifactRoutes(api, { repos: db.repos }, artifactService);
+      if (db && artifactService) {
+        await registerArtifactRoutes(api, { repos: db.repos }, artifactService, {
+          // Task attachments (task VM-147) are validated like message attachments: the project's config.
+          limits: (projectId) =>
+            resolveConfig({
+              global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+              project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+            }).config.attachments,
+          redact: (text) => redactor.redactString(text),
+          now,
+        });
+      }
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       if (db && authService) await registerVibemMcp(api, { ...(env.mcpTools ? { tools: env.mcpTools } : {}) });
       api.get('/health', async (): Promise<Health> => ({

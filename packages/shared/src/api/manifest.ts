@@ -163,6 +163,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listArtifacts: { operationId: 'listArtifacts', method: 'GET', path: '/artifacts', body: false },
   getArtifact: { operationId: 'getArtifact', method: 'GET', path: '/artifacts/:id', body: false },
   getArtifactContent: { operationId: 'getArtifactContent', method: 'GET', path: '/artifacts/:id/content', body: false },
+  addTaskAttachments: { operationId: 'addTaskAttachments', method: 'POST', path: '/tasks/:id/attachments', body: true },
+  listTaskAttachments: { operationId: 'listTaskAttachments', method: 'GET', path: '/tasks/:id/attachments', body: false },
   deleteArtifact: { operationId: 'deleteArtifact', method: 'DELETE', path: '/artifacts/:id', body: false },
   listMcp: { operationId: 'listMcp', method: 'GET', path: '/mcp', body: false },
   getMcp: { operationId: 'getMcp', method: 'GET', path: '/mcp/:name', body: false },

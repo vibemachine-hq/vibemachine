@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ATTACHMENT_BODY_LIMIT } from '../schemas/attachment.js';
+import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
 import {
   Account,
   AccountCreate,
@@ -24,7 +24,7 @@ import {
   AuthSetupInfo,
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
-import { Artifact, ArtifactListQuery, ArtifactUploadQuery } from '../schemas/artifact.js';
+import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
 import {
@@ -1859,6 +1859,32 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: z.string().describe('binary content'),
+  },
+  addTaskAttachments: {
+    method: 'POST',
+    path: '/tasks/:id/attachments',
+    summary:
+      'Attach screenshots/files to a task (task VM-147): validated like message attachments (config `attachments`), ' +
+      'stored as artifacts linked to the task without a run (images `screenshot`, other files `attachment`), kept ' +
+      'while the task is open. Run tokens: tasks of their run',
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    params: TaskParams,
+    body: TaskAttachmentsRequest,
+    response: listOf(Artifact),
+    status: 201,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
+  },
+  listTaskAttachments: {
+    method: 'GET',
+    path: '/tasks/:id/attachments',
+    summary:
+      "A task's attachments and the artifacts runs linked to it (newest first); remove one with DELETE /artifacts/:id",
+    tags: ['artifacts'],
+    scopes: [O, C, R],
+    params: TaskParams,
+    query: TaskAttachmentListQuery,
+    response: listOf(Artifact),
   },
   deleteArtifact: {
     method: 'DELETE',

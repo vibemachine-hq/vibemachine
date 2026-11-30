@@ -116,6 +116,61 @@ export class ArtifactService {
     return this.repos.artifacts.publicFields(record);
   }
 
+  /**
+   * Files attached to a task without a run (task VM-147): stored like run artifacts under `tasks/<task id>/`, linked to
+   * the task, images as `screenshot` and other files as `attachment`; retention keeps them while the task is open.
+   * The caller has validated them (count, types, sizes, redaction) against the project's config `attachments`.
+   */
+  async attachToTask(input: {
+    task: { id: string; key: string; project_id: string };
+    files: readonly { name: string; mime: string; kind: 'image' | 'file'; bytes: Buffer }[];
+    actor: string;
+  }): Promise<Artifact[]> {
+    const out: Artifact[] = [];
+    const max = this.opts.store.capabilities.maxBytes;
+    for (const f of input.files) {
+      if (f.bytes.length > max) throw tooLarge(`attachment ${f.name} is larger than ${max} bytes`);
+      const kind: ArtifactKind = f.kind === 'image' ? 'screenshot' : 'attachment';
+      let stored;
+      try {
+        stored = await this.opts.store.put({
+          key: `tasks/${input.task.id}/${f.name}`,
+          mime: f.mime,
+          data: (async function* () {
+            yield new Uint8Array(f.bytes);
+          })(),
+          maxBytes: max,
+        });
+      } catch (err) {
+        if (err instanceof ArtifactTooLargeError) throw tooLarge(`attachment ${f.name} is larger than ${max} bytes`);
+        throw err;
+      }
+      const record = this.repos.artifacts.create({
+        project_id: input.task.project_id,
+        run_id: null,
+        task_ids: [input.task.id],
+        kind,
+        name: f.name,
+        mime: f.mime,
+        size: stored.size,
+        sha256: stored.sha256,
+        store_ref: stored.storeRef,
+        created_by: input.actor,
+        expires_at: new Date(this.now() + ARTIFACT_RETENTION_DAYS[kind] * DAY_MS).toISOString(),
+      });
+      this.opts.events?.publish({
+        type: 'artifact.created',
+        actor: input.actor,
+        project_id: input.task.project_id,
+        task_id: input.task.id,
+        summary: `${input.task.key}: attached ${record.name} (${record.kind}, ${record.size} bytes)`,
+        data: { artifact_id: record.id, kind: record.kind, name: record.name, size: record.size, task: input.task.key },
+      });
+      out.push(this.repos.artifacts.publicFields(record));
+    }
+    return out;
+  }
+
   /** The record, or 404 (also for a confined caller of another project). */
   load(id: string, ownProject: string | null = null): ArtifactRecord {
     const a = this.repos.artifacts.get(id);

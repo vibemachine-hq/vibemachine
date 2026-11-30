@@ -101,3 +101,13 @@ export const ArtifactListQuery = listQuery(
   },
 );
 export type ArtifactListQuery = z.input<typeof ArtifactListQuery>;
+
+/** `GET /tasks/:id/attachments` (task VM-147). */
+export const TaskAttachmentListQuery = listQuery({
+  run_id: 'string',
+  kind: 'enum',
+  name: 'string',
+  created_at: 'time',
+  size: 'number',
+});
+export type TaskAttachmentListQuery = z.input<typeof TaskAttachmentListQuery>;

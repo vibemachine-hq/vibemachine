@@ -257,3 +257,124 @@ describe('artifacts (task 155)', () => {
     ).toBeNull();
   });
 });
+
+describe('task attachments (task VM-147)', () => {
+  const attach = (taskId: string, attachments: { name: string; mime?: string; data: string }[], token = owner) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${taskId}/attachments`,
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      payload: { attachments },
+    });
+  const b64 = (b: Buffer | string) => Buffer.from(b).toString('base64');
+
+  it('stores images as screenshots and files as attachments linked to the task without a run; lists them with run artifacts', async () => {
+    const t = fixture();
+    const res = await attach(t.task.id, [
+      { name: 'broken layout.png', mime: 'image/png', data: b64(PNG) },
+      { name: 'server.log', mime: 'text/plain', data: b64('GET /checkout 500\n') },
+    ]);
+    expect(res.statusCode).toBe(201);
+    const items = (res.json() as { items: Artifact[] }).items;
+    expect(items.map((a) => [a.kind, a.mime, a.run_id, a.task_ids])).toEqual([
+      ['screenshot', 'image/png', null, [t.task.id]],
+      ['attachment', 'text/plain', null, [t.task.id]],
+    ]);
+    expect(items[0]!.name).toMatch(/^\d{6}-broken layout\.png$/);
+    // The content is served like any artifact.
+    const content = await get(`/artifacts/${items[1]!.id}/content`);
+    expect(content.body).toBe('GET /checkout 500\n');
+    // A run's artifact linked to the task shows up too; another task's does not.
+    await upload(t.run.id, 'name=report.xml&kind=test_report', Buffer.from('<testsuite/>'), 'application/xml');
+    await attach(t.extra.id, [{ name: 'other.txt', data: b64('x') }]);
+    const list = (await get(`/tasks/${t.task.id}/attachments`)).json() as { items: Artifact[] };
+    expect(list.items.map((a) => a.kind).sort()).toEqual(['attachment', 'screenshot', 'test_report']);
+    // Filter by kind, and the owner deletes one.
+    const shots = (await get(`/tasks/${t.task.id}/attachments?filter[kind]=screenshot`)).json() as {
+      items: Artifact[];
+    };
+    expect(shots.items).toHaveLength(1);
+    const del = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/artifacts/${shots.items[0]!.id}`,
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect(del.statusCode).toBe(200);
+    expect(((await get(`/tasks/${t.task.id}/attachments`)).json() as { items: Artifact[] }).items).toHaveLength(2);
+    // An event names the task.
+    const ev = db.repos.events.list({ type: 'artifact.created' } as never) as unknown as { task_id: string | null }[];
+    expect(ev.some((e) => e.task_id === t.task.id)).toBe(true);
+  });
+
+  it('validates like message attachments: empty, too many, a too large image, an unsupported type', async () => {
+    const t = fixture();
+    expect((await attach(t.task.id, [])).statusCode).toBe(400);
+    const empty = await attach(t.task.id, [{ name: 'a.txt', data: '' }]);
+    expect(empty.statusCode).toBe(400);
+    db.repos.projects.update(t.project.id, {
+      config_overrides: { attachments: { max_files: 2, image_max_mb: 0.001, file_types: ['text/*'] } },
+    } as never);
+    const many = await attach(
+      t.task.id,
+      ['a', 'b', 'c'].map((n) => ({ name: `${n}.txt`, data: b64(n) })),
+    );
+    expect(many.statusCode).toBe(400);
+    expect(many.body).toContain('attachments.max_files');
+    const big = await attach(t.task.id, [{ name: 'big.png', data: b64(PNG) }]);
+    expect(big.statusCode).toBe(413);
+    const zip = await attach(t.task.id, [
+      { name: 'a.zip', mime: 'application/zip', data: b64(Buffer.from([0x50, 0x4b, 3, 4, 0])) },
+    ]);
+    expect(zip.statusCode).toBe(415);
+    expect(((await get(`/tasks/${t.task.id}/attachments`)).json() as { items: Artifact[] }).items).toEqual([]);
+  });
+
+  it('secrets in text files are redacted before they are stored', async () => {
+    const t = fixture();
+    const key = `sk-ant-api03-${'a'.repeat(90)}`;
+    const res = await attach(t.task.id, [{ name: 'env.txt', data: b64(`ANTHROPIC_API_KEY=${key}\n`) }]);
+    expect(res.statusCode).toBe(201);
+    const id = (res.json() as { items: Artifact[] }).items[0]!.id;
+    expect((await get(`/artifacts/${id}/content`)).body).not.toContain(key);
+  });
+
+  it('run tokens attach only to their run’s tasks; controllers only in their project; delete is owner-only', async () => {
+    const t = fixture();
+    const file = [{ name: 'note.txt', data: b64('hi') }];
+    const runToken = tokens.create({ scope: `run:${t.run.id}` }).secret;
+    expect((await attach(t.task.id, file, runToken)).statusCode).toBe(201);
+    expect((await attach(t.extra.id, file, runToken)).statusCode).toBe(403);
+    const ownCtl = tokens.create({ scope: `controller:${t.project.id}` }).secret;
+    const otherCtl = tokens.create({ scope: `controller:${t.other.id}` }).secret;
+    const made = await attach(t.extra.id, file, ownCtl);
+    expect(made.statusCode).toBe(201);
+    expect((await attach(t.extra.id, file, otherCtl)).statusCode).toBe(403);
+    expect((await get(`/tasks/${t.extra.id}/attachments`, otherCtl)).statusCode).toBe(403);
+    expect((await get(`/tasks/${t.extra.id}/attachments`, ownCtl)).statusCode).toBe(200);
+    const del = await app.inject({
+      method: 'DELETE',
+      url: `/api/v1/artifacts/${(made.json() as { items: Artifact[] }).items[0]!.id}`,
+      headers: { authorization: `Bearer ${ownCtl}` },
+    });
+    expect(del.statusCode).toBe(403);
+    const missing = await attach('DEMO-999', file);
+    expect(missing.statusCode, missing.body).toBe(404);
+  });
+
+  it('retention keeps a task attachment while the task is open', async () => {
+    const t = fixture();
+    let now = Date.parse('2026-11-30T10:00:00Z');
+    const store = new LocalArtifactStore(join(dir, 'retention'), { maxBytes: 1_000_000 });
+    const svc = new ArtifactService({ repos: db.repos, store, now: () => now });
+    const [a] = await svc.attachToTask({
+      task: t.task,
+      files: [{ name: 'x.txt', mime: 'text/plain', kind: 'file', bytes: Buffer.from('x') }],
+      actor: 'owner',
+    });
+    expect(a!.run_id).toBeNull();
+    now += 400 * 24 * 3600 * 1000;
+    expect(await svc.gc()).toEqual({ removed: 0, bytes: 0, kept_for_open_tasks: 1 });
+    db.repos.tasks.update(t.task.id, { status: 'done' } as never);
+    expect((await svc.gc()).removed).toBe(1);
+  });
+});

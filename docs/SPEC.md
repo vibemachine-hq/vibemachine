@@ -1400,6 +1400,12 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    job removes expired artifacts whose linked tasks are all done/cancelled. Content is served with `nosniff`, a
    sandbox CSP and active types (HTML, SVG, XML, JS, PDF) only as attachments. A store registered as `artifacts`
    extension replaces the local one.
+   Task attachments (task VM-74, API part VM-147): `POST /tasks/:id/attachments` takes files like a message
+   (`MessageAttachment[]`, validated against the project's config `attachments`, text redacted) and stores them as
+   artifacts **without a run** (`run_id` null, store key `tasks/<task id>/<name>`), linked to the task — images as
+   `screenshot`, other files as `attachment` — so retention keeps them while the task is open. `GET
+   /tasks/:id/attachments` lists them together with the artifacts runs linked to the task. The drawer UI (VM-148),
+   CLI/MCP by path (VM-149) and delivery into the workspace of a run on the task (VM-150) build on it.
 6. **Worktree per run.** The node keeps one bare/mirror clone per repo per project and creates a **separate session
    repo per run** (and per chat/takeover) on `vibem/run-<id>`; removed after merge/retention. No two sessions share a
    working directory or a git dir, which makes parallel runs (M9), chats and takeover safe. Layout (tasks 35, 154,

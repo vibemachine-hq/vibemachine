@@ -41,6 +41,13 @@ export type MessageAttachment = z.infer<typeof MessageAttachment>;
 /** The `attachments` field of the message routes. */
 export const MessageAttachments = z.array(MessageAttachment).max(ATTACHMENT_MAX_FILES);
 
+/** `POST /tasks/:id/attachments` (task VM-147): files for a task, validated like a message's attachments. */
+export const TaskAttachmentsRequest = named(
+  'TaskAttachmentsRequest',
+  z.object({ attachments: MessageAttachments.min(1) }),
+);
+export type TaskAttachmentsRequest = z.infer<typeof TaskAttachmentsRequest>;
+
 /**
  * A stored attachment (in `run.input` / `run.steer` event data and owner transcript events): what the transcript
  * shows next to the owner's message. No content — images load from the artifact.

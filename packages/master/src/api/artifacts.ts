@@ -4,11 +4,12 @@
  * parsing, no body limit — the service enforces the per-object and per-run caps while streaming). Content is served
  * with its mime type, `nosniff` and a sandbox CSP; active types (HTML, SVG, XML, JS) only as attachments.
  */
-import { filtersOf, routes } from '@vibem/shared';
+import { filtersOf, routes, type Config } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ArtifactService } from '../artifacts/service.js';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
+import { validateAttachments } from '../runs/attachments.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -17,10 +18,18 @@ import { registerRoute, type RegisterDeps } from './register.js';
 const ACTIVE =
   /^(?:text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/xml|application\/xml|[a-z]+\/(?:x-)?javascript|application\/pdf)\b/i;
 
+/** What task attachments (task VM-147) are validated with: the project's config `attachments`, the redactor, the clock. */
+export interface TaskAttachmentDeps {
+  limits: (projectId: string) => Config['attachments'];
+  redact: (text: string) => string;
+  now: () => number;
+}
+
 export async function registerArtifactRoutes(
   api: FastifyInstance,
   deps: RegisterDeps,
   artifacts: ArtifactService,
+  attach?: TaskAttachmentDeps,
 ): Promise<void> {
   await api.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -62,6 +71,43 @@ export async function registerArtifactRoutes(
     }
     return pageList(items, query, principal, {
       filters: filtersOf(routes.listArtifacts),
+      sort: (a) => [a.created_at, a.id],
+      order: 'desc',
+    });
+  });
+  // Task attachments (task VM-147). Controllers are confined to their project by the guard; run tokens to their tasks.
+  const taskOf = (ref: string, grant: { kind: string; run?: string } | undefined) => {
+    const task = deps.repos.tasks.resolve(ref);
+    if (!task) throw HttpError.notFound('task not found');
+    if (grant?.kind === 'run') {
+      const run = deps.repos.runs.get(grant.run!);
+      if (!run?.task_ids.includes(task.id)) {
+        throw new HttpError(403, 'forbidden', "run tokens may only attach files to their run's tasks");
+      }
+    }
+    return task;
+  };
+  if (attach) {
+    registerRoute(api, routes.addTaskAttachments, deps, async ({ params, body, principal }) => {
+      const task = taskOf(params.id, principal?.grant as { kind: string; run?: string } | undefined);
+      const files = validateAttachments(
+        body.attachments,
+        attach.limits(task.project_id),
+        attach.redact,
+        new Date(attach.now()),
+      );
+      const items = await artifacts.attachToTask({ task, files, actor: actorOf(principal) });
+      return { items, next_cursor: null };
+    });
+  }
+  registerRoute(api, routes.listTaskAttachments, deps, ({ params, query, principal }) => {
+    const task = deps.repos.tasks.resolve(params.id);
+    if (!task) throw HttpError.notFound('task not found');
+    const items = deps.repos
+      .artifacts!.list({ project_id: task.project_id })
+      .filter((a) => a.task_ids.includes(task.id));
+    return pageList(items, query, principal, {
+      filters: filtersOf(routes.listTaskAttachments),
       sort: (a) => [a.created_at, a.id],
       order: 'desc',
     });

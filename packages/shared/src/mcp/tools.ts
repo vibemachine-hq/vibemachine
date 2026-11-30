@@ -58,8 +58,11 @@ export function mcpCallerAllowed(caller: McpCaller, scopes: readonly RouteScope[
  * not mint more), node/run plumbing has its own channels.
  */
 export const MCP_EXCLUDED_GROUPS: readonly string[] = ['auth', 'tokens', 'secrets'];
-/** Operations that take a raw body or stream, or are not meant for agents. */
-const EXCLUDED_OPS = new Set<string>(['uploadArtifact', 'setDangerSwitch']);
+/**
+ * Operations that take a raw body or stream, or are not meant for agents. Task attachments travel as base64 in the
+ * API; agents attach by path instead (task VM-149).
+ */
+const EXCLUDED_OPS = new Set<string>(['uploadArtifact', 'setDangerSwitch', 'addTaskAttachments']);
 
 export function snakeName(operationId: string): string {
   return operationId.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
