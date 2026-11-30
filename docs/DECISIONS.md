@@ -1400,3 +1400,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   does not resolve itself (it is already over when it can be written); it is low urgency when a node already pushed it,
   so the owner is not notified twice. Quiet hours are not applied on the node (it does not know the owner's timezone
   rules, and a master outage is the most urgent case).
+- **2026-11-30 — Health items get their own push route; muting a check resolves its item (task VM-145).**
+  `notifications.routes.health` (default web push) replaces routing health items as `inbox_blocking`, so the owner
+  can send system health to another channel (e.g. ntfy only) without touching blocking questions; low-urgency health
+  items still route as `inbox_question` (no push by default). A mute is stored on the item (`muted_until`) rather than
+  in config: it belongs to one check (`dedup_key`), is set from the item, expires by itself and stays visible in the
+  archive. Muting resolves the item — the owner has seen it and does not want it back for that period — and the
+  helper raises nothing for the key meanwhile (no item, no push); when the mute ends a still-failing check opens a new
+  episode. The master-down watchdog on nodes ignores routes and mutes (it alerts when the master cannot).
