@@ -5,9 +5,11 @@ import {
   PROTOCOL_VERSION,
   VERSION,
   buildOpenApi,
+  ownerTimeZone,
   resolveConfig,
   routes,
   type ConfigOverrides,
+  type JsonObject,
   parseQueryString,
   type Health,
   type InboxItem,
@@ -191,6 +193,8 @@ import {
   NodeService,
   OrphanTracker,
   pruneRunner,
+  prunesDue,
+  scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerDeviceRoutes, registerNodeRoutes } from './api/nodes.js';
@@ -1452,6 +1456,35 @@ export async function buildApp({
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));
+    // Scheduled prunes (node setting `maintenance.prune_window`, task VM-134): checked every 5 minutes.
+    const pruned = new Map<string, number>();
+    const pruneTick = () => {
+      try {
+        const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
+        const tz = ownerTimeZone(resolveConfig({ global }).config.schedule.timezone);
+        const now = Date.now();
+        for (const nodeId of prunesDue(db.repos.nodes.list(), now, tz, pruned)) {
+          pruned.set(nodeId, now);
+          jobs.enqueue({
+            kind: 'docker.prune',
+            scope: 'node',
+            project_id: null,
+            node_id: nodeId,
+            params: scheduledPruneParams(nodeId) as unknown as JsonObject,
+            max_attempts: 1,
+            created_by: 'system',
+          });
+        }
+      } catch (err) {
+        app.log.warn({ err }, 'scheduled prune failed');
+      }
+    };
+    let pruneTimer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      pruneTimer = setInterval(pruneTick, 5 * 60_000);
+      pruneTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(pruneTimer));
     // Automation scripts (task 356): `script.run` on a node; the end goes back to the automation.
     automationScripts = new AutomationScripts({
       repos: db.repos,

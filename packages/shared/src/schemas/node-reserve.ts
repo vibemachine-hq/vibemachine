@@ -54,11 +54,31 @@ export function reserveExplanation(settings: {
 export const RUN_OOM_SCORE_ADJ = 800;
 export const RUN_CPU_SHARES = 256;
 export const RUN_CPU_WEIGHT = 10;
-/** `memory.high` of a run with a hard memory limit of `limitMb`: 5 % (at least 64 MB) below it. */
-export function runMemoryHighMb(limitMb: number): number {
-  return Math.max(Math.round(limitMb / 2), limitMb - Math.max(64, Math.round(limitMb * 0.05)));
+/**
+ * `memory.high` of a run with a hard memory limit of `limitMb`: `pct` of it (node setting `runs.memory_high_pct`,
+ * default 95), at least 64 MB below the limit and never below half of it.
+ */
+export function runMemoryHighMb(limitMb: number, pct = 95): number {
+  return Math.max(Math.round(limitMb / 2), limitMb - Math.max(64, Math.round((limitMb * (100 - pct)) / 100)));
 }
-/** The pressure settings of an agent run's container or unit (`RuntimeLimits`, task VM-130). */
-export function runPressureLimits(limitMb: number): { memoryHighMb: number; oomScoreAdj: number; cpuShares: number } {
-  return { memoryHighMb: runMemoryHighMb(limitMb), oomScoreAdj: RUN_OOM_SCORE_ADJ, cpuShares: RUN_CPU_SHARES };
+/** Node overrides of the pressure settings (task VM-134: `runs.cpu_shares`, `runs.memory_high_pct`, `runs.oom_score_adj`). */
+export interface RunPressureSettings {
+  memory_high_pct?: number;
+  oom_score_adj?: number;
+  cpu_shares?: number;
+}
+/**
+ * The pressure settings of an agent run's container or unit (`RuntimeLimits`, task VM-130), with the node's overrides
+ * (task VM-134); `memory.high` at 100 % is off.
+ */
+export function runPressureLimits(
+  limitMb: number,
+  node: RunPressureSettings = {},
+): { memoryHighMb?: number; oomScoreAdj: number; cpuShares: number } {
+  const pct = node.memory_high_pct ?? 95;
+  return {
+    ...(pct < 100 ? { memoryHighMb: runMemoryHighMb(limitMb, pct) } : {}),
+    oomScoreAdj: node.oom_score_adj ?? RUN_OOM_SCORE_ADJ,
+    cpuShares: node.cpu_shares ?? RUN_CPU_SHARES,
+  };
 }

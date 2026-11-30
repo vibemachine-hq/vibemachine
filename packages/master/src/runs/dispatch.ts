@@ -28,6 +28,7 @@ import type { EventBus } from '../events/index.js';
 import { HealthItems, toolInstallKey } from '../inbox/health.js';
 import type { NodeService } from '../nodes/index.js';
 import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
+import { applyNodeCeilings } from './node-ceilings.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
@@ -160,9 +161,21 @@ export class NodeRunDispatcher implements RunDispatcher {
       } as unknown as JsonObject,
     });
     this.attachDevices(run, payload);
+    const caps = this.nodeCeilings(run, payload);
+    if (caps.length) {
+      // What the node's settings capped (task VM-134): on the run (stamps) and in its system log, never silent.
+      this.opts.repos.runs.update(run.id, { stamps: { node_caps: caps } });
+      this.opts.runLog?.record(run.id, { step: 'placement', state: 'warn', detail: `node settings: ${caps.join('; ')}` });
+    }
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);
+  }
+
+  /** The node's settings as a ceiling on the start message (task VM-134); the notes of what was capped. */
+  private nodeCeilings(run: Run, payload: NodeRunStartMessage['run']): string[] {
+    const node = run.node_id ? this.opts.repos.nodes?.get(run.node_id) : undefined;
+    return node ? applyNodeCeilings(node, payload) : [];
   }
 
   /** The task's files; a failure is logged and the run starts without them (the prompt names `vibem task files`). */
@@ -225,6 +238,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     const after = this.opts.transcriptSeq?.(run.id) ?? 0;
     if (after > 0) payload.transcript_after = after;
     this.attachDevices(run, payload);
+    this.nodeCeilings(run, payload);
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);
     await this.opts.nodes.startRun(run.node_id, payload);

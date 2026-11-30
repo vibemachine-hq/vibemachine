@@ -6,7 +6,16 @@
  * (the default) only lists them in the job log and result. Removal goes through {@link DockerActionService}, so each
  * removal is authorised and audited like a manual `vibem container rm`.
  */
-import type { InventoryContainer, InventoryImage, InventoryVolume, JsonObject, NodeInventory } from '@vibem/shared';
+import {
+  inWorkWindows,
+  nodeSetting,
+  type InventoryContainer,
+  type InventoryImage,
+  type InventoryVolume,
+  type JsonObject,
+  type Node,
+  type NodeInventory,
+} from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { JobRunner } from '../jobs/index.js';
@@ -137,4 +146,37 @@ export function pruneRunner(
       ...(p.dry_run ? { would_remove: items } : { removed, failed }),
     } as unknown as JsonObject;
   };
+}
+
+/** A scheduled prune runs at most once per this span per node (task VM-134). */
+export const SCHEDULED_PRUNE_GAP_MS = 20 * 3600_000;
+
+/**
+ * Nodes whose scheduled prune is due now (node setting `maintenance.prune_window`, task VM-134): ready nodes inside
+ * their window (owner time zone) that had no scheduled prune in the last {@link SCHEDULED_PRUNE_GAP_MS}.
+ */
+export function prunesDue(
+  nodes: readonly Pick<Node, 'id' | 'status' | 'settings'>[],
+  now: number,
+  timeZone: string,
+  last: ReadonlyMap<string, number>,
+): string[] {
+  return nodes
+    .filter((n) => {
+      const window = nodeSetting(n.settings, 'maintenance.prune_window');
+      if (!window || n.status !== 'ready') return false;
+      const prev = last.get(n.id);
+      if (prev !== undefined && now - prev < SCHEDULED_PRUNE_GAP_MS) return false;
+      try {
+        return inWorkWindows(now, [window], timeZone);
+      } catch {
+        return false;
+      }
+    })
+    .map((n) => n.id);
+}
+
+/** Scheduled prune params: stopped managed containers and unused images (data volumes stay), applied. */
+export function scheduledPruneParams(nodeId: string): PruneParams {
+  return { node_id: nodeId, project_id: null, containers: true, images: true, volumes: false, dry_run: false };
 }

@@ -6,7 +6,7 @@
  * {@link THERMAL_HYSTERESIS_C} °C below its limit and not throttled, the runs get their limits back. Each episode is
  * one `node.thermal` event. Host runs have no live limits and are left alone.
  */
-import type { JsonObject, Node, NodeHeartbeat, Run, RunControlAction } from '@vibem/shared';
+import { nodeSetting, type JsonObject, type Node, type NodeHeartbeat, type Run, type RunControlAction } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { throttledNow } from '../runs/placement.js';
@@ -31,10 +31,12 @@ export function thermalCpus(cpus: number): number {
 
 /** `hot` (policy on), `cool` (episode over) or `same` (inside the hysteresis band, or no telemetry). */
 export function thermalState(
-  node: Pick<Node, 'capacity'>,
+  node: Pick<Node, 'capacity'> & Partial<Pick<Node, 'settings'>>,
   hb: Pick<NodeHeartbeat, 'temperature' | 'throttling'>,
   hot: boolean,
 ): 'hot' | 'cool' | 'same' {
+  // Only the `throttle` policy lowers running runs' CPU (task VM-134); `refuse` and `off` end an episode.
+  if (nodeSetting(node.settings, 'thermal_policy') !== 'throttle') return hot ? 'cool' : 'same';
   const temp = typeof hb.temperature === 'number' ? hb.temperature : null;
   const throttled = throttledNow(hb.throttling);
   if (throttled || (temp !== null && temp >= node.capacity.max_temp_c)) return 'hot';

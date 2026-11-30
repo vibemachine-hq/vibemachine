@@ -9,6 +9,7 @@
  */
 import {
   API_PREFIX,
+  nodeSetting,
   resolveConfig,
   TERMINAL_IDLE_MINUTES,
   type ConfigOverrides,
@@ -268,6 +269,20 @@ export class TerminalService {
     return this.view(node, res);
   }
 
+  /**
+   * Why a node takes no workspace terminal now (node settings `runtime.allowed_modes` and
+   * `max_runs_per_mode.terminal`, task VM-134), or null.
+   */
+  private terminalRefusal(node: Node): string | null {
+    if (!nodeSetting(node.settings, 'runtime.allowed_modes').includes('terminal')) {
+      return 'workspace terminals not allowed (node setting runtime.allowed_modes)';
+    }
+    const cap = nodeSetting(node.settings, 'max_runs_per_mode.terminal');
+    if (cap === null) return null;
+    const open = [...this.workspaces.values()].filter((w) => w.node_id === node.id).length;
+    return open >= cap ? `at its terminal limit (max_runs_per_mode.terminal ${cap})` : null;
+  }
+
   private async openWorkspace(req: TerminalOpenRequest, actor: string): Promise<Terminal> {
     const project = this.deps.repos.projects.resolve(req.project!);
     if (!project) throw HttpError.notFound('project not found');
@@ -279,14 +294,19 @@ export class TerminalService {
           reason: 'node_unsupported',
         });
       }
+      const refused = this.terminalRefusal(node);
+      if (refused) throw HttpError.conflict(`node ${node.name}: ${refused}`, { reason: 'node_settings' });
     } else {
-      const ready = this.capable()
+      const capable = this.capable()
         .filter((n) => n.status === 'ready')
         .sort((a, b) => a.name.localeCompare(b.name));
+      const ready = capable.filter((n) => this.terminalRefusal(n) === null);
       if (!ready[0]) {
-        throw HttpError.conflict(`no ready node supports terminals (protocol ${TERMINAL_PROTOCOL})`, {
-          reason: 'node_unavailable',
-        });
+        const why = capable.map((n) => `${n.name}: ${this.terminalRefusal(n)}`).join('; ');
+        throw HttpError.conflict(
+          `no ready node ${capable.length ? `takes workspace terminals (${why})` : `supports terminals (protocol ${TERMINAL_PROTOCOL})`}`,
+          { reason: 'node_unavailable' },
+        );
       }
       node = ready[0];
     }

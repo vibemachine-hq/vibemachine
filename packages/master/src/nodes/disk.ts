@@ -6,16 +6,16 @@
  *   task 212; the node's `limits_per_run_max.disk_gb` for runs from before) and stops the run at 100 % with reason `disk_quota`, an inbox
  *   item and `run.ended`, and asks the node to stop its session right away (`run.stop`, task 256; the orphan handling
  *   of task 234 stays the fallback when the node does not answer);
- * - starts a node GC (`disk.gc`, protocol 6) when usage is above {@link DISK_GC_THRESHOLD} of the node budget, at most
- *   every {@link DISK_GC_COOLDOWN_MS}, freeing down to {@link DISK_GC_TARGET}; when the GC cannot get below the
+ * - starts a node GC (`disk.gc`, protocol 6) when usage is above the node's GC threshold (setting
+ *   `disk.gc_threshold_pct`, default 90 %) of its budget or its images/caches exceed their own budgets (task VM-134), at
+ *   most every {@link DISK_GC_COOLDOWN_MS}, freeing down to `disk.gc_target_pct` (default 80 %); when the GC cannot get below the
  *   threshold the node stops accepting runs (`effective_resources.disk.accepting_runs`) and a `health` inbox item tells
  *   the owner (once per episode, key {@link diskFullKey}; resolved when the pressure is gone, task VM-166).
  *
  * The run stopped at its quota gets a `health` item too (key `disk-quota:<run>`).
  */
 import {
-  DISK_GC_TARGET,
-  DISK_GC_THRESHOLD,
+  nodeSetting,
   RUN_DISK_WARN,
   type JsonObject,
   type Node,
@@ -167,7 +167,9 @@ export class NodeDiskMonitor {
     if (last !== undefined && now - last < DISK_GC_COOLDOWN_MS) return;
     this.lastGc.set(node.id, now);
     this.inflight.add(node.id);
-    const input = this.gcInput(node.id, disk.budget_mb * DISK_GC_TARGET, false);
+    const target = gcTargetMb(node);
+    const threshold = nodeSetting(node.settings, 'disk.gc_threshold_pct') / 100;
+    const input = this.gcInput(node.id, target, false);
     void this.opts
       .gc(node.id, input)
       .then((result) => {
@@ -178,8 +180,8 @@ export class NodeDiskMonitor {
           summary: `disk GC on ${node.name}: ${result.before_mb} → ${result.after_mb} MB (${result.items.length} items)`,
           data: result as unknown as JsonObject,
         });
-        if (result.after_mb > disk.budget_mb! * DISK_GC_THRESHOLD) {
-          // Still over the target: say so once per episode; the node takes no runs while it stays over 90 %.
+        if (result.after_mb > Math.min(disk.budget_mb! * threshold, target)) {
+          // Still over the threshold: say so once per episode; the node takes no runs while it stays there.
           this.raiseFull(node, result, disk.budget_mb!);
         }
       })
@@ -194,12 +196,33 @@ export class NodeDiskMonitor {
       title: `Node ${node.name}: disk budget full after GC (${Math.round(result.after_mb)} of ${Math.round(budgetMb)} MB)`,
       context:
         `The disk GC freed ${result.items.reduce((s, i) => s + i.freed_mb, 0).toFixed(1)} MB but VibeMachine still ` +
-        `uses ${result.after_mb} MB of the node's ${budgetMb} MB budget. While usage stays above 90 % the node ` +
+        `uses ${result.after_mb} MB of the node's ${budgetMb} MB budget. While usage stays above ` +
+        `${nodeSetting(node.settings, 'disk.gc_threshold_pct')} % (or images/caches above their own budgets) the node ` +
         `takes no new runs. Free space (archive projects, remove images: \`vibem node gc ${node.name}\`), or raise ` +
         `\`allocatable.disk_gb\` (\`vibem node set ${node.name} --allocatable disk_gb=…\`).` +
         '\n\nThis item resolves itself when the node is below the threshold again.',
     });
   }
+}
+
+/**
+ * What a node GC frees down to (task VM-134): the GC target share of the budget, lower when images or caches exceed
+ * their own budgets (by what they hold above the target share of those budgets).
+ */
+export function gcTargetMb(node: Pick<Node, 'settings' | 'effective_resources' | 'last_heartbeat'>): number {
+  const disk = node.effective_resources.disk;
+  const share = nodeSetting(node.settings, 'disk.gc_target_pct') / 100;
+  let target = (disk.budget_mb ?? 0) * share;
+  const usage = node.last_heartbeat?.disk_usage;
+  if (usage && disk.used_mb !== null) {
+    let excess = 0;
+    for (const k of ['images', 'caches'] as const) {
+      const cap = nodeSetting(node.settings, `disk.${k}_budget_gb`);
+      if (cap !== null) excess += Math.max(0, usage[`${k}_mb`] - cap * 1024 * share);
+    }
+    if (excess > 0) target = Math.min(target, Math.max(0, disk.used_mb - excess));
+  }
+  return Math.round(target);
 }
 
 /** First protocol with `disk.gc` (task 132). */

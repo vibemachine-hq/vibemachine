@@ -4,8 +4,10 @@ import { Device, DiscoveredDevice } from './device.js';
 import { named } from './registry.js';
 import { parseWorkWindow } from '../config/schedule.js';
 import { nodeReserveMemoryMb, NODE_RESERVE_DEFAULT } from './node-reserve.js';
+import { NodeEffectiveSettings, NodeSettings, nodeSetting } from './node-settings.js';
 
 export * from './node-reserve.js';
+export * from './node-settings.js';
 
 /** SPEC §4.7 */
 export const NODE_STATUSES = ['ready', 'cordoned', 'draining', 'unreachable'] as const;
@@ -189,8 +191,14 @@ export const NodeEffectiveResources = named(
       used_pct: z.number().nullable(),
       /** Free space of the host filesystem, percent. */
       host_free_pct: z.number().nullable(),
-      /** Usage above {@link DISK_GC_THRESHOLD} of the budget: the node GCs and, while it stays there, takes no runs. */
+      /**
+       * Usage above the GC threshold of the budget (node setting `disk.gc_threshold_pct`, default
+       * {@link DISK_GC_THRESHOLD}) or images/caches above their own budgets (task VM-134): the node GCs and, while it
+       * stays there, takes no runs.
+       */
       pressure: z.boolean(),
+      /** Why there is pressure (task VM-134); absent from older masters. */
+      pressure_reasons: z.array(z.string()).optional(),
       /** Host free space below {@link HOST_DISK_FLOOR_PCT}: no new runs. */
       below_floor: z.boolean(),
       accepting_runs: z.boolean(),
@@ -219,15 +227,24 @@ function validWorkWindow(w: string): boolean {
 
 export const NODE_PIDS_DEFAULT = 8192;
 
-/** Effective resources of a node from its settings and last heartbeat (`cpus`, `ram`, `disk` totals). */
+type DiskHeartbeat = {
+  disk?: { total_mb: number; free_mb?: number };
+  disk_usage?: { total_mb: number; images_mb?: number; caches_mb?: number };
+};
+
+/**
+ * Effective resources of a node from its settings and last heartbeat (`cpus`, `ram`, `disk` totals); `nodeSettings`
+ * = the node's `settings` map (disk thresholds and budgets, task VM-134).
+ */
 export function effectiveNodeResources(
   settings: NodeResourceSettings,
-  heartbeat: {
-    cpus?: number | undefined;
-    ram?: { total_mb: number };
-    disk?: { total_mb: number; free_mb?: number };
-    disk_usage?: { total_mb: number };
-  } | null,
+  heartbeat:
+    | ({
+        cpus?: number | undefined;
+        ram?: { total_mb: number };
+      } & DiskHeartbeat)
+    | null,
+  nodeSettings?: Readonly<Record<string, unknown>> | null,
 ): NodeEffectiveResources {
   const totals = {
     cpus: heartbeat?.cpus ?? null,
@@ -265,13 +282,14 @@ export function effectiveNodeResources(
       disk_gb: settings.limits_per_run_max?.disk_gb ?? allocatable.disk_gb,
     },
     warnings,
-    disk: diskState(allocatable.disk_gb, heartbeat),
+    disk: diskState(allocatable.disk_gb, heartbeat, nodeSettings),
   };
 }
 
 function diskState(
   budgetGb: number | null,
-  heartbeat: { disk?: { total_mb: number; free_mb?: number }; disk_usage?: { total_mb: number } } | null,
+  heartbeat: DiskHeartbeat | null,
+  nodeSettings?: Readonly<Record<string, unknown>> | null,
 ): NodeEffectiveResources['disk'] {
   const pct = (n: number) => Math.round(n * 1000) / 10;
   const used = heartbeat?.disk_usage?.total_mb ?? null;
@@ -281,14 +299,31 @@ function diskState(
     hostDisk && hostDisk.free_mb !== undefined && hostDisk.total_mb > 0
       ? pct(hostDisk.free_mb / hostDisk.total_mb)
       : null;
-  const pressure = used !== null && budget !== null && budget > 0 && used > budget * DISK_GC_THRESHOLD;
-  const belowFloor = hostFree !== null && hostFree < HOST_DISK_FLOOR_PCT;
+  const threshold = nodeSetting(nodeSettings, 'disk.gc_threshold_pct') / 100;
+  const floor = nodeSetting(nodeSettings, 'disk.host_floor_pct');
+  const reasons: string[] = [];
+  if (used !== null && budget !== null && budget > 0 && used > budget * threshold) {
+    reasons.push(`usage ${Math.round(used)} MB above ${Math.round(threshold * 100)} % of the ${budget} MB budget`);
+  }
+  for (const [k, label] of [
+    ['images', 'images'],
+    ['caches', 'caches'],
+  ] as const) {
+    const cap = nodeSetting(nodeSettings, `disk.${k}_budget_gb`);
+    const have = heartbeat?.disk_usage?.[`${k}_mb`];
+    if (cap !== null && have !== undefined && have > cap * 1024) {
+      reasons.push(`${label} ${Math.round(have)} MB above their ${cap} GB budget`);
+    }
+  }
+  const pressure = reasons.length > 0;
+  const belowFloor = hostFree !== null && hostFree < floor;
   return {
     used_mb: used,
     budget_mb: budget,
     used_pct: used !== null && budget ? pct(used / budget) : null,
     host_free_pct: hostFree,
     pressure,
+    ...(reasons.length ? { pressure_reasons: reasons } : {}),
     below_floor: belowFloor,
     accepting_runs: !pressure && !belowFloor,
   };
@@ -340,6 +375,13 @@ export const Node = named(
     resources: NodeResourceSettings,
     /** Effective resources (computed from `resources` and the last heartbeat). */
     effective_resources: NodeEffectiveResources,
+    /**
+     * Owner-set node settings (task VM-134): catalog key → value for the keys without a node field of their own
+     * (`NODE_SETTINGS` with storage `settings`); absent keys use their default.
+     */
+    settings: NodeSettings,
+    /** Effective value of every catalog key (stored settings, resources, capacity, labels, …; task VM-134). */
+    effective_settings: NodeEffectiveSettings,
     devices: z.array(Device),
     /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests
@@ -402,6 +444,11 @@ export const NodePatch = named(
         reserve: z.record(z.string(), z.number().nullable()).optional(),
         limits_per_run_max: z.record(z.string(), z.number().nullable()).optional(),
       }),
+      /**
+       * Any catalog key (`NODE_SETTINGS`, task VM-134) → value; null returns it to its default. Resource, capacity,
+       * label, taint and work-window keys go to their own fields (`per_run_max.cpus` = `resources.limits_per_run_max`).
+       */
+      settings: z.record(z.string(), z.unknown()),
     })
     .partial(),
 );

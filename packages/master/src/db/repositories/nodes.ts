@@ -9,7 +9,7 @@ import type {
   NodeHeartbeat,
   NodeStatus,
 } from '@vibem/shared';
-import { effectiveNodeResources } from '@vibem/shared';
+import { effectiveNodeResources, effectiveNodeSettings } from '@vibem/shared';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { devices, nodePurges, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -35,7 +35,7 @@ export interface NodeInput {
 }
 
 /** Devices are managed through `DeviceRepository`; `effective_resources` is computed. */
-export type NodeUpdate = Partial<Omit<Node, 'id' | 'devices' | 'effective_resources'>>;
+export type NodeUpdate = Partial<Omit<Node, 'id' | 'devices' | 'effective_resources' | 'effective_settings'>>;
 
 export interface DeviceInput {
   node_id: string;
@@ -59,11 +59,15 @@ export type DeviceUpdate = Partial<Omit<Device, 'id' | 'node_id'>>;
 type NodeRow = typeof nodes.$inferSelect;
 
 export function nodeRepository({ db, newId }: RepoContext) {
-  const toNode = (row: NodeRow, nodeDevices: Device[]): Node => ({
-    ...row,
-    effective_resources: effectiveNodeResources(row.resources, row.last_heartbeat),
-    devices: nodeDevices,
-  });
+  const toNode = (row: NodeRow, nodeDevices: Device[]): Node => {
+    const effective_resources = effectiveNodeResources(row.resources, row.last_heartbeat, row.settings);
+    return {
+      ...row,
+      effective_resources,
+      effective_settings: effectiveNodeSettings({ ...row, effective_resources }),
+      devices: nodeDevices,
+    };
+  };
   const withDevices = (row: NodeRow): Node =>
     toNode(row, db.select().from(devices).where(eq(devices.node_id, row.id)).orderBy(asc(devices.id)).all());
 

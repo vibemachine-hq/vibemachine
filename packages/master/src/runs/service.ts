@@ -451,6 +451,7 @@ export class RunService {
               placementLabels,
               windowsTz,
               force,
+              interactive?.mode ?? mode,
             );
             return true;
           } catch {
@@ -468,6 +469,7 @@ export class RunService {
       placementLabels,
       windowsTz,
       force,
+      interactive?.mode ?? mode,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) return undefined as unknown as Run;
@@ -547,7 +549,7 @@ export class RunService {
       state: resources.notes?.length ? 'warn' : 'info',
       detail:
         `limits ${resources.limits.cpus} CPUs, ${resources.limits.memory_mb} MB` +
-        `${resources.auto?.length ? ` (${resources.auto.map((k) => (k === 'cpus' ? 'CPU' : 'memory')).join(' and ')} auto: node max)` : ''}` +
+        `${resources.auto?.length ? ` (${resources.auto.map((k) => (k === 'cpus' ? 'CPU' : 'memory')).join(' and ')} auto: node default)` : ''}` +
         `; requests ${resources.requests.cpus} CPUs, ${resources.requests.memory_mb} MB` +
         `${resources.notes?.length ? ` — ${resources.notes.join('; ')}` : ''}`,
     });
@@ -1192,6 +1194,8 @@ export class RunService {
     windowsTimeZone: string | null = null,
     /** The owner starts it anyway (task VM-177): the requests sum does not refuse; `overcommit` says what is short. */
     force = false,
+    /** The run's mode, for the node settings `runtime.allowed_modes` and `max_runs_per_mode` (task VM-134). */
+    runMode?: Run['mode'],
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -1247,6 +1251,8 @@ export class RunService {
         recentNodes,
         provider,
         ...(windowsTimeZone ? { workWindows: { now: this.now(), timeZone: windowsTimeZone } } : {}),
+        ...(runMode ? { mode: runMode } : {}),
+        projectSlug: project.slug,
       });
     const result = attempt(force);
     const explain = explainPlacement(result);
