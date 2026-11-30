@@ -591,6 +591,87 @@ describe('provisioning sessions (task 509)', () => {
     expect(provisionAgentMessage({ id: 'S', status: 'executing' }, p)).toContain('continue executing');
   });
 
+  it("removing a machine: undo runs the executed steps' rollbacks newest first and uninstalls the probe; nothing stays (task VM-182)", async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    // An earlier cancelled session and the current one, whose steps s1 and s2 ran.
+    const old = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    await api('POST', `/provisions/${old.id}/cancel`);
+    const s = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    const agent = runToken();
+    app.provisions!.attachRun(s.id, agent.id);
+    const plan = {
+      summary: 'Docker and the firewall rule.',
+      steps: [
+        { title: 'Install Docker', why: 'w', changes: 'c', rollback: 'apt-get remove -y docker.io' },
+        {
+          title: 'Allow the node port',
+          why: 'w',
+          changes: 'ufw',
+          danger: ['network'],
+          rollback: 'ufw delete allow 3100/tcp',
+        },
+        { title: 'Node service', why: 'w', changes: 'c', rollback: 'docker rm -f vibem-node' },
+      ],
+    };
+    await api('POST', `/provisions/${s.id}/plan`, plan, agent.secret);
+    await api('POST', `/provisions/${s.id}/approve`, { steps: ['s2'] });
+    for (const step of ['s1', 's2'])
+      await api('POST', `/provisions/${s.id}/steps/${step}`, { status: 'done' }, agent.secret);
+    // A connected probe is needed for undo; deleting an active session is refused (cancel first).
+    expect((await api('DELETE', `/provisions/${s.id}`)).status).toBe(409);
+    ran.length = 0;
+    const res = await api('DELETE', `/probes/${probeId}?undo=1`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      ok: true,
+      sessions_deleted: 2,
+      uninstalled: true,
+      rollback: [
+        { session_id: s.id, step_id: 's2', title: 'Allow the node port', ok: true, error: null },
+        { session_id: s.id, step_id: 's1', title: 'Install Docker', ok: true, error: null },
+      ],
+    });
+    // s3 never ran: its rollback did not either; the probe removal came last.
+    expect(ran).toEqual([
+      'ufw delete allow 3100/tcp',
+      'apt-get remove -y docker.io',
+      expect.stringContaining('remove the vibem provisioning probe'),
+    ]);
+    expect(await probes()).toEqual([]);
+    expect(mdb.repos.provisionSessions.list()).toEqual([]);
+    expect(mdb.repos.inbox.list({} as never).filter((i) => i.status === 'open' && i.type === 'approval')).toEqual([]);
+    const audit = mdb.repos.events.list().find((e) => e.type === 'probe.deleted')!;
+    expect(audit.summary).toMatch(
+      /machine "gpu box" removed \(2 provisioning sessions deleted; 2\/2 rollbacks ran, probe uninstalled\)/,
+    );
+    expect((await api('DELETE', `/probes/${probeId}`)).status).toBe(404);
+    probe.stop();
+  });
+
+  it('removing an offline machine without undo; undo needs it online; clear deletes cancelled and failed sessions (task VM-182)', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const a = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    await api('POST', `/provisions/${a.id}/cancel`);
+    const b = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    await api('POST', `/provisions/${b.id}/cancel`);
+    const c = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    expect((await api('POST', '/provisions/clear', {})).body).toEqual({ deleted: 2 });
+    expect(mdb.repos.provisionSessions.list().map((x) => x.id)).toEqual([c.id]);
+    // Only the owner.
+    expect((await api('POST', '/provisions/clear', {}, runToken().secret)).status).toBe(403);
+    probe.stop();
+    await until(async () => (await probes())[0]?.status !== 'connected');
+    const undo = await api('DELETE', `/probes/${probeId}?undo=1`);
+    expect(undo.status).toBe(409);
+    expect(JSON.stringify(undo.body)).toContain('probe_offline');
+    const plain = await api('DELETE', `/probes/${probeId}`);
+    expect(plain.body).toMatchObject({ ok: true, sessions_deleted: 1, rollback: [], uninstalled: false });
+    expect(mdb.repos.provisionSessions.list()).toEqual([]);
+    expect(await probes()).toEqual([]);
+  });
+
   it('cancel closes the probe session; a master restart re-opens the active ones', async () => {
     const ran: string[] = [];
     const { probe, id: probeId } = await connectedProbe(ran);

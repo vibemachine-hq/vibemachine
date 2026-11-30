@@ -260,3 +260,30 @@ export const ProvisionAgentStart = named(
   }),
 );
 export type ProvisionAgentStart = z.infer<typeof ProvisionAgentStart>;
+
+/** `DELETE /probes/:id` (task VM-182): what removing a machine did. */
+export const ProbeRemoved = named(
+  'ProbeRemoved',
+  z.object({
+    ok: z.literal(true),
+    /** Provisioning session records deleted (active ones were cancelled first). */
+    sessions_deleted: z.int(),
+    /** `undo`: the rollback of every executed step that has one, newest first. */
+    rollback: z.array(
+      z.object({
+        session_id: z.string(),
+        step_id: z.string(),
+        title: z.string(),
+        ok: z.boolean(),
+        error: z.string().nullable(),
+      }),
+    ),
+    /** `undo`: the probe service, its binary, env and state were removed from the machine. */
+    uninstalled: z.boolean(),
+  }),
+);
+export type ProbeRemoved = z.infer<typeof ProbeRemoved>;
+
+/** `POST /provisions/clear` (task VM-182): ended sessions deleted. */
+export const ProvisionsCleared = named('ProvisionsCleared', z.object({ deleted: z.int() }));
+export type ProvisionsCleared = z.infer<typeof ProvisionsCleared>;

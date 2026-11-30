@@ -654,5 +654,9 @@ export function provisionSessionRepository({ db, newId, now }: RepoContext) {
         .returning()
         .get();
     },
+    /** Removes a session record (task VM-182). */
+    delete(id: string): boolean {
+      return db.delete(provisionSessions).where(eq(provisionSessions.id, id)).run().changes > 0;
+    },
   };
 }

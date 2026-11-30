@@ -246,6 +246,8 @@ import {
   ProvisionSessionCreate,
   ProvisionSessionDetail,
   ProvisionStepUpdate,
+  ProbeRemoved,
+  ProvisionsCleared,
 } from '../schemas/provision-session.js';
 import { SearchQuery, SearchResult } from '../schemas/search.js';
 import {
@@ -2987,6 +2989,35 @@ export const routes = defineRoutes({
     scopes: [O],
     query: listQuery({ status: 'string', created_at: 'time' }),
     response: listOf(Probe),
+  },
+  deleteProbe: {
+    method: 'DELETE',
+    path: '/probes/:id',
+    summary:
+      'Owner removes a machine being added (task VM-182): cancels and deletes its provisioning sessions, revokes the probe; `undo` first runs the rollback of every executed step and uninstalls the probe on the (online) machine',
+    tags: ['nodes'],
+    scopes: [O],
+    params: IdParams,
+    query: z.object({ undo: QueryFlag.optional() }),
+    response: ProbeRemoved,
+  },
+  deleteProvision: {
+    method: 'DELETE',
+    path: '/provisions/:id',
+    summary: 'Owner deletes an ended provisioning session (done, failed or cancelled; task VM-182)',
+    tags: ['nodes'],
+    scopes: [O],
+    params: IdParams,
+    response: OkResponse,
+  },
+  clearProvisions: {
+    method: 'POST',
+    path: '/provisions/clear',
+    summary: 'Owner deletes every ended provisioning session (cancelled and failed; task VM-182)',
+    tags: ['nodes'],
+    scopes: [O],
+    body: z.object({}).strict(),
+    response: ProvisionsCleared,
   },
   createProvision: {
     method: 'POST',

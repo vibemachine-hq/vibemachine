@@ -1469,4 +1469,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   workspace clone failed) used to wait for nobody: the end reason is now the session's `error`, shown with a retry on
   the session page, and the Add node dialog stays open with the reason, retry and Start anyway when the agent cannot
   start.
+- **2026-11-30 — Removing a machine deletes its records; undo uses the plan's own rollbacks (task VM-182).** After a
+  failed provisioning the owner wanted no trace of the machine left. Deleting the probe also deletes its sessions
+  (their transcripts stay with the runs, the audit event names what went), instead of keeping cancelled sessions
+  forever. Undo on the machine reuses the rollbacks the agent declared per step — the owner approved them with the
+  plan — run newest first, rather than a second agent session; steps without a rollback are left as they are, and the
+  result lists each rollback so the owner sees what remains. Done sessions are kept by `clear`: they document how a
+  node was set up and its recipe.
 

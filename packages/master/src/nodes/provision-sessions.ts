@@ -31,6 +31,7 @@ import {
   type ProvisionStatus,
   type ProvisionStep,
   type ProvisionStepUpdate,
+  type ProbeRemoved,
 } from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
@@ -50,7 +51,8 @@ import type { ProbeService } from './probes.js';
 
 export interface ProvisionSessionServiceOptions {
   repos: Pick<Repositories, 'provisionSessions' | 'probes' | 'nodes' | 'inbox'>;
-  probes: Pick<ProbeService, 'openSession' | 'closeSession' | 'exec' | 'get' | 'remove'>;
+  probes: Pick<ProbeService, 'openSession' | 'closeSession' | 'exec' | 'get' | 'remove'> &
+    Partial<Pick<ProbeService, 'connected'>>;
   events?: EventBus;
   now?: () => number;
   /** Owner approval items for proposed plans (task 510). */
@@ -830,6 +832,116 @@ export class ProvisionSessionService {
   }
 
   /** The owner cancels; the probe stops accepting the session's commands. */
+  /** Deletes an ended session's record (task VM-182); 409 while it is active (cancel it first). */
+  deleteSession(id: string, actor: string): void {
+    const r = this.record(id);
+    if (!ended(r)) {
+      throw new HttpError(409, 'conflict', `the session is ${r.status}: cancel it first`, { reason: r.status });
+    }
+    this.closeItem(r, actor);
+    this.opts.repos.provisionSessions.delete(r.id);
+    this.publish('deleted', r, actor, `provisioning session of "${this.shown(r).probe_name}" deleted`);
+  }
+
+  /** Deletes every cancelled or failed session (task VM-182); done ones stay as the record of a node's setup. */
+  clearEnded(actor: string): number {
+    const gone = this.opts.repos.provisionSessions
+      .list()
+      .filter((s) => s.status === 'cancelled' || s.status === 'failed');
+    for (const r of gone) this.opts.repos.provisionSessions.delete(r.id);
+    if (gone.length) {
+      this.opts.events?.publish({
+        type: 'provision.cleared',
+        actor,
+        summary: `${gone.length} ended provisioning session${gone.length === 1 ? '' : 's'} deleted`,
+        data: { ids: gone.map((r) => r.id) },
+      });
+    }
+    return gone.length;
+  }
+
+  /**
+   * Removes a machine being added (task VM-182): with `undo` (the probe must be online) the rollback of every executed
+   * step that declares one runs on the machine, newest first, then the probe uninstalls itself; its sessions are
+   * cancelled and deleted and the probe is revoked and deleted. Only an audit event remains.
+   */
+  async removeMachine(probeId: string, actor: string, undo = false): Promise<ProbeRemoved> {
+    const probe = this.probe(probeId);
+    if (!probe) throw HttpError.notFound('probe not found');
+    const sessions = this.opts.repos.provisionSessions.list().filter((s) => s.probe_id === probeId);
+    const rollback: ProbeRemoved['rollback'] = [];
+    let uninstalled = false;
+    if (undo) {
+      if (this.opts.probes.connected && !this.opts.probes.connected(probeId)) {
+        throw new HttpError(
+          409,
+          'conflict',
+          `the probe "${probe.name}" is offline: undoing on the machine needs it online`,
+          {
+            reason: 'probe_offline',
+          },
+        );
+      }
+      const sid = `remove-${probeId}`;
+      this.opts.probes.openSession(probeId, sid, actor);
+      try {
+        // Executed steps in the order they ran (sessions oldest first), undone newest first.
+        const executed = [...sessions]
+          .reverse()
+          .flatMap((s) =>
+            (s.plan?.steps ?? [])
+              .filter((st) => ['done', 'failed', 'running'].includes(st.status) && st.rollback)
+              .map((st) => ({ session: s.id, step: st })),
+          )
+          .reverse();
+        for (const { session, step } of executed) {
+          const res = await this.opts.probes.exec(probeId, sid, { script: step.rollback! }, { timeout_s: 600, actor });
+          rollback.push({
+            session_id: session,
+            step_id: step.id,
+            title: step.title,
+            ok: res.ok,
+            error: res.ok
+              ? null
+              : (res.error ?? `exit ${res.exit_code ?? res.signal ?? '?'}: ${res.stderr.slice(-300)}`),
+          });
+        }
+        const removed = await this.opts.probes.exec(
+          probeId,
+          sid,
+          { script: PROBE_REMOVE_SCRIPT },
+          { timeout_s: 60, actor },
+        );
+        uninstalled = removed.ok;
+      } finally {
+        this.opts.probes.closeSession(probeId, sid, actor);
+      }
+    }
+    for (const r of sessions) {
+      if (!ended(r)) this.cancel(r.id, actor);
+      else this.closeItem(r, actor);
+      this.opts.repos.provisionSessions.delete(r.id);
+    }
+    this.opts.probes.remove(probeId, actor);
+    this.opts.events?.publish({
+      type: 'probe.deleted',
+      actor,
+      summary:
+        `machine "${probe.name}" removed (${sessions.length} provisioning session${sessions.length === 1 ? '' : 's'} deleted` +
+        `${undo ? `; ${rollback.filter((x) => x.ok).length}/${rollback.length} rollbacks ran, probe ${uninstalled ? 'uninstalled' : 'NOT uninstalled'}` : ''})`,
+      data: {
+        probe_id: probeId,
+        name: probe.name,
+        hostname: probe.hostname,
+        sessions: sessions.length,
+        undo,
+        rollback,
+        uninstalled,
+      },
+    });
+    return { ok: true, sessions_deleted: sessions.length, rollback, uninstalled };
+  }
+
   cancel(id: string, actor: string): ProvisionSession {
     const r = this.active(id);
     this.closeItem(r, actor);

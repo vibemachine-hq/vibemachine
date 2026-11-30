@@ -269,4 +269,62 @@ export const provisionCommands: Command[] = [
       ctx.print(s, () => [sessionLine(s)]);
     },
   },
+  {
+    path: ['provision', 'rm'],
+    summary: 'delete an ended provisioning session (done, failed or cancelled; task VM-182)',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const res = await ctx.call('deleteProvision', { params: { id: ctx.arg('id')! } });
+      ctx.print(res, () => [`provisioning session ${ctx.arg('id')!} deleted`]);
+    },
+  },
+  {
+    path: ['provision', 'clear'],
+    summary: 'delete every cancelled and failed provisioning session (done ones stay)',
+    async run(ctx) {
+      const res = await ctx.call('clearProvisions', { body: {} });
+      ctx.print(res, () => [`${res.deleted} ended provisioning session${res.deleted === 1 ? '' : 's'} deleted`]);
+    },
+  },
+  {
+    path: ['probe', 'rm'],
+    summary:
+      'remove a machine being added: cancel and delete its provisioning sessions and revoke its probe (task VM-182); ' +
+      '--undo first runs the rollback of every executed step on the machine and uninstalls the probe (needs it online)',
+    args: [{ name: 'probe', required: true }],
+    options: {
+      undo: {
+        type: 'boolean',
+        description: "undo on the machine: the executed steps' rollbacks, then the probe itself",
+      },
+    },
+    async run(ctx) {
+      // A probe id or its name.
+      const ref = ctx.arg('probe')!;
+      const probes = (await ctx.call('listProbes', { query: { limit: 500 } as never })).items;
+      const hit = probes.find((p) => p.id === ref) ?? probes.filter((p) => p.name === ref);
+      const probe = Array.isArray(hit) ? (hit.length === 1 ? hit[0] : undefined) : hit;
+      if (!probe) {
+        throw new UsageError(
+          Array.isArray(hit) && hit.length > 1 ? `several probes are named "${ref}": use the id` : `no probe ${ref}`,
+          ctx.command,
+        );
+      }
+      const res = await ctx.call('deleteProbe', {
+        params: { id: probe.id },
+        query: (ctx.flag('undo') ? { undo: '1' } : {}) as never,
+      });
+      ctx.print(res, () => [
+        `machine "${probe.name}" removed: ${res.sessions_deleted} provisioning session${res.sessions_deleted === 1 ? '' : 's'} deleted`,
+        ...res.rollback.map((r) => `  rollback ${r.step_id} ${r.title}: ${r.ok ? 'ok' : `failed — ${r.error ?? ''}`}`),
+        ...(ctx.flag('undo')
+          ? [
+              res.uninstalled
+                ? 'probe uninstalled from the machine'
+                : 'the probe could NOT be uninstalled: remove it by hand',
+            ]
+          : []),
+      ]);
+    },
+  },
 ];

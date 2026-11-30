@@ -2353,6 +2353,39 @@ test('add node: an agent that cannot start keeps the dialog with the reason, ret
   expect(w.problems).toEqual([]);
 });
 
+test('remove a machine being added: confirm by name, undo only when online, nothing left (VM-182)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // A machine of its own (the seeded ones serve other tests): a provisioning token, its probe registers (offline).
+  const name = `scrap ${info.project.name}`;
+  const created = await page.request.post(`${base()}/api/v1/nodes/provision-tokens`, { data: { name } });
+  expect(created.status()).toBe(201);
+  const { token } = (await created.json()) as { token: string };
+  const reg = await page.request.post(`${base()}/api/v1/probes/register`, {
+    data: { token, hello: { proto: 1, version: '0.4.0', hostname: 'scrap', arch: 'amd64', os: 'Debian GNU/Linux 12' } },
+  });
+  expect(reg.status()).toBe(201);
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await page.getByRole('button', { name: `Remove ${name}` }).click();
+  const dialog = page.getByRole('dialog');
+  // Offline: undoing on the machine is not possible; the button waits for the typed name.
+  await expect(dialog.getByRole('checkbox')).toBeDisabled();
+  await expect(dialog.getByText('The probe is offline, so this is not possible now.')).toBeVisible();
+  const remove = dialog.getByRole('button', { name: 'Remove', exact: true });
+  await expect(remove).toBeDisabled();
+  await dialog.getByLabel('Machine name to confirm').fill(name);
+  await check(page, w, info, 'remove-machine');
+  await remove.click();
+  await expect(dialog.getByRole('status')).toContainText(`${name} removed: 0 provisioning sessions deleted.`);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await expect(page.getByRole('button', { name: `Remove ${name}` })).toHaveCount(0);
+  const probes = await api<{ items: { name: string }[] }>(page, '/probes');
+  expect(probes.items.map((p) => p.name)).not.toContain(name);
+  expect(w.problems).toEqual([]);
+});
+
 test('screen provisioning: after the join — smoke test, node recipe, probe removed (task 511)', async ({
   page,
 }, info) => {

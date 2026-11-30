@@ -217,4 +217,15 @@ export function registerProvisionSessionRoutes(
   registerRoute(api, routes.cancelProvision, deps, ({ params, principal }) =>
     sessions.cancel(params.id, actorOf(principal)),
   );
+  // Removing a machine completely (task VM-182).
+  registerRoute(api, routes.deleteProbe, deps, ({ params, query, principal }) =>
+    sessions.removeMachine(params.id, actorOf(principal), query.undo === true),
+  );
+  registerRoute(api, routes.deleteProvision, deps, ({ params, principal }) => {
+    sessions.deleteSession(params.id, actorOf(principal));
+    return { ok: true as const };
+  });
+  registerRoute(api, routes.clearProvisions, deps, ({ principal }) => ({
+    deleted: sessions.clearEnded(actorOf(principal)),
+  }));
 }

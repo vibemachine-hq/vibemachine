@@ -2397,6 +2397,13 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   Dockerfile's `source` stage — only the files the Dockerfile copies; `VIBEM_NODE_SOURCE_TARBALL` overrides the path),
   then with BuildKit from the git context `VIBEM_NODE_SOURCE_REPO` (default the public repo, `off` = never) at the
   master's build commit and its version tag `v<version>` — else `docker pull`; task 514) with the master URL from the probe's `probe.env`; the node joining with that name links the session.
+  *Removing a machine (task VM-182):* the owner deletes a machine being added (`DELETE /probes/:id`, Nodes › Remove…
+  confirmed by typing its name, `vibem probe rm`): its sessions are cancelled and deleted, the probe is revoked and
+  deleted, and only the audit event `probe.deleted` remains. With *undo* (the probe must be online) the master first
+  runs the `rollback` of every executed step on the machine, newest first, then the probe removes itself (service,
+  binary, env, state, CA). Ended sessions can be deleted one by one, and cancelled/failed ones all at once
+  (`POST /provisions/clear`); done ones stay as the record of a node's setup. Removing a joined node with keep/wipe of
+  its data is VM-193.
   *UI (task 512):* Nodes lists the machines being added (probe online/offline, hardware line, newest session with its
   progress, Start provisioning); `/nodes/provisions/:id` shows the plan (why/changes/rollback, danger badges, step
   states), Approve plan… (dangerous steps opt-in, each on its own — later per step), Reject with a note…, Cancel, the

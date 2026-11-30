@@ -9,6 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Probe,
+  ProbeRemoved,
   ProbeInventory,
   ProvisionDanger,
   ProvisionSession,
@@ -134,14 +135,40 @@ export function ProvisionsCard() {
       void navigate(`/nodes/provisions/${s.id}`);
     },
   });
+  const [removing, setRemoving] = useState<Probe | null>(null);
+  const clear = useMutation({
+    mutationFn: () => api.ops.clearProvisions({ body: {} }),
+    onSuccess: invalidate,
+  });
   if (probes.error) return <Note tone="red">{errorMessage(probes.error)}</Note>;
   const list = probes.data ?? [];
   if (list.length === 0) return null;
   const latest = (probeId: string) => (sessions.data ?? []).find((s) => s.probe_id === probeId);
+  const clearable = (sessions.data ?? []).filter((s) => s.status === 'cancelled' || s.status === 'failed').length;
   return (
     <Card>
-      <CardHeader title="Machines being added" right={<span className="font-mono">{list.length}</span>} />
+      <CardHeader
+        title="Machines being added"
+        right={
+          <span className="flex items-center gap-3">
+            {clearable ? (
+              <button
+                type="button"
+                className="text-[12px] text-ac hover:underline disabled:opacity-50"
+                disabled={clear.isPending}
+                onClick={() => clear.mutate()}
+                title="Delete the cancelled and failed provisioning sessions"
+              >
+                Clear {clearable} ended
+              </button>
+            ) : null}
+            <span className="font-mono">{list.length}</span>
+          </span>
+        }
+      />
       {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+      {clear.error ? <Note tone="red">{errorMessage(clear.error)}</Note> : null}
+      {removing ? <RemoveMachineDialog probe={removing} onClose={() => setRemoving(null)} /> : null}
       <ul className="divide-y divide-bd">
         {list.map((p) => {
           const s = latest(p.id);
@@ -185,11 +212,111 @@ export function ProvisionsCard() {
                   {s ? 'Provision again' : 'Start provisioning'}
                 </Button>
               ) : null}
+              <Button onClick={() => setRemoving(p)} label={`Remove ${p.name}`}>
+                Remove…
+              </Button>
             </li>
           );
         })}
       </ul>
     </Card>
+  );
+}
+
+/**
+ * Removing a machine being added (task VM-182): its sessions and the probe go; optionally the executed steps are rolled
+ * back on the (online) machine and the probe uninstalls itself. Confirmed by typing the machine's name.
+ */
+function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => void }) {
+  const invalidate = useInvalidate();
+  const online = probe.status === 'connected';
+  const [undo, setUndo] = useState(online);
+  const [typed, setTyped] = useState('');
+  const remove = useMutation({
+    mutationFn: () =>
+      api.ops.deleteProbe({
+        params: { id: probe.id },
+        query: (undo ? { undo: '1' } : {}) as never,
+      }) as Promise<ProbeRemoved>,
+    onSuccess: invalidate,
+  });
+  const done = remove.data;
+  return (
+    <Dialog
+      title={`Remove ${probe.name}`}
+      onClose={onClose}
+      actions={
+        done ? (
+          <Button kind="primary" onClick={onClose}>
+            Close
+          </Button>
+        ) : (
+          <>
+            <Button onClick={onClose}>Cancel</Button>
+            <Button kind="danger" disabled={typed !== probe.name || remove.isPending} onClick={() => remove.mutate()}>
+              {undo ? 'Undo and remove' : 'Remove'}
+            </Button>
+          </>
+        )
+      }
+    >
+      {done ? (
+        <div className="flex flex-col gap-2 text-[13px]" role="status">
+          <p>
+            {probe.name} removed: {done.sessions_deleted} provisioning session{done.sessions_deleted === 1 ? '' : 's'}{' '}
+            deleted.
+          </p>
+          {done.rollback.length ? (
+            <ul className="flex flex-col gap-1 text-[12px]">
+              {done.rollback.map((r) => (
+                <li key={`${r.session_id}-${r.step_id}`} className={r.ok ? 'text-tx2' : 'text-red'}>
+                  {r.step_id} {r.title}: {r.ok ? 'rolled back' : `rollback failed — ${r.error ?? ''}`}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {undo ? (
+            <p className={done.uninstalled ? 'text-tx2' : 'text-red'}>
+              {done.uninstalled
+                ? 'The probe was uninstalled from the machine.'
+                : 'The probe could not be uninstalled: remove vibem-probe.service on the machine by hand.'}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3 text-[13px] text-tx2">
+          <p>
+            Its provisioning sessions are cancelled and deleted and its probe can no longer connect. Only an entry in
+            the activity log remains.
+          </p>
+          <label className={`flex items-start gap-2 ${online ? '' : 'opacity-60'}`}>
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              checked={undo}
+              disabled={!online}
+              onChange={(e) => setUndo(e.target.checked)}
+            />
+            <span>
+              Undo on the machine: run the rollback of every step that ran (newest first), then uninstall the probe.
+              {online ? null : ' The probe is offline, so this is not possible now.'}
+            </span>
+          </label>
+          <label className="flex flex-col gap-1">
+            <span>
+              Type <span className="font-mono text-tx">{probe.name}</span> to confirm
+            </span>
+            <input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              aria-label="Machine name to confirm"
+              className="h-10 rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
+            />
+          </label>
+          {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -290,6 +417,15 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
       invalidate();
     },
   });
+  // An ended session's record goes (task VM-182); back to the Nodes page.
+  const navigate = useNavigate();
+  const del = useMutation({
+    mutationFn: () => api.ops.deleteProvision({ params: { id: s.id } }),
+    onSuccess: () => {
+      invalidate();
+      void navigate('/nodes');
+    },
+  });
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <h1 className="min-w-0 truncate text-[18px] font-[650]">Provisioning {s.probe_name}</h1>
@@ -311,7 +447,14 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
             Cancel
           </Button>
         </div>
-      ) : null}
+      ) : (
+        <div className="ml-auto">
+          <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+            Delete
+          </Button>
+        </div>
+      )}
+      {del.error ? <Note tone="red">{errorMessage(del.error)}</Note> : null}
       {confirm ? (
         <Dialog
           title="Cancel provisioning?"
