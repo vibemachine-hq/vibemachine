@@ -2251,3 +2251,72 @@ test('repos: adding an empty remote shows its warning', async ({ page }, info) =
   await note.getByRole('button', { name: 'Dismiss' }).click();
   await expect(note).toHaveCount(0);
 });
+
+// VM-73: a long To do column (70 tasks with 1–4 line titles, labels, deps, flags) — cards never overlap at any
+// scroll position, the page itself does not scroll vertically, each column does. The task list is mocked from a
+// seeded task (the shared seeded master keeps its counts).
+test('board: long columns never overlap cards; only the columns scroll', async ({ page }, info) => {
+  const w = watch(page);
+  const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
+  const shop = projects.items.find((p) => p.slug === 'shop')!;
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, `/projects/${shop.id}/tasks?limit=1`);
+  const t0 = seeded.items[0]!;
+  const words = 'split repo into public and internal clean the public tree move internal docs scripts'.split(' ');
+  const tasks = Array.from({ length: 70 }, (_, i) => ({
+    ...t0,
+    id: `01JZZZZZZZZZZZZZZZZZZZ${String(i).padStart(4, '0')}`,
+    key: `VM-${100 + i}`,
+    title: `${i % 7 === 3 ? 'Імпорт показників лічильників — ' : ''}${words.slice(0, 3 + ((i * 5) % 14)).join(' ')} (${i})`,
+    status: i < 55 ? 'ready' : i < 62 ? 'backlog' : i < 66 ? 'in_progress' : 'done',
+    priority: i % 4,
+    labels: i % 3 === 0 ? ['m5', 'owner', 'bug'] : [],
+    depends_on: i % 5 === 0 ? [t0.id] : [],
+    owner_review: i % 6 === 0,
+    version: 1,
+  }));
+  await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
+    r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
+  );
+  await page.goto(`${base()}/projects/shop/board`);
+  const todo = page.locator('section[data-column="todo"]');
+  await expect(todo.getByText('VM-100', { exact: true })).toBeVisible();
+  const overlaps = () =>
+    todo.evaluate((col) => {
+      const boxes = [...col.querySelectorAll('article')].map((a) => a.getBoundingClientRect());
+      let bad = 0;
+      for (let i = 0; i < boxes.length; i++)
+        for (let j = i + 1; j < boxes.length; j++) {
+          const a = boxes[i]!;
+          const b = boxes[j]!;
+          if (a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5 && a.left < b.right && b.left < a.right) bad++;
+        }
+      // Separator and zones also never overlap the cards above them.
+      const sep = col.querySelector('[role="separator"]')!.getBoundingClientRect();
+      const ready = col.querySelector('[data-drop-zone="todo"]')!.getBoundingClientRect();
+      return { bad, cards: boxes.length, sepBelowReady: sep.top >= ready.bottom - 0.5 };
+    });
+  expect(await overlaps()).toEqual({ bad: 0, cards: 62, sepBelowReady: true });
+  // The page does not scroll vertically; the column does.
+  const scroll = () =>
+    page.evaluate(() => {
+      const main = document.getElementById('main')!;
+      const list = document.querySelector('section[data-column="todo"] .overflow-y-auto')!;
+      return {
+        page: main.scrollHeight - main.clientHeight,
+        doc: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+        column: list.scrollHeight - list.clientHeight,
+      };
+    });
+  const s = await scroll();
+  expect(s.page, 'main scrolls').toBeLessThanOrEqual(1);
+  expect(s.doc, 'document scrolls').toBeLessThanOrEqual(1);
+  expect(s.column).toBeGreaterThan(500);
+  await check(page, w, info, 'board-long-column');
+  // Scrolled half-way and to the end: still no overlap.
+  for (const at of [0.5, 1]) {
+    await todo.locator('.overflow-y-auto').evaluate((el, f) => (el.scrollTop = el.scrollHeight * f), at);
+    await page.waitForTimeout(100);
+    expect((await overlaps()).bad).toBe(0);
+  }
+  await check(page, w, info, 'board-long-column-scrolled');
+});

@@ -26,6 +26,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
 import { ago } from '../../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
+import { useFillHeight } from '../../ui/fill.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Segmented, Tag } from '../controls.js';
@@ -329,6 +330,16 @@ function Toolbar({
   onNew: () => void;
 }) {
   const select = 'h-8 min-w-0 max-w-[180px] rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
+  // Phones fold the filter row behind a button (task VM-73): the board keeps the screen height for its columns.
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const active = [
+    filter.milestone,
+    filter.source,
+    filter.label,
+    filter.mode,
+    filter.stuck,
+    filter.showCancelled,
+  ].filter(Boolean).length;
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -355,13 +366,26 @@ function Toolbar({
         </span>
         <button
           type="button"
+          aria-expanded={filtersOpen}
+          aria-controls="board-filters"
+          onClick={() => setFiltersOpen(!filtersOpen)}
+          className={`ml-auto inline-flex h-10 items-center gap-1.5 rounded-md border px-2.5 text-[12px] md:hidden ${
+            active ? 'border-ac text-tx' : 'border-bd text-tx2'
+          }`}
+        >
+          <SlidersHorizontal size={14} aria-hidden="true" />
+          Filters
+          {active ? <span className="font-mono text-tx3">{active}</span> : null}
+        </button>
+        <button
+          type="button"
           onClick={onNew}
-          className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:h-10"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:h-10 md:ml-auto"
         >
           <Plus size={14} aria-hidden="true" /> Task
         </button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div id="board-filters" className={`flex flex-wrap items-center gap-2 ${filtersOpen ? '' : 'max-md:hidden'}`}>
         <select
           aria-label="Milestone"
           value={filter.milestone ?? ''}
@@ -550,6 +574,7 @@ function Kanban({
   // Only while the focus was lost (the old element unmounted), and only for a few seconds.
   const refocus = useRef<{ id: string; until: number } | null>(null);
   const board = useRef<HTMLDivElement>(null);
+  const fill = useFillHeight<HTMLDivElement>();
   useEffect(() => {
     const r = refocus.current;
     if (!r) return;
@@ -575,11 +600,16 @@ function Kanban({
     return true;
   };
   return (
-    <div className="flex flex-col gap-2">
+    <div
+      ref={fill.ref}
+      // The board fills the rest of the page (task VM-73): the page does not scroll, each column does.
+      style={{ height: fill.height ?? 'calc(100dvh - 14rem)' }}
+      className="flex min-h-60 flex-col gap-2"
+    >
       <div
         role="tablist"
         aria-label="Board columns"
-        className="flex gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 md:hidden"
+        className="flex shrink-0 gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 md:hidden"
       >
         {views.map((v) => (
           <button
@@ -603,7 +633,11 @@ function Kanban({
           </button>
         ))}
       </div>
-      <div ref={board} aria-label="Task board" className="flex items-start gap-3 md:flex-wrap">
+      <div
+        ref={board}
+        aria-label="Task board"
+        className="flex min-h-0 flex-1 items-stretch gap-3 overflow-x-auto overscroll-x-contain"
+      >
         {views.map((v) => (
           <Column
             key={v.column.id}
@@ -725,7 +759,7 @@ function Column({
     <section
       aria-label={`${column.label} (${count})`}
       data-column={column.id}
-      className={`flex min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full md:max-h-[calc(100dvh-12rem)] md:min-h-60 md:min-w-[200px] md:flex-[1_1_200px] ${
+      className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 md:min-w-[200px] md:flex-[1_1_200px] ${
         phoneHidden ? 'max-md:hidden' : ''
       } ${over ? 'border-ac' : 'border-bd'}`}
     >
@@ -749,7 +783,7 @@ function Column({
           <ChevronsLeft size={14} aria-hidden="true" />
         </button>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-2">
         <DropZone
           zone={column}
           tasks={view.tasks}
@@ -764,7 +798,7 @@ function Column({
             <div
               role="separator"
               title="Agents only take Ready tasks"
-              className="mt-1 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase"
+              className="mt-1 flex shrink-0 items-center gap-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase"
             >
               <span className="h-px flex-1 bg-bd" />
               <span className="shrink-0">{column.backlog.label}</span>
@@ -842,7 +876,9 @@ function DropZone({
       data-drop-zone={zone.id}
       aria-label={zone.label}
       title={refused && drop && !drop.ok ? drop.reason : undefined}
-      className={`flex min-h-12 flex-col gap-2 rounded-md p-0.5 transition-colors ${
+      // shrink-0 (task VM-73): with `min-h-12` replacing the automatic min-height, the zone would shrink inside the
+      // scrolling column and the next zone would be drawn over its cards.
+      className={`flex min-h-12 shrink-0 flex-col gap-2 rounded-md p-0.5 transition-colors ${
         over && allowed
           ? 'bg-ac/10 outline-2 outline-ac'
           : allowed

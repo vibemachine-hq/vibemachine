@@ -156,14 +156,18 @@ describe('task board (task 63)', () => {
     expect(todo).toContain('opacity-60');
   });
 
-  it('task 535: columns share the width without horizontal scroll, scroll on their own, sticky headers, phone switcher', () => {
+  it('task 535 / VM-73: columns share the width, the page does not scroll, columns do; sticky headers, phone switcher', () => {
     const html = render('/projects/shop/board');
     expect(html).not.toContain('snap-x');
     expect(html).toContain('md:flex-[1_1_200px]');
     expect(html).toContain('md:min-w-[200px]');
-    expect(html).toContain('md:flex-wrap');
-    expect(html).toContain('md:max-h-[calc(100dvh-12rem)]');
+    // VM-73: one row filling the rest of the page (a strip that scrolls sideways only when the columns do not fit).
+    expect(html).not.toContain('md:flex-wrap');
+    expect(html).toContain('style="height:calc(100dvh - 14rem)"');
+    expect(html).toContain('aria-label="Task board" class="flex min-h-0 flex-1 items-stretch gap-3 overflow-x-auto');
     expect(html).toContain('overflow-y-auto');
+    // Drop zones never shrink inside the scrolling column (the overlapping cards of VM-73).
+    expect(html.match(/data-drop-zone="[^"]+" aria-label="[^"]+" class="flex min-h-12 shrink-0/g)?.length).toBe(5);
     expect(html).toContain('sticky top-0');
     expect(html).toContain('aria-label="Collapse To do"');
     // Phone: one column at a time — a segmented switcher with counts; the first column with cards is shown.
@@ -178,7 +182,10 @@ describe('task board (task 63)', () => {
     expect(tag('In progress (3)')).toContain('max-md:hidden');
     expect(tag('To do (1)')).not.toContain('max-md:hidden');
     // + Task matches the search input height (h-8, h-10 on phones).
-    expect(html).toMatch(/ml-auto inline-flex h-8 [^"]*max-md:h-10/);
+    expect(html).toMatch(/inline-flex h-8 [^"]*max-md:h-10 md:ml-auto/);
+    // VM-73: phones fold the filters behind a Filters button (the board keeps the screen height).
+    expect(html).toContain('aria-expanded="false" aria-controls="board-filters"');
+    expect(html).toContain('id="board-filters" class="flex flex-wrap items-center gap-2 max-md:hidden"');
   });
 
   it('task 535: Classic column set, compact cards and collapsed columns come from the stored board settings', () => {
