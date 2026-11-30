@@ -51,8 +51,8 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
           </Note>
         </div>
       ) : (
-        <div className="grid md:grid-cols-2">
-          <div className="min-w-0 divide-y divide-bd md:border-r md:border-bd">
+        <div className="divide-y divide-bd">
+          <div className="min-w-0 divide-y divide-bd">
             <Group title="Hardware">
               <Field label="CPU">
                 {mono(`${or(sys.cpu.model, 'unknown')} · ${sys.cpu.cores} cores · ${sys.os.arch}`)}
@@ -96,7 +96,7 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
               <Field label="Uptime">{mono(uptimeText(sys.uptime_s))}</Field>
             </Group>
           </div>
-          <div className="min-w-0 divide-y divide-bd border-bd max-md:border-t">
+          <div className="min-w-0 divide-y divide-bd">
             <Group title="Docker">
               {sys.docker ? (
                 <>
