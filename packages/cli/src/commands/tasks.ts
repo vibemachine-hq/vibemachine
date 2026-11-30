@@ -479,6 +479,36 @@ export const taskCommands: Command[] = [
   },
   textCommand('handoff', 'replace the latest handoff note of a task (text, - for stdin or @file)'),
   {
+    path: ['task', 'wait-owner'],
+    summary:
+      "an acceptance check only the owner can do: an 'Owner check needed' inbox item with the steps; the task waits on it (Done → done, Failed → ready)",
+    args: [{ name: 'key', required: true }],
+    options: {
+      message: {
+        type: 'string',
+        short: 'm',
+        value: '<steps>',
+        description: 'exact steps/commands for the owner and what to look for (text, - for stdin or @file)',
+      },
+      verified: {
+        type: 'string',
+        value: '<text>',
+        description: 'what the run verified already and what it tried (with the error)',
+      },
+    },
+    write: true,
+    async run(ctx) {
+      const steps = await textArg(ctx, ctx.str('message'));
+      if (!steps?.trim()) throw new UsageError('-m "<steps for the owner>" is required', ctx.command);
+      const verified = await textArg(ctx, ctx.str('verified'));
+      const t = await ctx.call('waitOwner', {
+        params: { id: ctx.arg('key') as string },
+        body: { steps, ...(verified?.trim() ? { verified } : {}) },
+      });
+      ctx.print(t, () => [`waiting for the owner's check (inbox ${t.waiting_on})  ${taskLine(t)}`]);
+    },
+  },
+  {
     path: ['summary'],
     summary: "write this run's summary before it ends (runs; text, - for stdin or @file)",
     args: [{ name: 'text', required: true }],

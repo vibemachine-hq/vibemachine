@@ -216,6 +216,7 @@ import {
   TaskNextQuery,
   TaskPatch,
   TextBody,
+  WaitOwnerBody,
 } from '../schemas/task.js';
 import {
   ApiToken,
@@ -941,6 +942,17 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: TaskParams,
     body: TaskActionBody,
+    response: Task,
+  },
+  waitOwner: {
+    method: 'POST',
+    path: '/tasks/:id/wait-owner',
+    summary:
+      "Wait for the owner's check: an owner_task inbox item with the steps, the task waits on it (Done → done, Failed → ready with the note)",
+    tags: ['tasks'],
+    scopes: [O, R, C],
+    params: TaskParams,
+    body: WaitOwnerBody,
     response: Task,
   },
   writeHandoff: {

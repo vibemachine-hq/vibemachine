@@ -327,6 +327,12 @@ thread (messages), created_by, created_at
 ```
 - Agents create items via `vibem ask` (question), `vibem propose` (proposal), `vibem approve-request` (approval for gated
   actions); the runtime creates `blocked`, `limit`, `node` items.
+- **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
+  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
+  (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
+  with the steps, options `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
+  (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
+  `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
 - **Non-blocking questions**: the agent records its default as an assumption and continues; the answer later either
   confirms it (auto-resolve) or creates a follow-up task.
 - **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the

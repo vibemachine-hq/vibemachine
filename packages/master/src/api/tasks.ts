@@ -112,6 +112,9 @@ export function registerTaskRoutes(api: FastifyInstance, deps: RegisterDeps, ser
   action(routes.reopenTask, 'reopen');
   action(routes.unreadyTask, 'unready');
   action(routes.cancelTask, 'cancel');
+  registerRoute(api, routes.waitOwner, deps, ({ params, body, principal, expectVersion }) =>
+    service.waitOwner(expectVersion(service.load(params.id)), body, who(principal)),
+  );
   registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal, expectVersion }) =>
     service.handoff(expectVersion(service.load(params.id)), body.text, who(principal)),
   );

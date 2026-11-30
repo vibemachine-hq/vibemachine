@@ -381,6 +381,11 @@ export class InboxService {
         this.opts.tasks.act(t, approve ? 'done' : 'reject', system, text ?? undefined);
       }
       updated = this.resolveSilently(updated, who.actor, 'approval decided');
+    } else if (item.type === 'owner_task') {
+      // An owner check of a task (task VM-113): Done → done, Failed (or anything else) → back to ready with the note.
+      const ok = answer.option === 'done';
+      for (const t of linked) this.opts.tasks.ownerChecked(t, item.id, ok, text, system);
+      updated = this.resolveSilently(updated, who.actor, ok ? 'owner check passed' : 'owner check failed');
     } else if (item.blocking || item.type === 'blocked') {
       const why = auto ? `auto-resolved with the default: ${shown}` : `answered: ${shown}`;
       for (const t of linked.filter((x) => x.status === 'blocked')) {

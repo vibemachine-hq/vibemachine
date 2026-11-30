@@ -204,6 +204,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | DELETE | /tasks/:id | O C | `vibem task rm <key>` |
 | POST | /tasks/:id/start · /review · /verify · /done · /reject · /block · /reopen · /unready · /cancel | per rules¹ | `vibem task <action> <key> [-m note]` |
 | POST | /tasks/:id/handoff `{text}` | R C | `vibem handoff <key> "<text>"` |
+| POST | /tasks/:id/wait-owner `{steps, verified?}` → `Task` (`waiting`, `waiting_on` = the new `owner_task` inbox item, options done/failed): an owner check the run cannot do (task VM-113); from in_progress/review (409 otherwise). Answering the item: `done` → task done, else → reject with the note | O R C | `vibem task wait-owner <key> -m "<steps>" [--verified <text>]` |
 | POST | /tasks/:id/assumptions `{text}` | R | `vibem assume <key> "<text>"` |
 | POST | /tasks/bulk `{ops:[…]}` | O C | `vibem task bulk [-f file.json] < file.json` (JSON `{ops}` or an array; create ops default to `--project`; exit 1 when an op failed) |
 | GET/POST/PATCH/DELETE | /projects/:id/milestones[/:mid] (`:mid` = key `M1` or ULID; responses add `progress {total, done, cancelled, open}`; list by `order`, then key) | O C, R read | `vibem milestone ls\|show\|add\|set\|rm` |

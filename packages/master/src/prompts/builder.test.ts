@@ -33,6 +33,16 @@ describe('renderHarness (task 142)', () => {
     ]);
   });
 
+  it('dev and test runs hand checks they cannot do to the owner (task VM-113)', () => {
+    for (const mode of ['dev', 'test'] as const) {
+      const text = render(mode, D);
+      expect(text).toContain('vibem task wait-owner <KEY> -m "<exact steps and what to look for>"');
+      expect(text).toContain('record each command with its error');
+      expect(text).toContain('Never leave a\n   task in review with only "needs the owner/host" in the handoff.');
+    }
+    expect(render('merge', D)).not.toContain('wait-owner');
+  });
+
   it('every option value renders its own block text', () => {
     const variants: [BuilderMode, Partial<Builder[BuilderMode]>, RegExp][] = [
       [

@@ -1316,3 +1316,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   route registry now validates a request (and a route's own pre-check) before asking for a confirmation, so invalid
   calls never raise approval items. `vibem-master doctor --fix` only fixes data-dir permissions (the one local fix that
   is safe without the master) and lists the rest.
+- **2026-11-30 — Owner checks wait on an inbox item, not in review (task VM-113, first part).** A run that cannot
+  check an acceptance criterion hands it to the owner with `vibem task wait-owner`: the task moves to `waiting`
+  (`waiting_on` = the `owner_task` item id — the field already held the request task id for cross-project requests),
+  so test runs do not pick it again and the review queue (VM-88 gate) is not clogged. The owner's `done` finishes the
+  task directly (the owner's check replaces verify and owner review), anything else is a `reject` with the note. The
+  watchdog, the inbox checklist UI, answers in every queued task's context and live steering are VM-138..VM-141.

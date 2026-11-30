@@ -3,6 +3,7 @@ import {
   type CrossProjectRequest,
   type CrossProjectRequestResult,
   type InboxItem,
+  type JsonObject,
   type RunMode,
   type Task,
   type TaskAction,
@@ -79,6 +80,9 @@ const FROM: Record<TaskAction, readonly TaskStatus[]> = {
 };
 
 const TEXT_MAX = 65_536;
+
+/** Statuses a task may leave to wait for an owner check (task VM-113). */
+const OWNER_WAIT_FROM: readonly TaskStatus[] = ['in_progress', 'review'];
 
 /** Statuses a calling task may leave to wait on a cross-project request. */
 const REQUEST_WAIT_FROM: readonly TaskStatus[] = ['backlog', 'ready', 'in_progress'];
@@ -804,6 +808,73 @@ export class TaskService {
       });
     }
     return { results };
+  }
+
+  /**
+   * `POST /tasks/:id/wait-owner` (task VM-113): an acceptance check the run cannot do (host, hardware, the owner's
+   * eyes) becomes an `owner_task` inbox item with the steps — linked to the task, options Done / Failed — and the task
+   * waits on it (`waiting`, `waiting_on` = the item) instead of sitting in review. Test runs skip it (not in review);
+   * the owner's answer moves it on ({@link ownerChecked}).
+   */
+  waitOwner(task: Task, input: { steps: string; verified?: string | undefined }, who: TaskActor): Task {
+    if (!OWNER_WAIT_FROM.includes(task.status)) {
+      throw new HttpError(409, 'invalid_transition', `cannot wait for the owner: ${task.key} is ${task.status}`, {
+        from: task.status,
+        action: 'wait_owner',
+      });
+    }
+    const from = task.status;
+    const context = [
+      `## Steps for the owner\n${input.steps.trim()}`,
+      input.verified?.trim() ? `## Already verified by ${who.actor}\n${input.verified.trim()}` : '',
+      `Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, TEXT_MAX);
+    const { item, updated } = this.atomic(() => {
+      const item = this.repos.inbox.create({
+        project_id: task.project_id,
+        type: 'owner_task',
+        title: `Owner check needed: ${task.key} ${task.title}`.slice(0, 200),
+        context,
+        options: [
+          { key: 'done', label: 'Done — it works' },
+          { key: 'failed', label: 'Failed' },
+        ],
+        task_ids: [task.id],
+        ...(who.kind === 'run' ? { run_id: who.runId } : {}),
+        created_by: who.actor,
+      });
+      const updated = this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: item.id }) ?? task;
+      if (who.kind === 'run') this.claimForRun(who.runId, task.id);
+      return { item, updated };
+    });
+    this.opts.events?.publish({
+      type: 'inbox.created',
+      project_id: task.project_id,
+      actor: who.actor,
+      summary: item.title,
+      data: item as unknown as JsonObject,
+    });
+    this.publish('task.updated', updated, who, `${task.key}: ${from} → waiting (owner check ${item.id})`, {
+      action: 'wait_owner',
+      from,
+      to: 'waiting',
+      waiting_on: item.id,
+    });
+    return updated;
+  }
+
+  /**
+   * The owner answered a task's `owner_task` item (task VM-113): Done → done (the owner checked it), Failed → back to
+   * ready through `reject` with the owner's note (attempts + 1). Only a task still waiting on that item moves.
+   */
+  ownerChecked(task: Task, itemId: string, ok: boolean, note: string | null, who: TaskActor): Task {
+    if (task.status !== 'waiting' || task.waiting_on !== itemId) return task;
+    if (ok) return this.act(task, 'done', who, note ? `owner check passed: ${note}` : 'owner check passed');
+    const inReview = this.repos.tasks.update(task.id, { status: 'review', waiting_on: null }) ?? task;
+    return this.act(inReview, 'reject', who, `Owner check failed${note ? `: ${note}` : ''}`);
   }
 
   private blockedItem(task: Task, who: TaskActor, context: string): InboxItem {

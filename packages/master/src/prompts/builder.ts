@@ -145,11 +145,22 @@ function devSteps(o: Builder['dev']): HarnessBlock {
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 ${step3}
 4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+${OWNER_CHECK}
 5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
    than one session into subtasks (\`vibem task add … --parent <KEY>\`).
 ${step6}`;
   return { id: 'dev.steps', text, options };
 }
+
+/**
+ * When an acceptance criterion cannot be checked in the run (task VM-113): try what the run has first, then hand the
+ * check to the owner through an inbox item the task waits on — never leave it in review with a handoff only.
+ */
+const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
+   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
+   owner: \`vibem task wait-owner <KEY> -m "<exact steps and what to look for>" --verified "<what you checked>"\` —
+   the owner gets an "Owner check needed" inbox item and their answer verifies or rejects the task. Never leave a
+   task in review with only "needs the owner/host" in the handoff.`;
 
 function testSteps(o: Builder['test']): HarnessBlock {
   const options: string[] = [];
@@ -182,6 +193,7 @@ ${step1}
 ${step2}
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
+${OWNER_CHECK}
 4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
    holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
 ${step5}

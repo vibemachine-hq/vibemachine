@@ -183,6 +183,18 @@ export const TaskActionBody = named('TaskActionBody', z.object({ note: BodyText.
 export type TaskActionBody = z.input<typeof TaskActionBody>;
 
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
+/** `POST /tasks/:id/wait-owner` (task VM-113): what the owner has to check, and what the run already verified. */
+export const WaitOwnerBody = named(
+  'WaitOwnerBody',
+  z.object({
+    /** Exact steps/commands for the owner and what to look for. */
+    steps: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
+    /** What the run verified already (and what it tried that did not work, with the error). */
+    verified: BodyText.optional(),
+  }),
+);
+export type WaitOwnerBody = z.infer<typeof WaitOwnerBody>;
+
 export const TextBody = named(
   'TextBody',
   z.object({ text: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }) }),
