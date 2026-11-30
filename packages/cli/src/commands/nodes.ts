@@ -65,6 +65,28 @@ function nodeLine(n: Node): string {
   );
 }
 
+/**
+ * `--projects alpha,beta` / `all` / `none` (task VM-39): the projects whose runs may use a device — a list replaces
+ * `allowed_projects` (and clears `all_projects`), `all` = every project, `none` = no project.
+ */
+export function deviceProjectsPatch(
+  values: string[],
+  ctx?: Context,
+): Pick<DevicePatch, 'allowed_projects' | 'all_projects'> {
+  const list = values
+    .flatMap((v) => v.split(','))
+    .map((v) => v.trim())
+    .filter(Boolean);
+  if (list.length === 0) return {};
+  const special = list.filter((v) => v === 'all' || v === 'none');
+  if (special.length && list.length > 1) {
+    throw new UsageError('--projects: all or none alone, or a list of projects', ctx?.command);
+  }
+  if (list[0] === 'all') return { all_projects: true };
+  if (list[0] === 'none') return { all_projects: false, allowed_projects: [] };
+  return { all_projects: false, allowed_projects: [...new Set(list)] };
+}
+
 export const nodeCommands: Command[] = [
   {
     path: ['node', 'ls'],
@@ -352,6 +374,7 @@ export const deviceCommands: Command[] = [
         }
         body.protect = protect as DevicePatch['protect'];
       }
+      Object.assign(body, deviceProjectsPatch(ctx.strs('projects'), ctx));
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const d = await ctx.call('patchNodeDevice', {
         params: { id: ctx.arg('node') as string, dev: ctx.arg('device') as string },

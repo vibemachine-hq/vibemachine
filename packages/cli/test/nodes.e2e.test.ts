@@ -122,3 +122,34 @@ describe('vibem node', () => {
     }
   });
 });
+
+describe('vibem device set --projects (task VM-39)', () => {
+  it('sends the project choice: a list, all, none; usage errors for mixed values', async () => {
+    const alpha = m.db.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const beta = m.db.repos.projects.create({ slug: 'beta', name: 'Beta' });
+    const node = m.db.repos.nodes.create({ name: 'devbox', arch: 'arm64' } as never);
+    const dev = m.db.repos.devices.create({
+      node_id: node.id,
+      kind: 'serial',
+      match: { vendor: '0403', product: '6001', serial: 'A1' } as never,
+      label: 'ftdi',
+    });
+    const get = () => m.db.repos.devices.get(dev.id)!;
+
+    const one = await vibem(['device', 'set', 'devbox', dev.id, '--projects', 'alpha']);
+    expect(one.code, one.err.join('\n')).toBe(0);
+    expect(get()).toMatchObject({ allowed_projects: [alpha.id], all_projects: false });
+
+    // With other flags the list is not dropped; comma lists and repeats work.
+    expect((await vibem(['device', 'set', 'devbox', dev.id, '--expose', '--projects', 'alpha,beta'])).code).toBe(0);
+    expect(get()).toMatchObject({ expose: true, allowed_projects: [alpha.id, beta.id] });
+
+    expect((await vibem(['device', 'set', 'devbox', dev.id, '--projects', 'all'])).code).toBe(0);
+    expect(get().all_projects).toBe(true);
+    expect((await vibem(['device', 'set', 'devbox', dev.id, '--projects', 'none'])).code).toBe(0);
+    expect(get()).toMatchObject({ all_projects: false, allowed_projects: [] });
+
+    expect((await vibem(['device', 'set', 'devbox', dev.id, '--projects', 'all,alpha'])).code).toBe(2);
+    expect((await vibem(['device', 'set', 'devbox', dev.id])).code).toBe(2);
+  });
+});
