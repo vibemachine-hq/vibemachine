@@ -1,0 +1,47 @@
+{
+  "_comment": "Which e2e tests a web change affects (task VM-212, scripts/e2e-select.mjs). Each rule: changed paths (exact file or dir prefix ending in /) -> Playwright --grep regex over the test titles. A web file that matches no rule, and any shared UI / infra file, runs the full suite (fail safe).",
+  "specs": ["e2e/setup.spec.ts", "e2e/setup-git.spec.ts", "e2e/inline-secrets.spec.ts"],
+  "rules": [
+    {
+      "paths": ["packages/web/src/pages/InboxPage.tsx", "packages/web/src/pages/OwnerCheck.tsx"],
+      "grep": "inbox|owner check"
+    },
+    {
+      "paths": [
+        "packages/web/src/pages/AccountsPage.tsx",
+        "packages/web/src/pages/AccountAdd.tsx",
+        "packages/web/src/pages/AccountAddLogin.tsx",
+        "packages/web/src/pages/AccountLogins.tsx"
+      ],
+      "grep": "account"
+    },
+    {
+      "paths": [
+        "packages/web/src/pages/NodesPage.tsx",
+        "packages/web/src/pages/NodeSettingsCard.tsx",
+        "packages/web/src/pages/NodeSystemCard.tsx"
+      ],
+      "grep": "node"
+    },
+    { "paths": ["packages/web/src/pages/ActivityPage.tsx"], "grep": "activity" },
+    { "paths": ["packages/web/src/pages/HistoryPage.tsx"], "grep": "history" },
+    { "paths": ["packages/web/src/pages/JobsPage.tsx"], "grep": "job" },
+    { "paths": ["packages/web/src/pages/SearchPage.tsx"], "grep": "search" },
+    { "paths": ["packages/web/src/pages/board/"], "grep": "board|task|lanes" },
+    { "paths": ["packages/web/src/pages/runs/"], "grep": "run" },
+    {
+      "paths": ["packages/web/src/pages/controller/", "packages/web/src/pages/chats/"],
+      "grep": "chat|controller|slash|composer|compaction|context meter"
+    },
+    { "paths": ["packages/web/src/pages/provisions/"], "grep": "provision|add node|remove a machine|machine" },
+    { "paths": ["packages/web/src/pages/repos/"], "grep": "repos|repo credential" },
+    { "paths": ["packages/web/src/pages/settings/"], "grep": "settings|diagnostics|secret|token|notifications" },
+    { "paths": ["packages/web/src/pages/mcp/"], "grep": "mcp" },
+    { "paths": ["packages/web/src/pages/environments/"], "grep": "environment" },
+    { "paths": ["packages/web/src/pages/automations/"], "grep": "automation|runbook|schedule" },
+    { "paths": ["packages/web/src/pages/memory/"], "grep": "memory" },
+    { "paths": ["packages/web/src/pages/skills/"], "grep": "skill" },
+    { "paths": ["packages/web/src/pages/packages/"], "grep": "package|tools" },
+    { "paths": ["packages/web/src/pages/containers/"], "grep": "docker" }
+  ]
+}

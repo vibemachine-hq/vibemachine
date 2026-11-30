@@ -33,20 +33,23 @@ steps=(
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
 # UI e2e suite (task 73): every M4 screen at 1280/390 px in headless Chromium against a seeded throwaway master on a
-# 3101–3119 port; needs the build, so not with --fast. Skip with VIBEM_GATE_E2E=0. Screenshots: /var/tmp/VibeMachine-shots/e2e.
-[[ $fast -eq 0 && "${VIBEM_GATE_E2E:-1}" != "0" ]] && steps+=("e2e|pnpm -s e2e")
+# 3101–3119 port; needs the build, so not with --fast. Only the tests the change affects run (VM-212,
+# scripts/e2e-select.mjs + e2e/affected.json); VIBEM_GATE_E2E=all forces the full suite, =0 skips. Screenshots: /var/tmp/VibeMachine-shots/e2e.
+[[ $fast -eq 0 && "${VIBEM_GATE_E2E:-1}" != "0" ]] && steps+=("e2e|node scripts/e2e-select.mjs --run")
 
 declare -a results=()
+note_file=$(mktemp); export VIBEM_GATE_NOTE_FILE="$note_file"
 failed=0
 for step in "${steps[@]}"; do
   name="${step%%|*}"
   cmd="${step#*|}"
   echo "━━ gate: $name ($cmd)"
   start=$(date +%s)
+  : >"$note_file"
   if bash -c "$cmd"; then
-    results+=("ok    $name ($(( $(date +%s) - start ))s)")
+    results+=("ok    $name ($(( $(date +%s) - start ))s)$(sed -n '1s/^/ — /p' "$note_file")")
   else
-    results+=("FAIL  $name ($(( $(date +%s) - start ))s)")
+    results+=("FAIL  $name ($(( $(date +%s) - start ))s)$(sed -n '1s/^/ — /p' "$note_file")")
     failed=1
     # Without dependencies nothing else can run meaningfully.
     [[ "$name" == "install" ]] && break

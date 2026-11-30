@@ -1503,3 +1503,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run (`resources.notes`, `stamps.node_caps`), never a wait. Placement-level knobs (allowed runtimes/modes, per-mode
   limits) refuse with the setting's name instead. `runs.memory_high_pct` 95 reproduces the VM-130 formula. The
   auto-update channel is stored but not applied yet (VM-199): there is no node self-update mechanism to drive.
+
+- 2026-11-30 (VM-212): the gate's e2e step is selective. `scripts/e2e-select.mjs` takes the files changed against the
+  merge base (`origin/$VIBEM_MERGE_TO`, else `origin/main`, else `main`) plus uncommitted/untracked ones and maps them
+  through `e2e/affected.json` (page file or directory → Playwright `--grep` over test titles; the three small specs map
+  to themselves). Only master/node/cli/docs changes → no e2e (stated in the summary). Full suite when unsure: shared UI
+  (`ui/`, shell, App, styles, lib), a web file without a rule, `packages/shared`, infra (global-setup, playwright config,
+  seed, lockfile, package.json, gate/selector), `e2e/screens.spec.ts` edits, or no merge base. `VIBEM_GATE_E2E=all`
+  forces full, `0` skips. Trade-off accepted: a master-only change is not UI-checked in the dev run. Where the full
+  suite runs: test runs and merge/pre-deploy gates set `VIBEM_GATE_E2E=all`, so nothing stays unchecked for long.

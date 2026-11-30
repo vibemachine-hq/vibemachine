@@ -22,7 +22,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   commit). It runs every step and prints a summary; must be green before a change is merged.
 - UI e2e (task 73): `pnpm e2e` (after `pnpm build`) — Playwright (`e2e/`, pinned 1.64.1 = the host's cached headless
   Chromium 1248, no download) over every M4 screen at 1280/390 px against a seeded throwaway master on a 3101–3119 port;
-  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the full gate (`VIBEM_GATE_E2E=0` skips it). Without the
+  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate, but the gate runs only the tests the change affects (VM-212: `scripts/e2e-select.mjs`,
+  map `e2e/affected.json`, diff vs the merge base + uncommitted; no web/shared change → none; shared UI/infra, shared
+  types, an unmapped web file or an unknown merge base → full). The summary line of the e2e step says what ran and why.
+  `VIBEM_GATE_E2E=all` forces the full suite — test/merge runs and pre-deploy gates use it — `VIBEM_GATE_E2E=0` skips. Without the
   pinned Chromium (run containers) it uses the newest cached one from the node's Playwright tools; `VIBEM_E2E_CHROMIUM`
   overrides (task VM-92).
 - Single steps: `pnpm build` · `pnpm test` (vitest, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
