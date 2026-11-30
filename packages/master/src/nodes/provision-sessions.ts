@@ -53,6 +53,11 @@ export interface ProvisionSessionServiceOptions {
   startAgent?: (session: ProvisionSession, probe: Probe, node?: string) => Promise<string>;
   /** Whether a run is still active (an agent that ended can be restarted). */
   agentRunning?: (runId: string) => boolean;
+  /**
+   * A message into the agent's session (task VM-180): delivered to a running one, resuming an idle one. The owner's
+   * approvals and rejections go to the agent this way, so it never sits idle waiting for an answer it already got.
+   */
+  messageAgent?: (runId: string, text: string) => Promise<void>;
   /** Single-use node join tokens (task 510). */
   joinTokens?: {
     create(name: string): { id: string; secret: string; expires_at: string | null };
@@ -424,6 +429,19 @@ export class ProvisionSessionService {
       rejection: null,
     });
     const dangerous = [...listed].filter((sid) => plan.steps.find((s) => s.id === sid)?.danger.length);
+    if (first || dangerous.length) {
+      const pending = steps.filter((s) => s.status === 'pending').map((s) => s.id);
+      this.wakeAgent(
+        next,
+        first
+          ? `The owner approved the plan of provisioning session ${r.id}. Execute it now, step by step in order ` +
+              `(\`vibem provision step ${r.id} <step> running\` → the commands → \`done\`/\`failed\`).` +
+              (pending.length
+                ? ` Dangerous steps not approved yet: ${pending.join(', ')} — do the others and wait for their approval.`
+                : '')
+          : `The owner approved the dangerous step(s) ${dangerous.join(', ')} of provisioning session ${r.id}; run them now.`,
+      );
+    }
     this.publish(
       'approved',
       next,
@@ -443,8 +461,40 @@ export class ProvisionSessionService {
     this.closeItem(r, actor);
     const next = this.update(r, { status: 'inspecting', rejection: note, inbox_id: null });
     this.publish('rejected', next, actor, `provisioning plan rejected: ${note.slice(0, 200)}`);
+    this.wakeAgent(
+      next,
+      `The owner rejected the plan of provisioning session ${r.id}: "${note}". Revise the plan accordingly ` +
+        `(inspect again if needed) and propose it again with \`vibem provision propose ${r.id}\`.`,
+    );
     return this.shown(next);
   }
+
+  /**
+   * Tells the session's agent about the owner's answer (task VM-180), in the background: a running or idle agent gets
+   * a message; one that ended is started again (its first message names the session, whose state says what is next).
+   * Failures are kept as the session's `error`, like a failed agent start.
+   */
+  private wakeAgent(r: ProvisionSessionRecord, text: string): void {
+    const runId = r.run_id;
+    const fail = (err: unknown) => {
+      const why = err instanceof Error ? err.message : String(err);
+      this.opts.log?.('the provisioning agent could not be told', { provision_id: r.id, error: why });
+      const cur = this.opts.repos.provisionSessions.get(r.id);
+      if (cur && !ended(cur)) this.update(cur, { error: `the agent could not be told: ${why}`.slice(0, 500) });
+    };
+    const task =
+      runId && this.opts.agentRunning?.(runId)
+        ? this.opts.messageAgent
+          ? this.opts.messageAgent(runId, text)
+          : undefined
+        : this.opts.startAgent
+          ? this.startAgent(r.id, 'system', undefined, true).then(() => undefined)
+          : undefined;
+    this.pendingWake = (task ?? Promise.resolve()).catch(fail);
+  }
+
+  /** The last agent notification (tests). */
+  pendingWake: Promise<void> = Promise.resolve();
 
   private executing(r: ProvisionSessionRecord): ProvisionPlan {
     if (!r.plan?.approved_at || (r.status !== 'executing' && r.status !== 'joining')) {

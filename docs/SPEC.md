@@ -2371,7 +2371,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   the session's `error`; `vibem provision agent <id>` retries). A proposed plan raises an owner-only approval item
   (gate `confirm`) in the global inbox — answering *approve* approves the plan without its dangerous steps (those are
   approved one by one on the session or with `--step`), *reject* sends the note back; a revision replaces the item.
-  The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
+  Every answer — plan approved (with the dangerous steps still waiting), a dangerous step approved later, plan rejected
+  with its note — is also sent into the agent's session as a message (resuming it when idle; task VM-180), and an agent
+  that ended is started again with a first message that fits the session's state (continue executing, wait, revise).
+  A failure to reach it is the session's `error`. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
   loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon over the
   pinned TLS, bearer = the join token, not used up; only the daemon's own architecture — else `docker pull`; task 514) with the master URL from the probe's `probe.env`; the node joining with that name links the session.

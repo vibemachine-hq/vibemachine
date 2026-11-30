@@ -14,6 +14,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import { provisionAgentMessage } from '../src/nodes/provision-agent.js';
 import { NodeTls } from '../src/tls/node-tls.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
@@ -493,6 +494,76 @@ describe('provisioning sessions (task 509)', () => {
     await api('POST', `/provisions/${s.id}/cancel`);
     expect(mdb.repos.inbox.get(again.inbox_id!)?.status).toBe('resolved');
     probe.stop();
+  });
+
+  it("the owner's answers wake the agent: approve, dangerous step, reject; an ended agent restarts (task VM-180)", async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const s = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    const agent = runToken();
+    app.provisions!.attachRun(s.id, agent.id);
+    const service = app.provisions as unknown as {
+      opts: {
+        messageAgent: (runId: string, text: string) => Promise<void>;
+        startAgent: (...a: unknown[]) => Promise<string>;
+      };
+      pendingWake: Promise<void>;
+    };
+    const told: { run: string; text: string }[] = [];
+    service.opts.messageAgent = (run, text) => (told.push({ run, text }), Promise.resolve());
+    const path = `/provisions/${s.id}`;
+
+    // Reject with a note (inbox): the agent gets the note and is asked to revise.
+    const proposed = (await api('POST', `${path}/plan`, PLAN, agent.secret)).body as ProvisionSession;
+    expect(told).toEqual([]);
+    expect(
+      (await api('POST', `/inbox/${proposed.inbox_id}/answer`, { option: 'reject', text: 'keep the disk' })).status,
+    ).toBe(200);
+    await until(() => told.length === 1);
+    expect(told[0]!.run).toBe(agent.id);
+    expect(told[0]!.text).toContain('rejected');
+    expect(told[0]!.text).toContain('keep the disk');
+    expect(told[0]!.text).toContain(`vibem provision propose ${s.id}`);
+
+    // Approve the revised plan (inbox): the agent is told to execute, and which dangerous steps still wait.
+    const revised = (await api('POST', `${path}/plan`, PLAN, agent.secret)).body as ProvisionSession;
+    expect((await api('POST', `/inbox/${revised.inbox_id}/answer`, { option: 'approve' })).status).toBe(200);
+    await until(() => told.length === 2);
+    expect(told[1]!.text).toContain(`approved the plan of provisioning session ${s.id}`);
+    expect(told[1]!.text).toContain('Dangerous steps not approved yet: s2, s3');
+
+    // A dangerous step approved later (UI/CLI): told again.
+    expect((await api('POST', `${path}/approve`, { steps: ['s2'] })).status).toBe(200);
+    await until(() => told.length === 3);
+    expect(told[2]!.text).toContain('dangerous step(s) s2');
+
+    // The agent ended meanwhile: the next approval starts it again, its first message continues the execution.
+    mdb.repos.runs.update(agent.id, { status: 'succeeded' } as never);
+    const restarted = runToken();
+    const starts: unknown[][] = [];
+    service.opts.startAgent = (...a) => (starts.push(a), Promise.resolve(restarted.id));
+    expect((await api('POST', `${path}/approve`, { steps: ['s3'] })).status).toBe(200);
+    await until(() => starts.length === 1);
+    await service.pendingWake;
+    expect(told).toHaveLength(3);
+    expect(mdb.repos.provisionSessions.get(s.id)?.run_id).toBe(restarted.id);
+    const session = starts[0]![0] as ProvisionSession;
+    expect(provisionAgentMessage(session, { name: 'gpu box', hostname: 'gpu-box' })).toContain(
+      'The owner already approved the plan',
+    );
+
+    await api('POST', `/provisions/${s.id}/cancel`);
+    probe.stop();
+  }, 20_000);
+
+  it("a restarted agent's first message fits the session state (task VM-180)", () => {
+    const p = { name: 'm', hostname: 'h' };
+    expect(provisionAgentMessage({ id: 'S' }, p)).toContain('Start by inspecting it');
+    expect(provisionAgentMessage({ id: 'S', status: 'awaiting_approval' }, p)).toContain('waiting for the owner');
+    expect(provisionAgentMessage({ id: 'S', status: 'inspecting', rejection: 'no ufw' }, p)).toContain(
+      'rejected the previous plan: "no ufw"',
+    );
+    expect(provisionAgentMessage({ id: 'S', status: 'executing' }, p)).toContain('continue executing');
   });
 
   it('cancel closes the probe session; a master restart re-opens the active ones', async () => {

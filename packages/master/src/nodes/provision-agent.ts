@@ -118,11 +118,23 @@ export function recipePrompt(
 }
 
 /** The provisioning agent's first message: the session, the machine, the skill. */
-export function provisionAgentMessage(session: { id: string }, probe: { name: string; hostname: string }): string {
+export function provisionAgentMessage(
+  session: { id: string; status?: string; rejection?: string | null },
+  probe: { name: string; hostname: string },
+): string {
+  // An agent started again for a session that moved on (task VM-180) continues where it stands.
+  const next =
+    session.status === 'executing' || session.status === 'joining'
+      ? `The owner already approved the plan: read it with \`vibem provision show ${session.id}\` and continue executing it from the first step that is not done.`
+      : session.status === 'awaiting_approval'
+        ? `Your plan is waiting for the owner's approval (\`vibem provision show ${session.id}\`); you get a message when they answer.`
+        : session.rejection
+          ? `The owner rejected the previous plan: "${session.rejection}". Revise it and propose it again.`
+          : 'Start by inspecting it, then propose the plan and wait for the owner.';
   return [
     `Provision the machine "${probe.name}" (${probe.hostname}) into a VibeMachine node.`,
     `Your provisioning session is ${session.id} — use it as <id> in every \`vibem provision\` command.`,
-    'Start by inspecting it, then propose the plan and wait for the owner.',
+    next,
     '',
     NODE_PROVISION,
   ].join('\n');

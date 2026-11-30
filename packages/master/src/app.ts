@@ -2222,6 +2222,11 @@ export async function buildApp({
                   const run = runRepos.get(runId);
                   return !!run && !ENDED_RUN_STATUSES.has(run.status);
                 },
+                // The owner's approval or rejection reaches the agent's session (task VM-180).
+                messageAgent: async (runId, text) => {
+                  const run = runRepos.get(runId);
+                  if (run) await runService.input(run, text, 'owner');
+                },
               }
             : {}),
           ...(nodeService
