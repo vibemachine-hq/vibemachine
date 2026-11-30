@@ -91,7 +91,8 @@ export function nodeSettingsProblems(settings: Readonly<Record<string, unknown>>
   const out: string[] = [];
   const threshold = nodeSetting(settings, 'disk.gc_threshold_pct');
   const target = nodeSetting(settings, 'disk.gc_target_pct');
-  if (target >= threshold) out.push(`disk.gc_target_pct (${target}) must be below disk.gc_threshold_pct (${threshold})`);
+  if (target >= threshold)
+    out.push(`disk.gc_target_pct (${target}) must be below disk.gc_threshold_pct (${threshold})`);
   return out;
 }
 

@@ -76,76 +76,68 @@ const IP = /^(\d{1,3}(\.\d{1,3}){3}|[0-9A-Fa-f:]{2,39})$/;
 
 export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
   // ── Resources ───────────────────────────────────────────────────────────
-  ...(['cpus', 'memory_mb', 'disk_gb'] as const).map(
-    (k): NodeSettingMeta => ({
-      key: `reserve.${k}`,
-      group: 'resources',
-      label: `Reserve ${unitLabelOf(k)}`,
-      description: `Kept for the host, master and node; never given to runs.`,
-      type: k === 'memory_mb' ? 'int' : 'number',
-      unit: unitOf(k),
-      min: 0,
-      max: k === 'cpus' ? 1024 : 16 * 1024 * 1024,
-      default: k === 'cpus' ? 0 : k === 'disk_gb' ? 20 : null,
-      ...(k === 'memory_mb' ? { defaultText: 'max(768 MB, 10 % of RAM), at most 4 GB' } : {}),
-      storage: 'resource',
-      applies: 'placement',
-    }),
-  ),
-  ...(['cpus', 'memory_mb', 'disk_gb', 'pids'] as const).map(
-    (k): NodeSettingMeta => ({
-      key: `allocatable.${k}`,
-      group: 'resources',
-      label: `Allocatable ${unitLabelOf(k)}`,
-      description:
-        k === 'disk_gb'
-          ? 'Disk budget of VibeMachine on this node (images, caches, workspaces, run layers); GC works against it.'
-          : 'What all runs on this node may request together.',
-      type: k === 'cpus' || k === 'disk_gb' ? 'number' : 'int',
-      unit: unitOf(k),
-      min: k === 'pids' ? 64 : k === 'memory_mb' ? 64 : 0.1,
-      max: k === 'cpus' ? 1024 : k === 'pids' ? 4_194_304 : 16 * 1024 * 1024,
-      default: k === 'pids' ? 8192 : null,
-      ...(k === 'pids' ? {} : { defaultText: 'detected total minus reserve' }),
-      storage: 'resource',
-      applies: 'placement',
-    }),
-  ),
-  ...(['cpus', 'memory_mb', 'disk_gb'] as const).map(
-    (k): NodeSettingMeta => ({
-      key: `per_run_max.${k}`,
-      group: 'resources',
-      label: `Per-run max ${unitLabelOf(k)}`,
-      description:
-        k === 'disk_gb'
-          ? 'Disk quota of one run (container layer + session dir): warned at 90 %, stopped at 100 %.'
-          : 'Ceiling of one run: a project limit above it is capped with a note in the run log.',
-      type: k === 'memory_mb' ? 'int' : 'number',
-      unit: unitOf(k),
-      min: k === 'memory_mb' ? 64 : 0.1,
-      max: k === 'cpus' ? 1024 : 16 * 1024 * 1024,
-      default: null,
-      defaultText: 'allocatable',
-      storage: 'resource',
-      applies: 'new runs',
-    }),
-  ),
-  ...(['cpus', 'memory_mb'] as const).map(
-    (k): NodeSettingMeta => ({
-      key: `per_run_default.${k}`,
-      group: 'resources',
-      label: `Per-run default ${unitLabelOf(k)}`,
-      description: 'Limit of a run whose project sets none (automatic limit); empty = the per-run max.',
-      type: k === 'memory_mb' ? 'int' : 'number',
-      unit: unitOf(k),
-      min: k === 'memory_mb' ? 64 : 0.1,
-      max: k === 'cpus' ? 1024 : 16 * 1024 * 1024,
-      default: null,
-      defaultText: 'per-run max',
-      storage: 'settings',
-      applies: 'new runs',
-    }),
-  ),
+  ...(['cpus', 'memory_mb', 'disk_gb'] as const).map((k): NodeSettingMeta => ({
+    key: `reserve.${k}`,
+    group: 'resources',
+    label: `Reserve ${unitLabelOf(k)}`,
+    description: `Kept for the host, master and node; never given to runs.`,
+    type: k === 'memory_mb' ? 'int' : 'number',
+    unit: unitOf(k),
+    min: 0,
+    max: k === 'cpus' ? 1024 : 16 * 1024 * 1024,
+    default: k === 'cpus' ? 0 : k === 'disk_gb' ? 20 : null,
+    ...(k === 'memory_mb' ? { defaultText: 'max(768 MB, 10 % of RAM), at most 4 GB' } : {}),
+    storage: 'resource',
+    applies: 'placement',
+  })),
+  ...(['cpus', 'memory_mb', 'disk_gb', 'pids'] as const).map((k): NodeSettingMeta => ({
+    key: `allocatable.${k}`,
+    group: 'resources',
+    label: `Allocatable ${unitLabelOf(k)}`,
+    description:
+      k === 'disk_gb'
+        ? 'Disk budget of VibeMachine on this node (images, caches, workspaces, run layers); GC works against it.'
+        : 'What all runs on this node may request together.',
+    type: k === 'cpus' || k === 'disk_gb' ? 'number' : 'int',
+    unit: unitOf(k),
+    min: k === 'pids' ? 64 : k === 'memory_mb' ? 64 : 0.1,
+    max: k === 'cpus' ? 1024 : k === 'pids' ? 4_194_304 : 16 * 1024 * 1024,
+    default: k === 'pids' ? 8192 : null,
+    ...(k === 'pids' ? {} : { defaultText: 'detected total minus reserve' }),
+    storage: 'resource',
+    applies: 'placement',
+  })),
+  ...(['cpus', 'memory_mb', 'disk_gb'] as const).map((k): NodeSettingMeta => ({
+    key: `per_run_max.${k}`,
+    group: 'resources',
+    label: `Per-run max ${unitLabelOf(k)}`,
+    description:
+      k === 'disk_gb'
+        ? 'Disk quota of one run (container layer + session dir): warned at 90 %, stopped at 100 %.'
+        : 'Ceiling of one run: a project limit above it is capped with a note in the run log.',
+    type: k === 'memory_mb' ? 'int' : 'number',
+    unit: unitOf(k),
+    min: k === 'memory_mb' ? 64 : 0.1,
+    max: k === 'cpus' ? 1024 : 16 * 1024 * 1024,
+    default: null,
+    defaultText: 'allocatable',
+    storage: 'resource',
+    applies: 'new runs',
+  })),
+  ...(['cpus', 'memory_mb'] as const).map((k): NodeSettingMeta => ({
+    key: `per_run_default.${k}`,
+    group: 'resources',
+    label: `Per-run default ${unitLabelOf(k)}`,
+    description: 'Limit of a run whose project sets none (automatic limit); empty = the per-run max.',
+    type: k === 'memory_mb' ? 'int' : 'number',
+    unit: unitOf(k),
+    min: k === 'memory_mb' ? 64 : 0.1,
+    max: k === 'cpus' ? 1024 : 16 * 1024 * 1024,
+    default: null,
+    defaultText: 'per-run max',
+    storage: 'settings',
+    applies: 'new runs',
+  })),
   {
     key: 'runs.swap_mb',
     group: 'resources',
@@ -474,7 +466,8 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     key: 'status',
     group: 'scheduling',
     label: 'Cordon / drain',
-    description: 'cordoned = no new runs; draining = no new runs and the node empties (vibem node cordon|drain|uncordon).',
+    description:
+      'cordoned = no new runs; draining = no new runs and the node empties (vibem node cordon|drain|uncordon).',
     type: 'status',
     default: 'ready',
     storage: 'node',

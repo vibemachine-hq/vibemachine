@@ -165,7 +165,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (caps.length) {
       // What the node's settings capped (task VM-134): on the run (stamps) and in its system log, never silent.
       this.opts.repos.runs.update(run.id, { stamps: { node_caps: caps } });
-      this.opts.runLog?.record(run.id, { step: 'placement', state: 'warn', detail: `node settings: ${caps.join('; ')}` });
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'warn',
+        detail: `node settings: ${caps.join('; ')}`,
+      });
     }
     await this.issueGitCredentials(run, payload);
     await this.opts.knownHosts?.ensure(payload.repos.map((r) => r.remote)).catch(() => undefined);

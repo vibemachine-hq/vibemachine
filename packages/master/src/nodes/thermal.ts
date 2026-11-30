@@ -6,7 +6,14 @@
  * {@link THERMAL_HYSTERESIS_C} °C below its limit and not throttled, the runs get their limits back. Each episode is
  * one `node.thermal` event. Host runs have no live limits and are left alone.
  */
-import { nodeSetting, type JsonObject, type Node, type NodeHeartbeat, type Run, type RunControlAction } from '@vibem/shared';
+import {
+  nodeSetting,
+  type JsonObject,
+  type Node,
+  type NodeHeartbeat,
+  type Run,
+  type RunControlAction,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { throttledNow } from '../runs/placement.js';
