@@ -36,13 +36,58 @@ export function plural(n: number, noun: string, pluralNoun = `${noun}s`): string
   return `${n} ${n === 1 ? noun : pluralNoun}`;
 }
 
+/** Local calendar day of a date, comparable across DST changes (a day is not always 24 h). */
+function dayKey(d: Date): string {
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+
+/** The local calendar day before `now` (midnight-safe, DST-safe). */
+function yesterdayKey(now: number): string {
+  const d = new Date(now);
+  return dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 12));
+}
+
+/** Whether two instants fall on the same local calendar day. */
+export function sameDay(a: string, b: string): boolean {
+  return dayKey(new Date(a)) === dayKey(new Date(b));
+}
+
 /** Day heading for grouped lists: Today, Yesterday, else `Mon 24 Nov`. */
 export function dayLabel(iso: string, now = Date.now()): string {
   const d = new Date(iso);
-  const key = (x: Date) => `${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`;
-  if (key(d) === key(new Date(now))) return 'Today';
-  if (key(d) === key(new Date(now - 86_400_000))) return 'Yesterday';
+  if (dayKey(d) === dayKey(new Date(now))) return 'Today';
+  if (dayKey(d) === yesterdayKey(now)) return 'Yesterday';
   return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
+}
+
+/** Send time of a chat message (task VM-72): `22:43:16`, 24 h, the browser's zone. */
+export function messageTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
+}
+
+/** Tooltip of a message time (task VM-72): `Sun, 29 November 2026, 22:43:16`. */
+export function messageFullTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const day = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
+  return `${day}, ${messageTime(iso)}`;
+}
+
+/**
+ * Day separator between chat messages (task VM-72): `Today`, `Yesterday`, `22 March` in the current year,
+ * `25 December 2025` before it.
+ */
+export function chatDayLabel(iso: string, now = Date.now()): string {
+  const d = new Date(iso);
+  if (dayKey(d) === dayKey(new Date(now))) return 'Today';
+  if (dayKey(d) === yesterdayKey(now)) return 'Yesterday';
+  const thisYear = d.getFullYear() === new Date(now).getFullYear();
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(thisYear ? {} : { year: 'numeric' }) });
 }
 
 /** 950, 9.8k, 12k, 1.2M. */

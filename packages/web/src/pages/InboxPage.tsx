@@ -8,10 +8,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, InboxItem, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
 import { ArrowLeft, Check, KeyRound, MessageSquare, Send, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { ago, clock } from '../ui/format.js';
+import { ago, clock, messageFullTime, messageTime, sameDay } from '../ui/format.js';
+import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { useProjects } from '../ui/projects.js';
@@ -914,15 +915,23 @@ function DetailCard({
         {item.thread.length === 0 ? <p className="text-[12px] text-tx3">No messages yet.</p> : null}
         <ol className="flex flex-col gap-2">
           {item.thread.map((m, i) => (
-            <li key={`${m.at}-${i}`} className="min-w-0 rounded-md bg-s2 px-3 py-2">
-              <div className="flex flex-wrap gap-x-2 text-[12px] text-tx3">
-                <span className="font-semibold text-tx2">{m.by}</span>
-                <time dateTime={m.at} title={new Date(m.at).toLocaleString()} className="font-mono">
-                  {clock(m.at)}
-                </time>
-              </div>
-              <p className="text-[13px] break-words whitespace-pre-wrap">{m.text}</p>
-            </li>
+            <Fragment key={`${m.at}-${i}`}>
+              {/* Day separators (task VM-72): before the first message and wherever the day changes. */}
+              {i === 0 || !sameDay(item.thread[i - 1]!.at, m.at) ? (
+                <li className="list-none">
+                  <DayDivider at={m.at} />
+                </li>
+              ) : null}
+              <li className="min-w-0 rounded-md bg-s2 px-3 py-2">
+                <div className="flex flex-wrap gap-x-2 text-[12px] text-tx3">
+                  <span className="font-semibold text-tx2">{m.by}</span>
+                  <time dateTime={m.at} title={messageFullTime(m.at)} className="font-mono">
+                    {messageTime(m.at)}
+                  </time>
+                </div>
+                <p className="text-[13px] break-words whitespace-pre-wrap">{m.text}</p>
+              </li>
+            </Fragment>
           ))}
         </ol>
         <form

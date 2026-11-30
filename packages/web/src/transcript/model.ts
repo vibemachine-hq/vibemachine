@@ -529,7 +529,15 @@ export interface ToolGroup {
   tools: ToolBlock[];
 }
 
-export type ViewItem = Block | ToolGroup;
+/** Day separator before the first item of each local calendar day (task VM-72); labelled at render time. */
+export interface DaySeparator {
+  type: 'day';
+  key: string;
+  seq: number;
+  at: string;
+}
+
+export type ViewItem = Block | ToolGroup | DaySeparator;
 
 /** Fewest consecutive tool calls that become a group (a single call stays a plain row). */
 export const GROUP_MIN = 2;
@@ -584,4 +592,28 @@ export function groupSummary(tools: readonly ToolBlock[]): GroupSummary {
     durationMs: Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0,
     failed: tools.filter((t) => t.result && !t.result.ok).length,
   };
+}
+
+/** Local calendar day of an ISO time (the browser's zone). */
+function localDay(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+/**
+ * Inserts a {@link DaySeparator} before the first item and wherever the local day changes (task VM-72). Keys are the
+ * day itself, so they stay stable while the transcript grows.
+ */
+export function withDays(items: readonly ViewItem[]): ViewItem[] {
+  const out: ViewItem[] = [];
+  let day: string | null = null;
+  for (const it of items) {
+    const d = localDay(it.at);
+    if (d && d !== day) {
+      out.push({ type: 'day', key: `day-${d}`, seq: it.seq, at: it.at });
+      day = d;
+    }
+    out.push(it);
+  }
+  return out;
 }

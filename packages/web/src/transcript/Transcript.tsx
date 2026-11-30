@@ -20,7 +20,8 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
-import { ago, clock, fullTime, plural, tokens, usd } from '../ui/format.js';
+import { DayDivider } from '../ui/DayDivider.js';
+import { ago, clock, fullTime, messageFullTime, messageTime, plural, tokens, usd } from '../ui/format.js';
 import { Chip, Pill, SCROLL_FADE } from '../ui/kit.js';
 import { looksLikeDiff, parseUnified, type DiffFile } from './diff.js';
 import { CodeLine, langOf } from './highlight.js';
@@ -39,6 +40,7 @@ import {
   type ToolResult,
   groupSummary,
   groupTools,
+  withDays,
   type ToolGroup,
   type ViewItem,
 } from './model.js';
@@ -198,7 +200,7 @@ export function TranscriptView({
     return undefined;
   }, [blocks, live]);
 
-  const items = useMemo(() => groupTools(shown), [shown]);
+  const items = useMemo(() => withDays(groupTools(shown)), [shown]);
   const isOpen = useCallback(
     (g: ToolGroup) =>
       groupOpen.get(g.key) ?? (expandAll || g.tools.some((t) => (t.result && !t.result.ok) || expanded.has(t.key))),
@@ -208,6 +210,7 @@ export function TranscriptView({
   const estimate = useCallback(
     (i: number) => {
       const b = items[i]!;
+      if (b.type === 'day') return 36;
       if (b.type === 'group') {
         if (!isOpen(b)) return 48;
         return 52 + b.tools.reduce((n, t) => n + estimateHeight(t) + (expanded.has(t.key) ? 160 : 0) + 4, 0);
@@ -219,6 +222,7 @@ export function TranscriptView({
   const render = useCallback(
     (i: number) => {
       const b: ViewItem = items[i]!;
+      if (b.type === 'day') return <DayDivider at={b.at} />;
       return b.type === 'group' ? (
         <ToolGroupRow
           group={b}
@@ -434,7 +438,8 @@ function BlockRow({
   switch (block.type) {
     case 'message':
       return (
-        <article title={fullTime(block.at)} className="px-1 text-[13px] leading-[1.45] max-md:text-[14px]">
+        <article className="px-1 text-[13px] leading-[1.45] max-md:text-[14px]">
+          <MessageTime at={block.at} />
           <Markdown text={block.text} className="max-w-[72ch]" />
         </article>
       );
@@ -501,7 +506,9 @@ function BlockRow({
         >
           <p className="font-mono text-[11px] text-ac">
             {`owner · ${block.action}${block.by && block.by !== 'owner' ? ` · ${block.by}` : ''} · `}
-            <span title={fullTime(block.at)}>{clock(block.at)}</span>
+            <time dateTime={block.at} title={messageFullTime(block.at)}>
+              {messageTime(block.at)}
+            </time>
           </p>
           {block.text ? <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">{block.text}</p> : null}
           {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
@@ -514,6 +521,17 @@ function BlockRow({
         </p>
       );
   }
+}
+
+/** Send time of a message (task VM-72): `22:43:16`, small and muted; the full date and time on hover. */
+function MessageTime({ at }: { at: string }) {
+  return (
+    <p className="mb-0.5 font-mono text-[11px] text-tx3">
+      <time dateTime={at} title={messageFullTime(at)}>
+        {messageTime(at)}
+      </time>
+    </p>
+  );
 }
 
 function Notice({

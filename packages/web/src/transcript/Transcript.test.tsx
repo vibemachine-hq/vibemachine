@@ -3,8 +3,9 @@
 // window of rows only.
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { buildBlocks, groupSummary, groupTools, type Block } from './model.js';
+import { buildBlocks, groupSummary, groupTools, withDays, type Block } from './model.js';
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
+import { DayDivider } from '../ui/DayDivider.js';
 import { imageSrc, TranscriptView } from './Transcript.js';
 import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
@@ -218,5 +219,43 @@ describe('virtual list scroll shift (task 538)', () => {
     expect(shiftedTop({ top: 2000, height: 800, scrollHeight: 2800 }, -240)).toBeNull();
     // Growth at the end still shifts (nothing was clamped).
     expect(shiftedTop({ top: 2000, height: 800, scrollHeight: 3040 }, 240)).toBe(2240);
+  });
+});
+
+describe('message times and day separators (task VM-72)', () => {
+  const at = (d: number, h: number, m = 0, s = 0) => new Date(2026, 10, d, h, m, s).toISOString();
+  const msg = (key: string, when: string): Block => ({ type: 'message', key, seq: 1, at: when, text: key });
+
+  it('a separator before the first item and at each day change; stable keys', () => {
+    const items = withDays(
+      groupTools([msg('a', at(28, 23, 59, 59)), msg('b', at(29, 0, 0, 1)), msg('c', at(29, 22)), msg('d', at(30, 9))]),
+    );
+    expect(items.map((i) => (i.type === 'day' ? `day:${new Date(i.at).getDate()}` : i.key))).toEqual([
+      'day:28',
+      'a',
+      'day:29',
+      'b',
+      'c',
+      'day:30',
+      'd',
+    ]);
+    expect(items.filter((i) => i.type === 'day').map((i) => i.key)).toEqual([
+      'day-2026-11-28',
+      'day-2026-11-29',
+      'day-2026-11-30',
+    ]);
+    expect(withDays([])).toEqual([]);
+  });
+
+  it('messages carry HH:mm:ss with the full date-time on hover; the divider says Today / Yesterday / the date', () => {
+    const html = renderToString(<TranscriptView blocks={[msg('hello', at(29, 22, 43, 16))]} />);
+    expect(html).toMatch(/<time[^>]*title="Sun, 29 November 2026, 22:43:16"[^>]*>22:43:16<\/time>/);
+    const now = new Date(2026, 10, 30, 0, 0, 10).getTime();
+    const label = (d: string) => renderToString(<DayDivider at={d} now={now} />);
+    expect(label(at(30, 0, 0, 1))).toContain('>Today<');
+    expect(label(at(29, 23, 59))).toContain('>Yesterday<');
+    expect(label(at(22, 12))).toContain('>22 November<');
+    expect(label(new Date(2025, 11, 25).toISOString())).toContain('>25 December 2025<');
+    expect(label(at(30, 1))).toContain('role="separator"');
   });
 });

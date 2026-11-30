@@ -82,7 +82,8 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `TaskDrawer` | 380 px right drawer: key + status, title, fields grid, acceptance checklist, handoff (mono block), assumptions, runs/commits/inbox links |
 | `InboxCard` | type pill (urgent red / approval orange / question blue / proposal yellow / blocked orange / limit red), blocking pill, project, age, title, meta. Expanded: context block, **option buttons** (letter + label + hint, default marked with orange border + "default" badge), free-text answer, Discuss (opens controller), Snooze |
 | `ApprovalCard` | gate name, summary of what will happen, evidence (tests, run link), Approve (primary) / Reject |
-| `TranscriptMessage` | assistant text (13 px, max 72ch), owner bubble (s3, right aligned) |
+| `TranscriptMessage` | assistant text (13 px, max 72ch), owner bubble (s3, right aligned). Every message (assistant, owner, inbox thread) shows its send time `HH:mm:ss` (24 h, mono 11 px tx3) by its author line, the full date and time (`Sun, 29 November 2026, 22:43:16`) on hover (task VM-72) |
+| `DayDivider` | centered 11 px tx3 label between 1 px `--bd` lines, before the first message and wherever the local day changes: Today · Yesterday · `22 March` (this year) · `25 December 2025` (older) |
 | `ToolCallRow` | collapsed by default: status icon, tool name, one-line args (ellipsis), result summary (green/red), chevron; `vibem` calls use a orange diamond |
 | `DiffBlock` | mono, hunk header tx3, add/del backgrounds, collapsible per file |
 | `PromptRow` | first row of a run: "Prompt: harness dev v7 + rules + state + task · 9.8k tok", expandable |

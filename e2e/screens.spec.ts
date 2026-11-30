@@ -221,6 +221,18 @@ test('screen long chat opens at its newest message above the pinned composer (ta
   expect(w.problems, 'chat-long: errors').toEqual([]);
 });
 
+test('chat messages show HH:mm:ss and a day separator (VM-72)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(transcript.getByRole('separator', { name: 'Today' }).first()).toBeVisible();
+  const time = transcript.locator('time').first();
+  await expect(time).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
+  await expect(time).toHaveAttribute('title', /^\w{3}, \d{1,2} \w+ \d{4}, \d{2}:\d{2}:\d{2}$/);
+  await check(page, w, info, 'chat-times');
+});
+
 test('project header and tabs stay on screen while a tab scrolls (VM-71)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
