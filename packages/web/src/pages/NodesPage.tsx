@@ -34,6 +34,7 @@ import {
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
+import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard } from './settings/DiagnosticsSettings.js';
 import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
 
@@ -557,26 +558,29 @@ function NodeHeader({ node: n }: { node: Node }) {
           {ram !== null && <Tag>{mb(ram)}</Tag>}
           {hb?.docker_ok === false && <Pill tone="red">docker down</Pill>}
         </div>
-        {!NODE_ACTIONS_OFFERED ? null : (
-          <div className="ml-auto flex gap-2 max-md:ml-0 max-md:w-full">
-            {n.status === 'cordoned' || n.status === 'draining' ? (
-              <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
-                Uncordon
+        <div className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
+          <DiagnoseButton subject={{ kind: 'node', id: n.id }} />
+          {!NODE_ACTIONS_OFFERED ? null : (
+            <div className="flex gap-2">
+              {n.status === 'cordoned' || n.status === 'draining' ? (
+                <Button disabled={action.isPending} onClick={() => action.mutate('uncordon')}>
+                  Uncordon
+                </Button>
+              ) : (
+                <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
+                  Cordon
+                </Button>
+              )}
+              <Button
+                kind="danger"
+                disabled={action.isPending || n.status === 'draining'}
+                onClick={() => setConfirm(true)}
+              >
+                Drain
               </Button>
-            ) : (
-              <Button disabled={action.isPending} onClick={() => action.mutate('cordon')}>
-                Cordon
-              </Button>
-            )}
-            <Button
-              kind="danger"
-              disabled={action.isPending || n.status === 'draining'}
-              onClick={() => setConfirm(true)}
-            >
-              Drain
-            </Button>
-          </div>
-        )}
+            </div>
+          )}
+        </div>
       </div>
       <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12px] text-tx3">
         <span className="font-mono">vibem {n.vibem_version || '?'}</span>

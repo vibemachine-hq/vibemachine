@@ -68,6 +68,16 @@ function render(el: React.ReactElement, state?: DoctorState) {
 }
 
 describe('Diagnostics', () => {
+  it('Diagnose with controller (VM-30): only failing checks offer it, on the settings page and the node card', () => {
+    const html = render(<DiagnosticsSettings />, report(CHECKS));
+    expect(html.match(/>Diagnose</g)).toHaveLength(1);
+    expect(html).toContain('find the cause and propose a fix');
+    const node = render(<NodeChecksCard nodeId="N1" />, report(CHECKS));
+    expect(node.match(/>Diagnose</g)).toHaveLength(1);
+    const healthy = render(<DiagnosticsSettings />, report([check({})]));
+    expect(healthy).not.toContain('>Diagnose<');
+  });
+
   it('no report yet: says so with Run now', () => {
     const html = render(<DiagnosticsSettings />, { report: null, running: false });
     expect(html).toContain('No self-test yet');

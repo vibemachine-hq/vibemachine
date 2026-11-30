@@ -21,6 +21,7 @@ import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useModeTimeLimit } from './RunLive.js';
 import { RunLogView } from './RunLog.js';
+import { DiagnoseButton } from '../settings/DiagnoseButton.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { useRunNames } from './RunsPage.js';
@@ -85,6 +86,11 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />
           {/* The run's actions in one row (task 492): Terminal beside Take over / Stop / Release. */}
+          {run.status === 'failed' ? (
+            <span className="ml-auto max-md:ml-0">
+              <DiagnoseButton subject={{ kind: 'run', id: run.id }} />
+            </span>
+          ) : null}
           {terminal || isTakenOver(run) || (canStop(run) && tab !== 'live') ? (
             <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0">
               {terminal ? (

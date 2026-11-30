@@ -11,6 +11,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { DiagnoseButton } from './DiagnoseButton.js';
 
 export const DOCTOR_KEY = ['doctor'] as const;
 
@@ -32,7 +33,12 @@ export function useRunDoctor() {
 
 const TONE: Record<DoctorStatus, Tone> = { ok: 'green', warn: 'yellow', fail: 'red' };
 const RANK: Record<DoctorStatus, number> = { fail: 0, warn: 1, ok: 2 };
-const TRIGGER = { manual: 'run by hand', daily: 'daily run', upgrade: 'after an upgrade' } as const;
+const TRIGGER = {
+  manual: 'run by hand',
+  daily: 'daily run',
+  upgrade: 'after an upgrade',
+  fix: 'after a fix',
+} as const;
 
 /** Failures first, then warnings, then ok — in report order within each. */
 export function sortedChecks(checks: readonly DoctorCheck[]): DoctorCheck[] {
@@ -79,6 +85,11 @@ export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
                 <span className="text-tx3">Fix: </span>
                 {c.fix}
               </p>
+            ) : null}
+            {c.status === 'fail' ? (
+              <div className="mt-1.5">
+                <DiagnoseButton compact subject={{ kind: 'check', id: c.id, node_id: c.node_id }} />
+              </div>
             ) : null}
           </div>
         </li>

@@ -2171,8 +2171,32 @@ test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin 
   await expect(page.getByText('2 failing · 2 warnings · 2 ok')).toBeVisible();
   await expect(page.getByRole('link', { name: `Node ${node.name}` })).toBeVisible();
   await check(page, w, info, 'settings-diagnostics-report');
+  // Diagnose with controller (task VM-30): on failing checks only; a refusal shows inline, success opens the chat.
+  const diagnose = page.getByRole('button', { name: 'Diagnose', exact: true });
+  await expect(diagnose).toHaveCount(2);
+  const asked: unknown[] = [];
+  let diagnoseOk = false;
+  await page.route('**/api/v1/diagnose', async (r) => {
+    asked.push(r.request().postDataJSON());
+    if (!diagnoseOk) {
+      await r.fulfill({
+        status: 409,
+        json: { error: { code: 'conflict', message: 'no node can take the run: every node is offline' } },
+      });
+      return;
+    }
+    await r.fulfill({ json: { run_id: '01JZZZZZZZZZZZZZZZZZZZZZZZ', brief: '# Diagnose' } });
+  });
+  await diagnose.last().click();
+  await expect(page.getByRole('alert').filter({ hasText: 'every node is offline' })).toBeVisible();
+  await check(page, w, info, 'settings-diagnostics-diagnose-error');
+  expect(asked[0]).toMatchObject({ kind: 'check' });
+  diagnoseOk = true;
+  await diagnose.first().click();
+  await page.waitForURL(/\/controller$/);
   await page.goto(`${base()}/nodes/${node.id}`);
   await expect(page.getByRole('heading', { name: 'Self-test' })).toBeVisible();
   await expect(page.getByText(`${node.name} is offline`, { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Diagnose with controller' })).toBeVisible();
   await check(page, w, info, 'node-detail-self-test');
 });

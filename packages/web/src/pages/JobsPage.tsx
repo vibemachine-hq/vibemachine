@@ -16,6 +16,7 @@ import { useProjects } from '../ui/projects.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { Button } from './controls.js';
 import { useNodeList } from './NodesPage.js';
+import { DiagnoseButton } from './settings/DiagnoseButton.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
 export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
@@ -358,6 +359,7 @@ function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: 
             Retry
           </Button>
         ) : null}
+        {job.status === 'failed' ? <DiagnoseButton compact subject={{ kind: 'job', id: job.id }} /> : null}
         <Button disabled={lines.length === 0} onClick={download}>
           <Download size={14} aria-hidden="true" />
           Download log
