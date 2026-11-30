@@ -241,6 +241,7 @@ import { RunLogService, runLogText } from './runs/run-log.js';
 import { ReviewWatchdog } from './tasks/review-watchdog.js';
 import { LiveAnswers } from './inbox/live-answers.js';
 import { HealthWatch } from './doctor/watch.js';
+import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
@@ -1363,6 +1364,18 @@ export async function buildApp({
   if (doctor && schedulerEnabled) {
     app.addHook('onReady', async () => doctor.start());
     app.addHook('preClose', async () => doctor.stop());
+  }
+  // Event-driven health items (task VM-165): a node going offline opens its item at once, coming back resolves it.
+  if (db && bus) {
+    const healthEvents = new HealthEvents({ repos: db.repos, events: bus, now });
+    const off = bus.subscribe((event) => {
+      try {
+        healthEvents.onEvent(event);
+      } catch (err) {
+        app.log.warn({ err }, 'health event item failed');
+      }
+    });
+    app.addHook('onClose', async () => void off());
   }
   // Health watch (task VM-142): the cheap checks every few minutes, health items with flap damping (with the scheduler).
   if (doctor && db && schedulerEnabled) {

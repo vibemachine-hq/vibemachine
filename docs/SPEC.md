@@ -2397,6 +2397,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   the check passes again; "Runs cannot start" (VM-117) uses `placement:<project id>`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145.
+- **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
+  once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
+  outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
+  `node_offline` push already announces it). Crash loops, OOM kills and limit waits follow (VM-167); failed deploys
+  and the other scripted items move to type health in VM-166.
 - **Health watch** (task VM-142, part B): with the scheduler, the cheap checks — disk, backups, nodes (connection,
   version, container runtime, clock), accounts, git providers, outbox lag, automations — run every
   `doctor.watch.tick_minutes` (default 2, 0 = off) and open / resolve health items within one tick, sharing the

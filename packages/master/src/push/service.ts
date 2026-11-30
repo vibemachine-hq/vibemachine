@@ -341,6 +341,8 @@ export class PushService {
       case 'inbox.created': {
         const item = event.data as unknown as InboxItem;
         if (!item?.id) return null;
+        // A node's offline item (task VM-165) is already announced by its `node_offline` push.
+        if (item.type === 'health' && item.dedup_key?.startsWith('doctor:node.connection@')) return null;
         const kind: NotifyEvent =
           item.urgency === 'urgent' || item.blocking || item.type === 'blocked'
             ? 'inbox_blocking'
