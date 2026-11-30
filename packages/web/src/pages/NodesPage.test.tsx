@@ -242,9 +242,10 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('Per-run max');
     expect(html).toContain('href="/projects/shop/runs/01RUN0000000000000000ABCD"');
     expect(html).toMatch(/cpu(<!-- -->)? (<!-- -->)?120%/);
-    expect(html).toContain('gpu=none');
-    expect(html).toContain('Mon-Fri 09:00-18:00');
+    // Node settings (task VM-134): the Resources group first; labels and windows are in Scheduling.
+    expect(html).toContain('data-testid="node-settings"');
     expect(html).toContain('Max runs');
+    expect(html).toContain('runs.oom_score_adj');
     expect(html).toContain('Workspaces');
     expect(html).toContain('FTDI serial');
     // GPU facts and why runs cannot use it (task VM-189).

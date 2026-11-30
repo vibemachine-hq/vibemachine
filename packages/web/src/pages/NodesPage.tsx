@@ -1,17 +1,18 @@
 /**
  * Nodes (task 71, DESIGN §5 `Nodes` / `NodeResources`): the list at `/nodes` (table on desktop, cards on phones) and a
  * node's detail at `/nodes/:id` — Cordon/Uncordon/Drain, resource stacks (total, allocatable, requested, used,
- * per-run max), active runs, labels/taints/work windows editing (PATCH with If-Match), capacity, disk usage and the
- * devices (discovered on the node; label/expose/exclusive/protect in a dialog, task 518).
+ * per-run max), active runs, the node settings (every resource, runtime, scheduling and maintenance knob with default
+ * and effective value, task VM-134; PATCH with If-Match), disk usage and the devices (discovered on the node;
+ * label/expose/exclusive/protect in a dialog, task 518).
  *
  * A node whose last heartbeat is older than 2 min shows as `unreachable` (the master marks it after 60 s, but only
  * on its own sweep). Queries are keyed `['nodes', …]`, so `node.*` live events refresh them; heartbeats are polled.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Device, Node, NodePatch } from '@vibem/shared';
+import type { Device, Node } from '@vibem/shared';
 import { reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
@@ -38,7 +39,8 @@ import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard } from './settings/DiagnosticsSettings.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
-import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
+import { NodeSettingsCard } from './NodeSettingsCard.js';
+import { Button, Dialog, Tag } from './controls.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -519,12 +521,12 @@ function NodeDetail() {
           <ResourcesCard node={n} />
           <RunsCard node={n} />
           <DevicesCard node={n} />
+          <NodeSettingsCard node={n} />
           <NodeSystemCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <LiveCard node={n} />
           <NodeChecksCard nodeId={n.id} />
-          <SettingsCard node={n} />
           <DiskCard node={n} />
         </div>
         <section aria-label="Docker" className="flex min-w-0 flex-col gap-2 lg:col-start-1 lg:row-start-2">
@@ -784,91 +786,6 @@ function LiveCard({ node: n }: { node: Node }) {
         )}
       </div>
     </Card>
-  );
-}
-
-function SettingsCard({ node: n }: { node: Node }) {
-  const qc = useQueryClient();
-  const patch = useMutation({
-    mutationFn: (body: NodePatch) =>
-      api.ops.patchNode({ params: { id: n.id }, body }, { ifVersion: n.version }) as Promise<Node>,
-    onSuccess: (updated) => {
-      qc.setQueryData(NODES_KEYS.detail(n.id), updated);
-      void qc.invalidateQueries({ queryKey: ['nodes'] });
-    },
-    onError: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
-  });
-  const c = n.capacity;
-  return (
-    <Card>
-      <CardHeader title="Placement" />
-      <div className="flex flex-col gap-3 px-4 py-3">
-        <Section title="Labels">
-          <TagListEditor
-            label="Add label"
-            items={labelsToList(n.labels)}
-            placeholder="e.g. gpu=nvidia"
-            validate={validateLabel}
-            busy={patch.isPending}
-            onSave={(list) => patch.mutate({ labels: listToLabels(list) })}
-          />
-        </Section>
-        <Section title="Taints">
-          <TagListEditor
-            label="Add taint"
-            taint
-            items={n.taints}
-            placeholder="e.g. gpu=true:NoSchedule"
-            validate={validateTaint}
-            busy={patch.isPending}
-            onSave={(taints) => patch.mutate({ taints })}
-          />
-        </Section>
-        <Section title="Work windows">
-          <TagListEditor
-            label="Add work window"
-            items={n.work_windows}
-            placeholder="e.g. Mon-Fri 09:00-18:00"
-            validate={validateWindow}
-            busy={patch.isPending}
-            onSave={(work_windows) => patch.mutate({ work_windows })}
-          />
-          {n.work_windows.length === 0 && <p className="mt-1 text-[12px] text-tx3">No windows: available any time.</p>}
-        </Section>
-        {patch.error ? (
-          <p className="text-[12px] text-red">
-            {patch.error instanceof ApiError && patch.error.code === 'version_conflict'
-              ? 'The node changed meanwhile — reloaded, try again.'
-              : errorMessage(patch.error)}
-          </p>
-        ) : null}
-        <Section title="Capacity">
-          <Field label="Max runs">
-            <span className="font-mono">{c.max_runs}</span>
-          </Field>
-          <Field label="Min free RAM">
-            <span className="font-mono">{mb(c.min_free_ram_mb)}</span>
-          </Field>
-          <Field label="Max temperature">
-            <span className="font-mono">{c.max_temp_c}°C</span>
-          </Field>
-          <Field label="CPU / memory">
-            <span className="font-mono">
-              {c.cpu_limit} · {mb(c.mem_limit_mb)}
-            </span>
-          </Field>
-        </Section>
-      </div>
-    </Card>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div>
-      <h3 className="mb-1.5 text-[12px] font-semibold text-tx2">{title}</h3>
-      {children}
-    </div>
   );
 }
 
