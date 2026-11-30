@@ -148,6 +148,11 @@ function build() {
       test_review_threshold: z.number().int().positive(),
     }),
     require_test_verification: z.boolean(),
+    /**
+     * Stuck-in-review watchdog (task VM-138): a task in review longer than this many hours (or touched by two test runs
+     * without verify/reject) raises one low-urgency inbox item with its last handoff. null = off.
+     */
+    review: obj({ stale_after_hours: z.number().positive().max(8760).nullable() }),
     stall: obj({ limit: z.number().int().positive(), cooldown_minutes: z.number().int().nonnegative() }),
     limits: obj({
       on_limit: z.enum(ON_LIMIT_POLICIES),
@@ -647,6 +652,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 },
   require_test_verification: true,
+  review: { stale_after_hours: 6 },
   stall: { limit: 3, cooldown_minutes: 60 },
   limits: {
     on_limit: 'wait',

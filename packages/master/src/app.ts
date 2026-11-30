@@ -238,6 +238,7 @@ import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
 import { noNodeFits, runResources } from './runs/resources.js';
 import { RunLogService, runLogText } from './runs/run-log.js';
+import { ReviewWatchdog } from './tasks/review-watchdog.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
@@ -1362,14 +1363,22 @@ export async function buildApp({
     app.addHook('preClose', async () => doctor.stop());
   }
   // In-progress tasks no active run holds go back to ready (task VM-128): at startup and every 10 minutes, with the
-  // scheduler (the release when a run ends does not depend on this).
+  // scheduler (the release when a run ends does not depend on this). The stuck-in-review watchdog (VM-138) shares it.
   if (db && schedulerEnabled) {
+    const reviewWatchdog = new ReviewWatchdog({ repos: db.repos, ...(bus ? { events: bus } : {}), now });
     const reconcile = () => {
       try {
         const released = reconcileOrphanTasks({ repos: db.repos, ...(bus ? { events: bus } : {}), now });
         if (released.length) app.log.info({ tasks: released.map((t) => t.key) }, 'released orphaned in-progress tasks');
       } catch (err) {
         app.log.warn({ err }, 'releasing orphaned tasks failed');
+      }
+      // Tasks stuck in review reach the inbox (task VM-138), by code on the same tick.
+      try {
+        const { raised } = reviewWatchdog.sweep();
+        if (raised.length) app.log.info({ items: raised.map((i) => i.title) }, 'tasks stuck in review');
+      } catch (err) {
+        app.log.warn({ err }, 'review watchdog failed');
       }
     };
     let timer: NodeJS.Timeout | undefined;

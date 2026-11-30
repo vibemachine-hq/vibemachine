@@ -350,6 +350,12 @@ thread (messages), created_by, created_at
   with the steps, options `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
   (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
   `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
+- **Stuck in review** (task VM-138): code, not an LLM, watches the review queue (every 10 minutes with the scheduler).
+  A task that waits in `review` longer than `review.stale_after_hours` (default 6, null = off; from its latest move to
+  review), or that two test runs held or acted on and ended without verifying or rejecting it, raises one `health`
+  item "Stuck in review: <key> <title>" (low urgency, linked to the task) with the reason, the test runs and its last
+  handoff. One item per review episode (`dedup_key` `review-stuck:<task>:<seq>`), so restarts never duplicate it; it
+  resolves when the task leaves review.
 - **Non-blocking questions**: the agent records its default as an assumption and continues; the answer later either
   confirms it (auto-resolve) or creates a follow-up task.
 - **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the
@@ -517,6 +523,7 @@ modes:
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
 alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
 require_test_verification: true
+review: { stale_after_hours: 6 }   # stuck-in-review inbox item after this many hours in review; null = off (task VM-138)
 stall: { limit: 3, cooldown_minutes: 60 }
 limits:
   on_limit: wait                 # wait | fallback | ask

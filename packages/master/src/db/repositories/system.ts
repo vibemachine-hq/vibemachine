@@ -196,6 +196,7 @@ export interface EventListFilter {
   /** Exact actor, or a kind prefix: `controller` matches `controller` and `controller:*`. */
   actor?: string;
   run_id?: string;
+  task_id?: string;
   /** `seq > after_seq` (WS resume cursor). */
   after_seq?: number;
   limit?: number;
@@ -241,6 +242,7 @@ export function eventRepository({ db, newId, now }: RepoContext) {
             filter.project_id ? eq(events.project_id, filter.project_id) : undefined,
             filter.type ? eq(events.type, filter.type) : undefined,
             filter.run_id ? eq(events.run_id, filter.run_id) : undefined,
+            filter.task_id ? eq(events.task_id, filter.task_id) : undefined,
             filter.types && filter.types.length > 0
               ? or(
                   ...filter.types.map(

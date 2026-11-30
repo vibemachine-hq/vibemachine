@@ -466,6 +466,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       risk: 'careful',
     },
+    'review.stale_after_hours': {
+      label: 'Tell me when a task is stuck in review',
+      description:
+        'A task that waits in review longer than this, or that two test runs looked at without verifying or ' +
+        'rejecting it, raises one low-urgency inbox item "Stuck in review" with its last handoff. Empty = off.',
+      control: hours,
+      unit: 'h',
+      nullLabel: 'off',
+    },
     'stall.limit': {
       label: 'Stall after runs without progress',
       description:
