@@ -2239,6 +2239,43 @@ test('screen provisioning: machines being added and a plan waiting for approval 
   expect(w.problems).toEqual([]);
 });
 
+test('provisioning: the owner answers the agent from the session page (VM-202)', async ({ page }, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  // The seeded session has no agent: give it a seeded run (its transcript loads for real) and catch the message.
+  const runs = await api<{ items: { id: string }[] }>(page, '/runs?limit=1');
+  const runId = runs.items[0]!.id;
+  await page.route(`**/api/v1/provisions/${gpu.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await r.fulfill({ response: res, json: { ...body, status: 'inspecting', run_id: runId } });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  const sent: unknown[] = [];
+  await page.route(`**/api/v1/runs/${runId}/input`, async (r) => {
+    sent.push(r.request().postDataJSON());
+    await r.fulfill({ status: 200, json: { id: runId } });
+  });
+  await page.goto(`${base()}/nodes/provisions/${gpu.id}`);
+  await settle(page);
+  const box = page.getByRole('textbox', { name: 'Message the provisioning agent' });
+  await expect(box).toBeVisible();
+  await box.fill('Use Docker CE from docker.com — не из пакетов Debian, please.');
+  await check(page, w, info, 'provision-message');
+  // Enter sends on the desktop; phones (Enter = new line) use the send button.
+  if (info.project.name === 'phone') await page.getByRole('button', { name: 'Send to the agent' }).click();
+  else await box.press('Enter');
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({ text: 'Use Docker CE from docker.com — не из пакетов Debian, please.' });
+  await expect(box).toHaveValue('');
+  expect(w.problems).toEqual([]);
+});
+
 test('add node: bootstrap line, the machine shows up, manual join command (task 422)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/nodes`);

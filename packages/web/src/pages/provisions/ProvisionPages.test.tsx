@@ -183,6 +183,26 @@ describe('provisioning pages', () => {
     expect(html).not.toContain('Approve plan…');
   });
 
+  it('the owner can message the agent while the session is open; not once it ended or before it has an agent (VM-202)', () => {
+    const box = 'aria-label="Message the provisioning agent"';
+    let html = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(PROVISION_KEYS.detail('01PROV'), session({ status: 'inspecting', plan: null, run_id: '01RUN' })),
+    );
+    expect(html).toContain(box);
+    expect(html).toContain('Answer the agent or tell it what to do');
+    expect(html).toContain('aria-label="Send to the agent"');
+    html = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(PROVISION_KEYS.detail('01PROV'), session({ run_id: '01RUN' })),
+    );
+    expect(html).toContain(box);
+    html = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(PROVISION_KEYS.detail('01PROV'), session({ status: 'done', run_id: '01RUN', ended_at: NOW })),
+    );
+    expect(html).not.toContain(box);
+    html = render('/nodes/provisions/01PROV', (c) => c.setQueryData(PROVISION_KEYS.detail('01PROV'), session()));
+    expect(html).not.toContain(box);
+  });
+
   it('inspecting after a rejection shows the note; done shows the report and the node', () => {
     let html = render('/nodes/provisions/01PROV', (c) =>
       c.setQueryData(

@@ -2,12 +2,14 @@
  * Provisioning (SPEC §17.36, task 512): machines running the probe and their provisioning sessions on the Nodes page
  * (`ProvisionsCard`), and a session at `/nodes/provisions/:id` (`ProvisionDetail`) — the probe's inventory, the
  * agent's plan with why/changes and danger badges per step, owner approval of the plan (dangerous steps opt-in, each
- * on its own), rejection with a note, step progress, the report, and the agent's live transcript.
+ * on its own), rejection with a note, step progress, the report, and the agent's live transcript with a message box
+ * under it (task VM-202): the owner answers the agent's questions, delivered as the session's input.
  *
  * Queries are keyed `['provisions', …]`; `provision.*` and `probe.*` live events refresh them.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  MessageAttachment,
   Probe,
   ProbeRemoved,
   ProbeInventory,
@@ -21,6 +23,9 @@ import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
+import { useComposerAttachments } from '../../ui/Attachments.js';
+import { Composer } from '../../ui/Composer.js';
+import { useDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
@@ -358,10 +363,53 @@ export function ProvisionDetail() {
               </div>
             </Card>
           ) : null}
+          {s.run_id && !ENDED.has(s.status) ? <AgentMessageBox session={s} runId={s.run_id} /> : null}
         </div>
         <InventoryCard inventory={s.inventory} removed={!!s.probe_removed_at} />
       </div>
     </div>
+  );
+}
+
+/**
+ * The owner's message box for the provisioning agent (task VM-202), pinned under its transcript: answers to its
+ * questions ("which fix: push to GitHub, publish an image or Docker CE?") reach a running agent at once and wake an
+ * idle one (`POST /runs/:id/input`, like `vibem run say`). Plan approval and rejection stay on the plan card.
+ */
+function AgentMessageBox({ session: s, runId }: { session: ProvisionSessionDetail; runId: string }) {
+  const qc = useQueryClient();
+  const [text, setText] = useDraft(`provision:${s.id}`);
+  const att = useComposerAttachments(`provision:${s.id}`);
+  const say = useMutation({
+    mutationFn: (body: { text: string; attachments?: MessageAttachment[] }) =>
+      api.ops.inputRun({ params: { id: runId }, body }),
+    onSuccess: () => {
+      setText('');
+      att.clear();
+      void qc.invalidateQueries({ queryKey: PROVISION_KEYS.detail(s.id) });
+    },
+  });
+  const send = () => {
+    const attachments = att.payload();
+    say.mutate({ text: text.trim(), ...(attachments.length ? { attachments } : {}) });
+  };
+  return (
+    // Phone: the shell keeps 76 px for the bottom nav under the sticky box; a page-coloured shadow fills that strip.
+    <Composer
+      className="sticky bottom-0 z-10 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]"
+      label="Message the provisioning agent"
+      sendLabel="Send to the agent"
+      value={text}
+      onChange={setText}
+      onSend={send}
+      att={att}
+      busy={say.isPending}
+      rows={1}
+      maxLength={20_000}
+      placeholder="Answer the agent or tell it what to do"
+      note="Reaches the agent at once; an idle agent picks it up and continues"
+      error={say.error ? errorMessage(say.error) : null}
+    />
   );
 }
 
