@@ -419,6 +419,8 @@ export class ProvisionSessionService {
         dangerous
           ? `Approve here approves the plan without its ${dangerous} dangerous step(s); approve those on the session page or with \`vibem provision approve ${r.id} --step <id>\`. Reject with a note to have it revised.`
           : 'Approve to let the agent execute it; reject with a note to have it revised.',
+        // Questions the agent asks are answered in its session (task VM-202).
+        `Questions from the agent: answer them in the message box on its session page (Nodes › Machines being added › ${probeName})${r.run_id ? ` or with \`vibem run say ${r.run_id} "<answer>"\`` : ''}.`,
       ].join('\n'),
       actor,
     });
