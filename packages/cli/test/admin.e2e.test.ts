@@ -170,6 +170,13 @@ describe('vibem token / secret', () => {
     const ls = await vibem(['token', 'ls']);
     expect(ls.out.some((l) => l.startsWith(`${id}  controller:global  ci`))).toBe(true);
     expect(ls.out.join('\n')).not.toContain(secret);
+    // Renaming changes the display name only (task VM-105).
+    expect((await vibem(['token', 'rename', id, 'ci runner'])).out[0]).toMatch(
+      new RegExp(`^${id}: renamed to "ci runner"`),
+    );
+    expect((await vibem(['token', 'ls'])).out.some((l) => l.startsWith(`${id}  controller:global  ci runner`))).toBe(
+      true,
+    );
     expect((await vibem(['token', 'rm', id])).out).toEqual([`revoked ${id}`]);
 
     await vibem(['project', 'new', 'Secret Proj']);
@@ -183,6 +190,17 @@ describe('vibem token / secret', () => {
     expect((await vibem(['secret', 'ls'])).out.find((l) => l.startsWith('SHORT'))).toMatch(/projects secret-proj/);
     expect((await vibem(['secret', 'set', 'SHORT', '-p', 'nope'], { stdin: 'v\n' })).code).not.toBe(0);
     expect((await vibem(['secret', 'set', 'EMPTY'], { stdin: '' })).code).toBe(2);
+    // Renaming moves the secret; the old name is gone, and `rm` by it says where it went (task VM-105).
+    const renamed = await vibem(['secret', 'rename', 'SHORT', 'SHORTER']);
+    expect(renamed.out).toEqual([
+      'renamed SHORT → SHORTER v2',
+      'runs of its projects now get $SHORTER instead of $SHORT',
+    ]);
+    expect((await vibem(['secret', 'ls'])).out.some((l) => l.startsWith('SHORTER  v2'))).toBe(true);
+    const gone = await vibem(['secret', 'rm', 'SHORT']);
+    expect(gone.code).not.toBe(0);
+    expect(gone.err.join('\n')).toContain('renamed to SHORTER');
+    expect((await vibem(['secret', 'rename', 'SHORTER', 'API_KEY'])).err.join('\n')).toContain('already exists');
     expect((await vibem(['secret', 'rm', 'API_KEY'])).out).toEqual(['deleted API_KEY']);
   });
 

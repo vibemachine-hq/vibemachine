@@ -1078,6 +1078,22 @@ export const adminCommands: Command[] = [
     },
   },
   {
+    path: ['token', 'rename'],
+    summary: "change a token's display name (its secret and scope stay)",
+    args: [
+      { name: 'id', required: true },
+      { name: 'name', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const t = await ctx.call('patchToken', {
+        params: { id: ctx.arg('id') as string },
+        body: { name: ctx.arg('name') as string },
+      });
+      ctx.print(t, () => [`${t.id}: renamed to "${t.name}" (version ${t.version})`]);
+    },
+  },
+  {
     path: ['token', 'rm'],
     summary: 'revoke a token',
     args: [{ name: 'id', required: true }],
@@ -1156,6 +1172,26 @@ export const adminCommands: Command[] = [
         body: { name: ctx.arg('name') as string, value, ...(projects.length ? { project_ids: projects } : {}) },
       });
       ctx.print(s, () => [`stored ${s.name} v${s.version}`]);
+    },
+  },
+  {
+    path: ['secret', 'rename'],
+    summary:
+      'rename a secret; settings, accounts, git providers, repos, automations and MCP servers using it follow (or nothing changes)',
+    args: [
+      { name: 'name', required: true },
+      { name: 'new', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const ref = ctx.arg('name') as string;
+      const s = await ctx.call('patchSecret', { params: { name: ref }, body: { name: ctx.arg('new') as string } });
+      const users = s.used_by?.map((u) => u.label) ?? [];
+      ctx.print(s, () => [
+        `renamed ${ref} → ${s.name} v${s.version}`,
+        ...(users.length ? [`follow: ${users.join(', ')}`] : []),
+        ...(s.project_ids.length ? [`runs of its projects now get $${s.name} instead of $${ref}`] : []),
+      ]);
     },
   },
   {
