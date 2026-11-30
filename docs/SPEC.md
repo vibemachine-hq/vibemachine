@@ -2396,7 +2396,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   <duration>". The self-test raises one urgent item per failing check (`doctor:<check>[@<node>]`) and resolves it when
   the check passes again; "Runs cannot start" (VM-117) uses `placement:<project id>`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
-  notification route) are VM-142..VM-145.
+  notification route) are VM-142..VM-145 (the watchdog: VM-144, below).
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
@@ -2436,6 +2436,23 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   checks (database integrity, permissions, TLS, preview DNS, node tools) stay in the daily self-test, which no longer
   resolves an item whose check still warns. Not yet watched: environment health URLs and a stuck job queue (no check
   exists for them yet).
+- **Master-down watchdog** (task VM-144, part D): the inbox cannot announce the master's own outage, so nodes do it.
+  After `welcome` (and on config or device changes, and every 10 min) the master sends each protocol-27 node
+  `watchdog.config`: `notifications.watchdog {enabled (default on), after_minutes (default 3)}`, `ui_url` and the
+  credentials of the enabled, configured channels of `notifications.channels` — ntfy server/topic/token, the
+  Telegram bot token and chat, the VAPID keys and the owner's Web Push subscriptions — only over a TLS or loopback
+  channel (or with `VIBEM_NODE_SECRETS_INSECURE=1`, like session secrets); otherwise they are withheld and the node
+  alerts in its log only. The node keeps them in `<data>/watchdog/` (0700, never mounted into sessions). When its
+  channel stays down for `after_minutes` — the master process, the network, or the database (the handshake needs it,
+  and a failing database closes the channel) — the node alerts once per outage on every channel it has, urgent, with
+  no LLM and no provider, and always appends it to `<data>/watchdog/alerts.log` and its own log (the local fallback);
+  quiet hours do not apply. The outage is queued on disk (survives a node restart, at most 100). When the master is
+  back the node sends "master reachable again" on the same channels and reports the queue (`watchdog.events`); the
+  master turns it into the health item `master-down` ("The master was unreachable for <duration>", one line per node
+  and outage, later reports appended to the open item, repeats ignored) and answers `watchdog.ack`, which empties the
+  queue. The item is low urgency (no second push) when every report reached a real channel, normal otherwise; the
+  outage is over when it appears, so the owner dismisses it. The in-process node of a master+node master has no
+  watchdog (it goes down with the master).
 
 ### 17.38 Schedules (task 104)
 Cron-like recurring actions, per project or global: "every night at 3 start a test run", "every Monday create a task to

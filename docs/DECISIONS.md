@@ -1388,3 +1388,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `inbox_blocking` and `inbox_question` has no default channel, a `health` item now routes as `inbox_blocking` unless
   it is low urgency — which also makes the self-test and watch items push on their own, as the owner's decision
   (scripts create the item and push) asked.
+- **2026-11-30 — The master-down watchdog lives in the node agent and gets its channels from the master (task
+  VM-144).** The owner asked for a node-side script that pushes with "the credentials it already has": nodes had none,
+  so the master hands each node the enabled channels' credentials over the node channel (`watchdog.config`, protocol
+  27) under the session-secret rule (TLS or loopback, or the explicit insecure opt-in) and the node keeps them in a
+  private data-dir folder that is never mounted into sessions. Web Push is included — the encryption moved to
+  `@vibem/shared/webpush` so the node sends it with the master's VAPID keys — because it is the default channel; without
+  it most installations would get no push at all. The watchdog is part of the node daemon, not a separate script or
+  unit: it watches the very channel that defines "master unreachable" (a dead process, the network, or a failing
+  database, which breaks the handshake) and needs no extra install. Outages become one `master-down` health item that
+  does not resolve itself (it is already over when it can be written); it is low urgency when a node already pushed it,
+  so the owner is not notified twice. Quiet hours are not applied on the node (it does not know the owner's timezone
+  rules, and a master outage is the most urgent case).
