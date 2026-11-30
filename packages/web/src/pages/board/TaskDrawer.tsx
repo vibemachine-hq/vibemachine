@@ -30,6 +30,7 @@ import {
   actOnTask,
   ASSUMPTION_STATE_LABEL,
   assumptionState,
+  assumptionText,
   boardKey,
   byPriority,
   legalActions,
@@ -459,7 +460,7 @@ function Assumptions({ task }: { task: Task }) {
                 <Pill tone={ASSUMPTION_TONE[s.state]}>{ASSUMPTION_STATE_LABEL[s.state]}</Pill>
               </Link>
             ) : null}
-            {a}
+            {s ? assumptionText(a) : a}
           </li>
         );
       })}

@@ -3071,3 +3071,80 @@ test('project: runs cannot start banner', async ({ page }, info) => {
   await expect(banner).toContainText('memory 6656 MB > 6014 MB');
   await check(page, w, info, 'project-cannot-start');
 });
+
+test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss, states in the task drawer (VM-97)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The open list puts the low-urgency agent decision after every other item.
+  await page.goto(`${base()}/inbox`);
+  await settle(page);
+  const cards = await page.getByRole('region', { name: 'Inbox items' }).locator('article').allInnerTexts();
+  const first = cards.findIndex((c) => c.includes('agent decision'));
+  expect(first).toBeGreaterThan(0);
+  expect(cards.slice(first).every((c) => /\blow\b/.test(c))).toBe(true);
+  // The Agent decisions filter (desktop chip row or phone quick filter).
+  const chip = page
+    .getByRole('button', { name: /^agent decisions$/i })
+    .filter({ visible: true })
+    .first();
+  await chip.click();
+  await expect(page).toHaveURL(/type=assumption/);
+  await check(page, w, info, 'inbox-agent-decisions');
+  const items = await api<{ items: { id: string; title: string }[] }>(page, '/inbox?status=open&type=assumption');
+  const target = items.items[0]!;
+  const answers: unknown[] = [];
+  let discussed = 0;
+  // Answers and Discuss are recorded, not applied: the seeded master stays the same for the other tests.
+  await page.route(`**/api/v1/inbox/${target.id}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    const res = await page.request.get(`${base()}/api/v1/inbox/${target.id}`);
+    await r.fulfill({ json: await res.json() });
+  });
+  await page.route(`**/api/v1/inbox/${target.id}/discuss`, async (r) => {
+    discussed++;
+    await r.fulfill({ json: { ok: true, run_id: null } });
+  });
+  await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
+  await settle(page);
+  await expect(page.getByText(/^confirms itself/)).toBeVisible();
+  await expect(page.getByText(/An agent decided this on its own/)).toBeVisible();
+  await check(page, w, info, 'inbox-agent-decision-detail');
+  // Change needs a text first (phones too: picking Change never answers on its own).
+  await page.getByRole('button', { name: /^B\s*Change/ }).click();
+  await expect(page.getByText('What should be done instead?')).toBeVisible();
+  const send = page.getByRole('button', { name: 'Answer', exact: true });
+  await expect(send).toBeDisabled();
+  await page.getByPlaceholder(/Describe the change/).fill('Use the national rates for Ukraine too');
+  await check(page, w, info, 'inbox-agent-decision-change');
+  await send.click();
+  await expect.poll(() => answers).toEqual([{ option: 'change', text: 'Use the national rates for Ukraine too' }]);
+  // OK answers right away on a phone, after Answer on desktop.
+  await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: /^A\s*OK/ }).click();
+  if (info.project.name === 'phone') await expect.poll(() => answers.length).toBe(2);
+  else {
+    await page.getByRole('button', { name: 'Answer', exact: true }).click();
+    await expect.poll(() => answers.at(-1)).toEqual({ option: 'ok' });
+  }
+  // Discuss opens the project controller.
+  await page.goto(`${base()}/inbox?type=assumption&item=${target.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Discuss' }).click();
+  await expect.poll(() => discussed).toBe(1);
+  await expect(page).toHaveURL(/\/projects\/shop\/controller/);
+  // The task drawer shows each assumption's inbox state.
+  const tasks = await api<{ items: { key: string; title: string }[] }>(page, '/projects/shop/tasks');
+  const vat = tasks.items.find((t) => t.title === 'Checkout: apply VAT per country')!;
+  await page.goto(`${base()}/projects/shop/board?task=${vat.key}`);
+  await settle(page);
+  const drawer = page.locator('[aria-label="Task details"]').first();
+  await expect(drawer).toBeVisible();
+  for (const state of ['open', 'OK', 'auto']) {
+    await expect(drawer.getByRole('link', { name: state, exact: true })).toBeVisible();
+  }
+  await drawer.getByText('Assumptions').scrollIntoViewIfNeeded();
+  await check(page, w, info, 'board-drawer-assumptions');
+  expect(w.problems).toEqual([]);
+});

@@ -574,5 +574,12 @@ describe('assumption states (VM-97)', () => {
       assumptionState(text, [{ ...base, status: 'answered', answer: answer('change', 'owner', 'x') }])?.state,
     ).toBe('changed');
     expect(assumptionState(text, [{ ...base, status: 'resolved' }])?.state).toBe('dismissed');
+    const { assumptionText } = await import('./model.js');
+    expect(assumptionText(text)).toBe('Used WAL');
+    expect(assumptionText(`Answered: Used WAL (inbox ${id}; auto-confirmed)`)).toBe('Used WAL');
+    expect(assumptionText(`Answered: Used WAL (inbox ${id}; changed by the owner: no (WAL); revisit in X-2)`)).toBe(
+      'Used WAL — changed by the owner: no (WAL); revisit in X-2',
+    );
+    expect(assumptionText('plain')).toBe('plain');
   });
 });

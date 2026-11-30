@@ -665,6 +665,52 @@ r.inbox.create({
   run_id: null,
   created_by: 'system',
 });
+// Agent decisions (task VM-97): `vibem assume` items on the VAT task — one open, one OK'd, one auto-confirmed.
+{
+  const ok = [
+    { key: 'ok', label: 'OK', description: 'The assumption is fine.' },
+    { key: 'change', label: 'Change', description: 'Say what to do instead; a "Revisit assumption" task follows.' },
+  ];
+  const decision = (title, text, status, answer) => {
+    const it = r.inbox.create({
+      project_id: shop.id,
+      type: 'assumption',
+      title,
+      context: `${text}\n\nTask ${t1.key}: ${t1.title}`,
+      options: ok,
+      default_option: 'ok',
+      urgency: 'low',
+      blocking: false,
+      task_ids: [t1.id],
+      run_id: null,
+      auto_resolve_after: 2880,
+      auto_resolve_at: new Date(now + 47 * 3_600_000).toISOString(),
+      created_by: 'run:01JDEMO',
+    });
+    if (status !== 'open') r.inbox.update(it.id, { status, answer: { ...answer, text: null, at: iso(120) } });
+    const outcome =
+      status === 'open' ? 'open until answered' : answer.by === 'auto' ? 'auto-confirmed' : 'OK by the owner';
+    return `${status === 'open' ? '' : 'Answered: '}${text} (inbox ${it.id}; ${outcome})`;
+  };
+  r.tasks.update(t1.id, {
+    assumptions: [
+      decision(
+        'Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log',
+        'Used the EU VIES rates table for VAT; non-EU countries fall back to 0 % with a warning in the log. ' +
+          'Rates are cached for a day; Ставки ПДВ для України не входять у VIES.',
+        'open',
+      ),
+      decision('Rounded VAT per line item, not per order', 'Rounded VAT per line item, not per order.', 'resolved', {
+        option: 'ok',
+        by: 'owner',
+      }),
+      decision('Prices in the catalog stay net', 'Prices in the catalog stay net.', 'expired', {
+        option: 'ok',
+        by: 'auto',
+      }),
+    ],
+  });
+}
 // System health items (task VM-145): one open (the shell badge), one that recovered, one muted.
 const health = (key, title, context, urgency, status = 'open', extra = {}) => {
   const it = r.inbox.create({

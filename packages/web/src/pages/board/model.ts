@@ -670,3 +670,16 @@ export function assumptionState(
             : 'changed';
   return { id: item.id, state };
 }
+
+/**
+ * An assumption as the drawer shows it next to its state pill (task VM-97): without the `Answered: ` prefix and the
+ * `(inbox <id>; …)` marker; an owner's change keeps its details ("changed by the owner: …; revisit in KEY").
+ */
+export function assumptionText(text: string): string {
+  const body = text.startsWith('Answered: ') ? text.slice('Answered: '.length) : text;
+  const m = /\s*\(inbox [0-9A-Z]{26}; ([^]*)\)$/.exec(body);
+  if (!m) return body;
+  const rest = m[1]!;
+  const head = body.slice(0, m.index);
+  return /^changed\b/.test(rest) ? `${head} — ${rest}` : head;
+}
