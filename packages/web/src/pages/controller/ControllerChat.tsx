@@ -172,6 +172,14 @@ export function ControllerChat({
   // A chat that ended is closed: a new chat is a new session (the controller's next message starts one instead).
   const closed = Boolean(end) && run !== null && !open && !starting;
   const used = run ? contextTokens(run) : 0;
+  const hint =
+    refreshed && !run
+      ? 'Fresh context — your next message starts a new session with a summary.'
+      : closed
+        ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
+        : sessionHint(run, nodeDown);
+  // The status bar's slot for the transcript's filters and stats (task VM-76).
+  const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   // The composer checks text, attachments and busy state before it calls this (task VM-70).
   const submit = () => say.mutate({ text: text.trim(), attachments: att.payload() });
 
@@ -182,44 +190,49 @@ export function ControllerChat({
     <section
       ref={fill.ref}
       style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
-      className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
+      className="@container flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
     >
-      <div className="border-b border-bd px-4 py-2.5">
-        {/* Meta and actions on one row, what the next message does below it (task 437). */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
-          <span className="font-mono text-tx2">{scope}</span>
-          {run ? (
-            <>
+      {/* Task VM-76: one slim bar that stays on screen below the project header (VM-71): session, state (what the next
+          message does is its tooltip), context, the transcript's filters and stats, and the session actions. */}
+      <div
+        data-testid="chat-status-bar"
+        className="sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:top-[calc(var(--vm-head,0px)-12px)] max-md:gap-1.5 max-md:px-2 max-md:py-1"
+      >
+        {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
+            controller tab): the scope, branch and stats give way first; state, context and actions always stay. */}
+        <span className={`min-w-0 truncate font-mono text-tx2 ${run ? 'hidden @3xl:inline' : ''}`}>{scope}</span>
+        {run ? (
+          <>
+            <span title={hint} className="inline-flex shrink-0 cursor-help">
               <StatusPill status={run.status} />
-              {nodeDown ? <Pill tone="red">node offline</Pill> : null}
-              {headerExtra?.(run)}
-            </>
-          ) : null}
-          <span className="ml-auto" />
-          {canRefresh ? (
-            <Button
-              onClick={() => setConfirmRefresh(true)}
-              title="End this session and start the next one from a summary"
-              label="Fresh context"
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              <span>Fresh context</span>
-            </Button>
-          ) : null}
-          {end && open ? (
-            <Button onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
-              <Square size={12} aria-hidden="true" />
-              <span>End chat</span>
-            </Button>
-          ) : null}
-        </div>
-        <p className="mt-1 text-[12px] text-tx3" aria-live="polite">
-          {refreshed && !run
-            ? 'Fresh context — your next message starts a new session with a summary.'
-            : closed
-              ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
-              : sessionHint(run, nodeDown)}
-        </p>
+            </span>
+            {nodeDown ? <Pill tone="red">node offline</Pill> : null}
+            {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
+            {open && (used > 0 || contextLimit) ? <ContextMeter used={used} limit={contextLimit} /> : null}
+          </>
+        ) : (
+          <span className="min-w-0 truncate text-tx3">{hint}</span>
+        )}
+        <span className="sr-only" aria-live="polite">
+          {hint}
+        </span>
+        <span className="ml-auto" />
+        <div ref={setToolbarIn} className="flex shrink-0 items-center" />
+        {canRefresh ? (
+          <Button
+            square
+            onClick={() => setConfirmRefresh(true)}
+            title="Fresh context: end this session and start the next one from a summary"
+            label="Fresh context"
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+          </Button>
+        ) : null}
+        {end && open ? (
+          <Button square onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
+            <Square size={13} aria-hidden="true" />
+          </Button>
+        ) : null}
       </div>
       {confirmEnd ? (
         <Dialog
@@ -268,7 +281,7 @@ export function ControllerChat({
             <EarlierSessions projectId={historyProject} currentId={run?.id ?? null} Transcript={ChatTranscript} />
           ) : null}
           {run ? (
-            <ChatTranscript run={run} onCount={setCount} />
+            <ChatTranscript run={run} onCount={setCount} toolbarIn={toolbarIn} />
           ) : (
             <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
           )}
@@ -296,16 +309,6 @@ export function ControllerChat({
           busy={say.isPending || starting}
           closed={closed}
           placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
-          left={
-            run && open && (used > 0 || contextLimit) ? (
-              <ComposerChip
-                tone={contextLimit && used >= contextLimit * 0.8 ? 'warn' : 'muted'}
-                title="Approximate context of this session; a fresh session starts past the limit"
-              >
-                {contextLimit ? `context ${kTokens(used)} / ${kTokens(contextLimit)}` : `context ${kTokens(used)}`}
-              </ComposerChip>
-            ) : null
-          }
           right={
             run ? (
               <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
@@ -453,7 +456,16 @@ export function useChatScroll(count: number, sessionKey: string | null) {
   };
 }
 
-function ChatTranscript({ run, onCount }: { run: Run; onCount?: (n: number) => void }) {
+function ChatTranscript({
+  run,
+  onCount,
+  toolbarIn,
+}: {
+  run: Run;
+  onCount?: (n: number) => void;
+  /** The chat's status bar slot for filters and stats (task VM-76); earlier sessions keep theirs inline. */
+  toolbarIn?: HTMLElement | null;
+}) {
   const live = LIVE_STATUSES.has(run.status);
   const snap = useRunTranscript(run.id, live);
   const inputs = useQuery({
@@ -478,8 +490,32 @@ function ChatTranscript({ run, onCount }: { run: Run; onCount?: (n: number) => v
           live={live}
           loading={snap.loading}
           error={snap.error ? errorMessage(snap.error) : null}
+          {...(toolbarIn !== undefined ? { toolbarIn } : {})}
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Context of the session against `controller.refresh_after_tokens` (task 78) in the status bar (task VM-76): a small
+ * bar and `118k / 150k`, amber from 80 % (a fresh session starts past the limit).
+ */
+export function ContextMeter({ used, limit }: { used: number; limit?: number | undefined }) {
+  const warn = limit ? used >= limit * 0.8 : false;
+  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : null;
+  return (
+    <span
+      title={`Approximate context of this session${limit ? `: ${pct}% of ${kTokens(limit)}; a fresh session starts past the limit` : ''}`}
+      className={`inline-flex shrink-0 items-center gap-1.5 font-mono ${warn ? 'text-yellow' : 'text-tx3'}`}
+    >
+      {pct !== null ? (
+        <span aria-hidden="true" className="hidden h-1.5 w-10 overflow-hidden rounded-full bg-s3 @xl:block">
+          <span className={`block h-full ${warn ? 'bg-yellow' : 'bg-tx3'}`} style={{ width: `${pct}%` }} />
+        </span>
+      ) : null}
+      <span className="hidden @xl:inline">context</span>
+      {limit ? `${kTokens(used)} / ${kTokens(limit)}` : kTokens(used)}
+    </span>
   );
 }

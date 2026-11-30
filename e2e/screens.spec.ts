@@ -266,6 +266,79 @@ test('project header and tabs stay on screen while a tab scrolls (VM-71)', async
   expect(w.problems).toEqual([]);
 });
 
+test('chat status bar stays on screen in one compact line; filters, stats and Fresh context work (VM-76)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  // The global controller (no project header) gets the long chat's transcript, like VM-41 above.
+  const global = await api<Item>(page, '/controller');
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const response = await r.fetch({ url: r.request().url().replace(`/runs/${global.id}/`, `/runs/${chat.id}/`) });
+    await r.fulfill({ response });
+  });
+  const main = page.locator('#main');
+  const bar = page.getByTestId('chat-status-bar');
+  for (const [name, path] of [
+    ['chat', `/projects/shop/chats/${chat.id}`],
+    ['controller-global', '/controller'],
+  ] as const) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    expect(await main.evaluate((m) => m.scrollHeight > m.clientHeight * 1.5), `${name}: long enough`).toBe(true);
+    for (const at of [0, 0.5, 1]) {
+      await main.evaluate((m, f) => (m.scrollTop = (m.scrollHeight - m.clientHeight) * f), at);
+      await expect(bar).toBeInViewport({ ratio: 1 });
+    }
+    // Stuck right below the project header (or the top of main), no gap; one row (≤ 46 px desktop; phones keep 44 px touch targets).
+    const b = (await bar.boundingBox())!;
+    const head = page.getByTestId('project-head');
+    const top = (await head.count())
+      ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
+      : (await main.boundingBox())!.y;
+    expect(Math.abs(b.y - top), `${name}: bar right below the header`).toBeLessThan(3);
+    expect(b.height, `${name}: one line`).toBeLessThanOrEqual(phone ? 58 : 46);
+    // Exactly one scroller.
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    await page.screenshot({ path: join(SHOTS, info.project.name, `chat-status-bar-${name}.png`) });
+  }
+  // Filters from the bar (radio group on desktop, a select on phones) narrow the transcript.
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  // The chat card is narrow (chat list beside it on desktop), so it shows the select; the wider controller tab the radios.
+  await bar.getByRole('combobox', { name: 'Show' }).selectOption('tools');
+  await expect(page.locator('[data-tool-group]').first()).toBeVisible();
+  // Only tool groups (and day separators) are left in the list.
+  const rows = page.getByRole('region', { name: 'Transcript' }).last().locator('[data-vkey]');
+  await expect(rows.first()).toBeVisible();
+  await expect(rows.and(page.locator(':not(:has([data-tool-group])):not(:has([role=separator]))'))).toHaveCount(0);
+  if (!phone) {
+    await bar.getByRole('button', { name: /^Session stats/ }).click();
+    await expect(page.getByRole('dialog', { name: 'Session stats' })).toContainText(/\d+ msg · \d+ tools?/);
+    await expect(page.getByRole('dialog', { name: 'Session stats' })).toContainText(/ in · .* out · .* cache/);
+    await check(page, w, info, 'chat-status-bar-stats');
+    await page.keyboard.press('Escape');
+  }
+  // Fresh context (icon button) still asks first.
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  if (!phone) {
+    await bar.getByRole('radio', { name: /^Messages/ }).click();
+    await expect(bar.getByRole('radio', { name: /^Messages/ })).toHaveAttribute('aria-checked', 'true');
+    await bar.getByRole('radio', { name: /^All/ }).click();
+  }
+  const fresh = bar.getByRole('button', { name: 'Fresh context' });
+  if (await fresh.count()) {
+    await fresh.click();
+    await expect(page.getByRole('dialog', { name: 'Start with fresh context?' })).toBeVisible();
+    await page.getByRole('button', { name: 'Keep session' }).click();
+  }
+  await check(page, w, info, 'chat-status-bar-controller');
+});
+
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/controller`);

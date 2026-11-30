@@ -4,7 +4,7 @@ import type { Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Block } from '../../transcript/model.js';
-import { ControllerChat, mergeByTime, ownerBlocks, sessionHint } from './ControllerChat.js';
+import { ContextMeter, ControllerChat, mergeByTime, ownerBlocks, sessionHint } from './ControllerChat.js';
 
 const run = (over: Partial<Run>): Run =>
   ({ id: 'R1', status: 'running', provider: 'claude', model: 'claude-haiku-5-5', ...over }) as Run;
@@ -83,5 +83,49 @@ describe('controller chat (task 406)', () => {
     expect(render(run({ status: 'starting' }), refresh)).not.toContain('Fresh context');
     expect(render(null, refresh)).not.toContain('Fresh context');
     expect(idle).not.toContain('Fresh context');
+  });
+
+  it('keeps the session in one sticky status bar: state tooltip, context meter, icon actions (VM-76)', () => {
+    const c = new QueryClient();
+    const r = run({
+      status: 'running',
+      usage: { input: 100_000, cache_write: 20_000, output: 5_000, cache_read: 0 },
+    } as Partial<Run>);
+    c.setQueryData(['controller', 'p'], r);
+    c.setQueryData(['runs', r.id, 'inputs'], []);
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <ControllerChat
+          queryKey={['controller', 'p']}
+          load={() => Promise.reject(new Error('unused'))}
+          send={() => Promise.reject(new Error('unused'))}
+          refresh={() => Promise.reject(new Error('unused'))}
+          contextLimit={150_000}
+          scope="controller:shop"
+          intro={null}
+          placeholder="Ask"
+        />
+      </QueryClientProvider>,
+    );
+    // Sticky below the project header; what the next message does is the state's tooltip (and a live region).
+    expect(html).toMatch(/class="sticky top-\[calc\(var\(--vm-head,0px\)-20px\)\]/);
+    expect(html).toContain('title="Running — your message goes straight into the session."');
+    expect(html).toMatch(/aria-live="polite">Running — your message goes straight/);
+    // Context lives in the bar now (amber from 80 %), no longer in the composer; Fresh context is an icon button.
+    expect(html).toContain('125k / 150k');
+    expect(html).toContain('text-yellow');
+    expect(html).toMatch(/aria-label="Fresh context"[^>]*><svg/);
+  });
+
+  it('meters the context against the refresh limit (VM-76)', () => {
+    const low = renderToString(<ContextMeter used={30_000} limit={150_000} />);
+    expect(low).toContain('30k / 150k');
+    expect(low).toContain('width:20%');
+    expect(low).not.toContain('text-yellow');
+    expect(renderToString(<ContextMeter used={160_000} limit={150_000} />)).toContain('width:100%');
+    // Without a limit: just the size, no bar.
+    const plain = renderToString(<ContextMeter used={1_200_000} />);
+    expect(plain).toContain('1.2M');
+    expect(plain).not.toContain('width:');
   });
 });

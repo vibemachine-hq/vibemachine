@@ -12,12 +12,14 @@ import {
   CircleCheck,
   CircleDot,
   Diamond,
+  ListChevronsUpDown,
   Loader2,
   Lock,
   Paperclip,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { DayDivider } from '../ui/DayDivider.js';
@@ -138,6 +140,150 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
   },
 ];
 
+interface ToolbarProps {
+  filter: TranscriptFilter;
+  setFilter: (f: TranscriptFilter) => void;
+  counts: Record<TranscriptFilter, number>;
+  expandAll: boolean;
+  setExpandAll: (on: boolean) => void;
+  live: boolean;
+  stats: ReturnType<typeof statsOf>;
+  /** The chat status bar's form (task VM-76): a segmented control (a select on phones), icon toggle, stats popover. */
+  compact?: boolean;
+}
+
+function TranscriptToolbar({ filter, setFilter, counts, expandAll, setExpandAll, live, stats, compact }: ToolbarProps) {
+  const liveDot = live ? (
+    <span className="inline-flex items-center gap-1 text-green">
+      <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> live
+    </span>
+  ) : null;
+  // Same counts as the filter chips, so "Messages 2" never sits beside "1 msg" (task 342).
+  const counted = `${counts.messages} msg · ${plural(counts.tools, 'tool')}`;
+  const usage = `${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`;
+  if (compact) {
+    return (
+      <div className="flex min-w-0 items-center gap-1.5">
+        <StatsPopover live={live} summary={stats.cost !== null ? usd(stats.cost) : counted}>
+          <p>{counted}</p>
+          <p title="input / output tokens (cache read + write)">{usage}</p>
+          {stats.cost !== null ? <p>{`cost ${usd(stats.cost)}`}</p> : null}
+        </StatsPopover>
+        <div
+          role="radiogroup"
+          aria-label="Show"
+          className="hidden shrink-0 rounded-md border border-bd bg-s2 p-0.5 @4xl:inline-flex"
+        >
+          {FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              role="radio"
+              aria-checked={filter === f.id}
+              onClick={() => setFilter(f.id)}
+              className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[12px] ${
+                filter === f.id ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
+              }`}
+            >
+              {f.label}
+              <span className="font-mono text-[11px] text-tx3">{counts[f.id]}</span>
+            </button>
+          ))}
+        </div>
+        <select
+          aria-label="Show"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value as TranscriptFilter)}
+          className="h-8 w-28 shrink-0 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx max-md:h-10 @4xl:hidden"
+        >
+          {FILTERS.map((f) => (
+            <option key={f.id} value={f.id}>{`${f.label} ${counts[f.id]}`}</option>
+          ))}
+        </select>
+        <button
+          type="button"
+          aria-label="Expand all tool calls"
+          aria-pressed={expandAll}
+          title={expandAll ? 'Tool calls expanded — collapse them' : 'Expand all tool calls'}
+          onClick={() => setExpandAll(!expandAll)}
+          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md border max-md:size-10 ${
+            expandAll ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2 hover:bg-s2'
+          }`}
+        >
+          <ListChevronsUpDown size={14} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
+        {FILTERS.map((f) => (
+          <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
+            {f.label}
+          </Chip>
+        ))}
+        <Chip active={expandAll} onClick={() => setExpandAll(!expandAll)}>
+          Expand all tool calls
+        </Chip>
+      </div>
+      <p className="flex flex-wrap items-center gap-x-2 font-mono text-[12px] text-tx3">
+        {liveDot}
+        <span>{counted}</span>
+        {/* The groups wrap separately; a separator keeps "0 tools · 0 in" readable on one line (task 398). */}
+        <span title="input / output tokens (cache read + write)">{`· ${usage}`}</span>
+        {stats.cost !== null ? <span>{`· ${usd(stats.cost)}`}</span> : null}
+      </p>
+    </div>
+  );
+}
+
+/** The session's stats in the chat status bar (task VM-76): live dot and cost; the full numbers in a popover. */
+function StatsPopover({ live, summary, children }: { live: boolean; summary: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.type === 'keydown' && (e as globalThis.KeyboardEvent).key !== 'Escape') return;
+      if (e.type === 'pointerdown' && root.current?.contains(e.target as Node)) return;
+      setOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+    };
+  }, [open]);
+  return (
+    <div ref={root} className="relative hidden shrink-0 @xl:block">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`Session stats: ${summary}`}
+        title="Session stats"
+        onClick={() => setOpen(!open)}
+        className="inline-flex h-7 items-center gap-1.5 rounded-md px-1.5 font-mono text-[12px] text-tx3 hover:bg-s2"
+      >
+        {live ? <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> : null}
+        {summary}
+      </button>
+      {open ? (
+        <div
+          role="dialog"
+          aria-label="Session stats"
+          className="absolute right-0 z-30 mt-1 flex w-max flex-col gap-1 rounded-lg border border-bd bg-s1 p-3 font-mono text-[12px] text-tx2 shadow-xl"
+        >
+          {live ? <p className="text-green">live</p> : null}
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function TranscriptView({
   blocks,
   live = false,
@@ -145,9 +291,15 @@ export function TranscriptView({
   error = null,
   defaultExpanded = [],
   boxed = false,
+  toolbarIn,
 }: {
   blocks: readonly Block[];
   live?: boolean;
+  /**
+   * Chats (task VM-76): the filters and stats render compactly into this element (the chat's sticky status bar)
+   * instead of above the transcript; `null` while that element is not mounted yet. Unset: inline, as on run pages.
+   */
+  toolbarIn?: HTMLElement | null;
   /**
    * Scroll inside an own bounded box instead of with the page (Run › Live, task 354): following the end then never
    * scrolls the page, so the monitor above the transcript stays in view on a phone.
@@ -200,6 +352,8 @@ export function TranscriptView({
     return undefined;
   }, [blocks, live]);
 
+  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, stats };
+
   const items = useMemo(() => withDays(groupTools(shown)), [shown]);
   const isOpen = useCallback(
     (g: ToolGroup) =>
@@ -241,32 +395,11 @@ export function TranscriptView({
 
   return (
     <section aria-label="Transcript" className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className={`flex min-w-0 gap-1.5 overflow-x-auto max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}>
-          {FILTERS.map((f) => (
-            <Chip key={f.id} active={filter === f.id} onClick={() => setFilter(f.id)} count={counts[f.id]}>
-              {f.label}
-            </Chip>
-          ))}
-          <Chip active={expandAll} onClick={() => setExpandAll(!expandAll)}>
-            Expand all tool calls
-          </Chip>
-        </div>
-        <p className="flex flex-wrap items-center gap-x-2 font-mono text-[12px] text-tx3">
-          {live ? (
-            <span className="inline-flex items-center gap-1 text-green">
-              <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> live
-            </span>
-          ) : null}
-          {/* Same counts as the filter chips, so "Messages 2" never sits beside "1 msg" (task 342). */}
-          <span>{`${counts.messages} msg · ${plural(counts.tools, 'tool')}`}</span>
-          {/* The groups wrap separately; a separator keeps "0 tools · 0 in" readable on one line (task 398). */}
-          <span title="input / output tokens (cache read + write)">
-            {`· ${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`}
-          </span>
-          {stats.cost !== null ? <span>{`· ${usd(stats.cost)}`}</span> : null}
-        </p>
-      </div>
+      {toolbarIn === undefined ? (
+        <TranscriptToolbar {...toolbar} />
+      ) : toolbarIn ? (
+        createPortal(<TranscriptToolbar {...toolbar} compact />, toolbarIn)
+      ) : null}
       {error ? (
         <p role="alert" className="rounded-md border border-red/40 px-3 py-2 text-[13px] text-red">
           {`Transcript could not be loaded: ${error}`}
