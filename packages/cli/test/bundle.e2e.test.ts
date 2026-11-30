@@ -50,7 +50,8 @@ describe('bundled vibem CLI (task 227)', () => {
     const main = await readFile(join(dir, 'bundle', 'main.mjs'), 'utf8');
     expect(main).not.toMatch(/from ['"](zod|@vibem\/)/);
     expect(main).not.toContain('ZodError');
-    expect(main.length).toBeLessThan(400_000);
+    // ~400 KB at task VM-95 (inbox mute, pause-point commands); zod would add far more.
+    expect(main.length).toBeLessThan(450_000);
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {

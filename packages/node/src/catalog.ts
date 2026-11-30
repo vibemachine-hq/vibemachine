@@ -398,7 +398,7 @@ export const CATALOG_SEED: readonly CatalogEntry[] = [
     'dart',
     'dart',
     'toolchain',
-    'Dart SDK with pub (Flutter: use a per-project Dockerfile, too large for the shared profile)',
+    'Dart SDK with pub (Flutter is too large for the shared profile: give the project its own run image)',
     500,
     'BSD-3-Clause',
     'dart --version',
