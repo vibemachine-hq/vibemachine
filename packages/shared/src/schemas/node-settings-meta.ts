@@ -500,6 +500,17 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     applies: 'node',
   },
   {
+    key: 'maintenance.update_check',
+    group: 'maintenance',
+    label: 'Update check',
+    description:
+      'Report pending OS updates, a needed reboot and an outdated node agent in the inbox (checked every 6 h, read-only; you apply them).',
+    type: 'boolean',
+    default: true,
+    storage: 'settings',
+    applies: 'node',
+  },
+  {
     key: 'maintenance.prune_window',
     group: 'maintenance',
     label: 'Prune schedule',

@@ -1,9 +1,13 @@
+import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import type { DiscoveredDevice, NodeInventory } from '@vibem/shared';
 import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
 import { DockerEngine } from './docker/engine.js';
 import { collectSystemInfo } from './system-info.js';
+import { containerUpdateRunner, hostUpdateRunner, UpdateChecker } from './updates.js';
+import { DockerRuntime } from './docker/runtime.js';
+import { RUN_BASE_IMAGE } from './images.js';
 import { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
 import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
@@ -151,6 +155,18 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
         .json<{ Runtimes?: Record<string, unknown> }>('GET', '/info')
         .then((i) => Object.keys(i.Runtimes ?? {})),
     );
+    // Pending OS updates of the host (task VM-37): read-only, every 6 h; a containerised node reads the host through a
+    // read-only mount in a throwaway container.
+    const containerised = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
+    const updates = new UpdateChecker({
+      containerised,
+      onHost: hostUpdateRunner(),
+      inContainer: containerUpdateRunner(
+        new DockerRuntime({ engine: new DockerEngine({ timeoutMs: 180_000 }) }),
+        io.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+      ),
+      log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
+    });
     const metrics = new MetricsCollector({
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
       dataAccountsDir: `${dataDir.root}/accounts`,
@@ -167,6 +183,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           masterUrl: cfg.master,
           dataDir: dataDir.root,
           hostRuntime: describeHostRuntimeMode(hostRuntimeMode(io.env)),
+          updates: () => updates.current(),
         }),
     });
     const caps = nodeCapabilities({

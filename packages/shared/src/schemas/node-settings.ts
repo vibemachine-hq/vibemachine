@@ -52,6 +52,7 @@ export interface NodeSettingValues {
   preferred_projects: string[];
   'maintenance.auto_update': (typeof AUTO_UPDATE_CHANNELS)[number];
   'maintenance.prune_window': string | null;
+  'maintenance.update_check': boolean;
 }
 export type NodeSettingKey = keyof NodeSettingValues;
 

@@ -27,6 +27,33 @@ export const NodeCapacity = named(
 export type NodeCapacity = z.infer<typeof NodeCapacity>;
 
 /**
+ * Pending OS package updates of a node's host (task VM-37, SPEC §17.36 "re-check & update", owner decision: check and
+ * report only). Read without root: `apt list --upgradable` (Debian/Ubuntu, from the host's own package lists),
+ * `dnf check-update`, `apk version -l '<'`; a containerised node reads the host through a read-only mount in a
+ * throwaway container. `reboot_required`: Debian's `/var/run/reboot-required` (null = unknown on this OS).
+ */
+export const NodeOsUpdates = named(
+  'NodeOsUpdates',
+  z.object({
+    checked_at: Timestamp,
+    /** Package manager found on the host; null = none known (nothing to report). */
+    manager: z.enum(['apt', 'dnf', 'apk']).nullable(),
+    /** How the host was read: directly, through a throwaway container, or not at all (`error` says why). */
+    source: z.enum(['host', 'container', 'unavailable']),
+    count: z.int().min(0),
+    /** Updates from a security source (apt `*-security` suites; dnf/apk: not told apart → 0). */
+    security: z.int().min(0),
+    /** At most 200 packages. */
+    packages: z
+      .array(z.object({ name: z.string().max(200), from: z.string().max(100).nullable(), to: z.string().max(100) }))
+      .max(200),
+    reboot_required: z.boolean().nullable(),
+    error: z.string().max(500).optional(),
+  }),
+);
+export type NodeOsUpdates = z.infer<typeof NodeOsUpdates>;
+
+/**
  * System facts of a node (task VM-133): everything about the machine that is not a live metric, collected at most once
  * a minute and sent with the heartbeat (`system`). Never contains secrets: no environment, no tokens, the master URL
  * without credentials. Fields a node cannot learn are null.
@@ -73,6 +100,8 @@ export const NodeSystemInfo = named(
       protocol: z.number(),
       data_dir: z.string().max(500).nullable(),
     }),
+    /** Pending OS updates of the host (task VM-37), checked at most every 6 h; absent from older nodes. */
+    updates: NodeOsUpdates.optional(),
   }),
 );
 export type NodeSystemInfo = z.infer<typeof NodeSystemInfo>;

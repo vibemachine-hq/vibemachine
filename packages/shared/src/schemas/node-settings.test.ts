@@ -208,6 +208,7 @@ describe('node settings catalog (task VM-134)', () => {
       preferred_projects: true,
       'maintenance.auto_update': true,
       'maintenance.prune_window': true,
+      'maintenance.update_check': true,
     };
     expect(Object.keys(typed).sort()).toEqual(
       NODE_SETTINGS.filter((s) => s.storage === 'settings')
