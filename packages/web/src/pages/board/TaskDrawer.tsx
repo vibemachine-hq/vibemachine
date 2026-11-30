@@ -24,6 +24,7 @@ import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Field, Tag } from '../controls.js';
+import { TaskAttachments } from './TaskAttachments.js';
 import {
   ACTION_LABEL,
   actOnTask,
@@ -265,6 +266,14 @@ function DrawerBody({
           <p className="text-[13px] text-tx3">No acceptance criteria.</p>
         )}
       </Section>
+      <TaskAttachments
+        task={task}
+        section={(title, right, body) => (
+          <Section title={title} right={right}>
+            {body}
+          </Section>
+        )}
+      />
       <Section title="Handoff">
         {task.handoff ? (
           <pre className="max-h-64 overflow-auto rounded-md bg-s2 p-2.5 font-mono text-[12px] break-words whitespace-pre-wrap text-tx2">

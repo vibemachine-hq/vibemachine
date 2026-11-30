@@ -11,7 +11,16 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task, TaskAction, TaskStatus } from '@vibem/shared';
-import { ChevronsLeft, ChevronsRight, Clock, EllipsisVertical, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import {
+  ChevronsLeft,
+  ChevronsRight,
+  Clock,
+  EllipsisVertical,
+  Paperclip,
+  Plus,
+  Search,
+  SlidersHorizontal,
+} from 'lucide-react';
 import {
   useContext,
   useEffect,
@@ -24,7 +33,7 @@ import {
 import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
-import { ago } from '../../ui/format.js';
+import { ago, plural } from '../../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -32,6 +41,7 @@ import { useProjectMap } from '../../ui/projects.js';
 import { Segmented, Tag } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
+import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
 import { TaskFormDialog } from './TaskForm.js';
 import {
   LaneBadge,
@@ -182,6 +192,7 @@ export function BoardPage({ project }: { project: Project }) {
     const t = setTimeout(() => setRefusal(null), 6000);
     return () => clearTimeout(t);
   }, [refusal]);
+  const attachmentCounts = useTaskAttachmentCounts(project.id);
   const drop = (task: Task, zone: Zone) => {
     const m = dropFor(task, zone);
     if (m === null) return;
@@ -196,105 +207,113 @@ export function BoardPage({ project }: { project: Project }) {
 
   return (
     <LaneContext.Provider value={laneIndex(openLanes)}>
-      <div className="flex flex-col gap-3">
-        <LanesPanel
-          project={project}
-          lanes={openLanes}
-          maxLanes={maxLanes}
-          runs={runs.data ?? []}
-          tasks={all}
-          milestones={ms}
-        />
-        <Toolbar
-          view={view}
-          hasLanes={openLanes.length > 0}
-          filter={filter}
-          set={set}
-          clear={() => setParams(clearedFilters(params), { replace: true })}
-          milestones={ms}
-          labels={allLabels(all)}
-          count={shown.length}
-          total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
-          stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
-          prefs={prefs}
-          setPrefs={setPrefs}
-          onNew={() => setForm({ task: null })}
-        />
-        {refusal ? (
-          <p role="alert" className="text-[13px] text-red">
-            {refusal}
-          </p>
-        ) : move.error ? (
-          <p role="alert" className="text-[13px] text-red">
-            {errorMessage(move.error)}
-          </p>
-        ) : null}
-        {tasks.error ? (
-          <Note tone="red">{errorMessage(tasks.error)}</Note>
-        ) : tasks.isPending ? (
-          <Note>Loading tasks…</Note>
-        ) : all.length === 0 ? (
-          <EmptyState title="No tasks yet">
-            Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the work.
-          </EmptyState>
-        ) : view === 'lanes' ? (
-          <>
-            <SwimlaneBoard lanes={openLanes} tasks={shown} runs={runs.data ?? []} onOpen={(t) => set('task', t.key)} />
-            <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
-          </>
-        ) : view === 'kanban' ? (
-          <Kanban
-            tasks={shown}
+      <AttachmentCounts.Provider value={attachmentCounts}>
+        <div className="flex flex-col gap-3">
+          <LanesPanel
+            project={project}
+            lanes={openLanes}
+            maxLanes={maxLanes}
+            runs={runs.data ?? []}
+            tasks={all}
+            milestones={ms}
+          />
+          <Toolbar
+            view={view}
+            hasLanes={openLanes.length > 0}
             filter={filter}
+            set={set}
+            clear={() => setParams(clearedFilters(params), { replace: true })}
+            milestones={ms}
+            labels={allLabels(all)}
+            count={shown.length}
+            total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+            stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
             prefs={prefs}
             setPrefs={setPrefs}
-            msKey={msKey}
-            projectName={projectName}
-            onOpen={(t) => set('task', t.key)}
-            onDrop={drop}
+            onNew={() => setForm({ task: null })}
           />
-        ) : shown.length === 0 ? (
-          <EmptyState title="No task matches">Try other filters.</EmptyState>
-        ) : (
-          <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
-        )}
-        {openKey ? (
-          <TaskDrawer
-            project={project}
-            taskRef={openKey}
-            listed={open}
-            all={all}
-            milestones={ms}
-            onClose={() => set('task', null)}
-            onOpen={(key) => set('task', key)}
-            onEdit={(t) => setForm({ task: t })}
-          />
-        ) : null}
-        {form ? (
-          <TaskFormDialog
-            project={project}
-            task={form.task}
-            all={all}
-            milestones={ms}
-            onClose={() => setForm(null)}
-            onSaved={(t) => {
-              setForm(null);
-              set('task', t.key);
-            }}
-          />
-        ) : null}
-        {pending ? (
-          <NotePrompt
-            task={pending.task}
-            action={pending.action}
-            onCancel={() => setPending(null)}
-            onConfirm={(note) => {
-              move.mutate({ task: pending.task, to: pending.to, note });
-              setPending(null);
-            }}
-          />
-        ) : null}
-      </div>
+          {refusal ? (
+            <p role="alert" className="text-[13px] text-red">
+              {refusal}
+            </p>
+          ) : move.error ? (
+            <p role="alert" className="text-[13px] text-red">
+              {errorMessage(move.error)}
+            </p>
+          ) : null}
+          {tasks.error ? (
+            <Note tone="red">{errorMessage(tasks.error)}</Note>
+          ) : tasks.isPending ? (
+            <Note>Loading tasks…</Note>
+          ) : all.length === 0 ? (
+            <EmptyState title="No tasks yet">
+              Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the
+              work.
+            </EmptyState>
+          ) : view === 'lanes' ? (
+            <>
+              <SwimlaneBoard
+                lanes={openLanes}
+                tasks={shown}
+                runs={runs.data ?? []}
+                onOpen={(t) => set('task', t.key)}
+              />
+              <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+            </>
+          ) : view === 'kanban' ? (
+            <Kanban
+              tasks={shown}
+              filter={filter}
+              prefs={prefs}
+              setPrefs={setPrefs}
+              msKey={msKey}
+              projectName={projectName}
+              onOpen={(t) => set('task', t.key)}
+              onDrop={drop}
+            />
+          ) : shown.length === 0 ? (
+            <EmptyState title="No task matches">Try other filters.</EmptyState>
+          ) : (
+            <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
+          )}
+          {openKey ? (
+            <TaskDrawer
+              project={project}
+              taskRef={openKey}
+              listed={open}
+              all={all}
+              milestones={ms}
+              onClose={() => set('task', null)}
+              onOpen={(key) => set('task', key)}
+              onEdit={(t) => setForm({ task: t })}
+            />
+          ) : null}
+          {form ? (
+            <TaskFormDialog
+              project={project}
+              task={form.task}
+              all={all}
+              milestones={ms}
+              onClose={() => setForm(null)}
+              onSaved={(t) => {
+                setForm(null);
+                set('task', t.key);
+              }}
+            />
+          ) : null}
+          {pending ? (
+            <NotePrompt
+              task={pending.task}
+              action={pending.action}
+              onCancel={() => setPending(null)}
+              onConfirm={(note) => {
+                move.mutate({ task: pending.task, to: pending.to, note });
+                setPending(null);
+              }}
+            />
+          ) : null}
+        </div>
+      </AttachmentCounts.Provider>
     </LaneContext.Provider>
   );
 }
@@ -931,6 +950,7 @@ export function TaskCard({
   const flags = taskFlags(task);
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
   const lane = useContext(LaneContext).get(task.id);
+  const files = useContext(AttachmentCounts).get(task.id) ?? 0;
   const compact = density === 'compact';
   const interactive = Boolean(dragProps);
   return (
@@ -997,6 +1017,12 @@ export function TaskCard({
           {task.mode !== 'any' ? <span>{task.mode}</span> : null}
           {task.type !== 'feature' ? <span>{task.type}</span> : null}
           {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
+          {files ? (
+            <span className="inline-flex items-center gap-0.5" aria-label={plural(files, 'attachment')}>
+              <Paperclip size={11} aria-hidden="true" />
+              {files}
+            </span>
+          ) : null}
           {task.attempts ? <span>{`attempt ${task.attempts}/${task.max_attempts}`}</span> : null}
           {task.labels.slice(0, 3).map((l) => (
             <span key={l} className="max-w-[120px] truncate">

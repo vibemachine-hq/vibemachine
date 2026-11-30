@@ -819,6 +819,65 @@ test('interaction: board task drawer', async ({ page }, info) => {
   await check(page, w, info, 'board-drawer');
 });
 
+test('task attachments: add a screenshot and a log in the drawer, view it full size, remove it (VM-148)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/board`);
+  await settle(page);
+  await page.getByText('Cart badge shows stale count after login').first().click();
+  const drawer = page.locator('[aria-label="Task details"]').first();
+  await expect(drawer).toBeVisible();
+  // Start clean (a failed earlier attempt may have left files on the task).
+  const key = new URL(page.url()).searchParams.get('task')!;
+  const all = await api<{ items: (Item & { run_id: string | null })[] }>(page, `/tasks/${key}/attachments`);
+  const left = all.items.filter((a) => a.run_id === null);
+  for (const a of left) await page.request.delete(`${base()}/api/v1/artifacts/${a.id}`);
+  if (left.length) await page.reload();
+  const box = drawer.getByRole('group', { name: 'Add files to the task' });
+  const png = await page.evaluate(async () => {
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 300;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#2a6';
+    g.fillRect(0, 0, 480, 300);
+    g.fillStyle = '#fff';
+    g.font = '36px sans-serif';
+    g.fillText('Cart badge: 3 (stale)', 40, 160);
+    const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/png'));
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  await box
+    .getByTestId('attach-photos')
+    .setInputFiles({ name: 'badge.png', mimeType: 'image/png', buffer: Buffer.from(png) });
+  await box
+    .getByTestId('attach-files')
+    .setInputFiles({ name: 'cart.log', mimeType: 'text/plain', buffer: Buffer.from('badge=3 expected=0\n') });
+  await box.getByRole('button', { name: 'Attach 2' }).click();
+  const thumb = drawer.getByTestId('task-attachment-thumb');
+  await expect(thumb).toHaveCount(1);
+  await expect(drawer.getByRole('link', { name: /-cart\.log$/ })).toBeVisible();
+  await drawer.getByRole('button', { name: /^View .*badge\.png$/ }).scrollIntoViewIfNeeded();
+  await check(page, w, info, 'task-attachments-drawer');
+  // Full size in the lightbox; Esc closes it.
+  await drawer.getByRole('button', { name: /^View .*badge\.png$/ }).click();
+  const viewer = page.getByRole('dialog', { name: /^Image .*badge\.png$/ });
+  await expect(viewer).toBeVisible();
+  expect(await viewer.locator('img').evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(480);
+  mkdirSync(join(SHOTS, info.project.name), { recursive: true });
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'task-attachments-lightbox.png') });
+  await page.keyboard.press('Escape');
+  await expect(viewer).toBeHidden();
+  // Remove both again (the seed stays as it was for the other tests).
+  for (const name of [/^Remove .*badge\.png$/, /^Remove .*cart\.log$/]) {
+    await drawer.getByRole('button', { name }).click();
+  }
+  await expect(thumb).toHaveCount(0);
+  await expect(drawer.getByText('No files attached to this task yet.')).toBeVisible();
+  expect(w.problems).toEqual([]);
+});
+
 test('interaction: inbox item with a long Cyrillic question', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/inbox`);

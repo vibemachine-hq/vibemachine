@@ -1,0 +1,251 @@
+/**
+ * Attachments of a task in the drawer (task VM-148, API VM-147): the files the owner (or a controller) attached — image
+ * thumbnails opening a lightbox, file chips that download — plus what runs linked to the task, grouped by run. Files
+ * are added with the pickers, by paste or by drag & drop (the composer's attachment code) and uploaded with "Attach".
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Artifact } from '@vibem/shared';
+import { FileText, Paperclip, Trash2 } from 'lucide-react';
+import { createContext, useMemo, useState, type ReactNode } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
+import { formatSize } from '../../ui/attachments.js';
+import { ago, fullTime } from '../../ui/format.js';
+import { Lightbox } from '../../ui/Lightbox.js';
+import { Button } from '../controls.js';
+import { contentUrl } from '../runs/RunArtifacts.js';
+import { shortRun } from '../runs/model.js';
+
+export const taskAttachmentsKey = (id: string) => ['tasks', id, 'attachments'] as const;
+export const attachmentCountsKey = (projectId: string) => ['artifacts', 'task-counts', projectId] as const;
+
+/** Files attached to each task of the board (task id → count), for the paperclip on its card. */
+export const AttachmentCounts = createContext<ReadonlyMap<string, number>>(new Map());
+
+/** Task id → number of files attached to it (run-less task artifacts, newest 500 of the project). */
+export function countTaskAttachments(items: readonly Pick<Artifact, 'run_id' | 'task_ids'>[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const a of items) if (a.run_id === null) for (const t of a.task_ids) out.set(t, (out.get(t) ?? 0) + 1);
+  return out;
+}
+
+export function useTaskAttachmentCounts(projectId: string): ReadonlyMap<string, number> {
+  const q = useQuery({
+    queryKey: attachmentCountsKey(projectId),
+    queryFn: async () =>
+      (
+        await api.ops.listArtifacts({
+          query: {
+            project: projectId,
+            filter: { kind: 'screenshot,attachment' },
+            fields: 'id,run_id,task_ids',
+            limit: 500,
+          } as never,
+        })
+      ).items as Pick<Artifact, 'run_id' | 'task_ids'>[],
+    staleTime: 30_000,
+  });
+  return useMemo(() => countTaskAttachments(q.data ?? []), [q.data]);
+}
+
+/** Raster images the browser shows inline (SVG and other active types are served as downloads). */
+export function isViewableImage(a: Pick<Artifact, 'mime'>): boolean {
+  return /^image\/(png|jpe?g|gif|webp|avif)\b/i.test(a.mime);
+}
+
+export interface AttachmentGroups {
+  /** Attached to the task itself (no run), oldest first. */
+  own: Artifact[];
+  /** Linked by runs, newest run first, each run's artifacts oldest first. */
+  runs: { runId: string; items: Artifact[] }[];
+}
+
+/** Splits a task's artifacts into its own attachments and the runs' artifacts per run. */
+export function groupTaskArtifacts(items: readonly Artifact[]): AttachmentGroups {
+  const byTime = [...items].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+  const own = byTime.filter((a) => a.run_id === null);
+  const runs = new Map<string, Artifact[]>();
+  for (const a of byTime) if (a.run_id !== null) runs.set(a.run_id, [...(runs.get(a.run_id) ?? []), a]);
+  return {
+    own,
+    runs: [...runs.entries()]
+      .map(([runId, list]) => ({ runId, items: list }))
+      .sort((a, b) => (a.items.at(-1)!.created_at < b.items.at(-1)!.created_at ? 1 : -1)),
+  };
+}
+
+export function TaskAttachments({
+  task,
+  section,
+}: {
+  task: { id: string; key: string };
+  section: (title: string, right: ReactNode, body: ReactNode) => ReactNode;
+}) {
+  const qc = useQueryClient();
+  const att = useComposerAttachments();
+  const [viewing, setViewing] = useState<{ list: Artifact[]; index: number } | null>(null);
+  const list = useQuery({
+    queryKey: taskAttachmentsKey(task.id),
+    queryFn: async () =>
+      (await api.ops.listTaskAttachments({ params: { id: task.id }, query: { limit: 200 } })).items as Artifact[],
+  });
+  const refresh = () => {
+    void qc.invalidateQueries({ queryKey: taskAttachmentsKey(task.id) });
+    void qc.invalidateQueries({ queryKey: ['artifacts', 'task-counts'] });
+  };
+  const upload = useMutation({
+    mutationFn: () => api.ops.addTaskAttachments({ params: { id: task.id }, body: { attachments: att.payload() } }),
+    onSuccess: () => {
+      att.clear();
+      refresh();
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.ops.deleteArtifact({ params: { id } }),
+    onSuccess: refresh,
+  });
+  const groups = groupTaskArtifacts(list.data ?? []);
+  const total = list.data?.length ?? 0;
+  const open = (items: Artifact[], a: Artifact) => {
+    const images = items.filter(isViewableImage);
+    setViewing({ list: images, index: Math.max(0, images.indexOf(a)) });
+  };
+  const ready = att.drafts.length > 0 && !att.busy && !att.problem && !upload.isPending;
+  return section(
+    'Attachments',
+    <span className="font-mono normal-case">{total || ''}</span>,
+    <div className="relative flex flex-col gap-2.5" {...att.dropProps}>
+      <DropOverlay att={att} />
+      {list.error ? <p className="text-[12px] text-red">{errorMessage(list.error)}</p> : null}
+      {groups.own.length ? (
+        <ArtifactGrid
+          items={groups.own}
+          onOpen={(a) => open(groups.own, a)}
+          onRemove={(a) => remove.mutate(a.id)}
+          removing={remove.isPending ? remove.variables : undefined}
+        />
+      ) : list.isPending ? null : (
+        <p className="text-[12px] text-tx3">No files attached to this task yet.</p>
+      )}
+      {remove.error ? <p className="text-[12px] text-red">{errorMessage(remove.error)}</p> : null}
+      {/* Paste target: the drawer has no text field for files, so this box takes Ctrl+V and drops. */}
+      <div
+        tabIndex={0}
+        role="group"
+        aria-label="Add files to the task"
+        onPaste={att.onPaste}
+        className="flex min-w-0 flex-col gap-2 rounded-md border border-dashed border-bd px-2 py-2 focus-visible:border-ac"
+      >
+        <AttachmentTray att={att} />
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <AttachButtons att={att} disabled={upload.isPending} />
+          <span className="min-w-0 flex-1 text-[12px] text-tx3">Paste, drop or pick screenshots and files</span>
+          {att.drafts.length ? (
+            <Button kind="primary" disabled={!ready} onClick={() => upload.mutate()}>
+              <Paperclip size={13} aria-hidden="true" />
+              {upload.isPending ? 'Attaching…' : `Attach ${att.drafts.length}`}
+            </Button>
+          ) : null}
+        </div>
+        {upload.error ? <p className="text-[12px] text-red">{errorMessage(upload.error)}</p> : null}
+      </div>
+      {groups.runs.map((g) => (
+        <div key={g.runId} className="flex min-w-0 flex-col gap-1.5">
+          <p className="text-[11px] text-tx3">
+            from run <span className="font-mono text-tx2">{shortRun(g.runId)}</span>
+          </p>
+          <ArtifactGrid items={g.items} onOpen={(a) => open(g.items, a)} />
+        </div>
+      ))}
+      {viewing ? (
+        <Lightbox
+          images={viewing.list.map((a) => ({ src: contentUrl(a.id), name: a.name }))}
+          index={viewing.index}
+          onIndex={(index) => setViewing({ ...viewing, index })}
+          onClose={() => setViewing(null)}
+        />
+      ) : null}
+    </div>,
+  );
+}
+
+function ArtifactGrid({
+  items,
+  onOpen,
+  onRemove,
+  removing,
+}: {
+  items: Artifact[];
+  onOpen: (a: Artifact) => void;
+  onRemove?: (a: Artifact) => void;
+  removing?: string | undefined;
+}) {
+  const images = items.filter(isViewableImage);
+  const files = items.filter((a) => !isViewableImage(a));
+  const del = (a: Artifact) =>
+    onRemove ? (
+      <button
+        type="button"
+        aria-label={`Remove ${a.name}`}
+        title="Remove"
+        disabled={removing === a.id}
+        onClick={() => onRemove(a)}
+        className="flex size-7 shrink-0 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-red disabled:opacity-50 max-md:size-11"
+      >
+        <Trash2 size={13} aria-hidden="true" />
+      </button>
+    ) : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      {images.length ? (
+        <ul className="grid grid-cols-3 gap-1.5">
+          {images.map((a) => (
+            <li key={a.id} className="relative min-w-0">
+              <button
+                type="button"
+                onClick={() => onOpen(a)}
+                aria-label={`View ${a.name}`}
+                title={`${a.name} · ${formatSize(a.size)} · ${fullTime(a.created_at)}`}
+                className="block w-full overflow-hidden rounded-md border border-bd bg-s2 hover:border-tx3"
+              >
+                <img
+                  src={contentUrl(a.id)}
+                  alt=""
+                  loading="lazy"
+                  data-testid="task-attachment-thumb"
+                  className="aspect-[4/3] w-full object-cover object-top"
+                />
+              </button>
+              {onRemove ? (
+                <span className="absolute top-0.5 right-0.5 rounded bg-s1/90 shadow-sm">{del(a)}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {files.length ? (
+        <ul className="flex min-w-0 flex-col gap-1">
+          {files.map((a) => (
+            <li
+              key={a.id}
+              className="flex min-w-0 items-center gap-2 rounded-md border border-bd bg-s2 pl-2 text-[12px]"
+            >
+              <FileText size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+              <a
+                href={contentUrl(a.id)}
+                download={a.name}
+                className="min-w-0 flex-1 truncate py-1.5 font-mono text-[12px] text-tx hover:underline"
+                title={`${a.name} · ${fullTime(a.created_at)}`}
+              >
+                {a.name}
+              </a>
+              <span className="shrink-0 font-mono text-[11px] text-tx3">{formatSize(a.size)}</span>
+              <span className="shrink-0 text-[11px] text-tx3 max-md:hidden">{ago(a.created_at)}</span>
+              {del(a) ?? <span className="w-1" />}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
