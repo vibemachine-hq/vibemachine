@@ -10,6 +10,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
 import { memoryDb } from './db.js';
+import { HealthItems } from '../src/inbox/health.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -260,5 +261,40 @@ describe('items', () => {
     expect((await call('GET', `/inbox/${a.id}`, undefined, otherCtl)).status).toBe(403);
     expect((await call('GET', `/inbox/${global.id}`, undefined, ctl)).status).toBe(403);
     expect((await call('POST', `/inbox/${a.id}/answer`, { text: 'x' }, devA)).status).toBe(403);
+  });
+});
+
+describe('muting a health check (VM-145)', () => {
+  it('resolves the item, suppresses new items of its key until the mute ends, 0 lifts it; owner only', async () => {
+    const health = new HealthItems({ repos: mdb.repos });
+    const raise = () => health.raise({ key: 'doctor:disk@N1', title: 'Disk almost full', context: '92 %' });
+    const first = raise().item;
+    const q = (await call('POST', '/inbox', { type: 'question', title: 'Q?' })).body;
+
+    expect((await call('POST', `/inbox/${first.id}/mute`, { minutes: 60 }, ctl)).status).toBe(403);
+    expect((await call('POST', `/inbox/${q.id}/mute`, { minutes: 60 })).status).toBe(400);
+    expect((await call('POST', `/inbox/${first.id}/mute`, { minutes: 50_000 })).status).toBe(400);
+
+    const muted = await call('POST', `/inbox/${first.id}/mute`, { minutes: 24 * 60 });
+    expect(muted.status).toBe(200);
+    expect(muted.body.status).toBe('resolved');
+    expect(Date.parse(muted.body.muted_until!)).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+    expect(muted.body.thread.at(-1)?.text).toMatch(/^Muted for 24 h \(until /);
+
+    // While muted, the check raises nothing new; another key still does.
+    expect(raise()).toMatchObject({ created: false, muted: true, item: { id: first.id } });
+    expect(health.raise({ key: 'doctor:db', title: 'DB', context: '' }).created).toBe(true);
+    expect(mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === 'doctor:disk@N1')).toHaveLength(1);
+    // After the mute ends a new episode opens.
+    const later = new HealthItems({ repos: mdb.repos, now: () => Date.now() + 25 * 3_600_000 });
+    expect(later.raise({ key: 'doctor:disk@N1', title: 'Disk almost full', context: '' }).created).toBe(true);
+    const second = health.open('doctor:disk@N1')!;
+    mdb.repos.inbox.update(second.id, { status: 'resolved' });
+
+    // Unmute: the key raises again right away.
+    const lifted = await call('POST', `/inbox/${first.id}/mute`, { minutes: 0 });
+    expect(lifted.body.muted_until).toBeNull();
+    expect(lifted.body.thread.at(-1)?.text).toMatch(/^Unmuted/);
+    expect(raise().created).toBe(true);
   });
 });

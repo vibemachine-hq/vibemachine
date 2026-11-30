@@ -113,6 +113,11 @@ export const InboxItem = named(
      * `placement:<project id>`; one open item per key (the episode), raised and resolved by code.
      */
     dedup_key: z.string().nullable().optional(),
+    /**
+     * Health items (task VM-145): the owner muted this check until then — code raises no new item for the same
+     * `dedup_key` (and nothing pushes) before it. Absent/null = not muted.
+     */
+    muted_until: Timestamp.nullable().optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the
@@ -222,3 +227,16 @@ export const InboxDiscussResult = named(
   z.object({ ok: z.literal(true), run_id: Ulid.nullable() }),
 );
 export type InboxDiscussResult = z.infer<typeof InboxDiscussResult>;
+
+/** Longest mute of a health check (task VM-145): 30 days. */
+export const HEALTH_MUTE_MAX_MINUTES = 43_200;
+
+/**
+ * `POST /inbox/:id/mute` (task VM-145): mute a health item's check for `minutes` — the item is resolved and code
+ * raises no new item for its key until then; `0` lifts the mute.
+ */
+export const InboxMuteRequest = named(
+  'InboxMuteRequest',
+  z.object({ minutes: z.int().min(0).max(HEALTH_MUTE_MAX_MINUTES) }),
+);
+export type InboxMuteRequest = z.input<typeof InboxMuteRequest>;

@@ -33,6 +33,7 @@ export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }>
   milestone_done: { label: 'Milestone done', hint: 'all its tasks done and acceptance checked' },
   account_limit: { label: 'Account login invalid', hint: 'an account must log in again on a node' },
   node_offline: { label: 'Node offline', hint: 'a node stopped sending heartbeats' },
+  health: { label: 'System health', hint: 'a check failed or something became unavailable (not low urgency)' },
 };
 
 /** `applicationServerKey` from the base64url VAPID key. */

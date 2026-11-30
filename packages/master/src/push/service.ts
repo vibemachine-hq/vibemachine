@@ -152,7 +152,7 @@ function digestWhileQuiet(digest: string, quietHours: string | null): boolean {
 
 /** One push for the notifications held overnight: a count, the first titles, a link to the inbox. */
 export function digestPayload(held: readonly { kind: string; title: string; url: string }[]): PushPayload {
-  const inbox = held.filter((h) => h.kind.startsWith('inbox_')).length;
+  const inbox = held.filter((h) => h.kind.startsWith('inbox_') || h.kind === 'health').length;
   const titles = held.slice(0, 4).map((h) => `• ${h.title}`);
   if (held.length > 4) titles.push(`… and ${held.length - 4} more`);
   return {
@@ -349,16 +349,16 @@ export class PushService {
         if (!item?.id) return null;
         // A node's offline item (task VM-165) is already announced by its `node_offline` push.
         if (item.type === 'health' && item.dedup_key?.startsWith('doctor:node.connection@')) return null;
-        // Health items push on their own (owner decision 2026-11-29, VM-166) unless they are low urgency.
+        // Health items push on their own (owner decision 2026-11-29, VM-166) through their own route
+        // `notifications.routes.health` (task VM-145); low-urgency ones route like non-blocking questions.
         const kind: NotifyEvent =
-          item.urgency === 'urgent' ||
-          item.blocking ||
-          item.type === 'blocked' ||
-          (item.type === 'health' && item.urgency !== 'low')
-            ? 'inbox_blocking'
-            : item.type === 'approval'
-              ? 'inbox_approval'
-              : 'inbox_question';
+          item.type === 'health' && item.urgency !== 'low'
+            ? 'health'
+            : item.urgency === 'urgent' || item.blocking || item.type === 'blocked'
+              ? 'inbox_blocking'
+              : item.type === 'approval'
+                ? 'inbox_approval'
+                : 'inbox_question';
         return {
           kind,
           item,
@@ -370,7 +370,7 @@ export class PushService {
               .slice(0, 180),
             url: `/inbox?item=${item.id}`,
             tag: `inbox-${item.id}`,
-            urgency: kind === 'inbox_blocking' ? 'high' : 'normal',
+            urgency: kind === 'inbox_blocking' || item.urgency === 'urgent' ? 'high' : 'normal',
           },
         };
       }

@@ -90,6 +90,7 @@ import {
   InboxItem,
   InboxListQuery,
   InboxMessageCreate,
+  InboxMuteRequest,
 } from '../schemas/inbox.js';
 import {
   Memory,
@@ -1167,6 +1168,18 @@ export const routes = defineRoutes({
     tags: ['inbox'],
     scopes: [O, C],
     params: IdParams,
+    response: InboxItem,
+  },
+  muteInboxItem: {
+    method: 'POST',
+    path: '/inbox/:id/mute',
+    summary:
+      'Mute the check of a health item (task VM-145): resolves the item, and code raises no new item for its key ' +
+      'until the mute ends (`minutes`: 0 lifts it)',
+    tags: ['inbox'],
+    scopes: [O],
+    params: IdParams,
+    body: InboxMuteRequest,
     response: InboxItem,
   },
   discussInboxItem: {

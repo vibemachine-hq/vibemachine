@@ -419,6 +419,8 @@ export const inboxItems = sqliteTable(
      * item per key — the episode — raised and resolved by code, never by an LLM.
      */
     dedup_key: text('dedup_key'),
+    /** Health items (task VM-145): the owner muted the key's check until then (ISO); null = not muted. */
+    muted_until: text('muted_until'),
     status: text('status').$type<InboxStatus>().notNull().default('open'),
     auto_resolve_after: integer('auto_resolve_after'),
     auto_resolve_at: text('auto_resolve_at'),

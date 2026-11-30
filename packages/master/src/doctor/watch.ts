@@ -90,7 +90,7 @@ export class HealthWatch {
       if (streak < cfg.fail_after) continue;
       try {
         const urgency = c.status === 'fail' ? 'urgent' : 'normal';
-        const { item, created } = health.raise({
+        const { item, created, muted } = health.raise({
           key,
           title: `${c.title}${c.node_name && !c.title.includes(c.node_name) ? ` (${c.node_name})` : ''}: ${c.status === 'fail' ? 'failing' : 'warning'}`,
           context: `${c.detail}\n\nFix: ${c.fix ?? '—'}\n\nSeen on ${streak} checks in a row by the health watch; this item resolves itself once the check passes again.`,
@@ -98,7 +98,7 @@ export class HealthWatch {
           ...(c.node_id ? { node_id: c.node_id } : {}),
         });
         if (created) raised.push(item);
-        else if (urgency === 'urgent' && item.urgency !== 'urgent') {
+        else if (!muted && urgency === 'urgent' && item.urgency !== 'urgent') {
           this.opts.repos.inbox.update(item.id, {
             urgency: 'urgent',
             context: `${item.context}\n\nNow failing: ${c.detail}`,

@@ -1,5 +1,5 @@
 import type { InboxItem, InboxOption, InboxStatus, InboxType, Urgency } from '@vibem/shared';
-import { and, asc, desc, eq, isNull, lte } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, isNull, lte } from 'drizzle-orm';
 import { inboxItems } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -80,6 +80,17 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
         .orderBy(asc(inboxItems.auto_resolve_at))
         .limit(limit)
         .all();
+    },
+
+    /** The newest health item of `key` whose check the owner muted past `nowIso` (task VM-145), if any. */
+    mutedFor(key: string, nowIso: string): InboxItem | undefined {
+      return db
+        .select()
+        .from(inboxItems)
+        .where(and(eq(inboxItems.dedup_key, key), gt(inboxItems.muted_until, nowIso)))
+        .orderBy(desc(inboxItems.muted_until))
+        .limit(1)
+        .get();
     },
 
     get(id: string): InboxItem | undefined {

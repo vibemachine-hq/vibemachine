@@ -125,6 +125,7 @@ describe('defaults', () => {
         milestone_done: [],
         account_limit: ['webpush'],
         node_offline: ['webpush'],
+        health: ['webpush'],
       },
     });
     expect(c.cluster).toEqual({ max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' });

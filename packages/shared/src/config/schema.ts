@@ -18,7 +18,8 @@ export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
 /**
  * What can notify (task 86, SPEC §11 routing): inbox items by kind — `inbox.blocking` (blocking questions and
  * `blocked` items, plus every urgent item), `inbox.approval` (gated actions), `inbox.question` (non-blocking) — failed
- * runs, finished milestones, account limits / invalid logins, and nodes going offline.
+ * runs, finished milestones, account limits / invalid logins, nodes going offline, and system health items (`health`,
+ * task VM-145: type `health` items unless low urgency; urgent ones bypass quiet hours with `urgent_bypass_quiet`).
  */
 export const NOTIFY_EVENTS = [
   'inbox_blocking',
@@ -28,6 +29,7 @@ export const NOTIFY_EVENTS = [
   'milestone_done',
   'account_limit',
   'node_offline',
+  'health',
 ] as const;
 export type NotifyEvent = (typeof NOTIFY_EVENTS)[number];
 /** Run network policy (SPEC §17.26): `full` internet, `allowlist` (+ required endpoints), `none` (required only). */
@@ -523,6 +525,7 @@ function build() {
         milestone_done: channelList,
         account_limit: channelList,
         node_offline: channelList,
+        health: channelList,
       } satisfies Record<NotifyEvent, typeof channelList>),
     }),
     /**
@@ -878,6 +881,7 @@ export const DEFAULT_CONFIG: Config = {
       milestone_done: [],
       account_limit: ['webpush'],
       node_offline: ['webpush'],
+      health: ['webpush'],
     },
   },
   controllers: {

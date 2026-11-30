@@ -61,10 +61,20 @@ export class HealthItems {
       .filter((i) => i.dedup_key?.startsWith(prefix));
   }
 
-  /** Opens the episode's item, or returns the one already open (no duplicate, no new notification). */
-  raise(input: HealthRaise): { item: InboxItem; created: boolean } {
+  /** The item whose mute (task VM-145) still silences `key`, if any. */
+  muted(key: string): InboxItem | undefined {
+    return this.opts.repos.inbox.mutedFor(key, new Date(this.now()).toISOString());
+  }
+
+  /**
+   * Opens the episode's item, or returns the one already open (no duplicate, no new notification). While the owner
+   * muted the key's check (task VM-145) nothing is raised: the muted item comes back with `muted: true`.
+   */
+  raise(input: HealthRaise): { item: InboxItem; created: boolean; muted?: boolean } {
     const existing = this.open(input.key);
     if (existing) return { item: existing, created: false };
+    const muted = this.muted(input.key);
+    if (muted) return { item: muted, created: false, muted: true };
     const item = this.opts.repos.inbox.create({
       project_id: input.project_id ?? null,
       type: 'health',

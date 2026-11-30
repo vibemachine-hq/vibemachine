@@ -1008,7 +1008,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     'notifications.urgent_bypass_quiet': {
       label: 'Urgent items bypass quiet hours',
-      description: 'On = urgent inbox items notify you even during quiet hours.',
+      description:
+        'On = urgent inbox items, urgent system health items, invalid logins and offline nodes notify you even during ' +
+        'quiet hours.',
       control: sw,
       effect: 'immediate',
       risk: 'careful',

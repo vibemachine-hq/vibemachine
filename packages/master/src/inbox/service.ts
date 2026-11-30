@@ -27,6 +27,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
+import { durationText } from './health.js';
 
 export interface InboxServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'config'> };
@@ -498,6 +499,48 @@ export class InboxService {
         }
       }
       return this.repos.inbox.get(item.id) ?? updated;
+    });
+  }
+
+  /**
+   * Mutes a health item's check (task VM-145): the item is resolved (when not already) and code raises no new item
+   * for its `dedup_key` before `muted_until`; `minutes: 0` lifts the mute (of every item of the key).
+   */
+  mute(item: InboxItem, minutes: number, actor: string): InboxItem {
+    if (item.type !== 'health' || !item.dedup_key) {
+      throw new HttpError(400, 'validation_failed', 'only system health items with a check can be muted');
+    }
+    const key = item.dedup_key;
+    return this.atomic(() => {
+      const at = this.iso();
+      if (minutes === 0) {
+        for (const other of this.repos.inbox.list({ type: 'health' })) {
+          if (other.id !== item.id && other.dedup_key === key && other.muted_until) {
+            this.repos.inbox.update(other.id, { muted_until: null });
+          }
+        }
+        const text = 'Unmuted: the check raises items again.';
+        const updated =
+          this.repos.inbox.update(item.id, {
+            muted_until: null,
+            thread: [...item.thread, { by: actor, text, at }],
+          }) ?? item;
+        this.publish('inbox.message', updated, actor, messageSummary(item.title, text), { id: item.id });
+        return updated;
+      }
+      const until = new Date(this.now() + minutes * 60_000).toISOString();
+      const text = `Muted for ${durationText(minutes * 60_000)} (until ${until}): no new item for this check before then.`;
+      const wasOpen = item.status !== 'resolved';
+      const updated =
+        this.repos.inbox.update(item.id, {
+          muted_until: until,
+          ...(wasOpen ? { status: 'resolved' as const } : {}),
+          thread: [...item.thread, { by: actor, text, at }],
+        }) ?? item;
+      if (wasOpen)
+        this.publish('inbox.resolved', updated, actor, `${item.title} (muted for ${durationText(minutes * 60_000)})`);
+      else this.publish('inbox.message', updated, actor, messageSummary(item.title, text), { id: item.id });
+      return updated;
     });
   }
 
