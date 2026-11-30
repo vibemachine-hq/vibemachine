@@ -45,10 +45,11 @@ export function withMount(
     });
   }
   const input = parsed.data;
+  const problem =
+    nodeMountSourceProblem(input.source, extraForbidden) ?? nodeMountTargetProblem(input.target ?? input.source);
+  if (problem) throw HttpError.badRequest(problem);
   const source = normalMountPath(input.source)!;
   const target = normalMountPath(input.target ?? input.source)!;
-  const extra = nodeMountSourceProblem(source, extraForbidden);
-  if (extra) throw HttpError.badRequest(extra);
   if (mounts.length >= NODE_MOUNTS_MAX) throw HttpError.badRequest(`a node has at most ${NODE_MOUNTS_MAX} mounts`);
   const clash = mounts.find((m) => pathWithin(target, m.target) || pathWithin(m.target, target));
   if (clash) throw HttpError.conflict(`target ${target} overlaps mount ${clash.id} (${clash.target})`);

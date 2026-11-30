@@ -169,24 +169,17 @@ export type NodeMount = z.infer<typeof NodeMount>;
 
 export const NodeMountInput = named(
   'NodeMountInput',
-  z
-    .object({
-      source: z.string().min(1).max(1000),
-      /** Path inside the run; absent = the source path. */
-      target: z.string().min(1).max(1000).optional(),
-      /** Default `ro`; `rw` needs the owner's confirmation when a controller asks. */
-      mode: z.enum(NODE_MOUNT_MODES).default('ro'),
-      scope: NodeMountScope.optional(),
-      required: z.boolean().default(false),
-      description: z.string().max(300).optional(),
-    })
-    .superRefine((m, ctx) => {
-      const s = nodeMountSourceProblem(m.source);
-      if (s) ctx.addIssue({ code: 'custom', path: ['source'], message: s });
-      const t = nodeMountTargetProblem(m.target ?? m.source);
-      if (t) ctx.addIssue({ code: 'custom', path: ['target'], message: t });
-    }),
-  'A new node mount (task VM-135)',
+  z.object({
+    source: z.string().min(1).max(1000),
+    /** Path inside the run; absent = the source path. */
+    target: z.string().min(1).max(1000).optional(),
+    /** Default `ro`; `rw` needs the owner's confirmation when a controller asks. */
+    mode: z.enum(NODE_MOUNT_MODES).default('ro'),
+    scope: NodeMountScope.optional(),
+    required: z.boolean().default(false),
+    description: z.string().max(300).optional(),
+  }),
+  'A new node mount (task VM-135; path checks: nodeMountSourceProblem, nodeMountTargetProblem)',
 );
 export type NodeMountInput = z.input<typeof NodeMountInput>;
 

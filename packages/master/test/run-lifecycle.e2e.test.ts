@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { NodeDataDir, type ToolInstaller } from '@vibem/node';
-import type { Run } from '@vibem/shared';
+import type { Node, Run } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startLocalNode } from '../src/nodes/local.js';
@@ -139,7 +139,12 @@ async function setup(
   // A Codex node login on this node (task 41): the heartbeat reports it, the master lists the node.
   const acc = db.repos.accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' });
   db.repos.accounts.update(acc.id, { nodes: [local.node.id] });
-  const call = async <T = Run>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: object, bearer = owner) => {
+  const call = async <T = Run>(
+    method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE',
+    path: string,
+    body?: object,
+    bearer = owner,
+  ) => {
     const res = await fetch(`${url}/api/v1${path}`, {
       method,
       headers: { authorization: `Bearer ${bearer}`, ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -553,6 +558,97 @@ describe('node settings as a ceiling on the run spec the node builds (task VM-13
       { from: null, to: 'vibemachine-run:custom' },
     ]);
     expect(imageAudit[1]!.summary).toBe('node pi settings: runtime.run_image');
+  }, 60_000);
+});
+
+describe('node mounts and env (task VM-135)', () => {
+  type Spec = FakeRuntime['started'][number];
+  async function devRun(t: Awaited<ReturnType<typeof setup>>, project = t.project) {
+    const before = t.runtime.started.length;
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    t.db.repos.projects.update(project.id, {
+      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } } },
+    } as never);
+    const started = await t.call('POST', `/projects/${project.slug}/runs`, { mode: 'dev' });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+    return {
+      run: t.db.repos.runs.get(started.body.id)!,
+      spec: (t.runtime.started.length > before ? t.runtime.started[before] : null) as Spec | null,
+    };
+  }
+
+  it('reach runs of their scope only (ro by default), stamped; secret refs only from the project; a missing required source refuses the run', async () => {
+    const t = await setup();
+    const shared = join(t.dataDir.root, '..', 'shared-data');
+    const models = join(t.dataDir.root, '..', 'models');
+    await mkdir(shared, { recursive: true });
+    await mkdir(models, { recursive: true });
+    const add = (body: object) =>
+      t.call<Node & { error?: { message: string } }>('POST', `/nodes/${t.node.id}/mounts`, body);
+    const a = await add({ source: shared, target: '/data/shared', required: true });
+    expect(a.status, JSON.stringify(a.body)).toBe(201);
+    expect(a.body.mounts).toEqual([
+      { id: 'm1', source: shared, target: '/data/shared', mode: 'ro', scope: {}, required: true },
+    ]);
+    expect((await add({ source: models, target: '/srv/models', scope: { modes: ['test'] } })).status).toBe(201);
+    expect((await add({ source: models, target: '/srv/other', scope: { projects: ['other'] } })).status).toBe(201);
+    expect((await t.call('PUT', `/nodes/${t.node.id}/env/HF_HOME`, { value: '/srv/models' })).status).toBe(200);
+    expect(
+      (await t.call('PUT', `/nodes/${t.node.id}/env/ONLY_TEST`, { value: 'x', scope: { modes: ['test'] } })).status,
+    ).toBe(200);
+    // Secret refs: one scoped to the project, one that is not.
+    const s1 = await t.call('POST', '/secrets', { name: 'HUB_TOKEN', value: 'hub-secret-1234', project_ids: ['demo'] });
+    expect(s1.status, JSON.stringify(s1.body)).toBe(201);
+    {
+      expect((await t.call('POST', '/secrets', { name: 'OTHER_TOKEN', value: 'other-secret-5678' })).status).toBe(201);
+      expect((await t.call('PUT', `/nodes/${t.node.id}/env/HF_TOKEN`, { secret: 'HUB_TOKEN' })).status).toBe(200);
+      expect((await t.call('PUT', `/nodes/${t.node.id}/env/LEAK`, { secret: 'OTHER_TOKEN' })).status).toBe(200);
+    }
+
+    const dev = await devRun(t);
+    expect(dev.run.status).toBe('succeeded');
+    const devMounts = dev.spec!.mounts!.filter((m) => m.keepOwner);
+    expect(devMounts).toEqual([{ source: shared, target: '/data/shared', readonly: true, keepOwner: true }]);
+    expect(dev.spec!.env.HF_HOME).toBe('/srv/models');
+    expect(dev.spec!.env).not.toHaveProperty('ONLY_TEST');
+    {
+      expect(dev.spec!.secretEnv?.HF_TOKEN ?? dev.spec!.env.HF_TOKEN).toBe('hub-secret-1234');
+      expect({ ...dev.spec!.env, ...dev.spec!.secretEnv }).not.toHaveProperty('LEAK');
+    }
+    expect(dev.run.stamps.node_mounts).toEqual([{ source: shared, target: '/data/shared', mode: 'ro' }]);
+    expect(dev.run.stamps.node_env).toEqual(expect.arrayContaining(['HF_HOME']));
+    expect(dev.run.stamps.node_env).not.toContain('ONLY_TEST');
+    const shown = await t.call<Run>('GET', `/runs/${dev.run.id}`);
+    expect(shown.body.stamps.node_mounts).toEqual(dev.run.stamps.node_mounts);
+
+    // A run of another project gets the mount scoped to it (and the unscoped ones), not the env of the test mode.
+    const otherProject = t.db.repos.projects.create({ slug: 'other', name: 'Other' });
+    const other = await devRun(t, otherProject);
+    expect(other.run.status, other.run.reason ?? '').toBe('succeeded');
+    expect(other.spec!.mounts!.filter((m) => m.keepOwner).map((m) => m.target)).toEqual(['/data/shared', '/srv/other']);
+    expect(other.spec!.env).not.toHaveProperty('ONLY_TEST');
+    expect({ ...other.spec!.env, ...other.spec!.secretEnv }).not.toHaveProperty('HF_TOKEN');
+
+    // A required source that disappeared: the node refuses the run with the reason, no container.
+    await rm(shared, { recursive: true });
+    const gone = await devRun(t);
+    expect(gone.spec).toBeNull();
+    expect(gone.run.status).toBe('failed');
+    expect(gone.run.reason).toMatch(/placement refused on this node: required mount .*shared-data.* is missing/);
+
+    // Removal by id or target, and the audit.
+    expect((await t.call<Node>('DELETE', `/nodes/${t.node.id}/mounts/m1`)).body.mounts!.map((m) => m.id)).toEqual([
+      'm2',
+      'm3',
+    ]);
+    expect((await t.call<Node>('DELETE', `/nodes/${t.node.id}/mounts/%2Fsrv%2Fother`)).body.mounts!.length).toBe(1);
+    expect(
+      (await t.call<Node>('DELETE', `/nodes/${t.node.id}/env/HF_HOME`)).body.env!.map((e) => e.name),
+    ).not.toContain('HF_HOME');
+    const audit = t.db.repos.events.list({ type: 'node.updated', limit: 50 }).map((e) => e.summary);
+    expect(audit).toContain(`node pi: mount m1 added: ${shared} → /data/shared (ro)`);
+    expect(audit).toContain('node pi: env HF_HOME removed');
   }, 60_000);
 });
 

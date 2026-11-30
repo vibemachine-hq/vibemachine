@@ -70,10 +70,8 @@ describe('NodeMountInput', () => {
     const m = NodeMountInput.parse({ source: '/srv/models' });
     expect(m).toEqual({ source: '/srv/models', mode: 'ro', required: false });
   });
-  it('reports the source and target problems', () => {
-    const r = NodeMountInput.safeParse({ source: '/etc', target: '/vibem/x' });
-    expect(r.success).toBe(false);
-    expect(r.error?.issues.map((i) => i.path[0])).toEqual(['source', 'target']);
+  it('leaves path checks to nodeMountSourceProblem/nodeMountTargetProblem (messages in the API error)', () => {
+    expect(NodeMountInput.safeParse({ source: '/etc', target: '/vibem/x' }).success).toBe(true);
   });
 });
 
