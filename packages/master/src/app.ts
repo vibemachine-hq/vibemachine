@@ -1871,6 +1871,14 @@ export async function buildApp({
               project: (project?.config_overrides ?? {}) as ConfigOverrides,
             }).config.require_test_verification;
           },
+          // Parent tasks complete with their subtasks (task VM-108).
+          completeParentOn: (projectId) => {
+            const project = db.repos.projects.get(projectId);
+            return resolveConfig({
+              global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+              project: (project?.config_overrides ?? {}) as ConfigOverrides,
+            }).config.review.complete_parent_on;
+          },
         });
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
         // Pause points (task VM-95): checked on task/milestone events, pause the project and ask to resume.

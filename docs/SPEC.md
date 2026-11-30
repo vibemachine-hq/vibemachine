@@ -335,6 +335,14 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   mode test|any; merge = `ready` merge tasks (merge tasks never go to dev runs; a merge task the merge run handed to
   `review` is verified by a test run like any other task, task 56). A missing dependency counts as
   not done; tasks without a milestone come after all milestones. Placement is a hook (all tasks placeable until M2).
+- **Parent tasks** (task VM-108): a task with open subtasks (`parent_id` children not yet `cancelled` or at
+  `review.complete_parent_on` — `done` by default, or `review`/`verified` with `review`) is a container. Next-task
+  selection skips it (all modes), a run cannot `start` it, and `review`/`verify`/`done` of it answer 409
+  `open_subtasks` `{action, subtasks[{id, key, status}]}` for every caller; a `reject` of it returns it to `ready`
+  without counting an attempt. When its last live subtask settles, the master moves it (actor `system`, same
+  transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
+  a test run then verifies it; grandparents follow. A parent whose subtasks are all cancelled stays as it is.
+  Splitting a task therefore needs no `depends_on` from the parent to its subtasks.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.
@@ -592,7 +600,7 @@ modes:
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
 alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
 require_test_verification: true
-review: { stale_after_hours: 6 }   # stuck-in-review inbox item after this many hours in review; null = off (task VM-138)
+review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
 limits:
   on_limit: wait                 # wait | fallback | ask

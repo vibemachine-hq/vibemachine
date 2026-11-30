@@ -492,6 +492,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
       nullLabel: 'off',
     },
+    'review.complete_parent_on': {
+      label: 'Complete a parent task when its subtasks are',
+      description:
+        'A task split into subtasks is a container: runs work on the subtasks and skip it. done = it completes once ' +
+        'every subtask is done (or goes to review when it has acceptance criteria of its own); review = it goes to ' +
+        'review as soon as every subtask waits in review, so one test run verifies them together.',
+      control: sel(['done', 'review']),
+    },
     'stall.limit': {
       label: 'Stall after runs without progress',
       description:

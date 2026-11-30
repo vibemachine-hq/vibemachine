@@ -161,7 +161,14 @@ function build() {
      * Stuck-in-review watchdog (task VM-138): a task in review longer than this many hours (or touched by two test runs
      * without verify/reject) raises one low-urgency inbox item with its last handoff. null = off.
      */
-    review: obj({ stale_after_hours: z.number().positive().max(8760).nullable() }),
+    review: obj({
+      stale_after_hours: z.number().positive().max(8760).nullable(),
+      /**
+       * Parent tasks (task VM-108): the status every subtask must reach before the parent completes on its own —
+       * `done` (default) or `review` (the parent then goes to review with them, for one test run).
+       */
+      complete_parent_on: z.enum(['done', 'review']),
+    }),
     stall: obj({ limit: z.number().int().positive(), cooldown_minutes: z.number().int().nonnegative() }),
     limits: obj({
       on_limit: z.enum(ON_LIMIT_POLICIES),
@@ -713,7 +720,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 },
   require_test_verification: true,
-  review: { stale_after_hours: 6 },
+  review: { stale_after_hours: 6, complete_parent_on: 'done' },
   stall: { limit: 3, cooldown_minutes: 60 },
   limits: {
     on_limit: 'wait',

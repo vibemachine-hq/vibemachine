@@ -50,6 +50,11 @@ export interface TaskServiceOptions {
    * verification at once — `done`, or `verified` + approval inbox item with `owner_review`.
    */
   requireTestVerification?: (projectId: string) => boolean;
+  /**
+   * The project's effective `review.complete_parent_on` (task VM-108; default `done`): the status every subtask must
+   * reach before its parent counts as settled — and is completed automatically.
+   */
+  completeParentOn?: (projectId: string) => 'done' | 'review';
 }
 
 /** Work modes for next-task selection. */
@@ -100,6 +105,12 @@ const OWNER_DONE_FROM: readonly TaskStatus[] = [
 ];
 
 type ParsedCreate = TaskCreate & { title: string };
+
+/** Actions refused while a task has open subtasks (task VM-108): a parent is a container, not work of its own. */
+const CONTAINER_REFUSED: readonly TaskAction[] = ['review', 'verify', 'done'];
+
+/** Who completes a parent whose subtasks are all settled (task VM-108). */
+const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
 /**
  * Fields only the owner or a controller may change on an existing task (task 126): they gate the owner review, the
@@ -231,7 +242,8 @@ export class TaskService {
         t.project_id === projectId &&
         ownStatuses.includes(t.status) &&
         ((mode === 'merge') === (t.type === 'merge') || (mode === 'test' && t.status === 'review')) &&
-        depsDone(t)
+        depsDone(t) &&
+        this.openSubtasks(t).length === 0
       ) {
         found = t;
         break;
@@ -248,7 +260,8 @@ export class TaskService {
     for (const id of found ? [] : repos.tasks.nextCandidateIds(projectId, mode)) {
       if (!inScope(id)) continue;
       const t = repos.tasks.get(id);
-      if (t && depsDone(t) && placeable(t, context)) {
+      // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
+      if (t && depsDone(t) && this.openSubtasks(t).length === 0 && placeable(t, context)) {
         found = t;
         break;
       }
@@ -516,6 +529,51 @@ export class TaskService {
     if (action === 'done' && !privileged && (from === 'verified' || task.owner_review)) {
       throw new HttpError(409, 'invalid_transition', `${task.key} needs owner review: use verify`, { from, action });
     }
+    // A container (task VM-108): runs do not start it, nobody reviews or completes it while subtasks are open.
+    if (CONTAINER_REFUSED.includes(action) || (action === 'start' && !privileged)) {
+      const open = this.openSubtasks(task);
+      if (open.length) {
+        throw new HttpError(
+          409,
+          'open_subtasks',
+          `${task.key} has open subtasks (${open.map((t) => `${t.key} ${t.status}`).join(', ')}); it completes on its own when they are ${this.completeParentOn(task.project_id)}`,
+          { action, subtasks: open.map((t) => ({ id: t.id, key: t.key, status: t.status })) },
+        );
+      }
+    }
+  }
+
+  /** The status every subtask must reach before its parent counts as settled (task VM-108). */
+  private completeParentOn(projectId: string): 'done' | 'review' {
+    return this.opts.completeParentOn?.(projectId) ?? 'done';
+  }
+
+  /**
+   * Subtasks that keep `task` open (task VM-108): not cancelled and not yet at `review.complete_parent_on` (`done`;
+   * with `review`, a subtask in review or verified counts as settled too).
+   */
+  openSubtasks(task: Pick<Task, 'id' | 'project_id'>): Task[] {
+    const settled: readonly string[] =
+      this.completeParentOn(task.project_id) === 'review'
+        ? ['done', 'cancelled', 'review', 'verified']
+        : ['done', 'cancelled'];
+    return this.repos.tasks.children(task.id).filter((c) => !settled.includes(c.status));
+  }
+
+  /**
+   * Completes a parent whose subtasks are all settled (task VM-108), inside the subtask's transaction: `done`, or
+   * `review` when the parent has acceptance criteria of its own or parents complete on `review` (a test run then
+   * verifies it). A parent without live subtasks (all cancelled) or already closed is left alone. Grandparents follow
+   * through the same path.
+   */
+  private settleParent(parentId: string, child: Task): void {
+    const parent = this.repos.tasks.get(parentId);
+    if (!parent || ['done', 'cancelled', 'review', 'verified'].includes(parent.status)) return;
+    const live = this.repos.tasks.children(parent.id).filter((c) => c.status !== 'cancelled');
+    if (!live.length || this.openSubtasks(parent).length) return;
+    const ownWork = parent.acceptance.length > 0 || this.completeParentOn(parent.project_id) === 'review';
+    const note = `All subtasks are ${ownWork ? 'settled' : 'done'} (last: ${child.key}).`;
+    this.doAct(parent, ownWork ? 'review' : 'done', SYSTEM, note, { force: true });
   }
 
   private doAct(
@@ -523,9 +581,10 @@ export class TaskService {
     action: TaskAction,
     who: TaskActor,
     note?: string,
-    opts: { blockedBy?: InboxItem } = {},
+    /** `force`: the system completing a parent (task VM-108) — no role or source-status check. */
+    opts: { blockedBy?: InboxItem; force?: boolean } = {},
   ): Task {
-    this.checkAction(task, action, who);
+    if (!opts.force) this.checkAction(task, action, who);
     const from = task.status;
 
     const now = new Date().toISOString();
@@ -554,6 +613,7 @@ export class TaskService {
         }
         return next;
       }) ?? task;
+    const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
 
     this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})`, {
       action,
@@ -586,6 +646,8 @@ export class TaskService {
         data: item,
       });
     }
+    // The subtask's events come first, then its parent's completion (same transaction).
+    if (settledParent) this.settleParent(settledParent, updated);
     return updated;
   }
 
@@ -635,6 +697,11 @@ export class TaskService {
       case 'done':
         return repos.tasks.update(task.id, { status: 'done', done_at: now, waiting_on: null });
       case 'reject': {
+        // Rejecting a parent because its subtasks are still open costs no attempt (task VM-108).
+        if (this.openSubtasks(task).length) {
+          const why = 'Back to ready: its subtasks are still open; it completes on its own when they are finished.';
+          return repos.tasks.update(task.id, { status: 'ready', handoff: note ? `${why} ${note}` : task.handoff });
+        }
         const attempts = task.attempts + 1;
         const handoff = note ? `Rejected (attempt ${attempts}): ${note}` : task.handoff;
         if (attempts >= task.max_attempts) {

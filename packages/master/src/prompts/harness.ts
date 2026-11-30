@@ -73,6 +73,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '53893421315aacd715952dbf6e9b8c2cd6fff62bd600e559d5ff04f51032bb4e', // task VM-89 (package caches persist per project)
     '86928932b7ae6d23261b29b62df863d059d0f502cbb80d3a5e9d181dcd67806d', // task VM-113 (owner checks: wait-owner)
     '18a98ee9deeb4d53d4e555f45fc620aa4b92181f63db6c010441c46d2231b54d', // task VM-84 (checkpoint handoffs, no new task near the deadline)
+    'b37da12af1134e4e6d7ff46b3511f57a6d67e8b17014cdde24fcb5859c957f2a', // task VM-108 (a split parent completes on its own)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',

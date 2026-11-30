@@ -151,7 +151,8 @@ ${step3}
 4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
 ${OWNER_CHECK}
 5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
-   than one session into subtasks (\`vibem task add … --parent <KEY>\`).
+   than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
+   on its own — do not send it to review.
 ${step6}`;
   return { id: 'dev.steps', text, options };
 }

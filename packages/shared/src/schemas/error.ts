@@ -40,6 +40,11 @@ export const ERROR_CODES = [
   'too_late_in_run',
   /** A run of a paused project asked for a task it has not claimed (409, task VM-95): finish and end the run. */
   'project_paused',
+  /**
+   * A parent task with open subtasks was asked to start (runs), review, verify or complete (409, task VM-108):
+   * `details {action, subtasks[{id, key, status}]}`; it completes on its own when its subtasks are finished.
+   */
+  'open_subtasks',
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
 ] as const;

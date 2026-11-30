@@ -230,6 +230,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   review without `owner_review`; owner/controller from any open status) · `reject` review|verified → ready,
   attempts+1, note becomes the handoff; at `max_attempts` → blocked + `blocked` inbox item · `block` → blocked +
   `blocked` inbox item (note = context) · `reopen` any other status (incl. backlog) → ready · `unready` ready → backlog (owner/controller; task 542) · `cancel` open → cancelled.
+  A parent with open subtasks (SPEC §4.3 "Parent tasks", task VM-108): `review`/`verify`/`done` → 409 `open_subtasks`
+  `{action, subtasks[{id, key, status}]}`, `start` by a run → the same, `reject` → ready without an attempt; it is
+  completed by the master (`system`) when its subtasks settle, and `tasks/next` never gives it out.
   Illegal move → 409 `invalid_transition`; action not allowed for the run's mode → 403 (merge/chat runs act like dev
   runs). Run-created tasks get `source: agent` (test runs: `test`) whatever the body says; only the owner may set
   `source: owner`. Runs may not change `owner_review`, `max_attempts`, `mode`, `model_override` or `requirements` of
