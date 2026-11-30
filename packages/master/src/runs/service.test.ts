@@ -337,3 +337,58 @@ describe('RunService.stop and list', () => {
     expect(() => svc.list({ project: 'alpha' }, beta.id)).toThrow(/confined/);
   });
 });
+
+describe('stop racing the session going idle (task VM-93)', () => {
+  it('a controller session that reports idle while its refresh stop is on the way ends; the next message starts anew', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      node_id: pi.id,
+    } as never);
+    mdb.repos.runs.update(run.id, { session_ref: 'S1' } as never);
+    let started = 0;
+    svc.setDispatcher({
+      start: () => {
+        started++;
+        return Promise.resolve();
+      },
+      // The node's turn ends before it acts on the stop: it reports idle while the stop is still awaited.
+      stop: (r) => {
+        svc.idle(mdb.repos.runs.get(r.id) as Run, 'idle after its turn', 'node:pi');
+        return Promise.resolve(true);
+      },
+      input: () => Promise.resolve(),
+      resume: () => Promise.resolve(),
+    } as RunDispatcher);
+    const refreshed = await svc.controllerRefresh(project, 'owner');
+    expect(refreshed).toMatchObject({ id: run.id, status: 'stopped', reason: 'refreshed (by owner)' });
+    expect(svc.controllerOf(project)).toBeNull();
+    const next = await svc.controllerSay(project, 'still there?', 'owner');
+    expect(next.id).not.toBe(run.id);
+    expect(started).toBe(1);
+  });
+
+  it('an idle report with a stale copy of the run still sees the refresh and ends it', () => {
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    mdb.repos.runs.update(run.id, { reason: 'refreshed (by owner)' });
+    svc.idle(run, 'idle after its turn', 'node:pi');
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'refreshed (by owner)' });
+  });
+});

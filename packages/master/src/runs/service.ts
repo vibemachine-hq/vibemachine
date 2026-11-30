@@ -551,7 +551,16 @@ export class RunService {
       return ended;
     }
     const delivered = await this.dispatcher.stop(run, reason, kill).catch(() => false);
-    if (!delivered) return this.end(run, 'stopped', `${reason} (node unreachable)`, actor);
+    // The session may have gone idle while the stop was on its way (its turn ended first; task VM-93): the idle
+    // report could not know about the stop, so the run would stay resumable — end it now, an idle one has no process.
+    const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (ENDED_RUN_STATUSES.has(now.status)) return now;
+    if (now.status === 'idle') {
+      const ended = this.end(now, 'stopped', reason, actor);
+      this.dispatcher.mergeEnded?.(ended);
+      return ended;
+    }
+    if (!delivered) return this.end(now, 'stopped', `${reason} (node unreachable)`, actor);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
   }
 
@@ -1001,7 +1010,10 @@ export class RunService {
    * An interactive session was let go after its idle time or lost its node process (task 360): `idle` keeps it
    * resumable (no end, no merge); published as `run.idle`.
    */
-  idle(run: Run, reason: string, actor: string): Run {
+  idle(reported: Run, reason: string, actor: string): Run {
+    // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
+    const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
+    if (ENDED_RUN_STATUSES.has(run.status)) return run;
     // Refreshed mid-turn (task VM-99): the turn ended before the node acted on the stop — the session ends now instead
     // of waiting idle, where the next message would resume it (and the idle reason would hide the refresh).
     if (refreshPending(run)) {
