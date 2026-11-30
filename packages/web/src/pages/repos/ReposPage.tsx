@@ -83,6 +83,8 @@ export function ReposPage({ project }: { project: Project }) {
   const q = useRepos(project.id);
   const [editing, setEditing] = useState<{ repo: Repo | null } | null>(null);
   const [removing, setRemoving] = useState<Repo | null>(null);
+  // What the remote of the repo just added or changed lacks (task VM-69): shown until dismissed.
+  const [warned, setWarned] = useState<Repo | null>(null);
   const qc = useQueryClient();
   const secrets = useSecrets();
   const [deleteSecrets, setDeleteSecrets] = useState(true);
@@ -117,6 +119,24 @@ export function ReposPage({ project }: { project: Project }) {
         </Button>
       </div>
       <ProviderLine project={project} />
+      {warned ? (
+        <div
+          role="status"
+          className="flex min-w-0 items-start gap-3 rounded-md border border-bd bg-s2 px-4 py-3 text-[13px]"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="font-[600] [overflow-wrap:anywhere]">{`${warned.name} is saved; its remote is not ready yet`}</p>
+            <ul className="mt-1 list-disc pl-5 text-tx2">
+              {warned.warnings!.map((w) => (
+                <li key={w.code} className="[overflow-wrap:anywhere]">
+                  {w.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <Button onClick={() => setWarned(null)}>Dismiss</Button>
+        </div>
+      ) : null}
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (
@@ -143,7 +163,16 @@ export function ReposPage({ project }: { project: Project }) {
         </ul>
       )}
       <DeployKeyCard project={project} usesSsh={repos.some((r) => isSsh(r.remote))} />
-      {editing ? <RepoDialog project={project} repo={editing.repo} onClose={() => setEditing(null)} /> : null}
+      {editing ? (
+        <RepoDialog
+          project={project}
+          repo={editing.repo}
+          onClose={(saved) => {
+            setEditing(null);
+            setWarned(saved?.warnings?.length ? saved : null);
+          }}
+        />
+      ) : null}
       {removing ? (
         <Dialog
           title={`Remove ${removing.name}?`}
@@ -350,7 +379,15 @@ function Labeled({
  */
 export const ADDABLE_ROLES = ['code', 'reference'] as const;
 
-function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo | null; onClose: () => void }) {
+function RepoDialog({
+  project,
+  repo,
+  onClose,
+}: {
+  project: Project;
+  repo: Repo | null;
+  onClose: (saved?: Repo) => void;
+}) {
   const qc = useQueryClient();
   const [form, setForm] = useState<RepoForm>(repoForm(repo));
   const set = <K extends keyof RepoForm>(k: K, v: RepoForm[K]) => setForm((f) => ({ ...f, [k]: v }));
@@ -363,10 +400,10 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
             { ifVersion: repo.version },
           )
         : api.ops.createRepo({ params: { id: project.id }, body: body as never }),
-    onSuccess: () => {
+    onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: ['repos'] });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted credential created or rotated a secret
-      onClose();
+      onClose(saved as Repo);
     },
   });
   const ssh = isSsh(form.remote);
@@ -379,10 +416,10 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
   return (
     <Dialog
       title={repo ? `Edit ${repo.name}` : 'Add a repository'}
-      onClose={onClose}
+      onClose={() => onClose()}
       actions={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={() => onClose()}>Cancel</Button>
           <Button
             kind="primary"
             disabled={!form.name.trim() || save.isPending || (repo !== null && Object.keys(body).length === 0)}
@@ -400,6 +437,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
             <Labeled label="Name">
               <input
                 aria-label="Repo name"
+                autoComplete="off"
                 value={form.name}
                 onChange={(e) => set('name', e.target.value)}
                 className={input}
@@ -416,6 +454,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
         >
           <input
             aria-label="Remote"
+            autoComplete="off"
             value={form.remote}
             onChange={(e) => set('remote', e.target.value)}
             placeholder="e.g. https://github.com/me/app.git"
@@ -430,6 +469,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
           <Labeled label="Default branch">
             <input
               aria-label="Default branch"
+              autoComplete="off"
               value={form.default_branch}
               onChange={(e) => set('default_branch', e.target.value)}
               placeholder="default: main"
@@ -439,6 +479,7 @@ function RepoDialog({ project, repo, onClose }: { project: Project; repo: Repo |
           <Labeled label="Merge target">
             <input
               aria-label="Merge target"
+              autoComplete="off"
               value={form.merge_to}
               onChange={(e) => set('merge_to', e.target.value)}
               placeholder={`default: ${form.default_branch.trim() || 'main'}`}

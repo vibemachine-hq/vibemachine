@@ -150,6 +150,12 @@ export const Repo = named(
      * remote; repos a controller added never get it.
      */
     provider_access: z.boolean(),
+    /**
+     * Only in the answer of an add or change (task VM-69): what the remote lacks — `remote_empty` (no branches yet:
+     * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
+     * branch does not exist there). Never stored.
+     */
+    warnings: z.array(z.object({ code: z.enum(['remote_empty', 'branch_missing']), message: z.string() })).optional(),
   }),
   'A git repository of a project (SPEC §4.2)',
 );

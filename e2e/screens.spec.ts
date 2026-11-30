@@ -2200,3 +2200,54 @@ test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin 
   await expect(page.getByRole('button', { name: 'Diagnose with controller' })).toBeVisible();
   await check(page, w, info, 'node-detail-self-test');
 });
+
+// VM-69: adding a repo whose remote is empty shows the master's warnings until dismissed; the form never autofills
+// the default branch. The answer is mocked (the seeded master cannot reach a real remote).
+test('repos: adding an empty remote shows its warning', async ({ page }, info) => {
+  const w = watch(page);
+  await page.route('**/api/v1/projects/*/repos', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    const body = r.request().postDataJSON() as { name: string; remote: string };
+    expect(body).not.toHaveProperty('default_branch');
+    await r.fulfill({
+      status: 201,
+      json: {
+        id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+        version: 1,
+        project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+        name: body.name,
+        role: 'code',
+        remote: body.remote,
+        path: body.name,
+        default_branch: 'main',
+        readonly: false,
+        push_allow: ['origin'],
+        push_deny: [],
+        agent_branch_pattern: 'vibem/run-{run}',
+        merge_to: 'main',
+        credential: null,
+        mirrors: [],
+        provider_access: false,
+        warnings: [
+          {
+            code: 'remote_empty',
+            message: 'the remote is empty: the first run starts without history and its merge creates main',
+          },
+        ],
+      },
+    });
+  });
+  await page.goto(`${base()}/projects/shop/repos`);
+  await page.getByRole('button', { name: 'Add repo' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Default branch')).toHaveAttribute('autocomplete', 'off');
+  await dialog.getByLabel('Repo name').fill('внутрішній-репозиторій-з-дуже-довгою-назвою');
+  await dialog.getByLabel('Remote').fill('https://git.example/agent/vibemachine-internal.git');
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+  const note = page.getByRole('status').filter({ hasText: 'remote is not ready yet' });
+  await expect(note).toBeVisible();
+  await expect(note).toContainText('the first run starts without history');
+  await check(page, w, info, 'project-repos-remote-warning');
+  await note.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(note).toHaveCount(0);
+});

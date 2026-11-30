@@ -262,3 +262,78 @@ describe('push token (task 330)', () => {
     expect((await call('POST', '/projects/sync-music/repos/up/push-token')).status).toBe(409);
   });
 });
+
+describe('remote checks on add and change (task VM-69)', () => {
+  it('default branch from the remote HEAD; warnings for an empty remote or a missing branch; never stored', async () => {
+    const infos: Record<string, { head: string | null; heads: Record<string, string> } | Error> = {
+      'https://git.example/empty.git': { head: null, heads: {} },
+      'https://git.example/trunk.git': { head: 'trunk', heads: { trunk: 'a'.repeat(40), dev: 'b'.repeat(40) } },
+      'https://git.example/dev-only.git': { head: 'dev', heads: { dev: 'b'.repeat(40) } },
+      'https://git.example/down.git': new Error('unreachable'),
+    };
+    const seen: { url: string; username: string }[] = [];
+    const app2 = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens: new TokenService({ repos: mdb.repos }),
+      git,
+      remoteInfo: (url, cred) => {
+        seen.push({ url, username: cred.username });
+        const i = infos[url];
+        return i instanceof Error || !i ? Promise.reject(i ?? new Error('?')) : Promise.resolve(i);
+      },
+    });
+    const post = async (body: object) => {
+      const res = await app2.inject({
+        method: 'POST',
+        url: '/api/v1/projects/sync-music/repos',
+        headers: { authorization: `Bearer ${owner}` },
+        payload: body,
+      });
+      return { status: res.statusCode, body: res.json() as Repo };
+    };
+    try {
+      const empty = await post({ name: 'internal2', remote: 'https://git.example/empty.git' });
+      expect(empty.status).toBe(201);
+      expect(empty.body).toMatchObject({ default_branch: 'main', merge_to: 'main' });
+      expect(empty.body.warnings).toEqual([
+        { code: 'remote_empty', message: expect.stringContaining('merge creates main') },
+      ]);
+      // Not stored: a read has no warnings.
+      expect(mdb.repos.repos.get(empty.body.id)).not.toHaveProperty('warnings');
+
+      const trunk = await post({ name: 'trunk', remote: 'https://git.example/trunk.git' });
+      expect(trunk.body).toMatchObject({ default_branch: 'trunk', merge_to: 'trunk' });
+      expect(trunk.body.warnings).toBeUndefined();
+
+      const missing = await post({ name: 'dev', remote: 'https://git.example/dev-only.git', default_branch: 'main' });
+      expect(missing.body.default_branch).toBe('main');
+      expect(missing.body.warnings).toEqual([
+        { code: 'branch_missing', message: expect.stringContaining('no main branch (it has dev)') },
+      ]);
+      const ref = await post({ name: 'docs', role: 'reference', remote: 'https://git.example/empty.git' });
+      expect(ref.body.warnings?.[0]?.message).toMatch(/runs see an empty directory/);
+
+      // An unreachable remote: added, no warning, default main; ssh remotes are not checked.
+      const down = await post({ name: 'down', remote: 'https://git.example/down.git' });
+      expect([down.status, down.body.default_branch, down.body.warnings]).toEqual([201, 'main', undefined]);
+      const before = seen.length;
+      expect((await post({ name: 'ssh', remote: 'git@host.example:me/app.git' })).status).toBe(201);
+      expect(seen.length).toBe(before);
+      // No credential is sent to a remote that is not the provider's and has none of its own.
+      expect(seen.every((s) => s.username === '')).toBe(true);
+
+      // Changing the merge branch to one the remote lacks warns too.
+      const patched = await app2.inject({
+        method: 'PATCH',
+        url: '/api/v1/projects/sync-music/repos/trunk',
+        headers: { authorization: `Bearer ${owner}` },
+        payload: { merge_to: 'release' },
+      });
+      expect((patched.json() as Repo).warnings?.[0]).toMatchObject({ code: 'branch_missing' });
+    } finally {
+      await app2.close();
+    }
+  });
+});

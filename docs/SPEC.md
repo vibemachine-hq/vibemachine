@@ -248,6 +248,10 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 `id, project_id, name, role (workspace|code|reference), remote (provider ref or URL), path (relative mount path in
 the workspace; workspace repo = "."), default_branch, readonly (bool), push_allow[] (remote names), push_deny[],
 agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_branch), provider_access (bool, read-only)`.
+- Remote check on add/change (task VM-69): for an http(s) remote the master runs `git ls-remote --symref` (the repo's
+  own credential, or the provider's for provider refs; 15 s; failures add nothing). Without `default_branch` the
+  remote's HEAD branch is used (else `main`). The answer carries `warnings` (never stored): `remote_empty` or
+  `branch_missing` (the merge branch, for references the default branch); the repo is still saved, the UI shows them.
 - `provider_access` (task 414): the project's runs get git-provider access to the repo (scoped-token grants, provider
   merges with the master's identity, branch protection) only when the provider provisioned it for the project or the
   owner set its remote. A repo a controller adds never has it, and controllers cannot add a repo whose remote the
@@ -583,6 +587,11 @@ of all settings plus the settings sections, and jump to the platform or project 
 1. Scheduler picks a project (§7) and a node (§8) and an account (§9); creates run `queued`.
 2. Node prepares the **workspace**: per-project volume on the node; clone/fetch every repo; checkout
    `vibem/run-<id>` from `merge_to` (rebased on latest); reference repos at the pinned ref.
+   *Empty remotes (task VM-69):* a code/workspace repo whose remote has no `merge_to` yet (empty, or the branch not
+   created) starts on an **unborn** run branch (base `''`, no parent commit): the agent's first commit is the root,
+   commits/changed paths count from nothing, and the merge creates `merge_to` at the run branch (node merge, built-in
+   server, Gitea: branch created from the head). A reference repo whose branch is missing leaves its directory empty.
+   Both are `warn` workspace steps in the run log (output = the notes) and a "Workspace notes" section of the prompt.
 3. Node builds/pulls the project run image (cached by Dockerfile hash, built natively for the node arch). Task 34:
    the context is the workspace's `.vibemachine/` directory; the cache key is 16 hex chars of sha256 over the base
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+

@@ -13,6 +13,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from '../git/providers.js';
 import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
+import type { RemoteInfo } from '../git/poll.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
   checkMirrorCredentials,
@@ -35,6 +36,46 @@ export interface RepoServiceOptions {
   log?: (msg: string) => void;
   /** Vault lookup for `credential` (task 332); without it the name is not checked. */
   secrets?: SecretLookup;
+  /**
+   * What a remote has (task VM-69: default branch from its HEAD, warnings for an empty remote or a missing branch);
+   * null when it cannot be read (ssh, no access, unreachable). `credential` is the repo's vault secret name;
+   * `provider` = the remote came from a provider ref (the provider's credential may be used).
+   */
+  inspectRemote?: (input: {
+    projectId: string;
+    remote: string;
+    credential: string | null;
+    provider: boolean;
+  }) => Promise<RemoteInfo | null>;
+}
+
+type RepoWarning = NonNullable<Repo['warnings']>[number];
+
+/** Warnings for a repo whose remote lacks what runs need (task VM-69). */
+export function remoteWarnings(
+  info: RemoteInfo | null,
+  repo: Pick<Repo, 'role' | 'default_branch' | 'merge_to'>,
+): RepoWarning[] {
+  if (!info) return [];
+  if (Object.keys(info.heads).length === 0) {
+    return [
+      {
+        code: 'remote_empty',
+        message:
+          repo.role === 'reference'
+            ? 'the remote is empty: runs see an empty directory until it has a ' + repo.default_branch + ' branch'
+            : `the remote is empty: the first run starts without history and its merge creates ${repo.merge_to}`,
+      },
+    ];
+  }
+  const branch = repo.role === 'reference' ? repo.default_branch : repo.merge_to;
+  if (info.heads[branch]) return [];
+  return [
+    {
+      code: 'branch_missing',
+      message: `the remote has no ${branch} branch (it has ${Object.keys(info.heads).slice(0, 5).join(', ')}): ${repo.role === 'reference' ? 'runs see an empty directory' : `the first run starts without history and its merge creates ${branch}`}`,
+    },
+  ];
 }
 
 type RepoCreateInput = ResolvedRepoInput<Omit<RepoCreate, 'role'>> & { role?: RepoCreate['role'] };
@@ -92,7 +133,13 @@ export class RepoService {
     const git = this.git(project.id);
     await refuseProviderRemote(input.remote, actor, git);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
+    const given = input.remote;
     if (input.remote) input = { ...input, remote: await resolveProviderRef(input.remote, this.refProvider(project)) };
+    // An existing remote: its HEAD names the default branch when none was given (task VM-69).
+    const info = input.remote
+      ? await this.inspect(project, input.remote, input.credential ?? null, input.remote !== given)
+      : null;
+    if (info?.head && input.default_branch === undefined) input = { ...input, default_branch: info.head };
     const provision = !input.remote && git.capabilities.repos;
     // Row first (name/path reserved), then the provider; a provider failure removes the row again. Provider access
     // (run tokens, provider merges) only for repos the provider provisions or the owner points at (task 414).
@@ -127,14 +174,27 @@ export class RepoService {
         summary: `repo ${saved.name} (${saved.role}) added to ${project.name}${provision ? ' and created in the git provider' : ''}`,
         data: { repo: saved, provisioned: provision },
       });
-      return saved;
+      const warnings = remoteWarnings(info, saved);
+      return warnings.length ? { ...saved, warnings } : saved;
     });
+  }
+
+  /** {@link RepoServiceOptions.inspectRemote}, never throwing (a check that fails adds nothing). */
+  private async inspect(
+    project: Project,
+    remote: string,
+    credential: string | null,
+    provider: boolean,
+  ): Promise<RemoteInfo | null> {
+    if (!this.opts.inspectRemote) return null;
+    return this.opts.inspectRemote({ projectId: project.id, remote, credential, provider }).catch(() => null);
   }
 
   async update(project: Project, repo: Repo, patch: ResolvedRepoInput<RepoPatch>, actor: string): Promise<Repo> {
     const others = this.repos.list(project.id).filter((r) => r.id !== repo.id);
     const values = stripUndefined(patch);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
+    const given = values.remote;
     if (values.remote) values.remote = await resolveProviderRef(values.remote, this.refProvider(project));
     if (values.name !== undefined && values.name !== repo.name) this.checkName(values.name, others);
     if (values.path !== undefined && values.path !== repo.path) {
@@ -176,6 +236,17 @@ export class RepoService {
       void protectRepoBranches(this.git(result.project_id), result).catch((err: unknown) =>
         this.opts.log?.(`branch protection of ${result.name} failed: ${(err as Error).message}`),
       );
+    }
+    // A changed remote or branch: say what the remote lacks (task VM-69).
+    if (result.remote && fields.some((f) => f === 'default_branch' || f === 'merge_to' || f === 'remote')) {
+      const info = await this.inspect(
+        project,
+        result.remote,
+        result.credential,
+        given !== undefined && values.remote !== given,
+      );
+      const warnings = remoteWarnings(info, result);
+      if (warnings.length) return { ...result, warnings };
     }
     return result;
   }

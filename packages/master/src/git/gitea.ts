@@ -308,7 +308,7 @@ export class GiteaProvider implements GitProvider {
         body: { new_branch_name: input.base, old_branch_name: input.head },
       });
       if (input.deleteHead) await this.request('DELETE', `${repo}/branches/${enc(input.head)}`, { allow: [404] });
-      return { status: 'fast_forward', ...(tips[1] ? { sha: tips[1] } : {}) };
+      return { status: 'fast_forward', sha: tips[1] || null };
     }
     if (tips[0] && tips[0] === tips[1]) return { status: 'up_to_date' };
     const created = await this.request<{ number?: number; message?: string }>('POST', `${repo}/pulls`, {

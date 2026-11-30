@@ -144,7 +144,25 @@ export class RemotePoller {
  * without the host's config or terminal prompts; http(s) transports only.
  */
 export const gitLsRemote: LsRemote = (url, credential) =>
-  new Promise((resolve, reject) => {
+  lsRemote(url, credential, ['--heads', url], 60_000).then(({ heads }) => heads);
+
+/** What a remote has (task VM-69): its branch heads and the branch its HEAD points at (null: none or empty). */
+export interface RemoteInfo {
+  head: string | null;
+  heads: RemoteHeads;
+}
+
+/** `git ls-remote --symref <url> HEAD refs/heads/*` (http(s) only, like {@link gitLsRemote}; 15 s). */
+export const gitRemoteInfo = (url: string, credential: { username: string; password: string }): Promise<RemoteInfo> =>
+  lsRemote(url, credential, ['--symref', url, 'HEAD', 'refs/heads/*'], 15_000);
+
+function lsRemote(
+  url: string,
+  credential: { username: string; password: string },
+  args: string[],
+  timeout: number,
+): Promise<RemoteInfo> {
+  return new Promise((resolve, reject) => {
     execFile(
       'git',
       [
@@ -159,8 +177,7 @@ export const gitLsRemote: LsRemote = (url, credential) =>
         '-c',
         `credential.helper=!f() { test "$1" = get || exit 0; echo "username=$VIBEM_POLL_USER"; echo "password=$VIBEM_POLL_PASS"; }; f`,
         'ls-remote',
-        '--heads',
-        url,
+        ...args,
       ],
       {
         env: {
@@ -172,7 +189,7 @@ export const gitLsRemote: LsRemote = (url, credential) =>
           VIBEM_POLL_USER: credential.username,
           VIBEM_POLL_PASS: credential.password,
         },
-        timeout: 60_000,
+        timeout,
         maxBuffer: 8 * 1024 * 1024,
       },
       (err, stdout, stderr) => {
@@ -187,11 +204,15 @@ export const gitLsRemote: LsRemote = (url, credential) =>
           return;
         }
         const heads: RemoteHeads = {};
+        let head: string | null = null;
         for (const line of stdout.split('\n')) {
           const m = /^([0-9a-f]{40,64})\trefs\/heads\/(.+)$/.exec(line.trim());
           if (m) heads[m[2]!] = m[1]!;
+          const sym = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line.trim());
+          if (sym) head = sym[1]!;
         }
-        resolve(heads);
+        resolve({ head: head && heads[head] ? head : null, heads });
       },
     );
   });
+}

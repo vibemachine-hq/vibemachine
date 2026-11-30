@@ -155,6 +155,7 @@ import {
   parseCredential,
   reconcileBranchProtection,
   RemotePoller,
+  gitRemoteInfo,
   type LsRemote,
   remoteCredentialsEnv,
   type GitProvider,
@@ -278,6 +279,8 @@ export interface AppDeps {
   webRoot?: string | null;
   /** `git ls-remote` of generic remotes (poller, `POST /git/test`); a fake in tests (task 324). */
   lsRemote?: LsRemote;
+  /** What a repo's remote has on add/change (task VM-69); a fake in tests. */
+  remoteInfo?: typeof gitRemoteInfo;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
   /** The Telegram Bot API (task 88); fetch by default, a fake in tests. */
@@ -354,6 +357,7 @@ export async function buildApp({
   scheduler: schedulerEnabled = false,
   webRoot = null,
   lsRemote,
+  remoteInfo,
   pushTransport,
   telegramApi,
   ntfyTransport,
@@ -1588,6 +1592,18 @@ export async function buildApp({
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
+          // Default branch and warnings from the remote (task VM-69): http(s) only, the repo's own credential, or the
+          // provider's for remotes given as a provider ref.
+          inspectRemote: async ({ projectId, remote, credential, provider }) => {
+            if (!/^https?:\/\//i.test(remote)) return null;
+            const cred =
+              credential && secretVault?.get(credential)
+                ? parseCredential(secretVault.reveal(credential))
+                : provider
+                  ? ((await projectGit.forProject(projectId).gitCredential?.()) ?? null)
+                  : null;
+            return (remoteInfo ?? gitRemoteInfo)(remote, cred ?? { username: '', password: '' });
+          },
         });
         registerRepoRoutes(
           api,
