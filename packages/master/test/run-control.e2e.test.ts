@@ -244,6 +244,9 @@ describe('thermal policy (task VM-3)', () => {
       await agent.beat(agent.ws);
       await until(() => ((w.db.repos.runs.get(run.id) as Run).control?.cpus === cpus ? true : null));
       expect(calls).toContain(`update ${JSON.stringify({ cpus })}`);
+      // End the session before the world closes (its spool must be quiet).
+      await w.api('POST', `/runs/${run.id}/stop`, { kill: true });
+      await w.waitEnded(run.id);
     },
   );
 });
