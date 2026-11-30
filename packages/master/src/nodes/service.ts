@@ -1771,17 +1771,16 @@ export function routeSettings(input: NodePatch): PatchInput {
 /** Effective settings that a patch changed, key → from/to (the `node.updated` audit, task VM-134). */
 function settingChanges(before: Node, after: Node): Record<string, { from: unknown; to: unknown }> {
   const out: Record<string, { from: unknown; to: unknown }> = {};
-  const keys = new Set([...Object.keys(before.effective_settings), ...Object.keys(after.effective_settings)]);
-  for (const k of keys) {
+  const [effA, effB] = [before.effective_settings ?? {}, after.effective_settings ?? {}];
+  for (const k of new Set([...Object.keys(effA), ...Object.keys(effB)])) {
     if (k === 'status') continue;
-    const a = before.effective_settings[k];
-    const b = after.effective_settings[k];
-    if (JSON.stringify(a) !== JSON.stringify(b)) out[k] = { from: a ?? null, to: b ?? null };
+    if (JSON.stringify(effA[k]) !== JSON.stringify(effB[k])) out[k] = { from: effA[k] ?? null, to: effB[k] ?? null };
   }
   // A setting set to its default value changes nothing effective but is still the owner's edit.
-  for (const k of new Set([...Object.keys(before.settings), ...Object.keys(after.settings)])) {
-    if (!(k in out) && JSON.stringify(before.settings[k]) !== JSON.stringify(after.settings[k])) {
-      out[k] = { from: before.settings[k] ?? null, to: after.settings[k] ?? null };
+  const [setA, setB] = [before.settings ?? {}, after.settings ?? {}];
+  for (const k of new Set([...Object.keys(setA), ...Object.keys(setB)])) {
+    if (!(k in out) && JSON.stringify(setA[k]) !== JSON.stringify(setB[k])) {
+      out[k] = { from: setA[k] ?? null, to: setB[k] ?? null };
     }
   }
   if (before.name !== after.name) out.name = { from: before.name, to: after.name };

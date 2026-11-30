@@ -241,3 +241,101 @@ describe('GET /nodes/:id runs_resources (task 277)', () => {
     expect(list.items[0]!.runs_resources?.active_runs).toBe(2);
   });
 });
+
+describe('PATCH /nodes/:id settings (task VM-134)', () => {
+  it('routes catalog keys to their fields, merges stored ones, null resets, and audits node.updated', async () => {
+    const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    db.repos.nodes.recordHeartbeat(node.id, { at: new Date().toISOString(), ...PI });
+    const set = await patch(node.id, {
+      settings: {
+        'reserve.memory_mb': 1024,
+        'per_run_max.cpus': 2,
+        max_runs: 3,
+        labels: { gpu: 'yes' },
+        work_windows: ['Mon-Fri 09:00-18:00'],
+        'runs.swap_mb': 512,
+        'runtime.allowed_modes': ['dev', 'test'],
+        'maintenance.prune_window': 'Sun 03:00-04:00',
+      },
+    });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect(set.body.resources).toEqual({ reserve: { memory_mb: 1024 }, limits_per_run_max: { cpus: 2 } });
+    expect(set.body.capacity.max_runs).toBe(3);
+    expect(set.body.labels).toEqual({ gpu: 'yes' });
+    expect(set.body.work_windows).toEqual(['Mon-Fri 09:00-18:00']);
+    expect(set.body.settings).toEqual({
+      'runs.swap_mb': 512,
+      'runtime.allowed_modes': ['dev', 'test'],
+      'maintenance.prune_window': 'Sun 03:00-04:00',
+    });
+    expect(set.body.effective_settings).toMatchObject({
+      'reserve.memory_mb': 1024,
+      'allocatable.memory_mb': 8064 - 1024,
+      'per_run_max.cpus': 2,
+      'per_run_default.cpus': 2,
+      'runs.swap_mb': 512,
+      'runs.cpu_shares': 256,
+      max_runs: 3,
+    });
+    const audit = db.repos.events.list({ type: 'node.updated' });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.actor).toBe('owner');
+    expect((audit[0]!.data as { fields: string[] }).fields.sort()).toEqual(
+      [
+        'allocatable.memory_mb',
+        'labels',
+        'maintenance.prune_window',
+        'max_runs',
+        'per_run_default.cpus',
+        // Derived values that followed the reserve are audited too.
+        'per_run_default.memory_mb',
+        'per_run_max.cpus',
+        'per_run_max.memory_mb',
+        'reserve.memory_mb',
+        'runs.swap_mb',
+        'runtime.allowed_modes',
+        'work_windows',
+      ].sort(),
+    );
+    // null returns a key to its default; capacity keys get the catalog default.
+    const reset = await patch(node.id, { settings: { 'runs.swap_mb': null, max_runs: null, labels: null } });
+    expect(reset.body.settings).toEqual({
+      'runtime.allowed_modes': ['dev', 'test'],
+      'maintenance.prune_window': 'Sun 03:00-04:00',
+    });
+    expect(reset.body.capacity.max_runs).toBe(1);
+    expect(reset.body.labels).toEqual({});
+    // Nothing effective changed → no audit entry.
+    await patch(node.id, { settings: { 'runs.cpu_shares': null } });
+    expect(db.repos.events.list({ type: 'node.updated' })).toHaveLength(2);
+  });
+
+  it('refuses unknown keys, bad values and values beyond the node ceilings or totals', async () => {
+    const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    db.repos.nodes.recordHeartbeat(node.id, { at: new Date().toISOString(), ...PI });
+    const bad = async (settings: object) => {
+      const res = await patch(node.id, { settings });
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      return res.body.error!.message;
+    };
+    expect(await bad({ nope: 1 })).toBe('nope is not a node setting');
+    expect(await bad({ 'runs.oom_score_adj': -5 })).toBe('runs.oom_score_adj must be at least 0');
+    expect(await bad({ thermal_policy: 'melt' })).toBe('thermal_policy must be one of throttle, refuse, off');
+    expect(await bad({ status: 'cordoned' })).toContain('cordon');
+    expect(await bad({ 'maintenance.prune_window': 'weekly' })).toContain('expected [days ]HH:MM-HH:MM');
+    expect(await bad({ 'disk.gc_target_pct': 95 })).toBe(
+      'disk.gc_target_pct (95) must be below disk.gc_threshold_pct (90)',
+    );
+    expect(await bad({ 'per_run_default.memory_mb': 9000 })).toBe(
+      'per_run_default.memory_mb (9000) exceeds the per-run max (7258)',
+    );
+    expect(await bad({ 'runtime.docker_in_run_max_mb': 9000 })).toBe(
+      'runtime.docker_in_run_max_mb (9000) exceeds allocatable.memory_mb (7258)',
+    );
+    expect(await bad({ 'disk.images_budget_gb': 500 })).toBe(
+      'disk.images_budget_gb (500) exceeds allocatable.disk_gb (437)',
+    );
+    expect(await bad({ 'allocatable.cpus': 8 })).toBe('allocatable.cpus (8) exceeds the node total (4)');
+    expect(db.repos.events.list({ type: 'node.updated' })).toHaveLength(0);
+  });
+});

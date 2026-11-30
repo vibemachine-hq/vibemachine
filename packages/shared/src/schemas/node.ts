@@ -377,11 +377,11 @@ export const Node = named(
     effective_resources: NodeEffectiveResources,
     /**
      * Owner-set node settings (task VM-134): catalog key → value for the keys without a node field of their own
-     * (`NODE_SETTINGS` with storage `settings`); absent keys use their default.
+     * (`NODE_SETTINGS` with storage `settings`); absent keys use their default. Optional for older masters.
      */
-    settings: NodeSettings,
+    settings: NodeSettings.optional(),
     /** Effective value of every catalog key (stored settings, resources, capacity, labels, …; task VM-134). */
-    effective_settings: NodeEffectiveSettings,
+    effective_settings: NodeEffectiveSettings.optional(),
     devices: z.array(Device),
     /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests

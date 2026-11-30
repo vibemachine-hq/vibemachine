@@ -153,3 +153,23 @@ describe('node disk monitor (task 132)', () => {
     expect(items().filter((i) => i.status === 'open')).toHaveLength(1);
   });
 });
+
+describe('GC target of the node settings (task VM-134)', () => {
+  it('the target share of the budget, lower by what images/caches hold above their budgets', async () => {
+    const { effectiveNodeResources } = await import('@vibem/shared');
+    const { gcTargetMb } = await import('./disk.js');
+    const hb = {
+      disk: { total_mb: 100_000, free_mb: 50_000 },
+      disk_usage: { measured_at: '', images_mb: 6144, caches_mb: 1024, workspaces_mb: 0, total_mb: 8000 },
+    };
+    const node = (settings: Record<string, unknown>) => ({
+      settings,
+      last_heartbeat: hb,
+      effective_resources: effectiveNodeResources({ allocatable: { disk_gb: 10 } }, hb, settings),
+    });
+    expect(gcTargetMb(node({}))).toBe(8192);
+    expect(gcTargetMb(node({ 'disk.gc_target_pct': 50 }))).toBe(5120);
+    // Images 6144 MB over 80 % of a 5 GB budget (4096 MB) → 2048 MB more to free: 8000 − 2048.
+    expect(gcTargetMb(node({ 'disk.images_budget_gb': 5 }))).toBe(5952);
+  });
+});

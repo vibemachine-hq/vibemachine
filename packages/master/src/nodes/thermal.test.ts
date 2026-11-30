@@ -83,3 +83,14 @@ describe('thermal policy (task VM-3)', () => {
     expect(t.events.at(-1)!.summary).toBe('node pi cooled down (74 °C); CPU restored for R4 4 CPUs');
   });
 });
+
+describe('thermal policy setting (task VM-134)', () => {
+  it('only throttle lowers CPU; refuse and off end an episode and never start one', () => {
+    expect(thermalState(NODE, hb(85), false)).toBe('hot');
+    const refuse = { ...NODE, settings: { thermal_policy: 'refuse' } } as Node;
+    expect(thermalState(refuse, hb(85), false)).toBe('same');
+    expect(thermalState(refuse, hb(85), true)).toBe('cool');
+    const off = { ...NODE, settings: { thermal_policy: 'off' } } as Node;
+    expect(thermalState(off, hb(95, '0x4'), false)).toBe('same');
+  });
+});

@@ -99,6 +99,25 @@ describe('DockerRuntime.createBody (task 36)', () => {
     expect(plain.HostConfig).not.toHaveProperty('CpuShares');
   });
 
+  it('node settings (task VM-134): swap on top of the memory limit, DNS servers and extra hosts; none by default', () => {
+    const body = rt.createBody({
+      ...spec,
+      limits: { ...spec.limits, swapMb: 512 },
+      dns: ['10.0.1.53'],
+      extraHosts: ['gitea.example.com:10.0.1.5'],
+    }) as unknown as CreateBody;
+    expect(body.HostConfig).toMatchObject({
+      Memory: 1024 * 1024 * 1024,
+      MemorySwap: 1536 * 1024 * 1024,
+      Dns: ['10.0.1.53'],
+      ExtraHosts: ['gitea.example.com:10.0.1.5'],
+    });
+    const plain = rt.createBody(spec) as unknown as CreateBody;
+    expect(plain.HostConfig).toMatchObject({ MemorySwap: 1024 * 1024 * 1024 });
+    expect(plain.HostConfig).not.toHaveProperty('Dns');
+    expect(plain.HostConfig).not.toHaveProperty('ExtraHosts');
+  });
+
   it('sets limits, labels, mounts and keeps the run off the host network', () => {
     const body = rt.createBody(spec) as unknown as CreateBody;
     expect(body.Cmd).toEqual(['claude', '-p', 'hi']);

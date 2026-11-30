@@ -178,13 +178,17 @@ export class DockerRuntime implements Runtime {
       AttachStderr: true,
       HostConfig: {
         Memory: memory,
-        MemorySwap: memory,
+        // Swap on top of the memory limit only when the node allows it (`runs.swap_mb`, task VM-134).
+        MemorySwap: memory + Math.max(0, Math.round(spec.limits?.swapMb ?? 0)) * MB,
         NanoCpus: Math.round((spec.limits?.cpus ?? d.cpus) * 1e9),
         PidsLimit: spec.limits?.pids ?? d.pids,
         // Runs yield to the host under pressure (task VM-130): killed first by the OOM killer, lower CPU weight.
         ...(spec.limits?.oomScoreAdj !== undefined ? { OomScoreAdj: spec.limits.oomScoreAdj } : {}),
         ...(spec.limits?.cpuShares !== undefined ? { CpuShares: spec.limits.cpuShares } : {}),
         NetworkMode: network,
+        // DNS servers and extra /etc/hosts entries of the node's settings (task VM-134).
+        ...(spec.dns?.length ? { Dns: [...spec.dns] } : {}),
+        ...(spec.extraHosts?.length ? { ExtraHosts: [...spec.extraHosts] } : {}),
         Init: true,
         // No capabilities for the image's non-root user; an explicit root run keeps only what package managers need.
         // An owner's root terminal (task 533) keeps Docker's default set so apt/dpkg/su work in its root shell.

@@ -1,7 +1,14 @@
 import type { InventoryContainer, InventoryImage, InventoryVolume, Job, NodeInventory } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
-import { planPrune, pruneRunner, type PruneParams } from './prune.js';
+import {
+  planPrune,
+  pruneRunner,
+  prunesDue,
+  scheduledPruneParams,
+  SCHEDULED_PRUNE_GAP_MS,
+  type PruneParams,
+} from './prune.js';
 
 const T = '2026-11-25T10:00:00.000Z';
 const own = (project: string | null, kind: string | null, managed = true) => ({ managed, project_id: project, kind });
@@ -151,6 +158,33 @@ describe('docker prune (task 247)', () => {
         'vibem-project-shop:k0',
       ]);
       expect(applied.failed).toEqual([expect.objectContaining({ name: 'dd', error: 'conflict: image is in use' })]);
+    });
+  });
+});
+
+describe('scheduled prune (task VM-134)', () => {
+  // 2026-11-29 is a Sunday.
+  const sunday3am = Date.parse('2026-11-29T03:30:00.000Z');
+  const nodes = [
+    { id: 'a', status: 'ready' as const, settings: { 'maintenance.prune_window': 'Sun 03:00-04:00' } },
+    { id: 'b', status: 'ready' as const, settings: {} },
+    { id: 'c', status: 'cordoned' as const, settings: { 'maintenance.prune_window': 'Sun 03:00-04:00' } },
+  ];
+  it('ready nodes inside their window, at most once per day', () => {
+    expect(prunesDue(nodes, sunday3am, 'UTC', new Map())).toEqual(['a']);
+    expect(prunesDue(nodes, sunday3am, 'UTC', new Map([['a', sunday3am - 600_000]]))).toEqual([]);
+    expect(prunesDue(nodes, sunday3am, 'UTC', new Map([['a', sunday3am - SCHEDULED_PRUNE_GAP_MS]]))).toEqual(['a']);
+    expect(prunesDue(nodes, sunday3am + 3600_000, 'UTC', new Map())).toEqual([]);
+    expect(prunesDue(nodes, sunday3am - 86_400_000, 'UTC', new Map())).toEqual([]);
+  });
+  it('removes stopped containers and unused images for real, never volumes', () => {
+    expect(scheduledPruneParams('a')).toEqual({
+      node_id: 'a',
+      project_id: null,
+      containers: true,
+      images: true,
+      volumes: false,
+      dry_run: false,
     });
   });
 });

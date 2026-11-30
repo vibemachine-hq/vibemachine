@@ -508,6 +508,8 @@ export class RunExecutor {
     provider: string,
     /** The data-dir version on the session's PATH (current or a project pin). */
     sessionTool?: string,
+    /** The run's image when the node's settings override it (task VM-134). */
+    image: string = this.opts.image,
   ): Promise<{
     image_digest: string | null;
     cli_version: string | null;
@@ -517,7 +519,7 @@ export class RunExecutor {
       sessionTool !== undefined
         ? Promise.resolve(sessionTool)
         : this.opts.dataDir.currentTool?.(provider).catch(() => undefined),
-      this.opts.imageInfo?.(this.opts.image).catch(() => undefined),
+      this.opts.imageInfo?.(image).catch(() => undefined),
     ]);
     const fromImage = info ? imageCliVersion(info.labels, provider) : null;
     return {
@@ -1498,7 +1500,7 @@ export class RunExecutor {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
         return;
       }
-      const stamps = this.versionStamps(run.provider, session.tools[run.provider]);
+      const stamps = this.versionStamps(run.provider, session.tools[run.provider], run.image);
       const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
       // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
       const dockerMounts: PreparedWorkspace['mounts'] = [];
@@ -1538,10 +1540,12 @@ export class RunExecutor {
           });
         }
       }
-      begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${this.opts.image}`);
+      // A run image of the node's settings (task VM-134) replaces the node's own.
+      const image = run.image ?? this.opts.image;
+      begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
       entry.handle = await runtime.start({
         runId: run.id,
-        image: this.opts.image,
+        image,
         argv: command.argv,
         // Later layers win: workspace git env < node data dir < master env (secrets) < MCP server env < network < the
         // CLI's own. Secrets travel apart from Env (task 252); a key a later layer sets is left to that layer. The MCP
@@ -1565,9 +1569,13 @@ export class RunExecutor {
           cpus: run.resources.cpus,
           pids: run.resources.pids,
           ...(run.resources.disk_gb ? { diskGb: run.resources.disk_gb } : {}),
-          // Runs die first under host pressure and yield CPU to the host, master and node (task VM-130).
-          ...runPressureLimits(run.resources.mem_limit_mb),
+          // Runs die first under host pressure and yield CPU to the host, master and node (task VM-130), as the
+          // node's settings say (task VM-134).
+          ...runPressureLimits(run.resources.mem_limit_mb, run.resources),
+          ...(run.resources.swap_mb ? { swapMb: run.resources.swap_mb } : {}),
         },
+        ...(run.dns?.length ? { dns: run.dns } : {}),
+        ...(run.extra_hosts?.length ? { extraHosts: run.extra_hosts } : {}),
         labels: {
           'vibem.run': run.id,
           'vibem.project': run.project_id,
@@ -1591,7 +1599,7 @@ export class RunExecutor {
         status: 'running',
         at: new Date(this.now()).toISOString(),
         // A host run has no image (task 467).
-        image: entry.host ? 'host' : this.opts.image,
+        image: entry.host ? 'host' : image,
         ...(await stamps),
         vibem_cli: session.cli ?? null,
         ...(contextSections ? { context: contextSections } : {}),

@@ -165,7 +165,8 @@ export function hostUnitArgs(
   const l = spec.limits ?? {};
   if (l.memoryMb) {
     prop(`MemoryMax=${Math.floor(l.memoryMb)}M`);
-    prop('MemorySwapMax=0');
+    // Swap only as far as the node allows (`runs.swap_mb`, task VM-134).
+    prop(l.swapMb ? `MemorySwapMax=${Math.floor(l.swapMb)}M` : 'MemorySwapMax=0');
   }
   if (l.memoryHighMb) prop(`MemoryHigh=${Math.floor(l.memoryHighMb)}M`);
   if (l.cpus) prop(`CPUQuota=${Math.round(l.cpus * 100)}%`);
