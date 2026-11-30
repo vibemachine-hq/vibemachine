@@ -25,6 +25,7 @@ import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { HealthItems } from '../inbox/health.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { PACKAGES_PROTOCOL } from '../nodes/service.js';
@@ -161,6 +162,10 @@ export function packageSyncRunner(deps: PackageJobDeps): JobRunner {
       const where = p.scope === 'shared' ? 'shared' : `project ${p.project_id}`;
       if (p.installed.length) log(`${where}: installed ${p.installed.join(', ')}`);
       if (p.removed.length) log(`${where}: removed ${p.removed.join(', ')}`);
+      // Installed now or no longer wanted: an open failure item of the package has nothing left to say (VM-166).
+      const health = new HealthItems({ repos: deps.repos, events: deps.events });
+      for (const attr of p.installed) health.resolve(packageKey(attr, node.id, p), `${attr} is installed`);
+      for (const attr of p.removed) health.resolve(packageKey(attr, node.id, p), `${attr} was removed`);
       for (const f of p.failed) {
         log(`${where}: ${f.attr} failed: ${f.error}`);
         failed(deps, node, p, f.attr, f.error);
@@ -185,29 +190,25 @@ export function packageGcRunner(deps: Pick<PackageJobDeps, 'nodes'>): JobRunner 
   };
 }
 
+/** Key of a package's "install failed" health item: per attribute, node and profile (task VM-166). */
+export const packageKey = (attr: string, nodeId: string, p: { project_id?: string | null }) =>
+  `package:${attr}@${nodeId}@${p.project_id ?? 'shared'}`;
+
 function failed(deps: PackageJobDeps, node: Node, p: NodeProfile, attr: string, why: string): void {
   const project = p.project_id ? deps.repos.projects.get(p.project_id) : undefined;
   const title = `Package install failed: ${attr} on ${node.name}${project ? ` (${project.slug})` : ''}`;
   if (deps.repos.inbox.list({ status: 'open' }).some((i) => i.title === title)) return;
   const list = project ? `packages.project of ${project.slug}` : 'packages.shared';
-  const item = deps.repos.inbox.create({
+  new HealthItems({ repos: deps.repos, events: deps.events }).raise({
+    key: packageKey(attr, node.id, p),
     project_id: project?.id ?? null,
-    type: 'node',
+    node_id: node.id,
     title,
     context:
       `Installing the Nix package \`${attr}\` (${list}) on ${node.name} failed: ${why.slice(0, 1500)}. Check the ` +
       `attribute name (\`vibem pkg search\`), remove it (\`vibem pkg rm ${attr}${project ? ` -p ${project.slug}` : ''}\`) ` +
-      `or retry with \`vibem pkg sync\`.`,
-    urgency: 'normal',
-    created_by: 'system',
-  });
-  deps.events?.publish({
-    type: 'inbox.created',
-    actor: 'system',
-    node_id: node.id,
-    ...(project ? { project_id: project.id } : {}),
-    summary: title,
-    data: item as unknown as JsonObject,
+      `or retry with \`vibem pkg sync\`.` +
+      '\n\nThis item resolves itself when a later sync installs or removes it.',
   });
 }
 

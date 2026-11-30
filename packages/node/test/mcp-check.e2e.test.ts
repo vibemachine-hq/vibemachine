@@ -102,6 +102,7 @@ describe('MCP checks on nodes (task 137)', () => {
       { name: 'sentry', ok: false, tools: [], schema_tokens: 0, ms: 50, error: 'npm ERR! 404' },
       { name: 'sentry', ok: false, tools: [], schema_tokens: 0, ms: 50, error: 'npm ERR! 404' },
       { name: 'context7', ok: true, tools: ['resolve', 'docs'], schema_tokens: 800, ms: 400 },
+      { name: 'sentry', ok: true, tools: ['list_issues'], schema_tokens: 600, ms: 700 },
     ];
     const dir = await mkdtemp(join(tmpdir(), 'vibem-mcpcheck-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -160,8 +161,9 @@ describe('MCP checks on nodes (task 137)', () => {
     // Failing twice: one inbox item, the server is left out of runs.
     await call('POST', '/mcp/sentry/check', { node: 'pi' });
     await call('POST', '/mcp/sentry/check', { node: 'pi' });
-    const items = db.repos.inbox.list({ type: 'node' });
+    const items = db.repos.inbox.list({ type: 'health' });
     expect(items.map((i) => i.title)).toEqual(['MCP server sentry fails its check on pi']);
+    expect(items[0]?.dedup_key).toMatch(/^mcp:sentry@/);
     expect(items[0]?.context).toContain('npm ERR! 404');
     await call('POST', '/mcp/context7/check', {});
     expect(await mcpOf()).toMatchObject({ failing: ['sentry'], schema_tokens: 800, unchecked: [] });
@@ -174,5 +176,9 @@ describe('MCP checks on nodes (task 137)', () => {
     expect((await call('PATCH', '/mcp/sentry', { args: ['-y', '@sentry/mcp-server@0.21.0'] })).status).toBe(200);
     expect((await call<McpCheckList>('GET', '/mcp/sentry/checks')).body.checks).toEqual([]);
     expect((await mcpOf()).failing).toEqual([]);
+    // The fixed version passes its check: the health item resolves itself (VM-166).
+    await call('POST', '/mcp/sentry/check', { node: 'pi' });
+    expect(db.repos.inbox.get(items[0]!.id)).toMatchObject({ status: 'resolved' });
+    expect(db.repos.inbox.get(items[0]!.id)?.context).toMatch(/Recovered after .*: the check passes again on pi/);
   });
 });

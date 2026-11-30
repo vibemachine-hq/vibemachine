@@ -41,10 +41,14 @@ import type { Repositories } from '../db/index.js';
 import type { McpServerInput } from '../db/repositories/schedules.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { HealthItems } from '../inbox/health.js';
 import type { JobRunner } from '../jobs/index.js';
 import { ownerKey, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 import { parseMcpImport } from './import.js';
 import type { NodeMcpCheckResult } from '../nodes/service.js';
+
+/** Key of an MCP server's "fails its check" health item on one node (task VM-166). */
+export const mcpCheckKey = (name: string, nodeId: string) => `mcp:${name}@${nodeId}`;
 
 export interface ProjectMcp {
   project_id: string;
@@ -480,24 +484,24 @@ export class McpService {
         summary: `MCP ${name} on ${node.name}: ${res.ok ? `${res.tools.length} tools, ~${res.schema_tokens} tokens` : 'failed'}`,
         data: { name, node_id: node.id, ok: res.ok, tools: res.tools.length, schema_tokens: res.schema_tokens },
       });
-      if (!res.ok && entry.enabled && previous?.ok !== false && this.repos.inbox) {
-        const item = this.repos.inbox.create({
-          project_id: entry.scope === 'project' ? entry.project_id : null,
-          type: 'node',
-          title: `MCP server ${name} fails its check on ${node.name}`,
-          context:
-            `${res.error ?? 'the check failed'}\n\nRuns on ${node.name} do not get this server until a check ` +
-            `passes (\`vibem mcp check ${name} --node ${node.name}\`).` +
-            (skipped.length ? `\n\nLeft out of the check: ${skipped.join(', ')}.` : ''),
-          urgency: 'normal',
-          created_by: 'system',
-        });
-        this.deps.events?.publish({
-          type: 'inbox.created',
-          actor: 'system',
-          summary: item.title,
-          data: item as unknown as JsonObject,
-        });
+      // A health item per server and node (task VM-166): raised when a check starts failing, resolved when one passes.
+      if (this.repos.inbox) {
+        const health = new HealthItems({ repos: { inbox: this.repos.inbox }, events: this.deps.events });
+        const key = mcpCheckKey(name, node.id);
+        if (res.ok) health.resolve(key, `the check passes again on ${node.name}`);
+        else if (entry.enabled && previous?.ok !== false) {
+          health.raise({
+            key,
+            project_id: entry.scope === 'project' ? entry.project_id : null,
+            node_id: node.id,
+            title: `MCP server ${name} fails its check on ${node.name}`,
+            context:
+              `${res.error ?? 'the check failed'}\n\nRuns on ${node.name} do not get this server until a check ` +
+              `passes (\`vibem mcp check ${name} --node ${node.name}\`).` +
+              (skipped.length ? `\n\nLeft out of the check: ${skipped.join(', ')}.` : '') +
+              '\n\nThis item resolves itself when a check passes.',
+          });
+        }
       }
     }
     return this.checks(name);

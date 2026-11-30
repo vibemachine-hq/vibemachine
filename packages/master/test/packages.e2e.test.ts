@@ -295,6 +295,12 @@ describe('Nix packages over the master API (task 298)', () => {
     expect(t.db.repos.inbox.list({ status: 'open' }).filter((i) => i.title.startsWith('Package install'))).toHaveLength(
       1,
     );
+    expect(items[0]).toMatchObject({ type: 'health', dedup_key: expect.stringMatching(/^package:nope@.+@shared$/) });
+    // A sync that installs it resolves the item (VM-166).
+    t.failing.delete('nope');
+    await t.call('POST', '/packages/sync', {});
+    await t.settled();
+    expect(t.db.repos.inbox.get(items[0]!.id)).toMatchObject({ status: 'resolved' });
 
     const gc = await t.call('POST', '/packages/gc', { node: 'pi' });
     expect(gc.status).toBe(202);
