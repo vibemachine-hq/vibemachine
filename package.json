@@ -2,6 +2,16 @@
   "name": "vibemachine",
   "private": true,
   "version": "0.4.0",
+  "description": "Self-hosted platform for autonomous software development by coding agents on your own machines",
+  "author": "VibeMachine contributors <vibemachinehq@gmail.com>",
+  "homepage": "https://github.com/vibemachine-hq/vibemachine",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vibemachine-hq/vibemachine.git"
+  },
+  "bugs": {
+    "email": "vibemachinehq@gmail.com"
+  },
   "type": "module",
   "packageManager": "pnpm@12.23.0",
   "engines": {

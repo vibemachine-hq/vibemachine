@@ -90,9 +90,7 @@ describe('vibem automation', () => {
       timeout_minutes: 20,
       memory_mb: 2048,
     });
-    expect((await vibem(['automation', 'show', scriptRule.id])).out.join('\n')).toContain(
-      'script `scripts/deploy.sh`',
-    );
+    expect((await vibem(['automation', 'show', scriptRule.id])).out.join('\n')).toContain('script `scripts/deploy.sh`');
     expect((await vibem(['automation', 'add', 'x', '--on', 'run.ended', '--do', 'script'])).code).toBe(2);
     await vibem(['automation', 'rm', scriptRule.id]);
     const set = await vibem(['automation', 'set', id, '--disable', '--do', 'start_run', '--mode', 'test']);

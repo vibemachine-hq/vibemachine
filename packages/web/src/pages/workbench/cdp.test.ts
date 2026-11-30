@@ -86,13 +86,9 @@ describe('cdp helpers', () => {
     expect(pages.map((t) => t.id)).toEqual(['A', 'B']);
     const loc = { protocol: 'http:', host: '10.0.1.140:3100' };
     const path = '/api/v1/browsers/01BR/cdp';
-    expect(targetSocketUrl(pages[0]!, path, loc)).toBe(
-      'ws://10.0.1.140:3100/api/v1/browsers/01BR/cdp/devtools/page/A',
-    );
+    expect(targetSocketUrl(pages[0]!, path, loc)).toBe('ws://10.0.1.140:3100/api/v1/browsers/01BR/cdp/devtools/page/A');
     // An unrewritten container address (bug 363) is not used.
-    expect(targetSocketUrl(pages[1]!, path, loc)).toBe(
-      'ws://10.0.1.140:3100/api/v1/browsers/01BR/cdp/devtools/page/B',
-    );
+    expect(targetSocketUrl(pages[1]!, path, loc)).toBe('ws://10.0.1.140:3100/api/v1/browsers/01BR/cdp/devtools/page/B');
     const rewritten = { ...pages[1]!, webSocketDebuggerUrl: 'wss://vm.lan/api/v1/browsers/01BR/cdp/devtools/page/B' };
     expect(targetSocketUrl(rewritten, path, { protocol: 'https:', host: 'vm.lan' })).toBe(
       'wss://vm.lan/api/v1/browsers/01BR/cdp/devtools/page/B',

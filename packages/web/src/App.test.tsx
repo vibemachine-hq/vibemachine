@@ -214,9 +214,7 @@ describe('live events (task 60, 179)', () => {
     expect(domainTypeOf({ type: 'activity', data: null })).toBe('activity');
     expect(domainTypeOf({ type: 'run.started', data: { type: 'x' } })).toBe('run.started');
     expect(eventsUrl({ protocol: 'https:', host: 'vm.lan' }, 42)).toBe('wss://vm.lan/api/v1/events?since_seq=42');
-    expect(eventsUrl({ protocol: 'http:', host: '10.0.1.140:3100' }, null)).toBe(
-      'ws://10.0.1.140:3100/api/v1/events',
-    );
+    expect(eventsUrl({ protocol: 'http:', host: '10.0.1.140:3100' }, null)).toBe('ws://10.0.1.140:3100/api/v1/events');
   });
 });
 

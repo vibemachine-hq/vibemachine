@@ -69,10 +69,7 @@ describe('certificate names from the environment (task VM-81)', () => {
     expect(bareHost('[fd00::5]:3200')).toBe('fd00::5');
     expect(bareHost('fd00::5')).toBe('fd00::5');
     expect(bareHost('  ')).toBeUndefined();
-    expect(certHosts(['Vibem.LAN', '10.0.1.185'], 'http://10.0.1.185:3200')).toEqual([
-      'vibem.lan',
-      '10.0.1.185',
-    ]);
+    expect(certHosts(['Vibem.LAN', '10.0.1.185'], 'http://10.0.1.185:3200')).toEqual(['vibem.lan', '10.0.1.185']);
     expect(certHosts([], undefined)).toEqual([]);
     expect(splitHosts(['vibem.lan', '10.0.1.185', 'fd00::5'])).toEqual({
       dns: ['vibem.lan'],

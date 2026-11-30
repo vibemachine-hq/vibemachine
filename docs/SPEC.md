@@ -6,8 +6,9 @@ the agents that build VibeMachine). The UI is English-only (owner decision).
 ## 1. What it is
 
 VibeMachine is a self-hosted platform for **autonomous software development by AI coding agents** (Claude Code and
-Codex CLI) on a small cluster of the owner's machines. It replaces the current pair *AgentWebUI (web UI) + LegacyAgent
-(bash supervisor + Task Master)* on the owner's Raspberry Pi 5.
+Codex CLI) on a small cluster of the owner's machines — from a single small arm64 board (the reference host is a
+Raspberry Pi 5 with 8 GB) to a few PCs and servers. It replaces the usual pair of a web UI for agent CLIs plus a
+shell supervisor that loops sessions over a task file.
 
 The owner talks to a **controller** (one pinned chat per project + one global). Controllers plan, create and edit
 tasks, change configuration and answer for the owner where allowed. **Runs** (unattended dev / test / merge
@@ -23,9 +24,9 @@ sessions) execute tasks in Docker containers on **nodes**. Everything an agent n
 4. **Token economy**: compact CLI output, task-scoped context assembly, stable prompt prefixes (prompt caching),
    cheaper models for test mode where configured, stall detection, no idle sessions.
 5. **Single owner.** No multi-user model. Auth = owner session + scoped API tokens.
-6. **Written from scratch** (no code copied from AgentWebUI — it is AGPL-3.0). AgentWebUI may be read for ideas and
-   behaviour only. Building blocks are permissive libraries (MIT/Apache/BSD/ISC). VibeMachine's own licence is chosen
-   by the owner (default: keep all deps permissive so any licence stays possible). Third-party code that is copied
+6. **Written from scratch** (no code copied from copyleft projects; AGPL tools may be read for ideas and behaviour
+   only). Building blocks are permissive libraries (MIT/Apache/BSD/ISC). VibeMachine is MIT-licensed (© VibeMachine
+   contributors) and keeps all deps permissive. Third-party code that is copied
    must be permissive and attributed in `THIRD_PARTY.md`.
 
 ### 1.2 Out of scope for v1
@@ -41,7 +42,7 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
 | **Project** | A unit of work: name, N repos, config overrides, tasks, memory, controller, runs. |
 | **Controller** | A pinned, long-lived interactive agent chat. Global (all projects) or per project. |
 | **Run** | One unattended agent session in a container: mode `dev`, `test` or `merge`. |
-| **Chat** | A manual interactive session in a project (like AgentWebUI today). |
+| **Chat** | A manual interactive session in a project (like a chat in an agent web UI). |
 | **Task** | Unit of work in a project backlog. |
 | **Inbox item** | Something that needs the owner: question, approval, blocked, owner task, proposal, limit. |
 | **Account** | A Claude or Codex login (subscription or API key) with its own usage limits. |
@@ -86,13 +87,14 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   bind-mounted at the identical path** (`VIBEM_NODE_DATA_DIR` → `VIBEM_NODE_DATA`), because the Docker daemon resolves
   run-container bind mounts (workspaces, accounts, tools) on the host. `VIBEM_RUN_MASTER_URL` is the master URL run
   containers can reach (the in-process node's own URL is loopback inside the master container); `VIBEM_RUN_IMAGE`
-  picks the run image. `scripts/deploy-dev.sh` sets all of it (node data dir `~/.local/share/vibemachine/node` of the
-  host user) and hands the data volume to that user; `scripts/compose-smoke.sh` proves a mock run end to end.
+  picks the run image. A deploy script sets all of it (`scripts/lib/compose-host.sh`: node data dir e.g.
+  `~/.local/share/vibemachine/node` of the host user) and hands the data volume to that user; `scripts/compose-smoke.sh` proves a mock run end to end.
 - **Native install without Docker** (owner 2026-11-25), §3.4: the same build ships as an installable bundle
   (Node app + systemd units); master and node run as services; runs use the `host` runtime when Docker is absent.
-- During development VibeMachine runs **next to** LegacyAgent and AgentWebUI: own directory, own systemd unit / compose
-  project, own port (default **3100**), own data dir. It must never touch LegacyAgent/AgentWebUI units or project
-  folders it was not given.
+- VibeMachine runs **next to** whatever else the host runs: own directory, own systemd unit / compose project, own
+  port (default **3100**), own data dir. It must never touch other services' units or project folders it was not
+  given. Installation-specific deploy scripts (a dev and a prod instance of one owner, host wrappers) live outside
+  this repo (decision 68).
 
 ### 3.4 Native install, runtimes and root (owner 2026-11-25)
 - **Install**: `install.sh` (or a `.tar.gz` release bundle per arch) installs Node 22 if missing, the VibeMachine app
@@ -219,7 +221,7 @@ through the repository layer in `packages/master/src/db/` (no SQL in routes).
 definition_of_done (text), deleted_at, purge_at`.
 **Task keys**: `key_prefix` is derived from the slug when the project is created (or given explicitly): initials of a
 multi-word slug (`sync-music` → `SM`), else initials of a multi-word / camelCase name (`syncmusic` + "SyncMusic" →
-`SM`), else the first 3 letters (`legacyagent` → `AUT`); it must start with a letter (`P` is prepended otherwise) and
+`SM`), else the first 3 letters (`autopilot` → `AUT`); it must start with a letter (`P` is prepended otherwise) and
 collisions get a number (`SM2`). Tasks get `PREFIX-N` from a per-project counter incremented in the same transaction
 as the insert; numbers are never reused after a delete.
 Creating a project needs only a name. The master derives the slug, creates the repos in the git provider, seeds the
@@ -363,7 +365,7 @@ gpus[]`.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what
-VibeMachine may use on that machine; the rest is reserved for the host (on the Pi: AgentWebUI, LegacyAgent, OS).
+VibeMachine may use on that machine; the rest is reserved for the host (OS and the owner's other services).
 ```yaml
 allocatable:                 # node settings; defaults = totals minus a host reserve
   cpus: 3                    # CPU cores for all VibeMachine containers on the node
@@ -655,7 +657,7 @@ dev run still works); test runs and the owner are not gated.
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):
 1. **Harness** (global prompt, per mode): run protocol, `vibem` usage, commit discipline, test rules, UI testing rules,
-   background-process rules, safety gates. Ported and condensed from LegacyAgent `template/HARNESS.md` (task 44:
+   background-process rules, safety gates. Condensed from an earlier file-based session harness (task 44:
    `packages/master/src/prompts/harness.ts`, ≈ 930 tokens dev, 940 test, 720 merge, 230 controller; a test checks
    that every `vibem` command and option they teach exists and that §16 is covered; global prompts still equal to an
    earlier default are upgraded on master start, owner edits never).
@@ -734,7 +736,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
   fix); only failures after the last hold count again. `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
-- Usage-limit detection from adapter output (structured where available, text fallback like LegacyAgent's
+- Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
 - Spend/credit exhaustion → account `exhausted`, inbox item.
@@ -868,7 +870,7 @@ event's `data.placement`.
 ## 10. Controllers, chats
 - **Project controller**: pinned interactive chat, one per project, runs as a `controller` run on the master node
   (or a configured node) in the project workspace (read-mostly; may edit rules/prompts/docs, not product code unless
-  the owner asks). Built-in role = LegacyAgent skill phases: proposal → setup; roadmap, milestones, tasks, config,
+  the owner asks). Built-in role = skill phases: proposal → setup; roadmap, milestones, tasks, config,
   prompts, priority, pause/resume, answering inbox items with the owner. Token scope `controller:<project>`.
   Implemented (task 76, API.md `/projects/:id/controller`): one pinned controller session per project — a message
   starts an interactive `controller` run (or goes into the running one / resumes an idle one); its session token has
@@ -1031,8 +1033,8 @@ event's `data.placement`.
   (new password on stdin; signs out all browser sessions unless `--keep-sessions`) or `vibem-master token create
   [--name] [--scope]` (prints a token once). Both open the database next to the running master without migrating
   (a schema that does not match the binary is refused) and are recorded in the activity log as actor `admin:local`
-  (`auth.password_reset`, `token.created`). On the dev host, `scripts/install-host-vibem.sh` uses this to install a
-  `vibem` wrapper for the owner's terminal (`docker exec` into the master container with a saved owner token; task 265).
+  (`auth.password_reset`, `token.created`). An operator can use this to install a
+  `vibem` wrapper for the host terminal (`docker exec` into the master container with a saved owner token; task 265).
   **Password change and sessions in the UI** (task 370, Settings › Security): `POST /auth/password {current_password,
   new_password}` (owner; the current password is checked under the login rate limit — 401 wrong, 429 locked out; the
   new one must differ) signs out every other session and is audited as `auth.password_changed`; `GET /auth/sessions`
@@ -1184,7 +1186,7 @@ event's `data.placement`.
 - Tool descriptions are kept terse; the check action (§13) reports its context cost like any other MCP.
 
 #### 13.2 Skills (built-in + custom)
-- **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (LegacyAgent skill
+- **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (skill
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
@@ -1238,7 +1240,7 @@ Desktop + phone (390 px) layouts; dark/light; English only.
 Project page gets a **Workbench** tab (also openable as a side pane next to Controller/Run/Chat) with three tools.
 All traffic goes through the master → node tunnel (§17.10) with owner auth; nothing needs inbound ports on nodes.
 
-- **Built-in browser** (like AgentWebUI's browser pane): a Chromium session on a node, scoped to a project (and
+- **Built-in browser** (a browser pane next to the agent): a Chromium session on a node, scoped to a project (and
   optionally to a run/chat), memory-capped, persistent profile per project optional (cookies/logins), idle timeout.
   - Live view in the UI via CDP screencast; the owner can click, type, scroll, use the URL bar and tabs, and
     "take control / hand back".
@@ -1343,11 +1345,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
-- ~~Import from LegacyAgent~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand
+- ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand
   (create by name, link repos, `vibem task bulk` for backlogs). Generic imports stay: plain folders (§17.34), project
   export/import between installations (§17.16).
 
-## 16. Lessons carried over from LegacyAgent (must keep)
+## 16. Lessons carried over from earlier agent supervisors (must keep)
 - Fresh session per run; everything the next session needs is in the DB/git (commit often, write handoff).
 - Never idle, never loop on checks that cannot change; exit when there is no work in this mode.
 - Background wait loops: wait on PIDs, every loop has a timeout, `pgrep -f` self-match trap.
@@ -1460,7 +1462,7 @@ existing endpoints are brought in line by the foundation tasks (149–158).
 Rules `when <event filter> [if <condition>] then <action>` per project or global, evaluated from the outbox.
 Events: run ended (mode, status), task status changed, milestone done, test session passed/failed, inbox answered,
 schedule tick, git push to a branch, node up/down. Actions: run a script in a run environment (e.g.
-`scripts/deploy-dev.sh`), deploy to an environment (§17.12), create task/inbox item, start a run (mode), notify,
+`scripts/deploy.sh`), deploy to an environment (§17.12), create task/inbox item, start a run (mode), notify,
 call a webhook. Every execution is logged as an event (+ artifacts); failures create inbox items. The owner's
 "redeploy the dev instance after every session" becomes a built-in automation template.
 Implemented (task 159, API.md "Automations"): owner-only rules in the `automations` table, evaluated by a durable

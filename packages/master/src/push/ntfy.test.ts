@@ -102,9 +102,7 @@ describe('ntfy channel (task 289)', () => {
       ['Redis', 'POST'],
       ['In-memory', 'POST'],
     ]);
-    expect(actions[1]!.url).toMatch(
-      /^http:\/\/10\.0\.1\.140:3100\/api\/v1\/notifications\/answer\/[0-9A-Z]{26}\.1\./,
-    );
+    expect(actions[1]!.url).toMatch(/^http:\/\/10\.0\.1\.140:3100\/api\/v1\/notifications\/answer\/[0-9A-Z]{26}\.1\./);
     expect(store.has('VIBEM_ANSWER_KEY')).toBe(true);
     const token = actions[1]!.url.split('/').pop()!;
     expect(ntfy.answerByToken(token)).toEqual({ ok: true, message: 'Answered: In-memory' });

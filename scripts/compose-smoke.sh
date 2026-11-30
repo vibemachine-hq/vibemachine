@@ -21,7 +21,9 @@ if [[ $run_check == 1 ]] && ! docker image inspect vibemachine-run:dev >/dev/nul
 fi
 node_dir=$(mktemp -d /var/tmp/vibem-test-compose-node.XXXXXX)
 compose_host_env "$node_dir"
-host_ip=$(hostname -I | awk '{print $1}')
+# The host address run containers use to reach the master; VIBEM_SMOKE_HOST_IP overrides (no `hostname -I` off Linux).
+host_ip="${VIBEM_SMOKE_HOST_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
+[ -n "$host_ip" ] || { echo "set VIBEM_SMOKE_HOST_IP to this host's LAN address" >&2; exit 2; }
 export VIBEM_PORT="$port" VIBEM_RUN_IMAGE=vibemachine-run:dev VIBEM_RUN_MASTER_URL="http://${host_ip}:${port}"
 compose=(docker compose -p "$project" --profile master)
 git_port="${VIBEM_TEST_GIT_PORT:-3117}"

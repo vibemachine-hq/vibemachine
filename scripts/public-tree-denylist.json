@@ -1,0 +1,46 @@
+{
+  "$comment": "Public-tree deny-list (task VM-57): salted SHA-256 of values that must not be published. Regenerate with `node scripts/public-tree-check.mjs --hash <private list>`; see CONTRIBUTING.md.",
+  "salt": "f3cf463670db0122b76fd27c9b60b582",
+  "entries": [
+    {
+      "label": "owner email",
+      "sha256": "19fccc4eed6777c653f9f276d33beba7b9e84114df84abeaaa71326d00392cc5"
+    },
+    {
+      "label": "owner email local part",
+      "sha256": "58d7a968f492b77d9bec741a50a8a2068f264ecc821a64570c03bb55fea8ea76"
+    },
+    {
+      "label": "owner handle",
+      "sha256": "833f6497c04b5cecf283548ec49e82568b85efacdd8b83696c3531a721d1817e"
+    },
+    {
+      "label": "owner LAN range",
+      "sha256": "ab401a9de4e51cdea0294ec581fe7aa41afa0890824267ebc628d24442f88bc9"
+    },
+    {
+      "label": "owner LAN range (dashed, sslip)",
+      "sha256": "f4c5fd96c6808adfa8ec377779b867566689d9d6f3607d46f86f6684f76d996a"
+    },
+    {
+      "label": "owner git host name",
+      "sha256": "27e349468d5dc48e14b7de929214a65bc61529f14144902605c2b180cc646eeb"
+    },
+    {
+      "label": "owner home path",
+      "sha256": "11f2185dc63170bc0c9b1544ee62116026cdb3fda769cfb0a17b75d484705907"
+    },
+    {
+      "label": "owner tooling",
+      "sha256": "0e3a0cad090b7228586d66530a8400fc6d59781cb8388212e1933d86127094b4"
+    },
+    {
+      "label": "owner tooling",
+      "sha256": "9ec7ced8713471df53e549aae9f284e4df7586375bd468b9285d73f56eb25104"
+    },
+    {
+      "label": "owner tooling",
+      "sha256": "e64edb8b7fd0d69144afd71457344e9885d8eabc02878116a2522e5fd05fc930"
+    }
+  ]
+}

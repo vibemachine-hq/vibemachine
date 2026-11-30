@@ -1,5 +1,5 @@
 # VibeMachine compose file. Profiles: master (master+node), node, gitea (bundled Gitea, stub).
-# Dev instance on the Pi: docker compose -p vibem-dev --profile master up -d --build
+# Dev instance: docker compose -p vibem-dev --profile master up -d --build
 # All names start with "vibem-" (CLAUDE.md rule 2); every service has a memory limit (rule 4).
 name: vibem-dev
 

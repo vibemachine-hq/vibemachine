@@ -8,9 +8,7 @@ const ifaces =
 
 describe('preview host defaults (task 271)', () => {
   it('takes the master IP from VIBEM_PUBLIC_HOSTS, then VIBEM_RUN_MASTER_URL, then a LAN interface', () => {
-    expect(detectMasterIp({ publicHosts: ['myagent.local', '10.0.1.140'], interfaces: ifaces() })).toBe(
-      '10.0.1.140',
-    );
+    expect(detectMasterIp({ publicHosts: ['myagent.local', '10.0.1.140'], interfaces: ifaces() })).toBe('10.0.1.140');
     expect(detectMasterIp({ runMasterUrl: 'http://10.0.1.50:3100', interfaces: ifaces() })).toBe('10.0.1.50');
     expect(detectMasterIp({ runMasterUrl: 'http://127.0.0.1:3100', interfaces: ifaces(['10.0.0.4', false]) })).toBe(
       '10.0.0.4',

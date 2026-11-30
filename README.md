@@ -1,14 +1,74 @@
 # VibeMachine
 
-Self-hosted platform for autonomous software development by Claude Code and Codex agents on a cluster of the
-owner's machines (master + nodes, Docker runtime). Successor of AgentWebUI + LegacyAgent on this host.
+VibeMachine is a self-hosted platform for autonomous software development by coding agents (Claude Code and Codex)
+on your own machines. A **master** keeps projects, tasks, memory, an inbox for your decisions and the web UI; **nodes**
+(the master's own machine, other PCs, small arm64 boards, servers) run agent sessions in Docker containers or as host
+services. Agents work on a task backlog in development, testing and controller runs, commit to their own branches,
+ask you only when they cannot continue, and VibeMachine merges and verifies their work.
 
-Status: **MVP up to the owner checkpoint (M0–M5) implemented and verified**; M6 (notifications, PWA) and M7 (cluster,
-devices, provisioning) are largely implemented; M8 (migration, operations) is in progress. Version 0.4.0.
+Highlights:
 
-- `docs/MANUAL-TEST.md` — owner's manual test guide for the M5.5 checkpoint (dev instance on port 3100)
-- `docs/INSTALL-NODE.md` — joining another machine as a node
-- `docs/SPEC.md` — specification (concepts, architecture, data model, runs, scheduler, security, UI)
-- `docs/API.md` — REST/WS API and the `vibem` CLI
-- `docs/ROADMAP.md` — milestones M0–M9 with acceptance checks
-- `docs/tasks.yaml` — full development backlog
+- Projects with several repos, a task board, handoffs, assumptions and structured memory per project
+- Runs in isolated containers with resource limits, per-run git branches and credentials, usage-limit handling and
+  account rotation across providers
+- An inbox for questions, approvals and health problems, with push notifications (Web Push, ntfy, Telegram)
+- Project and global controllers you can chat with, which plan work and set up projects
+- A workbench in the browser: transcripts, terminals, diffs, app previews and a built-in Chromium per project
+- A cluster: join more machines as nodes, placement by labels and resources, devices (USB, adb, GPU)
+- Plain HTTP on a LAN works (a phone on the same network is a first-class client); TLS between master and nodes
+
+## Status
+
+Pre-1.0 and under active development (version `0.4.x`). The core (projects, tasks, runs, controllers, inbox, web UI,
+cluster) works and VibeMachine develops itself with it. APIs, the database schema and the configuration can still
+change between versions; migrations are shipped, but back up `/data` before upgrading. See
+[`docs/ROADMAP.md`](docs/ROADMAP.md) for milestones.
+
+## Quick start
+
+Requirements: Linux with Docker (Compose v2), 2 GB free memory, `amd64` or `arm64`, and a Claude or Codex
+subscription or API key for the agents.
+
+```sh
+git clone https://github.com/vibemachine-hq/vibemachine.git
+cd vibemachine
+export VIBEM_UID=$(id -u) VIBEM_GID=$(id -g) VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+export VIBEM_NODE_DATA_DIR=$HOME/.local/share/vibemachine/node
+export VIBEM_RUN_MASTER_URL=http://<this machine's LAN IP>:3100   # how run containers reach the master
+mkdir -p "$VIBEM_NODE_DATA_DIR" && chmod 700 "$VIBEM_NODE_DATA_DIR"
+docker compose -p vibem --profile master up -d --build
+docker logs vibem-master-1 2>&1 | grep 'setup code'
+```
+
+Open `http://<this machine>:3100`, enter the setup code, choose the owner password and follow the setup (provider
+accounts, git provider, first project). If your user id is not 1000, hand the data volume to it once as
+`scripts/lib/compose-host.sh` (`compose_host_chown_data`) shows. More machines join as nodes:
+[`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md). Preview URLs for apps under development:
+[`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md).
+
+## Documentation
+
+- [`docs/SPEC.md`](docs/SPEC.md) — specification: concepts, architecture, data model, runs, scheduler, security, UI
+- [`docs/API.md`](docs/API.md) — REST/WebSocket API and the `vibem` CLI
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — milestones and their acceptance checks
+- [`docs/DECISIONS.md`](docs/DECISIONS.md) — design decisions and their reasons
+- [`docs/DESIGN.md`](docs/DESIGN.md) — UI design system and screens ([`docs/design/`](docs/design/) mockups)
+- [`docs/SECURITY.md`](docs/SECURITY.md) — threat model, controls and security testing
+- [`docs/EXTENDING.md`](docs/EXTENDING.md) — adapters, skills, MCP servers and tools
+- [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md), [`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md),
+  [`docs/TOOLS-CATALOG.md`](docs/TOOLS-CATALOG.md)
+
+## Development
+
+Node 22 and pnpm (via corepack). `pnpm install`, then `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`; the
+full quality gate is `scripts/gate.sh`. Rules for contributors and coding agents: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+and [`CLAUDE.md`](CLAUDE.md) (`AGENTS.md` for Codex).
+
+## Contact and security
+
+Questions and vulnerability reports: **vibemachinehq@gmail.com** (see [`docs/SECURITY.md`](docs/SECURITY.md) for
+reporting vulnerabilities).
+
+## Licence
+
+[MIT](LICENSE) © VibeMachine contributors. Third-party notices: [`THIRD_PARTY.md`](THIRD_PARTY.md).

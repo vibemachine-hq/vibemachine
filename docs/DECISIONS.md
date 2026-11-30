@@ -2,8 +2,8 @@
 
 Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never reversed without the owner.
 
-1. VibeMachine is a new product, not a AgentWebUI fork; AgentWebUI (AGPL-3.0) is used for ideas only, **no code
-   copied** (option A). All dependencies permissive so the licence stays the owner's choice.
+1. VibeMachine is a new product, not a fork of an existing agent web UI; AGPL-licensed tools are used for ideas
+   only, **no code copied** (option A). All dependencies permissive so the licence stays the owner's choice.
 2. Providers v1: **Claude Code and Codex CLI** only.
 3. Architecture like Kubernetes: **master + nodes**; the master is also a node with its own rules. **One image**
    `vibemachine` with roles master / node / master+node; compose profiles for master, node, bundled Gitea.
@@ -19,8 +19,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     manual chats remain.
 11. **Inbox**: structured questions/approvals from agents in one inbox for all projects, separate menu with badge;
     push via PWA web push, Telegram optional.
-12. Memory: **structured memory in the DB replaces PROGRESS.md**; git gets a generated export.
-13. `done` only via a **testing session** (as in LegacyAgent), switchable per project.
+12. Memory: **structured memory in the DB replaces a hand-kept progress file**; git gets a generated export.
+13. `done` only via a **testing session**, switchable per project.
 14. On usage limits: **default wait**, behaviour configurable (wait / fallback / ask). **Account pool** with
     switching between accounts when limits run out.
 15. **Hardware is a node resource**; node settings decide what may be passed into Docker.
@@ -29,8 +29,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 17. CLI name: **`vibem`**. Product name: VibeMachine.
 18. Default models: **dev on Opus**, test/merge on Sonnet, controller on Opus.
 19. UI: **own visual style** (not the owner's generic design system); design in `docs/DESIGN.md`.
-20. Development of VibeMachine runs under **LegacyAgent** with Task Master; it runs beside AgentWebUI/LegacyAgent during
-    development (port 3100) and does not replace them until the owner decides.
+20. Development of VibeMachine first runs under the owner's **previous agent supervisor** (a shell loop over a task
+    file); VibeMachine runs beside the existing tools during development (port 3100) and does not replace them
+    until the owner decides (see 39).
 21. **Everything in English**: docs, prompts, code and the UI (English-only, no uk locale). The owner may still
     chat in Ukrainian.
 22. **UI palette: orange shades, no purple/violet.** Orange is the accent (primary action, "needs you", blocked,
@@ -81,10 +82,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     with real tool effects and failure injection, scenario library for acceptance, record/replay, format-drift
     conformance. Tests never need a subscription. SPEC §17.31.
 39. **Dogfooding after M5, gated by owner testing** (owner 2026-11-25): after M5 acceptance the agent pauses for
-    the owner's manual testing (`docs/MANUAL-TEST.md`); only after the owner's OK VibeMachine's own development moves
-    from LegacyAgent to a stable VibeMachine **prod** instance (port 3200) that never deploys itself; new builds go to
-    the dev instance (3100) and are promoted to prod only with the owner's approval. LegacyAgent stays paused as
-    fallback; other projects stay on LegacyAgent until later. ROADMAP M5.5.
+    the owner's manual testing (a manual test guide); only after the owner's OK VibeMachine's own development moves
+    from the previous supervisor to a stable VibeMachine **prod** instance (port 3200) that never deploys itself; new
+    builds go to the dev instance (3100) and are promoted to prod only with the owner's approval. The previous
+    supervisor stays paused as fallback. ROADMAP M5.5.
 40. **Login always, 48 h sliding sessions** (owner 2026-11-25): no automatic login for whole networks; sessions
     slide for 48 h of inactivity (auto-refresh on use), absolute max 30 days; auto-login only for explicitly listed
     single addresses, off by default. Supersedes the trusted-network part of decision 7. SPEC §12.
@@ -141,8 +142,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 54. **Parallel lanes** (owner 2026-11-26): default one stream per project; the controller may open lanes for
     independent work (disjoint tasks and owned paths), up to `parallel.max_lanes` (default 2) concurrent dev runs,
     serialized merges, tests exclusive. SPEC §17.35. Task 114 (moved from M9 to M5).
-55. **No LegacyAgent importer** (owner 2026-11-26): VibeMachine is meant for general use where LegacyAgent does not
-    exist; existing projects (incl. VibeMachine itself at M5.5) are moved by hand. Task 100 cancelled; generic imports
+55. **No importer for the previous supervisor** (owner 2026-11-26): VibeMachine is meant for general use where
+    that tool does not exist; existing projects (incl. VibeMachine itself at M5.5) are moved by hand. Task 100 cancelled; generic imports
     (plain folders, project export/import) stay.
 56. **Workshops can attach existing repos** (owner 2026-11-26): cloned/fetched before every chat and runbook run
     (e.g. an upstream tool for debloatTV). SPEC §17.34.
@@ -186,6 +187,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     project (`full_access`): host runtime with passwordless sudo for the run user (or root), all actions allowed, network
     full; Docker equivalent = container root with default capabilities. Loud badges + audit; off by default and never
     implied on the master Pi. Task 489.
+68. **Public code repo, private companion repo** (owner 2026-11-29, task VM-57): the code is published at
+    `github.com/vibemachine-hq/vibemachine` (push mirror of the primary Gitea's `main`). Installation-specific
+    material — the owner's dev/prod deploy scripts and compose overrides, host wrappers, the dogfooding runbook, the
+    manual test guide, host reports and host operating rules for agents — lives in a separate Gitea-only repo
+    (`vibemachine-internal`, attached to the project as repo `internal` at path `internal/`, never mirrored); it
+    deploys the public checkout it finds (`VIBEM_CODE_DIR`, the parent directory or a sibling `../vibemachine`). The
+    old task-file backlog and supervisor leftovers are deleted (the backlog lives in VibeMachine). The public tree
+    names no personal identity (single contact `vibemachinehq@gmail.com`, licence holder "VibeMachine contributors"),
+    no real LAN addresses or host names (examples use `10.0.1.x`, `192.0.2.x`, `gitea.example.com`); the gate's
+    public-tree check fails on a deny-list stored only as salted hashes (`scripts/public-tree-denylist.json`, plain
+    list in the private repo). History rewrite of the published identity is a separate step (VM-58).
 
 ## Agent decisions
 
@@ -796,7 +808,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   them committed" = the repo tracks them.
 
 - 2026-11-26 (task 48): the scheduler has an on/off switch at two levels — config `cluster.scheduler` (owner/global
-  controller, runtime) and env `VIBEM_SCHEDULER` (process; compose default `1`). `scripts/deploy-dev.sh` deploys
+  controller, runtime) and env `VIBEM_SCHEDULER` (process; compose default `1`). the dev-instance deploy script deploys
   vibem-dev with `VIBEM_SCHEDULER=0` so the dev instance never spends provider limits on its own; the owner turns it on
   with `VIBEM_DEV_SCHEDULER=1`. Per-node `capacity.max_runs` caps scheduler starts only; manual starts keep the
   resource-fit placement (§8) so the owner can always start a run by hand.
@@ -1156,12 +1168,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   their prompt — the prompt now lists the whole review queue (oldest first, `prompt_builder.test.max_tasks`, default
   10) and the harness says to verify all of it. Defaults changed: `prompt_builder.dev.max_tasks` 10 (was unlimited),
   `alternation.test_every_runs` null = off (was 2), `alternation.test_review_threshold` 10 (was 5, aligned with
-  LegacyAgent's review threshold). Unedited dev/test harness prompts upgrade automatically. If a dependency is later
+  the previous supervisor's review threshold). Unedited dev/test harness prompts upgrade automatically. If a dependency is later
   rejected, its dependents stay in review/ready — the rejection note and the test run decide what follows.
 - 2026-11-29 (agent, task 530): **The scheduler switch is the Settings value.** Supersedes the env half of the task 48
   decision: `VIBEM_SCHEDULER` no longer disables the scheduler process-wide (that hid it while Settings said on); it
   seeds `cluster.scheduler` once (only `0` writes anything, since on is the default). A hard lock for safety is
-  `VIBEM_SCHEDULER_LOCK=off`. `scripts/deploy-dev.sh` no longer forces it off: it passes a seed only when
+  `VIBEM_SCHEDULER_LOCK=off`. The dev-instance deploy script no longer forces it off: it passes a seed only when
   `VIBEM_DEV_SCHEDULER=0|1` is given, otherwise Settings decides (an instance without a stored value starts on).
 - 2026-11-29 (agent, task 528): **Limit bars come from the provider.** Claude reports account-wide windows in every
   `rate_limit_event` (`unifiedWindows`), so the master stores them per account (`provider_limits`, migration 0055) and
@@ -1216,13 +1228,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   protocol-21 nodes fall out of the N-1 window. The account target is checked before the code is sent because a code
   works only once; a refused code ends the login (start again).
 - 2026-11-29 (task 222, part 1): the **prod instance** (`vibem-prod`, :3200) is deployed only from a git tag
-  (`scripts/deploy-prod.sh --tag` cuts `prod-YYYYMMDD-HHMM` on a clean `main`), built from a `git archive` export so
+  (the prod deploy script, `--tag`, cuts `prod-YYYYMMDD-HHMM` on a clean `main`), built from a `git archive` export so
   uncommitted work cannot leak in; image `vibemachine:prod-<sha>` (current + previous kept). Own data volume
   `vibem-prod-data`, own node data dir `~/.local/share/vibemachine/node-prod` (separate vault, accounts and node id,
   so neither instance reaps the other's run containers), memory limit 768 MB (dev 512 MB: prod carries the real
   projects), scheduler seeded on. Nothing inside VibeMachine deploys prod; prod runs deploy to :3100 only (an
-  environment `dev`), and docker-based deploy commands wait for task 402. Runbook: `docs/DOGFOODING.md`. Task Master →
-  `vibem task bulk` export is a script in that doc (decision 55), not a product feature.
+  environment `dev`), and docker-based deploy commands wait for task 402. The deploy scripts and the runbook live in the installation's private companion repo (decision 68).
 - **2026-11-29 — Provider refs resolve on save (task VM-48).** A repo remote `<provider>:owner/repo` names the project's
   git provider by row name (`home-gitea:agent/app`) or kind (`gitea:agent/app`). The master resolves it to the
   provider's clone URL when the repo is saved (`POST /projects`, `POST`/`PATCH /projects/:id/repos`) and stores the

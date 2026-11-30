@@ -1,11 +1,11 @@
 # Contributing to VibeMachine
 
 ## Licence rules
-- VibeMachine's licence is the owner's choice; `LICENSE` holds the current placeholder (MIT). To keep every licence
-  option open, **all dependencies must be permissive** (MIT / Apache-2.0 / BSD / ISC / 0BSD). The gate runs
+- VibeMachine is MIT-licensed (`LICENSE`, © VibeMachine contributors); contributions are accepted under the same
+  licence. **All dependencies must be permissive** (MIT / Apache-2.0 / BSD / ISC / 0BSD). The gate runs
   `node scripts/license-check.mjs` and fails on anything else (GPL/AGPL always fail).
-- **No AgentWebUI code.** AgentWebUI is AGPL-3.0. It may be read for ideas and behaviour only; never copy, translate or
-  closely paraphrase its code.
+- **No copyleft code.** Other tools (including AGPL-licensed ones) may be read for ideas and behaviour only; never
+  copy, translate or closely paraphrase their code.
 - Copied third-party snippets must be permissive and are attributed in `THIRD_PARTY.md`.
 
 ## Development
@@ -24,4 +24,14 @@
   - **audit** — `pnpm audit --prod` on production dependencies. Warn-only: advisories show as
     `warn audit: N vulnerabilities found`, a missing network as `warn audit: unavailable`; it never fails the gate.
     Skip it with `VIBEM_GATE_AUDIT=0`.
+  - **public tree** — `node scripts/public-tree-check.mjs` scans every tracked file for values that must not be
+    published (personal emails, private LAN addresses and host names of real installations, paths of private
+    tooling). The deny-list is stored only as salted SHA-256 hashes in `scripts/public-tree-denylist.json`, so the
+    check does not publish what it protects; a hit prints `file:line` and the entry's label, never the value.
+    Maintainers regenerate the hashes from a private plain-text list with
+    `node scripts/public-tree-check.mjs --hash <list.txt>`. A deliberate generic mention can carry
+    `public-tree: allow` on its line.
 - Project rules for agents (ports, names, host limits): `CLAUDE.md`.
+
+## Contact
+Questions and security reports: **vibemachinehq@gmail.com** (vulnerabilities privately, see `docs/SECURITY.md`).

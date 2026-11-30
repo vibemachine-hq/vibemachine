@@ -2,9 +2,9 @@
 
 **MVP = M0–M5.5** (owner 2026-11-25): everything up to the owner checkpoint and dogfooding; M6–M8 = "v1 complete"; M9 = later.
 
-Milestones in order. Each has one acceptance check a testing session can run. Task list: `docs/tasks.yaml`.
-During development VibeMachine runs beside LegacyAgent/AgentWebUI (port 3100, own data dir, own compose project) and
-must not touch them.
+Milestones in order. Each has one acceptance check a testing session can run. Tasks live in VibeMachine itself (`VM-<n>`).
+VibeMachine runs beside the host's other services (port 3100, own data dir, own compose project) and must not touch
+them.
 
 | M | Title | Acceptance |
 |---|---|---|
@@ -14,7 +14,7 @@ must not touch them.
 | M3 | Autonomous loop | A sample project with 5 tasks reaches all `done` unattended: dev/test alternation, test verification, stall cooldown, limit handling (simulated), merge run on a forced conflict, gated action creates an approval and waits. |
 | M4 | Web UI core | All screens of SPEC §14 except controller/chat work at 1280 px and 390 px with live updates; Playwright e2e suite green with screenshots reviewed. |
 | M5 | Controllers and chats | Owner creates a project from the global controller by description; project controller plans milestones/tasks via `vibem`; manual chat and takeover/release work; controller refresh keeps working state. |
-| **M5.5** | **Owner checkpoint + dogfooding** | After M5 acceptance the agent stops; the owner tests by hand following `docs/MANUAL-TEST.md` and files feedback. Only after the owner's OK: a stable **prod** instance (port 3200) takes over VibeMachine's own development — moved **by hand** (project created by name, repos linked, backlog via `vibem task bulk`); the dev instance (3100) stays the deploy target; LegacyAgent's VibeMachine agent is paused (kept as fallback). |
+| **M5.5** | **Owner checkpoint + dogfooding** | After M5 acceptance the agent stops; the owner tests by hand following a manual test guide and files feedback. Only after the owner's OK: a stable **prod** instance (port 3200) takes over VibeMachine's own development — moved **by hand** (project created by name, repos linked, backlog via `vibem task bulk`); the dev instance (3100) stays the deploy target; the previous supervisor's agent is paused (kept as fallback). |
 | M6 | Notifications and PWA | PWA installable; web push arrives for urgent inbox items; quiet hours + digest; optional Telegram answers an inbox item with a button. |
 | M7 | Cluster | An x86_64 node joins over LAN/VPN with a token; placement honours require/prefer/taints/capacity/temperature; a device is discovered, exposed and locked to a run; node offline → runs `lost` and recovered; node update from UI. |
 | M8 | Migration and operations | backups/restore tested; transcript retention; metrics page; schedules; global search; bundled Gitea profile; install docs; VibeMachine deployed as its own compose project on the Pi. |

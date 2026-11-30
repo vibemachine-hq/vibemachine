@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, secret scan, build, UI e2e,
-# dependency audit, performance budgets.
+# VibeMachine quality gate: format check, lint, typecheck, unit tests, licence check, secret scan, public-tree check,
+# build, UI e2e, dependency audit, performance budgets.
 # Usage: scripts/gate.sh [--fast]   (--fast skips the build)
 # Runs every step even after a failure and prints a summary; exits non-zero if any step failed. The performance
 # budgets (scripts/perf-budget.mjs --fast, decision 43) only warn: a regression > 20 % vs perf/baseline.json shows as
 # "warn" in the summary and never fails the gate (with --fast they use the last build's dist/).
 # The secret scan (scripts/secret-scan.mjs, task 242) fails the gate on a secret-looking value in fixtures or staged
 # files. The dependency audit (`pnpm audit --prod`, task 242) only warns: advisories or an unreachable registry show
-# as "warn"; skip it with VIBEM_GATE_AUDIT=0.
+# as "warn"; skip it with VIBEM_GATE_AUDIT=0. The public-tree check (scripts/public-tree-check.mjs, task VM-57) fails
+# the gate when a hashed deny-listed value (private emails, LAN ranges, host names, tooling paths) is in the tree.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,6 +29,7 @@ steps=(
   "test|pnpm -s test"
   "licence|pnpm -s license:check"
   "secrets|node scripts/secret-scan.mjs --staged"
+  "public-tree|node scripts/public-tree-check.mjs"
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
 # UI e2e suite (task 73): every M4 screen at 1280/390 px in headless Chromium against a seeded throwaway master on a

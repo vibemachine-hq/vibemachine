@@ -1,6 +1,8 @@
 {
   "name": "@vibem/shared",
   "version": "0.4.0",
+  "author": "VibeMachine contributors <vibemachinehq@gmail.com>",
+  "license": "MIT",
   "private": true,
   "description": "Shared zod schemas, config schema and constants",
   "type": "module",

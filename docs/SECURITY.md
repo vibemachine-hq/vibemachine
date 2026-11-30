@@ -9,6 +9,12 @@ Tests are cited as `file › 'test name'`. "Planned" = not implemented yet, with
 **(docker)** run only with `VIBEM_IT_DOCKER=1`; all others run in `scripts/gate.sh`. Keep this file in sync: a fix of
 a security bug adds its control and test here in the same commit.
 
+## Reporting a vulnerability
+
+Please report vulnerabilities privately by email to **vibemachinehq@gmail.com** (not in public issues), with the
+version or commit, steps to reproduce and the impact you expect. You get an answer within a few days; fixes are
+released as soon as they are ready and credited if you wish.
+
 ## 1. Assets
 
 | Asset                                                           | Where it lives                                                                                                                          | Impact if lost                                               |
@@ -19,7 +25,7 @@ a security bug adds its control and test here in the same commit.
 | Provider credentials (OAuth logins)                             | node data dir `accounts/<id>/claude\|codex` (0700/0600), SPEC §17.30                                                                     | owner's Claude/Codex subscription; a burnt refresh token     |
 | Project code and git credentials                                | node `<root>/<slug>/mirrors` + `sessions`; git provider admin token (vault); per-project machine-account token (`issueScopedToken`)     | code theft, cross-project leaks, pushes to foreign repos     |
 | Transcripts, artifacts, logs, events                            | master `<data>/transcripts/<run>.jsonl`, `events` table, pino logs; node spool (`<data>/spool`)                                          | contain code, prompts, tool output and possibly secrets      |
-| The host itself                                                 | Raspberry Pi 5 also running AgentWebUI (`:3001`), LegacyAgent, the owner's other projects; later x86 nodes                                  | the owner's only way in; other projects' data                |
+| The host itself                                                 | the master's machine and every node, often shared with the owner's other services and projects                                        | the owner's other services and data                          |
 
 ## 2. Trust boundaries
 
@@ -213,13 +219,13 @@ Also fixed: secrets in request URLs logged / echoed in 404s (116, 119), run toke
 
 ## 5. Coexistence rules that are security controls (CLAUDE.md)
 
-- AgentWebUI (`agentwebui.service`, `:3001`) and LegacyAgent are the owner's way into the host: never stop, restart or
-  reconfigure them; a security test must not leave them unreachable.
+- Services on the host that VibeMachine did not start (often the owner's own way into the machine) are never
+  stopped, restarted or reconfigured; a security test must not leave them unreachable.
 - Everything VibeMachine starts is prefixed `vibem-` and carries a memory limit; never touch other containers/volumes.
 - Test servers bind ports 3101–3119 only; the dev instance is `vibem-dev` on 3100.
 - Never mount the host's own `~/.claude` / `~/.codex`; real provider calls only when a task's acceptance requires it.
-- Never write secrets to the repo, logs or fixtures; the owner's Gitea is only this repo's remote (no repos/tokens
-  created there by tests).
+- Never write secrets to the repo, logs or fixtures; tests never create repos or tokens on a real git server (only on
+  the throwaway `vibem-test-gitea`).
 
 ## 6. Security testing checklist
 
@@ -312,7 +318,7 @@ with repro, pinned as `it.fails` where possible.
     master with a different `VIBEM_MASTER_KEY` → it starts, logs unreadable secret names, a reveal fails (there is
     no HTTP reveal route: a node's `secrets.request` gets `secrets.result {ok:false, error.code: internal}`);
     `sqlite3 vibemachine.db 'select * from secrets'` shows no plaintext.
-12. **Coexistence.** `systemctl is-active agentwebui` → `active` before and after; `docker ps -a` shows no new
+12. **Coexistence.** the host's other services (e.g. `systemctl is-active <service>`) are `active` before and after; `docker ps -a` shows no new
     containers without the `vibem-` prefix and `docker ps -q --filter name=vibem-test-` is empty at the end; `ss -ltnp`
     shows no leftover listener on 3101–3119; the session's commits contain no secrets (`git log -p` grep for
     `vbm_`, `sk-`, `eyJ`).
