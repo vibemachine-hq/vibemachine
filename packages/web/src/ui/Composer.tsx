@@ -116,7 +116,7 @@ export function Composer({
         <textarea
           ref={area}
           aria-label={label}
-          className="max-h-[40dvh] min-h-[44px] w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-1 text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 focus-visible:outline-none disabled:cursor-default max-md:text-[16px]"
+          className="vm-composer-text max-h-[40dvh] min-h-[44px] w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-1 text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 disabled:cursor-default max-md:text-[16px]"
           rows={rows}
           maxLength={maxLength}
           disabled={closed}
@@ -128,7 +128,8 @@ export function Composer({
         />
         <div className="flex min-w-0 items-center gap-1 px-1.5 pb-1.5" onMouseDown={focusText}>
           {pickers ? <AttachButtons att={att} disabled={busy} bare /> : null}
-          {left ? <div className="flex min-w-0 items-center gap-1">{left}</div> : null}
+          {/* Phones: the pickers, the model chip and send fill the bar; context info stays desktop-only. */}
+          {left ? <div className="flex min-w-0 items-center gap-1 max-md:hidden">{left}</div> : null}
           <span className="min-w-2 flex-1 self-stretch" onMouseDown={focusText} />
           {right ? <div className="flex min-w-0 items-center gap-1">{right}</div> : null}
           <button

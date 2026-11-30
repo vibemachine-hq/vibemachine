@@ -102,6 +102,11 @@ body {
   outline-offset: 2px;
 }
 
+/* The text of a Composer (task VM-70): the box around it shows the focus instead. */
+.vm-composer-text:focus-visible {
+  outline: none;
+}
+
 .vm-label {
   font-size: 11px;
   font-weight: 600;

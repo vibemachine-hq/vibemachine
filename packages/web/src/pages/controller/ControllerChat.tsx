@@ -309,7 +309,8 @@ export function ControllerChat({
           right={
             run ? (
               <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
-                {run.effort ? `${run.model} · ${run.effort}` : run.model}
+                {run.model}
+                {run.effort ? <span className="max-md:hidden">{` · ${run.effort}`}</span> : null}
               </ComposerChip>
             ) : null
           }

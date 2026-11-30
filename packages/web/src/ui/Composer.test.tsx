@@ -72,7 +72,7 @@ describe('Composer (task VM-70)', () => {
     expect(out).toMatch(/text-center[^>]*>Enter sends · Shift\+Enter or Ctrl\+Enter for a new line · paste or drop/);
     // The box owns the focus ring; the textarea draws none of its own.
     expect(box).toMatch(/has-\[textarea:focus-visible\]:border-ac/);
-    expect(out).toMatch(/<textarea[^>]*focus-visible:outline-none/);
+    expect(out).toMatch(/<textarea[^>]*vm-composer-text/);
     // Send is an icon-only button, enabled with text.
     expect(out).toMatch(/<button type="submit" aria-label="Send"[^>]*>/);
     expect(out).not.toMatch(/<button type="submit"[^>]*disabled=""/);
