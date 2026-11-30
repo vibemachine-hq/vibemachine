@@ -82,6 +82,32 @@ describe('node devices (task 518)', () => {
     expect(events('device.connected')).toHaveLength(2);
   });
 
+  it('stores GPU facts and follows their changes; other devices have none (task VM-189)', async () => {
+    const gpu = {
+      vendor: 'nvidia' as const,
+      model: 'NVIDIA GeForce RTX 4060 Ti',
+      vram_mb: 16380,
+      driver: 'nvidia 550.54.14',
+      index: 0,
+      unavailable: 'Docker has no nvidia runtime: install nvidia-container-toolkit',
+    };
+    const GPU: DiscoveredDevice = {
+      kind: 'gpu',
+      match: { vendor: '10de', product: '2786', path: '0000:01:00.0' },
+      name: 'NVIDIA 0x2786 (nvidia)',
+      dev_path: '/dev/dri/renderD128',
+      gpu,
+    };
+    heartbeat([GPU, SERIAL]);
+    const [g, serial] = await list();
+    expect(g!.gpu).toEqual(gpu);
+    expect(serial!.gpu).toBeNull();
+    // The owner installs the toolkit: the next report clears the reason on the same device.
+    heartbeat([{ ...GPU, gpu: { ...gpu, unavailable: null } }, SERIAL]);
+    const [after] = await list();
+    expect([after!.id, after!.gpu?.unavailable]).toEqual([g!.id, null]);
+  });
+
   it('unplug and replug (another /dev name) keep the device and its owner settings', async () => {
     heartbeat([STICK]);
     const [stick] = await list();

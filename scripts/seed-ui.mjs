@@ -93,6 +93,23 @@ r.devices.create({
   expose: true,
   protect: 'readonly',
 });
+// A PCI GPU whose container runtime is missing (task VM-189).
+r.devices.create({
+  node_id: node.id,
+  kind: 'gpu',
+  match: { vendor: '10de', product: '2786', path: '0000:01:00.0' },
+  name: 'NVIDIA 0x2786 (nvidia)',
+  dev_path: '/dev/dri/renderD128',
+  connected: true,
+  gpu: {
+    vendor: 'nvidia',
+    model: 'NVIDIA GeForce RTX 4060 Ti',
+    vram_mb: 16380,
+    driver: 'nvidia 550.54.14',
+    index: 0,
+    unavailable: 'Docker has no nvidia runtime: install nvidia-container-toolkit',
+  },
+});
 r.devices.create({
   node_id: node.id,
   kind: 'serial',

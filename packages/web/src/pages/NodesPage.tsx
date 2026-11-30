@@ -945,6 +945,12 @@ function DevicesCard({ node }: { node: Node }) {
                 <div className="truncate font-mono text-[11px] text-tx3">
                   {[d.label ? d.name : '', d.dev_path, deviceIdentity(d)].filter(Boolean).join(' · ')}
                 </div>
+                {d.gpu ? (
+                  <div className="truncate font-mono text-[11px] text-tx2" data-testid="gpu-facts">
+                    {gpuFacts(d.gpu)}
+                  </div>
+                ) : null}
+                {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>
@@ -955,6 +961,7 @@ function DevicesCard({ node }: { node: Node }) {
                     {deviceProjectsText(d)}
                   </Pill>
                 ) : null}
+                {d.gpu?.unavailable ? <Pill tone="yellow">unavailable</Pill> : null}
                 {d.lock_run_id ? <Pill tone="teal">{`locked · ${d.lock_run_id.slice(-8)}`}</Pill> : null}
               </div>
               <Button onClick={() => setEditing(d)} label={`Edit ${deviceTitle(d)}`}>
@@ -978,6 +985,13 @@ export function deviceTitle(d: Pick<Device, 'label' | 'name' | 'match' | 'id'>):
  * `0781:5567:4C530001` or `0403:6001 @1-2` (vendor:product:serial, else the USB port); empty when it is just the
  * device path shown next to it (`/dev/kvm`, task 522).
  */
+/** One line of GPU facts (task VM-189): `NVIDIA GeForce RTX 4060 Ti · 16 GB · nvidia 550.54.14 · #0`. */
+export function gpuFacts(g: NonNullable<Device['gpu']>): string {
+  const vram =
+    g.vram_mb === null ? null : g.vram_mb >= 1024 ? `${Math.round(g.vram_mb / 102.4) / 10} GB` : `${g.vram_mb} MB`;
+  return [g.model, vram, g.driver, g.index !== null ? `#${g.index}` : null].filter(Boolean).join(' · ');
+}
+
 export function deviceIdentity(d: Pick<Device, 'match'> & Partial<Pick<Device, 'dev_path'>>): string {
   const m = d.match;
   const vp = [m.vendor, m.product].filter(Boolean).join(':');

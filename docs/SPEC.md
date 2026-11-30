@@ -510,6 +510,13 @@ devices (no hubs), disks attached over USB, `ttyUSB*`/`ttyACM*`, KVM and PCI ren
 every heartbeat; without a serial a device is told apart by its USB port. The master keeps one device per identity
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
 settings across replugs; new devices are not exposed.
+*GPU facts (task VM-189):* each `gpu` device carries `gpu {vendor, model, vram_mb, driver, index, unavailable}`
+(stored on the device, shown on the node page). NVIDIA: `nvidia-smi --query-gpu=index,name,memory.total,
+driver_version,pci.bus_id` matched by PCI bus id, driver version from `/sys/module/nvidia/version` (a node container
+without nvidia-smi still sees it); unavailable when the kernel module is not loaded, or Docker has no `nvidia`
+runtime (nvidia-container-toolkit). Tools run only when an NVIDIA GPU is present and are cached for 10 min. AMD: VRAM
+from sysfs `mem_info_vram_total`, unavailable without `/sys/class/kfd` (amdkfd). Intel: render node only (VRAM null).
+Assignment to runs, shared GPUs and VRAM monitoring: VM-190, VM-191.
 *Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
 node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
 — `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive

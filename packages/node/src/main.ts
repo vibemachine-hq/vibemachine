@@ -1,7 +1,8 @@
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import type { DiscoveredDevice, NodeInventory } from '@vibem/shared';
-import { discoverDevices } from './devices.js';
+import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
+import { DockerEngine } from './docker/engine.js';
 import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
@@ -143,13 +144,19 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       return undefined;
     });
     if (cli) io.err(`${new Date().toISOString()} vibem CLI bundle ${cli}`);
+    const gpuProbe = hostGpuProbe(() =>
+      new DockerEngine()
+        .json<{ Runtimes?: Record<string, unknown> }>('GET', '/info')
+        .then((i) => Object.keys(i.Runtimes ?? {})),
+    );
     const metrics = new MetricsCollector({
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
       dataAccountsDir: `${dataDir.root}/accounts`,
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
       runStats: io.runStats ?? nodeRunStats(cfg.node_id),
       runtimes: () => caps.runs.runtimes(),
-      devices: io.devices ?? (() => discoverDevices()),
+      // GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an NVIDIA GPU is present.
+      devices: io.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),
     });
     const caps = nodeCapabilities({
       dataDir,

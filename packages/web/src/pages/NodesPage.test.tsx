@@ -85,6 +85,31 @@ const node = (over: Partial<Node> = {}): Node =>
         all_projects: true,
         lock_run_id: null,
       },
+      {
+        id: '01D2',
+        version: 1,
+        node_id: '01N1',
+        kind: 'gpu',
+        match: { vendor: '10de', product: '2786', path: '0000:01:00.0' },
+        label: '',
+        name: 'NVIDIA 0x2786 (nvidia)',
+        dev_path: '/dev/dri/renderD128',
+        connected: true,
+        expose: false,
+        exclusive: false,
+        protect: 'none',
+        allowed_projects: [],
+        all_projects: false,
+        lock_run_id: null,
+        gpu: {
+          vendor: 'nvidia',
+          model: 'NVIDIA GeForce RTX 4060 Ti',
+          vram_mb: 16380,
+          driver: 'nvidia 550.54.14',
+          index: 0,
+          unavailable: 'Docker has no nvidia runtime: install nvidia-container-toolkit',
+        },
+      },
     ],
     runs_resources: {
       active_runs: 1,
@@ -222,6 +247,9 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('Max runs');
     expect(html).toContain('Workspaces');
     expect(html).toContain('FTDI serial');
+    // GPU facts and why runs cannot use it (task VM-189).
+    expect(html).toContain('NVIDIA GeForce RTX 4060 Ti · 16 GB · nvidia 550.54.14 · #0');
+    expect(html).toContain('Docker has no nvidia runtime: install nvidia-container-toolkit');
     expect(html).toContain('>exposed<');
     expect(html).toContain('0403:6001:A1');
     expect(html).toContain('>all projects<');

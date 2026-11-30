@@ -11,6 +11,27 @@ export const DEVICE_PROTECTS = ['none', 'readonly', 'no-format'] as const;
 export const DeviceProtect = named('DeviceProtect', z.enum(DEVICE_PROTECTS));
 export type DeviceProtect = z.infer<typeof DeviceProtect>;
 
+/** GPU vendors (SPEC §4.8). */
+export const GPU_VENDORS = ['nvidia', 'amd', 'intel', 'other'] as const;
+
+/**
+ * What discovery knows about a GPU (SPEC §4.8, task VM-189): vendor, model, VRAM (null = unknown or shared system
+ * memory), driver, the vendor tool's index (`nvidia-smi` / `rocm-smi`), and why runs cannot use it on this node
+ * (`unavailable`: the container runtime or kernel driver it needs is missing; null = usable once exposed).
+ */
+export const GpuInfo = named(
+  'GpuInfo',
+  z.object({
+    vendor: z.enum(GPU_VENDORS),
+    model: z.string().max(200),
+    vram_mb: z.number().nullable(),
+    driver: z.string().max(100).nullable(),
+    index: z.int().min(0).nullable(),
+    unavailable: z.string().max(300).nullable(),
+  }),
+);
+export type GpuInfo = z.infer<typeof GpuInfo>;
+
 /** Stable device match: vendor:product:serial, never `/dev/sdX`. */
 export const DeviceMatch = named(
   'DeviceMatch',
@@ -50,6 +71,8 @@ export const Device = named(
     allowed_projects: z.array(Ulid),
     all_projects: z.boolean(),
     lock_run_id: Ulid.nullable(),
+    /** GPU facts from discovery (kind `gpu`, task VM-189); null for other devices and before the first report. */
+    gpu: GpuInfo.nullable(),
   }),
   'A hardware device of a node (SPEC §4.8)',
 );
@@ -85,6 +108,7 @@ export const DiscoveredDevice = named(
     name: z.string().max(200),
     dev_path: z.string().max(200).nullable(),
     size_mb: z.number().optional(),
+    gpu: GpuInfo.optional(),
   }),
 );
 export type DiscoveredDevice = z.infer<typeof DiscoveredDevice>;

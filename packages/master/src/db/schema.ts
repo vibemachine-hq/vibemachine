@@ -31,6 +31,7 @@ import type {
   AccountNodeState,
   RunControlState,
   RunResources,
+  GpuInfo,
   RunStamps,
   AccountKind,
   ArtifactKind,
@@ -387,6 +388,8 @@ export const devices = sqliteTable(
     allowed_projects: json<string[]>('allowed_projects').notNull().default([]),
     all_projects: bool('all_projects').notNull().default(false),
     lock_run_id: text('lock_run_id').references(() => runs.id, { onDelete: 'set null' }),
+    /** GPU facts from discovery (task VM-189). */
+    gpu: json<GpuInfo>('gpu'),
   },
   (t) => [index('devices_node_idx').on(t.node_id)],
 );
