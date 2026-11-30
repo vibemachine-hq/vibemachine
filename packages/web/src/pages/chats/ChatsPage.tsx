@@ -11,6 +11,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
+import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, Note, StatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
@@ -114,6 +115,7 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
                     <span className="min-w-0 flex-1 truncate text-[13px] font-[550] text-tx" title={title}>
                       {title}
                     </span>
+                    <ChatDraftDot target={`chat:${project.id}:${run.id}`} />
                     <StatusPill status={run.status} />
                   </span>
                   <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
@@ -158,6 +160,7 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
         </h2>
       ) : null}
       <ControllerChat
+        draftKey={`chat:${project.id}:${chatId}`}
         queryKey={['runs', chatId]}
         load={async () => (await api.ops.getRun({ params: { id: chatId } })) as Run}
         send={async (text, attachments) =>
@@ -317,4 +320,11 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
       </div>
     </Dialog>
   );
+}
+
+/** "draft" dot on a chat with an unsent message (task VM-83). */
+function ChatDraftDot({ target }: { target: string }) {
+  return useHasDraft(target) ? (
+    <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" />
+  ) : null;
 }

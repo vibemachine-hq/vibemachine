@@ -5,6 +5,7 @@
  */
 import type { MessageAttachment, Run } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
+import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { Hand, LogOut } from 'lucide-react';
 import { useState } from 'react';
@@ -98,8 +99,8 @@ export function ReleaseButton({ run }: { run: Run }) {
 
 /** The owner's message box of a taken-over run (sticky under the transcript like the steer box). */
 export function TakeoverBox({ run }: { run: Run }) {
-  const [text, setText] = useState('');
-  const att = useComposerAttachments();
+  const [text, setText] = useDraft(`takeover:${run.id}`);
+  const att = useComposerAttachments(`takeover:${run.id}`);
   const say = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
     api.ops.inputRun({ params: { id: run.id }, body }),
   );

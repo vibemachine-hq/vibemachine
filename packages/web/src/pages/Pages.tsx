@@ -32,6 +32,7 @@ export function ControllerPage() {
   return (
     <div className="flex flex-col gap-3">
       <ControllerChat
+        draftKey="controller:global"
         queryKey={['controller', 'global']}
         load={async () => (await api.ops.getGlobalController({})) as Run}
         send={async (text, attachments) =>

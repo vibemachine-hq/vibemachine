@@ -36,6 +36,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { promptInstall, useInstallState } from '../lib/pwa.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
+import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner } from '../ui/scheduler.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
@@ -346,7 +347,10 @@ export function SignOutButton({ rail = false, row = false }: { rail?: boolean; r
   const client = useQueryClient();
   const logout = useMutation({
     mutationFn: () => api.ops.authLogout(),
-    onSettled: () => void client.invalidateQueries({ queryKey: ME_KEY }),
+    onSettled: () => {
+      clearDrafts(); // drafts stay on this machine only while signed in (task VM-83)
+      void client.invalidateQueries({ queryKey: ME_KEY });
+    },
   });
   return (
     <button

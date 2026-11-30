@@ -221,6 +221,75 @@ test('screen long chat opens at its newest message above the pinned composer (ta
   expect(w.problems, 'chat-long: errors').toEqual([]);
 });
 
+test('composer drafts survive tab switches and reloads; a failed send keeps them, a sent one clears (VM-83)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const draftKey = `vm-draft:controller:${shop.id}`;
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await composer.fill('A draft that must not be lost — чернетка');
+  await page.getByTestId('attach-files').setInputFiles({
+    name: 'notes.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('pending attachment'),
+  });
+  await expect(page.getByLabel('Attachments').getByText('notes.txt')).toBeVisible();
+  // Another tab of the project, then back: the text and the "draft" dot on the Controller tab.
+  await page
+    .getByRole('navigation', { name: 'Project sections' })
+    .getByRole('link', { name: /^Board/ })
+    .click();
+  await settle(page);
+  const controllerTab = page
+    .getByRole('navigation', { name: 'Project sections' })
+    .getByRole('link', { name: /^Controller/ });
+  await expect(controllerTab.getByLabel('(unsent draft)')).toBeVisible();
+  await controllerTab.click();
+  await expect(composer).toHaveValue('A draft that must not be lost — чернетка');
+  // A full reload: the text and the pending attachment are back.
+  await page.reload();
+  await settle(page);
+  await expect(composer).toHaveValue('A draft that must not be lost — чернетка');
+  await expect(page.getByLabel('Attachments').getByText('notes.txt')).toBeVisible();
+  await check(page, w, info, 'composer-draft-restored');
+
+  // A failed send keeps the draft; a sent message clears it (the send is mocked: the seeded session stays as it is).
+  let fail = true;
+  await page.route(`**/api/v1/projects/${shop.id}/controller`, async (r) => {
+    if (r.request().method() !== 'POST') return r.continue();
+    if (fail) return r.fulfill({ status: 409, json: { error: { code: 'conflict', message: 'no node is free' } } });
+    const current = await page.request.get(`${base()}/api/v1/projects/${shop.id}/controller`);
+    return r.fulfill({ status: 200, json: await current.json() });
+  });
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByText('no node is free')).toBeVisible();
+  await page.reload();
+  await settle(page);
+  await expect(composer).toHaveValue('A draft that must not be lost — чернетка');
+  fail = false;
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(composer).toHaveValue('');
+  await expect.poll(() => page.evaluate((k) => localStorage.getItem(k), draftKey)).toBeNull();
+  await page.reload();
+  await settle(page);
+  await expect(composer).toHaveValue('');
+  await expect(page.getByLabel('Attachments').getByText('notes.txt')).toHaveCount(0);
+
+  // Signing out removes every draft (the logout is mocked so the shared e2e session stays valid).
+  await composer.fill('left on a shared machine');
+  await page.goto(`${base()}/more`);
+  await settle(page);
+  expect(await page.evaluate((k) => localStorage.getItem(k), draftKey)).not.toBeNull();
+  await page.route('**/api/v1/auth/logout', (r) => r.fulfill({ status: 200, json: { ok: true } }));
+  await page.getByRole('button', { name: 'Sign out' }).first().click();
+  await expect
+    .poll(() => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith('vm-draft:'))))
+    .toEqual([]);
+});
+
 test('chat messages show HH:mm:ss and a day separator (VM-72)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop/controller`);

@@ -30,10 +30,16 @@ import { EarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
+import { useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 
 export interface ControllerChatProps {
+  /**
+   * Draft target of the composer (task VM-83): `controller:<project id>`, `controller:global`, `chat:<project id>:<run id>` — the
+   * typed text and pending attachments survive tab switches and reloads.
+   */
+  draftKey?: string;
   /** Query key of the session (`GET …/controller`). */
   queryKey: readonly unknown[];
   /** The current session; a 404 means there is none yet. */
@@ -95,6 +101,7 @@ export function sessionHint(run: Run | null, nodeDown?: string | null): string {
 }
 
 export function ControllerChat({
+  draftKey,
   queryKey,
   load,
   send,
@@ -152,8 +159,8 @@ export function ControllerChat({
     if (run) void qc.invalidateQueries({ queryKey: inputsKey(run.id) });
     if (history) void qc.invalidateQueries({ queryKey: ['runs', 'controller-history'] });
   });
-  const [text, setText] = useState('');
-  const att = useComposerAttachments();
+  const [text, setText] = useDraft(draftKey ?? null);
+  const att = useComposerAttachments(draftKey ?? null);
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);

@@ -17,6 +17,7 @@ import {
   type AttachmentDraft,
   type AttachmentLimits,
 } from './attachments.js';
+import { idbStore, type DraftAttachmentStore } from './drafts.js';
 import { useGlobalEffectiveConfig } from './slots.js';
 
 export interface ComposerAttachments {
@@ -52,11 +53,45 @@ export interface ComposerAttachments {
 const hasFiles = (e: DragEvent) => [...(e.dataTransfer?.types ?? [])].includes('Files');
 
 /** The composer's attachments with the owner's limits (config `attachments`). */
-export function useComposerAttachments(): ComposerAttachments {
+/**
+ * `draftKey` (task VM-83): the composer's draft target — pending attachments are kept in IndexedDB under it and come
+ * back after a reload; when they cannot be kept, a notice says so (the text draft is unaffected).
+ */
+export function useComposerAttachments(
+  draftKey: string | null = null,
+  store: DraftAttachmentStore | null = idbStore(),
+): ComposerAttachments {
   const effective = useGlobalEffectiveConfig().data as { attachments?: Partial<AttachmentLimits> } | undefined;
   const limits = useMemo(() => ({ ...DEFAULT_ATTACHMENT_LIMITS, ...effective?.attachments }), [effective]);
   const [drafts, setDrafts] = useState<AttachmentDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // The key whose stored attachments are loaded: nothing is written before (it would overwrite them with []).
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (!draftKey || !store) return;
+    let live = true;
+    setLoadedKey(null);
+    store.get(draftKey).then(
+      (saved) => {
+        if (!live) return;
+        setDrafts(saved ?? []);
+        setLoadedKey(draftKey);
+      },
+      () => live && setLoadedKey(draftKey),
+    );
+    return () => {
+      live = false;
+    };
+  }, [draftKey, store]);
+  useEffect(() => {
+    if (!draftKey || !store || loadedKey !== draftKey) return;
+    // Attachments change rarely (add, remove, send): saved at once, so leaving the page right after loses nothing.
+    (drafts.length ? store.put(draftKey, drafts) : store.delete(draftKey)).catch((err: unknown) =>
+      setError(
+        `The attachments could not be kept for after a reload (${err instanceof Error ? err.message : String(err)}); the text is.`,
+      ),
+    );
+  }, [drafts, draftKey, loadedKey, store]);
   const [pending, setPending] = useState(0);
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);

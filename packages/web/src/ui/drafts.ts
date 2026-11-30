@@ -1,0 +1,275 @@
+/**
+ * Composer drafts (task VM-83): what the owner is typing survives switching tabs/pages and a reload. The text lives in
+ * `localStorage` (per origin = per master) under `vm-draft:<target>` — targets like `controller:<project id>`,
+ * `controller:global`, `chat:<project id>:<run id>`, `steer:<run id>`, `takeover:<run id>` — saved debounced (300 ms) and on
+ * `pagehide`/hidden, removed when the text is empty (a successful send clears it; a failed one keeps it). Pending
+ * attachments go to IndexedDB (`vibem-drafts`), already downscaled. Drafts older than 30 days are pruned on load;
+ * signing out removes them all (shared machines).
+ */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { AttachmentDraft } from './attachments.js';
+
+export const DRAFT_PREFIX = 'vm-draft:';
+export const DRAFT_MAX_AGE_MS = 30 * 86_400_000;
+export const DRAFT_SAVE_MS = 300;
+/** Fired on `window` whenever a draft is written or removed in this tab (`storage` covers the other tabs). */
+export const DRAFT_EVENT = 'vm-drafts';
+
+/** The part of `Storage` drafts use (tests pass a map). */
+export interface DraftKV {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+  key(index: number): string | null;
+  readonly length: number;
+}
+
+interface StoredDraft {
+  text: string;
+  /** Last change (ms). */
+  at: number;
+}
+
+function local(): DraftKV | null {
+  try {
+    return globalThis.localStorage ?? null;
+  } catch {
+    return null; // storage disabled
+  }
+}
+
+function announce(): void {
+  try {
+    globalThis.dispatchEvent?.(new Event(DRAFT_EVENT));
+  } catch {
+    // no window (tests, SSR)
+  }
+}
+
+function parse(raw: string | null): StoredDraft | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<StoredDraft>;
+    return typeof v.text === 'string' && typeof v.at === 'number' ? { text: v.text, at: v.at } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The saved text of a target ('' when none). */
+export function readDraft(target: string, kv: DraftKV | null = local()): string {
+  return parse(kv?.getItem(DRAFT_PREFIX + target) ?? null)?.text ?? '';
+}
+
+/** Saves the text of a target; empty (only whitespace) removes it. Never throws (a full storage keeps nothing). */
+export function writeDraft(target: string, text: string, now = Date.now(), kv: DraftKV | null = local()): void {
+  if (!kv) return;
+  try {
+    if (text.trim()) kv.setItem(DRAFT_PREFIX + target, JSON.stringify({ text, at: now } satisfies StoredDraft));
+    else kv.removeItem(DRAFT_PREFIX + target);
+  } catch {
+    // quota exceeded: the text stays in the composer, just not across a reload
+  }
+  announce();
+}
+
+/** Whether a target has a saved draft. */
+export function hasDraft(target: string, kv: DraftKV | null = local()): boolean {
+  return readDraft(target, kv).trim() !== '';
+}
+
+function draftKeys(kv: DraftKV): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < kv.length; i++) {
+    const k = kv.key(i);
+    if (k?.startsWith(DRAFT_PREFIX)) out.push(k);
+  }
+  return out;
+}
+
+/** Removes drafts older than `maxAge` (and unreadable ones); returns the pruned targets. */
+export function pruneDrafts(now = Date.now(), kv: DraftKV | null = local(), maxAge = DRAFT_MAX_AGE_MS): string[] {
+  if (!kv) return [];
+  const pruned: string[] = [];
+  for (const k of draftKeys(kv)) {
+    const d = parse(kv.getItem(k));
+    if (!d || now - d.at > maxAge) {
+      kv.removeItem(k);
+      pruned.push(k.slice(DRAFT_PREFIX.length));
+    }
+  }
+  return pruned;
+}
+
+/** Removes every draft — text and attachments (sign-out). */
+export function clearDrafts(kv: DraftKV | null = local(), store: DraftAttachmentStore | null = idbStore()): void {
+  if (kv) for (const k of draftKeys(kv)) kv.removeItem(k);
+  void store?.clear().catch(() => undefined);
+  announce();
+}
+
+// ── Attachments (IndexedDB) ───────────────────────────────────────────────────────────────────────────────────────
+
+/** Where pending attachments of a draft are kept. */
+export interface DraftAttachmentStore {
+  get(target: string): Promise<AttachmentDraft[] | undefined>;
+  put(target: string, drafts: AttachmentDraft[], now?: number): Promise<void>;
+  delete(target: string): Promise<void>;
+  clear(): Promise<void>;
+  /** Removes entries last changed before `before` (ms). */
+  prune(before: number): Promise<void>;
+}
+
+const IDB_NAME = 'vibem-drafts';
+const IDB_STORE = 'attachments';
+
+function request<T>(r: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error ?? new Error('IndexedDB request failed'));
+  });
+}
+
+let storeSingleton: DraftAttachmentStore | null | undefined;
+
+/** The browser's IndexedDB store, or null when IndexedDB is not available. */
+export function idbStore(): DraftAttachmentStore | null {
+  if (storeSingleton !== undefined) return storeSingleton;
+  const idb = globalThis.indexedDB as IDBFactory | undefined;
+  if (!idb) return (storeSingleton = null);
+  let db: Promise<IDBDatabase> | null = null;
+  const open = () =>
+    (db ??= new Promise<IDBDatabase>((resolve, reject) => {
+      const r = idb.open(IDB_NAME, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(IDB_STORE);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => {
+        db = null;
+        reject(r.error ?? new Error('IndexedDB is not available'));
+      };
+    }));
+  const tx = async (mode: IDBTransactionMode) => (await open()).transaction(IDB_STORE, mode).objectStore(IDB_STORE);
+  storeSingleton = {
+    async get(target) {
+      const v = (await request((await tx('readonly')).get(target))) as { drafts?: AttachmentDraft[] } | undefined;
+      return v?.drafts;
+    },
+    async put(target, drafts, now = Date.now()) {
+      await request((await tx('readwrite')).put({ drafts, at: now }, target));
+    },
+    async delete(target) {
+      await request((await tx('readwrite')).delete(target));
+    },
+    async clear() {
+      await request((await tx('readwrite')).clear());
+    },
+    async prune(before) {
+      const store = await tx('readwrite');
+      const keys = await request(store.getAllKeys());
+      for (const k of keys) {
+        const v = (await request(store.get(k))) as { at?: number } | undefined;
+        if (!v || typeof v.at !== 'number' || v.at < before) store.delete(k);
+      }
+    },
+  };
+  return storeSingleton;
+}
+
+let pruned = false;
+/** Prunes old drafts once per page load. */
+function pruneOnce(): void {
+  if (pruned) return;
+  pruned = true;
+  pruneDrafts();
+  void idbStore()
+    ?.prune(Date.now() - DRAFT_MAX_AGE_MS)
+    .catch(() => undefined);
+}
+
+// ── Hooks ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The composer text of `target`, kept as a draft (null target = plain state, nothing saved). Restored on mount and when
+ * the target changes; saved 300 ms after the last change, on `pagehide`/hidden and on unmount.
+ */
+export function useDraft(target: string | null): [string, (text: string) => void] {
+  pruneOnce();
+  const [state, setState] = useState(() => ({ target, text: target ? readDraft(target) : '' }));
+  let text = state.text;
+  if (state.target !== target) {
+    // Another chat in the same component: show its own draft (React re-renders at once with the new state).
+    text = target ? readDraft(target) : '';
+    setState({ target, text });
+  }
+  const pending = useRef<{ target: string; text: string } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    const p = pending.current;
+    pending.current = null;
+    if (p) writeDraft(p.target, p.text);
+  }, []);
+  const setText = useCallback(
+    (next: string) => {
+      setState({ target, text: next });
+      if (!target) return;
+      if (pending.current && pending.current.target !== target) flush();
+      pending.current = { target, text: next };
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(flush, DRAFT_SAVE_MS);
+    },
+    [target, flush],
+  );
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onHide);
+      flush(); // leaving the page or the chat: save now
+    };
+  }, [flush]);
+  return [text, setText];
+}
+
+function subscribe(cb: () => void): () => void {
+  window.addEventListener(DRAFT_EVENT, cb);
+  window.addEventListener('storage', cb);
+  return () => {
+    window.removeEventListener(DRAFT_EVENT, cb);
+    window.removeEventListener('storage', cb);
+  };
+}
+
+/** The small "draft" dot of a tab or list row (task VM-83). */
+export const DRAFT_DOT_CLASS = 'ml-1.5 inline-block size-1.5 shrink-0 rounded-full bg-[var(--ac)] align-middle';
+
+/** Targets with a saved draft. */
+export function draftTargets(kv: DraftKV | null = local()): string[] {
+  if (!kv) return [];
+  return draftKeys(kv)
+    .filter((k) => (parse(kv.getItem(k))?.text.trim() ?? '') !== '')
+    .map((k) => k.slice(DRAFT_PREFIX.length));
+}
+
+/** Whether a draft matches: a target exactly, or — ending in `:` — any target with that prefix. */
+export function draftMatches(targets: readonly string[], wanted: readonly string[]): boolean {
+  return targets.some((t) => wanted.some((w) => (w.endsWith(':') ? t.startsWith(w) : t === w)));
+}
+
+/**
+ * Whether any of `wanted` (targets, or prefixes ending in `:` like `chat:<project id>:`) has a saved draft — the
+ * "draft" dots on tabs and chat lists; live across tabs.
+ */
+export function useHasDraft(...wanted: (string | null | undefined)[]): boolean {
+  const key = wanted.filter(Boolean).join('\n');
+  return useSyncExternalStore(
+    subscribe,
+    () => key !== '' && draftMatches(draftTargets(), key.split('\n')),
+    () => false,
+  );
+}

@@ -8,9 +8,10 @@
 import { useQuery } from '@tanstack/react-query';
 import type { MessageAttachment, Project, Run, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
+import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { ChevronLeft, Lock, SquareTerminal } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
@@ -166,8 +167,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
 /** "Send a note to the running agent" (`POST /runs/:id/steer`; shown as an owner event in the transcript). */
 /** `inline`: below the Live tab's own scrolling transcript box — not sticky, so it never covers the box (task 365). */
 function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
-  const [text, setText] = useState('');
-  const att = useComposerAttachments();
+  const [text, setText] = useDraft(`steer:${run.id}`);
+  const att = useComposerAttachments(`steer:${run.id}`);
   const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
     api.ops.steerRun({ params: { id: run.id }, body }),
   );

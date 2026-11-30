@@ -9,6 +9,7 @@ import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-reac
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
+import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
@@ -194,6 +195,7 @@ function ProjectView({
                 }`}
               >
                 {label}
+                {t.path === 'controller' || t.path === 'chats' ? <TabDraftDot project={project} path={t.path} /> : null}
                 {count(t.path) ? (
                   <span
                     className={`ml-1.5 font-mono text-[11px] ${t.path === 'runs' ? 'text-green' : 'text-tx3'}`}
@@ -622,6 +624,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
   const config = useProjectConfig(project.id);
   return (
     <ControllerChat
+      draftKey={`controller:${project.id}`}
       queryKey={['projects', project.id, 'controller']}
       load={async () => {
         // A project without a controller session is the normal empty state: ask the run list first, so the browser
@@ -663,4 +666,10 @@ function ProjectControllerChat({ project }: { project: Project }) {
       }
     />
   );
+}
+
+/** A "draft" dot on the Controller / Chats tab while an unsent message waits there (task VM-83). */
+function TabDraftDot({ project, path }: { project: Project; path: 'controller' | 'chats' }) {
+  const has = useHasDraft(path === 'controller' ? `controller:${project.id}` : `chat:${project.id}:`);
+  return has ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null;
 }

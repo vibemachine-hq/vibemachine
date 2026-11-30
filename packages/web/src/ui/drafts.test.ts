@@ -1,0 +1,94 @@
+// Composer drafts (task VM-83): save, restore, clear by an empty text (a sent message), prune after 30 days, clear all
+// on sign-out, and the matching behind the "draft" dots. The hook's browser behaviour is covered by e2e.
+import { describe, expect, it } from 'vitest';
+import {
+  clearDrafts,
+  DRAFT_MAX_AGE_MS,
+  DRAFT_PREFIX,
+  draftMatches,
+  draftTargets,
+  hasDraft,
+  pruneDrafts,
+  readDraft,
+  writeDraft,
+  type DraftAttachmentStore,
+  type DraftKV,
+} from './drafts.js';
+
+function kv(): DraftKV & { map: Map<string, string> } {
+  const map = new Map<string, string>();
+  return {
+    map,
+    getItem: (k) => map.get(k) ?? null,
+    setItem: (k, v) => void map.set(k, v),
+    removeItem: (k) => void map.delete(k),
+    key: (i) => [...map.keys()][i] ?? null,
+    get length() {
+      return map.size;
+    },
+  };
+}
+
+describe('composer drafts (VM-83)', () => {
+  it('saves and restores per target; an empty or blank text (a sent message) removes it', () => {
+    const s = kv();
+    writeDraft('controller:P1', 'half a thought\nsecond line', 1, s);
+    writeDraft('chat:P1:R1', 'другий чат', 1, s);
+    expect(readDraft('controller:P1', s)).toBe('half a thought\nsecond line');
+    expect(readDraft('chat:P1:R1', s)).toBe('другий чат');
+    expect(readDraft('controller:P2', s)).toBe('');
+    expect(hasDraft('controller:P1', s)).toBe(true);
+    writeDraft('controller:P1', '   ', 2, s);
+    expect(s.map.has(`${DRAFT_PREFIX}controller:P1`)).toBe(false);
+    expect(hasDraft('controller:P1', s)).toBe(false);
+  });
+
+  it('a full storage never throws; unreadable entries read as empty', () => {
+    const s = kv();
+    s.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    expect(() => writeDraft('controller:P1', 'x', 1, s)).not.toThrow();
+    const t = kv();
+    t.map.set(`${DRAFT_PREFIX}controller:P1`, '{not json');
+    expect(readDraft('controller:P1', t)).toBe('');
+    expect(readDraft('controller:P1', null)).toBe('');
+  });
+
+  it('prunes drafts older than 30 days and broken ones, keeps the rest and foreign keys', () => {
+    const s = kv();
+    const now = 100 * 86_400_000;
+    writeDraft('old', 'a', now - DRAFT_MAX_AGE_MS - 1, s);
+    writeDraft('fresh', 'b', now - 1000, s);
+    s.map.set(`${DRAFT_PREFIX}broken`, 'x');
+    s.map.set('vm-rail', '1');
+    expect(pruneDrafts(now, s).sort()).toEqual(['broken', 'old']);
+    expect([...s.map.keys()].sort()).toEqual([`${DRAFT_PREFIX}fresh`, 'vm-rail']);
+  });
+
+  it('sign-out clears every draft text and the stored attachments', async () => {
+    const s = kv();
+    writeDraft('controller:global', 'a', 1, s);
+    writeDraft('steer:R1', 'b', 1, s);
+    s.map.set('vm-theme', 'dark');
+    let cleared = 0;
+    const store = { clear: async () => void cleared++ } as unknown as DraftAttachmentStore;
+    clearDrafts(s, store);
+    await Promise.resolve();
+    expect([...s.map.keys()]).toEqual(['vm-theme']);
+    expect(cleared).toBe(1);
+  });
+
+  it('dots: exact targets or prefixes ending in ":" match saved drafts', () => {
+    const s = kv();
+    writeDraft('controller:P1', 'a', 1, s);
+    writeDraft('chat:P1:R9', 'b', 1, s);
+    const targets = draftTargets(s);
+    expect(targets.sort()).toEqual(['chat:P1:R9', 'controller:P1']);
+    expect(draftMatches(targets, ['controller:P1'])).toBe(true);
+    expect(draftMatches(targets, ['controller:P2'])).toBe(false);
+    expect(draftMatches(targets, ['chat:P1:'])).toBe(true);
+    expect(draftMatches(targets, ['chat:P2:'])).toBe(false);
+    expect(draftMatches(targets, ['chat:P1'])).toBe(false);
+  });
+});
