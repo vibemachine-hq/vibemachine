@@ -22,12 +22,17 @@ import { useState, type FormEvent } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { Card, CardHeader, Pill } from '../ui/kit.js';
 import { Button, Dialog, Segmented, TagListEditor } from './controls.js';
+import { NodeMountsPanel } from './NodeMountsPanel.js';
 
-const GROUP_LABEL: Record<NodeSettingGroup, string> = {
+/** The catalog groups plus Mounts & env (task VM-135), which has its own lists. */
+type SettingsTab = NodeSettingGroup | 'mounts';
+const TABS: readonly SettingsTab[] = [...NODE_SETTING_GROUPS, 'mounts'];
+const GROUP_LABEL: Record<SettingsTab, string> = {
   resources: 'Resources',
   runtime: 'Runtime',
   scheduling: 'Scheduling',
   maintenance: 'Maintenance',
+  mounts: 'Mounts & env',
 };
 
 const CAPACITY_DEFAULTS: Record<string, number> = Object.fromEntries(
@@ -106,10 +111,10 @@ export function NodeSettingsCard({
 }: {
   node: Node;
   /** The group shown first (tests, links). */
-  initialGroup?: NodeSettingGroup;
+  initialGroup?: SettingsTab;
 }) {
   const qc = useQueryClient();
-  const [group, setGroup] = useState<NodeSettingGroup>(initialGroup);
+  const [group, setGroup] = useState<SettingsTab>(initialGroup);
   const [editing, setEditing] = useState<NodeSettingMeta | null>(null);
   const patch = useMutation({
     mutationFn: (body: NodePatch) =>
@@ -125,13 +130,7 @@ export function NodeSettingsCard({
     <Card>
       <CardHeader title="Settings" right={<span className="max-md:hidden">a ceiling for this node’s runs</span>} />
       <div className="overflow-x-auto border-b border-bd px-4 py-2">
-        <Segmented
-          label="Settings group"
-          value={group}
-          options={NODE_SETTING_GROUPS}
-          labels={GROUP_LABEL}
-          onChange={setGroup}
-        />
+        <Segmented label="Settings group" value={group} options={TABS} labels={GROUP_LABEL} onChange={setGroup} />
       </div>
       {patch.error && !editing ? (
         <p className="border-b border-bd px-4 py-2 text-[12px] text-red">
@@ -140,7 +139,8 @@ export function NodeSettingsCard({
             : errorMessage(patch.error)}
         </p>
       ) : null}
-      <ul className="divide-y divide-bd" data-testid="node-settings">
+      {group === 'mounts' ? <NodeMountsPanel node={n} /> : null}
+      <ul className="divide-y divide-bd" data-testid="node-settings" hidden={group === 'mounts'}>
         {rows.map((m) => (
           <SettingRow
             key={m.key}

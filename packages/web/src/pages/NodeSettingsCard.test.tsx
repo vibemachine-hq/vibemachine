@@ -32,7 +32,7 @@ function node(settings: Record<string, unknown> = {}): Node {
     effective_settings: effectiveNodeSettings({ ...base, effective_resources }),
   } as unknown as Node;
 }
-const render = (n: Node, group: 'resources' | 'runtime' | 'scheduling' | 'maintenance') =>
+const render = (n: Node, group: 'resources' | 'runtime' | 'scheduling' | 'maintenance' | 'mounts') =>
   renderToString(
     <QueryClientProvider client={new QueryClient()}>
       <NodeSettingsCard node={n} initialGroup={group} />
@@ -85,5 +85,49 @@ describe('NodeSettingsCard (task VM-134)', () => {
     expect(parseSettingInput(meta('runtime.docker_in_run'), 'false')).toEqual({ value: false });
     expect(parseSettingInput(meta('runtime.run_image'), '')).toEqual({ value: null });
     expect(settingText(meta('runtime.dns'), ['a', 'b'])).toBe('a\nb');
+  });
+
+  it("Mounts & env (task VM-135): built-in mounts read-only, the owner's mounts and env with mode, scope, secret refs", () => {
+    const n = {
+      ...node(),
+      mounts: [
+        {
+          id: 'm1',
+          source: '/srv/models',
+          target: '/data/models',
+          mode: 'ro',
+          scope: { modes: ['dev', 'test'] },
+          required: true,
+          description: 'shared model weights',
+        },
+        {
+          id: 'm2',
+          source: '/mnt/nas/out',
+          target: '/mnt/out',
+          mode: 'rw',
+          scope: { projects: ['shop'] },
+          required: false,
+        },
+      ],
+      env: [
+        { name: 'HF_HOME', value: '/data/models', scope: {} },
+        { name: 'HF_TOKEN', secret: 'HUB_TOKEN', scope: { projects: ['shop'] } },
+      ],
+    } as Node;
+    const html = render(n, 'mounts');
+    expect(html).toContain('Mounts &amp; env');
+    expect(html).toContain('/vibem/tools');
+    expect(html).toContain('/vibem/cache');
+    expect(html).toContain('built in');
+    expect(html).toContain('/srv/models');
+    expect(html).toContain('m1 · modes dev, test');
+    expect(html).toContain('shared model weights');
+    expect(html).toContain('m2 · projects shop · skipped when missing');
+    expect(html).toContain('secret HUB_TOKEN');
+    expect(html).toContain('Remove mount /mnt/out');
+    expect(html).not.toContain('undefined');
+    const empty = render(node(), 'mounts');
+    expect(empty).toContain('No mounts of your own yet.');
+    expect(empty).toContain('No env vars yet.');
   });
 });
