@@ -1379,3 +1379,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   controller session (a resumed idle session keeps the run's model). A manual chat's model and effort are fixed on
   its run when New chat starts it and no API changes a run's model, so in a chat the commands show the current value
   and say to start a new chat; changing a chat's model on resume can follow as its own task if wanted.
+- **2026-11-30 — Code-raised items move to `health`; items whose answer drives code keep their types (task VM-166).**
+  Disk, guard, re-login, tool, MCP, package, automation/schedule and deployment failure items are now keyed `health`
+  episodes that resolve themselves where code sees the recovery. `limit` stays a type of its own: limit and budget
+  items are questions whose answers (wait / fallback / continue) the scheduler reads, and the inbox gives them their
+  own chip and pill. The stall and setup-failure holds stay `blocked` for the same reason (Resume / Keep holding drive
+  the project hold), as do task blockers and approvals. Because the replaced `blocked` items pushed through
+  `inbox_blocking` and `inbox_question` has no default channel, a `health` item now routes as `inbox_blocking` unless
+  it is low urgency — which also makes the self-test and watch items push on their own, as the owner's decision
+  (scripts create the item and push) asked.

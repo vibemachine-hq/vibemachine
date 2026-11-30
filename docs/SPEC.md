@@ -2400,8 +2400,23 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
-  `node_offline` push already announces it). Crash loops, OOM kills and limit waits follow (VM-167); failed deploys
-  and the other scripted items move to type health in VM-166.
+  `node_offline` push already announces it). Crash loops, OOM kills and limit waits follow (VM-167).
+- **Scripted items as health** (task VM-166, part C): the older code-raised items use the helper and type `health`,
+  each with a key and, where code can see the recovery, resolving themselves: a run stopped at its disk quota
+  (`disk-quota:<run>`) or by a guard (`guard:<run>`); a node's disk budget full after GC (`disk-full:<node>`, resolved
+  below the threshold); re-login items (`account:<id>`, `account:<id>@<node>` for a node login; resolved by a fresh
+  credential, a device login or `--state ok`); tool items — update available (`tool-update:<tool>@<version>@<node>`,
+  low urgency), update failed (`tool-update-failed:…`), format drift (`tool-drift:…`), preinstall failed
+  (`tool-preinstall:<tool>@<node>`) and install on first use failed (`tool-install:<tool>@<node>`), the last two
+  resolved by a preinstall pass that installs the tool; MCP check failures (`mcp:<name>@<node>`, resolved by a passing
+  check); Nix package install failures (`package:<attr>@<node>@<project id|shared>`, resolved when a sync installs or
+  removes it); automation and schedule failures (`failure:<actor>`, still counting repeats, resolved by the next
+  success); failed deployments (`deploy:<environment id>`, resolved by the next good deployment there). Items that
+  ask the owner a decision whose answer drives code keep their types: `limit` (provider limits and budgets — wait /
+  fallback / continue), the project holds (`blocked` stall and setup-failure holds with Resume), task blockers
+  (`blocked` with `task_ids`) and approvals; node join/provisioning results stay `node`. Health items push on their
+  own: an `inbox.created` of type `health` routes as `inbox_blocking` (default: web push) unless its urgency is `low`.
+  Older open items of the previous types are still found by their titles, so an upgrade makes no duplicates.
 - **Health watch** (task VM-142, part B): with the scheduler, the cheap checks — disk, backups, nodes (connection,
   version, container runtime, clock), accounts, git providers, outbox lag, automations — run every
   `doctor.watch.tick_minutes` (default 2, 0 = off) and open / resolve health items within one tick, sharing the
