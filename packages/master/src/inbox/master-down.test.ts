@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(() => db.close());
 
 function setNotifications(n: Record<string, unknown>) {
-  db.repos.config.put({ notifications: n } as never, 0);
+  db.repos.config.put({ notifications: n } as never);
 }
 
 const sources = (over: Partial<WatchdogConfigSources> = {}): WatchdogConfigSources => ({
@@ -100,7 +100,15 @@ describe('MasterDownItems', () => {
     const node = db.repos.nodes.create({ name: 'pi-1', arch: 'arm64', vibem_version: '0.0.0' } as never);
     const other = db.repos.nodes.create({ name: 'pi-2', arch: 'arm64', vibem_version: '0.0.0' } as never);
     const published: string[] = [];
-    const items = new MasterDownItems({ repos: db.repos, events: { publish: (e) => void published.push(e.type) } });
+    const items = new MasterDownItems({
+      repos: db.repos,
+      events: {
+        publish: (e) => {
+          published.push(e.type);
+          return e as never;
+        },
+      },
+    });
     const item = items.record(node.id, [event()])!;
     expect(item).toMatchObject({
       type: 'health',
