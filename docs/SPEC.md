@@ -1245,7 +1245,8 @@ event's `data.placement`.
   master still starts, logs the unreadable secret names and never returns garbage (reveal → 500).
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
   when `docker_in_run.enabled`, label-scoped to the run), devices only if exposed + requested.
-  *Docker-in-run (tasks 97/181):* the node serves each such run a unix socket of its own (session dir, mounted as
+  *Docker-in-run (tasks 97/181):* the node serves each such run a unix socket of its own (session dir, or
+  `<data dir>/sock/<run>.sock` when that path is past the 107-byte socket limit — task VM-109; mounted as
   `/var/run/docker.sock`, `DOCKER_HOST` set; Docker CLI/compose come from tools or Nix, not the image). Allowed: ping,
   version, info, events and listings scoped to the run's label, container lifecycle/logs/exec/archive on the run's
   own containers, image pull/inspect/tag, legacy `POST /build` (labelled, no host network, memory capped; BuildKit
