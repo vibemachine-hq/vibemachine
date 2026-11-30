@@ -353,6 +353,12 @@ thread (messages), created_by, created_at
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
+- **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
+  linked task, asked the item themselves, or — test runs — have a linked task in their review queue are steered with
+  the answer (`run.steer`: live input for Claude, queued for Codex; recorded in the transcript), and an item a
+  controller created posts the answer into that controller's open session (running: next turn; idle: resumed; none
+  open: nothing starts). Only the owner's own answers travel — not auto-resolved defaults, not controller answers, not
+  approvals of gated actions (their runs poll `approve-request`).
 - **Stuck in review** (task VM-138): code, not an LLM, watches the review queue (every 10 minutes with the scheduler).
   A task that waits in `review` longer than `review.stale_after_hours` (default 6, null = off; from its latest move to
   review), or that two test runs held or acted on and ended without verifying or rejecting it, raises one `health`

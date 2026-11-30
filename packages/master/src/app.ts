@@ -239,6 +239,7 @@ import { registerVibemMcp } from './api/vibem-mcp.js';
 import { noNodeFits, runResources } from './runs/resources.js';
 import { RunLogService, runLogText } from './runs/run-log.js';
 import { ReviewWatchdog } from './tasks/review-watchdog.js';
+import { LiveAnswers } from './inbox/live-answers.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
@@ -1755,6 +1756,23 @@ export async function buildApp({
             : {}),
         });
         inboxService = inbox;
+        // Live answers (task VM-141): the owner's answer reaches running work runs on the task and the asking controller.
+        if (bus && runService) {
+          const live = new LiveAnswers({
+            repos: db.repos,
+            steer: (run, text) => runService.steer(run, text, 'system'),
+            input: (run, text) => runService.input(run, text, 'system'),
+            ...(globalController ? { globalProject: () => globalController.project() } : {}),
+            onError: (err, run) => app.log.warn({ err, run: run.id }, 'live answer not delivered'),
+          });
+          const off = bus.subscribe((event) => {
+            if (event.type !== 'inbox.answered') return;
+            void live
+              .onAnswered(event.data as unknown as InboxItem)
+              .catch((err: unknown) => app.log.warn({ err }, 'live answers failed'));
+          });
+          app.addHook('onClose', async () => void off());
+        }
         app.decorate('confirmations', new ConfirmationService({ repos: db.repos, inbox, now }));
         registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
         const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
