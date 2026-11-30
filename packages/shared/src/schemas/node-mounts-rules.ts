@@ -1,6 +1,6 @@
 /**
- * Node mounts and env rules without zod (task VM-135; light clients use them too), SPEC §4.7.1): host paths and variables a node passes into runs automatically,
- * scoped to projects and/or modes. Read-only by default; a source may be `required` (a run whose node lacks it fails
+ * Node mounts and env rules without zod (task VM-135, SPEC §4.7.2; light clients use them too): host paths and
+ * variables a node passes into runs automatically, scoped to projects and/or modes. Read-only by default; a source may be `required` (a run whose node lacks it fails
  * before its container starts, with the reason) or optional (skipped when missing).
  *
  * Safety: {@link nodeMountSourceProblem} refuses sources that would hand a run the host itself, provider logins

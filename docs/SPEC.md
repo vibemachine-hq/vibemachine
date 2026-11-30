@@ -554,6 +554,42 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   without page cache) next to `run_disk_mb`; `GET /nodes[/:id]` adds `runs_resources` (summed requests of the
   queued/starting/running runs against `allocatable`, per run requests, limits and usage) (task 277).
 
+#### 4.7.2 Node mounts and env (task VM-135, owner 2026-11-29)
+Per node, host paths and env vars passed into runs automatically. Node fields `mounts[]` and `env[]` (`GET /nodes/:id`).
+
+- **Mount** `{id m<n>, source (host path), target (path in the run; default = source), mode ro|rw (default ro),
+  scope {projects?: [id|slug], modes?: [dev|test|merge|controller|chat|terminal]} (absent = all; every list given must
+  match), required (default false), description?}`.
+- **Env var** `{name, value | secret (vault secret name), scope}`. A secret ref is resolved by the master when the node
+  asks for the session secrets, **only** when the secret is scoped to the run's project (else left out, logged).
+  Plain values are visible to owners and controllers. The node env is the **lowest** env layer: the workspace, the
+  master's session env, MCP, network and the CLI's own variables win. Reserved names are refused (`VIBEM_*`, `PATH`,
+  `HOME`, `USER`, `SHELL`, `LD_*`, `DOCKER_*`, `ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `CODEX_*`, `GIT_*`, `SSH_*`,
+  proxy variables).
+- **Never mounted** (400 at the API, again on the node on the resolved real path before every run): `/` and whole system
+  trees (`/home`, `/root`, `/var`, `/usr`, `/opt`, `/run`), `/etc`, `/proc`, `/sys`, `/dev`, `/boot`, `/bin`, `/sbin`,
+  `/lib*`, the Docker socket (`/var/run/docker.sock`, `/run/docker.sock` — Docker only via `docker_in_run`),
+  `/var/lib/docker`, `/var/lib/containerd`, `/var/lib/vibemachine`, a whole home dir (`/home/<user>`), any path with a
+  `.claude`, `.codex`, `.ssh`, `.gnupg`, `.docker` or `.config` segment, a node's `accounts/` (hard rule 5), the master's
+  data dir and its parents; on the node also its data dir (inside or around it) and directories that hold `.claude`,
+  `.codex`, `.claude.json`, `.ssh` or `.gnupg`. Targets may not be `/vibem/…`, system trees, `/tmp`, `/home`, `/root`,
+  `/workspace` or overlap another mount.
+- **rw**: owners add rw mounts directly (the UI warns); a controller's rw call is a destructive call (409
+  `confirmation_required` → owner approval in the Inbox → the same call with `X-Vibem-Confirm`, §10). A runtime never
+  changes the owner's path ownership (the host runtime's rw chown is skipped for node mounts).
+- **At dispatch** the master puts the matching mounts (`run.start.node_mounts`, readonly unless rw) and plain env
+  (`node_env`) on the start message and stamps the run: `stamps.node_mounts [{source, target, mode}]`, `stamps.node_env`
+  (names only), shown in `vibem run show` and the run's system log (placement step).
+- **On the node**, before secrets and workspace: a missing (or refused) **required** source fails the run with
+  `placement refused on this node: required mount <source> → <target>: <reason>` and no container; a missing optional
+  one is skipped with a note (placement step `warn`). Docker: bind mounts; host runtime: `BindPaths=` /
+  `BindReadOnlyPaths=` (a missing top-level target dir becomes a private read-only tmpfs). A containerised node checks
+  sources inside its own container, so it must see them at the same path (like its data dir: add the volume to the
+  node service).
+- Built-in mounts the node always adds (`/vibem/tools` ro, `/vibem/cache` rw) are listed read-only, not editable.
+- Limitation: the master cannot see node paths, so a missing required source is found when the run starts on the node,
+  not at placement; workspace terminals do not get node mounts yet (follow-up task).
+
 ### 4.8 Device (node resource)
 `id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),
 expose (bool — may be passed into containers), exclusive (bool), protect (none|readonly|no-format), allowed_projects[]

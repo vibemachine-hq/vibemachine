@@ -1503,6 +1503,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run (`resources.notes`, `stamps.node_caps`), never a wait. Placement-level knobs (allowed runtimes/modes, per-mode
   limits) refuse with the setting's name instead. `runs.memory_high_pct` 95 reproduces the VM-130 formula. The
   auto-update channel is stored but not applied yet (VM-199): there is no node self-update mechanism to drive.
+- **2026-11-30 — Node mounts and env: lists on the node, checked twice, required sources checked by the node (task
+  VM-135).** Mounts and env vars are two node fields with their own add/remove routes rather than catalog keys (they
+  are lists of records, and rw needs a per-call confirmation): `destructive` on `POST /nodes/:id/mounts` only when
+  `mode: rw`, so a controller's ro mount needs no approval, an rw one does; owners are trusted. The master refuses
+  forbidden paths by name; the node repeats the check on the resolved real path (symlinks, its data dir, directories
+  holding logins) because only it sees the filesystem. For the same reason a **required** source is checked by the
+  node when the run starts (the run fails before workspace/secrets with `placement refused on this node: …`) instead
+  of at master placement — the master has no view of node paths, and adding a path report to the heartbeat was not
+  worth a protocol change now. Secret refs resolve only to vault secrets scoped to the run's project, so a node env
+  var cannot widen a secret's reach. Node env is the lowest env layer so it can never override VibeMachine's own
+  variables. Runtimes never chown an owner's rw path (`keepOwner`).
 
 - 2026-11-30 (VM-212): the gate's e2e step is selective. `scripts/e2e-select.mjs` takes the files changed against the
   merge base (`origin/$VIBEM_MERGE_TO`, else `origin/main`, else `main`) plus uncommitted/untracked ones and maps them
