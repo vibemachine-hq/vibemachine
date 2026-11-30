@@ -38,7 +38,13 @@ import type { ProvisionSessionRecord } from '../db/repositories/system.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { InboxService } from '../inbox/service.js';
-import { nodeServiceScript, NODE_SERVICE_MARK, PROBE_REMOVE_SCRIPT, recipePrompt } from './provision-agent.js';
+import {
+  nodeServiceScript,
+  NODE_SERVICE_MARK,
+  PROBE_REMOVE_SCRIPT,
+  recipePrompt,
+  type NodeImageBuild,
+} from './provision-agent.js';
 import { commandDangers, commandText, mutatesMachine } from './provision-guard.js';
 import type { ProbeService } from './probes.js';
 
@@ -66,7 +72,7 @@ export interface ProvisionSessionServiceOptions {
   /** Image of the node service started on provisioned machines (task 510). */
   nodeImage?: string;
   /** Where a machine builds that image itself when the master has none for its architecture (task VM-181). */
-  nodeSource?: { repo: string; refs: string[] } | null;
+  nodeSource?: NodeImageBuild | null;
   /**
    * Saves (or replaces) the node recipe — a runbook of the global controller's internal project — and returns its id
    * (task 511).

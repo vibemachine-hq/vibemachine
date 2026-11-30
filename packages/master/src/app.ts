@@ -202,7 +202,12 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
-import { dockerNodeImageSource, nodeImageBuildSource, type NodeImageSource } from './nodes/node-image.js';
+import {
+  dockerNodeImageSource,
+  nodeImageBuildSource,
+  nodeSourceTarball,
+  type NodeImageSource,
+} from './nodes/node-image.js';
 import { ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
@@ -485,6 +490,7 @@ export async function buildApp({
       name: nodeImageName,
       source: nodeImageSource ?? dockerNodeImageSource(),
       joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
+      sourceTarball: () => nodeSourceTarball(process.env),
       ...(bus ? { events: bus } : {}),
     });
   }

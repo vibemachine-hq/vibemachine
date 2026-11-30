@@ -38,6 +38,17 @@ RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store \
 # at /bootstrap/<token>/probe/<arch>. The other architecture's Node comes from nodejs.org, checksum-verified.
 RUN node packages/node/build-probe.mjs /out/probe --arch arm64,amd64
 
+# The node image's own build context (task VM-181): a machine of another architecture than the master's builds the
+# node image natively from it (`GET /bootstrap/node-source.tar.gz`). Only what this Dockerfile copies — never other
+# files of the checkout (e.g. a private companion repo next to the sources).
+FROM ${NODE_IMAGE} AS source
+WORKDIR /ctx
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json tsconfig.json ./
+COPY packages packages
+COPY scripts/build-info.mjs scripts/
+COPY images/vibemachine images/vibemachine
+RUN tar -czf /node-source.tar.gz -C /ctx .
+
 FROM ${NODE_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="vibemachine" \
       org.opencontainers.image.description="VibeMachine master/node" \
@@ -62,6 +73,7 @@ COPY --from=build --chown=node:node /out/master /app/master
 COPY --from=build --chown=node:node /out/cli /app/cli
 COPY --from=build --chown=node:node /out/web /app/web
 COPY --from=build --chown=node:node /out/probe /app/probe
+COPY --from=source --chown=node:node /node-source.tar.gz /app/node-source.tar.gz
 COPY --chmod=755 images/vibemachine/entrypoint.sh /usr/local/bin/vibem-entrypoint
 RUN ln -s /app/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /app/cli/dist/bundle/vibem.mjs \
  && ln -s /app/cli/dist/bundle/vibem-mcp.mjs /usr/local/bin/vibem-mcp \

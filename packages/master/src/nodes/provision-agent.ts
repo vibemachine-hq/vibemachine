@@ -148,12 +148,8 @@ export function nodeServiceScript(input: {
   token: string;
   name: string;
   caFingerprint: string | null;
-  /**
-   * Where the machine builds the node image itself when the master has none for its architecture (task VM-181):
-   * a git repo of VibeMachine and the refs to try in order (the master's commit, then its version tag). Built natively
-   * (no QEMU), BuildKit with a git context. Null = no build.
-   */
-  source?: { repo: string; refs: string[] } | null;
+  /** How the machine builds the node image itself when the master has none for its architecture (task VM-181). */
+  source?: NodeImageBuild | null;
 }): string {
   const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
   const data = '/var/lib/vibemachine/node';
@@ -172,15 +168,7 @@ export function nodeServiceScript(input: {
     `  if ! curl -fsS --max-time 1800 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
     '    "$VIBEM_MASTER/bootstrap/node-image/$ARCH" | docker load; then',
     '    BUILT=',
-    ...(input.source && input.source.refs.length
-      ? [
-          `    for REF in ${input.source.refs.map(q).join(' ')}; do`,
-          `      echo "no $ARCH node image on the master: building it here from ${input.source.repo}#$REF (takes a while)"`,
-          `      if DOCKER_BUILDKIT=1 docker build -t ${q(input.image)} -f images/vibemachine/Dockerfile \\`,
-          `        --build-arg VIBEM_BUILD_COMMIT="$REF" ${q(`${input.source.repo}#`)}"$REF"; then BUILT=1; break; fi`,
-          '    done',
-        ]
-      : []),
+    ...buildLines(input.image, input.source ?? null, q),
     `    [ -n "$BUILT" ] || docker pull ${q(input.image)}`,
     '  fi',
     'fi',
@@ -194,4 +182,44 @@ export function nodeServiceScript(input: {
     `  -v ${data}:${data} ${q(input.image)}`,
     'echo "node service started: docker logs vibem-node"',
   ].join('\n');
+}
+
+/**
+ * How a machine builds the node image natively when the master has none for its architecture (task VM-181): first
+ * from the master's own build context (`GET /bootstrap/node-source.tar.gz`, the exact sources it runs), then from a
+ * git repo at the given refs (BuildKit git context). No QEMU: the machine builds for itself.
+ */
+export interface NodeImageBuild {
+  /** The master serves its build context. */
+  master: boolean;
+  /** The master's build commit (stamped into the node image). */
+  commit: string | null;
+  /** A git repo of VibeMachine and the refs to try in order; null = none. */
+  repo: string | null;
+  refs: string[];
+}
+
+/** Script lines that try the builds of {@link NodeImageBuild} in order and set `BUILT=1` on the first that works. */
+function buildLines(image: string, b: NodeImageBuild | null, q: (v: string) => string): string[] {
+  if (!b) return [];
+  const build = `DOCKER_BUILDKIT=1 docker build -t ${q(image)} -f images/vibemachine/Dockerfile`;
+  const out: string[] = [];
+  if (b.master) {
+    out.push(
+      '    echo "no $ARCH node image on the master: building it here from the master\'s sources (takes a while)"',
+      `    if curl -fsS --max-time 600 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
+      '      "$VIBEM_MASTER/bootstrap/node-source.tar.gz" -o /tmp/vibem-node-source.tar.gz \\',
+      `      && ${build} --build-arg VIBEM_BUILD_COMMIT=${q(b.commit ?? '')} - < /tmp/vibem-node-source.tar.gz; then BUILT=1; fi`,
+      '    rm -f /tmp/vibem-node-source.tar.gz',
+    );
+  }
+  if (b.repo && b.refs.length) {
+    out.push(
+      `    [ -n "$BUILT" ] || for REF in ${b.refs.map(q).join(' ')}; do`,
+      `      echo "building the node image here from ${b.repo}#$REF (takes a while)"`,
+      `      if ${build} --build-arg VIBEM_BUILD_COMMIT="$REF" ${q(`${b.repo}#`)}"$REF"; then BUILT=1; break; fi`,
+      '    done',
+    );
+  }
+  return out;
 }
