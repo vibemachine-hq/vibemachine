@@ -76,8 +76,11 @@ export const ActivityEvent = named(
 );
 export type ActivityEvent = z.infer<typeof ActivityEvent>;
 
-/** Activity type filter token: a dotted type or prefix (`task`, `task.done`, `secret.put`). */
-export const ACTIVITY_TYPE_PATTERN = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)*$/;
+/**
+ * Activity type filter token: a dotted type or prefix (`task`, `task.done`, `secret.put`, `git_provider.renamed`).
+ * Segments take `_` like the recorded types do (task VM-107); the filter compares with `substr`, not `LIKE`.
+ */
+export const ACTIVITY_TYPE_PATTERN = /^[a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)*$/;
 /** Default and maximum page size of `GET /activity`. */
 export const ACTIVITY_PAGE = { default: 100, max: 500 } as const;
 

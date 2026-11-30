@@ -59,6 +59,12 @@ describe('GET /activity (task 27)', () => {
     bus.publish({ type: 'tasks.imported', project_id: b.id, actor: 'owner', summary: 'not a task.* event' });
     return { a, b };
   }
+  function seedUnderscored() {
+    for (const type of ['git_provider.renamed', 'git_provider.created', 'account.login_done', 'gitxprovider.created']) {
+      bus.publish({ type, actor: 'owner', summary: type });
+      clock += 60_000;
+    }
+  }
 
   it('lists newest first and filters by project (slug or id), type prefix and since', async () => {
     const { a, b } = seed();
@@ -98,6 +104,13 @@ describe('GET /activity (task 27)', () => {
     expect(types(p2.items)).toEqual(['run.failed', 'milestone.done']);
     const p3 = await get(`?limit=2&before_seq=${p2.items[1]?.seq}`);
     expect(types(p3.items)).toEqual(['task.done']);
+  });
+
+  it('filters types with underscores; `_` is not a wildcard (task VM-107)', async () => {
+    seedUnderscored();
+    expect(types((await get('?type=git_provider.renamed')).items)).toEqual(['git_provider.renamed']);
+    expect(types((await get('?type=git_provider')).items)).toEqual(['git_provider.created', 'git_provider.renamed']);
+    expect(types((await get('?type=account.login_done')).items)).toEqual(['account.login_done']);
   });
 
   it('validates the query', async () => {
