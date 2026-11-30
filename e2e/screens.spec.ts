@@ -504,6 +504,102 @@ test('Compact in the status bar and /compact in the composer compact in place; C
   expect(w.problems).toEqual([]);
 });
 
+test('slash commands: / opens the list, keyboard and mouse pick, results are system lines, unknown /x goes to the agent (VM-80)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const dir = join(SHOTS, info.project.name);
+  mkdirSync(dir, { recursive: true });
+  const said: unknown[] = [];
+  const session = await api<Item>(page, '/projects/shop/controller');
+  await page.route('**/api/v1/projects/*/controller', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    said.push(r.request().postDataJSON());
+    await r.fulfill({ json: session });
+  });
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  const menu = page.getByTestId('slash-menu');
+  const lines = page.getByTestId('system-line');
+
+  // '/' lists the base set; typing filters it.
+  await composer.fill('/');
+  await expect(menu).toBeVisible();
+  for (const name of ['help', 'status', 'fresh', 'compact', 'stop', 'model', 'effort', 'attach']) {
+    await expect(menu.getByRole('option', { name: new RegExp(`^/${name}\\b`) })).toHaveCount(1);
+  }
+  const box = await menu.boundingBox();
+  const view = page.viewportSize()!;
+  expect(box && box.x >= 0 && box.x + box.width <= view.width && box.y >= 0, 'menu inside the viewport').toBe(true);
+  await page.screenshot({ path: join(dir, 'chat-slash-menu.png') });
+  await composer.press('Escape');
+  await expect(menu).toBeHidden();
+
+  // Keyboard: filter, arrows, Enter runs a built-in without arguments; the result is a system line.
+  await composer.fill('/st');
+  await expect(menu.getByRole('option')).toHaveCount(2); // status, stop
+  await composer.press('ArrowDown');
+  await expect(menu.getByRole('option', { name: /^\/stop/ })).toHaveAttribute('aria-selected', 'true');
+  await composer.press('ArrowUp');
+  await composer.press('Enter');
+  await expect(composer).toHaveValue('');
+  await expect(lines.last()).toContainText('/status · only you see this');
+  await expect(lines.last()).toContainText('State:');
+  await expect(lines.last()).toContainText('Model:');
+
+  // Mouse: a click picks.
+  await composer.fill('/he');
+  await menu.getByRole('option', { name: /^\/help/ }).click();
+  await expect(lines.last()).toContainText('/model [model]');
+  // A command with arguments completes the name; sending it runs it.
+  await composer.fill('/eff');
+  await composer.press('Tab');
+  await expect(composer).toHaveValue('/effort ');
+  // The list is closed now: send it (on a touch screen Enter is a new line).
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(lines.last()).toContainText('Choices:');
+  await page.screenshot({ path: join(dir, 'chat-slash-lines.png') });
+
+  // /attach opens the file picker.
+  const chooser = page.waitForEvent('filechooser');
+  await composer.fill('/attach');
+  await composer.press('Enter');
+  await chooser;
+
+  // Unknown commands go to the agent unchanged; built-ins never do.
+  expect(said).toEqual([]);
+  await composer.fill('/foo bar');
+  await expect(menu).toBeHidden();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => said).toEqual([{ text: '/foo bar' }]);
+  await check(page, w, info, 'chat-slash-done');
+});
+
+test('slash commands in a manual chat: /model says the chat keeps its model, /stop asks to end the chat (VM-80)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await composer.fill('/model sonnet');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.getByTestId('system-line').last()).toContainText('A chat keeps the model it started with');
+  await composer.fill('/fresh');
+  await composer.press('Enter');
+  await expect(page.getByTestId('system-line').last()).toContainText('a chat has no Fresh context');
+  await composer.fill('/stop');
+  await composer.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'End this chat?' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Keep chatting' }).click();
+  await check(page, w, info, 'chat-slash-manual');
+});
+
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/controller`);

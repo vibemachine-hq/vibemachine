@@ -196,10 +196,8 @@ export function Composer({
           onKeyDown={onKeyDown}
           {...(commands
             ? {
-                role: 'combobox',
                 'aria-autocomplete': 'list' as const,
-                'aria-expanded': menuOpen,
-                'aria-controls': listId,
+                ...(menuOpen ? { 'aria-controls': listId } : {}),
                 ...(menuOpen ? { 'aria-activedescendant': `${listId}-${active}` } : {}),
               }
             : {})}

@@ -1373,3 +1373,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   share means 150k as before. Codex reports neither, so its sessions use a per-provider fallback window and the old
   cumulative estimate. The chat-side "count since the last compaction" of VM-77 was dropped in favour of the
   master's number.
+- **2026-11-30 — `/model` and `/effort` change controllers only; a manual chat keeps its model (task VM-80).** The
+  task asked for both chats and controllers. A controller's model and effort are project config
+  (`controller.model`/`controller.effort`), so the commands patch that override and it applies from the next
+  controller session (a resumed idle session keeps the run's model). A manual chat's model and effort are fixed on
+  its run when New chat starts it and no API changes a run's model, so in a chat the commands show the current value
+  and say to start a new chat; changing a chat's model on resume can follow as its own task if wanted.

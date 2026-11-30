@@ -136,7 +136,7 @@ describe('Composer slash commands (task VM-80)', () => {
   it("'/' opens the list above the box: name, hint, description, agent tag, unavailable dimmed", () => {
     const out = html(<Composer value="/" onChange={() => {}} onSend={() => {}} commands={commands} />);
     expect(out).toContain('role="listbox"');
-    expect(out).toContain('aria-expanded="true"');
+    expect(out).toContain('aria-autocomplete="list"');
     expect(out.match(/role="option"/g)).toHaveLength(4);
     expect(out).toContain('/model');
     expect(out).toContain('[model]');

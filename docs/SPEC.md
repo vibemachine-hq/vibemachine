@@ -934,6 +934,22 @@ event's `data.placement`.
   keep" field) next to Fresh context; `/compact …` typed in the composer does the same. A running session compacts
   after its current turn; an idle one is resumed with it. Codex cannot compact in place (its `exec` JSON mode has no
   such command): the button is disabled with that reason and the API answers 409 `not_supported`.
+- **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
+  `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
+  description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,
+  Enter/Tab pick, Esc closes, a click picks. Picking a built-in without arguments runs it; any other pick completes
+  `/name `. One registry per view in the web app (`ui/slash.ts`: name, args, description, availability with a reason,
+  handled by the view) — the base set calls existing API actions: `/help` (the list), `/status` (state,
+  provider/account, model, effort, context used/window, cost, node), `/fresh` (Fresh context, with its dialog),
+  `/compact [what to keep]` (Compact, VM-79), `/stop` (controllers: stop the session after a confirmation, no summary;
+  chats: End chat), `/model [model]` and `/effort [level]` (controllers: without an argument the current value and the
+  choices; with one the project's `controller.model`/`controller.effort` override — the global controller's internal
+  project for the global one — applying from the next controller session, `default` removes the override; a manual
+  chat keeps the model and effort it started with and says so), `/attach` (the file picker). Unavailable commands are
+  listed dimmed with the reason. Results and errors show as local system lines at the end of the chat ("only you see
+  this"), never as messages to the agent. The session's own commands and skills (Claude `init.slash_commands`, carried
+  on the `session` event) are listed too, tagged `agent`; they, and any unknown `/something`, are sent to the agent
+  unchanged as normal text.
 - **Session lifecycle** (tasks 359, 360): controller and chat runs are interactive — the node keeps the CLI's input
   open across messages (`POST /runs/:id/input` → `run.input`) and lets the session go after
   `INTERACTIVE_IDLE_MINUTES` (30) without input: the run becomes **`idle`** (not ended, no merge, run tokens revoked)
