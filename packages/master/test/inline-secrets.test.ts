@@ -224,6 +224,76 @@ describe('inline secrets: git provider token (task VM-65)', () => {
     }
   });
 
+  it('an automation webhook secret: a pasted value becomes AUTOMATION_<NAME>_HMAC, rotates, cleanup (VM-82)', async () => {
+    const HMAC = 'webhook-hmac-0123456789-first';
+    const NEXT = 'webhook-hmac-0123456789-second';
+    const hook = (secret: unknown) => ({ kind: 'webhook', url: 'https://hooks.example.test/in', secret });
+    const created = await api('POST', '/automations', {
+      name: 'notify ci',
+      when: { events: ['run.ended'] },
+      then: hook({ value: HMAC }),
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const rule = created.json();
+    expect(rule.then).toEqual({
+      kind: 'webhook',
+      url: 'https://hooks.example.test/in',
+      secret: 'AUTOMATION_NOTIFY_CI_HMAC',
+    });
+    expect(vault.reveal('AUTOMATION_NOTIFY_CI_HMAC')).toBe(HMAC);
+    expect((await secrets()).find((s) => s.name === 'AUTOMATION_NOTIFY_CI_HMAC')).toMatchObject({
+      created_for: `automation:${rule.id}`,
+      used_by: [{ kind: 'automation', id: rule.id, label: 'automation notify ci' }],
+    });
+
+    // A new value rotates the same secret; a name ({"secret"} or plain) is kept as a reference.
+    const rotated = await api('PATCH', `/automations/${rule.id}`, { then: hook({ value: NEXT }) });
+    expect(rotated.statusCode, rotated.body).toBe(200);
+    expect(rotated.json().then.secret).toBe('AUTOMATION_NOTIFY_CI_HMAC');
+    expect(vault.reveal('AUTOMATION_NOTIFY_CI_HMAC')).toBe(NEXT);
+    const other = await api('POST', '/automations', {
+      name: 'second',
+      when: { events: ['run.ended'] },
+      then: hook({ secret: 'AUTOMATION_NOTIFY_CI_HMAC' }),
+    });
+    expect(other.json().then.secret).toBe('AUTOMATION_NOTIFY_CI_HMAC');
+    const named = await api('POST', '/automations', {
+      name: 'third',
+      when: { events: ['run.ended'] },
+      then: hook('SOME_SHARED'),
+    });
+    expect(named.json().then.secret).toBe('SOME_SHARED');
+
+    // Still used by "second": removing the first rule leaves it alone; removing the last one offers / deletes it.
+    expect((await api('DELETE', `/automations/${rule.id}?delete_secret=true`)).json()).toEqual({
+      ok: true,
+      unused_secrets: [],
+      deleted_secrets: [],
+    });
+    expect(vault.get('AUTOMATION_NOTIFY_CI_HMAC')).toBeDefined();
+    // "second" did not create it: its removal does not offer someone else's secret.
+    expect((await api('DELETE', `/automations/${other.json().id}`)).json()).toEqual({
+      ok: true,
+      unused_secrets: [],
+      deleted_secrets: [],
+    });
+    const again = await api('POST', '/automations', {
+      name: 'notify ci',
+      when: { events: ['run.ended'] },
+      then: hook({ value: HMAC }),
+    });
+    expect(again.json().then.secret).toBe('AUTOMATION_NOTIFY_CI_HMAC_2');
+    expect((await api('DELETE', `/automations/${again.json().id}`)).json()).toEqual({
+      ok: true,
+      unused_secrets: ['AUTOMATION_NOTIFY_CI_HMAC_2'],
+      deleted_secrets: [],
+    });
+    for (const value of [HMAC, NEXT]) {
+      expect(eventsText()).not.toContain(value);
+      expect(logs).not.toContain(value);
+    }
+  });
+
   it('Telegram bot token and ntfy token settings take a pasted value (VM-67)', async () => {
     const BOT = '123456:telegram-pasted-token-abcdef';
     const res = await api('PATCH', '/config', {

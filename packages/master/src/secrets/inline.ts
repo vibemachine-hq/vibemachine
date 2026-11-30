@@ -116,6 +116,11 @@ export class InlineSecrets {
     return name;
   }
 
+  /** Whether `name` is a secret auto-created for the user `<kind>:<id>`. */
+  isCreatedFor(name: string, kind: string, id: string): boolean {
+    return this.vault.get(name)?.created_for === ownerKey(kind, id);
+  }
+
   /** Of `names`, the auto-created secrets nothing references any more. */
   unused(names: readonly (string | null | undefined)[]): string[] {
     const uses = this.uses();
@@ -201,6 +206,8 @@ export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = 
   '/api/v1/projects/:id/repos/:repo': ['credential', 'mirrors.*.credential'],
   '/api/v1/mcp': ['env.*', 'headers.*'],
   '/api/v1/mcp/:name': ['env.*', 'headers.*'],
+  '/api/v1/automations': ['then.secret'],
+  '/api/v1/automations/:id': ['then.secret'],
 };
 
 const isValueInput = (v: unknown): v is { value: unknown } =>

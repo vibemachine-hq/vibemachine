@@ -14,16 +14,19 @@ import type {
   ActivityEvent,
   Automation,
   AutomationAction,
+  AutomationActionInput,
   AutomationCreate,
   AutomationExecution,
   AutomationPatch,
   AutomationWhen,
   JsonObject,
+  UnusedSecrets,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { OutboxConsumer } from '../events/outbox.js';
+import type { InlineSecrets } from '../secrets/inline.js';
 import { withCorrelation } from '../observability/context.js';
 
 /** What actions do, wired to the real services in app.ts (fakes in tests). */
@@ -76,8 +79,25 @@ export interface AutomationServiceDeps {
   events?: EventBus;
   /** Signs webhook bodies with a vault secret. */
   vault?: { reveal(name: string): string };
+  /** Turns a pasted webhook secret into an auto-created vault secret (inline secrets, task VM-82). */
+  inline?: Pick<InlineSecrets, 'resolve' | 'unused' | 'deleteUnused' | 'isCreatedFor'>;
   fetch?: typeof fetch;
   now?: () => number;
+}
+
+/** A webhook action's pasted secret value (`{"value"}`), if any. */
+function pastedSecret(then: AutomationActionInput): { value: string } | undefined {
+  if (then.kind !== 'webhook' || then.secret === undefined || typeof then.secret === 'string') return undefined;
+  return 'value' in then.secret ? then.secret : undefined;
+}
+
+/** The action as stored: a webhook's secret input becomes its vault secret name. */
+function withSecret(then: AutomationActionInput, name: string | undefined): AutomationAction {
+  if (then.kind !== 'webhook') return then;
+  const { secret, ...rest } = then;
+  const resolved =
+    name ?? (typeof secret === 'string' ? secret : secret && 'secret' in secret ? secret.secret : undefined);
+  return { ...rest, ...(resolved ? { secret: resolved } : {}) };
 }
 
 /** The outbox cursor name of the automation consumer. */
@@ -194,14 +214,21 @@ export class AutomationService {
       projectId = project.id;
     }
     this.checkAction(projectId, body.then);
-    const rule = this.deps.repos.automations.create({
+    const pasted = pastedSecret(body.then);
+    if (pasted) this.inline(); // fail before creating anything when the value cannot be stored
+    let rule = this.deps.repos.automations.create({
       project_id: projectId,
       name: body.name,
       when: body.when,
-      then: body.then,
+      // A pasted value is stored once the rule has its id (the secret is created for it).
+      then: withSecret(body.then, undefined),
       ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
       ...(body.max_per_hour !== undefined ? { max_per_hour: body.max_per_hour } : {}),
     });
+    if (pasted) {
+      const name = this.storeSecret(rule, body.then, null, actor);
+      rule = this.deps.repos.automations.update(rule.id, { then: withSecret(body.then, name) }) ?? rule;
+    }
     this.publish('automation.created', rule, actor, `automation ${rule.name} created`);
     return rule;
   }
@@ -210,7 +237,17 @@ export class AutomationService {
     const current = this.get(id);
     checkVersion(current, ifMatch);
     if (body.then) this.checkAction(current.project_id, body.then);
-    const rule = this.deps.repos.automations.update(id, body)!;
+    let then: AutomationAction | undefined;
+    if (body.then) {
+      const currentSecret = current.then.kind === 'webhook' ? (current.then.secret ?? null) : null;
+      then = pastedSecret(body.then)
+        ? withSecret(
+            body.then,
+            this.storeSecret({ ...current, name: body.name ?? current.name }, body.then, currentSecret, actor),
+          )
+        : withSecret(body.then, undefined);
+    }
+    const rule = this.deps.repos.automations.update(id, { ...body, ...(then ? { then } : {}) } as Partial<Automation>)!;
     this.publish('automation.updated', rule, actor, `automation ${rule.name} changed`);
     if (rule.name !== current.name) {
       // Rules are addressed by id; the event records the rename in the audit log (task VM-103).
@@ -224,7 +261,7 @@ export class AutomationService {
   }
 
   /** A deploy action belongs to a project rule and names one of its environments (task 436). */
-  private checkAction(projectId: string | null, then: AutomationAction): void {
+  private checkAction(projectId: string | null, then: AutomationActionInput): void {
     if (then.kind !== 'deploy') return;
     if (!projectId) {
       throw new HttpError(400, 'validation_failed', 'a deploy rule belongs to a project (its environments)', [
@@ -242,11 +279,41 @@ export class AutomationService {
     }
   }
 
-  delete(id: string, actor: string): { ok: true } {
+  /**
+   * Removes a rule. Reports the webhook secret auto-created for it that nothing else uses (`deleteSecrets` deletes it,
+   * inline secrets, task VM-82).
+   */
+  delete(id: string, actor: string, opts: { deleteSecrets?: boolean } = {}): { ok: true } & UnusedSecrets {
     const rule = this.get(id);
     this.deps.repos.automations.delete(id);
     this.publish('automation.deleted', rule, actor, `automation ${rule.name} removed`);
-    return { ok: true };
+    const inline = this.deps.inline;
+    const secret = rule.then.kind === 'webhook' ? rule.then.secret : undefined;
+    const unused =
+      inline && secret ? inline.unused([secret]).filter((n) => inline.isCreatedFor(n, 'automation', rule.id)) : [];
+    const deleted = opts.deleteSecrets && unused.length ? inline!.deleteUnused(unused, actor) : [];
+    return { ok: true, unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
+  }
+
+  private inline(): NonNullable<AutomationServiceDeps['inline']> {
+    if (!this.deps.inline) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
+    return this.deps.inline;
+  }
+
+  /** Stores a pasted webhook secret for the rule (rotating the one created for it before); returns its name. */
+  private storeSecret(
+    rule: Pick<Automation, 'id' | 'name'>,
+    then: AutomationActionInput,
+    current: string | null,
+    actor: string,
+  ): string {
+    return this.inline().resolve(pastedSecret(then)!, {
+      kind: 'automation',
+      id: rule.id,
+      suggest: `AUTOMATION_${rule.name}_HMAC`,
+      current,
+      actor,
+    });
   }
 
   executions(id: string): AutomationExecution[] {

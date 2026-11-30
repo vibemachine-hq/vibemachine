@@ -856,6 +856,14 @@ export async function buildApp({
         }
       }
     });
+    // Webhook signing secrets of automation rules (task VM-82).
+    inlineSecrets.addSource(function* () {
+      for (const a of db.repos.automations.list()) {
+        if (a.then.kind === 'webhook' && a.then.secret) {
+          yield { secret: a.then.secret, kind: 'automation', id: a.id, label: `automation ${a.name}` };
+        }
+      }
+    });
     inlineSecrets.addSource(function* () {
       for (const m of db.repos.mcpCatalog.list()) {
         for (const secret of mcpSecretRefs([m])) {
@@ -1948,6 +1956,7 @@ export async function buildApp({
           now,
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { vault: secretVault } : {}),
+          ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           actions: automationActions,
         });
         automationsRef = automations;

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { BodyText, NameText, Timestamp, TitleText, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 import { Urgency } from './inbox.js';
+import { SecretInput } from './misc.js';
 
 /** Event types or prefixes (`run.ended`, `task`, `repo.pushed`), like the WebSocket topics. */
 const EventTopic = z
@@ -42,9 +43,8 @@ export type AutomationWhen = z.infer<typeof AutomationWhen>;
  * (`{{data.run.id}}`).
  * `create_task`/`start_run` act in the rule's project (or, for global rules, the event's project).
  */
-export const AutomationAction = named(
-  'AutomationAction',
-  z.discriminatedUnion('kind', [
+const actionVariants = <S extends z.ZodType>(secret: S) =>
+  [
     z.object({
       kind: z.literal('create_task'),
       title: TitleText,
@@ -80,11 +80,7 @@ export const AutomationAction = named(
           { message: 'credentials in the URL are not allowed; sign the body with `secret` instead' },
         ),
       /** Vault secret signing the body (`X-VibeMachine-Signature: sha256=<hmac>`). */
-      secret: z
-        .string()
-        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
-        .max(200)
-        .optional(),
+      secret: secret.optional(),
       timeout_seconds: z.int().min(1).max(120).optional(),
     }),
     z.object({
@@ -106,9 +102,30 @@ export const AutomationAction = named(
       kind: z.literal('deploy'),
       environment: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
     }),
-  ]),
+  ] as const;
+
+export const AutomationAction = named(
+  'AutomationAction',
+  z.discriminatedUnion(
+    'kind',
+    actionVariants(
+      z
+        .string()
+        .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+        .max(200),
+    ),
+  ),
 );
 export type AutomationAction = z.infer<typeof AutomationAction>;
+/**
+ * An action as written (create/patch): a webhook's `secret` also takes a pasted value (inline secrets, task VM-82) —
+ * stored in the vault as `AUTOMATION_<name>_HMAC`, the rule keeps only the name.
+ */
+export const AutomationActionInput = named(
+  'AutomationActionInput',
+  z.discriminatedUnion('kind', actionVariants(SecretInput)),
+);
+export type AutomationActionInput = z.infer<typeof AutomationActionInput>;
 export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook', 'script', 'deploy'] as const;
 
 export const Automation = named(
@@ -138,7 +155,7 @@ export const AutomationCreate = named(
     name: NameText,
     enabled: z.boolean().optional(),
     when: AutomationWhen,
-    then: AutomationAction,
+    then: AutomationActionInput,
     max_per_hour: z.int().min(1).max(1000).optional(),
   }),
 );
@@ -150,7 +167,7 @@ export const AutomationPatch = named(
     name: NameText.optional(),
     enabled: z.boolean().optional(),
     when: AutomationWhen.optional(),
-    then: AutomationAction.optional(),
+    then: AutomationActionInput.optional(),
     max_per_hour: z.int().min(1).max(1000).optional(),
   }),
 );

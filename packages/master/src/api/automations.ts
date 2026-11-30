@@ -24,8 +24,8 @@ export function registerAutomationRoutes(
   registerRoute(api, routes.patchAutomation, deps, ({ params, body, ifMatch, principal }) =>
     automations.patch(params.id, body, ifMatch, actorOf(principal)),
   );
-  registerRoute(api, routes.deleteAutomation, deps, ({ params, principal }) =>
-    automations.delete(params.id, actorOf(principal)),
+  registerRoute(api, routes.deleteAutomation, deps, ({ params, query, principal }) =>
+    automations.delete(params.id, actorOf(principal), { deleteSecrets: query.delete_secret === true }),
   );
   registerRoute(api, routes.listAutomationExecutions, deps, ({ params, query, principal }) =>
     pageList(automations.executions(params.id), query, principal, {

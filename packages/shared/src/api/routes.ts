@@ -2124,11 +2124,14 @@ export const routes = defineRoutes({
   deleteAutomation: {
     method: 'DELETE',
     path: '/automations/:id',
-    summary: 'Remove an automation rule and its execution log',
+    summary:
+      'Remove an automation rule and its execution log. Reports the auto-created webhook secret it leaves unused; ' +
+      '`delete_secret=true` deletes it (task VM-82)',
     tags: ['automations'],
     scopes: [O],
     params: z.object({ id: Ulid }),
-    response: OkResponse,
+    query: z.object({ delete_secret: QueryFlag.optional() }),
+    response: OkResponse.extend(UnusedSecrets.shape),
   },
   listRunbooks: {
     method: 'GET',
