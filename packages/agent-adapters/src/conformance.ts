@@ -65,7 +65,18 @@ export const CLAUDE_OUTPUT_SCHEMA: OutputSchema = {
           at: '',
           by: 'subtype',
           open: true,
-          kinds: { init: { fields: { cwd: 'string', model: 'string', tools: 'array', mcp_servers: '?array' } } },
+          kinds: {
+            init: { fields: { cwd: 'string', model: 'string', tools: 'array', mcp_servers: '?array' } },
+            // Context compaction (task VM-77).
+            status: { fields: { status: 'string|null' } },
+            compact_boundary: {
+              fields: {
+                compact_metadata: 'object',
+                'compact_metadata.trigger': 'string',
+                'compact_metadata.pre_tokens': 'number',
+              },
+            },
+          },
         },
       ],
     },

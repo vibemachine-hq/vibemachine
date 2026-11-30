@@ -170,6 +170,40 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
   });
 });
 
+describe('ClaudeCodeAdapter.parse (context compaction, task VM-77)', () => {
+  it('maps the compacting status and compact_boundary (auto and manual) to compaction events', () => {
+    const events = parseAll(fixture('compaction'));
+    expect(events.map((e) => e.kind)).toEqual([
+      'session',
+      'text',
+      'usage',
+      'result',
+      'compacting',
+      'compaction',
+      'text',
+      'usage',
+      'result',
+      'compacting',
+      'compaction',
+      'usage',
+      'result',
+    ]);
+    expect(ofKind(events, 'compaction')).toEqual([
+      { kind: 'compaction', trigger: 'auto', preTokens: 149210 },
+      { kind: 'compaction', trigger: 'manual', preTokens: 41877 },
+    ]);
+  });
+
+  it('tolerates a boundary without metadata and ignores other statuses', () => {
+    const a = new ClaudeCodeAdapter();
+    expect(a.parse(JSON.stringify({ type: 'system', subtype: 'compact_boundary' }))).toEqual([
+      { kind: 'compaction', trigger: 'auto' },
+    ]);
+    expect(a.parse(JSON.stringify({ type: 'system', subtype: 'status', status: null }))).toEqual([]);
+    expect(a.parse(JSON.stringify({ type: 'system', subtype: 'hook_response' }))).toEqual([]);
+  });
+});
+
 describe('ClaudeCodeAdapter.parse (limits)', () => {
   it('usage limit: structured from rate_limit_event and the error message, with the reset time', () => {
     const events = parseAll(fixture('usage-limit'));

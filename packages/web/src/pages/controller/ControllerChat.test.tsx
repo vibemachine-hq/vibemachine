@@ -128,4 +128,12 @@ describe('controller chat (task 406)', () => {
     expect(plain).toContain('1.2M');
     expect(plain).not.toContain('width:');
   });
+
+  it('turns red from 90 % and says how often the context was compacted (VM-77)', () => {
+    const red = renderToString(<ContextMeter used={140_000} limit={150_000} compacted={2} />);
+    expect(red).toContain('text-red');
+    expect(red).toContain('compacted ×2');
+    expect(red).toContain('compacted 2× (counted since the last compaction)');
+    expect(renderToString(<ContextMeter used={10_000} limit={150_000} />)).not.toContain('compacted');
+  });
 });

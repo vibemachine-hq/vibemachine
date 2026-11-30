@@ -949,6 +949,19 @@ event's `data.placement`.
   with the session's own commits. Messages `POST /runs/:id/input`, end `POST /runs/:id/stop`, list
   `GET /runs?project_id=…&mode=chat`. UI: Project › Chats (list + New chat dialog + the chat); CLI `vibem chat new`.
 - Chat UI renders normalised transcripts: messages, tool calls (collapsible), diffs, todo lists, images, usage.
+- **Context compaction and Fresh context are visible** (task VM-77). Normalised events `{kind: 'compacting'}` (the CLI
+  started summarising the context) and `{kind: 'compaction', trigger: 'auto'|'manual', preTokens?}` (done). Claude:
+  `system` `status: "compacting"` and `compact_boundary` with `compact_metadata {trigger, pre_tokens}` (auto near the
+  window's end, manual on `/compact`, which works over stream-json input); Codex `exec --json` emits no compaction
+  event, so Codex sessions show none. The transcript (run page, chats, controllers) shows a centred divider "Context
+  compacted (auto) · 149k → ~12k" (after = the next turn's prompt size) with its time; while it runs — the
+  `compacting` event, or an owner `/compact` with nothing after it yet — a pending divider "Compacting context…" with
+  a spinner and elapsed time, and the same live step in the chat status bar; a turn that ends with an error before
+  the boundary turns it into "Compaction failed". The status bar's context meter then counts from the last compaction
+  and says `compacted ×N` (it turns red from 90 % of `controller.refresh_after_tokens`). The master's automatic refresh
+  still counts the session's whole usage (VM-152). Fresh context shows "Writing summary…" (bar and list, elapsed time)
+  while the call runs, then the ended session stays in view above the composer with its "Fresh context" divider and
+  summary link; the next message starts the new session in the same view.
 - **Attachments** (owner 2026-11-29, task 537): every message composer — project and global controller, manual chats,
   steer, takeover (and so Discuss from the Inbox, which opens the controller chat) — takes images and files: paste
   (Ctrl+V of a screenshot or copied files), drag & drop onto the composer, the file picker (paperclip) and the

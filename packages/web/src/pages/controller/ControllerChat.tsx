@@ -7,13 +7,13 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, MessageAttachment, Node, Run } from '@vibem/shared';
-import { RotateCcw, Square } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Loader2, RotateCcw, Square } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
-import { buildBlocks } from '../../transcript/model.js';
+import { buildBlocks, compactionsOf, withCompactionState, type Compaction } from '../../transcript/model.js';
 import { inputsKey, mergeByTime, ownerBlocks } from '../../transcript/owner.js';
-import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
+import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
 import { Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
@@ -131,6 +131,7 @@ export function ControllerChat({
     if (projectId && e.project_id !== projectId) return;
     void qc.invalidateQueries({ queryKey });
     if (run) void qc.invalidateQueries({ queryKey: inputsKey(run.id) });
+    if (history) void qc.invalidateQueries({ queryKey: ['runs', 'controller-history'] });
   });
   const [text, setText] = useState('');
   const att = useComposerAttachments();
@@ -148,15 +149,37 @@ export function ControllerChat({
   });
   const [confirmRefresh, setConfirmRefresh] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
+  // The session a Fresh context just ended: shown above with its divider and summary link (task VM-77).
+  const [refreshedFrom, setRefreshedFrom] = useState<string | null>(null);
+  const [refreshStarted, setRefreshStarted] = useState<string | null>(null);
   const doRefresh = useMutation({
     mutationFn: () => refresh!(),
-    onSuccess: () => {
+    onMutate: () => {
       setConfirmRefresh(false);
+      setRefreshStarted(new Date().toISOString());
+    },
+    onSuccess: (old) => {
       setRefreshed(true);
+      setRefreshedFrom(old.id);
       qc.setQueryData(queryKey, null);
       void qc.invalidateQueries({ queryKey });
+      void qc.invalidateQueries({ queryKey: ['runs', 'controller-history'] });
     },
+    onError: () => setConfirmRefresh(true),
   });
+  const [compaction, setCompactionState] = useState<Compaction | null>(null);
+  // Every transcript update recomputes it; keep the state (and this view) unchanged unless a number moved.
+  const setCompaction = useCallback(
+    (c: Compaction) =>
+      setCompactionState((p) =>
+        p && p.count === c.count && p.before === c.before && p.pendingSince === c.pendingSince ? p : c,
+      ),
+    [],
+  );
+  const compactingFor = useElapsed(compaction?.pendingSince ?? null);
+  const refreshingFor = useElapsed(doRefresh.isPending ? refreshStarted : null);
+  // A running step takes the scope's place in the bar.
+  const busy = Boolean(compaction?.pendingSince) || doRefresh.isPending;
   const [confirmEnd, setConfirmEnd] = useState(false);
   const doEnd = useMutation({
     mutationFn: () => end!(),
@@ -199,24 +222,38 @@ export function ControllerChat({
         className="sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:top-[calc(var(--vm-head,0px)-12px)] max-md:gap-1.5 max-md:px-2 max-md:py-1"
       >
         {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
-            controller tab): the scope, branch and stats give way first; state, context and actions always stay. */}
-        <span className={`min-w-0 truncate font-mono text-tx2 ${run ? 'hidden @3xl:inline' : ''}`}>{scope}</span>
-        {run ? (
-          <>
-            <span title={hint} className="inline-flex shrink-0 cursor-help">
-              <StatusPill status={run.status} />
-            </span>
-            {nodeDown ? <Pill tone="red">node offline</Pill> : null}
-            {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
-            {open && (used > 0 || contextLimit) ? <ContextMeter used={used} limit={contextLimit} /> : null}
-          </>
-        ) : (
-          <span className="min-w-0 truncate text-tx3">{hint}</span>
-        )}
+            controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
+            filters and actions out, and a running step comes right after the state so it stays in view. */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
+          <span className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@3xl:inline'}` : ''}`}>
+            {scope}
+          </span>
+          {run ? (
+            <>
+              <span title={hint} className="inline-flex shrink-0 cursor-help">
+                <StatusPill status={run.status} />
+              </span>
+              {compaction?.pendingSince && open ? (
+                <LiveStep label="Compacting context…" elapsed={compactingFor} />
+              ) : null}
+              {nodeDown ? <Pill tone="red">node offline</Pill> : null}
+              {open && (used > 0 || contextLimit) ? (
+                <ContextMeter
+                  used={Math.max(0, used - (compaction?.before ?? 0))}
+                  limit={contextLimit}
+                  compacted={compaction?.count ?? 0}
+                />
+              ) : null}
+              {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
+            </>
+          ) : (
+            <span className="min-w-0 truncate text-tx3">{hint}</span>
+          )}
+          {doRefresh.isPending ? <LiveStep label="Writing summary…" elapsed={refreshingFor} /> : null}
+        </div>
         <span className="sr-only" aria-live="polite">
           {hint}
         </span>
-        <span className="ml-auto" />
         <div ref={setToolbarIn} className="flex shrink-0 items-center" />
         {canRefresh ? (
           <Button
@@ -278,13 +315,24 @@ export function ControllerChat({
       ) : (
         <div className="flex-1">
           {history && historyProject ? (
-            <EarlierSessions projectId={historyProject} currentId={run?.id ?? null} Transcript={ChatTranscript} />
+            <EarlierSessions
+              projectId={historyProject}
+              currentId={run?.id ?? null}
+              Transcript={ChatTranscript}
+              reveal={refreshedFrom}
+            />
           ) : null}
           {run ? (
-            <ChatTranscript run={run} onCount={setCount} toolbarIn={toolbarIn} />
-          ) : (
+            <ChatTranscript run={run} onCount={setCount} onCompaction={setCompaction} toolbarIn={toolbarIn} />
+          ) : refreshedFrom && history ? null : (
             <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
           )}
+          {/* Fresh context (task VM-77): the summary is written before the session ends; show that it is under way. */}
+          {doRefresh.isPending && refreshStarted ? (
+            <div className="px-3">
+              <PendingDivider label="Writing summary… then a fresh session starts" since={refreshStarted} />
+            </div>
+          ) : null}
         </div>
       )}
       {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
@@ -459,10 +507,12 @@ export function useChatScroll(count: number, sessionKey: string | null) {
 function ChatTranscript({
   run,
   onCount,
+  onCompaction,
   toolbarIn,
 }: {
   run: Run;
   onCount?: (n: number) => void;
+  onCompaction?: (c: Compaction) => void;
   /** The chat's status bar slot for filters and stats (task VM-76); earlier sessions keep theirs inline. */
   toolbarIn?: HTMLElement | null;
 }) {
@@ -474,10 +524,13 @@ function ChatTranscript({
       (await api.ops.listActivity({ query: { run: run.id, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
   });
   const blocks = useMemo(
-    () => mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])),
-    [snap, inputs.data],
+    () => withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])), live),
+    [snap, inputs.data, live],
   );
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
+  // Compactions for the status bar's meter and live state (task VM-77).
+  const compaction = useMemo(() => compactionsOf(blocks), [blocks]);
+  useEffect(() => onCompaction?.(compaction), [compaction, onCompaction]);
   return (
     <div className="px-2 py-2">
       {blocks.length === 0 && !snap.loading ? (
@@ -499,23 +552,50 @@ function ChatTranscript({
 
 /**
  * Context of the session against `controller.refresh_after_tokens` (task 78) in the status bar (task VM-76): a small
- * bar and `118k / 150k`, amber from 80 % (a fresh session starts past the limit).
+ * bar and `118k / 150k`, yellow from 80 %, red from 90 % (a fresh session starts past the limit). After a compaction
+ * (task VM-77) it counts from there and says how often the context was compacted.
  */
-export function ContextMeter({ used, limit }: { used: number; limit?: number | undefined }) {
-  const warn = limit ? used >= limit * 0.8 : false;
+export function ContextMeter({
+  used,
+  limit,
+  compacted = 0,
+}: {
+  used: number;
+  limit?: number | undefined;
+  compacted?: number;
+}) {
   const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : null;
+  const tone = pct === null ? 'muted' : pct >= 90 ? 'red' : pct >= 80 ? 'yellow' : 'muted';
+  const text = { muted: 'text-tx3', yellow: 'text-yellow', red: 'text-red' }[tone];
+  const fill = { muted: 'bg-tx3', yellow: 'bg-yellow', red: 'bg-red' }[tone];
+  const title = [
+    'Approximate context of this session',
+    limit ? `${pct}% of ${kTokens(limit)}; a fresh session starts past the limit` : null,
+    compacted ? `compacted ${compacted}× (counted since the last compaction)` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
   return (
-    <span
-      title={`Approximate context of this session${limit ? `: ${pct}% of ${kTokens(limit)}; a fresh session starts past the limit` : ''}`}
-      className={`inline-flex shrink-0 items-center gap-1.5 font-mono ${warn ? 'text-yellow' : 'text-tx3'}`}
-    >
+    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 font-mono ${text}`}>
       {pct !== null ? (
         <span aria-hidden="true" className="hidden h-1.5 w-10 overflow-hidden rounded-full bg-s3 @xl:block">
-          <span className={`block h-full ${warn ? 'bg-yellow' : 'bg-tx3'}`} style={{ width: `${pct}%` }} />
+          <span className={`block h-full ${fill}`} style={{ width: `${pct}%` }} />
         </span>
       ) : null}
       <span className="hidden @xl:inline">context</span>
       {limit ? `${kTokens(used)} / ${kTokens(limit)}` : kTokens(used)}
+      {compacted ? <span className="hidden text-[11px] text-tx3 @2xl:inline">{`compacted ×${compacted}`}</span> : null}
+    </span>
+  );
+}
+
+/** A running step in the status bar (task VM-77): spinner, label (icon only on narrow cards) and elapsed time. */
+function LiveStep({ label, elapsed }: { label: string; elapsed: string }) {
+  return (
+    <span role="status" aria-label={label} className="inline-flex shrink-0 items-center gap-1.5 text-tx2">
+      <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+      <span className="hidden @xl:inline">{label}</span>
+      <span className="font-mono text-[11px] text-tx3">{elapsed}</span>
     </span>
   );
 }

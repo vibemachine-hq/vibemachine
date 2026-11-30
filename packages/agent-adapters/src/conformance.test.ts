@@ -83,7 +83,7 @@ describe('checkConformance: drift', () => {
   it('unknown event types and content variants are drift; other system subtypes are not', () => {
     const lines = fixture('claude', 'limit-in-prose.jsonl').trim().split('\n');
     lines.splice(1, 0, JSON.stringify({ type: 'progress', session_id: 's' }));
-    lines.splice(1, 0, JSON.stringify({ type: 'system', subtype: 'compact_boundary', session_id: 's' }));
+    lines.splice(1, 0, JSON.stringify({ type: 'system', subtype: 'hook_response', session_id: 's' }));
     const assistant = JSON.parse(lines.find((l) => l.includes('"assistant"'))!) as {
       message: { content: Record<string, unknown>[] };
     };

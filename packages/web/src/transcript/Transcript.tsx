@@ -42,6 +42,7 @@ import {
   type ToolResult,
   groupSummary,
   groupTools,
+  withCompactionState,
   withDays,
   type ToolGroup,
   type ViewItem,
@@ -103,8 +104,8 @@ export function RunTranscript({ runId, live, boxed = false }: { runId: string; l
   const inputs = useOwnerInputs(runId);
   // `facts` is mutated in place; the snapshot object changes with every update (`factsVersion`).
   const blocks = useMemo(
-    () => mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])),
-    [snap, inputs.data],
+    () => withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])), live),
+    [snap, inputs.data, live],
   );
   return (
     <TranscriptView
@@ -126,7 +127,12 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
   {
     id: 'messages',
     label: 'Messages',
-    match: (b) => b.type === 'message' || b.type === 'owner' || b.type === 'result',
+    match: (b) =>
+      b.type === 'message' ||
+      b.type === 'owner' ||
+      b.type === 'result' ||
+      b.type === 'compaction' ||
+      b.type === 'compacting',
   },
   { id: 'tools', label: 'Tools', match: (b) => b.type === 'tool' || b.type === 'todos' },
   {
@@ -135,6 +141,7 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
     match: (b) =>
       b.type === 'error' ||
       b.type === 'limit' ||
+      (b.type === 'compacting' && b.failed) ||
       (b.type === 'result' && !b.ok) ||
       (b.type === 'tool' && b.result !== undefined && !b.result.ok),
   },
@@ -653,7 +660,92 @@ function BlockRow({
           {`session ${block.sessionId.slice(0, 13)} · started ${ago(block.at)}`}
         </p>
       );
+    case 'compaction':
+      return (
+        <CentredDivider label={compactionLabel(block)} at={block.at}>
+          <span className="font-semibold text-tx2">{`Context compacted (${block.trigger})`}</span>
+          {block.preTokens !== null ? (
+            <span className="font-mono text-tx3">
+              {`${tokens(block.preTokens)}${block.postTokens !== null ? ` → ~${tokens(block.postTokens)}` : ''}`}
+            </span>
+          ) : null}
+        </CentredDivider>
+      );
+    case 'compacting':
+      return block.failed ? (
+        <CentredDivider label="Compaction failed" at={block.at} tone="red">
+          <span className="font-semibold text-red">Compaction failed</span>
+        </CentredDivider>
+      ) : (
+        <PendingDivider label="Compacting context…" since={block.at} />
+      );
   }
+}
+
+/** `Context compacted (auto) · 149k → ~12k` (task VM-77). */
+export function compactionLabel(b: Extract<Block, { type: 'compaction' }>): string {
+  const sizes =
+    b.preTokens !== null
+      ? ` · ${tokens(b.preTokens)}${b.postTokens !== null ? ` → ~${tokens(b.postTokens)}` : ''}`
+      : '';
+  return `Context compacted (${b.trigger})${sizes}`;
+}
+
+/** A centred divider in the message list (compaction, fresh context; task VM-77) with its time. */
+export function CentredDivider({
+  label,
+  at,
+  tone,
+  children,
+}: {
+  label: string;
+  at?: string;
+  tone?: 'red';
+  children: ReactNode;
+}) {
+  return (
+    <div role="separator" aria-label={label} className="flex items-center gap-3 px-1 py-2">
+      <span className={`h-px flex-1 ${tone === 'red' ? 'bg-red/50' : 'bg-bd'}`} aria-hidden="true" />
+      <span className="flex max-w-[80%] min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-center text-[12px]">
+        {children}
+        {at ? (
+          <span className="font-mono text-[11px] text-tx3" title={fullTime(at)}>
+            {messageTime(at)}
+          </span>
+        ) : null}
+      </span>
+      <span className={`h-px flex-1 ${tone === 'red' ? 'bg-red/50' : 'bg-bd'}`} aria-hidden="true" />
+    </div>
+  );
+}
+
+/** Seconds since `since`, ticking every second: `0:07`, `1:12` (task VM-77). */
+export function useElapsed(since: string | null): string {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!since) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [since]);
+  if (!since) return '';
+  const s = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** A running step as a divider with a spinner and the elapsed time: compacting, writing a summary (task VM-77). */
+export function PendingDivider({ label, since }: { label: string; since: string }) {
+  const elapsed = useElapsed(since);
+  return (
+    <div role="status" aria-label={label} className="flex items-center gap-3 px-1 py-2">
+      <span className="h-px flex-1 bg-bd" aria-hidden="true" />
+      <span className="inline-flex items-center gap-2 text-[12px] font-semibold text-tx2">
+        <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+        {label}
+        <span className="font-mono text-[11px] font-normal text-tx3">{elapsed}</span>
+      </span>
+      <span className="h-px flex-1 bg-bd" aria-hidden="true" />
+    </div>
+  );
 }
 
 /** Send time of a message (task VM-72): `22:43:16`, small and muted; the full date and time on hover. */

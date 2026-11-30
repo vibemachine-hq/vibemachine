@@ -8,6 +8,7 @@ import { parseInline, parseMarkdown, safeHref } from './markdown.js';
 import {
   appendItems,
   buildBlocks,
+  compactionsOf,
   emptyFacts,
   foldRaw,
   resultSummary,
@@ -16,6 +17,7 @@ import {
   toolLabel,
   type Block,
   type TranscriptItem,
+  withCompactionState,
 } from './model.js';
 import { AT, claudeFixture, codexFixture, FIXTURES } from './testing.js';
 
@@ -390,5 +392,74 @@ describe('transcript loader', () => {
     expect(snap.facts.lastSeq).toBe(lines.length);
     expect(buildBlocks(snap.items, snap.facts).find((b) => b.type === 'tool')).toHaveProperty('result');
     loader.stop();
+  });
+});
+
+describe('context compaction (task VM-77)', () => {
+  const usage = (input: number, cacheRead: number, cacheWrite: number, output: number) => ({
+    kind: 'usage',
+    model: 'm',
+    usage: { input, output, cache_read: cacheRead, cache_write: cacheWrite, requests: 1 },
+  });
+  const at = (n: number) => `2026-11-30T10:00:${String(n).padStart(2, '0')}Z`;
+  const items = (...evs: Record<string, unknown>[][]): TranscriptItem[] =>
+    evs.map((events, i) => ({ seq: i + 1, at: at(i), events }) as unknown as TranscriptItem);
+
+  it('replaces the compacting marker with a divider carrying trigger, size before and the next prompt size', () => {
+    const blocks = buildBlocks(
+      items(
+        [usage(10, 0, 140_000, 9_000)],
+        [{ kind: 'compacting' }],
+        [{ kind: 'compaction', trigger: 'auto', preTokens: 149_210 }],
+        [{ kind: 'text', text: 'go on' }, usage(4, 0, 12_300, 50)],
+      ),
+    );
+    expect(blocks.map((b) => b.type)).toEqual(['usage', 'compaction', 'message', 'usage']);
+    expect(blocks[1]).toMatchObject({ trigger: 'auto', preTokens: 149_210, postTokens: 12_304 });
+    expect(compactionsOf(blocks)).toEqual({ count: 1, before: 149_010, pendingSince: null });
+  });
+
+  it('shows a running compaction, fails it on an error result, drops it on a plain success', () => {
+    const running = buildBlocks(items([{ kind: 'compacting' }]));
+    expect(withCompactionState(running, true)).toMatchObject([{ type: 'compacting', failed: false }]);
+    expect(compactionsOf(running).pendingSince).toBe(at(0));
+    const failed = withCompactionState(
+      buildBlocks(items([{ kind: 'compacting' }], [{ kind: 'result', ok: false }])),
+      true,
+    );
+    expect(failed.map((b) => [b.type, b.type === 'compacting' ? b.failed : null])).toEqual([
+      ['compacting', true],
+      ['result', null],
+    ]);
+    expect(compactionsOf(failed).pendingSince).toBeNull();
+    const nothing = withCompactionState(
+      buildBlocks(items([{ kind: 'compacting' }], [{ kind: 'result', ok: true }])),
+      true,
+    );
+    expect(nothing.map((b) => b.type)).toEqual(['result']);
+  });
+
+  it("treats the owner's /compact with nothing after it as running while the session is live", () => {
+    const owner = {
+      type: 'owner',
+      key: 'o1',
+      seq: 1,
+      at: at(1),
+      action: 'message',
+      text: '/compact',
+      by: null,
+    } as Block;
+    expect(withCompactionState([owner], true).map((b) => b.type)).toEqual(['owner', 'compacting']);
+    expect(withCompactionState([owner], false).map((b) => b.type)).toEqual(['owner']);
+    const done = {
+      type: 'compaction',
+      key: 'c',
+      seq: 2,
+      at: at(2),
+      trigger: 'manual',
+      preTokens: 1,
+      postTokens: null,
+    } as Block;
+    expect(withCompactionState([owner, done], true).map((b) => b.type)).toEqual(['owner', 'compaction']);
   });
 });

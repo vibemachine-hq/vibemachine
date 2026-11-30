@@ -15,7 +15,7 @@ import { Check, Circle, CircleDot, ExternalLink, Pause, Play, Square, Trash2, X 
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { buildBlocks, type Block, type Todo } from '../../transcript/model.js';
+import { buildBlocks, withCompactionState, type Block, type Todo } from '../../transcript/model.js';
 import { TranscriptView, useRunTranscript } from '../../transcript/Transcript.js';
 import { mergeByTime, ownerBlocks, useOwnerInputs } from '../../transcript/owner.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
@@ -123,7 +123,7 @@ function LiveBody({
   // `facts` is mutated in place; the snapshot object changes with every update.
   const inputs = useOwnerInputs(run.id);
   const blocks = useMemo(
-    () => mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])),
+    () => withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])), true),
     [snap, inputs.data],
   );
   const todos = latestTodos(blocks);

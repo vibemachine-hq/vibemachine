@@ -35,4 +35,13 @@ describe('earlier controller sessions (task VM-96)', () => {
     expect(earlierSessions(runs, 'C').map((r) => r.id)).toEqual(['B', 'F', 'A']);
     expect(earlierSessions(runs, 'B').map((r) => r.id)).toEqual(['F', 'A']);
   });
+
+  it('counts a refreshed session whose stop is still on its way as ended (VM-77)', () => {
+    const runs = [
+      run('A', { started_at: '2026-11-29T08:00:00Z' }),
+      run('R', { started_at: '2026-11-29T10:00:00Z', status: 'idle', reason: 'refreshed (by owner)' }),
+      run('X', { started_at: '2026-11-29T11:00:00Z', status: 'running', reason: null }),
+    ];
+    expect(earlierSessions(runs, null).map((r) => r.id)).toEqual(['R', 'A']);
+  });
 });

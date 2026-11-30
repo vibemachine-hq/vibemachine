@@ -2,8 +2,9 @@
  * Earlier controller sessions above the current one (task VM-96, split from VM-87): a fresh context, a stop or an
  * error ends a session, and the chat would look empty afterwards. "Show earlier session" loads the previous ended
  * session of the project (one per click, newest first) as a read-only transcript, each closed by a centred divider that
- * says why it ended and links its summary (memory `run_summary` tagged `run:<id>`). Compaction/refresh markers inside
- * one session are task VM-77.
+ * says why it ended and links its summary (memory `run_summary` tagged `run:<id>`). Task VM-77: a Fresh context in
+ * this view (`reveal`) shows the session it ended right away, so the conversation goes on in the same view; markers of
+ * compactions inside one session are transcript blocks.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Memory, Project, Run } from '@vibem/shared';
@@ -36,8 +37,10 @@ export function sessionEndLabel(run: Pick<Run, 'status' | 'reason'>): string {
 
 /** The project's ended controller sessions before `currentId`, newest first. */
 export function earlierSessions(runs: readonly Run[], currentId: string | null): Run[] {
+  // A refreshed session whose stop the node has not confirmed yet is over too (master `refreshPending`).
+  const over = (r: Run) => ENDED.has(r.status) || /^refreshed\b/i.test(r.reason ?? '');
   return runs
-    .filter((r) => r.id !== currentId && r.mode === 'controller' && ENDED.has(r.status) && r.started_at !== null)
+    .filter((r) => r.id !== currentId && r.mode === 'controller' && over(r) && r.started_at !== null)
     .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
 }
 
@@ -48,11 +51,14 @@ export function EarlierSessions({
   projectId,
   currentId,
   Transcript,
+  reveal = null,
 }: {
   projectId: string;
   currentId: string | null;
   /** The chat's read-only transcript of one run. */
   Transcript: (p: { run: Run }) => ReactNode;
+  /** A session just ended by Fresh context here (task VM-77): shown at once, newest, without a click. */
+  reveal?: string | null;
 }) {
   const [shown, setShown] = useState(0);
   // The session a click revealed comes into view (the chat otherwise keeps its end pinned while at the bottom).
@@ -68,6 +74,10 @@ export function EarlierSessions({
     staleTime: 30_000,
   });
   const earlier = earlierSessions(runs.data ?? [], currentId);
+  const justRefreshed = reveal !== null && earlier[0]?.id === reveal;
+  useEffect(() => {
+    if (justRefreshed) setShown((n) => Math.max(n, 1));
+  }, [justRefreshed]);
   if (earlier.length === 0) return null;
   // Oldest of the shown ones first, so the page reads top to bottom in time.
   const visible = earlier.slice(0, shown).reverse();
@@ -122,6 +132,9 @@ function SessionDivider({ run, projectId }: { run: Run; projectId: string }) {
       <span className="h-px flex-1 bg-bd" />
       <span className="flex max-w-[80%] min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 text-center text-[12px]">
         <span className={`font-semibold break-words ${error ? 'text-red' : 'text-tx2'}`}>{label}</span>
+        {/^refreshed\b/i.test(run.reason ?? '') ? (
+          <span className="text-tx3">— the next session starts from its summary</span>
+        ) : null}
         <span className="text-tx3">{when(run.ended_at)}</span>
         {summary.data && project.data ? (
           <Link

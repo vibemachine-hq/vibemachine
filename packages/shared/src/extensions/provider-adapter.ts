@@ -101,6 +101,13 @@ export type AgentEvent =
       windows: { name: string; utilization: number; resetsAt?: string; status?: string; windowMinutes?: number }[];
     }
   | { kind: 'result'; ok: boolean; summary?: string }
+  /** The CLI started summarising the session's context (task VM-77; Claude `system` status `compacting`). */
+  | { kind: 'compacting' }
+  /**
+   * The context was compacted (task VM-77; Claude `compact_boundary`): `auto` near the window's end, `manual` on
+   * `/compact`; `preTokens` = context size before it.
+   */
+  | { kind: 'compaction'; trigger: 'auto' | 'manual'; preTokens?: number }
   /** `reason: 'auth'` = the account's login is unusable (expired/rotated token, bad key): re-login needed (task 41). */
   | { kind: 'error'; message: string; reason?: 'auth' }
   /**

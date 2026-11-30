@@ -90,9 +90,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
     if (!ev) return [];
     switch (ev.type) {
       case 'system':
-        return ev.subtype === 'init' && typeof ev.session_id === 'string'
-          ? [{ kind: 'session', sessionId: ev.session_id }]
-          : [];
+        return this.system(ev);
       case 'assistant':
         return this.assistant(ev);
       case 'rate_limit_event':
@@ -101,6 +99,28 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         return this.result(ev);
       default:
         // user (tool results echoed back), stream_event (partials), control messages: nothing to normalise.
+        return [];
+    }
+  }
+
+  /**
+   * `init` → the session id. Context compaction (task VM-77): `status` with `status: "compacting"` while the CLI
+   * summarises the context (auto near the window's end, or `/compact`), then `compact_boundary` with
+   * `compact_metadata {trigger: auto|manual, pre_tokens}` once it is done. Other system events carry nothing to show.
+   */
+  private system(ev: Json): AgentEvent[] {
+    switch (ev.subtype) {
+      case 'init':
+        return typeof ev.session_id === 'string' ? [{ kind: 'session', sessionId: ev.session_id }] : [];
+      case 'status':
+        return ev.status === 'compacting' ? [{ kind: 'compacting' }] : [];
+      case 'compact_boundary': {
+        const meta = obj(ev.compact_metadata);
+        const trigger = meta?.trigger === 'manual' ? 'manual' : 'auto';
+        const pre = typeof meta?.pre_tokens === 'number' && meta.pre_tokens >= 0 ? Math.round(meta.pre_tokens) : null;
+        return [{ kind: 'compaction', trigger, ...(pre !== null ? { preTokens: pre } : {}) }];
+      }
+      default:
         return [];
     }
   }

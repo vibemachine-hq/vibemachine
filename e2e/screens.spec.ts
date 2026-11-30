@@ -303,6 +303,7 @@ test('chat status bar stays on screen in one compact line; filters, stats and Fr
     expect(b.height, `${name}: one line`).toBeLessThanOrEqual(phone ? 58 : 46);
     // Exactly one scroller.
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), `${name}: bar fits its width`).toBe(true);
     await page.screenshot({ path: join(SHOTS, info.project.name, `chat-status-bar-${name}.png`) });
   }
   // Filters from the bar (radio group on desktop, a select on phones) narrow the transcript.
@@ -337,6 +338,95 @@ test('chat status bar stays on screen in one compact line; filters, stats and Fr
     await page.getByRole('button', { name: 'Keep session' }).click();
   }
   await check(page, w, info, 'chat-status-bar-controller');
+});
+
+test('compaction and fresh context show in the chat: dividers, live state with elapsed time, summary link (VM-77)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const bar = page.getByTestId('chat-status-bar');
+  // The global session (running) gets a transcript with an auto compaction and a /compact still running at its end.
+  const global = await api<Item>(page, '/controller');
+  const t0 = Date.now() - 60_000;
+  const at = (s: number) => new Date(t0 + s * 1000).toISOString();
+  const usage = (input: number, cacheWrite: number, output: number) => ({
+    kind: 'usage',
+    model: 'claude-haiku-5-5',
+    usage: { input, output, cache_read: 0, cache_write: cacheWrite, requests: 1, cost_usd: 0.01 },
+  });
+  const entries = [
+    { seq: 1, at: at(0), events: [{ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' }] },
+    { seq: 2, at: at(1), events: [{ kind: 'text', text: 'Plan written: six tasks for the checkout milestone.' }] },
+    { seq: 3, at: at(2), events: [usage(10, 140_000, 9_000), { kind: 'result', ok: true }] },
+    { seq: 4, at: at(20), events: [{ kind: 'compacting' }] },
+    { seq: 5, at: at(31), events: [{ kind: 'compaction', trigger: 'auto', preTokens: 149_210 }] },
+    { seq: 6, at: at(32), events: [{ kind: 'text', text: 'Continuing with the checkout tests.' }] },
+    { seq: 7, at: at(33), events: [usage(4, 12_300, 50), { kind: 'result', ok: true }] },
+    { seq: 8, at: at(50), events: [{ kind: 'compacting' }] },
+  ];
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    const items = entries.filter((e) => e.seq > after);
+    await r.fulfill({
+      json: { run_id: global.id, format: 'normalized', items, last_seq: 8, next_after_seq: null },
+    });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(transcript.getByRole('separator', { name: 'Context compacted (auto) · 149k → ~12k' })).toBeVisible();
+  // Running: a pending divider in the list and a live step in the bar, both with a ticking elapsed time.
+  const pending = transcript.getByRole('status', { name: 'Compacting context…' });
+  await expect(pending).toBeVisible();
+  const live = bar.getByRole('status', { name: 'Compacting context…' });
+  await expect(live).toBeVisible();
+  const first = await live.innerText();
+  await expect.poll(() => live.innerText(), { timeout: 4000 }).not.toBe(first);
+  // The meter counts from the compaction and says so.
+  if (!phone) await expect(bar).toContainText('compacted ×1');
+  expect(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth + 1), 'bar fits its width').toBe(true);
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'chat-compaction.png') });
+
+  // Fresh context on the project controller: "Writing summary…" while the call runs, then the ended session stays in
+  // view with its divider and summary link. Served by routes so the seeded session is left alone.
+  const session = await api<Item & { reason?: string | null }>(page, '/projects/shop/controller');
+  let refreshed = false;
+  await page.route('**/api/v1/projects/*/controller/refresh', async (r) => {
+    await new Promise((res) => setTimeout(res, 2500));
+    refreshed = true;
+    await r.fulfill({ json: { ...session, status: 'stopped', reason: 'refreshed (by owner)' } });
+  });
+  await page.route('**/api/v1/projects/*/controller', async (r) => {
+    if (r.request().method() === 'GET' && refreshed) await r.fulfill({ status: 404, json: { error: 'not_found' } });
+    else await r.fallback();
+  });
+  await page.route('**/api/v1/runs?*mode=controller*', async (r) => {
+    const response = await r.fetch();
+    const body = (await response.json()) as { items: (Item & { reason?: string | null; ended_at?: string })[] };
+    if (refreshed) {
+      for (const it of body.items) {
+        if (it.id === session.id)
+          Object.assign(it, { status: 'stopped', reason: 'refreshed (by owner)', ended_at: new Date().toISOString() });
+      }
+    }
+    await r.fulfill({ response, json: body });
+  });
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  await bar.getByRole('button', { name: 'Fresh context' }).click();
+  await page
+    .getByRole('dialog', { name: 'Start with fresh context?' })
+    .getByRole('button', { name: 'Fresh context' })
+    .click();
+  await expect(bar.getByRole('status', { name: 'Writing summary…' })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Writing summary… then a fresh session starts' })).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'chat-refresh-pending.png') });
+  const divider = page.getByRole('separator', { name: 'Session ended: Fresh context (by owner)' }).last();
+  await expect(divider).toBeVisible({ timeout: 10_000 });
+  await expect(divider).toContainText('the next session starts from its summary');
+  await expect(bar).toContainText('your next message starts a new session');
+  await check(page, w, info, 'chat-refresh-done');
 });
 
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {

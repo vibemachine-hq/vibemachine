@@ -112,7 +112,22 @@ export type Block =
       /** Images and files sent with the message (task 537). */
       attachments?: OwnerAttachment[];
     }
-  | { type: 'session'; key: string; seq: number; at: string; sessionId: string };
+  | { type: 'session'; key: string; seq: number; at: string; sessionId: string }
+  /**
+   * Context compaction (task VM-77): `compacting` while the CLI summarises the context (`failed` when the turn ended
+   * without a boundary), replaced by `compaction` once done: trigger, size before, and the next turn's prompt size
+   * (`postTokens`) when known.
+   */
+  | { type: 'compacting'; key: string; seq: number; at: string; failed: boolean }
+  | {
+      type: 'compaction';
+      key: string;
+      seq: number;
+      at: string;
+      trigger: 'auto' | 'manual';
+      preTokens: number | null;
+      postTokens: number | null;
+    };
 
 export type BlockType = Block['type'];
 
@@ -345,6 +360,8 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
   const todoAt = [...facts.todoLists.entries()].sort((a, b) => a[1].seq - b[1].seq);
   let ti = 0;
   let lastText = '';
+  // Index of an open `compacting` marker (task VM-77).
+  let pending = -1;
   const flushTodos = (beforeSeq: number) => {
     while (ti < todoAt.length && todoAt[ti]![1].seq < beforeSeq) {
       const [id, t] = todoAt[ti++]!;
@@ -439,13 +456,106 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
         case 'session':
           out.push({ type: 'session', ...base, sessionId: str(ev.sessionId) });
           return;
+        case 'compacting':
+          if (pending < 0) {
+            pending = out.length;
+            out.push({ type: 'compacting', ...base, failed: false });
+          }
+          return;
+        case 'compaction': {
+          // The boundary replaces its pending marker (one divider per compaction).
+          if (pending >= 0) out.splice(pending, 1);
+          pending = -1;
+          const pre = typeof ev.preTokens === 'number' ? ev.preTokens : null;
+          out.push({
+            type: 'compaction',
+            ...base,
+            trigger: ev.trigger === 'manual' ? 'manual' : 'auto',
+            preTokens: pre,
+            postTokens: null,
+          });
+          return;
+        }
         default:
           return;
       }
     });
   }
   flushTodos(Number.POSITIVE_INFINITY);
+  return withPostTokens(out);
+}
+
+/**
+ * A compaction's resulting size (task VM-77): the prompt of the next turn after it (input + cache read + cache write
+ * of its first usage report).
+ */
+function withPostTokens(blocks: Block[]): Block[] {
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i]!;
+    if (b.type !== 'compaction') continue;
+    for (let j = i + 1; j < blocks.length; j++) {
+      const n = blocks[j]!;
+      if (n.type === 'compaction') break;
+      if (n.type === 'usage') {
+        blocks[i] = { ...b, postTokens: n.usage.input + n.usage.cache_read + n.usage.cache_write };
+        break;
+      }
+    }
+  }
+  return blocks;
+}
+
+/**
+ * Pending compaction state of a chat (task VM-77): a `/compact` the owner sent with nothing after it yet shows as
+ * `compacting` while the session is live; a `compacting` marker whose turn ended (a result or an error) without a
+ * boundary is `failed`, or dropped when the turn succeeded (the CLI had nothing to compact).
+ */
+export function withCompactionState(blocks: readonly Block[], live: boolean): Block[] {
+  const out: Block[] = [];
+  let open = -1;
+  for (const b of blocks) {
+    if (b.type === 'compacting') open = out.length;
+    else if (b.type === 'compaction') open = -1;
+    else if (open >= 0 && (b.type === 'result' || b.type === 'error')) {
+      const marker = out[open] as Extract<Block, { type: 'compacting' }>;
+      if (b.type === 'error' || !b.ok) out[open] = { ...marker, failed: true };
+      else out.splice(open, 1);
+      open = -1;
+    }
+    out.push(b);
+  }
+  if (live && open < 0) {
+    const last = out.at(-1);
+    if (last?.type === 'owner' && /^\/compact\b/.test(last.text.trim())) {
+      out.push({ type: 'compacting', key: `compact-${last.key}`, seq: last.seq, at: last.at, failed: false });
+    }
+  }
   return out;
+}
+
+export interface Compaction {
+  count: number;
+  /** Context counted (input + cache write + output) before the last compaction. */
+  before: number;
+  /** Start of a running compaction. */
+  pendingSince: string | null;
+}
+
+/** Compactions of a session and the context counted before the last one (the chat's meter restarts there). */
+export function compactionsOf(blocks: readonly Block[]): Compaction {
+  let count = 0;
+  let before = 0;
+  let sum = 0;
+  let pendingSince: string | null = null;
+  for (const b of blocks) {
+    if (b.type === 'usage') sum += b.usage.input + b.usage.cache_write + b.usage.output;
+    else if (b.type === 'compaction') {
+      count++;
+      before = sum;
+      pendingSince = null;
+    } else if (b.type === 'compacting') pendingSince = b.failed ? null : b.at;
+  }
+  return { count, before, pendingSince };
 }
 
 export interface TranscriptStats {
@@ -504,6 +614,9 @@ export function estimateHeight(b: Block, width = 720): number {
     case 'limit':
     case 'error':
       return 64;
+    case 'compaction':
+    case 'compacting':
+      return 44;
     default:
       return 38;
   }
