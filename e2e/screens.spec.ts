@@ -2800,6 +2800,80 @@ test('rename an account and a git provider inline; the pool order and the old na
   expect(w.problems, 'rename: errors').toEqual([]);
 });
 
+test('rename a vault secret (its users follow) and an API token from Settings (VM-105)', async ({ page }, info) => {
+  const w = watch(page);
+  const tag = info.project.name.toUpperCase();
+  const call = (path: string, body: unknown, method = 'POST') =>
+    page.evaluate(
+      async ([p, b, m]) => {
+        const r = await fetch(`/api/v1${p}`, {
+          method: m,
+          ...(b === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }),
+        });
+        return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+      },
+      [path, body, method] as const,
+    );
+  await page.goto(`${base()}/settings/secrets`);
+  const from = `E2E_RENAME_ME_WITH_A_RATHER_LONG_SECRET_NAME_${tag}`;
+  const to = `E2E_RENAMED_${tag}`;
+  expect((await call('/secrets', { name: from, value: 'e2e-rename-value-0123456789' })).status).toBe(201);
+  expect((await call('/secrets', { name: `E2E_TAKEN_${tag}`, value: 'e2e-taken-value-0123456789' })).status).toBe(201);
+  const provider = await call('/git/providers', {
+    name: `rename-gitea-${tag.toLowerCase()}`,
+    kind: 'gitea',
+    url: 'http://gitea.invalid:3000',
+    token_secret: from,
+  });
+  expect(provider.status, JSON.stringify(provider.body)).toBe(201);
+  await page.reload();
+  await settle(page);
+
+  // The pencil opens the dialog; taken and invalid names are refused before saving; the users that follow are listed.
+  await page.getByRole('button', { name: `Rename ${from}` }).click();
+  const dialog = page.getByRole('dialog');
+  const input = dialog.getByRole('textbox', { name: 'New secret name' });
+  await expect(dialog.getByText(`git provider rename-gitea-${tag.toLowerCase()}`)).toBeVisible();
+  await input.fill(`E2E_TAKEN_${tag}`);
+  await expect(dialog.getByText('Another secret has this name.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  await input.fill('1 bad name');
+  await expect(dialog.getByText('Letters, digits and _ ; not starting with a digit.')).toBeVisible();
+  await input.fill(to);
+  await check(page, w, info, 'secret-rename');
+  await dialog.getByRole('button', { name: 'Rename' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Rename ${to}` })).toBeVisible();
+  await expect(page.getByRole('button', { name: `Rename ${from}` })).toHaveCount(0);
+  const providers = (await call('/git/providers', undefined, 'GET')).body.items as {
+    name: string;
+    token_secret: string | null;
+  }[];
+  expect(providers.find((p) => p.name === `rename-gitea-${tag.toLowerCase()}`)?.token_secret).toBe(to);
+  await check(page, w, info, 'secret-renamed');
+  expect((await call(`/git/providers/rename-gitea-${tag.toLowerCase()}`, undefined, 'DELETE')).status).toBe(200);
+  for (const name of [to, `E2E_TAKEN_${tag}`])
+    expect((await call(`/secrets/${name}`, undefined, 'DELETE')).status).toBe(200);
+
+  // API token: the display name only.
+  const token = await call('/tokens', { name: `e2e laptop ${tag}`, scope: 'owner' });
+  expect(token.status).toBe(201);
+  const id = (token.body.token as { id: string }).id;
+  await page.goto(`${base()}/settings/tokens`);
+  await settle(page);
+  await page.getByRole('button', { name: `Rename e2e laptop ${tag}` }).click();
+  const rename = page.getByRole('dialog');
+  await expect(rename.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  await rename.getByRole('textbox', { name: 'New token name' }).fill(`e2e work laptop — 東京 ${tag}`);
+  await check(page, w, info, 'token-rename');
+  await rename.getByRole('button', { name: 'Rename' }).click();
+  await expect(rename).toHaveCount(0);
+  await expect(page.getByRole('button', { name: `Rename e2e work laptop — 東京 ${tag}` })).toBeVisible();
+  await check(page, w, info, 'token-renamed');
+  expect((await call(`/tokens/${id}`, undefined, 'DELETE')).status).toBe(200);
+  expect(w.problems, 'secret/token rename: errors').toEqual([]);
+});
+
 test('model picker in policy rules, provider profiles and a task’s model override (VM-100)', async ({ page }, info) => {
   const w = watch(page);
   const config = () =>

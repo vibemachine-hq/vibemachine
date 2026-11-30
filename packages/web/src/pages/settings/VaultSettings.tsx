@@ -1,12 +1,12 @@
 /**
  * Settings › Secrets and API tokens (task 386, artboards Secrets / ApiTokens): the page header "Settings / <section>"
  * with the section's primary action, the vault strip, a secrets table (name, scope, used by, masked value, updated,
- * Replace / Delete) with an add/replace dialog, and an API token table (name, scope, created, last used, expires,
- * Revoke) with a create dialog and the shown-once banner.
+ * Rename / Replace / Delete) with an add/replace dialog, and an API token table (name, scope, created, last used,
+ * expires, Rename / Revoke) with a create dialog and the shown-once banner. Renames: task VM-105.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, ApiToken, ApiTokenCreated, Project, Secret } from '@vibem/shared';
-import { Copy, Plus, Trash2, X } from 'lucide-react';
+import { Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
@@ -81,6 +81,7 @@ export function Secrets({
   const open = onAdding ? Boolean(adding) : ownAdding;
   const setOpen = onAdding ?? setOwnAdding;
   const [replacing, setReplacing] = useState<Secret | null>(null);
+  const [renaming, setRenaming] = useState<Secret | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const del = useMutation({
     mutationFn: (n: string) => api.ops.deleteSecret({ params: { name: n } }),
@@ -196,6 +197,9 @@ export function Secrets({
                       <td className="px-4 py-2 max-md:ml-auto">
                         {system ? null : (
                           <span className="flex justify-end gap-1">
+                            <Button square label={`Rename ${s.name}`} onClick={() => setRenaming(s)}>
+                              <Pencil size={13} aria-hidden="true" />
+                            </Button>
                             <Button onClick={() => setReplacing(s)} label={`Replace ${s.name}`}>
                               Replace
                             </Button>
@@ -224,6 +228,15 @@ export function Secrets({
           }}
         />
       ) : null}
+      {renaming ? (
+        <RenameSecretDialog
+          secret={renaming}
+          users={usedBy(renaming, accounts.data ?? [])}
+          names={(q.data ?? []).map((s) => s.name)}
+          projectSlugs={renaming.project_ids.map((id) => bySlug.get(id) ?? id.slice(-6).toLowerCase())}
+          onClose={() => setRenaming(null)}
+        />
+      ) : null}
       {removing ? (
         <Dialog
           title={`Delete ${removing}?`}
@@ -242,6 +255,109 @@ export function Secrets({
         </Dialog>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Renames a secret (task VM-105): the master moves the value and every reference (settings, accounts, git providers,
+ * repos, automations, MCP servers) in one transaction, or refuses and names what cannot follow. Runs of its projects
+ * get the new environment variable name.
+ */
+function RenameSecretDialog({
+  secret,
+  users,
+  names,
+  projectSlugs,
+  onClose,
+}: {
+  secret: Secret;
+  users: string[];
+  names: readonly string[];
+  projectSlugs: string[];
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [name, setName] = useState(secret.name);
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.patchSecret(
+        { params: { name: secret.name }, body: { name: name.trim() } },
+        { ifVersion: secret.version },
+      ),
+    onSuccess: () => {
+      // The references moved too: everything that shows a secret name reloads.
+      for (const key of ['secrets', 'accounts', 'config', 'git', 'mcp', 'automations', 'projects']) {
+        void qc.invalidateQueries({ queryKey: [key] });
+      }
+      onClose();
+    },
+  });
+  const next = name.trim();
+  const taken = next !== secret.name && names.includes(next);
+  const reserved = next.toUpperCase().startsWith(DEPLOY_KEY_PREFIX);
+  const valid = SECRET_NAME.test(next) && !reserved;
+  const ok = valid && !taken && next !== secret.name;
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (ok && !save.isPending) save.mutate();
+  };
+  const envName = `$${valid ? next : secret.name}`;
+  return (
+    <Dialog
+      title="Rename secret"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <form className="flex flex-col gap-3" onSubmit={submit}>
+        <p className="text-[12px] text-tx3">
+          Current name <span className="font-mono text-[13px] [overflow-wrap:anywhere] text-tx">{secret.name}</span>
+        </p>
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] text-tx3">New name</span>
+          <input
+            aria-label="New secret name"
+            value={name}
+            autoFocus
+            maxLength={128}
+            onChange={(e) => setName(e.target.value)}
+            aria-invalid={next !== '' && (!valid || taken)}
+            className={`${field} font-mono`}
+            autoComplete="off"
+          />
+          {taken ? (
+            <span className="text-[12px] text-red">Another secret has this name.</span>
+          ) : reserved ? (
+            <span className="text-[12px] text-red">
+              {DEPLOY_KEY_PREFIX}* names are reserved for project deploy keys.
+            </span>
+          ) : next && !valid ? (
+            <span className="text-[12px] text-red">Letters, digits and _ ; not starting with a digit.</span>
+          ) : null}
+        </label>
+        <p className="text-[12px] [overflow-wrap:anywhere] text-tx2">
+          {users.length
+            ? `These follow the new name in the same step: ${users.join(', ')}.`
+            : 'Nothing refers to it by name yet.'}{' '}
+          The value stays as it is.
+        </p>
+        {projectSlugs.length ? (
+          <p className="text-[12px] [overflow-wrap:anywhere] text-yellow">
+            {`Runs of ${projectSlugs.join(', ')} get it as ${envName} from now on; scripts that read $${secret.name} need the new name.`}
+          </p>
+        ) : null}
+        {save.error ? (
+          <p className="text-[12px] [overflow-wrap:anywhere] text-red">{errorMessage(save.error)}</p>
+        ) : null}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }
 
@@ -396,6 +512,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
   const projects = useProjects();
   const [created, setCreated] = useState<ApiTokenCreated | null>(null);
   const [revoking, setRevoking] = useState<ApiToken | null>(null);
+  const [renaming, setRenaming] = useState<ApiToken | null>(null);
   const [copied, copy, resetCopied] = useCopied();
   const revoke = useMutation({
     mutationFn: (id: string) => api.ops.deleteToken({ params: { id } }),
@@ -495,9 +612,14 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
                       {t.expires_at ? day(t.expires_at) : 'never'}
                     </td>
                     <td className="px-4 py-2 text-right max-md:ml-auto">
-                      <Button kind="danger" onClick={() => setRevoking(t)}>
-                        Revoke
-                      </Button>
+                      <span className="flex justify-end gap-1">
+                        <Button square label={`Rename ${t.name || 'token'}`} onClick={() => setRenaming(t)}>
+                          <Pencil size={13} aria-hidden="true" />
+                        </Button>
+                        <Button kind="danger" onClick={() => setRevoking(t)}>
+                          Revoke
+                        </Button>
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -516,6 +638,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           }}
         />
       ) : null}
+      {renaming ? <RenameTokenDialog token={renaming} onClose={() => setRenaming(null)} /> : null}
       {revoking ? (
         <Dialog
           title={`Revoke “${revoking.name}”?`}
@@ -534,6 +657,56 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
         </Dialog>
       ) : null}
     </div>
+  );
+}
+
+/** Renames an API token (task VM-105): the display name only; clients keep using the same token. */
+function RenameTokenDialog({ token, onClose }: { token: ApiToken; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [name, setName] = useState(token.name);
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.patchToken({ params: { id: token.id }, body: { name: name.trim() } }, { ifVersion: token.version }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['tokens'] });
+      onClose();
+    },
+  });
+  const ok = name.trim().length > 0 && name.trim() !== token.name;
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (ok && !save.isPending) save.mutate();
+  };
+  return (
+    <Dialog
+      title="Rename token"
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
+            Rename
+          </Button>
+        </>
+      }
+    >
+      <form className="flex flex-col gap-3" onSubmit={submit}>
+        <label className="flex flex-col gap-1">
+          <span className="text-[12px] text-tx3">New name</span>
+          <input
+            aria-label="New token name"
+            value={name}
+            maxLength={100}
+            autoFocus
+            onChange={(e) => setName(e.target.value)}
+            className={field}
+          />
+        </label>
+        <p className="text-[12px] text-tx3">Only the label changes; clients keep using the same token and scope.</p>
+        {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+        <button type="submit" hidden />
+      </form>
+    </Dialog>
   );
 }
 
