@@ -1,6 +1,6 @@
 // Automations UI (task 357): conditions as text, action summaries, execution results, the action form.
 import { describe, expect, it } from 'vitest';
-import { actionOf } from './AutomationsPanel.js';
+import { actionOf, ruleSecrets, withSecretInput } from './AutomationsPanel.js';
 import { actionSummary, executionResult, formatConditions, parseConditions, TEMPLATES } from './model.js';
 
 const blank = {
@@ -73,5 +73,31 @@ describe('automations UI (task 357)', () => {
     expect(actionOf('deploy', { ...blank, environment: 'Prod' }).problem).toMatch(/environment/);
     expect(actionOf('start_run', { ...blank, mode: 'test' }).action).toEqual({ kind: 'start_run', mode: 'test' });
     expect(TEMPLATES.map((t) => t.rule.then.kind)).toEqual(['deploy', 'inbox', 'webhook']);
+  });
+});
+
+describe('webhook signing secret (VM-82)', () => {
+  it('a pasted value replaces the stored name on save; other inputs and kinds pass through', () => {
+    const hook = actionOf('webhook', { ...blank, url: 'https://h.example/x', secret: 'AUTOMATION_A_HMAC' }).action!;
+    expect(withSecretInput(hook, null)).toEqual(hook);
+    expect(withSecretInput(hook, { value: 'k-123' })).toEqual({ ...hook, secret: { value: 'k-123' } });
+    const task = actionOf('create_task', { ...blank, title: 'x' }).action!;
+    expect(withSecretInput(task, { value: 'k' })).toEqual(task);
+  });
+
+  it('offers on delete only the secret created for this rule that nothing else uses', () => {
+    const s = (name: string, created_for: string | null, used_by: { kind: string; id: string }[]) =>
+      ({ name, created_for, used_by: used_by.map((u) => ({ ...u, label: u.id })) }) as never;
+    expect(
+      ruleSecrets('R1', [
+        s('AUTOMATION_A_HMAC', 'automation:R1', [{ kind: 'automation', id: 'R1' }]),
+        s('SHARED', 'automation:R1', [
+          { kind: 'automation', id: 'R1' },
+          { kind: 'automation', id: 'R2' },
+        ]),
+        s('BY_HAND', null, [{ kind: 'automation', id: 'R1' }]),
+        s('OTHER', 'automation:R2', []),
+      ]),
+    ).toEqual(['AUTOMATION_A_HMAC']);
   });
 });

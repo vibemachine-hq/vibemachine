@@ -4,7 +4,16 @@
  * last execution — with "From template" / "+ Rule", an editor dialog for every action kind, and the execution log.
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Automation, AutomationAction, AutomationExecution, Environment, Project } from '@vibem/shared';
+import type {
+  Automation,
+  AutomationAction,
+  AutomationActionInput,
+  AutomationExecution,
+  Environment,
+  Project,
+  Secret,
+  SecretInput,
+} from '@vibem/shared';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -13,6 +22,8 @@ import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
+import { SecretField, useSecrets } from '../../ui/SecretField.js';
+import { SECRETS_KEY } from '../settings/VaultSettings.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import { envKey } from '../environments/EnvironmentsSection.js';
 import {
@@ -123,6 +134,10 @@ function RuleCard({
 }) {
   const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);
+  const [deleteSecrets, setDeleteSecrets] = useState(true);
+  // The webhook secret auto-created for this rule that nothing else uses (inline secrets, task VM-82).
+  const secrets = useSecrets(removing);
+  const owned = ruleSecrets(rule.id, secrets.data);
   const toggle = useMutation({
     mutationFn: () =>
       api.ops.patchAutomation(
@@ -132,8 +147,13 @@ function RuleCard({
     onSuccess: () => void qc.invalidateQueries({ queryKey: AUTOMATIONS_KEY }),
   });
   const remove = useMutation({
-    mutationFn: () => api.ops.deleteAutomation({ params: { id: rule.id } }),
+    mutationFn: () =>
+      api.ops.deleteAutomation({
+        params: { id: rule.id },
+        ...(owned.length && deleteSecrets ? { query: { delete_secret: true } } : {}),
+      }),
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY });
       // Drop the deleted rule's executions first: invalidating the prefix would refetch them → 404 (task 436).
       qc.removeQueries({ queryKey: execKey(rule.id) });
       void qc.invalidateQueries({
@@ -228,6 +248,20 @@ function RuleCard({
           }
         >
           The rule and its execution log are deleted. Turn it off instead to keep the log.
+          {owned.length ? (
+            <label className="mt-3 flex items-start gap-2 text-[13px]">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={deleteSecrets}
+                onChange={(e) => setDeleteSecrets(e.target.checked)}
+              />
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                Also delete its signing secret <span className="font-mono">{owned.join(', ')}</span> from the vault
+                (created from a pasted value; nothing else uses it)
+              </span>
+            </label>
+          ) : null}
           {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
         </Dialog>
       ) : null}
@@ -302,6 +336,22 @@ function TemplatePicker({ onClose, onPick }: { onClose: () => void; onPick: (t: 
       </ul>
     </Dialog>
   );
+}
+
+/** Secrets auto-created for rule `id` (its pasted webhook secret) that nothing else uses: offered on delete. */
+export function ruleSecrets(id: string, secrets: readonly Secret[] | undefined): string[] {
+  return (secrets ?? [])
+    .filter(
+      (s) =>
+        s.created_for === `automation:${id}` && (s.used_by ?? []).every((u) => u.kind === 'automation' && u.id === id),
+    )
+    .map((s) => s.name);
+}
+
+/** The action to send: a webhook gets the pasted secret value (`{value}`) instead of its stored name. */
+export function withSecretInput(action: AutomationAction, pasted: SecretInput | null): AutomationActionInput {
+  if (action.kind !== 'webhook' || pasted === null) return action;
+  return { ...action, secret: pasted };
 }
 
 const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
@@ -429,6 +479,8 @@ function RuleDialog({
   const [kind, setKind] = useState<ActionKind>(draft.then.kind);
   const [fields, setFields] = useState<ActionFields>(fieldsOf(draft.then));
   const [perHour, setPerHour] = useState(String(draft.max_per_hour ?? 20));
+  // A pasted webhook signing secret (inline secrets, task VM-82); the stored name stays in `fields.secret`.
+  const [pastedSecret, setPastedSecret] = useState<SecretInput | null>(null);
   const set = (k: keyof ActionFields) => (v: string) => setFields((f) => ({ ...f, [k]: v }));
   const eventList = events
     .split(/[\s,]+/)
@@ -470,7 +522,7 @@ function RuleDialog({
       const body = {
         name: name.trim(),
         when: { events: eventList, ...(cond.value ? { if: cond.value } : {}) },
-        then: act.action!,
+        then: withSecretInput(act.action!, pastedSecret),
         max_per_hour: perHourN,
       };
       return rule
@@ -479,6 +531,7 @@ function RuleDialog({
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: AUTOMATIONS_KEY });
+      void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted secret was created or rotated
       onClose();
     },
   });
@@ -533,7 +586,23 @@ function RuleDialog({
             ))}
           </select>
         </label>
-        <ActionEditor kind={kind} fields={fields} set={set} environments={envNames} />
+        <ActionEditor
+          kind={kind}
+          fields={fields}
+          set={set}
+          environments={envNames}
+          pastedSecret={pastedSecret}
+          onSecret={(v) => {
+            // A pasted value is sent as {value} on save; a picked vault secret becomes the stored name.
+            if (v !== null && typeof v === 'object' && 'value' in v) return setPastedSecret(v);
+            setPastedSecret(null);
+            if (v !== null) set('secret')(typeof v === 'string' ? v : v.secret);
+          }}
+          onRemoveSecret={() => {
+            setPastedSecret(null);
+            set('secret')('');
+          }}
+        />
         {placeholders ? (
           <p className="text-tx3">
             Text fields take placeholders from the event: <span className="font-mono">{'{{run_id}}'}</span>,{' '}
@@ -564,12 +633,19 @@ function ActionEditor({
   fields: f,
   set,
   environments,
+  pastedSecret,
+  onSecret,
+  onRemoveSecret,
 }: {
   kind: ActionKind;
   fields: ActionFields;
   set: (k: keyof ActionFields) => (v: string) => void;
   /** The project's environment names (null while loading). */
   environments: readonly string[] | null;
+  /** The webhook's signing secret input (inline secrets, task VM-82): a pasted value, or null = keep / none. */
+  pastedSecret: SecretInput | null;
+  onSecret: (v: SecretInput | null) => void;
+  onRemoveSecret: () => void;
 }) {
   const text = (label: string, k: keyof ActionFields, placeholder = '', mono = false) => (
     <label className="flex flex-col gap-1">
@@ -630,7 +706,21 @@ function ActionEditor({
       return (
         <>
           {text('URL', 'url', 'https://example.com/hooks/vibemachine', true)}
-          {text('Signing secret (vault name, optional)', 'secret', 'WEBHOOK_SECRET', true)}
+          <div className="flex min-w-0 flex-col gap-1">
+            <SecretField
+              label="Signing secret (optional)"
+              current={f.secret || null}
+              value={pastedSecret}
+              placeholder="Paste the HMAC key"
+              hint="Signs the body: X-VibeMachine-Signature: sha256=<hmac>. A pasted key is stored in the vault as AUTOMATION_<name>_HMAC."
+              onChange={onSecret}
+            />
+            {f.secret ? (
+              <span>
+                <Button onClick={onRemoveSecret}>Stop signing</Button>
+              </span>
+            ) : null}
+          </div>
           {text('Timeout (seconds)', 'timeout', '10')}
         </>
       );
