@@ -91,6 +91,30 @@ without accounts or keys (tools that need a login are marked); permissive or OSI
 | bun | | Alternative JS runtime/bundler for projects that use it | GitHub releases oven-sh/bun | ~90 MB |
 | deno | | Deno projects | GitHub releases denoland/deno | ~100 MB |
 
+## Package managers and toolchains (on demand; task VM-90)
+Each names the package caches it uses from the VM-89 table (`packages/node/src/package-caches.ts`): their env vars
+point into the project's `/vibem/cache`, so downloads persist per project with no setup. Settings › Tools shows the
+env vars per entry. Sizes are estimates until the arm64 catalog run (`VIBEM_IT_NIX=1 … catalog.it.test.ts`) measures them.
+
+| Tool | What it is / why | nixpkgs | Cache env | Licence | Size |
+|---|---|---|---|---|---|
+| poetry | Python dependency management and packaging | `poetry` | `POETRY_CACHE_DIR`, `PIP_CACHE_DIR` | MIT | ~60 MB |
+| pipx | Python CLI apps in isolated environments | `pipx` | `PIP_CACHE_DIR` | MIT | ~20 MB |
+| gradle | Gradle build tool (JVM, Android; with java) | `gradle` | `GRADLE_USER_HOME` | Apache-2.0 | ~150 MB |
+| maven | Apache Maven (JVM; with java) | `maven` | `MAVEN_OPTS` (`-Dmaven.repo.local`) | Apache-2.0 | ~15 MB |
+| ruby | Ruby with gem and bundler | `ruby` | `GEM_SPEC_CACHE`, `BUNDLE_USER_CACHE` | Ruby/BSD-2-Clause | ~60 MB |
+| php | PHP interpreter (CLI) | `php` | — | PHP-3.01 | ~80 MB |
+| composer | PHP dependency manager (brings php) | `phpPackages.composer` | `COMPOSER_CACHE_DIR` | MIT | ~90 MB |
+| dotnet | .NET SDK (C#, F#; NuGet) | `dotnet-sdk` | `NUGET_PACKAGES` | MIT | ~700 MB |
+| dart | Dart SDK with pub | `dart` | `PUB_CACHE` | BSD-3-Clause | ~500 MB |
+| elixir | Elixir with Erlang/OTP, mix and hex | `elixir` | `HEX_HOME`, `MIX_HOME` | Apache-2.0 | ~150 MB |
+
+Flutter is not in the catalog: it is too large for the shared profile — use a per-project Dockerfile.
+
+**In the run image** (nothing to install; listed as source `image`): **pnpm** and **yarn** via corepack (task VM-89),
+caches `npm_config_store_dir` / `YARN_CACHE_FOLDER` and `COREPACK_HOME`. npm, node, python3, pip and uv are in the
+image too.
+
 ## MCP servers (no keys needed)
 | Server | ★ | What it is / why | Source |
 |---|---|---|---|

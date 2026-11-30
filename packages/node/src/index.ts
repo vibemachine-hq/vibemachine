@@ -199,6 +199,7 @@ export {
   CATALOG_CATEGORIES,
   CATALOG_NOT_SEEDED,
   CATALOG_SEED,
+  cacheEnvOf,
   RECOMMENDED_CATALOG,
   type CatalogCategory,
   type CatalogEntry,

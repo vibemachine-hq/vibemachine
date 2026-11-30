@@ -20,7 +20,7 @@ export const TOOL_CATALOG_KEY = ['tools', 'catalog'] as const;
 export const nodeToolsKey = (id: string) => ['tools', 'node', id] as const;
 
 const POLICIES = ['auto', 'notify', 'manual'] as const;
-type Filter = 'all' | 'recommended' | 'preinstalled' | 'tool' | 'nix' | 'mcp';
+type Filter = 'all' | 'recommended' | 'preinstalled' | 'tool' | 'nix' | 'mcp' | 'image';
 const FILTERS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'recommended', label: '★ Recommended' },
@@ -28,6 +28,7 @@ const FILTERS: { key: Filter; label: string }[] = [
   { key: 'tool', label: 'tool' },
   { key: 'nix', label: 'nix' },
   { key: 'mcp', label: 'mcp' },
+  { key: 'image', label: 'in the image' },
 ];
 
 const field =
@@ -139,6 +140,14 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
                   <span className="truncate text-[12px] text-tx3" title={t.description}>
                     {t.description}
                   </span>
+                  {t.cache_env.length ? (
+                    <span
+                      className="truncate font-mono text-[11px] text-tx3"
+                      title="Its downloads persist per project under /vibem/cache"
+                    >
+                      {`cache: ${t.cache_env.join(', ')}`}
+                    </span>
+                  ) : null}
                 </div>
                 <Pill tone="tx3" mono>
                   {t.source}
@@ -151,7 +160,13 @@ export function ToolsSettings({ rows, editing }: { rows: readonly ConfigRow[]; e
                     <Trash2 size={14} aria-hidden="true" />
                   </Button>
                 ) : null}
-                <Toggle label={`Preinstall ${t.name}`} on={on(t.name)} onChange={(next) => toggle(t.name, next)} />
+                {t.source === 'image' ? (
+                  <span className="shrink-0 text-[11px] whitespace-nowrap text-tx3" title="Part of the run image">
+                    built in
+                  </span>
+                ) : (
+                  <Toggle label={`Preinstall ${t.name}`} on={on(t.name)} onChange={(next) => toggle(t.name, next)} />
+                )}
               </li>
             ))}
           </ul>

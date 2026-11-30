@@ -182,6 +182,7 @@ function render(path: string, gitProvider?: Record<string, unknown>) {
         unavailable: [],
         custom: false,
         preinstall: true,
+        cache_env: [],
       },
       {
         name: 'hyperfine',
@@ -197,6 +198,39 @@ function render(path: string, gitProvider?: Record<string, unknown>) {
         unavailable: [],
         custom: true,
         preinstall: false,
+        cache_env: [],
+      },
+      {
+        name: 'gradle',
+        category: 'toolchain',
+        description: 'Gradle build tool',
+        source: 'nix',
+        package: 'gradle',
+        size_mb: 150,
+        licence: 'Apache-2.0',
+        recommended: false,
+        smoke: 'gradle --version',
+        login: false,
+        unavailable: [],
+        custom: false,
+        preinstall: false,
+        cache_env: ['GRADLE_USER_HOME'],
+      },
+      {
+        name: 'pnpm',
+        category: 'toolchain',
+        description: 'pnpm via corepack — in the run image',
+        source: 'image',
+        package: 'pnpm',
+        size_mb: 0,
+        licence: 'MIT',
+        recommended: false,
+        smoke: 'pnpm --version',
+        login: false,
+        unavailable: [],
+        custom: false,
+        preinstall: false,
+        cache_env: ['npm_config_store_dir', 'COREPACK_HOME'],
       },
     ],
     preinstall: ['claude'],
@@ -382,6 +416,10 @@ describe('global settings (task 326)', () => {
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="Preinstall hyperfine"/);
     expect(html).toContain('aria-label="Remove hyperfine"'); // custom entries only
     expect(html).not.toContain('aria-label="Remove claude"');
+    // Task VM-90: cache env of package managers; run-image entries are built in, no preinstall switch.
+    expect(html).toContain('cache: GRADLE_USER_HOME');
+    expect(html).toContain('built in');
+    expect(html).not.toContain('aria-label="Preinstall pnpm"');
     expect(html).toContain('★ Recommended');
     expect(html).toContain('Check for updates');
     expect(html).toContain('aria-label="Installed tools"');

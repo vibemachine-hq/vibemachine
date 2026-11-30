@@ -415,8 +415,11 @@ export const ToolCatalog = named(
         /** agent, browser, search, data, quality, performance, git, media, toolchain, mcp (custom entries: any). */
         category: z.string(),
         description: z.string(),
-        /** tool = node tool from npm (tools/), nix = nixpkgs into the shared profile, mcp = MCP catalog server. */
-        source: z.enum(['tool', 'nix', 'mcp']),
+        /**
+         * tool = node tool from npm (tools/), nix = nixpkgs into the shared profile, mcp = MCP catalog server, image =
+         * already in the run image (pnpm/yarn, task VM-90; nothing to install).
+         */
+        source: z.enum(['tool', 'nix', 'mcp', 'image']),
         /** npm package (tool), nixpkgs attribute (nix) or MCP catalog name (mcp). */
         package: z.string(),
         size_mb: z.number(),
@@ -431,6 +434,11 @@ export const ToolCatalog = named(
         custom: z.boolean(),
         /** On the master's preinstall list (`tools.preinstall`). */
         preinstall: z.boolean(),
+        /**
+         * Package-cache env vars the tool's downloads use (task VM-90, from the VM-89 table): they point into the
+         * project's `/vibem/cache`, so nothing is set up per project.
+         */
+        cache_env: z.array(z.string()),
       }),
     ),
     /** Global config `tools.preinstall` and `tools.exclude` (node name → tools). */

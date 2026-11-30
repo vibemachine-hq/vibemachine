@@ -7,10 +7,15 @@
  *   ({@link TOOL_CATALOG}: agent CLIs, Playwright and its browsers, npm CLIs) — updated autonomously (§17.30);
  * - `nix`: a nixpkgs attribute installed into the nodes' shared Nix profile (SPEC §17.32) — pinned by the cluster's
  *   nixpkgs revision, binaries from the official cache with signatures checked, no per-tool installer code;
- * - `mcp`: a server of the MCP catalog, installed on the node like a run would on first use.
+ * - `mcp`: a server of the MCP catalog, installed on the node like a run would on first use;
+ * - `image`: already in the run image (pnpm/yarn via corepack, task VM-90) — listed so owners see them, never installed.
+ *
+ * Package managers name their caches (`caches`, task VM-90): managers of the VM-89 table ({@link PACKAGE_CACHES}), so
+ * whatever a tool downloads lands in the project's `/vibem/cache/<dir>` without per-project setup.
  *
  * Owners add custom `nix` entries in config (`tools.custom`).
  */
+import { PACKAGE_CACHES } from './package-caches.js';
 import { TOOL_CATALOG } from './tools.js';
 
 export const CATALOG_CATEGORIES = [
@@ -31,7 +36,7 @@ export interface CatalogEntry {
   name: string;
   category: CatalogCategory;
   description: string;
-  source: 'tool' | 'nix' | 'mcp';
+  source: 'tool' | 'nix' | 'mcp' | 'image';
   /** `nix`: the nixpkgs attribute. */
   attr?: string;
   /** `tool`: the npm package (from TOOL_CATALOG); `mcp`: the MCP catalog name. */
@@ -47,7 +52,37 @@ export interface CatalogEntry {
   /** Architectures without a build (marked per arch; the preinstall skips them there). */
   unavailable?: readonly ('aarch64' | 'x86_64')[];
   custom?: boolean;
+  /** Package managers (VM-89 cache table) whose cache env the tool uses: its downloads persist per project. */
+  caches?: readonly string[];
 }
+
+/** The cache env vars of an entry, from the VM-89 table (unknown managers throw: the table is the single source). */
+export function cacheEnvOf(entry: Pick<CatalogEntry, 'name' | 'caches'>): string[] {
+  return (entry.caches ?? []).flatMap((manager) => {
+    const cache = PACKAGE_CACHES.find((c) => c.manager === manager);
+    if (!cache) throw new Error(`catalog entry ${entry.name}: no package cache for ${manager} (package-caches.ts)`);
+    return Object.keys(cache.env);
+  });
+}
+
+/** An entry that is part of the run image (task VM-90). */
+const image = (
+  name: string,
+  description: string,
+  licence: string,
+  smoke: string,
+  caches: readonly string[],
+): CatalogEntry => ({
+  name,
+  category: 'toolchain',
+  description,
+  source: 'image',
+  size_mb: 0,
+  licence,
+  recommended: false,
+  smoke,
+  caches,
+});
 
 const nix = (
   name: string,
@@ -271,7 +306,7 @@ export const CATALOG_SEED: readonly CatalogEntry[] = [
     'magick -version',
   ),
   // Language toolchains (on demand, large)
-  nix('go', 'go', 'toolchain', 'Go toolchain', 250, 'BSD-3-Clause', 'go version'),
+  nix('go', 'go', 'toolchain', 'Go toolchain', 250, 'BSD-3-Clause', 'go version', { caches: ['go'] }),
   nix(
     'rustup',
     'rustup',
@@ -280,6 +315,7 @@ export const CATALOG_SEED: readonly CatalogEntry[] = [
     600,
     'MIT/Apache-2.0',
     'rustup --version',
+    { caches: ['cargo'] },
   ),
   nix(
     'java',
@@ -290,8 +326,97 @@ export const CATALOG_SEED: readonly CatalogEntry[] = [
     'GPL-2.0 with Classpath exception',
     'java -version',
   ),
-  nix('bun', 'bun', 'toolchain', 'Alternative JS runtime/bundler for projects that use it', 90, 'MIT', 'bun --version'),
-  nix('deno', 'deno', 'toolchain', 'Deno projects', 100, 'MIT', 'deno --version'),
+  nix(
+    'bun',
+    'bun',
+    'toolchain',
+    'Alternative JS runtime/bundler for projects that use it',
+    90,
+    'MIT',
+    'bun --version',
+    {
+      caches: ['bun'],
+    },
+  ),
+  nix('deno', 'deno', 'toolchain', 'Deno projects', 100, 'MIT', 'deno --version', { caches: ['deno'] }),
+  // Package managers and toolchains (task VM-90): each names its cache from the VM-89 table.
+  nix('poetry', 'poetry', 'toolchain', 'Python dependency management and packaging', 60, 'MIT', 'poetry --version', {
+    caches: ['poetry', 'pip'],
+  }),
+  nix(
+    'pipx',
+    'pipx',
+    'toolchain',
+    'Install and run Python CLI apps in isolated environments',
+    20,
+    'MIT',
+    'pipx --version',
+    {
+      caches: ['pip'],
+    },
+  ),
+  nix(
+    'gradle',
+    'gradle',
+    'toolchain',
+    'Gradle build tool (JVM, Android; needs java)',
+    150,
+    'Apache-2.0',
+    'gradle --version',
+    {
+      caches: ['gradle'],
+    },
+  ),
+  nix('maven', 'maven', 'toolchain', 'Apache Maven build tool (JVM; needs java)', 15, 'Apache-2.0', 'mvn --version', {
+    caches: ['maven'],
+  }),
+  nix(
+    'ruby',
+    'ruby',
+    'toolchain',
+    'Ruby with gem and bundler',
+    60,
+    'Ruby/BSD-2-Clause',
+    'ruby --version && gem --version && bundle --version',
+    { caches: ['gem', 'bundler'] },
+  ),
+  nix('php', 'php', 'toolchain', 'PHP interpreter (CLI)', 80, 'PHP-3.01', 'php --version'),
+  nix(
+    'composer',
+    'phpPackages.composer',
+    'toolchain',
+    'Composer, the PHP dependency manager (brings php)',
+    90,
+    'MIT',
+    'composer --version',
+    { caches: ['composer'] },
+  ),
+  nix('dotnet', 'dotnet-sdk', 'toolchain', '.NET SDK (C#, F#; dotnet CLI and NuGet)', 700, 'MIT', 'dotnet --version', {
+    caches: ['nuget'],
+  }),
+  nix(
+    'dart',
+    'dart',
+    'toolchain',
+    'Dart SDK with pub (Flutter: use a per-project Dockerfile, too large for the shared profile)',
+    500,
+    'BSD-3-Clause',
+    'dart --version',
+    { caches: ['pub'] },
+  ),
+  nix(
+    'elixir',
+    'elixir',
+    'toolchain',
+    'Elixir with Erlang/OTP, mix and hex',
+    150,
+    'Apache-2.0',
+    'elixir --version && mix --version',
+    { caches: ['hex', 'mix'] },
+  ),
+  // In the run image (task VM-89): listed so owners see them; nothing to install.
+  image('pnpm', 'pnpm via corepack — in the run image', 'MIT', 'pnpm --version', ['pnpm', 'corepack']),
+  image('yarn', 'Yarn via corepack — in the run image', 'BSD-2-Clause', 'yarn --version', ['yarn', 'corepack']),
   // MCP servers (no keys needed); installed per node like a run's first use
   mcp('playwright', 'Browser control for agents (Playwright MCP)', true),
   mcp('chrome-devtools', 'Console, network, performance traces (chrome-devtools MCP)', false),

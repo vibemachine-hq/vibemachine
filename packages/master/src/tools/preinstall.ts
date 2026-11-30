@@ -6,7 +6,7 @@
  * the global pin) through `tools.update` and records the versions in its result. Failures open one `node` inbox item
  * per tool and node. Tools not on the list are still installed on first use (task 259).
  */
-import { CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
+import { cacheEnvOf, CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
   resolveConfig,
   type Config,
@@ -112,6 +112,7 @@ export function toolCatalog(repos: Pick<Repositories, 'config'>): ToolCatalog {
       unavailable: [...(e.unavailable ?? [])],
       custom: e.custom === true,
       preinstall: tools.preinstall.includes(e.name),
+      cache_env: cacheEnvOf(e),
     })),
     preinstall: [...tools.preinstall],
     exclude: Object.fromEntries(Object.entries(tools.exclude).map(([k, v]) => [k, [...v]])),
@@ -148,6 +149,11 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
       if (entry?.source === 'nix') {
         results[name] = { outcome: 'packages', version: null };
         log(`${name}: nixpkgs ${entry.attr} via the shared package profile (package_sync)`);
+        continue;
+      }
+      if (entry?.source === 'image') {
+        results[name] = { outcome: 'present', version: null };
+        log(`${name}: part of the run image, nothing to install`);
         continue;
       }
       if (entry?.source === 'mcp') {
