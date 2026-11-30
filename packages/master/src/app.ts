@@ -191,6 +191,7 @@ import {
   NodeDiskMonitor,
   NodeThermalMonitor,
   NodeService,
+  NodeUpdateMonitor,
   OrphanTracker,
   pruneRunner,
   prunesDue,
@@ -1586,6 +1587,8 @@ export async function buildApp({
       stopOnNode: (nodeId, runId, reason) => nodeService.stopRun(nodeId, runId, reason),
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
+    // Node re-check (task VM-37): pending OS updates, a needed reboot, an old agent → one health item per node.
+    nodeService.updates = new NodeUpdateMonitor({ repos: db.repos, ...(bus ? { events: bus } : {}), now });
     // Thermal policy (task VM-3): a hot node's running runs get less CPU until it cools down.
     if (runService) {
       nodeService.thermal = new NodeThermalMonitor({

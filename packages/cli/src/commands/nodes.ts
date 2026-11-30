@@ -48,6 +48,15 @@ function systemLines(sys: NodeSystemInfo | undefined): [string, string | undefin
     ['network', sys.network.addresses.map((a) => `${a.address} (${a.iface})`).join(', ') || 'none'],
     ['master', sys.network.master_url ?? undefined],
     ['data dir', sys.vibem.data_dir ?? undefined],
+    // Pending OS updates of the host (task VM-37).
+    [
+      'updates',
+      sys.updates
+        ? sys.updates.source === 'unavailable'
+          ? `not checked: ${sys.updates.error ?? 'unavailable'}`
+          : `${sys.updates.count ? `${sys.updates.count} pending${sys.updates.security ? ` (${sys.updates.security} security)` : ''}` : 'up to date'}${sys.updates.reboot_required ? ' · reboot required' : ''} · ${sys.updates.manager ?? 'no package manager'}, checked ${sys.updates.checked_at}`
+        : undefined,
+    ],
   ];
 }
 

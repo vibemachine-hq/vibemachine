@@ -21,6 +21,18 @@ export function uptimeText(s: number): string {
   return `${m} min`;
 }
 
+/** Pending OS updates of the host (task VM-37): `3 pending (1 security) · reboot required · apt, checked 2 h ago`. */
+export function updatesText(u: NonNullable<NodeSystemInfo['updates']>): string {
+  if (u.source === 'unavailable') return `not checked: ${u.error ?? 'unavailable'}`;
+  if (!u.manager) return 'no known package manager';
+  const parts = [
+    u.count ? `${u.count} pending${u.security ? ` (${u.security} security)` : ''}` : 'up to date',
+    ...(u.reboot_required ? ['reboot required'] : []),
+    `${u.manager}, checked ${ago(u.checked_at)}`,
+  ];
+  return parts.join(' · ') + (u.error ? ` · ${u.error}` : '');
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="min-w-0 px-4 py-2.5">
@@ -94,6 +106,7 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
               <Field label="Kernel">{mono(sys.os.kernel)}</Field>
               <Field label="Host name">{mono(sys.hostname)}</Field>
               <Field label="Uptime">{mono(uptimeText(sys.uptime_s))}</Field>
+              {sys.updates ? <Field label="Updates">{mono(updatesText(sys.updates))}</Field> : null}
             </Group>
           </div>
           <div className="min-w-0 divide-y divide-bd">

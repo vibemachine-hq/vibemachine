@@ -167,6 +167,20 @@ r.nodes.update(node.id, {
         master_url: 'https://10.0.1.20:3200',
       },
       vibem: { version: '0.4.0', protocol: 27, data_dir: '/var/lib/vibemachine' },
+      // Pending OS updates of the host (task VM-37).
+      updates: {
+        checked_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
+        manager: 'apt',
+        source: 'container',
+        count: 3,
+        security: 1,
+        packages: [
+          { name: 'bash', from: '5.2.15-2+b7', to: '5.2.15-2+b8' },
+          { name: 'docker-ce', from: '5:28.5.1-1~debian.12~bookworm', to: '5:28.5.2-1~debian.12~bookworm' },
+          { name: 'tzdata', from: '2025b-0+deb12u1', to: '2025b-0+deb12u2' },
+        ],
+        reboot_required: true,
+      },
     },
   },
 });

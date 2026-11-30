@@ -4,6 +4,7 @@
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
 import type { NodeThermalMonitor } from './thermal.js';
+import type { NodeUpdateMonitor } from './updates.js';
 import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
@@ -244,6 +245,8 @@ export class NodeService {
   disk: NodeDiskMonitor | undefined;
   /** Thermal policy (task VM-3): set by the app once runs can be controlled. */
   thermal: NodeThermalMonitor | undefined;
+  /** Node re-check (task VM-37): pending OS updates, reboot, agent version → one health item per node. */
+  updates: NodeUpdateMonitor | undefined;
   /** Run lifecycle reports of the node (`run.status`, `run.exit`; task 268; set by the app). */
   runReports:
     | {
@@ -1597,9 +1600,14 @@ export class NodeService {
     }
     // Node-local account logins (task 41): `accounts/<id>/` on the node → `account.nodes`.
     if (Array.isArray(heartbeat.accounts)) this.opts.accounts?.syncNodeLogins(nodeId, heartbeat.accounts);
-    if (this.disk) {
+    if (this.disk || this.updates) {
       const fresh = this.repos.nodes.get(nodeId);
-      if (fresh) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);
+      if (fresh && this.disk) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);
+      try {
+        if (fresh) this.updates?.onHeartbeat(fresh);
+      } catch {
+        // a report problem must not break the heartbeat
+      }
     }
     if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {

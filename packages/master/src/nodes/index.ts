@@ -25,3 +25,4 @@ export {
   type PruneItem,
   type PruneParams,
 } from './prune.js';
+export { NodeUpdateMonitor, nodeUpdateReport, nodeUpdatesKey } from './updates.js';

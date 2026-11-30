@@ -24,6 +24,15 @@ const system = {
   host: { systemd: 'systemd 257', host_runtime: 'off: no systemd', in_container: true },
   network: { addresses: [{ iface: 'eth0', address: '10.0.1.20' }], master_url: 'https://10.0.1.20:3200' },
   vibem: { version: '0.4.0', protocol: 27, data_dir: '/var/lib/vibemachine' },
+  updates: {
+    checked_at: new Date().toISOString(),
+    manager: 'apt' as const,
+    source: 'container' as const,
+    count: 3,
+    security: 1,
+    packages: [],
+    reboot_required: true,
+  },
 };
 const node = (hb: object | null) => ({ last_heartbeat: hb }) as unknown as Node;
 
@@ -35,6 +44,7 @@ describe('NodeSystemCard (task VM-133)', () => {
       />,
     );
     for (const text of [
+      '3 pending (1 security) · reboot required · apt, checked',
       'Cortex-A76 · 4 cores · arm64',
       '7.9 GB (3.9 GB free)',
       '2 GB (1 GB free)',
