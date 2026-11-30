@@ -1443,3 +1443,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   default provider: `builtin` (or `none`), so an external git server can never take the global controller down; an
   existing one is moved once with a fresh seeded workspace (its state lives in the master's database; the old
   workspace stays on the old provider).
+- **2026-11-30 — A machine of another architecture builds its node image itself; join tokens listable (task VM-181).**
+  The master can only serve its own architecture's image (`docker save` of its daemon), so the Steam Deck (amd64)
+  could not join the Pi (arm64): no image to load, no registry to pull from. Of the options (build on the target, a
+  native install, a per-arch artifact store) the build on the target came first: it needs nothing new on the master,
+  stays native (no QEMU) and uses the exact source the master runs — BuildKit builds straight from the git URL at the
+  master's commit (falling back to the version tag when the commit is not public yet), so no checkout is left on the
+  machine. The cost is time (10–30 min) and internet access on the machine; a registry (VM-118/119) or a per-arch image
+  cache can replace it later. Join-token leaks came from the redaction pattern's word boundary (`\nvbm_…` in
+  JSON-escaped text, `%3Dvbm_…`), so the distinctive prefixes now match anywhere; unused join tokens are listed and
+  revoked with `vibem node token ls|rm` over the existing token API (UI: VM-186).
+

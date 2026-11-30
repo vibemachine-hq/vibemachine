@@ -40,8 +40,10 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    '<what happened>'\` (or \`failed\` / \`skipped\` with the reason). A refusal (403) means the command needs another
    step or approval: stop and tell the owner; never rephrase a command to slip past the guard.
 5. **Join.** In the node-service step: \`vibem provision join-token <id> --json\` returns \`script\` — run it as
-   one \`exec\` inside that step (it starts the node container with a single-use token; never print or store the
-   token). \`vibem provision finish <id> joining\`, then wait until the node shows up (\`vibem provision show <id>\`
+   one \`exec\` inside that step with \`--timeout 3600\` (it starts the node container with a single-use token; never
+   print or store the token). When the master has no node image for the machine's architecture the script builds it
+   on the machine from the VibeMachine source at the master's version (Docker with BuildKit and internet access
+   needed; 10–30 min on a small machine): plan enough disk (≈ 5 GB free) and say so in the step. \`vibem provision finish <id> joining\`, then wait until the node shows up (\`vibem provision show <id>\`
    names it once it joined; give it up to a few minutes, check \`docker logs vibem-node\` on the machine).
 6. **Report.** \`vibem provision finish <id> done --report -\` with what was installed, versions, what the owner
    still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason. After \`done\` the
@@ -146,6 +148,12 @@ export function nodeServiceScript(input: {
   token: string;
   name: string;
   caFingerprint: string | null;
+  /**
+   * Where the machine builds the node image itself when the master has none for its architecture (task VM-181):
+   * a git repo of VibeMachine and the refs to try in order (the master's commit, then its version tag). Built natively
+   * (no QEMU), BuildKit with a git context. Null = no build.
+   */
+  source?: { repo: string; refs: string[] } | null;
 }): string {
   const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
   const data = '/var/lib/vibemachine/node';
@@ -157,12 +165,24 @@ export function nodeServiceScript(input: {
     `VIBEM_JOIN=${q(input.token)}`,
     'id -u vibem >/dev/null 2>&1 || useradd --system --create-home vibem',
     `mkdir -p ${data} && chown vibem: ${data}`,
-    // The image: present, else loaded from the master over the pinned TLS (task 514), else pulled from a registry.
+    // The image: present, else loaded from the master over the pinned TLS (task 514), else built here from the source
+    // at the master's commit (a machine of another architecture than the master's, task VM-181), else pulled.
     `if ! docker image inspect ${q(input.image)} >/dev/null 2>&1; then`,
     '  case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) ARCH=$(uname -m) ;; esac',
-    `  curl -fsS --max-time 1800 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
-    '    "$VIBEM_MASTER/bootstrap/node-image/$ARCH" | docker load \\',
-    `    || docker pull ${q(input.image)}`,
+    `  if ! curl -fsS --max-time 1800 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
+    '    "$VIBEM_MASTER/bootstrap/node-image/$ARCH" | docker load; then',
+    '    BUILT=',
+    ...(input.source && input.source.refs.length
+      ? [
+          `    for REF in ${input.source.refs.map(q).join(' ')}; do`,
+          `      echo "no $ARCH node image on the master: building it here from ${input.source.repo}#$REF (takes a while)"`,
+          `      if DOCKER_BUILDKIT=1 docker build -t ${q(input.image)} -f images/vibemachine/Dockerfile \\`,
+          `        --build-arg VIBEM_BUILD_COMMIT="$REF" ${q(`${input.source.repo}#`)}"$REF"; then BUILT=1; break; fi`,
+          '    done',
+        ]
+      : []),
+    `    [ -n "$BUILT" ] || docker pull ${q(input.image)}`,
+    '  fi',
     'fi',
     'docker rm -f vibem-node >/dev/null 2>&1 || true',
     'docker run -d --name vibem-node --restart unless-stopped --memory 256m --cpus 1 --stop-timeout 40 \\',

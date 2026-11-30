@@ -1,5 +1,5 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
-import type { DevicePatch, Node } from '@vibem/shared';
+import type { ApiToken, DevicePatch, Node } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -278,6 +278,35 @@ export const nodeCommands: Command[] = [
           (created.ca_fingerprint ? ` VIBEM_JOIN_CA_SHA256=${created.ca_fingerprint}` : '') +
           ' docker compose -p vibem-node --profile node up -d --build',
       ]);
+    },
+  },
+  {
+    path: ['node', 'token', 'ls'],
+    summary: 'list the join tokens not used yet (single use; expired ones fail to join), task VM-181',
+    list: true,
+    async run(ctx) {
+      await ctx.list(
+        // Only join tokens, whatever else --filter narrows.
+        (query) => {
+          const filter = { ...(query.filter as Record<string, unknown> | undefined), scope: { eq: 'join' } };
+          return ctx.call('listTokens', { query: { ...query, filter } as never });
+        },
+        (t: ApiToken) => line(t.id, t.name, `created ${t.created_at}`, `expires ${t.expires_at ?? 'never'}`),
+      );
+    },
+  },
+  {
+    path: ['node', 'token', 'rm'],
+    summary: 'revoke a join token not used yet (only join tokens; see `vibem node token ls`)',
+    args: [{ name: 'id', required: true }],
+    async run(ctx) {
+      const id = ctx.arg('id') as string;
+      const page = await ctx.call('listTokens', { query: { filter: { scope: { eq: 'join' } }, limit: 500 } as never });
+      if (!page.items.some((t) => t.id === id)) {
+        throw new UsageError(`${id} is not an unused join token (vibem node token ls)`, ctx.command);
+      }
+      const res = await ctx.call('deleteToken', { params: { id } });
+      ctx.print(res, () => [`join token ${id} revoked`]);
     },
   },
   {

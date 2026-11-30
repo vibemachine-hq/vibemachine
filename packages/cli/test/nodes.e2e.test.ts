@@ -20,6 +20,31 @@ async function vibem(argv: string[]) {
 }
 
 describe('vibem node', () => {
+  it('token ls lists unused join tokens; token rm revokes one, and only join tokens (task VM-181)', async () => {
+    const a = await vibem(['node', 'token', 'create', '--name', 'deck']);
+    const b = await vibem(['node', 'token', 'create', '--name', 'spare']);
+    const idA = (a.out[0] as string).split(/\s+/)[0]!;
+    const idB = (b.out[0] as string).split(/\s+/)[0]!;
+    const ls = await vibem(['node', 'token', 'ls']);
+    expect(ls.code, ls.err.join('\n')).toBe(0);
+    const text = ls.out.join('\n');
+    expect(text).toContain(`${idA}  deck  created `);
+    expect(text).toContain(idB);
+    // Never the secret.
+    expect(text).not.toContain(a.out[1] as string);
+    expect((await vibem(['node', 'token', 'rm', idA])).out).toEqual([`join token ${idA} revoked`]);
+    expect((await vibem(['node', 'token', 'ls'])).out.join('\n')).not.toContain(idA);
+    // A revoked token cannot join.
+    await expect(
+      joinMaster({ master: m.url, joinToken: a.out[1] as string, name: 'x', hello: nodeHello() }),
+    ).rejects.toThrow();
+    // Other tokens (here the owner's own) are not removable this way.
+    const tokens = await vibem(['node', 'token', 'rm', '01ARZ3NDEKTSV4RRFFQ69G5FAV']);
+    expect(tokens.code).toBe(2);
+    expect(tokens.err.join('\n')).toContain('is not an unused join token');
+    await vibem(['node', 'token', 'rm', idB]);
+  });
+
   it('token create, then ls/show show the joined node and its heartbeat', async () => {
     const created = await vibem(['node', 'token', 'create', '--name', 'pi', '--ttl', '600']);
     expect(created.code).toBe(0);

@@ -37,10 +37,12 @@ export function redactUrl(url: string): string {
 
 /** Well-known secret shapes, redacted wherever they appear inside strings. */
 const SECRET_PATTERNS: RegExp[] = [
-  /\bsk-ant-[A-Za-z0-9_-]{8,}/g, // Anthropic keys
+  // Distinctive prefixes match anywhere, not only at a word boundary: JSON-escaped (`\\nvbm_…`) or URL-encoded
+  // (`%3Dvbm_…`) text puts a letter right before them, which hid join tokens from the word-boundary form (task VM-181).
+  /sk-ant-[A-Za-z0-9_-]{8,}/g, // Anthropic keys
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g, // OpenAI keys
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
-  /\bvbm_[A-Za-z0-9_-]{16,}/g, // VibeMachine API tokens (`TOKEN_SECRET_PREFIX`)
+  /vbm_[A-Za-z0-9_-]{16,}/g, // VibeMachine API and join tokens (`TOKEN_SECRET_PREFIX`)
   /\bvibem_[A-Za-z0-9_-]{16,}/g, // legacy VibeMachine token shape
   /(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,
   // Task 240: JWTs (Codex/ChatGPT OAuth access and id tokens), PEM private keys, Gitea-style 40-hex tokens next to a

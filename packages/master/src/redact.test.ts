@@ -5,6 +5,16 @@ import { createLogger } from './logger.js';
 import { REDACTED, Redactor, redactUrl } from './redact.js';
 
 describe('Redactor', () => {
+  it('redacts VibeMachine (join) tokens without a word boundary before them: JSON-escaped, URL-encoded (task VM-181)', () => {
+    const r = new Redactor();
+    const t = `vbm_${'Ab3_-'.repeat(9)}`;
+    for (const s of [`VIBEM_JOIN='${t}'`, JSON.stringify(`token:\n${t}`), `join%3D${t}`, `x_${t}`, `\\n${t}\\n`]) {
+      expect(r.redactString(s), s).not.toContain(t);
+      expect(r.redactString(s)).toContain(REDACTED);
+    }
+    expect(r.redactString(JSON.stringify(`key:\nsk-ant-api03-abcdefghijkl`))).not.toContain('sk-ant-api03');
+  });
+
   it('redacts secret keys, patterns and registered values without mutating input', () => {
     const r = new Redactor();
     r.addSecret('hunter2-vault-value');

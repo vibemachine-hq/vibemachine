@@ -65,6 +65,8 @@ export interface ProvisionSessionServiceOptions {
   };
   /** Image of the node service started on provisioned machines (task 510). */
   nodeImage?: string;
+  /** Where a machine builds that image itself when the master has none for its architecture (task VM-181). */
+  nodeSource?: { repo: string; refs: string[] } | null;
   /**
    * Saves (or replaces) the node recipe — a runbook of the global controller's internal project — and returns its id
    * (task 511).
@@ -326,7 +328,13 @@ export class ProvisionSessionService {
       expires_at: token.expires_at ?? this.iso(),
       ca_fingerprint: ca,
       image,
-      script: nodeServiceScript({ image, token: token.secret, name: nodeName, caFingerprint: ca }),
+      script: nodeServiceScript({
+        image,
+        token: token.secret,
+        name: nodeName,
+        caFingerprint: ca,
+        source: this.opts.nodeSource ?? null,
+      }),
     };
   }
 

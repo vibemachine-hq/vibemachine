@@ -202,7 +202,7 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
-import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
+import { dockerNodeImageSource, nodeImageBuildSource, type NodeImageSource } from './nodes/node-image.js';
 import { ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
@@ -2241,6 +2241,7 @@ export async function buildApp({
               }
             : {}),
           nodeImage: nodeImageName,
+          nodeSource: nodeImageBuildSource(process.env),
           // The node recipe (task 511): a runbook of the global controller's project, replaced on re-provisioning.
           ...(runbooksRef && globalController
             ? {

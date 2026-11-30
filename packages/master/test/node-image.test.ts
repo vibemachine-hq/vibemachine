@@ -1,7 +1,8 @@
 // The node image for provisioned machines without a registry (task 514): `GET /bootstrap/node-image/<arch>` streams
 // the master's node image (a fake source here; node-image.it.test.ts uses the real Docker daemon) to a holder of a live
 // node join token, without using the token up.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -13,7 +14,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import type { NodeImageSource } from '../src/nodes/node-image.js';
-import { normalArch } from '../src/nodes/node-image.js';
+import { NODE_SOURCE_REPO, nodeImageBuildSource, normalArch } from '../src/nodes/node-image.js';
 import { nodeServiceScript } from '../src/nodes/provision-agent.js';
 import { NodeTls } from '../src/tls/node-tls.js';
 import { memoryDb } from './db.js';
@@ -112,9 +113,91 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     expect(script).toContain("VIBEM_JOIN='vbm_tok'");
     expect(script).toContain('-H "Authorization: Bearer $VIBEM_JOIN"');
     expect(script).toContain('"$VIBEM_MASTER/bootstrap/node-image/$ARCH" | docker load');
-    expect(script).toContain("|| docker pull 'vibemachine:dev'");
+    expect(script).toContain(`[ -n "$BUILT" ] || docker pull 'vibemachine:dev'`);
+    // Without a source there is nothing to build.
+    expect(script).not.toContain('docker build');
     expect(script).toContain('-e VIBEM_JOIN_TOKEN="$VIBEM_JOIN"');
     expect(normalArch('x86_64')).toBe('amd64');
     expect(normalArch('aarch64')).toBe('arm64');
+  });
+
+  /**
+   * Runs the script under sh with fake `docker`, `curl` and system commands on PATH (the probe env from a temp file):
+   * what it does on a machine whose architecture the master has no image for (task VM-181).
+   */
+  function runScript(source: { repo: string; refs: string[] } | null, docker: string) {
+    const bin = join(dir, `bin-${Math.random().toString(36).slice(2)}`);
+    mkdirSync(bin);
+    const log = join(bin, 'calls.log');
+    const fake = (name: string, body: string) =>
+      writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    fake('docker', `echo "docker $*" >> '${log}'\n${docker}`);
+    fake('curl', `echo "curl" >> '${log}'; exit 22`);
+    for (const c of ['useradd', 'chown', 'mkdir']) fake(c, 'exit 0');
+    fake('id', 'echo 1000');
+    fake('stat', 'echo 999');
+    fake('uname', 'echo x86_64');
+    const env = join(bin, 'probe.env');
+    writeFileSync(env, 'VIBEM_MASTER=https://master.example:3100\n');
+    const script = nodeServiceScript({
+      image: 'vibemachine:dev',
+      token: 'vbm_tok',
+      name: 'deck',
+      caFingerprint: null,
+      source,
+    })
+      .replace('. /etc/vibemachine/probe.env', `. '${env}'`)
+      .replace(/mkdir -p \/var\/lib\/vibemachine\/node && chown vibem: \/var\/lib\/vibemachine\/node/, 'true');
+    const res = spawnSync('sh', ['-c', script], { env: { PATH: `${bin}:/usr/bin:/bin` }, encoding: 'utf8' });
+    const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
+    return { code: res.status, out: res.stdout + res.stderr, calls };
+  }
+
+  it("a machine of another architecture builds the node image from the source at the master's commit (task VM-181)", () => {
+    const source = { repo: 'https://github.com/vibemachine-hq/vibemachine.git', refs: ['abc1234', 'v0.9.0'] };
+    // The commit is not on the remote (build fails), the version tag builds: no pull, the node container starts.
+    const built = runScript(
+      source,
+      `case "$1" in image) exit 1 ;; load) cat >/dev/null; exit 1 ;; build) case "$*" in *#abc1234) exit 1 ;; esac; exit 0 ;; esac; exit 0`,
+    );
+    expect(built.code, built.out).toBe(0);
+    expect(built.calls.filter((c) => c.startsWith('docker build'))).toEqual([
+      'docker build -t vibemachine:dev -f images/vibemachine/Dockerfile --build-arg VIBEM_BUILD_COMMIT=abc1234 https://github.com/vibemachine-hq/vibemachine.git#abc1234',
+      'docker build -t vibemachine:dev -f images/vibemachine/Dockerfile --build-arg VIBEM_BUILD_COMMIT=v0.9.0 https://github.com/vibemachine-hq/vibemachine.git#v0.9.0',
+    ]);
+    expect(built.out).toContain('no amd64 node image on the master: building it here from');
+    expect(built.calls.some((c) => c.startsWith('docker pull'))).toBe(false);
+    expect(built.calls.at(-1)).toMatch(/^docker run -d --name vibem-node .* vibemachine:dev$/);
+    // Nothing builds: the pull is the last resort, and its failure fails the script (no node container).
+    const none = runScript(
+      source,
+      `case "$1" in image|build|pull) exit 1 ;; load) cat >/dev/null; exit 1 ;; esac; exit 0`,
+    );
+    expect(none.code).not.toBe(0);
+    expect(none.calls.some((c) => c.startsWith('docker pull'))).toBe(true);
+    expect(none.calls.some((c) => c.startsWith('docker run'))).toBe(false);
+    // The image is there already: neither download nor build.
+    const present = runScript(source, 'exit 0');
+    expect(present.calls.some((c) => /^(curl|docker build|docker load)/.test(c))).toBe(false);
+    expect(present.code).toBe(0);
+  });
+
+  it("the build source: the public repo at the master's commit and version tag; configurable, off (task VM-181)", () => {
+    expect(nodeImageBuildSource({}, { commit: 'abc1234', version: '0.9.0' })).toEqual({
+      repo: NODE_SOURCE_REPO,
+      refs: ['abc1234', 'v0.9.0'],
+    });
+    expect(
+      nodeImageBuildSource(
+        { VIBEM_NODE_SOURCE_REPO: 'https://gitea.example.com/o/vm.git' },
+        { commit: null, version: '0.9.0' },
+      ),
+    ).toEqual({
+      repo: 'https://gitea.example.com/o/vm.git',
+      refs: ['v0.9.0'],
+    });
+    expect(nodeImageBuildSource({ VIBEM_NODE_SOURCE_REPO: 'off' }, { commit: 'abc', version: '1' })).toBeNull();
+    // A ref with shell metacharacters is never used.
+    expect(nodeImageBuildSource({}, { commit: 'a;rm -rf /', version: '' })).toBeNull();
   });
 });
