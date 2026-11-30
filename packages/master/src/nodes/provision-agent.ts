@@ -60,6 +60,12 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
 - No secrets in plans, notes, reports or files you leave on the machine.
 `;
 
+/**
+ * What placement reserves for a provisioning agent (task VM-179): it runs the provider CLI and sends commands through
+ * the probe — no builds or tests — so it starts next to busy runs. Its limits stay the configured ones.
+ */
+export const PROVISION_AGENT_REQUESTS = { cpus: 0.5, memory_mb: 512 } as const;
+
 /** First line of the node service script (the audit and the recipe keep only this line: the token follows). */
 export const NODE_SERVICE_MARK = '# vibem node service for ';
 

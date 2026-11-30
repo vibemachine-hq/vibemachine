@@ -12,6 +12,7 @@ import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
+import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
@@ -126,15 +127,31 @@ function Autonomous({ onClose }: { onClose: () => void }) {
         .filter((p) => !known?.has(p.id))
         .sort((a, b) => Number(b.name === created.name) - Number(a.name === created.name))[0]
     : undefined;
+  const open = (s: ProvisionSession) => {
+    onClose();
+    void navigate(`/nodes/provisions/${s.id}`);
+  };
+  // A session whose agent could not start stays here with the reason and a retry (task VM-179).
+  const [stuck, setStuck] = useState<ProvisionSession | null>(null);
   const start = useMutation({
     mutationFn: (probeId: string) =>
       api.ops.createProvision({ body: { probe_id: probeId } }) as Promise<ProvisionSession>,
     onSuccess: (s) => {
       void qc.invalidateQueries({ queryKey: ['provisions'] });
-      onClose();
-      void navigate(`/nodes/provisions/${s.id}`);
+      if (s.error) setStuck(s);
+      else open(s);
     },
   });
+  const retry = useMutation({
+    mutationFn: ({ id, force }: { id: string; force: boolean }) =>
+      api.ops.startProvisionAgent({ params: { id }, body: force ? { force: true } : {} }) as Promise<ProvisionSession>,
+    onSuccess: (s) => {
+      void qc.invalidateQueries({ queryKey: ['provisions'] });
+      if (s.error) setStuck(s);
+      else open(s);
+    },
+  });
+  const forceable = stuck ? (forceableOf(retry.error) ?? forceableOf(stuck.error ?? '')) : null;
   const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
   return (
     <div className="flex flex-col gap-4">
@@ -211,7 +228,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
               <div>
                 <Button
                   kind="primary"
-                  disabled={start.isPending || arrived.status !== 'connected'}
+                  disabled={start.isPending || Boolean(stuck) || arrived.status !== 'connected'}
                   onClick={() => start.mutate(arrived.id)}
                 >
                   Start provisioning
@@ -224,6 +241,27 @@ function Autonomous({ onClose }: { onClose: () => void }) {
                 </p>
               ) : null}
               {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
+              {stuck ? (
+                <div className="flex flex-col gap-2 rounded-md border border-red px-3 py-2.5" role="alert">
+                  <p className="break-words text-[13px] text-red">{stuck.error}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button disabled={retry.isPending} onClick={() => retry.mutate({ id: stuck.id, force: false })}>
+                      Start the agent
+                    </Button>
+                    <Button onClick={() => open(stuck)}>Open the session</Button>
+                  </div>
+                  {forceable ? (
+                    <StartAnyway
+                      forceable={forceable}
+                      pending={retry.isPending}
+                      onForce={() => retry.mutate({ id: stuck.id, force: true })}
+                    />
+                  ) : null}
+                  {retry.error && !forceableOf(retry.error) ? (
+                    <p className="break-words text-[13px] text-red">{errorMessage(retry.error)}</p>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           )}
         </Section>

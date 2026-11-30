@@ -435,8 +435,9 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   short) and the owner may start the run, chat or provisioning agent with `force` (UI "Start anyway" with the
   overcommit in MB, CLI `--force`). Placement then skips the requests sum and nothing else (status, runtime, labels,
   taints, disk, run limit, free RAM, temperature, per-run max, account); the run records `stamps.overcommit` and the
-  activity names it; Docker limits stay as they are, so the node may OOM-kill. Provisioning agents keep the default
-  request (the provider CLI itself needs it; force covers a full node). Docker gets the
+  activity names it; Docker limits stay as they are, so the node may OOM-kill. Provisioning agents request only
+  0.5 CPU / 512 MB (task VM-179: they run the provider CLI and send commands through the probe, no builds), so they
+  start next to busy runs; their limits stay the configured ones. Docker gets the
   limits; the disk monitor uses the run's `disk_gb`. OOM: `State.OOMKilled` (main process), an `oom` event of the
   container (any process, e.g. a build the agent started), or — because Docker does not always publish that event when
   the container exits right after the kill — the run image entrypoint's own report (it runs the command as a child,
@@ -2379,7 +2380,9 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   session's run (`run_id`); other run tokens do not see the session.
   *Agent (task 510):* creating a session starts the agent as a chat of the global controller's internal project whose
   first message names the session and carries the built-in skill `node-provision` (a failure — no node or account — is
-  the session's `error`; `vibem provision agent <id>` retries). A proposed plan raises an owner-only approval item
+  the session's `error`; `vibem provision agent <id>` retries; an agent run that ends while the session is open leaves
+  `the agent ended (<status>: <reason>)` there, event `provision.agent_ended`; the Add node dialog keeps a session
+  whose agent could not start open with the reason, retry and Start anyway — task VM-179). A proposed plan raises an owner-only approval item
   (gate `confirm`) in the global inbox — answering *approve* approves the plan without its dangerous steps (those are
   approved one by one on the session or with `--step`), *reject* sends the note back; a revision replaces the item.
   Every answer — plan approved (with the dangerous steps still waiting), a dangerous step approved later, plan rejected

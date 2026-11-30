@@ -278,6 +278,21 @@ export class ProvisionSessionService {
     }
   }
 
+  /**
+   * The session's agent ended while the session is still open (task VM-179: e.g. `git clone failed` at its start):
+   * the reason becomes the session's `error`, so the page and the Add node dialog show it with a retry instead of
+   * waiting for an agent that is gone.
+   */
+  private agentEnded(data: { run?: { id?: string; status?: string }; reason?: string }): void {
+    const runId = data.run?.id;
+    if (!runId) return;
+    const r = this.opts.repos.provisionSessions.list().find((s) => s.run_id === runId && !ended(s));
+    if (!r) return;
+    const why = `${data.run?.status ?? 'ended'}: ${data.reason ?? 'no reason given'}`;
+    const next = this.update(r, { error: `the agent ended (${why})`.slice(0, 500) });
+    this.publish('agent_ended', next, 'system', `provisioning agent ended (${why.slice(0, 200)})`, { run_id: runId });
+  }
+
   /** Closes the plan's approval item (answered elsewhere, superseded or the session ended). */
   private closeItem(r: ProvisionSessionRecord, actor: string): void {
     if (!r.inbox_id) return;
@@ -287,6 +302,10 @@ export class ProvisionSessionService {
 
   /** The owner's answer to a plan's approval item: approve (the plan, not its dangerous steps) or reject. */
   onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
+    if (event.type === 'run.ended') {
+      this.agentEnded(event.data as { run?: { id?: string; status?: string }; reason?: string });
+      return;
+    }
     if (event.type !== 'inbox.answered') return;
     const item = event.data as Partial<InboxItem>;
     if (!item.id || !item.answer) return;

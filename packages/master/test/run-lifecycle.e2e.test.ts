@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { startLocalNode } from '../src/nodes/local.js';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
+import { PROVISION_AGENT_REQUESTS } from '../src/nodes/provision-agent.js';
 import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
@@ -437,6 +438,45 @@ describe('run resources (task 212)', () => {
     await until(() => t.runtime.started.length > 0);
     expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024, diskGb: 20 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
+  });
+});
+
+describe('provisioning agent requests (task VM-179)', () => {
+  it('a light session with the provisioning requests starts while two dev runs occupy the node; a normal chat does not', async () => {
+    const t = await setup();
+    t.db.repos.nodes.update(t.node.id, { resources: { allocatable: { memory_mb: 6014 } } } as never);
+    for (let i = 0; i < 2; i++) {
+      t.db.repos.runs.create({
+        project_id: t.project.id,
+        mode: 'dev',
+        provider: 'codex',
+        model: 'x',
+        effort: 'low',
+        node_id: t.node.id,
+        status: 'running',
+        resources: {
+          limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+          requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
+        },
+      });
+    }
+    const runs = t.app.runs!;
+    const project = t.db.repos.projects.get(t.project.id) as never;
+    await expect(runs.startChat(project, { text: 'hi' }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining(
+        'not enough allocatable resources (memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB)',
+      ),
+    });
+    t.runtime.script({ hang: true, output: [] });
+    const light = await runs.startChat(project, { text: 'provision it' }, 'owner', {
+      requests: PROVISION_AGENT_REQUESTS,
+    });
+    // Placement reserved the small request; Docker keeps the configured limits.
+    expect(light.resources?.requests).toMatchObject({ cpus: 0.5, memory_mb: 512 });
+    expect(light.resources?.limits).toMatchObject({ memory_mb: 3072 });
+    expect(light.stamps.overcommit ?? null).toBeNull();
+    await runs.stop(light, 'owner');
   });
 });
 

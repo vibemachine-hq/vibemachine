@@ -1461,6 +1461,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   filter stays, since overriding those (an offline node, a missing runtime, a run above the per-run max) cannot work
   or would only move the failure. Controllers cannot force (it is the owner's call on the owner's machine). The run
   keeps its Docker limits and records the overcommit (`stamps.overcommit`, activity) so an OOM kill afterwards has an
-  explanation. The provisioning agent keeps the default request instead of a lower one: it runs the provider CLI like
-  any chat, and a smaller reservation would only hide the same pressure.
+  explanation.
+- **2026-11-30 — Provisioning agents reserve 0.5 CPU / 512 MB; a gone agent is the session's error (task VM-179).**
+  The owner asked for provisioning to start while dev runs hold the node. The agent sends commands through the probe
+  and builds nothing, so it reserves little (its Docker limits stay the configured ones, so it can still use more when
+  free); this revises the VM-177 note that kept the default request. A session whose agent run ended (e.g. its
+  workspace clone failed) used to wait for nobody: the end reason is now the session's `error`, shown with a retry on
+  the session page, and the Add node dialog stays open with the reason, retry and Start anyway when the agent cannot
+  start.
 

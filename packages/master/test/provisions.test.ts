@@ -559,6 +559,28 @@ describe('provisioning sessions (task 509)', () => {
     probe.stop();
   }, 20_000);
 
+  it('an agent that ends while the session is open leaves its reason as the session error (task VM-179)', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const s = (await api('POST', '/provisions', { probe_id: probeId, agent: false })).body as ProvisionSession;
+    const agent = runToken();
+    app.provisions!.attachRun(s.id, agent.id);
+    const run = mdb.repos.runs.get(agent.id)!;
+    await app.runs!.stop(run, 'system', 'git clone failed: could not read Username');
+    await until(() => (mdb.repos.provisionSessions.get(s.id)?.error ?? '') !== '');
+    const shown = (await api('GET', `/provisions/${s.id}`)).body as ProvisionSession;
+    expect(shown.error).toMatch(/^the agent ended \((stopped|failed): .*git clone failed: could not read Username/);
+    expect(mdb.repos.events.list().some((e) => e.type === 'provision.agent_ended')).toBe(true);
+    // Another run ending changes nothing.
+    const other = runToken();
+    mdb.repos.provisionSessions.update(s.id, { error: null } as never);
+    await app.runs!.stop(mdb.repos.runs.get(other.id)!, 'system');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(mdb.repos.provisionSessions.get(s.id)?.error).toBeNull();
+    await api('POST', `/provisions/${s.id}/cancel`);
+    probe.stop();
+  });
+
   it("a restarted agent's first message fits the session state (task VM-180)", () => {
     const p = { name: 'm', hostname: 'h' };
     expect(provisionAgentMessage({ id: 'S' }, p)).toContain('Start by inspecting it');

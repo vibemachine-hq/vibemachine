@@ -200,7 +200,7 @@ import {
   registerProvisionSessionRoutes,
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
-import { provisionAgentMessage } from './nodes/provision-agent.js';
+import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
 import {
   dockerNodeImageSource,
@@ -2225,6 +2225,8 @@ export async function buildApp({
                       ...(force ? { force: true } : {}),
                     },
                     'owner',
+                    // A light session (task VM-179): small requests so it starts next to busy runs.
+                    { requests: PROVISION_AGENT_REQUESTS },
                   );
                   return run.id;
                 },

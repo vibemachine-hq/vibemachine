@@ -2279,6 +2279,80 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   expect(w.problems).toEqual([]);
 });
 
+test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  // Navigation after a successful retry lands on a real session page.
+  const target = sessions.items.find((x) => x.probe_name === 'gpu box')!;
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Add node' }).click();
+  const dialog = page.getByRole('dialog');
+  const name = `deck ${info.project.name}`;
+  await dialog.getByLabel('Machine name').fill(name);
+  await dialog.getByRole('button', { name: 'Create bootstrap line' }).click();
+  const text = (await dialog.getByLabel('bootstrap line', { exact: true }).innerText()).trim();
+  const token = /\/bootstrap\/(\S+) /.exec(text)![1]!;
+  const reg = await page.request.post(`${base()}/api/v1/probes/register`, {
+    data: { token, hello: { proto: 1, version: '0.4.0', hostname: 'deck', arch: 'amd64', os: 'SteamOS' } },
+  });
+  expect(reg.status()).toBe(201);
+  // The seeded master has no connected probe or node: the probe shows connected, the session start is answered here.
+  await page.route('**/api/v1/probes?**', async (r) => {
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { items: { name: string; status: string }[] };
+      for (const p of body.items) if (p.name === name) p.status = 'connected';
+      await r.fulfill({ response: res, json: body });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  const short = 'not enough allocatable resources (memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB)';
+  const refused = `the agent could not start: no node can take the run: master: ${short}`;
+  await page.route('**/api/v1/provisions', async (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    await r.fulfill({ status: 201, json: { id: target.id, status: 'inspecting', run_id: null, error: refused } });
+  });
+  const sent: unknown[] = [];
+  await page.route(`**/api/v1/provisions/${target.id}/agent`, async (r) => {
+    const body = r.request().postDataJSON() as { force?: boolean };
+    sent.push(body);
+    if (!body.force) {
+      return r.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'conflict',
+            message: `no node can take the run: master: ${short}`,
+            details: { reason: 'no_placement', forceable: true, force_node: 'master', overcommit: short },
+          },
+        },
+      });
+    }
+    return r.fulfill({
+      status: 200,
+      json: { id: target.id, status: 'inspecting', run_id: '01M8PZZZZZZZZZZZZZZZZZZZZZ', error: null },
+    });
+  });
+  await dialog.getByRole('button', { name: 'Start provisioning' }).click({ timeout: 10_000 });
+  const alert = dialog.getByRole('alert');
+  await expect(alert).toContainText(refused);
+  await expect(alert.getByTestId('start-anyway')).toContainText('overcommits the node by 130 MB');
+  await check(page, w, info, 'add-node-agent-refused');
+  // A plain retry is refused again (the reason stays), Start anyway goes through and opens the session.
+  await alert.getByRole('button', { name: 'Start the agent' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  await expect(alert.getByTestId('start-anyway')).toContainText('overcommits master by 130 MB');
+  await alert.getByRole('button', { name: 'Start anyway' }).click();
+  await expect(page).toHaveURL(new RegExp(`/nodes/provisions/${target.id}$`));
+  expect(sent).toEqual([{}, { force: true }]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  expect(w.problems).toEqual([]);
+});
+
 test('screen provisioning: after the join — smoke test, node recipe, probe removed (task 511)', async ({
   page,
 }, info) => {

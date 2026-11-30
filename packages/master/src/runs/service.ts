@@ -296,6 +296,11 @@ export class RunService {
       lane?: Lane | null;
       /** Only the checks and the placement, nothing is created (see {@link preflight}). */
       dryRun?: boolean;
+      /**
+       * Smaller requests than the config's for a light session (the provisioning agent, task VM-179): what placement
+       * reserves; capped at the limits, which stay as configured.
+       */
+      requests?: Partial<RunResources['requests']>;
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
@@ -370,7 +375,21 @@ export class RunService {
         { reason: 'repo_unresolved_ref', repos: unresolved.map((x) => x.name) },
       );
     }
-    const resources = runResources(config);
+    const configured = runResources(config);
+    const resources: RunResources = opts.requests
+      ? {
+          limits: configured.limits,
+          requests: {
+            ...configured.requests,
+            ...Object.fromEntries(
+              Object.entries(opts.requests).map(([k, v]) => [
+                k,
+                Math.min(v, configured.limits[k as keyof RunResources['limits']]),
+              ]),
+            ),
+          },
+        }
+      : configured;
     // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
     const placementLabels = {
       require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
@@ -931,7 +950,12 @@ export class RunService {
    * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — an interactive `chat` session opened with its first
    * message, on its own `vibem/chat-<id>` branch; what it commits is merged into `merge_to` when it ends (task 52).
    */
-  startChat(project: Project, body: ChatStart, actor: string): Promise<Run> {
+  startChat(
+    project: Project,
+    body: ChatStart,
+    actor: string,
+    opts: { requests?: Partial<RunResources['requests']> } = {},
+  ): Promise<Run> {
     const profile = body.provider
       ? { provider: body.provider, model: body.model, effort: body.effort }
       : body.model || body.effort
@@ -942,6 +966,7 @@ export class RunService {
       { ...(body.node ? { node: body.node } : {}), ...(body.force ? { force: true } : {}) },
       actor,
       {
+        ...(opts.requests ? { requests: opts.requests } : {}),
         interactive: {
           mode: 'chat',
           message: body.text,

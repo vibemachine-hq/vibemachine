@@ -335,6 +335,9 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
   );
 }
 
+/** A session error the owner fixes by starting the agent (again): it could not start, or it ended (task VM-179). */
+export const AGENT_DOWN = /agent could not start|the agent ended/;
+
 function ErrorCard({ session: s }: { session: ProvisionSessionDetail }) {
   const invalidate = useInvalidate();
   const restart = useMutation({
@@ -342,7 +345,7 @@ function ErrorCard({ session: s }: { session: ProvisionSessionDetail }) {
       api.ops.startProvisionAgent({ params: { id: s.id }, body: force ? { force: true } : {} }),
     onSuccess: invalidate,
   });
-  const canRestart = !ENDED.has(s.status) && /agent could not start/.test(s.error ?? '');
+  const canRestart = !ENDED.has(s.status) && AGENT_DOWN.test(s.error ?? '');
   // Refused only for taken resources (task VM-177): the owner may start it anyway.
   const forceable = canRestart ? (forceableOf(restart.error) ?? forceableOf(s.error ?? '')) : null;
   return (
