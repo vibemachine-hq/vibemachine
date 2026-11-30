@@ -8,8 +8,10 @@
  *   of task 234 stays the fallback when the node does not answer);
  * - starts a node GC (`disk.gc`, protocol 6) when usage is above {@link DISK_GC_THRESHOLD} of the node budget, at most
  *   every {@link DISK_GC_COOLDOWN_MS}, freeing down to {@link DISK_GC_TARGET}; when the GC cannot get below the
- *   threshold the node stops accepting runs (`effective_resources.disk.accepting_runs`) and a `node` inbox item tells
- *   the owner (once per episode).
+ *   threshold the node stops accepting runs (`effective_resources.disk.accepting_runs`) and a `health` inbox item tells
+ *   the owner (once per episode, key {@link diskFullKey}; resolved when the pressure is gone, task VM-166).
+ *
+ * The run stopped at its quota gets a `health` item too (key `disk-quota:<run>`).
  */
 import {
   DISK_GC_TARGET,
@@ -23,6 +25,10 @@ import {
 import type { NodeDiskGcMessage } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { HealthItems } from '../inbox/health.js';
+
+/** Key of a node's "disk budget full" health item. */
+export const diskFullKey = (nodeId: string) => `disk-full:${nodeId}`;
 
 /** Minimum time between two automatic GCs of a node. */
 export const DISK_GC_COOLDOWN_MS = 10 * 60_000;
@@ -47,10 +53,11 @@ export class NodeDiskMonitor {
   private readonly warned = new Set<string>();
   private readonly lastGc = new Map<string, number>();
   private readonly inflight = new Set<string>();
-  /** Nodes with an open "disk full" episode (inbox item raised). */
-  private readonly raised = new Set<string>();
+  private readonly health: HealthItems;
 
-  constructor(private readonly opts: DiskMonitorOptions) {}
+  constructor(private readonly opts: DiskMonitorOptions) {
+    this.health = new HealthItems({ repos: opts.repos, events: opts.events, now: opts.now });
+  }
 
   /** The GC input for a node: every project with its state, the node's active runs. */
   gcInput(nodeId: string, targetMb: number, dryRun: boolean): Omit<NodeDiskGcMessage, 'type' | 'request_id'> {
@@ -124,18 +131,6 @@ export class NodeDiskMonitor {
         reason: 'disk_quota',
         ended_at: new Date(this.opts.now()).toISOString(),
       });
-      const item = this.opts.repos.inbox.create({
-        project_id: projectId,
-        type: 'blocked',
-        title: `Run stopped: disk quota exceeded (${Math.round(usedMb)} of ${Math.round(limitMb)} MB)`,
-        context:
-          'The run wrote more than its disk quota (workspace + container layer) and was stopped. Raise the ' +
-          "project's `resources.limits.disk_gb` (`vibem config set`; at most the node's `limits_per_run_max.disk_gb`) " +
-          'or make the task produce less data (build outputs, caches).',
-        urgency: 'normal',
-        run_id: runId,
-        created_by: 'system',
-      });
       this.opts.events?.publish({
         type: 'run.ended',
         project_id: projectId,
@@ -144,13 +139,15 @@ export class NodeDiskMonitor {
         run_id: runId,
         data: { run: run ?? null, reason: 'disk_quota', used_mb: usedMb, limit_mb: limitMb } as unknown as JsonObject,
       });
-      this.opts.events?.publish({
-        type: 'inbox.created',
+      this.health.raise({
+        key: `disk-quota:${runId}`,
         project_id: projectId,
-        actor: 'system',
-        summary: item.title,
         run_id: runId,
-        data: item as unknown as JsonObject,
+        title: `Run stopped: disk quota exceeded (${Math.round(usedMb)} of ${Math.round(limitMb)} MB)`,
+        context:
+          'The run wrote more than its disk quota (workspace + container layer) and was stopped. Raise the ' +
+          "project's `resources.limits.disk_gb` (`vibem config set`; at most the node's `limits_per_run_max.disk_gb`) " +
+          'or make the task produce less data (build outputs, caches).',
       });
     };
     const atomic = () => (this.opts.transaction ? this.opts.transaction(work) : work());
@@ -161,7 +158,7 @@ export class NodeDiskMonitor {
   private checkNode(node: Node, proto: number): void {
     const disk = node.effective_resources.disk;
     if (!disk.pressure) {
-      this.raised.delete(node.id);
+      this.health.resolve(diskFullKey(node.id), `${node.name} is below its disk threshold again`);
       return;
     }
     if (proto < DISK_GC_PROTOCOL || this.inflight.has(node.id) || disk.budget_mb === null) return;
@@ -181,9 +178,8 @@ export class NodeDiskMonitor {
           summary: `disk GC on ${node.name}: ${result.before_mb} → ${result.after_mb} MB (${result.items.length} items)`,
           data: result as unknown as JsonObject,
         });
-        if (result.after_mb > disk.budget_mb! * DISK_GC_THRESHOLD && !this.raised.has(node.id)) {
+        if (result.after_mb > disk.budget_mb! * DISK_GC_THRESHOLD) {
           // Still over the target: say so once per episode; the node takes no runs while it stays over 90 %.
-          this.raised.add(node.id);
           this.raiseFull(node, result, disk.budget_mb!);
         }
       })
@@ -192,24 +188,16 @@ export class NodeDiskMonitor {
   }
 
   private raiseFull(node: Node, result: NodeDiskGcResult, budgetMb: number): void {
-    const item = this.opts.repos.inbox.create({
-      project_id: null,
-      type: 'node',
+    this.health.raise({
+      key: diskFullKey(node.id),
+      node_id: node.id,
       title: `Node ${node.name}: disk budget full after GC (${Math.round(result.after_mb)} of ${Math.round(budgetMb)} MB)`,
       context:
         `The disk GC freed ${result.items.reduce((s, i) => s + i.freed_mb, 0).toFixed(1)} MB but VibeMachine still ` +
         `uses ${result.after_mb} MB of the node's ${budgetMb} MB budget. While usage stays above 90 % the node ` +
         `takes no new runs. Free space (archive projects, remove images: \`vibem node gc ${node.name}\`), or raise ` +
-        `\`allocatable.disk_gb\` (\`vibem node set ${node.name} --allocatable disk_gb=…\`).`,
-      urgency: 'normal',
-      created_by: 'system',
-    });
-    this.opts.events?.publish({
-      type: 'inbox.created',
-      actor: 'system',
-      node_id: node.id,
-      summary: item.title,
-      data: item as unknown as JsonObject,
+        `\`allocatable.disk_gb\` (\`vibem node set ${node.name} --allocatable disk_gb=…\`).` +
+        '\n\nThis item resolves itself when the node is below the threshold again.',
     });
   }
 }

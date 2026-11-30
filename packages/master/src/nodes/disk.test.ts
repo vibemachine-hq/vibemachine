@@ -98,8 +98,8 @@ describe('node disk monitor (task 132)', () => {
     // The node stops the session right away (task 256), not after the orphan grace.
     expect(t.stops).toEqual([[t.node.id, t.run.id, 'disk_quota']]);
     expect(t.events('run.ended')[0]?.data).toMatchObject({ reason: 'disk_quota', limit_mb: 2048 });
-    const [item] = t.mdb.repos.inbox.list({ type: 'blocked' });
-    expect(item).toMatchObject({ run_id: t.run.id, project_id: t.shop.id });
+    const [item] = t.mdb.repos.inbox.list({ type: 'health' });
+    expect(item).toMatchObject({ run_id: t.run.id, project_id: t.shop.id, dedup_key: `disk-quota:${t.run.id}` });
     expect(item?.title).toMatch(/disk quota exceeded \(2048 of 2048 MB\)/);
     // A stopped run is not stopped again.
     await t.beat({ run_disk_mb: { [t.run.id]: 3000 } });
@@ -117,7 +117,7 @@ describe('node disk monitor (task 132)', () => {
     expect(states).toEqual({ shop: 'active', old: 'archived', idle: 'inactive' });
     expect(t.events('node.disk_gc')).toHaveLength(1);
     // The GC got below 90 %: no inbox item; the cooldown holds back the next one.
-    expect(t.mdb.repos.inbox.list({ type: 'node' })).toHaveLength(0);
+    expect(t.mdb.repos.inbox.list({ type: 'health' })).toHaveLength(0);
     await t.beat({ disk_usage: t.usage(9300) });
     expect(t.gcs).toHaveLength(1);
     t.tick(DISK_GC_COOLDOWN_MS);
@@ -125,23 +125,31 @@ describe('node disk monitor (task 132)', () => {
     expect(t.gcs).toHaveLength(2);
   });
 
-  it('raises one node inbox item per episode when the GC cannot get below 90 %; the node takes no runs', async () => {
+  it('raises one health item per episode when the GC cannot get below 90 %, resolved below it (VM-166)', async () => {
     const t = setup(9500);
     await t.beat({ disk_usage: t.usage(9800) });
     expect(t.mdb.repos.nodes.get(t.node.id)?.effective_resources.disk).toMatchObject({
       pressure: true,
       accepting_runs: false,
     });
-    const items = () => t.mdb.repos.inbox.list({ type: 'node' });
+    const items = () => t.mdb.repos.inbox.list({ type: 'health' });
     expect(items()).toHaveLength(1);
-    expect(items()[0]?.title).toBe('Node pi: disk budget full after GC (9500 of 10240 MB)');
+    expect(items()[0]).toMatchObject({
+      title: 'Node pi: disk budget full after GC (9500 of 10240 MB)',
+      dedup_key: `disk-full:${t.node.id}`,
+      node_id: t.node.id,
+      created_by: 'system',
+    });
     t.tick(DISK_GC_COOLDOWN_MS);
     await t.beat({ disk_usage: t.usage(9800) });
     expect(items()).toHaveLength(1);
     // Back below 90 % ends the episode; the next one raises a new item.
     await t.beat({ disk_usage: t.usage(5000) });
+    expect(items()[0]).toMatchObject({ status: 'resolved' });
+    expect(items()[0]?.context).toMatch(/Recovered after .*: pi is below its disk threshold again\./);
     t.tick(DISK_GC_COOLDOWN_MS);
     await t.beat({ disk_usage: t.usage(9800) });
     expect(items()).toHaveLength(2);
+    expect(items().filter((i) => i.status === 'open')).toHaveLength(1);
   });
 });

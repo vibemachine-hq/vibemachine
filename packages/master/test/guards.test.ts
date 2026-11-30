@@ -79,7 +79,7 @@ describe('run guards', () => {
     expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
     const items = mdb.repos.inbox.list({ project_id: project.id });
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ type: 'blocked', run_id: run.id });
+    expect(items[0]).toMatchObject({ type: 'health', run_id: run.id, dedup_key: `guard:${run.id}` });
     expect(items[0]?.title).toContain('tasks_created');
     expect(items[0]?.context).toContain('tasks_created: 3');
     expect(items[0]?.context).toContain('POST /projects/:id/tasks');

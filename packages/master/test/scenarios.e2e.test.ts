@@ -136,7 +136,7 @@ describe('loop scenarios (task 218)', () => {
         expect.objectContaining({
           title: 'Re-login account codex-mock on node local',
           urgency: 'urgent',
-          type: 'blocked',
+          type: 'health',
         }),
       ]);
       expect(await world.tick()).toEqual([]);

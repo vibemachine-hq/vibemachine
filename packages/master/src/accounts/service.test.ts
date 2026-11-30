@@ -254,13 +254,21 @@ describe('AccountService state from transcripts', () => {
     expect(svc.load(acc.id).node_states[n.id]).toMatchObject({ state: 'invalid', reason: burnt });
     const items = mdb.repos.inbox.list({}).filter((i) => i.title === 'Re-login account codex-pi on node pi');
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ urgency: 'urgent', run_id: run.id });
+    expect(items[0]).toMatchObject({
+      type: 'health',
+      urgency: 'urgent',
+      run_id: run.id,
+      dedup_key: `account:${acc.id}@${n.id}`,
+    });
     const states = mdb.repos.events.list({ type: 'account.state', order: 'asc' }).map((e) => e.summary);
     expect(states).toHaveLength(4);
     expect(states[3]).toMatch(/codex-pi on pi: ok → invalid/);
 
     const reset = svc.update(svc.load(acc.id), { state: 'ok' }, 'owner');
     expect(reset).toMatchObject({ state: 'ok', limited_until: null, state_reason: null, node_states: {} });
+    // Back to ok: the node's re-login item is resolved (VM-166).
+    expect(mdb.repos.inbox.get(items[0]!.id)).toMatchObject({ status: 'resolved' });
+    expect(mdb.repos.inbox.get(items[0]!.id)?.context).toMatch(/Recovered after .*: set back to ok by owner\./);
   });
 
   it('ignores runs without an account', () => {
@@ -344,7 +352,7 @@ describe('AccountService node-login state (task 215)', () => {
     expect(items.map((i) => i.title)).toEqual(['Re-login account codex-pi on node pi']);
     expect(items[0]!.context).toContain('vibem account set codex-pi --state ok --node pi');
     // The item names the account and node, so the inbox can offer Re-login (task 555).
-    expect(items[0]).toMatchObject({ account_id: codex.id, node_id: pi.id });
+    expect(items[0]).toMatchObject({ type: 'health', account_id: codex.id, node_id: pi.id, created_by: 'system' });
     expect(svc.load(codex.id).node_states[pi.id]?.state).toBe('invalid');
 
     // `vibem account set codex-pi --state ok --node pi`
@@ -352,6 +360,7 @@ describe('AccountService node-login state (task 215)', () => {
     expect(() => svc.update(svc.load(codex.id), { state: 'ok', node: 'nope' }, 'owner')).toThrow(/node not found/);
     const reset = svc.update(svc.load(codex.id), { state: 'ok', node: 'pi' }, 'owner');
     expect(reset.node_states[pi.id]).toBeUndefined();
+    expect(mdb.repos.inbox.get(items[0]!.id)?.status).toBe('resolved');
     expect(svc.select(q(pi.id))?.id).toBe(codex.id);
     const types = mdb.repos.events.list({ limit: 50 }).map((e) => e.summary);
     expect(types).toEqual(
@@ -376,7 +385,12 @@ describe('AccountService node-login state (task 215)', () => {
     } as never);
     expect(svc.load(claude.id)).toMatchObject({ state: 'invalid', node_states: {} });
     const item = mdb.repos.inbox.list({ status: 'open' }).find((i) => i.title === 'Re-login account claude-main');
-    expect(item).toMatchObject({ account_id: claude.id, node_id: null });
+    expect(item).toMatchObject({
+      type: 'health',
+      account_id: claude.id,
+      node_id: null,
+      dedup_key: `account:${claude.id}`,
+    });
     // A fresh credential (the inbox's Re-login, task 555) answers the item.
     expect(svc.update(svc.load(claude.id), { credential: 'sk-ant-oat01-fresh' }, 'owner').state).toBe('ok');
     expect(mdb.repos.inbox.get(item!.id)?.status).toBe('resolved');

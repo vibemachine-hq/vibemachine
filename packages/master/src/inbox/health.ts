@@ -16,6 +16,10 @@ export interface HealthRaise {
   urgency?: Urgency;
   project_id?: string | null;
   node_id?: string | null;
+  /** The run it is about (a run stopped by a guard or quota, a run whose login failed). */
+  run_id?: string | null;
+  /** Re-login items (task 555): the account the inbox offers Re-login for. */
+  account_id?: string | null;
   /** Who raises it (default `system`). */
   by?: string;
 }
@@ -65,6 +69,8 @@ export class HealthItems {
       context: input.context,
       urgency: input.urgency ?? 'normal',
       ...(input.node_id ? { node_id: input.node_id } : {}),
+      ...(input.run_id ? { run_id: input.run_id } : {}),
+      ...(input.account_id ? { account_id: input.account_id } : {}),
       dedup_key: input.key,
       created_by: input.by ?? 'system',
     });
@@ -73,6 +79,7 @@ export class HealthItems {
       actor: input.by ?? 'system',
       ...(item.project_id ? { project_id: item.project_id } : {}),
       ...(input.node_id ? { node_id: input.node_id } : {}),
+      ...(input.run_id ? { run_id: input.run_id } : {}),
       summary: item.title,
       data: item as unknown as JsonObject,
     });
@@ -94,6 +101,7 @@ export class HealthItems {
       type: 'inbox.resolved',
       actor: 'system',
       ...(item.project_id ? { project_id: item.project_id } : {}),
+      ...(item.node_id ? { node_id: item.node_id } : {}),
       summary: `${item.title} (recovered after ${after})`,
       data: resolved as unknown as JsonObject,
     });

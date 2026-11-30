@@ -14,6 +14,7 @@ import {
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { HealthItems } from '../inbox/health.js';
 import type { SecretVault } from '../secrets/vault.js';
 
 /** How long an account stays `limited` when the provider did not say when the window resets. */
@@ -57,6 +58,9 @@ export interface AccountQuery {
   nodeId: string;
 }
 
+/** Key of an account's re-login health item; with a node, of that node's login (task VM-166). */
+export const reloginKey = (accountId: string, nodeId?: string) => `account:${accountId}${nodeId ? `@${nodeId}` : ''}`;
+
 /**
  * Account registry (SPEC §4.9, §9, §17.30.1; task 41): CRUD with audit events, selection for a run, the session env of
  * vault-backed credentials, and account state from the run transcripts (limits → `limited`/`exhausted`, login failures
@@ -68,6 +72,11 @@ export class AccountService {
 
   constructor(private readonly opts: AccountServiceOptions) {
     this.now = opts.now ?? Date.now;
+  }
+
+  /** Re-login items are health items (task VM-166): `account:<id>` and, for a node login, `account:<id>@<node>`. */
+  private get health(): HealthItems {
+    return new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: this.now });
   }
 
   private atomic<T>(fn: () => T): T {
@@ -215,6 +224,12 @@ export class AccountService {
         summary: `account ${updated.name} updated (${fields.join(', ')})`,
         data: { account: updated, fields } as unknown as JsonObject,
       });
+      // Back to ok (all node logins too): its open re-login items have nothing left to ask.
+      if (patch.state === 'ok') {
+        for (const item of this.health.openWith(reloginKey(account.id))) {
+          this.health.resolve(item.dedup_key!, `set back to ok by ${actor}`);
+        }
+      }
       return updated;
     });
   }
@@ -294,6 +309,8 @@ export class AccountService {
         summary: `account ${account.name} logged in on ${nodeName}`,
         data: { account: updated, node_id: nodeId, previous: account.node_states[nodeId]?.state ?? null },
       });
+      this.health.resolve(reloginKey(account.id, nodeId), `logged in again on ${nodeName}`);
+      // Items from before VM-166 (type blocked, no key).
       const title = `Re-login account ${account.name} on node ${nodeName}`;
       for (const item of this.opts.repos.inbox.list({ status: 'open' })) {
         const mine = item.account_id ? item.account_id === account.id && item.node_id === nodeId : item.title === title;
@@ -304,6 +321,7 @@ export class AccountService {
 
   /** A fresh credential answers the account's open "Re-login account X" items (task 555). */
   private resolveReloginItems(accountId: string): void {
+    this.health.resolve(reloginKey(accountId), 'a fresh credential was stored');
     for (const item of this.opts.repos.inbox.list({ status: 'open' })) {
       if (item.account_id === accountId && !item.node_id) {
         const updated = this.opts.repos.inbox.update(item.id, { status: 'resolved' }) ?? item;
@@ -338,6 +356,7 @@ export class AccountService {
         summary: `account ${account.name} on ${node.name}: invalid → ok`,
         data: { account: updated, node_id: node.id, previous: 'invalid' } as unknown as JsonObject,
       });
+      this.health.resolve(reloginKey(account.id, node.id), `set back to ok on ${node.name} by ${actor}`);
       return updated;
     });
   }
@@ -622,9 +641,8 @@ export class AccountService {
         summary: `account ${account.name} on ${nodeName}: ok → invalid (${reason.slice(0, 120)})`,
         data: { account: updated, node_id: nodeId, previous: 'ok', reason, run_id: run.id } as unknown as JsonObject,
       });
-      const item = this.opts.repos.inbox.create({
-        project_id: null,
-        type: 'blocked',
+      this.health.raise({
+        key: reloginKey(account.id, nodeId),
         title: `Re-login account ${account.name} on node ${nodeName}`,
         context:
           `Run ${run.id} failed to authenticate with the ${account.provider} login of ${account.name} on node ` +
@@ -635,14 +653,6 @@ export class AccountService {
         run_id: run.id,
         account_id: account.id,
         node_id: nodeId,
-        created_by: 'system',
-      });
-      this.opts.events?.publish({
-        type: 'inbox.created',
-        actor: 'system',
-        node_id: nodeId,
-        summary: item.title,
-        data: item as unknown as JsonObject,
       });
     });
   }
@@ -680,9 +690,8 @@ export class AccountService {
   }
 
   private reloginItem(account: Account, run: Pick<Run, 'id' | 'project_id'>, reason: string): void {
-    const item = this.opts.repos.inbox.create({
-      project_id: null,
-      type: 'blocked',
+    this.health.raise({
+      key: reloginKey(account.id),
       title: `Re-login account ${account.name}`,
       context:
         `Run ${run.id} failed to authenticate with ${account.provider} account ${account.name}: ${reason}\n\n` +
@@ -694,13 +703,6 @@ export class AccountService {
       urgency: 'urgent',
       run_id: run.id,
       account_id: account.id,
-      created_by: 'system',
-    });
-    this.opts.events?.publish({
-      type: 'inbox.created',
-      actor: 'system',
-      summary: item.title,
-      data: item as unknown as JsonObject,
     });
   }
 

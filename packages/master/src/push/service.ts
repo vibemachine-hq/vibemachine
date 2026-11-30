@@ -343,8 +343,12 @@ export class PushService {
         if (!item?.id) return null;
         // A node's offline item (task VM-165) is already announced by its `node_offline` push.
         if (item.type === 'health' && item.dedup_key?.startsWith('doctor:node.connection@')) return null;
+        // Health items push on their own (owner decision 2026-11-29, VM-166) unless they are low urgency.
         const kind: NotifyEvent =
-          item.urgency === 'urgent' || item.blocking || item.type === 'blocked'
+          item.urgency === 'urgent' ||
+          item.blocking ||
+          item.type === 'blocked' ||
+          (item.type === 'health' && item.urgency !== 'low')
             ? 'inbox_blocking'
             : item.type === 'approval'
               ? 'inbox_approval'

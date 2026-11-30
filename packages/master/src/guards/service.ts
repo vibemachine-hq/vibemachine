@@ -12,6 +12,7 @@ import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { HealthItems } from '../inbox/health.js';
 
 export const GUARD_KINDS = ['api_calls', 'tasks_created', 'inbox_items', 'prompt_edits', 'memory_entries'] as const;
 export type GuardKind = (typeof GUARD_KINDS)[number];
@@ -187,15 +188,6 @@ export class GuardService {
         ended_at: new Date(this.now()).toISOString(),
       });
       const counts = GUARD_KINDS.map((k) => `${k}: ${c.counts[k]}`).join(', ');
-      const item = this.opts.repos.inbox.create({
-        project_id: projectId,
-        type: 'blocked',
-        title: `Run stopped by the ${guard} guard (limit ${limit})`,
-        context: `The run exceeded its ${guard} guard and was stopped.\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
-        urgency: 'normal',
-        run_id: runId,
-        created_by: 'system',
-      });
       this.opts.events?.publish({
         type: 'run.ended',
         project_id: projectId,
@@ -204,13 +196,13 @@ export class GuardService {
         run_id: runId,
         data: { run: run ?? null, reason: 'guard', guard, limit, counts: { ...c.counts } } as unknown as JsonObject,
       });
-      this.opts.events?.publish({
-        type: 'inbox.created',
+      // A health item (task VM-166): raised by code, one per stopped run.
+      new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: () => this.now() }).raise({
+        key: `guard:${runId}`,
         project_id: projectId,
-        actor: 'system',
-        summary: item.title,
         run_id: runId,
-        data: item as unknown as JsonObject,
+        title: `Run stopped by the ${guard} guard (limit ${limit})`,
+        context: `The run exceeded its ${guard} guard and was stopped.\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
       });
     };
     const tx = this.opts.transaction;
