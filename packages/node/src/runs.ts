@@ -1300,10 +1300,15 @@ export class RunExecutor {
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
       });
-      done('ok', {
+      done(ws.warnings?.length ? 'warn' : 'ok', {
         detail: ws.repos.map((r) => `${r.name}${r.branch ? ` → ${r.branch}` : ' (read-only)'}`).join(', '),
+        ...(ws.warnings?.length ? { output: ws.warnings.join('\n') } : {}),
       });
       entry.wsDir = ws.dir;
+      // What the session lacks (an empty remote, a missing reference branch; task VM-69): the agent hears it too.
+      if (ws.warnings?.length) {
+        prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n${ws.warnings.map((w) => `- ${w}`).join('\n')}\n`;
+      }
       // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
       if (run.context && this.opts.worktreeContext) {
         const added = await this.opts.worktreeContext
@@ -1316,7 +1321,7 @@ export class RunExecutor {
             this.opts.log?.(`run ${run.id}: worktree context failed: ${err.message}`);
             return null;
           });
-        if (added?.text) prompt = `${run.prompt.trimEnd()}\n\n${added.text}\n`;
+        if (added?.text) prompt = `${prompt.trimEnd()}\n\n${added.text}\n`;
         if (added?.sections.length) contextSections = added.sections;
       }
       // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data

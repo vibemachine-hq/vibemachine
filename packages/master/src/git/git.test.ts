@@ -314,6 +314,32 @@ describe('GiteaProvider (task 14)', () => {
   });
 });
 
+describe('GiteaProvider.mergeBranch on an empty repo (VM-69)', () => {
+  it('creates the missing base branch at the head; a missing head stays missing', async () => {
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'GET /repos/vibem/shop-code/branches/main': () => [404, { message: 'not found' }],
+      'GET /repos/vibem/shop-code/branches/vibem%2Frun-1': () => [200, { commit: { id: 'abc123' } }],
+      'POST /repos/vibem/shop-code/branches': () => [201, { name: 'main' }],
+      'DELETE /repos/vibem/shop-code/branches/vibem%2Frun-1': () => [204],
+    });
+    const p = provider(fetchFn);
+    expect(
+      await p.mergeBranch({ repo: 'shop-code', head: 'vibem/run-1', base: 'main', title: 'm', deleteHead: true }),
+    ).toEqual({ status: 'fast_forward', sha: 'abc123' });
+    expect(calls.find((c) => c.method === 'POST')?.body).toEqual({
+      new_branch_name: 'main',
+      old_branch_name: 'vibem/run-1',
+    });
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(true);
+    expect(calls.some((c) => c.path.includes('/pulls'))).toBe(false);
+    expect(await p.mergeBranch({ repo: 'shop-code', head: 'nope', base: 'main', title: 'm' })).toMatchObject({
+      status: 'missing',
+      message: expect.stringContaining('nope'),
+    });
+  });
+});
+
 describe('createGitProvider (task 14)', () => {
   const env = {
     gitProvider: 'gitea' as const,

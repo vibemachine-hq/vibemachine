@@ -87,6 +87,13 @@ describe('BuiltinGitProvider (task 322)', () => {
     expect(await p.mergeBranch({ repo: 'shop-workspace', head: 'nope', base: 'main', title: 'm' })).toMatchObject({
       status: 'missing',
     });
+    // A base branch that does not exist yet (VM-69) is created at the head.
+    const sideTip = git(dir, 'rev-parse', 'side');
+    expect(
+      await p.mergeBranch({ repo: 'shop-workspace', head: 'side', base: 'release', title: 'm', deleteHead: false }),
+    ).toEqual({ status: 'fast_forward', sha: sideTip });
+    expect(git(dir, 'rev-parse', 'release')).toBe(sideTip);
+    git(dir, 'branch', '-D', 'release');
     expect(await p.deleteMergedBranch({ repo: 'shop-workspace', branch: 'side', base: 'main' })).toBe('not_merged');
 
     const read = await p.issueScopedToken({

@@ -178,9 +178,14 @@ export interface PreparedRepo {
   dir: string;
   /** Session branch (null for reference repos: detached). */
   branch: string | null;
-  /** Commit the session started from. */
+  /**
+   * Commit the session started from; `''` = an unborn branch (the remote has no `merge_to` yet, task VM-69: the
+   * agent's first commit becomes the root commit and the merge creates the branch).
+   */
   base: string;
   readonly: boolean;
+  /** A reference repo whose branch does not exist on the remote: its directory stays empty (task VM-69). */
+  missing?: boolean;
   /** Pushes from inside the run are allowed for this repo. */
   pushAllowed: boolean;
 }
@@ -202,12 +207,14 @@ export interface PreparedWorkspace {
   repos: PreparedRepo[];
   /** Env for git inside the run (plus `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` from the master). */
   env: Record<string, string>;
+  /** What the session lacks but runs without (an empty remote, a missing reference branch; task VM-69). */
+  warnings?: string[];
 }
 
 /** Node bookkeeping of a prepared session (outside the mounts, so a run cannot change it). */
 interface SessionState {
   branch: string;
-  repos: { name: string; base: string }[];
+  repos: { name: string; base: string; missing?: boolean }[];
 }
 
 export const DEAD_PUSH_URL_PREFIX = 'vibem-push-denied://';
@@ -392,6 +399,7 @@ export class WorkspaceManager {
     const env = { ...credentialEnv(input.credentials), ...ssh };
     const prepared: PreparedRepo[] = [];
     const mirrors: string[] = [];
+    const warnings: string[] = [];
     for (const repo of repos) {
       const own = input.remoteCredentials?.[repo.name];
       const mirror = this.mirrorDir(input.projectSlug, repo.name);
@@ -404,17 +412,27 @@ export class WorkspaceManager {
       const pushAllowed =
         !reference && !repo.readonly && repo.push_allow.includes('origin') && !repo.push_deny.includes('origin');
       // The session repo belongs to the run once it started: the node only trusts its own state file.
-      const base =
-        state?.repos.find((r) => r.name === repo.name)?.base ??
-        (await this.createSessionRepo(mirror, dir, repo, input.branch, pushAllowed));
+      const kept = state?.repos.find((r) => r.name === repo.name);
+      const base = kept ? kept.base : await this.createSessionRepo(mirror, dir, repo, input.branch, pushAllowed);
+      const missing = base === null || kept?.missing === true;
+      if (missing) {
+        warnings.push(
+          `${repo.name}: reference branch ${repo.default_branch} does not exist on the remote; ${repo.path} is empty in this session`,
+        );
+      } else if (base === '') {
+        warnings.push(
+          `${repo.name}: the remote has no ${repo.merge_to} branch yet (empty repo); the session starts on a new branch without history and the merge creates ${repo.merge_to}`,
+        );
+      }
       prepared.push({
         name: repo.name,
         role: repo.role,
         dir,
         branch: reference ? null : input.branch,
-        base,
+        base: base ?? '',
         readonly: reference || repo.readonly,
         pushAllowed,
+        ...(missing ? { missing: true } : {}),
       });
     }
     if (!state) {
@@ -451,7 +469,7 @@ export class WorkspaceManager {
     if (!state) {
       const next: SessionState = {
         branch: input.branch,
-        repos: prepared.map((r) => ({ name: r.name, base: r.base })),
+        repos: prepared.map((r) => ({ name: r.name, base: r.base, ...(r.missing ? { missing: true } : {}) })),
       };
       await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`);
     }
@@ -467,6 +485,7 @@ export class WorkspaceManager {
       user: await this.sessionUser(ws, input.asRoot === true),
       repos: prepared,
       env: { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0' },
+      warnings,
     };
   }
 
@@ -541,7 +560,9 @@ export class WorkspaceManager {
 
   /**
    * Creates a session repo (node-owned at this point, before the run starts): an empty repo borrowing the mirror's
-   * objects, `origin/*` copied from the mirror, the working tree at the start commit. Returns that commit.
+   * objects, `origin/*` copied from the mirror, the working tree at the start commit. Returns that commit; `''` when
+   * the remote lacks the code repo's `merge_to` (an empty remote: the session branch is unborn), null when it lacks a
+   * reference repo's branch (the directory stays empty; task VM-69).
    */
   private async createSessionRepo(
     mirror: string,
@@ -549,14 +570,14 @@ export class WorkspaceManager {
     repo: WorkspaceRepo,
     branch: string,
     pushAllowed: boolean,
-  ): Promise<string> {
+  ): Promise<string | null> {
     const reference = repo.role === 'reference';
     // An existing session branch in the mirror (pushed by an earlier session) is continued.
     const existing = reference ? '' : await this.revParse(mirror, `refs/heads/${branch}`);
     const startRef = reference ? `refs/remotes/origin/${repo.default_branch}` : `refs/remotes/origin/${repo.merge_to}`;
     const start = existing || (await this.revParse(mirror, startRef));
-    if (!start) throw new GitError(`${repo.name}: ${startRef.replace('refs/remotes/', '')} does not exist`);
     await mkdir(dir, { recursive: true });
+    if (!start && reference) return null;
     await this.run(['init', '--quiet', '-b', reference ? 'vibem-detached' : branch, dir]);
     await writeFile(join(dir, '.git', 'objects', 'info', 'alternates'), `${join(mirror, 'objects')}\n`);
     await this.run([
@@ -572,7 +593,7 @@ export class WorkspaceManager {
     await this.run(['-C', dir, 'remote', 'add', 'origin', repo.remote]);
     if (!pushAllowed) await this.run(['-C', dir, 'config', 'remote.origin.pushurl', deadPushUrl(repo.name)]);
     if (reference) await this.run(['-C', dir, 'checkout', '--quiet', '--detach', start]);
-    else await this.run(['-C', dir, 'reset', '--quiet', '--hard', start]);
+    else if (start) await this.run(['-C', dir, 'reset', '--quiet', '--hard', start]);
     return start;
   }
 
@@ -638,14 +659,15 @@ export class WorkspaceManager {
         return [];
       throw err;
     }
-    if (!/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
+    if (base !== '' && !/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
+    // An unborn start (`''`, task VM-69): every commit of the branch is the session's.
     const out = await this.run([
       '-C',
       mirror,
       'log',
       '--max-count=500',
       '--format=%H%x09%s',
-      `${base}..refs/heads/${branch}`,
+      base ? `${base}..refs/heads/${branch}` : `refs/heads/${branch}`,
     ]);
     return out
       .split('\n')
@@ -668,11 +690,13 @@ export class WorkspaceManager {
     base: string,
   ): Promise<string[]> {
     if (repo.role === 'reference') return [];
-    if (!/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
+    if (base !== '' && !/^[0-9a-f]{40,64}$/.test(base)) throw new GitError(`invalid base commit ${base.slice(0, 80)}`);
     const mirror = await this.withMirror(this.mirrorDir(slug, repo.name), () =>
       this.importBranch(slug, sessionId, repo, branch),
     );
-    const out = await this.run(['-C', mirror, 'diff', '--name-only', '--no-renames', base, `refs/heads/${branch}`]);
+    const out = base
+      ? await this.run(['-C', mirror, 'diff', '--name-only', '--no-renames', base, `refs/heads/${branch}`])
+      : await this.run(['-C', mirror, 'ls-tree', '-r', '--name-only', `refs/heads/${branch}`]);
     return out.split('\n').filter(Boolean).slice(0, 2000);
   }
 
@@ -774,14 +798,7 @@ export class WorkspaceManager {
       );
     const head = await resolve(input.head);
     const base = await resolve(input.base);
-    if (!head || !base) {
-      return { status: 'missing', message: `${repo.name}: branch ${head ? input.base : input.head} does not exist` };
-    }
-    const isAncestor = (a: string, b: string) =>
-      this.run(['-C', mirror, 'merge-base', '--is-ancestor', a, b]).then(
-        () => true,
-        () => false,
-      );
+    if (!head) return { status: 'missing', message: `${repo.name}: branch ${input.head} does not exist` };
     const remote = [...this.remoteArgs(repo, env), ...credentialArgs(input.credentials)];
     const deleteHead = async () => {
       if (!input.deleteHead) return;
@@ -789,6 +806,20 @@ export class WorkspaceManager {
         env,
       }).catch(() => undefined);
     };
+    if (!base) {
+      // The base branch does not exist yet (an empty remote, task VM-69): the merge creates it at `head`.
+      await this.run(['-C', mirror, ...remote, 'push', '--quiet', repo.remote, `${head}:refs/heads/${input.base}`], {
+        env,
+      });
+      await this.run(['-C', mirror, 'update-ref', `refs/remotes/origin/${input.base}`, head]).catch(() => undefined);
+      await deleteHead();
+      return { status: 'fast_forward', sha: head };
+    }
+    const isAncestor = (a: string, b: string) =>
+      this.run(['-C', mirror, 'merge-base', '--is-ancestor', a, b]).then(
+        () => true,
+        () => false,
+      );
     if (await isAncestor(head, base)) {
       await deleteHead();
       return { status: 'up_to_date' };

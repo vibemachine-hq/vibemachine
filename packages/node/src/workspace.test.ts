@@ -574,6 +574,56 @@ describe('node-side merges (task 333)', () => {
   const head = (bare: string, ref: string) => git(bare, 'rev-parse', ref);
   const branches = (bare: string) => git(bare, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/').split('\n');
 
+  it('an empty remote starts an unborn session; the first commit is the root and the merge creates main (VM-69)', async () => {
+    const ws = remote('ws', { 'a.md': 'a\n' });
+    const empty = join(remotes, 'empty.git');
+    execFileSync('git', ['init', '--quiet', '--bare', '-b', 'main', empty]);
+    const lib = remote('lib', { 'lib.txt': 'v1\n' });
+    const repos = [
+      repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws }),
+      repo({ name: 'code', remote: empty, path: 'repo' }),
+      repo({ name: 'lib', role: 'reference', remote: lib, path: 'ref/lib', default_branch: 'stable', push_allow: [] }),
+    ];
+    const p = await wm.prepare({ projectSlug: 'p', sessionId: 'RE', branch: 'vibem/run-RE', repos });
+    const code = p.repos.find((r) => r.name === 'code')!;
+    expect(code).toMatchObject({ base: '', branch: 'vibem/run-RE' });
+    expect(p.repos.find((r) => r.name === 'lib')).toMatchObject({ missing: true, base: '' });
+    expect(await readdir(join(p.dir, 'ref', 'lib'))).toEqual([]);
+    expect(p.warnings).toEqual([
+      expect.stringMatching(/^code: the remote has no main branch yet \(empty repo\)/),
+      expect.stringMatching(/^lib: reference branch stable does not exist on the remote; ref\/lib is empty/),
+    ]);
+    expect(git(join(p.dir, 'repo'), 'branch', '--show-current')).toBe('vibem/run-RE');
+
+    // The agent's first commit is a root commit; the node lists it, its paths, and pushes it.
+    await writeFile(join(p.dir, 'repo', 'README.md'), 'hello\n');
+    expect((await runGit(join(p.dir, 'repo'), p.env, 'add', '-A')).code).toBe(0);
+    expect((await runGit(join(p.dir, 'repo'), p.env, 'commit', '-qm', 'first')).code).toBe(0);
+    const found = await wm.commits('p', 'RE', repos[1]!, 'vibem/run-RE', '');
+    expect(found.map((c) => c.message)).toEqual(['first']);
+    expect(await wm.changedPaths('p', 'RE', repos[1]!, 'vibem/run-RE', '')).toEqual(['README.md']);
+    await wm.push('p', 'RE', repos[1]!, 'vibem/run-RE');
+    // The merge creates main on the remote at that commit.
+    const merged = await wm.mergeBranch('p', repos[1]!, {
+      head: 'vibem/run-RE',
+      base: 'main',
+      title: 'Merge',
+      deleteHead: true,
+    });
+    expect(merged).toEqual({ status: 'fast_forward', sha: found[0]!.sha });
+    expect(git(empty, 'log', '--format=%s', 'main')).toBe('first');
+    expect(git(empty, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/')).toBe('main');
+
+    // A resumed session keeps the unborn base and the warnings.
+    const again = await wm.prepare({ projectSlug: 'p', sessionId: 'RE', branch: 'vibem/run-RE', repos });
+    expect(again.repos.find((r) => r.name === 'code')!.base).toBe('');
+    expect(again.warnings).toHaveLength(2);
+    // The next session starts from the new main.
+    const next = await wm.prepare({ projectSlug: 'p', sessionId: 'RF', branch: 'vibem/run-RF', repos });
+    expect(next.repos.find((r) => r.name === 'code')!.base).toBe(found[0]!.sha);
+    expect(await readFile(join(next.dir, 'repo', 'README.md'), 'utf8')).toBe('hello\n');
+  });
+
   it('fast-forwards, merges with a merge commit, reports conflicts, up to date and missing branches', async () => {
     const bare = remote('m', { 'a.txt': 'a\n', 'b.txt': 'b\n' });
     const r = repo({ name: 'code', remote: bare });

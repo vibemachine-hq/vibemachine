@@ -294,13 +294,21 @@ export class GiteaProvider implements GitProvider {
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const owner = await this.owner();
     const repo = `/repos/${enc(owner.login)}/${enc(input.repo)}`;
-    const tips: string[] = [];
+    const tips: (string | null)[] = [];
     for (const branch of [input.base, input.head]) {
       const r = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(branch)}`, {
         allow: [404],
       });
-      if (r.status === 404) return { status: 'missing', message: `branch ${branch} not found in ${input.repo}` };
-      tips.push(r.body?.commit?.id ?? '');
+      tips.push(r.status === 404 ? null : (r.body?.commit?.id ?? ''));
+    }
+    if (tips[1] === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    if (tips[0] === null) {
+      // The base branch does not exist yet (an empty repo, task VM-69): the merge creates it at the head.
+      await this.request('POST', `${repo}/branches`, {
+        body: { new_branch_name: input.base, old_branch_name: input.head },
+      });
+      if (input.deleteHead) await this.request('DELETE', `${repo}/branches/${enc(input.head)}`, { allow: [404] });
+      return { status: 'fast_forward', ...(tips[1] ? { sha: tips[1] } : {}) };
     }
     if (tips[0] && tips[0] === tips[1]) return { status: 'up_to_date' };
     const created = await this.request<{ number?: number; message?: string }>('POST', `${repo}/pulls`, {

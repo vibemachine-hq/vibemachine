@@ -315,8 +315,15 @@ export class BuiltinGitProvider implements GitProvider {
           : Promise.resolve(null);
       const head = await resolve(input.head);
       const base = await resolve(input.base);
-      if (!head || !base)
-        return { status: 'missing', message: `branch ${head ? input.base : input.head} does not exist` };
+      if (!head) return { status: 'missing', message: `branch ${input.head} does not exist` };
+      if (!base) {
+        // The base branch does not exist yet (an empty repo, task VM-69): the merge creates it at the head.
+        if (!BRANCH.test(input.base)) return { status: 'missing', message: `invalid branch ${input.base}` };
+        await git(['-C', dir, 'update-ref', `refs/heads/${input.base}`, head, '']);
+        if (input.deleteHead)
+          await git(['-C', dir, 'update-ref', '-d', `refs/heads/${input.head}`, head]).catch(() => '');
+        return { status: 'fast_forward', sha: head };
+      }
       const isAncestor = (a: string, b: string) =>
         git(['-C', dir, 'merge-base', '--is-ancestor', a, b]).then(
           () => true,
