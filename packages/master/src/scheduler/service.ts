@@ -388,12 +388,11 @@ export class Scheduler {
     }
   }
 
-  /** A run started (or the reason is no longer the owner's to fix): forget the episode, resolve its item. */
+  /** A run started (or the reason is no longer the owner's to fix): forget the episode; a start resolves its item. */
   private unstuck(project: Project, resolve = true): void {
-    const cur = this.stuckSince.get(project.id);
-    if (!cur) return;
     this.stuckSince.delete(project.id);
-    if (resolve && cur.raised) {
+    // On a start, also items raised before a master restart (the episode is not in memory any more).
+    if (resolve) {
       try {
         this.opts.stuck?.resolve(project);
       } catch (err) {
