@@ -2501,6 +2501,16 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   everything is audited; one-time credentials are deleted after provisioning.
 - **Node recipe**: the executed plan is saved as a runbook (§17.34) — re-apply to a similar machine, or periodic
   "re-check & update" of the node (drivers, runtime, OS updates) with ask-first.
+  *Re-check (task VM-37, owner decision 2026-11-30: check and report only, no standing root on nodes):* every node
+  checks its host read-only every 6 h — `apt list --upgradable` from the host's own package lists (no `apt update`),
+  `dnf -C check-update`, `apk version -l '<'`, Debian's `/var/run/reboot-required`; a containerised node runs the same
+  script in a throwaway network-less 128 MB run-image container with the host's `/` read-only at `/host` (apt hosts
+  only) — and sends it as heartbeat `system.updates {checked_at, manager, source, count, security, packages[≤200],
+  reboot_required, error?}`. The master keeps one `health` item per node (`node-updates:<id>`) open while OS updates,
+  a reboot or an agent older than the master are due (title and text follow later checks without a new notification;
+  how to apply, the `node-recipe-<node>` runbook) and resolves it when nothing is due; node setting
+  `maintenance.update_check: false` turns it off. Applying updates stays with the owner; the global controller applying
+  them with the owner's approval is a follow-up.
   *After the join (task 511):* when the agent finishes `done` and the node joined, the master runs the node smoke test
   (node `ready` with the machine's arch; a throwaway container on the machine's Docker via the probe; GPU and KVM when
   the inventory has them — no provider call), saves the steps' successful scripts as the runbook `node-recipe-<node>`
