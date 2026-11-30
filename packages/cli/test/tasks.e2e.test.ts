@@ -70,7 +70,7 @@ describe('vibem task show: owner answers (task VM-140)', () => {
       answer: { option: 'a', text: 'it is free on the host', by: 'owner', at: '2026-11-30T09:15:00.000Z' },
     } as never);
     m.db.repos.inbox.create({ project_id: p.id, type: 'question', title: 'Unanswered', task_ids: [task.id] });
-    for (const extra of [{}, { VIBEM_TOKEN: runToken(p, 'test') }]) {
+    for (const extra of [{}, { VIBEM_TOKEN: runToken(p, 'test') }] as Record<string, string>[]) {
       const show = await vibem(['task', 'show', key], { env: { ...env, ...extra } });
       expect(show.code, show.err.join('\n')).toBe(0);
       expect(show.out, show.err.join('\n')).toContain('owner answers:');
