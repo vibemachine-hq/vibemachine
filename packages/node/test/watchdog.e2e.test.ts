@@ -142,7 +142,9 @@ describe('master-down watchdog (task VM-144)', () => {
     });
     expect(String(published[0]!.body.message)).toContain(`Node pi-watch cannot reach the master (${url})`);
     // The alert's outcome is recorded with the queued outage (and the local alert log) once all channels answered.
-    await waitFor(async () => JSON.stringify(await readJson('queue.json')).includes('"pushed":["ntfy"]'));
+    await waitFor(async () =>
+      JSON.stringify(await readJson('queue.json').catch(() => null)).includes('"pushed":["ntfy"]'),
+    );
     expect(await readFile(join(wdDir, 'alerts.log'), 'utf8')).toContain('VibeMachine master unreachable');
     expect(await readJson('queue.json')).toEqual([
       expect.objectContaining({ kind: 'master_unreachable', ended_at: null, pushed: ['ntfy'] }),
@@ -163,7 +165,7 @@ describe('master-down watchdog (task VM-144)', () => {
     expect(item!.title).toMatch(/^The master was unreachable for \d+ min$/);
     expect(item!.context).toContain('- Node pi-watch: no master from');
     expect(item!.context).toContain('alerted via ntfy');
-    await waitFor(async () => JSON.stringify(await readJson('queue.json')) === '[]');
+    await waitFor(async () => JSON.stringify(await readJson('queue.json').catch(() => null)) === '[]');
     expect(published.map((p) => p.body.title)).toEqual([
       'VibeMachine master unreachable',
       'VibeMachine master reachable again',
