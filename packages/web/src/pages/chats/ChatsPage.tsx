@@ -18,6 +18,7 @@ import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { Button, Dialog, Segmented } from '../controls.js';
+import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 
 const EFFORT_CHOICES = ['default', 'low', 'medium', 'high'] as const;
 type EffortChoice = (typeof EFFORT_CHOICES)[number];
@@ -215,7 +216,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
   });
   const active = (liveRun.data ?? []).some((r) => ['dev', 'test', 'merge'].includes(r.mode));
   const start = useMutation({
-    mutationFn: async () =>
+    mutationFn: async (force: boolean = false) =>
       (await api.ops.startChat({
         params: { id: project.id },
         body: {
@@ -225,6 +226,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
           ...(model.trim() ? { model: model.trim() } : {}),
           ...(effort !== 'default' ? { effort } : {}),
           ...(node ? { node } : {}),
+          ...(force ? { force: true } : {}),
         },
       })) as Run,
     onSuccess: (run) => {
@@ -244,7 +246,7 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
           <Button
             kind="primary"
             disabled={(!text.trim() && att.drafts.length === 0) || att.busy || Boolean(att.problem) || start.isPending}
-            onClick={() => start.mutate()}
+            onClick={() => start.mutate(false)}
           >
             Start chat
           </Button>
@@ -317,6 +319,13 @@ function NewChatDialog({ project, onClose, base }: { project: Project; onClose: 
           <span className="font-mono text-tx2">vibem/chat-…</span> and merges like a run when it ends.
         </p>
         {start.error ? <p className="text-red">{errorMessage(start.error)}</p> : null}
+        {forceableOf(start.error) ? (
+          <StartAnyway
+            forceable={forceableOf(start.error)!}
+            pending={start.isPending}
+            onForce={() => start.mutate(true)}
+          />
+        ) : null}
       </div>
     </Dialog>
   );

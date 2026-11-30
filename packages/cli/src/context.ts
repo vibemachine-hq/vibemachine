@@ -237,6 +237,13 @@ export function describeError(err: ApiError): string[] {
     if (err.code === 'version_conflict' && current && typeof current === 'object' && 'version' in current) {
       lines.push(`  current version: ${String(current.version)} (retry with --if-version ${String(current.version)})`);
     }
+    // Only the node's allocatable resources are taken (task VM-177): the owner may start it anyway.
+    const d = details as { forceable?: unknown; force_node?: unknown };
+    if (d.forceable === true) {
+      lines.push(
+        `  hint: only the allocatable resources are taken; add --force to start it anyway on ${String(d.force_node)} (overcommit, may be OOM-killed)`,
+      );
+    }
   }
   if (err.status === 401) lines.push('  hint: set VIBEM_TOKEN or run `vibem login`');
   if (err.status === 0) lines.push('  hint: is the master running? check VIBEM_API or --api');

@@ -112,6 +112,11 @@ export const RunStamps = named(
      * image's own (possibly older) build was used.
      */
     vibem_cli: z.string().nullable().optional(),
+    /**
+     * The owner started the run anyway although its node's allocatable resources were taken (task VM-177): what was
+     * short (`memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB`). Absent when it fitted.
+     */
+    overcommit: z.string().nullable().optional(),
   }),
   'What shaped a run (SPEC §17.7)',
 );
@@ -243,6 +248,8 @@ export const ChatStart = named(
       model: z.string().trim().min(1).max(200).optional(),
       effort: z.enum(EFFORTS).optional(),
       node: z.string().optional(),
+      /** Owner only: start even when the node's allocatable resources are taken (overcommit, task VM-177). */
+      force: z.boolean().optional(),
     })
     .refine(hasContent, { message: 'a message needs text or attachments', path: ['text'] }),
 );
@@ -429,6 +436,11 @@ export const RunStart = named(
     task: z.string().optional(),
     /** A dev run in this open lane (key or ULID, SPEC §17.35); a task of an open lane implies its lane. */
     lane: z.string().optional(),
+    /**
+     * Owner only: start even when the node's allocatable resources are taken (task VM-177). Placement skips only the
+     * requests sum; every other filter (ready, runtime, labels, per-run max, temperature, disk, account) still applies.
+     */
+    force: z.boolean().optional(),
   }),
 );
 export type RunStart = z.input<typeof RunStart>;

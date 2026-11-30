@@ -251,5 +251,12 @@ export const ProvisionJoinTokenRequest = named(
 );
 export type ProvisionJoinTokenRequest = z.infer<typeof ProvisionJoinTokenRequest>;
 
-export const ProvisionAgentStart = named('ProvisionAgentStart', z.object({ node: z.string().max(100).optional() }));
+export const ProvisionAgentStart = named(
+  'ProvisionAgentStart',
+  z.object({
+    node: z.string().max(100).optional(),
+    /** Start it even when the node's allocatable resources are taken (overcommit, task VM-177). */
+    force: z.boolean().optional(),
+  }),
+);
 export type ProvisionAgentStart = z.infer<typeof ProvisionAgentStart>;

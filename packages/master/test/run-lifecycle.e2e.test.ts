@@ -401,6 +401,29 @@ describe('run resources (task 212)', () => {
     expect(full.body.error.message).toContain(
       'not enough allocatable resources (memory: 3000 MB requested by 1 active run + 1536 MB > 4096 MB)',
     );
+    // Task VM-177: only the requests sum refused, so the answer offers a forced start.
+    expect(full.body.error.details).toMatchObject({ forceable: true, force_node: 'pi' });
+    // Only the owner forces; a controller is refused.
+    const ctl = t.token(`controller:${t.project.id}`);
+    const notOwner = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev', force: true }, ctl);
+    expect(notOwner.status).toBe(403);
+    // The owner starts it anyway: the run says what is short; the activity records it.
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const forced = await t.call('POST', '/projects/demo/runs', { mode: 'dev', force: true });
+    expect(forced.status, JSON.stringify(forced.body)).toBe(201);
+    expect(forced.body.stamps.overcommit).toBe(
+      'not enough allocatable resources (memory: 3000 MB requested by 1 active run + 1536 MB > 4096 MB)',
+    );
+    const queued = t.db.repos.events.list({ type: 'run.queued', limit: 5 }).find((e) => e.run_id === forced.body.id)!;
+    expect(queued.summary).toContain('started anyway by owner, node overcommitted: not enough allocatable resources');
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(forced.body.id)!.status));
+    // Force does not override the hard filters: limits above the per-run max still refuse, and say so.
+    configure({ limits: { memory_mb: 4096 }, requests: { memory_mb: 1024 } });
+    const stillTooBig = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev', force: true });
+    expect(stillTooBig.status).toBe(409);
+    expect(stillTooBig.body.error.message).toContain('per-run max');
+    expect(stillTooBig.body.error.details).not.toHaveProperty('forceable');
+    configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
 
     // Once the holder ended, the run fits: it records its resources and the container gets the limits.
     t.db.repos.runs.update(holder.id, { status: 'succeeded' });

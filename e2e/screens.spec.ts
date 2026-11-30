@@ -2334,6 +2334,40 @@ test('provisioning: approve the plan, then the dangerous step on its own (task 5
   expect(w.problems).toEqual([]);
 });
 
+test('provisioning: the agent refused for taken resources offers Start anyway with the overcommit (VM-177)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  // The session's stored error, as a refused agent start leaves it (the seeded master has no node to refuse it).
+  const error =
+    'the agent could not start: no node can take the run: master: not enough allocatable resources ' +
+    '(memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB)';
+  await page.route(`**/api/v1/provisions/${gpu.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), run_id: null, error } });
+  });
+  const sent: unknown[] = [];
+  await page.route(`**/api/v1/provisions/${gpu.id}/agent`, async (r) => {
+    sent.push(r.request().postDataJSON());
+    await r.fulfill({ status: 409, json: { error: { code: 'conflict', message: 'stop here', details: {} } } });
+  });
+  await page.goto(`${base()}/nodes/provisions/${gpu.id}`);
+  await settle(page);
+  const anyway = page.getByTestId('start-anyway');
+  await expect(anyway).toContainText('Starting anyway overcommits the node by 130 MB; runs may be OOM-killed.');
+  await check(page, w, info, 'provision-start-anyway');
+  await anyway.getByRole('button', { name: 'Start anyway' }).click();
+  await expect.poll(() => sent).toEqual([{ force: true }]);
+  // The plain retry sends no force.
+  await page.getByRole('button', { name: 'Start the agent' }).click();
+  await expect.poll(() => sent.length).toBe(2);
+  expect(sent[1]).toEqual({});
+  expect(w.problems).toEqual([]);
+});
+
 // ── Chat attachments (task 537) ────────────────────────────────────────────────────────────────────────────────
 // The seeded master has no node, so the message route is intercepted: the test checks what the composer sends and
 // feeds the stored refs back as the master would (a `run.input` event with attachments, artifact content). That the

@@ -76,11 +76,17 @@ export const provisionCommands: Command[] = [
     path: ['provision', 'agent'],
     summary: "(re)start a session's provisioning agent (when none is running)",
     args: [{ name: 'id', required: true }],
-    options: { node: { type: 'string', value: '<node>', description: 'node the agent session runs on' } },
+    options: {
+      node: { type: 'string', value: '<node>', description: 'node the agent session runs on' },
+      force: {
+        type: 'boolean',
+        description: "start it anyway when the node's allocatable resources are taken (overcommit)",
+      },
+    },
     async run(ctx) {
       const s = await ctx.call('startProvisionAgent', {
         params: { id: ctx.arg('id')! },
-        body: ctx.str('node') ? { node: ctx.str('node') } : {},
+        body: { ...(ctx.str('node') ? { node: ctx.str('node') } : {}), ...(ctx.flag('force') ? { force: true } : {}) },
       });
       ctx.print(s, () => [
         sessionLine(s),

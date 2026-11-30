@@ -430,7 +430,13 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
   the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer. A run
   records both at creation (`Run.resources`). Placement refuses a node whose `limits_per_run_max` is below the run's
   limits or whose allocatable minus the requests of its queued/starting/running runs cannot hold the run's requests
-  (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are not checked). Docker gets the
+  (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are not checked).
+  **Start anyway (task VM-177):** when only the requests sum refuses, the 409 says so (`forceable`, the node, what is
+  short) and the owner may start the run, chat or provisioning agent with `force` (UI "Start anyway" with the
+  overcommit in MB, CLI `--force`). Placement then skips the requests sum and nothing else (status, runtime, labels,
+  taints, disk, run limit, free RAM, temperature, per-run max, account); the run records `stamps.overcommit` and the
+  activity names it; Docker limits stay as they are, so the node may OOM-kill. Provisioning agents keep the default
+  request (the provider CLI itself needs it; force covers a full node). Docker gets the
   limits; the disk monitor uses the run's `disk_gb`. OOM: `State.OOMKilled` (main process), an `oom` event of the
   container (any process, e.g. a build the agent started), or — because Docker does not always publish that event when
   the container exits right after the kill — the run image entrypoint's own report (it runs the command as a child,

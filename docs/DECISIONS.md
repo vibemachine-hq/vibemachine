@@ -1455,4 +1455,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cache can replace it later. Join-token leaks came from the redaction pattern's word boundary (`\nvbm_…` in
   JSON-escaped text, `%3Dvbm_…`), so the distinctive prefixes now match anywhere; unused join tokens are listed and
   revoked with `vibem node token ls|rm` over the existing token API (UI: VM-186).
+- **2026-11-30 — The owner can start anyway on a full node; force skips only the requests sum (task VM-177).** A
+  provisioning agent could not start because a dev run and a controller held the master's allocatable memory. The
+  requests sum is a reservation, not a measurement, so the owner may override it — and only it: every other placement
+  filter stays, since overriding those (an offline node, a missing runtime, a run above the per-run max) cannot work
+  or would only move the failure. Controllers cannot force (it is the owner's call on the owner's machine). The run
+  keeps its Docker limits and records the overcommit (`stamps.overcommit`, activity) so an OOM kill afterwards has an
+  explanation. The provisioning agent keeps the default request instead of a lower one: it runs the provider CLI like
+  any chat, and a smaller reservation would only hide the same pressure.
 

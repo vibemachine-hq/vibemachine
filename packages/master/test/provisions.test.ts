@@ -478,9 +478,12 @@ describe('provisioning sessions (task 509)', () => {
       calls.push(a);
       return Promise.resolve(stand.id);
     };
-    const started = (await api('POST', `/provisions/${s.id}/agent`, { node: 'pi' })).body as ProvisionSession;
+    // Started anyway on a node whose allocatable resources are taken (task VM-177): the flag reaches the chat start.
+    const started = (await api('POST', `/provisions/${s.id}/agent`, { node: 'pi', force: true }))
+      .body as ProvisionSession;
     expect(started).toMatchObject({ run_id: stand.id, error: null });
     expect(calls[0]![2]).toBe('pi');
+    expect(calls[0]![3]).toBe(true);
     expect((calls[0]![1] as { name: string }).name).toBe('gpu box');
     expect((await api('GET', `/provisions/${s.id}`, undefined, stand.secret)).status).toBe(200);
     const proposed = (await api('POST', `/provisions/${s.id}/plan`, PLAN)).body as ProvisionSession;

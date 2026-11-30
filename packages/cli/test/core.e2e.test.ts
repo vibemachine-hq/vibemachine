@@ -41,6 +41,18 @@ describe('vibem status / whoami', () => {
       mode: 0o600,
     });
     expect(await main(['logout'], logout)).toBe(0);
+    // Task VM-177: a refusal only for taken resources points at --force.
+    expect(
+      describeError(
+        new ApiError(409, 'conflict', 'no node can take the run: pi: not enough allocatable resources (…)', {
+          reason: 'no_placement',
+          forceable: true,
+          force_node: 'pi',
+        }),
+      ).at(-1),
+    ).toBe(
+      '  hint: only the allocatable resources are taken; add --force to start it anyway on pi (overcommit, may be OOM-killed)',
+    );
     expect(describeError(new ApiError(401, 'unauthorized', 'authentication required')).join('\n')).toMatch(
       /vibem login/,
     );

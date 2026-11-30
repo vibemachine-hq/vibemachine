@@ -21,6 +21,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago } from '../../ui/format.js';
+import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
@@ -337,21 +338,29 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
 function ErrorCard({ session: s }: { session: ProvisionSessionDetail }) {
   const invalidate = useInvalidate();
   const restart = useMutation({
-    mutationFn: () => api.ops.startProvisionAgent({ params: { id: s.id }, body: {} }),
+    mutationFn: (force: boolean) =>
+      api.ops.startProvisionAgent({ params: { id: s.id }, body: force ? { force: true } : {} }),
     onSuccess: invalidate,
   });
   const canRestart = !ENDED.has(s.status) && /agent could not start/.test(s.error ?? '');
+  // Refused only for taken resources (task VM-177): the owner may start it anyway.
+  const forceable = canRestart ? (forceableOf(restart.error) ?? forceableOf(s.error ?? '')) : null;
   return (
     <Card className="border-red">
       <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
         <span className="min-w-0 flex-1 break-words text-red">{s.error}</span>
         {canRestart ? (
-          <Button disabled={restart.isPending} onClick={() => restart.mutate()}>
+          <Button disabled={restart.isPending} onClick={() => restart.mutate(false)}>
             Start the agent
           </Button>
         ) : null}
       </div>
-      {restart.error ? <Note tone="red">{errorMessage(restart.error)}</Note> : null}
+      {forceable ? (
+        <div className="border-t border-bd px-4 py-3">
+          <StartAnyway forceable={forceable} pending={restart.isPending} onForce={() => restart.mutate(true)} />
+        </div>
+      ) : null}
+      {restart.error && !forceableOf(restart.error) ? <Note tone="red">{errorMessage(restart.error)}</Note> : null}
     </Card>
   );
 }

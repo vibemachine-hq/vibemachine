@@ -184,7 +184,7 @@ export function registerProvisionSessionRoutes(
     return created;
   });
   registerRoute(api, routes.startProvisionAgent, deps, ({ params, body, principal }) =>
-    sessions.startAgent(params.id, actorOf(principal), body.node),
+    sessions.startAgent(params.id, actorOf(principal), body.node, false, body.force === true),
   );
   registerRoute(api, routes.createProvisionJoinToken, deps, ({ params, body, principal }) =>
     sessions.joinToken(params.id, body.name, actorOf(principal), principal?.grant),

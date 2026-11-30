@@ -10,6 +10,11 @@ import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
 const globalControllerOpt = { type: 'boolean', description: 'the global controller' } as const;
+/** Task VM-177: start although the node's allocatable resources are taken (owner; other placement rules still apply). */
+const forceOpt = {
+  type: 'boolean',
+  description: "start anyway when the node's allocatable resources are taken (overcommit; owner only)",
+} as const;
 /** `--instructions <text>` of the compact commands (task VM-79). */
 const instructionsOpt = {
   type: 'string',
@@ -156,6 +161,7 @@ export const runCommands: Command[] = [
       },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
       task: { type: 'string', value: '<KEY>', description: 'the task to work on' },
+      force: forceOpt,
     },
     async run(ctx) {
       const mode = ctx.str('mode');
@@ -168,9 +174,10 @@ export const runCommands: Command[] = [
           ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
           ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
+          ...(ctx.flag('force') ? { force: true } : {}),
         },
       });
-      ctx.print(r, () => [line(r.id, r.mode, runState(r), `${r.provider} ${r.model}`)]);
+      ctx.print(r, () => [line(r.id, r.mode, runState(r), `${r.provider} ${r.model}`), ...overcommitLines(r)]);
     },
   },
   {
@@ -456,6 +463,7 @@ export const runCommands: Command[] = [
       effort: { type: 'string', value: '<effort>', description: 'low, medium, high, …' },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
       attach: attachOpt,
+      force: forceOpt,
     },
     summary:
       'start a manual chat in the project on its own vibem/chat-<id> branch, merged when it ends; then `vibem run say|log|stop <id>`, list with `vibem run ls --mode chat`',
@@ -467,9 +475,11 @@ export const runCommands: Command[] = [
         const v = ctx.str(k);
         if (v) body[k] = v;
       }
+      if (ctx.flag('force')) body.force = true;
       const r = await ctx.call('startChat', { params: { id: ctx.project() }, body: body as never });
       ctx.print(r, () => [
         `${r.id} chat starting (${r.provider} ${r.model}) — vibem run log ${r.id} · vibem run say ${r.id} "…"`,
+        ...overcommitLines(r),
       ]);
     },
   },
@@ -750,4 +760,10 @@ function compactedLine(r: { id: string; status: string }): string {
   return r.status === 'starting'
     ? `${r.id} resuming the session to compact it — vibem run log ${r.id}`
     : `${r.id} compacting in place (after the current turn, if one is running) — vibem run log ${r.id}`;
+}
+
+/** The warning of a run started anyway on a full node (task VM-177). */
+function overcommitLines(r: { stamps?: { overcommit?: string | null } | null }): string[] {
+  const o = r.stamps?.overcommit;
+  return o ? [`warning: started anyway, the node is overcommitted — ${o}; the run may be OOM-killed`] : [];
 }

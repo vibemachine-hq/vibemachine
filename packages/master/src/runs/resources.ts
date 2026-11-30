@@ -39,6 +39,8 @@ export function resourceRefusal(
   node: Pick<Node, 'effective_resources'>,
   resources: RunResources,
   active: readonly Pick<Run, 'resources'>[],
+  /** The owner starts it anyway (task VM-177): only the per-run max refuses, not the requests sum. */
+  overcommit = false,
 ): string | null {
   const max = node.effective_resources.limits_per_run_max;
   const over = (['cpus', 'memory_mb', 'disk_gb'] as const).filter(
@@ -49,6 +51,18 @@ export function resourceRefusal(
       .map((k) => `${LABEL[k]} ${fmt(k, resources.limits[k])} > ${fmt(k, max[k]!)}`)
       .join(', ')})`;
   }
+  return overcommit ? null : resourceShortfall(node, resources, active);
+}
+
+/**
+ * What the node's allocatable resources lack for this run on top of its active runs (`not enough allocatable
+ * resources (…)`), or null when they suffice — the refusal a forced start overrides (task VM-177).
+ */
+export function resourceShortfall(
+  node: Pick<Node, 'effective_resources'>,
+  resources: RunResources,
+  active: readonly Pick<Run, 'resources'>[],
+): string | null {
   const alloc = node.effective_resources.allocatable;
   const used = requestedBy(active);
   const short = KEYS.filter((k) => alloc[k] !== null && used[k] + resources.requests[k] > alloc[k]);

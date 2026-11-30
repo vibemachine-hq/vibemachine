@@ -2215,11 +2215,15 @@ export async function buildApp({
           // names the session and carries the node-provision skill.
           ...(runService && globalController
             ? {
-                startAgent: async (session, probe, node) => {
+                startAgent: async (session, probe, node, force) => {
                   const project = await globalController.ensure();
                   const run = await runService.startChat(
                     project,
-                    { text: provisionAgentMessage(session, probe), ...(node ? { node } : {}) },
+                    {
+                      text: provisionAgentMessage(session, probe),
+                      ...(node ? { node } : {}),
+                      ...(force ? { force: true } : {}),
+                    },
                     'owner',
                   );
                   return run.id;

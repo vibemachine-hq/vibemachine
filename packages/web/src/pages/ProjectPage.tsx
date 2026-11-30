@@ -34,6 +34,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog } from './controls.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
+import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -283,14 +284,19 @@ function ProjectHeader({
     onSuccess: refresh,
   });
   const run = useMutation({
-    mutationFn: (mode: 'dev' | 'test' | 'merge' | null) =>
-      api.ops.startRun({ params: { id: project.id }, body: mode ? { mode } : {} }),
+    mutationFn: ({ mode, force }: { mode: 'dev' | 'test' | 'merge' | null; force?: boolean }) =>
+      api.ops.startRun({
+        params: { id: project.id },
+        body: { ...(mode ? { mode } : {}), ...(force ? { force: true } : {}) },
+      }),
     onSuccess: (r) => {
       void client.invalidateQueries({ queryKey: ['runs'] });
       void navigate(`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`);
     },
   });
   const error = pause.error ?? run.error;
+  // A run refused only for taken resources (task VM-177): Start anyway.
+  const forceRun = forceableOf(run.error);
   const title = editing ? (
     <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
   ) : (
@@ -340,7 +346,10 @@ function ProjectHeader({
               <span className="max-md:sr-only">{project.status === 'paused' ? 'Resume' : 'Pause'}</span>
             </button>
           )}
-          <RunNowButton disabled={project.status !== 'active' || run.isPending} onRun={(m) => run.mutate(m)} />
+          <RunNowButton
+            disabled={project.status !== 'active' || run.isPending}
+            onRun={(m) => run.mutate({ mode: m })}
+          />
         </>
       )}
     </div>
@@ -376,6 +385,13 @@ function ProjectHeader({
           </header>
         )}
         {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+        {forceRun ? (
+          <StartAnyway
+            forceable={forceRun}
+            pending={run.isPending}
+            onForce={() => run.mutate({ mode: run.variables?.mode ?? null, force: true })}
+          />
+        ) : null}
         {nav}
       </div>
       {phone ? (

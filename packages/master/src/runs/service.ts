@@ -41,7 +41,7 @@ import type { ModeChoice } from './mode.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import type { RunLogService } from './run-log.js';
-import { resourceRefusal, runResources } from './resources.js';
+import { resourceRefusal, resourceShortfall, runResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 import {
   attachmentsSuffix,
@@ -299,6 +299,9 @@ export class RunService {
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
+    // Start anyway on taken resources (task VM-177): the owner's call only.
+    const force = body.force === true;
+    if (force && actor !== 'owner') throw new HttpError(403, 'forbidden', 'only the owner starts a run anyway (force)');
     const interactive = opts.interactive;
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
     if (project.status !== 'active') {
@@ -410,14 +413,14 @@ export class RunService {
           : {}),
         usable: (provider) => {
           try {
-            this.place(project, provider, body.node, resources, nodeCaps, runtime, placementLabels);
+            this.place(project, provider, body.node, resources, nodeCaps, runtime, placementLabels, force);
             return true;
           } catch {
             return false;
           }
         },
       });
-    const { node, account, explain } = this.place(
+    const { node, account, explain, overcommit } = this.place(
       project,
       profile.provider,
       body.node,
@@ -425,6 +428,7 @@ export class RunService {
       nodeCaps,
       runtime,
       placementLabels,
+      force,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) return undefined as unknown as Run;
@@ -457,6 +461,7 @@ export class RunService {
           model_reason: profile.reason,
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
+          ...(overcommit ? { overcommit } : {}),
         },
       }) as Run;
       this.opts.events?.publish({
@@ -467,8 +472,14 @@ export class RunService {
         node_id: node.id,
         summary:
           `${runMode} run queued on ${node.name} (${profile.provider} ${profile.model}` +
-          `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})`,
-        data: { run: created, mode_reason: choice.reason, placement: explain } as unknown as JsonObject,
+          `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})` +
+          (overcommit ? `; started anyway by ${actor}, node overcommitted: ${overcommit}` : ''),
+        data: {
+          run: created,
+          mode_reason: choice.reason,
+          placement: explain,
+          ...(overcommit ? { overcommit } : {}),
+        } as unknown as JsonObject,
       });
       return created;
     });
@@ -484,6 +495,13 @@ export class RunService {
         `node ${node.name}; ${profile.provider} ${profile.model} (${profile.effort})` +
         `${account ? `; account ${account.name}` : ''}${asRoot ? '; as root' : ''}${profile.reason ? ` — ${profile.reason}` : ''}`,
     });
+    if (overcommit) {
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'info',
+        detail: `started anyway: node ${node.name} is overcommitted — ${overcommit}; the run may be OOM-killed`,
+      });
+    }
     // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side),
     // with its attachments stored as artifacts of the new run (task 537).
     const prepared = await this.prepareAttachments(run, attached, actor);
@@ -919,14 +937,19 @@ export class RunService {
       : body.model || body.effort
         ? { provider: this.config(project).modes.dev.provider, model: body.model, effort: body.effort }
         : undefined;
-    return this.start(project, body.node ? { node: body.node } : {}, actor, {
-      interactive: {
-        mode: 'chat',
-        message: body.text,
-        ...(body.attachments?.length ? { attachments: body.attachments } : {}),
-        ...(profile ? { profile } : {}),
+    return this.start(
+      project,
+      { ...(body.node ? { node: body.node } : {}), ...(body.force ? { force: true } : {}) },
+      actor,
+      {
+        interactive: {
+          mode: 'chat',
+          message: body.text,
+          ...(body.attachments?.length ? { attachments: body.attachments } : {}),
+          ...(profile ? { profile } : {}),
+        },
       },
-    });
+    );
   }
 
   /**
@@ -1111,7 +1134,9 @@ export class RunService {
     nodeCaps = false,
     runtime: RunRuntime = 'docker',
     labels: { require: Record<string, string>; prefer: Record<string, string> } = { require: {}, prefer: {} },
-  ): { node: Node; account: ReturnType<AccountService['select']>; explain: string[] } {
+    /** The owner starts it anyway (task VM-177): the requests sum does not refuse; `overcommit` says what is short. */
+    force = false,
+  ): { node: Node; account: ReturnType<AccountService['select']>; explain: string[]; overcommit: string | null } {
     const { repos } = this.opts;
     const connected = new Set(
       (this.opts.connectedNodes?.() ?? repos.nodes.list().filter((n) => n.status === 'ready')).map((n) => n.id),
@@ -1144,28 +1169,41 @@ export class RunService {
         .filter((id): id is string => !!id),
     );
     const accounts = this.opts.accounts;
-    const result = placeRun({
-      nodes,
-      connected,
-      runtime,
-      require: labels.require,
-      prefer: labels.prefer,
-      active,
-      ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
-      resourceRefusal: (node, list) => resourceRefusal(node, resources, list),
-      ...(accounts
-        ? { account: (node: Node) => accounts.select({ provider, projectId: project.id, nodeId: node.id }) ?? null }
-        : {}),
-      recentNodes,
-      provider,
-    });
+    const attempt = (overcommit: boolean) =>
+      placeRun({
+        nodes,
+        connected,
+        runtime,
+        require: labels.require,
+        prefer: labels.prefer,
+        active,
+        ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
+        resourceRefusal: (node, list) => resourceRefusal(node, resources, list, overcommit),
+        ...(accounts
+          ? { account: (node: Node) => accounts.select({ provider, projectId: project.id, nodeId: node.id }) ?? null }
+          : {}),
+        recentNodes,
+        provider,
+      });
+    const result = attempt(force);
     const explain = explainPlacement(result);
-    if (result.chosen) return { node: result.chosen.node, account: result.chosen.account, explain };
+    if (result.chosen) {
+      const { node } = result.chosen;
+      const overcommit = force ? resourceShortfall(node, resources, active(node.id)) : null;
+      return { node, account: result.chosen.account, explain, overcommit };
+    }
+    // Only the requests sum refused (task VM-177): the owner may start it anyway; the answer says so and what is short.
+    const forced = force ? null : attempt(true).chosen;
+    const shortfall = forced ? resourceShortfall(forced.node, resources, active(forced.node.id)) : null;
     throw new HttpError(
       409,
       'conflict',
       explain.length ? `no node can take the run: ${explain.join('; ')}` : 'no nodes have joined this master',
-      { reason: 'no_placement', nodes: explain },
+      {
+        reason: 'no_placement',
+        nodes: explain,
+        ...(forced && shortfall ? { forceable: true, force_node: forced.node.name, overcommit: shortfall } : {}),
+      },
     );
   }
 }

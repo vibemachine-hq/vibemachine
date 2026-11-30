@@ -56,7 +56,7 @@ export interface ProvisionSessionServiceOptions {
   /** Owner approval items for proposed plans (task 510). */
   inbox?: Pick<InboxService, 'raiseConfirmation' | 'closeConfirmation'>;
   /** Starts the provisioning agent for a session (a chat in the internal project); returns its run id (task 510). */
-  startAgent?: (session: ProvisionSession, probe: Probe, node?: string) => Promise<string>;
+  startAgent?: (session: ProvisionSession, probe: Probe, node?: string, force?: boolean) => Promise<string>;
   /** Whether a run is still active (an agent that ended can be restarted). */
   agentRunning?: (runId: string) => boolean;
   /**
@@ -254,7 +254,7 @@ export class ProvisionSessionService {
    * Starts the session's provisioning agent (task 510): a chat whose run is the session's agent. A failure (no
    * account, no node) is kept as the session's `error`; the owner retries with `POST /provisions/:id/agent`.
    */
-  async startAgent(id: string, actor: string, node?: string, soft = false): Promise<ProvisionSession> {
+  async startAgent(id: string, actor: string, node?: string, soft = false, force = false): Promise<ProvisionSession> {
     const r = this.active(id);
     if (!this.opts.startAgent) throw new HttpError(503, 'unavailable', 'this master cannot start agent sessions');
     if (r.run_id && this.opts.agentRunning?.(r.run_id)) {
@@ -265,7 +265,7 @@ export class ProvisionSessionService {
     const probe = this.probe(r.probe_id);
     if (!probe) throw HttpError.notFound('probe not found');
     try {
-      const runId = await this.opts.startAgent(this.shown(r), probe, node);
+      const runId = await this.opts.startAgent(this.shown(r), probe, node, force);
       const next = this.update(r, { run_id: runId, error: null });
       this.publish('agent', next, actor, `provisioning agent started (run ${runId})`, { run_id: runId });
       return this.shown(next);
