@@ -88,7 +88,7 @@ describe('run.start time limit by node protocol (task VM-87)', () => {
     const current = mdb.repos.nodes.create({ name: 'new', arch: 'arm64' });
     const sockNew = new FakeSocket();
     svc.attach(current.id, sockNew);
-    sockNew.hello(NO_TIME_LIMIT_PROTOCOL);
+    sockNew.hello(PROTOCOL_VERSION);
     await flush();
     await svc.startRun(current.id, RUN);
     expect(sockNew.starts()[0]!.max_run_minutes).toBeNull();
@@ -116,13 +116,15 @@ describe('run.start task files by node protocol (task VM-150)', () => {
     const current = mdb.repos.nodes.create({ name: 'n26', arch: 'arm64' });
     const s26 = new FakeSocket();
     svc.attach(current.id, s26);
-    s26.hello(TASK_ATTACHMENTS_PROTOCOL);
+    s26.hello(PROTOCOL_VERSION);
     await flush();
     await svc.startRun(current.id, run);
     expect(s26.starts()[0]!.attachments!.map((a) => a.path)).toEqual([
       'attachments/task-VM-7/101500-a.log',
       'attachments/2026-11-30/101500-b.log',
     ]);
+    // A protocol-25 node only connects while the master accepts it (N-1); from protocol 27 on it is cordoned.
+    if (TASK_ATTACHMENTS_PROTOCOL - 1 < PROTOCOL_VERSION - 1) return;
     const old = mdb.repos.nodes.create({ name: 'n25', arch: 'arm64' });
     const s25 = new FakeSocket();
     svc.attach(old.id, s25);

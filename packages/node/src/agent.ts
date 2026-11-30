@@ -35,6 +35,9 @@ import {
   type NodeRunStatusMessage,
   type NodeSecretsResultMessage,
   type NodeToMasterMessage,
+  type NodeWatchdogConfigMessage,
+  WATCHDOG_PROTOCOL,
+  type WatchdogEvent,
 } from '@vibem/shared';
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
 import { nodeChannelUrl } from './join.js';
@@ -204,6 +207,15 @@ export interface NodeAgentOptions {
   secretsTimeoutMs?: number;
   /** Tunnel targets (task 158): where a run's port is reachable; without it `tunnel.open` is refused. */
   tunnel?: TunnelResolver;
+  /**
+   * Master-down watchdog (protocol 27, task VM-144): takes `watchdog.config`, its finished outages are reported after
+   * every `welcome` (`watchdog.events`) and dropped once the master sends `watchdog.ack`.
+   */
+  watchdog?: {
+    configure(msg: NodeWatchdogConfigMessage): Promise<void> | void;
+    pending(): Promise<WatchdogEvent[]> | WatchdogEvent[];
+    ack(ids: readonly string[]): Promise<void> | void;
+  };
   /** Followed container logs over the tunnel (protocol 10, task 258); without it `logs.open` is refused. */
   containerLogs?: (msg: LogsOpenMessage) => Promise<Readable>;
   /**
@@ -376,6 +388,18 @@ export class NodeAgent {
     const msg = parsed.data;
     if (msg.type === 'error') {
       this.opts.log?.(`master: ${msg.code}: ${msg.message}`);
+      return;
+    }
+    if (msg.type === 'watchdog.config') {
+      void Promise.resolve(this.opts.watchdog?.configure(msg)).catch((err: Error) =>
+        this.opts.log?.(`watchdog: ${err.message}`),
+      );
+      return;
+    }
+    if (msg.type === 'watchdog.ack') {
+      void Promise.resolve(this.opts.watchdog?.ack(msg.ids)).catch((err: Error) =>
+        this.opts.log?.(`watchdog: ${err.message}`),
+      );
       return;
     }
     if (msg.type === 'run.ack') {
@@ -680,6 +704,19 @@ export class NodeAgent {
     // Replay what the master has not acknowledged (it skips seqs it already stored).
     this.sent.clear();
     void this.replay();
+    if (this.opts.watchdog && this.proto >= WATCHDOG_PROTOCOL) void this.reportWatchdog(ws);
+  }
+
+  /** Reports the watchdog's finished outages to the master that is back (task VM-144). */
+  private async reportWatchdog(ws: WebSocketLike): Promise<void> {
+    try {
+      const events = await this.opts.watchdog!.pending();
+      if (events.length > 0 && this.ws === ws && this._state === 'connected') {
+        this.send({ type: 'watchdog.events', events: events.slice(0, 100) });
+      }
+    } catch (err) {
+      this.opts.log?.(`watchdog: ${(err as Error).message}`);
+    }
   }
 
   /** Runs a `docker.action` and answers with `docker.result`; a change is followed by a fresh inventory report. */

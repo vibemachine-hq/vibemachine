@@ -200,9 +200,12 @@ export class PushService {
     return { public_key: this.vapid().publicKey };
   }
 
+  /** Called after a device subscribed or was removed (the nodes' master-down watchdog gets the list, VM-144). */
+  onSubscriptionsChanged: (() => void) | null = null;
+
   subscribe(body: PushSubscribeRequest, userAgent: string | null): PushSubscription {
     this.vapid(); // fail before storing anything when push cannot work
-    return shown(
+    const sub = shown(
       this.repos.pushSubscriptions.create({
         endpoint: body.endpoint,
         keys: body.keys,
@@ -210,6 +213,8 @@ export class PushService {
         user_agent: userAgent?.slice(0, 300) ?? null,
       }),
     );
+    this.onSubscriptionsChanged?.();
+    return sub;
   }
 
   list(): PushSubscription[] {
@@ -218,6 +223,7 @@ export class PushService {
 
   delete(id: string): { ok: true } {
     if (!this.repos.pushSubscriptions.delete(id)) throw HttpError.notFound('push subscription not found');
+    this.onSubscriptionsChanged?.();
     return { ok: true };
   }
 

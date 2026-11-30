@@ -14,6 +14,8 @@ import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector } from './metrics.js';
+import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
+import type { PushTransport } from '@vibem/shared/webpush';
 
 export interface NodeMainIO {
   env: Readonly<Record<string, string | undefined>>;
@@ -39,6 +41,8 @@ export interface NodeMainIO {
   devices?: () => Promise<DiscoveredDevice[]>;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
+  /** Master-down watchdog (task VM-144): HTTP for ntfy/Telegram, Web Push transport and check interval (tests). */
+  watchdog?: { http?: WatchdogHttp; pushTransport?: PushTransport; tickMs?: number; now?: () => number };
 }
 
 const USAGE = [
@@ -158,6 +162,20 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(io.tunnel ? { tunnel: io.tunnel } : {}),
       ...(io.containerLogs ? { containerLogs: io.containerLogs } : {}),
     });
+    // Master-down watchdog (task VM-144): alerts on its own when the master stays unreachable.
+    const log = (msg: string) => io.err(`${new Date().toISOString()} ${msg}`);
+    const watchdog = new MasterWatchdog({
+      dir: dataDir.path('watchdog'),
+      master: cfg.master,
+      nodeName: () => cfg.name,
+      log,
+      ...(io.watchdog?.http ? { http: io.watchdog.http } : {}),
+      ...(io.watchdog?.pushTransport ? { pushTransport: io.watchdog.pushTransport } : {}),
+      ...(io.watchdog?.tickMs ? { tickMs: io.watchdog.tickMs } : {}),
+      ...(io.watchdog?.now ? { now: io.watchdog.now } : {}),
+    });
+    await watchdog.load();
+    watchdog.start();
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,
@@ -169,8 +187,15 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // the in-process node of a master+node master (task 254).
       ...caps,
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
-      log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
-      onState: (state) => io.err(`${new Date().toISOString()} state ${state}`),
+      watchdog,
+      log: (msg) => {
+        if (/^(disconnected|connect failed|master refused)/.test(msg)) watchdog.noteReason(msg);
+        log(msg);
+      },
+      onState: (state) => {
+        watchdog.onState(state);
+        io.err(`${new Date().toISOString()} state ${state}`);
+      },
     });
     caps.runs.attach(agent);
     // Nothing is live after a (re)start: leftover run containers are orphans (task 269).
@@ -196,6 +221,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     }
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
+    watchdog.stop();
     // Workspace terminals commit and push what was left before the node goes (task 498).
     await closeTerminals(caps.terminals, (msg) => io.err(msg));
     await caps.runs.drain();

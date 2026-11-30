@@ -62,6 +62,8 @@ export const NODE_DATA_SUBDIRS = [
   'runtime',
   /** Open workspace terminals' bookkeeping and ended ones not reported yet (task 498). */
   'terminals',
+  /** Master-down watchdog: push credentials, queued outages, alert log (task VM-144; node-only, private). */
+  'watchdog',
 ] as const;
 
 /** Where a session sees the parts of the data directory. */
@@ -189,7 +191,8 @@ export class NodeDataDir {
         d === 'workspaces' ||
         d === 'browser-profiles' ||
         d === 'runtime' ||
-        d === 'terminals';
+        d === 'terminals' ||
+        d === 'watchdog';
       await mkdir(p, { recursive: true, mode: private_ ? 0o700 : 0o755 });
       if (private_) await chmod(p, 0o700);
     }

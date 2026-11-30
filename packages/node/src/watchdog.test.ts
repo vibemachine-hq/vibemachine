@@ -1,0 +1,251 @@
+import { createECDH, randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { NodeWatchdogConfigMessage } from '@vibem/shared';
+import { generateVapidKeys, type PushTransport } from '@vibem/shared/webpush';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
+
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true });
+});
+
+const T0 = Date.parse('2026-11-30T10:00:00.000Z');
+
+function config(over: Partial<NodeWatchdogConfigMessage> = {}): NodeWatchdogConfigMessage {
+  return {
+    type: 'watchdog.config',
+    enabled: true,
+    after_s: 180,
+    ui_url: 'http://10.0.1.5:3100',
+    channels: {
+      ntfy: { server: 'https://ntfy.example.com/', topic: 'vibem', token: 'tk_ntfy' },
+      telegram: { token: '123:abc', chat_id: '42' },
+      webpush: null,
+    },
+    withheld: null,
+    ...over,
+  };
+}
+
+async function setup(opts: { http?: WatchdogHttp; pushTransport?: PushTransport } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'vibem-watchdog-'));
+  dirs.push(dir);
+  let now = T0;
+  const calls: { url: string; headers: Record<string, string>; body: Record<string, unknown> }[] = [];
+  const http: WatchdogHttp =
+    opts.http ??
+    (async (url, init) => {
+      calls.push({ url, headers: init.headers, body: JSON.parse(init.body) as Record<string, unknown> });
+      return { status: 200, body: '' };
+    });
+  const logs: string[] = [];
+  const make = () =>
+    new MasterWatchdog({
+      dir: join(dir, 'watchdog'),
+      master: 'http://10.0.1.2:3100',
+      nodeName: () => 'pi-1',
+      http,
+      ...(opts.pushTransport ? { pushTransport: opts.pushTransport } : {}),
+      now: () => now,
+      log: (m) => logs.push(m),
+    });
+  const wd = make();
+  await wd.load();
+  return {
+    dir: join(dir, 'watchdog'),
+    wd,
+    make,
+    calls,
+    logs,
+    advance: (ms: number) => (now += ms),
+  };
+}
+
+describe('master-down watchdog (task VM-144)', () => {
+  it('alerts once after the channel stayed down for after_s, then reports the outage when the master is back', async () => {
+    const t = await setup();
+    await t.wd.configure(config());
+    t.wd.onState('connected');
+    t.wd.onState('waiting');
+    t.wd.noteReason('disconnected (1006 connect failed)');
+    t.advance(179_000);
+    t.wd.tick();
+    await t.wd.idle();
+    expect(t.calls).toHaveLength(0);
+
+    t.advance(1000);
+    t.wd.tick();
+    t.wd.onState('connecting'); // reconnect attempts do not restart the outage
+    t.wd.tick();
+    await t.wd.idle();
+    expect(t.calls.map((c) => c.url).sort()).toEqual([
+      'https://api.telegram.org/bot123:abc/sendMessage',
+      'https://ntfy.example.com',
+    ]);
+    const ntfy = t.calls.find((c) => c.url.includes('ntfy'))!;
+    expect(ntfy.headers.authorization).toBe('Bearer tk_ntfy');
+    expect(ntfy.body).toMatchObject({
+      topic: 'vibem',
+      title: 'VibeMachine master unreachable',
+      priority: 5,
+      click: 'http://10.0.1.5:3100',
+    });
+    expect(String(ntfy.body.message)).toContain('Node pi-1 cannot reach the master (http://10.0.1.2:3100)');
+    expect(String(ntfy.body.message)).toContain('disconnected (1006 connect failed)');
+    const tg = t.calls.find((c) => c.url.includes('telegram'))!;
+    expect(tg.body).toMatchObject({ chat_id: '42' });
+    expect(String(tg.body.text)).toMatch(/^VibeMachine master unreachable\n\n/);
+    // Still the same outage: no second alert.
+    t.advance(600_000);
+    t.wd.tick();
+    await t.wd.idle();
+    expect(t.calls).toHaveLength(2);
+    expect(await t.wd.pending()).toEqual([]); // not over yet
+
+    // Local fallback is always written; the queue is on disk, private.
+    expect(await readFile(join(t.dir, 'alerts.log'), 'utf8')).toContain('VibeMachine master unreachable');
+    expect((await stat(t.dir)).mode & 0o777).toBe(0o700);
+    expect((await stat(join(t.dir, 'queue.json'))).mode & 0o777).toBe(0o600);
+    expect((await stat(join(t.dir, 'config.json'))).mode & 0o777).toBe(0o600);
+
+    t.wd.onState('connected');
+    const events = await t.wd.pending();
+    expect(events).toEqual([
+      expect.objectContaining({
+        kind: 'master_unreachable',
+        started_at: new Date(T0).toISOString(),
+        detected_at: new Date(T0 + 180_000).toISOString(),
+        ended_at: new Date(T0 + 780_000).toISOString(),
+        reason: 'disconnected (1006 connect failed)',
+        pushed: ['ntfy', 'telegram'],
+        errors: [],
+      }),
+    ]);
+    // "Reachable again" goes out on the same channels.
+    expect(t.calls.slice(2).map((c) => c.body.title ?? String(c.body.text).split('\n')[0])).toEqual([
+      'VibeMachine master reachable again',
+      'VibeMachine master reachable again',
+    ]);
+    await t.wd.ack([events[0]!.id]);
+    expect(await t.wd.pending()).toEqual([]);
+    expect(JSON.parse(await readFile(join(t.dir, 'queue.json'), 'utf8'))).toEqual([]);
+  });
+
+  it('a short drop is no outage; stopping or a protocol refusal ends the count', async () => {
+    const t = await setup();
+    await t.wd.configure(config({ after_s: 60 }));
+    t.wd.onState('waiting');
+    t.advance(59_000);
+    t.wd.onState('connected');
+    t.advance(10_000);
+    t.wd.tick();
+    t.wd.onState('waiting');
+    t.advance(30_000);
+    t.wd.onState('incompatible');
+    t.advance(60_000);
+    t.wd.tick();
+    t.wd.onState('stopped');
+    t.wd.tick();
+    await t.wd.idle();
+    expect(t.calls).toHaveLength(0);
+    expect(await t.wd.pending()).toEqual([]);
+  });
+
+  it('without settings from the master (never connected) it alerts after 3 min in the local log only', async () => {
+    const t = await setup();
+    t.wd.onState('connecting'); // node start, master down
+    t.advance(180_000);
+    t.wd.tick();
+    await t.wd.idle();
+    expect(t.calls).toHaveLength(0);
+    expect(await readFile(join(t.dir, 'alerts.log'), 'utf8')).toContain('cannot reach the master');
+    expect(t.logs.some((l) => l.includes('sent: local log only'))).toBe(true);
+    t.wd.onState('connected');
+    expect((await t.wd.pending())[0]).toMatchObject({ pushed: ['local'], reason: 'no connection yet' });
+  });
+
+  it('records failing channels and is off when disabled', async () => {
+    const t = await setup({
+      http: async (url) =>
+        url.includes('ntfy') ? { status: 403, body: 'forbidden' } : Promise.reject(new Error('ECONNREFUSED')),
+    });
+    await t.wd.configure(config({ enabled: false }));
+    t.wd.onState('waiting');
+    t.advance(3_600_000);
+    t.wd.tick();
+    await t.wd.idle();
+    expect(await readFile(join(t.dir, 'alerts.log'), 'utf8').catch(() => '')).toBe('');
+
+    await t.wd.configure(config());
+    t.wd.tick();
+    t.wd.onState('connected');
+    const [e] = await t.wd.pending();
+    expect(e!.pushed).toEqual(['local']);
+    expect(e!.errors).toEqual(['ntfy: ntfy answered 403 forbidden', 'telegram: ECONNREFUSED']);
+  });
+
+  it('keeps settings and queue across node restarts (an outage cut by the restart counts as reported)', async () => {
+    const t = await setup();
+    await t.wd.configure(config({ withheld: null, after_s: 30 }));
+    t.wd.onState('waiting');
+    t.advance(30_000);
+    t.wd.tick();
+    await t.wd.idle();
+    // The node restarts during the outage.
+    const again = t.make();
+    await again.load();
+    const [e] = await again.pending();
+    expect(e).toMatchObject({ ended_at: new Date(T0 + 30_000).toISOString(), pushed: ['ntfy', 'telegram'] });
+    // Its settings came back from disk: a new outage alerts after 30 s with the same channels.
+    again.onState('connecting');
+    t.advance(30_000);
+    again.tick();
+    await again.idle();
+    expect(t.calls).toHaveLength(4);
+  });
+
+  it('sends web push to the owner devices with the VAPID keys it was given', async () => {
+    const posts: { url: string; headers: Record<string, string> }[] = [];
+    const transport: PushTransport = {
+      post: async (url, headers) => {
+        posts.push({ url, headers });
+        return { status: 201 };
+      },
+    };
+    const t = await setup({ pushTransport: transport });
+    const device = createECDH('prime256v1');
+    device.generateKeys();
+    await t.wd.configure(
+      config({
+        channels: {
+          ntfy: null,
+          telegram: null,
+          webpush: {
+            vapid: generateVapidKeys(),
+            subject: 'mailto:owner@vibemachine.invalid',
+            subscriptions: [
+              {
+                endpoint: 'https://push.example.com/sub/1',
+                p256dh: device.getPublicKey().toString('base64url'),
+                auth: randomBytes(16).toString('base64url'),
+              },
+            ],
+          },
+        },
+      }),
+    );
+    t.wd.onState('waiting');
+    t.advance(180_000);
+    t.wd.tick();
+    await t.wd.idle();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.url).toBe('https://push.example.com/sub/1');
+    expect(posts[0]!.headers.urgency).toBe('high');
+    expect(posts[0]!.headers.authorization).toMatch(/^vapid t=/);
+    t.wd.onState('connected');
+    expect((await t.wd.pending())[0]!.pushed).toEqual(['webpush']);
+  });
+});

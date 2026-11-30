@@ -505,6 +505,15 @@ function build() {
         .url()
         .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
         .nullable(),
+      /**
+       * Master-down watchdog (task VM-144): nodes get the enabled channels' credentials (over TLS or loopback only)
+       * and alert on their own when the master stays unreachable for `after_minutes`; the outage becomes a health
+       * item once the master is back.
+       */
+      watchdog: obj({
+        enabled: z.boolean(),
+        after_minutes: z.number().int().min(1).max(1440),
+      }),
       /** Channels per event kind (task 86); a channel also has to be in `channels`. */
       routes: obj({
         inbox_blocking: channelList,
@@ -860,6 +869,7 @@ export const DEFAULT_CONFIG: Config = {
     telegram: { bot_token_secret: null, chat_id: null },
     ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
     ui_url: null,
+    watchdog: { enabled: true, after_minutes: 3 },
     routes: {
       inbox_blocking: ['webpush'],
       inbox_approval: ['webpush'],

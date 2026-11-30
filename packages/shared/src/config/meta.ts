@@ -1092,6 +1092,24 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       nullLabel: 'no links',
     },
+    'notifications.watchdog.enabled': {
+      label: 'Alert from nodes when the master is down',
+      description:
+        'Nodes keep the enabled channels (ntfy, Telegram, web push) and notify you themselves when they cannot reach ' +
+        'the master; the outage becomes a system health item once it is back. Credentials only go to nodes ' +
+        'connected over TLS or on the same machine.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'notifications.watchdog.after_minutes': {
+      label: 'Master down alert after',
+      description: 'How long a node must fail to reach the master before it alerts you.',
+      control: num(1),
+      effect: 'immediate',
+      risk: 'careful',
+      unit: 'min',
+    },
     'notifications.routes.*': {
       label: 'Channels for {1}',
       description:

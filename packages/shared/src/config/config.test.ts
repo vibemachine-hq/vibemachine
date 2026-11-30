@@ -116,6 +116,7 @@ describe('defaults', () => {
       telegram: { bot_token_secret: null, chat_id: null },
       ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
       ui_url: null,
+      watchdog: { enabled: true, after_minutes: 3 },
       routes: {
         inbox_blocking: ['webpush'],
         inbox_approval: ['webpush'],

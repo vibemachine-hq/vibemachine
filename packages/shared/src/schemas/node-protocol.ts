@@ -1129,6 +1129,73 @@ export const TunnelErrorMessage = z.object({
 });
 export type TunnelErrorMessage = z.infer<typeof TunnelErrorMessage>;
 
+/**
+ * Master-down watchdog (protocol 27, task VM-144, SPEC §17.37): the master sends each node the push channels it may
+ * use on its own (`watchdog.config`, after `welcome` and whenever the settings change); when the node channel stays
+ * down for `after_s`, the node pushes directly and queues the outage, and after the next `welcome` it reports the
+ * queue (`watchdog.events`), which the master turns into a health item and acknowledges (`watchdog.ack`).
+ */
+export const WATCHDOG_PROTOCOL = 27;
+
+export const WatchdogChannels = z.object({
+  ntfy: z
+    .object({ server: z.string().max(500), topic: z.string().max(64), token: z.string().max(500).nullable() })
+    .nullable(),
+  telegram: z.object({ token: z.string().max(200), chat_id: z.string().max(32) }).nullable(),
+  webpush: z
+    .object({
+      vapid: z.object({ publicKey: z.string().max(200), privateKey: z.string().max(200) }),
+      subject: z.string().max(200),
+      subscriptions: z
+        .array(z.object({ endpoint: z.string().max(2000), p256dh: z.string().max(200), auth: z.string().max(100) }))
+        .max(100),
+    })
+    .nullable(),
+});
+export type WatchdogChannels = z.infer<typeof WatchdogChannels>;
+
+export const NodeWatchdogConfigMessage = z.object({
+  type: z.literal('watchdog.config'),
+  enabled: z.boolean(),
+  /** How long the node channel must stay down before the node alerts. */
+  after_s: z.int().min(10).max(86_400),
+  /** Where the owner opens VibeMachine (links in the alert); null = none. */
+  ui_url: z.string().max(500).nullable(),
+  channels: WatchdogChannels,
+  /** Why credentials were left out (a plain-text channel to the master); null = all configured channels are here. */
+  withheld: z.string().max(300).nullable(),
+});
+export type NodeWatchdogConfigMessage = z.infer<typeof NodeWatchdogConfigMessage>;
+
+export const WatchdogEvent = z.object({
+  id: z.string().min(1).max(64),
+  kind: z.literal('master_unreachable'),
+  /** When the node channel went down (or the node started without reaching the master). */
+  started_at: Timestamp,
+  /** When the watchdog alerted (`started_at + after_s`). */
+  detected_at: Timestamp,
+  /** When the node reached the master again; null while the outage lasts. */
+  ended_at: Timestamp.nullable(),
+  /** The last connection error the node saw. */
+  reason: z.string().max(300),
+  /** Channels the direct alert went out on (`local` = only the node's own alert log). */
+  pushed: z.array(z.string().max(20)).max(10),
+  errors: z.array(z.string().max(300)).max(10),
+});
+export type WatchdogEvent = z.infer<typeof WatchdogEvent>;
+
+export const NodeWatchdogEventsMessage = z.object({
+  type: z.literal('watchdog.events'),
+  events: z.array(WatchdogEvent).min(1).max(100),
+});
+export type NodeWatchdogEventsMessage = z.infer<typeof NodeWatchdogEventsMessage>;
+
+/** The master stored these watchdog events (the node drops them from its queue). */
+export const NodeWatchdogAckMessage = z.object({
+  type: z.literal('watchdog.ack'),
+  ids: z.array(z.string().min(1).max(64)).max(100),
+});
+
 /** Node → master. Unknown types are rejected (close `badMessage`). */
 export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeHelloMessage,
@@ -1142,6 +1209,7 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeRunExitMessage,
   NodeRunStepMessage,
   NodeAccountLoginDoneMessage,
+  NodeWatchdogEventsMessage,
   TunnelResponseMessage,
   TunnelDataMessage,
   TunnelEndMessage,
@@ -1168,6 +1236,8 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeWelcomeMessage,
   NodeErrorMessage,
   NodeRunAckMessage,
+  NodeWatchdogConfigMessage,
+  NodeWatchdogAckMessage,
   NodeDockerActionMessage,
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,

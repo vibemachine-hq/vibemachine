@@ -44,6 +44,9 @@ import {
   LEGACY_MAX_RUN_MINUTES,
   NO_TIME_LIMIT_PROTOCOL,
   TASK_ATTACHMENTS_PROTOCOL,
+  WATCHDOG_PROTOCOL,
+  type NodeWatchdogConfigMessage,
+  type WatchdogEvent,
   DISK_GC_TARGET,
   NodeDiskGcResult,
   NodeToolChange,
@@ -406,6 +409,15 @@ export class NodeService {
   loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
   /** Called after a node's `welcome` (tool preinstall, task 266; set by the app). */
   onConnected?: (nodeId: string) => void;
+  /**
+   * Master-down watchdog (protocol 27, task VM-144): `config` is what a node may push with on its own (null = send
+   * nothing), sent after `welcome` and on {@link NodeService.refreshWatchdog}; `events` stores the outages a node
+   * reports when it is back (acknowledged afterwards; a throw leaves them queued on the node).
+   */
+  watchdog?: {
+    config(nodeId: string, channel: NodeChannelInfo): Omit<NodeWatchdogConfigMessage, 'type'> | null;
+    events(nodeId: string, events: WatchdogEvent[]): void;
+  };
   /** Device logins started on each node whose `account.login_done` has not arrived (task 285). */
   private readonly pendingLogins = new Map<string, Set<string>>();
 
@@ -1398,6 +1410,11 @@ export class NodeService {
       }
       return;
     }
+    if (msg.type === 'watchdog.events') {
+      this.watchdog?.events(nodeId, msg.events);
+      this.send(conn.socket, { type: 'watchdog.ack', ids: msg.events.map((e) => e.id) });
+      return;
+    }
     if (msg.type === 'inventory') {
       this.inventories.set(nodeId, { received_at: new Date(this.now()).toISOString(), inventory: msg.inventory });
       return;
@@ -1482,6 +1499,7 @@ export class NodeService {
       heartbeat_interval_ms: this.heartbeatMs,
       at: new Date(this.now()).toISOString(),
     });
+    this.sendWatchdog(nodeId, conn);
     try {
       this.onConnected?.(nodeId);
     } catch {
@@ -1571,6 +1589,21 @@ export class NodeService {
       if (conn.helloTimer) clearTimeout(conn.helloTimer);
       conn.socket.close(1001, 'master shutting down');
       this.connections.delete(id);
+    }
+  }
+
+  /** Sends the current watchdog settings to every connected node that speaks protocol 27 (settings changed). */
+  refreshWatchdog(): void {
+    for (const [nodeId, conn] of this.connections) if (conn.greeted) this.sendWatchdog(nodeId, conn);
+  }
+
+  private sendWatchdog(nodeId: string, conn: Connection): void {
+    if (!this.watchdog || conn.proto < WATCHDOG_PROTOCOL) return;
+    try {
+      const config = this.watchdog.config(nodeId, conn.channel);
+      if (config) this.send(conn.socket, { type: 'watchdog.config', ...config });
+    } catch (err) {
+      this.opts.onError?.(err);
     }
   }
 

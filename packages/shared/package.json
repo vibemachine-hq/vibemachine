@@ -21,6 +21,11 @@
       "@vibem/source": "./src/testing/index.ts",
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./webpush": {
+      "@vibem/source": "./src/webpush.ts",
+      "types": "./dist/webpush.d.ts",
+      "default": "./dist/webpush.js"
     }
   },
   "files": [

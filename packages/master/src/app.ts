@@ -119,7 +119,7 @@ import {
 import { registerScheduleRoutes } from './api/schedules.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
-import { PushService } from './push/service.js';
+import { PushService, VAPID_SUBJECT } from './push/service.js';
 import { TelegramChannel, type TelegramApi } from './push/telegram.js';
 import { AnswerLinks } from './push/answer-links.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
@@ -244,6 +244,7 @@ import { HealthWatch } from './doctor/watch.js';
 import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
+import { MasterDownItems, watchdogConfig } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
@@ -2030,6 +2031,48 @@ export async function buildApp({
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),
         });
         registerPushRoutes(api, { repos: db.repos }, push);
+        if (nodeService) {
+          // Master-down watchdog (task VM-144): nodes keep the push channels and alert on their own; their queued
+          // outages become the `master-down` health item when the master is back.
+          const masterDown = new MasterDownItems({ repos: db.repos, events: bus, now });
+          const nodes = nodeService;
+          nodes.watchdog = {
+            config: (_nodeId, channel) =>
+              watchdogConfig(
+                {
+                  repos: db.repos,
+                  ntfy: () => push.ntfy?.configured() ?? null,
+                  telegram: () => telegram.configured(),
+                  webpush: () => {
+                    const subs = db.repos.pushSubscriptions.list();
+                    if (subs.length === 0) return null;
+                    return {
+                      vapid: push.vapid(),
+                      subject: VAPID_SUBJECT,
+                      subscriptions: subs.slice(0, 100).map((s) => ({ endpoint: s.endpoint, ...s.keys })),
+                    };
+                  },
+                  allowInsecure: env.nodeSecretsInsecure === true,
+                },
+                channel,
+              ),
+            events: (nodeId, events) => void masterDown.record(nodeId, events),
+          };
+          // Settings reach the nodes when they change (config, devices) and every 10 min (rotated vault secrets).
+          push.onSubscriptionsChanged = () => nodes.refreshWatchdog();
+          let watchdogTimer: NodeJS.Timeout | undefined;
+          app.addHook('onReady', async () => {
+            watchdogTimer = setInterval(() => nodes.refreshWatchdog(), 10 * 60_000);
+            watchdogTimer.unref();
+          });
+          app.addHook('onClose', async () => clearInterval(watchdogTimer));
+          if (bus) {
+            const off = bus.subscribe((event) => {
+              if (event.type === 'config.changed') nodes.refreshWatchdog();
+            });
+            app.addHook('onClose', async () => void off());
+          }
+        }
         {
           // The morning digest of notifications held during quiet hours (task 87).
           let digestTimer: NodeJS.Timeout | undefined;
