@@ -169,3 +169,48 @@ describe('node work windows (task VM-3)', () => {
     expect(placeRun(base([night])).chosen?.node.name).toBe('night');
   });
 });
+
+describe('node settings in placement (task VM-134)', () => {
+  const run = (mode: Run['mode']) => ({ mode }) as Run;
+  it('allowed runtimes and modes refuse with the setting name; per-mode limits count active runs of the mode', () => {
+    const pi = node('pi', { settings: { 'runtime.allowed_modes': ['dev', 'chat'], 'max_runs_per_mode.dev': 1 } });
+    expect(explainPlacement(placeRun(base([pi], { mode: 'test' })))).toEqual([
+      'pi: test runs not allowed (node setting runtime.allowed_modes)',
+    ]);
+    expect(placeRun(base([pi], { mode: 'dev' })).chosen?.node.name).toBe('pi');
+    const busy = placeRun(base([pi], { mode: 'dev', active: () => [run('dev')] }));
+    expect(explainPlacement(busy)).toEqual(['pi: at its dev run limit (max_runs_per_mode.dev 1)']);
+    // A chat beside the dev run is not counted against the dev limit.
+    expect(placeRun(base([pi], { mode: 'chat', active: () => [run('dev')] })).chosen?.node.name).toBe('pi');
+    const dockerOnly = node(
+      'd',
+      { settings: { 'runtime.allowed_runtimes': ['docker'] } },
+      { runtimes: ['docker', 'host'] },
+    );
+    expect(explainPlacement(placeRun(base([dockerOnly], { runtime: 'host' })))).toEqual([
+      'd: runtime host not allowed (node setting runtime.allowed_runtimes)',
+    ]);
+    // Host runs cannot keep a narrower network ceiling.
+    const narrow = node(
+      'n',
+      { settings: { 'runtime.network_ceiling': 'allowlist' } },
+      { runtimes: ['docker', 'host'] },
+    );
+    expect(explainPlacement(placeRun(base([narrow], { runtime: 'host' })))).toEqual([
+      'n: host runs cannot keep its network ceiling allowlist',
+    ]);
+  });
+
+  it('thermal policy off ignores heat and throttling; preferred projects score +8', () => {
+    const hot = node('hot', { settings: { thermal_policy: 'off' } }, { temperature: 90, throttling: '0x4' });
+    expect(placeRun(base([hot])).chosen?.node.name).toBe('hot');
+    const refuse = node('r', { settings: { thermal_policy: 'refuse' } }, { temperature: 90 });
+    expect(explainPlacement(placeRun(base([refuse])))).toEqual(['r: too hot (90 °C ≥ 80 °C)']);
+    const a = node('a');
+    const b = node('b', { settings: { preferred_projects: ['shop'] } });
+    const placed = placeRun(base([a, b], { projectSlug: 'shop' }));
+    expect(placed.chosen?.node.name).toBe('b');
+    expect(explainPlacement(placed)).toContain('b: chosen, score 8 (preferred project +8)');
+    expect(placeRun(base([a, b], { projectSlug: 'other' })).chosen?.node.name).toBe('a');
+  });
+});

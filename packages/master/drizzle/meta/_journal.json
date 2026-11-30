@@ -456,6 +456,13 @@
       "when": 1796066981354,
       "tag": "0064_device_gpu",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1796076199434,
+      "tag": "0065_node_settings",
+      "breakpoints": true
     }
   ]
 }

@@ -14,8 +14,12 @@
  * so its mirrors and caches are warm), −3 per active run, −5 × load per core, −5 for a `PreferNoSchedule` taint.
  * Node work windows (task VM-3) refuse work runs outside them; the thermal policy for running containers is
  * `nodes/thermal.ts`.
+ *
+ * Node settings (task VM-134) are a ceiling: `runtime.allowed_runtimes` and `runtime.allowed_modes` refuse other runs,
+ * `max_runs_per_mode.<mode>` caps active runs of a mode, `thermal_policy: off` ignores the temperature, and
+ * `preferred_projects` adds +8 for runs of those projects.
  */
-import { inWorkWindows, type Node, type Run } from '@vibem/shared';
+import { inWorkWindows, nodeSetting, type Node, type NodeRunMode, type Run } from '@vibem/shared';
 
 export interface PlacementCandidate {
   node: Node;
@@ -49,6 +53,10 @@ export interface PlacementInput<A> {
    * time zone). Absent for controller and chat sessions, which the owner starts by hand.
    */
   workWindows?: { now: number; timeZone: string };
+  /** The run's mode (node settings `runtime.allowed_modes`, `max_runs_per_mode`, task VM-134). */
+  mode?: NodeRunMode;
+  /** The run's project slug (node setting `preferred_projects`). */
+  projectSlug?: string;
 }
 
 export interface PlacementResult<A> {
@@ -108,6 +116,27 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
       refuse(`no ${input.runtime} runtime`);
       continue;
     }
+    if (!nodeSetting(node.settings, 'runtime.allowed_runtimes').includes(input.runtime)) {
+      refuse(`runtime ${input.runtime} not allowed (node setting runtime.allowed_runtimes)`);
+      continue;
+    }
+    if (input.runtime === 'host' && nodeSetting(node.settings, 'runtime.network_ceiling') !== 'full') {
+      // Host runs cannot enforce a narrower network (task 467): such a node takes no host runs.
+      refuse(`host runs cannot keep its network ceiling ${nodeSetting(node.settings, 'runtime.network_ceiling')}`);
+      continue;
+    }
+    if (input.mode) {
+      if (!nodeSetting(node.settings, 'runtime.allowed_modes').includes(input.mode)) {
+        refuse(`${input.mode} runs not allowed (node setting runtime.allowed_modes)`);
+        continue;
+      }
+      const cap = nodeSetting(node.settings, `max_runs_per_mode.${input.mode}`);
+      const same = active.filter((r) => r.mode === input.mode).length;
+      if (cap !== null && same >= cap) {
+        refuse(`at its ${input.mode} run limit (max_runs_per_mode.${input.mode} ${cap})`);
+        continue;
+      }
+    }
     const missing = Object.entries(input.require).filter(([k, v]) => labels[k] !== v);
     if (missing.length) {
       refuse(`labels: needs ${missing.map(([k, v]) => `${k}=${v}`).join(', ')}`);
@@ -141,11 +170,12 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
       refuse(`free RAM ${Math.round(hb.ram.free_mb)} MB < ${node.capacity.min_free_ram_mb} MB`);
       continue;
     }
-    if (typeof hb?.temperature === 'number' && hb.temperature >= node.capacity.max_temp_c) {
+    const thermal = nodeSetting(node.settings, 'thermal_policy') !== 'off';
+    if (thermal && typeof hb?.temperature === 'number' && hb.temperature >= node.capacity.max_temp_c) {
       refuse(`too hot (${Math.round(hb.temperature)} °C ≥ ${node.capacity.max_temp_c} °C)`);
       continue;
     }
-    if (throttledNow(hb?.throttling)) {
+    if (thermal && throttledNow(hb?.throttling)) {
       refuse(`throttled (${hb!.throttling})`);
       continue;
     }
@@ -169,6 +199,10 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
         score += 10;
         why.push(`prefer ${k}=${v} +10`);
       }
+    }
+    if (input.projectSlug && nodeSetting(node.settings, 'preferred_projects').includes(input.projectSlug)) {
+      score += 8;
+      why.push('preferred project +8');
     }
     if (input.recentNodes?.has(node.id)) {
       score += 5;

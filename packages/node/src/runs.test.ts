@@ -506,6 +506,48 @@ describe('RunExecutor', () => {
     expect(limits.cpuShares!).toBeLessThan(1024);
   });
 
+  it('node settings (task VM-134): image, DNS, hosts, swap and pressure settings from run.start reach the spec', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        resources: {
+          mem_limit_mb: 2000,
+          cpus: 2,
+          pids: 512,
+          swap_mb: 256,
+          memory_high_pct: 80,
+          oom_score_adj: 500,
+          cpu_shares: 128,
+        },
+        image: 'vibemachine-run:custom',
+        dns: ['10.0.1.53'],
+        extra_hosts: ['gitea.example.com:10.0.1.5'],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    const spec = runtime.started[0]!;
+    expect(spec.image).toBe('vibemachine-run:custom');
+    expect(spec.dns).toEqual(['10.0.1.53']);
+    expect(spec.extraHosts).toEqual(['gitea.example.com:10.0.1.5']);
+    expect(spec.limits).toEqual({
+      memoryMb: 2000,
+      cpus: 2,
+      pids: 512,
+      memoryHighMb: 1600,
+      oomScoreAdj: 500,
+      cpuShares: 128,
+      swapMb: 256,
+    });
+    expect(reports.find((r) => r.type === 'run.status')).toMatchObject({ image: 'vibemachine-run:custom' });
+  });
+
+  it('memory.high at 100 % is off (task VM-134)', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(run({ resources: { mem_limit_mb: 2000, cpus: 2, pids: 512, memory_high_pct: 100 } }));
+    await until(() => exitReport() !== undefined);
+    expect(runtime.started[0]!.limits).not.toHaveProperty('memoryHighMb');
+  });
+
   it('without MCP servers: claude gets only --strict-mcp-config and no file', async () => {
     runtime.script({ output: [], exitCode: 0 });
     await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5' }));

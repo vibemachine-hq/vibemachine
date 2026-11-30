@@ -96,3 +96,17 @@ describe('run resources (task VM-130)', () => {
     );
   });
 });
+
+describe('per-run default of the node (task VM-134)', () => {
+  it('automatic limits take the node default, never above its per-run max; explicit limits ignore it', () => {
+    const node = { ...pi, settings: { 'per_run_default.cpus': 1, 'per_run_default.memory_mb': 2048 } };
+    expect(resolveRunResources(node, runResources(DEFAULT_CONFIG)).limits).toMatchObject({ cpus: 1, memory_mb: 2048 });
+    const shrunk = {
+      name: 'pi',
+      effective_resources: effectiveNodeResources({ limits_per_run_max: { memory_mb: 1024 } }, PI5),
+      settings: { 'per_run_default.memory_mb': 2048 },
+    };
+    expect(resolveRunResources(shrunk, runResources(DEFAULT_CONFIG)).limits.memory_mb).toBe(1024);
+    expect(resolveRunResources(node, runResources(withLimits({ memory_mb: 3072 }))).limits.memory_mb).toBe(3072);
+  });
+});

@@ -1,0 +1,1 @@
+ALTER TABLE `nodes` ADD `settings` text DEFAULT '{}' NOT NULL;

@@ -278,6 +278,10 @@ export const nodes = sqliteTable('nodes', {
   resources: json<NodeResourceSettings>('resources')
     .notNull()
     .default(sql`'{}'`),
+  /** Owner-set node settings (task VM-134): catalog key → value. */
+  settings: json<Record<string, unknown>>('settings')
+    .notNull()
+    .default(sql`'{}'`),
   version: ver(),
 });
 

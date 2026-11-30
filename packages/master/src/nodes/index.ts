@@ -16,4 +16,13 @@ export {
   type ThermalMonitorOptions,
 } from './thermal.js';
 export { OrphanTracker, ORPHAN_GRACE_MS, type Leftover, type OrphanTrackerOptions } from './orphans.js';
-export { PRUNABLE_VOLUME_KINDS, planPrune, pruneRunner, type PruneItem, type PruneParams } from './prune.js';
+export {
+  PRUNABLE_VOLUME_KINDS,
+  planPrune,
+  pruneRunner,
+  prunesDue,
+  scheduledPruneParams,
+  type PruneItem,
+  type PruneParams,
+} from './prune.js';
+export { NodeUpdateMonitor, nodeUpdateReport, nodeUpdatesKey } from './updates.js';

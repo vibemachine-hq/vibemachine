@@ -139,7 +139,7 @@ async function setup(
   // A Codex node login on this node (task 41): the heartbeat reports it, the master lists the node.
   const acc = db.repos.accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' });
   db.repos.accounts.update(acc.id, { nodes: [local.node.id] });
-  const call = async <T = Run>(method: 'GET' | 'POST', path: string, body?: object, bearer = owner) => {
+  const call = async <T = Run>(method: 'GET' | 'POST' | 'PATCH', path: string, body?: object, bearer = owner) => {
     const res = await fetch(`${url}/api/v1${path}`, {
       method,
       headers: { authorization: `Bearer ${bearer}`, ...(body ? { 'content-type': 'application/json' } : {}) },
@@ -439,6 +439,121 @@ describe('run resources (task 212)', () => {
     });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(capped.body.id)!.status));
   });
+});
+
+describe('node settings as a ceiling on the run spec the node builds (task VM-134)', () => {
+  type Spec = FakeRuntime['started'][number];
+  type Started = Run & { error?: { message: string; details: Record<string, unknown> } };
+  /** Sets the node's settings over the API, starts a dev run and returns its run record and container spec. */
+  async function runWith(t: Awaited<ReturnType<typeof setup>>, settings: Record<string, unknown>, config: object = {}) {
+    const patched = await t.call('PATCH', `/nodes/${t.node.id}`, { settings });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } }, ...config },
+    } as never);
+    const before = t.runtime.started.length;
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const started = await t.call<Started>('POST', '/projects/demo/runs', { mode: 'dev' });
+    const reset = () =>
+      t.call('PATCH', `/nodes/${t.node.id}`, {
+        settings: Object.fromEntries(Object.keys(settings).map((k) => [k, null])),
+      });
+    if (started.status !== 201) {
+      await reset();
+      return { status: started.status, body: started.body, spec: null, run: null };
+    }
+    await until(() => t.runtime.started.length > before);
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+    // Back to the defaults for the next case.
+    await reset();
+    return {
+      status: started.status,
+      body: started.body,
+      spec: t.runtime.started[before]! as Spec,
+      run: t.db.repos.runs.get(started.body.id)!,
+    };
+  }
+
+  it('each run knob reaches the container spec; caps leave notes; refusals say which setting', async () => {
+    const t = await setup();
+    t.db.repos.nodes.update(t.node.id, { resources: { allocatable: { cpus: 3, memory_mb: 6144 } } } as never);
+
+    // Defaults (task VM-130): no swap, memory.high 95 %, OOM score 800, CPU weight 256, the node's own image.
+    const plain = await runWith(t, {}, { resources: { limits: { memory_mb: 2048 } } });
+    expect(plain.spec!.limits).toMatchObject({ memoryMb: 2048, memoryHighMb: 1946, oomScoreAdj: 800, cpuShares: 256 });
+    expect(plain.spec!.limits).not.toHaveProperty('swapMb');
+    expect(plain.spec!.dns).toBeUndefined();
+    expect(plain.run!.stamps.node_caps).toBeUndefined();
+
+    // per_run_max.memory_mb: a project limit above it is capped, with a note on the run.
+    const capped = await runWith(t, { 'per_run_max.memory_mb': 1536 }, { resources: { limits: { memory_mb: 4096 } } });
+    expect(capped.spec!.limits!.memoryMb).toBe(1536);
+    expect(capped.run!.resources!.notes).toEqual(["memory limit 4096 MB capped at pi's per-run max 1536 MB"]);
+
+    // per_run_default: an automatic limit takes the node's default instead of its max.
+    const preset = await runWith(t, { 'per_run_default.memory_mb': 1024, 'per_run_default.cpus': 1.5 });
+    expect(preset.spec!.limits).toMatchObject({ memoryMb: 1024, cpus: 1.5 });
+
+    // runs.swap_mb, runs.memory_high_pct, runs.oom_score_adj, runs.cpu_shares.
+    const swap = await runWith(t, { 'runs.swap_mb': 512 }, { resources: { limits: { memory_mb: 2048 } } });
+    expect(swap.spec!.limits!.swapMb).toBe(512);
+    const high = await runWith(t, { 'runs.memory_high_pct': 80 }, { resources: { limits: { memory_mb: 2000 } } });
+    expect(high.spec!.limits!.memoryHighMb).toBe(1600);
+    const noHigh = await runWith(t, { 'runs.memory_high_pct': 100 }, { resources: { limits: { memory_mb: 2000 } } });
+    expect(noHigh.spec!.limits).not.toHaveProperty('memoryHighMb');
+    const oom = await runWith(t, { 'runs.oom_score_adj': 500 });
+    expect(oom.spec!.limits!.oomScoreAdj).toBe(500);
+    const weight = await runWith(t, { 'runs.cpu_shares': 128 });
+    expect(weight.spec!.limits!.cpuShares).toBe(128);
+
+    // runtime.run_image, runtime.dns, runtime.extra_hosts.
+    const image = await runWith(t, { 'runtime.run_image': 'vibemachine-run:custom' });
+    expect(image.spec!.image).toBe('vibemachine-run:custom');
+    const dns = await runWith(t, {
+      'runtime.dns': ['10.0.1.53'],
+      'runtime.extra_hosts': ['gitea.example.com:10.0.1.5'],
+    });
+    expect(dns.spec!.dns).toEqual(['10.0.1.53']);
+    expect(dns.spec!.extraHosts).toEqual(['gitea.example.com:10.0.1.5']);
+
+    // runtime.network_ceiling: a full-network project is narrowed; the run says so.
+    const net = await runWith(t, { 'runtime.network_ceiling': 'none' });
+    expect(net.spec!.network).not.toBe('bridge');
+    expect(net.run!.stamps.node_caps).toEqual(["network full narrowed to none by pi's network ceiling"]);
+
+    // runtime.docker_in_run off / capped (the fake node has no Docker socket, so the run stamp shows the cap).
+    const dind = { docker_in_run: { enabled: true, mem_limit_mb: 4096 } };
+    const noDind = await runWith(t, { 'runtime.docker_in_run': false }, dind);
+    expect(noDind.run!.stamps.node_caps).toEqual(['docker_in_run off: pi does not allow Docker in runs']);
+    const capDind = await runWith(t, { 'runtime.docker_in_run_max_mb': 1024 }, dind);
+    expect(capDind.run!.stamps.node_caps).toEqual(["docker_in_run memory 4096 MB capped at pi's 1024 MB"]);
+
+    // Placement ceilings refuse with the setting's name.
+    const modes = await runWith(t, { 'runtime.allowed_modes': ['test', 'chat'] });
+    expect(modes.status).toBe(409);
+    expect(modes.body.error!.message).toContain('dev runs not allowed (node setting runtime.allowed_modes)');
+    const runtimes = await runWith(t, { 'runtime.allowed_runtimes': ['host'] });
+    expect(runtimes.status).toBe(409);
+    expect(runtimes.body.error!.message).toContain(
+      'runtime docker not allowed (node setting runtime.allowed_runtimes)',
+    );
+    const perMode = await runWith(t, { 'max_runs_per_mode.dev': 0 });
+    expect(perMode.status).toBe(409);
+    expect(perMode.body.error!.message).toContain('at its dev run limit (max_runs_per_mode.dev 0)');
+
+    // Every change was audited with its fields.
+    const audit = t.db.repos.events.list({ type: 'node.updated', limit: 200 });
+    expect(audit.some((e) => (e.data as { fields: string[] }).fields.includes('runs.swap_mb'))).toBe(true);
+    // Newest first: the reset back to the default, then the change.
+    const imageAudit = audit.filter((e) => (e.data as { fields: string[] }).fields.includes('runtime.run_image'));
+    expect(
+      imageAudit.map((e) => (e.data as { changes: Record<string, unknown> }).changes['runtime.run_image']),
+    ).toEqual([
+      { from: 'vibemachine-run:custom', to: null },
+      { from: null, to: 'vibemachine-run:custom' },
+    ]);
+    expect(imageAudit[1]!.summary).toBe('node pi settings: runtime.run_image');
+  }, 60_000);
 });
 
 describe('provisioning agent requests (task VM-179)', () => {

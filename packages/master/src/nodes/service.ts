@@ -4,6 +4,7 @@
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
 import type { NodeThermalMonitor } from './thermal.js';
+import type { NodeUpdateMonitor } from './updates.js';
 import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
@@ -49,8 +50,11 @@ import {
   WATCHDOG_PROTOCOL,
   type NodeWatchdogConfigMessage,
   type WatchdogEvent,
-  DISK_GC_TARGET,
   NodeDiskGcResult,
+  NodeSettings,
+  nodeSettingIssue,
+  nodeSettingMeta,
+  nodeSettingsProblems,
   NodeToolChange,
   NodeTools,
   RunControlState,
@@ -79,7 +83,7 @@ import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { TunnelClient } from './tunnel.js';
-import { DISK_GC_PROTOCOL, type NodeDiskMonitor } from './disk.js';
+import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
@@ -241,6 +245,8 @@ export class NodeService {
   disk: NodeDiskMonitor | undefined;
   /** Thermal policy (task VM-3): set by the app once runs can be controlled. */
   thermal: NodeThermalMonitor | undefined;
+  /** Node re-check (task VM-37): pending OS updates, reboot, agent version → one health item per node. */
+  updates: NodeUpdateMonitor | undefined;
   /** Run lifecycle reports of the node (`run.status`, `run.exit`; task 268; set by the app). */
   runReports:
     | {
@@ -403,7 +409,7 @@ export class NodeService {
     const node = this.load(ref);
     this.connectionFor(node.id, DISK_GC_PROTOCOL, 'disk GC');
     const budget = node.effective_resources.disk.budget_mb;
-    const target = req.target_mb ?? (budget === null ? undefined : budget * DISK_GC_TARGET);
+    const target = req.target_mb ?? (budget === null ? undefined : gcTargetMb(node));
     if (target === undefined) {
       throw HttpError.conflict('the node has no disk budget yet (no heartbeat): pass target_mb', {
         reason: 'no_budget',
@@ -1191,11 +1197,14 @@ export class NodeService {
   }
 
   /**
-   * `PATCH /nodes/:id` (task 131): labels, taints, capacity, work windows, name and resource settings. Resource keys
-   * are merged; a key set to null returns to its default. The per-run ceiling must fit the allocatable budget.
+   * `PATCH /nodes/:id` (tasks 131, VM-134): name, labels, taints, capacity, work windows, resource settings and the
+   * flat `settings` map of catalog keys (`NODE_SETTINGS`; resource/capacity/label keys go to their own fields).
+   * Resource and settings keys are merged; a key set to null returns to its default. Values are checked against the
+   * catalog and the detected totals (task 224 pattern); every change is audited as `node.updated` with its fields.
    */
-  patch(ref: string, input: NodePatch, ifMatch?: number[]): Node {
+  patch(ref: string, rawInput: NodePatch, ifMatch?: number[]): Node {
     const node = checkVersion(this.load(ref), ifMatch);
+    const input = routeSettings(rawInput);
     const patch: NodeUpdate = {};
     if (input.name !== undefined && input.name !== node.name) {
       if (this.repos.nodes.getByName(input.name)) throw HttpError.conflict(`node name ${input.name} is taken`);
@@ -1205,6 +1214,7 @@ export class NodeService {
     if (input.taints !== undefined) patch.taints = input.taints;
     if (input.work_windows !== undefined) patch.work_windows = input.work_windows;
     if (input.capacity !== undefined) patch.capacity = { ...node.capacity, ...input.capacity };
+    let resources = node.resources;
     if (input.resources !== undefined) {
       const merged: Record<string, Record<string, number>> = structuredClone(node.resources) as never;
       for (const section of ['allocatable', 'reserve', 'limits_per_run_max'] as const) {
@@ -1246,6 +1256,46 @@ export class NodeService {
         }
       }
       patch.resources = parsed.data;
+      resources = parsed.data;
+    }
+    if (input.settings !== undefined) {
+      const merged: Record<string, unknown> = { ...node.settings };
+      for (const [k, v] of Object.entries(input.settings)) {
+        if (v === null) delete merged[k];
+        else merged[k] = v;
+      }
+      const parsed = NodeSettings.safeParse(merged);
+      if (!parsed.success) {
+        throw HttpError.badRequest(parsed.error.issues[0]?.message ?? 'invalid node settings', {
+          issues: parsed.error.issues.map((i) => ({ path: ['settings', ...i.path].join('.'), message: i.message })),
+        });
+      }
+      const cross = nodeSettingsProblems(parsed.data)[0];
+      if (cross) throw HttpError.badRequest(cross);
+      // Against the node's own ceilings and detected totals (task 224 pattern): only keys this patch sets.
+      const eff = effectiveNodeResources(resources, node.last_heartbeat, parsed.data);
+      for (const k of ['cpus', 'memory_mb'] as const) {
+        const want = input.settings[`per_run_default.${k}`];
+        const max = eff.limits_per_run_max[k];
+        if (typeof want === 'number' && max !== null && want > max) {
+          throw HttpError.badRequest(`per_run_default.${k} (${want}) exceeds the per-run max (${max})`);
+        }
+      }
+      const dind = input.settings['runtime.docker_in_run_max_mb'];
+      if (typeof dind === 'number' && eff.allocatable.memory_mb !== null && dind > eff.allocatable.memory_mb) {
+        throw HttpError.badRequest(
+          `runtime.docker_in_run_max_mb (${dind}) exceeds allocatable.memory_mb (${eff.allocatable.memory_mb})`,
+        );
+      }
+      for (const k of ['images', 'caches'] as const) {
+        const want = input.settings[`disk.${k}_budget_gb`];
+        if (typeof want === 'number' && eff.allocatable.disk_gb !== null && want > eff.allocatable.disk_gb) {
+          throw HttpError.badRequest(
+            `disk.${k}_budget_gb (${want}) exceeds allocatable.disk_gb (${eff.allocatable.disk_gb})`,
+          );
+        }
+      }
+      patch.settings = parsed.data;
     }
     const updated = this.repos.nodes.update(node.id, patch) ?? node;
     if (patch.name !== undefined) {
@@ -1255,6 +1305,16 @@ export class NodeService {
         node_id: node.id,
         summary: `node renamed ${node.name} → ${updated.name}`,
         data: { node_id: node.id, from: node.name, name: updated.name },
+      });
+    }
+    const changes = settingChanges(node, updated);
+    if (Object.keys(changes).length > 0) {
+      this.opts.events?.publish({
+        type: 'node.updated',
+        actor: 'owner',
+        node_id: node.id,
+        summary: `node ${updated.name} settings: ${Object.keys(changes).join(', ')}`,
+        data: { node_id: node.id, fields: Object.keys(changes), changes } as unknown as JsonObject,
       });
     }
     return updated;
@@ -1540,9 +1600,14 @@ export class NodeService {
     }
     // Node-local account logins (task 41): `accounts/<id>/` on the node → `account.nodes`.
     if (Array.isArray(heartbeat.accounts)) this.opts.accounts?.syncNodeLogins(nodeId, heartbeat.accounts);
-    if (this.disk) {
+    if (this.disk || this.updates) {
       const fresh = this.repos.nodes.get(nodeId);
-      if (fresh) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);
+      if (fresh && this.disk) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);
+      try {
+        if (fresh) this.updates?.onHeartbeat(fresh);
+      } catch {
+        // a report problem must not break the heartbeat
+      }
     }
     if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {
@@ -1661,4 +1726,71 @@ export class NodeService {
  */
 export function isCompatibleProtocol(proto: number): boolean {
   return proto === PROTOCOL_VERSION || proto === PROTOCOL_VERSION - 1;
+}
+
+type PatchInput = Omit<NodePatch, 'settings' | 'resources' | 'capacity'> & {
+  resources?: {
+    allocatable?: Record<string, number | null>;
+    reserve?: Record<string, number | null>;
+    limits_per_run_max?: Record<string, number | null>;
+  };
+  capacity?: Partial<Node['capacity']>;
+  settings?: Record<string, unknown>;
+};
+
+/**
+ * Splits the flat `settings` map of a patch (task VM-134) into the node fields its keys live in: `reserve.*`,
+ * `allocatable.*` and `per_run_max.*` → `resources`, capacity keys → `capacity` (null = the default), labels/taints/
+ * work windows → their fields; the rest stays in `settings`. Each value is checked against the catalog (400).
+ */
+export function routeSettings(input: NodePatch): PatchInput {
+  const { settings, ...rest } = input as NodePatch & { settings?: Record<string, unknown> };
+  const out = structuredClone(rest) as PatchInput;
+  if (!settings) return out;
+  const stored: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(settings)) {
+    const meta = nodeSettingMeta(key);
+    const problem = meta ? nodeSettingIssue(key, value) : `${key} is not a node setting`;
+    if (problem) throw HttpError.badRequest(problem, { issues: [{ path: `settings.${key}`, message: problem }] });
+    switch (meta!.storage) {
+      case 'resource': {
+        const [section, k] = key.split('.') as [string, string];
+        const target = section === 'per_run_max' ? 'limits_per_run_max' : (section as 'reserve' | 'allocatable');
+        out.resources ??= {};
+        (out.resources[target] ??= {})[k] = value as number | null;
+        break;
+      }
+      case 'capacity':
+        (out.capacity ??= {})[key as 'max_runs'] = (value ?? meta!.default) as number;
+        break;
+      case 'node':
+        if (key === 'labels') out.labels = (value ?? {}) as Record<string, string>;
+        else if (key === 'taints') out.taints = (value ?? []) as string[];
+        else out.work_windows = (value ?? []) as string[];
+        break;
+      default:
+        stored[key] = value;
+    }
+  }
+  if (Object.keys(stored).length) out.settings = { ...(out.settings ?? {}), ...stored };
+  return out;
+}
+
+/** Effective settings that a patch changed, key → from/to (the `node.updated` audit, task VM-134). */
+function settingChanges(before: Node, after: Node): Record<string, { from: unknown; to: unknown }> {
+  const out: Record<string, { from: unknown; to: unknown }> = {};
+  const [effA, effB] = [before.effective_settings ?? {}, after.effective_settings ?? {}];
+  for (const k of new Set([...Object.keys(effA), ...Object.keys(effB)])) {
+    if (k === 'status') continue;
+    if (JSON.stringify(effA[k]) !== JSON.stringify(effB[k])) out[k] = { from: effA[k] ?? null, to: effB[k] ?? null };
+  }
+  // A setting set to its default value changes nothing effective but is still the owner's edit.
+  const [setA, setB] = [before.settings ?? {}, after.settings ?? {}];
+  for (const k of new Set([...Object.keys(setA), ...Object.keys(setB)])) {
+    if (!(k in out) && JSON.stringify(setA[k]) !== JSON.stringify(setB[k])) {
+      out[k] = { from: setA[k] ?? null, to: setB[k] ?? null };
+    }
+  }
+  if (before.name !== after.name) out.name = { from: before.name, to: after.name };
+  return out;
 }

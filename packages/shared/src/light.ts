@@ -17,6 +17,14 @@ export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
 export { reserveExplanation } from './schemas/node-reserve.js';
 export {
+  NODE_SETTINGS,
+  NODE_SETTING_GROUPS,
+  formatNodeSetting,
+  nodeSettingDefaultText,
+  nodeSettingMeta,
+  parseNodeSettingText,
+} from './schemas/node-settings-meta.js';
+export {
   ATTACHMENT_IMAGE_TYPES,
   ATTACHMENT_MAX_FILES,
   ATTACHMENT_TOTAL_MAX_MB,

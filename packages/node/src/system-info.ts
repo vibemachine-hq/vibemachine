@@ -6,7 +6,7 @@
  */
 import { existsSync } from 'node:fs';
 import { arch, cpus, hostname, networkInterfaces, release, uptime } from 'node:os';
-import { PROTOCOL_VERSION, VERSION, type NodeSystemInfo } from '@vibem/shared';
+import { PROTOCOL_VERSION, VERSION, type NodeOsUpdates, type NodeSystemInfo } from '@vibem/shared';
 import type { MetricsProbe } from './metrics.js';
 
 const MB = 1024 * 1024;
@@ -32,6 +32,8 @@ export interface SystemInfoSources {
   dockerInfo: () => Promise<Record<string, unknown> | null>;
   masterUrl?: string | null;
   dataDir?: string | null;
+  /** Pending OS updates of the host (task VM-37): the last result of the update checker, null before the first. */
+  updates?: () => NodeOsUpdates | null;
   /** The host runtime mode (`root`, `sudo`, `off: <why>`); the node never runs sudo just to find out. */
   hostRuntime?: string | null;
   /** OS facts (tests). */
@@ -139,5 +141,6 @@ export async function collectSystemInfo(src: SystemInfoSources): Promise<NodeSys
     },
     network: { addresses, master_url: safeUrl(src.masterUrl) },
     vibem: { version: VERSION, protocol: PROTOCOL_VERSION, data_dir: src.dataDir ?? null },
+    ...((u) => (u ? { updates: u } : {}))(src.updates?.() ?? null),
   };
 }

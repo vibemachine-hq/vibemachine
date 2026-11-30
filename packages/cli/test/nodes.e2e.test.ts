@@ -159,6 +159,45 @@ describe('vibem node', () => {
       );
       expect((await vibem(['node', 'set', 'pi-5', '--max-runs', '-1'])).code).toBe(2);
       expect((await vibem(['node', 'set', 'pi-5'])).code).toBe(2);
+      // Task VM-134: any node setting with --set key=value; lists comma-separated; "default" resets.
+      const knobs = await vibem([
+        'node',
+        'set',
+        'pi-5',
+        '--set',
+        'runs.swap_mb=512',
+        '--set',
+        'runtime.allowed_modes=dev,test',
+        '--set',
+        'runtime.docker_in_run=off',
+      ]);
+      expect(knobs.code, knobs.err.join('\n')).toBe(0);
+      expect(knobs.out.slice(1)).toEqual([
+        '  runs.swap_mb = 512 MB',
+        '  runtime.allowed_modes = dev, test',
+        '  runtime.docker_in_run = no',
+      ]);
+      const settings = await vibem(['node', 'settings', 'pi-5']);
+      expect(settings.out).toContain('resources:');
+      expect(settings.out).toContain('  runs.swap_mb  512 MB  set  default 0 MB');
+      expect(settings.out).toContain('  runs.cpu_shares  256  default 256');
+      expect(settings.out).toContain('  maintenance.prune_window  —  default by hand');
+      expect((await vibem(['node', 'set', 'pi-5', '--set', 'runs.swap_mb=default'])).out[1]).toBe(
+        '  runs.swap_mb = 0 MB',
+      );
+      const unknown = await vibem(['node', 'set', 'pi-5', '--set', 'nope=1']);
+      expect(unknown.code).toBe(2);
+      expect(unknown.err.join('\n')).toContain('unknown node setting nope');
+      const refused = await vibem(['node', 'set', 'pi-5', '--set', 'runs.oom_score_adj=2000']);
+      expect(refused.code).toBe(1);
+      expect(refused.err.join('\n')).toContain('runs.oom_score_adj must be at most 1000');
+      // --help lists every knob with its default.
+      const help = await vibem(['node', 'set', '--help']);
+      const text = help.out.join('\n');
+      for (const k of ['runtime.network_ceiling', 'max_runs_per_mode.terminal', 'maintenance.auto_update', 'status']) {
+        expect(text).toContain(`    ${k}  (`);
+      }
+      expect(text).toContain('runtime.network_ceiling  (full|allowlist|none; default full)');
       const json = await vibem(['node', 'ls', '--json']);
       expect((JSON.parse(json.out.join('\n')) as { items: { name: string }[] }).items[0]?.name).toBe('pi-5');
       expect((await vibem(['node', 'show', 'nope'])).code).toBe(1);

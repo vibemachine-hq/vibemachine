@@ -117,6 +117,12 @@ export const RunStamps = named(
      * short (`memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB`). Absent when it fitted.
      */
     overcommit: z.string().nullable().optional(),
+    /**
+     * What the node's settings capped or changed for this run (task VM-134: node settings are a ceiling): per-run max,
+     * network ceiling, Docker-in-run, device/GPU passthrough (`network full narrowed to allowlist by pi-1's ceiling`).
+     * Absent when nothing was capped.
+     */
+    node_caps: z.array(z.string()).optional(),
   }),
   'What shaped a run (SPEC §17.7)',
 );

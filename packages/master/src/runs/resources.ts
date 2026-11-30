@@ -4,7 +4,7 @@
  * node's other active runs, the request as a floor; a configured limit above the per-run max is capped with a note,
  * never left waiting. Placement packs runs by their requests against the node's allocatable.
  */
-import { RUN_REQUEST_FALLBACK, type Config, type Node, type Run, type RunResources } from '@vibem/shared';
+import { nodeSetting, RUN_REQUEST_FALLBACK, type Config, type Node, type Run, type RunResources } from '@vibem/shared';
 
 const KEYS = ['cpus', 'memory_mb', 'pids', 'disk_gb'] as const;
 type Key = (typeof KEYS)[number];
@@ -59,7 +59,7 @@ export function requestedBy(runs: readonly Pick<Run, 'resources'>[]): Record<Key
  * never exceed the limit. `notes` say what was capped or shared (run log, `resources.notes`).
  */
 export function resolveRunResources(
-  node: Pick<Node, 'name' | 'effective_resources'>,
+  node: Pick<Node, 'name' | 'effective_resources'> & Partial<Pick<Node, 'settings'>>,
   wanted: WantedResources,
   active: readonly Pick<Run, 'resources'>[] = [],
 ): RunResources {
@@ -71,9 +71,14 @@ export function resolveRunResources(
     const want = wanted.limits[k];
     const m = max[k];
     if (want === null) {
-      auto.push(k as 'cpus' | 'memory_mb');
-      limits[k] = m ?? AUTO_LIMIT_UNKNOWN_NODE[k as 'cpus' | 'memory_mb'];
-      if (m === null) notes.push(`${LABEL[k]}: ${node.name} reports no per-run max yet, so ${fmt(k, limits[k]!)}`);
+      const key = k as 'cpus' | 'memory_mb';
+      auto.push(key);
+      // The node's per-run default (task VM-134), never above its per-run max.
+      const preset = nodeSetting(node.settings, `per_run_default.${key}`);
+      limits[k] = preset !== null ? (m === null ? preset : Math.min(preset, m)) : (m ?? AUTO_LIMIT_UNKNOWN_NODE[key]);
+      if (preset === null && m === null) {
+        notes.push(`${LABEL[k]}: ${node.name} reports no per-run max yet, so ${fmt(k, limits[k]!)}`);
+      }
     } else if (m !== null && want > m) {
       limits[k] = m;
       notes.push(`${LABEL[k]} limit ${fmt(k, want)} capped at ${node.name}'s per-run max ${fmt(k, m)}`);
@@ -116,7 +121,7 @@ export function resolveRunResources(
  * checked.
  */
 export function resourceRefusal(
-  node: Pick<Node, 'name' | 'effective_resources'>,
+  node: Pick<Node, 'name' | 'effective_resources'> & Partial<Pick<Node, 'settings'>>,
   wanted: WantedResources,
   active: readonly Pick<Run, 'resources'>[],
   /** The owner starts it anyway (task VM-177): only the per-run max refuses, not the requests sum. */

@@ -742,7 +742,20 @@ export const NodeRunStartMessage = z.object({
       pids: z.int().min(16),
       /** Hard quota of the container layer where the storage driver supports it (task 256); older masters send none. */
       disk_gb: z.number().positive().optional(),
+      /**
+       * The node's run pressure settings (task VM-134; absent = the defaults of task VM-130): swap on top of the memory
+       * limit, `memory.high` share of the limit (100 = off), OOM score adjustment, CPU weight (Docker CpuShares).
+       */
+      swap_mb: z.int().min(0).optional(),
+      memory_high_pct: z.int().min(50).max(100).optional(),
+      oom_score_adj: z.int().min(0).max(1000).optional(),
+      cpu_shares: z.int().min(2).max(1024).optional(),
     }),
+    /** Run image of this node's settings (`runtime.run_image`, task VM-134) instead of the node's own; absent = own. */
+    image: z.string().min(1).max(255).optional(),
+    /** DNS servers and `host:ip` entries of run containers (node settings `runtime.dns`/`runtime.extra_hosts`). */
+    dns: z.array(z.string().max(64)).max(5).optional(),
+    extra_hosts: z.array(z.string().max(300)).max(50).optional(),
     network: z.object({
       policy: z.enum(['full', 'allowlist', 'none']),
       allow: z.array(z.string().max(255)).max(500),

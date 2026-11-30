@@ -35,6 +35,8 @@ export interface RuntimeLimits {
   memoryHighMb?: number;
   oomScoreAdj?: number;
   cpuShares?: number;
+  /** Swap on top of `memoryMb` (node setting `runs.swap_mb`, task VM-134); absent/0 = no swap. */
+  swapMb?: number;
 }
 
 export interface RuntimeSpec {
@@ -75,6 +77,10 @@ export interface RuntimeSpec {
    * privileges (no `no-new-privileges`), so a root shell exec'd into it can run apt, dpkg and su. Never for agent runs.
    */
   rootShell?: boolean;
+  /** DNS servers of the instance (node setting `runtime.dns`, task VM-134); absent = the runtime's default. */
+  dns?: readonly string[];
+  /** `host:ip` entries for the instance's `/etc/hosts` (node setting `runtime.extra_hosts`, task VM-134). */
+  extraHosts?: readonly string[];
   /** Network: `bridge` (default), `none`, or a named network (per-run network policy, SPEC §17.26). Never `host`. */
   network?: string;
   /**
