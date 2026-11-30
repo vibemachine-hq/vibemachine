@@ -273,6 +273,14 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   (organisation/user owning project repos, default the admin token's user) and an admin token stored in the vault
   (secret `GITEA_ADMIN_TOKEN`, name configurable via `VIBEM_GITEA_TOKEN_SECRET`; read on every call, so it can be set
   after startup). Without a URL there is no provider and repo creation fails with a clear error.
+  **Token modes (task VM-64):** the provider asks `GET /user` which role the token's user has (cached until the next
+  check). `admin` (a site admin): everything below, incl. machine accounts and per-run tokens. `regular` (a normal
+  user, token scopes `write:repository` + `write:user`, plus `write:organization` when the owner is an organisation it
+  owns; never `write:admin`): repo creation for the token user or an organisation it may create repos in, branch
+  protection (push/merge whitelist = the token user), post-run merges and seeding work; per-run tokens do not
+  (`capabilities.scoped_tokens` false, `issueScopedToken` → 403 `unauthorized` naming regular mode; revoking is a
+  no-op), so runs get no Gitea credential until run access without machine accounts exists (VM-146). `check()` is ok
+  in both modes and reports `mode` and the degraded features; Settings › Git shows them.
   Remote names: `<slug>-<repo name>` under the owner (e.g. `sync-music-code`), lowercased, `[a-z0-9_.-]`, ≤ 100
   chars (a hash suffix keeps cut names distinct). `<slug>-<repo>` is ambiguous (project `a-b` + repo `c` and project
   `a` + repo `b-c`), so when the name is already taken in the provider the remote becomes

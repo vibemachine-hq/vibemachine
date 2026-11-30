@@ -446,6 +446,7 @@ export class GitProviderService implements ProjectGit {
       version: status.version ?? null,
       error: status.error ?? null,
       capabilities: entry.capabilities,
+      ...(status.mode ? { mode: status.mode, degraded: status.degraded ?? [] } : {}),
     };
   }
 

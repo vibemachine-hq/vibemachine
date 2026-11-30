@@ -162,13 +162,11 @@ describe('GiteaProvider (task 14)', () => {
     await expect(provider(fetchFn, 'ghost').getRepo('x')).rejects.toMatchObject({ code: 'not_found' });
   });
 
-  it('fails clearly without a token, with a non-admin token or when unreachable, never echoing the token', async () => {
+  it('fails clearly without a token or when unreachable, never echoing the token', async () => {
     const { fetchFn } = scripted(base);
     await expect(provider(fetchFn, 'vibem', null).getRepo('x')).rejects.toMatchObject({
       code: 'not_configured',
     });
-    const nonAdmin = scripted({ 'GET /user': () => [200, { login: 'u', is_admin: false }] });
-    await expect(provider(nonAdmin.fetchFn, null).getRepo('x')).rejects.toMatchObject({ code: 'unauthorized' });
     const refused = scripted({ 'GET /orgs/vibem': () => [401, { message: 'token is required' }] });
     const err = await provider(refused.fetchFn)
       .getRepo('x')
@@ -191,6 +189,8 @@ describe('GiteaProvider (task 14)', () => {
       url: 'http://gitea:3000',
       version: '1.22.3',
       owner: 'vibem',
+      mode: 'admin',
+      degraded: [],
     });
     const down: FetchLike = () => Promise.reject(new TypeError('fetch failed'));
     const status = await provider(down).check();
@@ -311,6 +311,76 @@ describe('GiteaProvider (task 14)', () => {
   it('rejects a non-http URL', () => {
     expect(() => new GiteaProvider({ url: 'ftp://x', token: () => 't' })).toThrow(GitProviderError);
     expect(() => new GiteaProvider({ url: 'not a url', token: () => 't' })).toThrow(GitProviderError);
+  });
+});
+
+describe('GiteaProvider regular mode: a non-admin token (VM-64)', () => {
+  const regular = (extra: Record<string, (c: Call) => [number, unknown?]> = {}) =>
+    scripted({
+      'GET /version': () => [200, { version: '1.22.3' }],
+      'GET /user': () => [200, { login: 'dev', is_admin: false }],
+      'GET /orgs/dev': () => [404, { message: 'not found' }],
+      'GET /users/dev': () => [200, { login: 'dev' }],
+      ...extra,
+    });
+
+  it('check() is ok, reports regular mode and what is degraded; capabilities drop per-run tokens', async () => {
+    const { fetchFn } = regular();
+    const p = provider(fetchFn, null);
+    const status = await p.check();
+    expect(status).toMatchObject({ ok: true, mode: 'regular', owner: 'dev', version: '1.22.3' });
+    expect(status.degraded?.join(' ')).toMatch(/per-run Gitea tokens/);
+    expect(p.capabilities).toMatchObject({ repos: true, scopedTokens: false, branchProtection: true, merge: true });
+    const admin = provider(scripted(base).fetchFn);
+    expect(await admin.check()).toMatchObject({ ok: true, mode: 'admin', degraded: [] });
+    expect(admin.capabilities.scopedTokens).toBe(true);
+  });
+
+  it('a token that loses admin rights is noticed on the next check', async () => {
+    let isAdmin = true;
+    const { fetchFn } = scripted({ ...base, 'GET /user': () => [200, { login: 'admin', is_admin: isAdmin }] });
+    const p = provider(fetchFn);
+    expect((await p.check()).mode).toBe('admin');
+    isAdmin = false;
+    expect((await p.check()).mode).toBe('regular');
+    expect(p.capabilities.scopedTokens).toBe(false);
+  });
+
+  it('creates repos for the token user, protects branches for it and merges through a pull request', async () => {
+    const { calls, fetchFn } = regular({
+      'POST /user/repos': (c) => [201, repoJson('dev', (c.body as { name: string }).name)],
+      'GET /repos/dev/p-code/branch_protections': () => [200, []],
+      'POST /repos/dev/p-code/branch_protections': () => [201, {}],
+      'GET /repos/dev/p-code/branches/main': () => [200, { commit: { id: 'b1' } }],
+      'GET /repos/dev/p-code/branches/vibem%2Frun-1': () => [200, { commit: { id: 'h1' } }],
+      'POST /repos/dev/p-code/pulls': () => [201, { number: 7 }],
+      'GET /repos/dev/p-code/pulls/7/commits': () => [200, [{ sha: 'h1' }]],
+      'POST /repos/dev/p-code/pulls/7/merge': () => [200],
+    });
+    const p = provider(fetchFn, null);
+    expect(await p.createRepo({ name: 'p-code' })).toMatchObject({ fullName: 'dev/p-code' });
+    await p.protectBranches({ repo: 'p-code', branches: ['main'] });
+    const rule = calls.find((c) => c.method === 'POST' && c.path.endsWith('/branch_protections'))?.body;
+    expect(rule).toMatchObject({ push_whitelist_usernames: ['dev'], merge_whitelist_usernames: ['dev'] });
+    expect(await p.mergeBranch({ repo: 'p-code', head: 'vibem/run-1', base: 'main', title: 'm' })).toMatchObject({
+      status: 'fast_forward',
+    });
+    expect(calls.some((c) => c.path.startsWith('/admin/'))).toBe(false);
+  });
+
+  it('refuses admin-only operations clearly and never calls the admin API', async () => {
+    const { calls, fetchFn } = regular({ 'GET /users/someone': () => [200, { login: 'someone' }] });
+    const p = provider(fetchFn, null);
+    await expect(
+      p.issueScopedToken({ principal: 'shop', repos: [{ name: 'shop-code', access: 'read' }], tokenName: 'run-1' }),
+    ).rejects.toMatchObject({ code: 'unauthorized', message: expect.stringMatching(/site-admin token.*regular mode/) });
+    await p.revokeScopedTokens('shop', ['run-1']);
+    expect(await p.revokePrincipal('shop')).toBe(false);
+    await expect(provider(fetchFn, 'someone').createRepo({ name: 'x' })).rejects.toMatchObject({
+      code: 'unauthorized',
+      message: expect.stringContaining('creating repos for the user someone'),
+    });
+    expect(calls.some((c) => c.path.startsWith('/admin/') || c.method !== 'GET')).toBe(false);
   });
 });
 

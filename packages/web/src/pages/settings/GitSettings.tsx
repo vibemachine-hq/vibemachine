@@ -30,6 +30,13 @@ export const KNOWN_HOSTS_KEY = ['git', 'known-hosts'] as const;
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
+/** What the Gitea token modes mean (task VM-64). */
+export const MODE_HINT: Record<'admin' | 'regular', string> = {
+  admin: 'The token belongs to a Gitea site admin: per-project machine accounts and per-run tokens work.',
+  regular:
+    'The token belongs to a regular Gitea user: repos, branch protection and merges work; per-run tokens need an admin token.',
+};
+
 /** Badge labels of the capability flags, with what they mean for projects. */
 export const CAPABILITIES: { key: keyof GitProviderInfo['capabilities']; label: string; hint: string }[] = [
   { key: 'repos', label: 'Repo creation', hint: 'New projects get their repos created on the provider.' },
@@ -224,7 +231,7 @@ function ProvidersCard() {
                       {typeof t === 'string'
                         ? t
                         : t.ok
-                          ? `reachable${t.version ? ` · v${t.version}` : ''}`
+                          ? `reachable${t.version ? ` · v${t.version}` : ''}${t.mode ? ` · ${t.mode} token` : ''}`
                           : (t.error ?? 'unreachable')}
                     </span>
                   ) : null}
@@ -475,8 +482,23 @@ function ProviderCard() {
             {p.url ? <span className="font-mono text-[12px] [overflow-wrap:anywhere] text-tx2">{p.url}</span> : null}
             {p.owner ? <span className="text-[12px] text-tx3">{`owner ${p.owner}`}</span> : null}
             {p.version ? <span className="text-[12px] text-tx3">{`v${p.version}`}</span> : null}
+            {p.mode ? (
+              <Pill tone={p.mode === 'admin' ? 'tx3' : 'yellow'} title={MODE_HINT[p.mode]}>
+                {p.mode === 'admin' ? 'admin token' : 'regular token'}
+              </Pill>
+            ) : null}
           </div>
           {p.error ? <p className="text-red [overflow-wrap:anywhere]">{p.error}</p> : null}
+          {p.mode === 'regular' && p.degraded && p.degraded.length > 0 ? (
+            <div className="rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2" role="note">
+              <p className="font-[650] text-tx">Regular mode: the token&apos;s user is not a Gitea site admin</p>
+              <ul className="mt-1 list-disc pl-4 [overflow-wrap:anywhere]">
+                {p.degraded.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           <ul className="flex flex-wrap gap-1.5" aria-label="Capabilities">
             {CAPABILITIES.map((c) => {
               const on = p.capabilities[c.key];

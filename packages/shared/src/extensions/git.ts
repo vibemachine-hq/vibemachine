@@ -157,6 +157,13 @@ export interface GitProviderStatus {
   owner?: string;
   version?: string;
   error?: string;
+  /**
+   * Gitea (task VM-64): `admin` = the token's user is a site admin (machine accounts, per-run tokens); `regular` = a
+   * normal user token (repos, branch protection and merges work; per-run tokens do not, see `degraded`).
+   */
+  mode?: 'admin' | 'regular';
+  /** What does not work in this mode, in plain words (empty or absent = nothing). */
+  degraded?: string[];
 }
 
 export type GitProviderErrorCode =

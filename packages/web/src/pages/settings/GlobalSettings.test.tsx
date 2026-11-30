@@ -68,7 +68,7 @@ const tokens = [
   },
 ] as unknown as ApiToken[];
 
-function render(path: string) {
+function render(path: string, gitProvider?: Record<string, unknown>) {
   const c = new QueryClient();
   c.setQueryData(GLOBAL_CONFIG_KEY, doc);
   c.setQueryData(SECRETS_KEY, secrets);
@@ -294,6 +294,7 @@ function render(path: string) {
       changed_at: new Date().toISOString(),
     },
   ]);
+  if (gitProvider) c.setQueryData(GIT_PROVIDER_KEY, { ...c.getQueryData<object>(GIT_PROVIDER_KEY), ...gitProvider });
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -456,6 +457,32 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Accept new key');
     expect(html).toContain('new: SHA256:new');
     expect(html).toContain('Global overrides apply to every project'); // the config rows stay below
+    expect(html).not.toContain('Regular mode');
+  });
+
+  it('Git: a Gitea regular (non-admin) token shows its mode and what is degraded (VM-64)', () => {
+    const html = render('/settings?section=git', {
+      kind: 'gitea',
+      url: 'http://gitea.example.com',
+      owner: 'dev',
+      capabilities: {
+        repos: true,
+        scoped_tokens: false,
+        pull_requests: false,
+        branch_protection: true,
+        merge: true,
+        push_events: true,
+      },
+      mode: 'regular',
+      degraded: ['No per-run Gitea tokens: runs cannot clone or push repos of this provider.'],
+    });
+    expect(html).toContain('regular token');
+    expect(html).toContain('Regular mode: the token&#x27;s user is not a Gitea site admin');
+    expect(html).toContain('No per-run Gitea tokens: runs cannot clone or push repos of this provider.');
+    expect(html).toContain('Scoped tokens<span class="sr-only">(no)</span>');
+    const admin = render('/settings?section=git', { kind: 'gitea', mode: 'admin', degraded: [] });
+    expect(admin).toContain('admin token');
+    expect(admin).not.toContain('Regular mode');
   });
 
   it('MCP: server rows with kind, checks, tools, cost and the enable switch (task 138)', () => {

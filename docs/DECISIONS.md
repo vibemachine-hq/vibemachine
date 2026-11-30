@@ -1343,3 +1343,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `dedup_key` column: an episode is "the open health item with this key", so a master restart neither duplicates nor
   forgets it, and a session raising the same key gets the existing item. Self-test failures moved from type `node` to
   `health` and now resolve themselves on recovery; `node` stays for join/provisioning results.
+- **2026-11-30 — Gitea works with a regular user's token; per-run access is a separate step (task VM-64, part A).**
+  Only machine accounts and their tokens need a site admin, so the provider no longer refuses a non-admin token: it
+  detects the role (`GET /user` `is_admin`, re-read on every `check()` because the token can be rotated) and runs in
+  `regular` mode with repos, branch protection and merges on and `scopedTokens` off. Operations that need an admin
+  fail with a 403 naming the mode instead of half-working, revocations are no-ops (nothing was created), and
+  `check()` stays ok while listing what is degraded, so a regular token is a supported setup, not an error. How runs
+  reach provider repos without machine accounts (deploy keys vs. a master git proxy) is decided and built in VM-146;
+  until then runs of projects on a regular-mode provider get no Gitea credential.

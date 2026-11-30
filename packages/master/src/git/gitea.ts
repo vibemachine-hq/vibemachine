@@ -24,7 +24,10 @@ export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 export interface GiteaProviderOptions {
   /** Base URL of the Gitea server, e.g. `http://10.0.1.10:3000`. */
   url: string;
-  /** Admin token, read on every call (it lives in the vault and may be set or rotated after startup). */
+  /**
+   * API token, read on every call (it lives in the vault and may be set or rotated after startup). A site admin's
+   * token enables machine accounts and per-run tokens; a regular user's token works in `regular` mode (task VM-64).
+   */
   token: () => string | undefined;
   /** Organisation or user that owns project repos; default: the token's user. */
   owner?: string;
@@ -34,6 +37,17 @@ export interface GiteaProviderOptions {
   /** How long a pull request may stay unmergeable before `mergeBranch` calls it a conflict (default 10 s). */
   mergeCheckMs?: number;
 }
+
+/**
+ * What a regular (non-admin) token cannot do (task VM-64), shown by `check()` and Settings › Git. Runs then get no
+ * Gitea credential, so they cannot fetch or push this provider's repos until run access without machine accounts
+ * exists (VM-146).
+ */
+export const GITEA_REGULAR_DEGRADED = [
+  'No per-run Gitea tokens: machine accounts need a site-admin token, so runs cannot clone or push repos of this ' +
+    'provider (run access without admin rights: VM-146).',
+  'Repos are created only for the token user or an organisation it may create repos in.',
+];
 
 /** Token scopes per access level (Gitea ≥ 1.20 scope names). */
 const TOKEN_SCOPES: Record<RepoAccess, string[]> = {
@@ -71,6 +85,7 @@ interface RequestOpts {
 /** Gitea implementation of {@link GitProvider} over its REST API (`/api/v1`). */
 export class GiteaProvider implements GitProvider {
   readonly name = 'gitea';
+  /** `scopedTokens` follows the token's mode once it is known (admin: true, regular: false; task VM-64). */
   readonly capabilities = {
     repos: true,
     scopedTokens: true,
@@ -82,6 +97,7 @@ export class GiteaProvider implements GitProvider {
   private readonly fetchFn: FetchLike;
   private readonly timeoutMs: number;
   private ownerInfo: Promise<{ login: string; isOrg: boolean }> | undefined;
+  private identity: Promise<{ login: string; isAdmin: boolean }> | undefined;
 
   constructor(private readonly opts: GiteaProviderOptions) {
     let parsed: URL;
@@ -100,9 +116,14 @@ export class GiteaProvider implements GitProvider {
 
   async check(): Promise<GitProviderStatus> {
     const status: GitProviderStatus = { kind: 'gitea', ok: false, url: this.base };
+    // The token may have been rotated (another user, admin rights granted or taken): look again.
+    this.identity = undefined;
     try {
       const v = await this.request<{ version: string }>('GET', '/version');
       status.version = v.body?.version;
+      const me = await this.whoami();
+      status.mode = me.isAdmin ? 'admin' : 'regular';
+      status.degraded = me.isAdmin ? [] : [...GITEA_REGULAR_DEGRADED];
       const owner = await this.owner();
       status.owner = owner.login;
       status.ok = true;
@@ -123,6 +144,7 @@ export class GiteaProvider implements GitProvider {
   async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
     const owner = await this.owner();
     const me = await this.tokenUser();
+    if (!owner.isOrg && owner.login !== me) await this.requireAdmin(`creating repos for the user ${owner.login}`);
     const path = owner.isOrg
       ? `/orgs/${enc(owner.login)}/repos`
       : owner.login === me
@@ -219,6 +241,7 @@ export class GiteaProvider implements GitProvider {
   }
 
   async issueScopedToken(input: ScopedTokenInput): Promise<ScopedToken> {
+    await this.requireAdmin('per-run tokens (machine accounts)');
     const owner = await this.owner();
     const username = machineUsername(input.principal);
     // A fresh random password each time: it is used once to manage tokens (Gitea requires basic auth for that) and
@@ -412,6 +435,8 @@ export class GiteaProvider implements GitProvider {
 
   async revokeScopedTokens(principal: string, tokenNames: readonly string[]): Promise<void> {
     if (tokenNames.length === 0) return;
+    // Regular mode never creates machine accounts, so there is nothing to revoke (and no admin API to do it).
+    if (!(await this.whoami()).isAdmin) return;
     const username = machineUsername(principal);
     // Token management needs basic auth of the account: reset its password to a fresh random one (never stored).
     const password = `${randomBytes(24).toString('base64url')}aA1!`;
@@ -433,6 +458,7 @@ export class GiteaProvider implements GitProvider {
   }
 
   async revokePrincipal(principal: string): Promise<boolean> {
+    if (!(await this.whoami()).isAdmin) return false;
     const username = machineUsername(principal);
     const res = await this.request('DELETE', `/admin/users/${enc(username)}?purge=true`, { allow: [404] });
     return res.status !== 404;
@@ -475,10 +501,35 @@ export class GiteaProvider implements GitProvider {
     }
   }
 
+  /** The token's user (any role): repo owner by default, push/merge whitelist of protected branches. */
   private async tokenUser(): Promise<string> {
-    const me = await this.request<{ login: string; is_admin: boolean }>('GET', '/user');
-    if (!me.body?.is_admin) throw new GitProviderError('unauthorized', 'the Gitea token must belong to an admin');
-    return me.body.login;
+    return (await this.whoami()).login;
+  }
+
+  /**
+   * The token's user and whether it is a site admin (cached until the next `check()`; task VM-64). Also keeps
+   * `capabilities.scopedTokens` in line with the mode, so callers stop asking a regular token for per-run tokens.
+   */
+  private whoami(): Promise<{ login: string; isAdmin: boolean }> {
+    this.identity ??= (async () => {
+      const me = await this.request<{ login?: string; is_admin?: boolean }>('GET', '/user');
+      if (!me.body?.login) throw new GitProviderError('unavailable', 'Gitea did not name the token user');
+      const isAdmin = me.body.is_admin === true;
+      this.capabilities.scopedTokens = isAdmin;
+      return { login: me.body.login, isAdmin };
+    })();
+    this.identity.catch(() => (this.identity = undefined));
+    return this.identity;
+  }
+
+  /** Throws a clear `unauthorized` error in regular mode for operations that need a site admin. */
+  private async requireAdmin(what: string): Promise<void> {
+    if ((await this.whoami()).isAdmin) return;
+    throw new GitProviderError(
+      'unauthorized',
+      `${what} needs a Gitea site-admin token; this token's user is a regular user (regular mode, see Settings › Git)`,
+      403,
+    );
   }
 
   /** Resolves (and caches) the repo owner: configured org/user or the token's own user. */

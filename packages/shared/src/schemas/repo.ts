@@ -256,6 +256,13 @@ export const GitProviderInfo = named(
       /** Push events without polling (webhooks / own hooks). */
       push_events: z.boolean(),
     }),
+    /**
+     * Gitea token mode (task VM-64): `admin` (site admin: machine accounts and per-run tokens) or `regular` (a normal
+     * user token: repos, branch protection and merges; no per-run tokens). Absent for other providers.
+     */
+    mode: z.enum(['admin', 'regular']).optional(),
+    /** What does not work in this mode, in plain words. */
+    degraded: z.array(z.string()).optional(),
     /** Generic remotes are polled every this many minutes (0 = off). */
     poll_minutes: z.number(),
   }),
