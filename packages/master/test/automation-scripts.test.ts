@@ -65,7 +65,7 @@ function setup() {
       project: 'shop',
       name: 'deploy dev',
       when: { events: ['run.ended'], if: { 'data.run.mode': 'dev', 'data.run.status': 'succeeded' } },
-      then: { kind: 'script', command: 'scripts/deploy-dev.sh {{data.title}}', timeout_minutes: 5 },
+      then: { kind: 'script', command: 'scripts/deploy.sh {{data.title}}', timeout_minutes: 5 },
     },
     'owner',
   );
@@ -83,7 +83,7 @@ describe('script action (task 356)', () => {
         execution_id: expect.any(String),
         project_id: project.id,
         // No placeholder filling into a shell command.
-        command: 'scripts/deploy-dev.sh {{data.title}}',
+        command: 'scripts/deploy.sh {{data.title}}',
         timeout_s: 300,
         memory_mb: 1024,
       },

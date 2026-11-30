@@ -3,8 +3,6 @@
 **/*.tsbuildinfo
 .git
 .claude
-.legacyagent
-.taskmaster
 .data
 coverage
 logs

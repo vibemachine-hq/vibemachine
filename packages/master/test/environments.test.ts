@@ -79,7 +79,7 @@ describe('DeploymentService (task 160)', () => {
       {
         name: 'dev',
         url: 'http://shop.lan',
-        deploy: { kind: 'script', command: 'scripts/deploy-dev.sh' },
+        deploy: { kind: 'script', command: 'scripts/deploy.sh' },
         health: { url: 'http://shop.lan/health' },
       },
       'owner',
@@ -90,7 +90,7 @@ describe('DeploymentService (task 160)', () => {
     // One at a time.
     expect(() => h.service.deploy(env.id, 'owner')).toThrow(/has a deployment queued/);
     await h.service.runner()(h.ctx(d.id));
-    expect(h.executed).toEqual(['scripts/deploy-dev.sh']);
+    expect(h.executed).toEqual(['scripts/deploy.sh']);
     expect(h.service.deployment(d.id)).toMatchObject({ status: 'succeeded', commits: { app: 'abc123' } });
     expect(h.logs).toContain('health check passed: HTTP 200');
     // Duplicate names are refused; a deploy by name works for automations.

@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # Host settings for a compose master+node whose in-process node starts run containers (task 232). Sourced by
-# scripts/deploy-dev.sh and scripts/compose-smoke.sh.
+# scripts/compose-smoke.sh and deploy scripts (e.g. an operator's own dev-instance deploy).
 #
 #   compose_host_env <node-data-dir>      exports VIBEM_UID/VIBEM_GID (current user), VIBEM_DOCKER_GID (socket group)
 #                                         and VIBEM_NODE_DATA_DIR, and creates the node data dir (owned by the user)

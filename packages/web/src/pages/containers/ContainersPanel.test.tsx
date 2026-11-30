@@ -120,7 +120,7 @@ describe('containers panel (task 182)', () => {
           { ...data.containers[0] },
           {
             id: 'u1',
-            name: 'agentwebui',
+            name: 'other-app',
             image: 'node:22',
             state: 'running',
             status: 'Up 5 days',
@@ -148,9 +148,9 @@ describe('containers panel (task 182)', () => {
       error: null,
     });
     expect(html).toContain('Unmanaged (read-only) · 1');
-    expect(html).toContain('aria-label="Logs of agentwebui"');
-    expect(html).not.toContain('aria-label="Stop agentwebui"');
-    expect(html).not.toContain('aria-label="Remove agentwebui"');
+    expect(html).toContain('aria-label="Logs of other-app"');
+    expect(html).not.toContain('aria-label="Stop other-app"');
+    expect(html).not.toContain('aria-label="Remove other-app"');
     expect(html).toContain('reported');
   });
 

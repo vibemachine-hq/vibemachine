@@ -78,7 +78,7 @@ describe('trusted addresses auto-login', () => {
 
   it('a client outside the trusted networks must log in', async () => {
     await make();
-    for (const ip of ['10.0.1.43', '192.168.2.10', '8.8.8.8', '2001:db8::1', '127.0.0.1']) {
+    for (const ip of ['10.0.1.43', '10.0.2.10', '8.8.8.8', '2001:db8::1', '127.0.0.1']) {
       expect((await me(ip)).json(), ip).toMatchObject({ authenticated: false, via: null });
     }
   });

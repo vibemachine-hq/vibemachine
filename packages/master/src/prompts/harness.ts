@@ -1,6 +1,6 @@
 /**
- * Default harness prompts (SPEC §6.3 layer 1, task 44), seeded as global prompts so every mode has one. Ported and
- * condensed from LegacyAgent's session harness to the `vibem` protocol: no PROGRESS.md or control files — tasks,
+ * Default harness prompts (SPEC §6.3 layer 1, task 44), seeded as global prompts so every mode has one. Condensed
+ * from an earlier file-based session harness to the `vibem` protocol: no progress files or control files — tasks,
  * handoffs, assumptions, memory and the inbox live in VibeMachine, code in git. Stable text first (prompt caching);
  * the run's dynamic context (task, handoff, answers, memory) follows the project rules (§6.3 layers 2–4).
  * The prompt builder (task 142) turns these blocks into options; until then the owner edits the prompts directly

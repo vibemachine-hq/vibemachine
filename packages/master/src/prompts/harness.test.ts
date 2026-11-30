@@ -74,7 +74,7 @@ describe('harness prompts (task 44)', () => {
       expect(p, mode).toMatch(/pgrep -f/);
       expect(p, mode).toMatch(/memory limit/);
       expect(p, mode).toMatch(/tear test stacks down/);
-      expect(p, mode).not.toMatch(/PROGRESS\.md|\.legacyagent|Task Master/);
+      expect(p, mode).not.toMatch(/PROGRESS\.md|Task Master/);
     }
     expect(HARNESS_DEFAULTS.dev).toMatch(/tests covering your\s+change/);
     expect(HARNESS_DEFAULTS.dev).toMatch(/full quality gate once before you finish/);

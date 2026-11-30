@@ -1,8 +1,6 @@
 dist
 coverage
 pnpm-lock.yaml
-.taskmaster
-.legacyagent
 docs
 *.md
 .claude

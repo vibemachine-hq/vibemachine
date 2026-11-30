@@ -1,8 +1,8 @@
 /**
  * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; task 146
  * adds the controller skills (project-setup, roadmap-planning, project-config, inbox-triage, node-and-accounts,
- * troubleshoot-runs) and the run skills (ui-testing, merge-resolution, test-session), ported from LegacyAgent's skill
- * and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
+ * troubleshoot-runs) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
+ * skill and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
  * description is always in context, the body only when the agent opens the skill.
  */
 import { NODE_PROVISION } from '../nodes/provision-agent.js';

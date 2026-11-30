@@ -76,7 +76,7 @@ describe('vibem automation', () => {
       '--do',
       'script',
       '--command',
-      'scripts/deploy-dev.sh',
+      'scripts/deploy.sh',
       '--timeout',
       '20',
       '--memory',
@@ -86,12 +86,12 @@ describe('vibem automation', () => {
     const scriptRule = m.db.repos.automations.list().find((a) => a.name === 'deploy')!;
     expect(scriptRule.then).toEqual({
       kind: 'script',
-      command: 'scripts/deploy-dev.sh',
+      command: 'scripts/deploy.sh',
       timeout_minutes: 20,
       memory_mb: 2048,
     });
     expect((await vibem(['automation', 'show', scriptRule.id])).out.join('\n')).toContain(
-      'script `scripts/deploy-dev.sh`',
+      'script `scripts/deploy.sh`',
     );
     expect((await vibem(['automation', 'add', 'x', '--on', 'run.ended', '--do', 'script'])).code).toBe(2);
     await vibem(['automation', 'rm', scriptRule.id]);

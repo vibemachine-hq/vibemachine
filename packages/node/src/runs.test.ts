@@ -1889,7 +1889,7 @@ describe('automation scripts (task 356)', () => {
     id: SCRIPT,
     project_id: PROJECT,
     project_slug: 'alpha',
-    command: 'scripts/deploy-dev.sh --fast',
+    command: 'scripts/deploy.sh --fast',
     branch: `vibem/script-${SCRIPT}`,
     timeout_s: 60,
     resources: { mem_limit_mb: 512, cpus: 1, pids: 256 },
@@ -1903,7 +1903,7 @@ describe('automation scripts (task 356)', () => {
     expect(secretsAsked).toEqual([SCRIPT]);
     expect(prepared[0]).toMatchObject({ projectSlug: 'alpha', sessionId: SCRIPT, branch: `vibem/script-${SCRIPT}` });
     const started = runtime.started[0]!;
-    expect(started.argv).toEqual(['sh', '-c', 'scripts/deploy-dev.sh --fast']);
+    expect(started.argv).toEqual(['sh', '-c', 'scripts/deploy.sh --fast']);
     expect(started.image).toBe('vibemachine-run:dev');
     expect(started.cwd).toBe(`/work/${SCRIPT}`);
     expect(started.user).toBe('1000:1000');

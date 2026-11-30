@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import type { ActivityEvent, InboxItem, Project, Task, TaskBulkResult } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -368,11 +367,23 @@ describe('POST /tasks/bulk (task 19)', () => {
     expect((await call('POST', '/tasks/bulk', { ops: [{ op: 'delete', id: 'x' }] }, runToken('dev'))).status).toBe(403);
   });
 
-  it('imports the VibeMachine backlog (docs/tasks.yaml) with dependencies', async () => {
+  it('imports a 100-task backlog with backward and forward dependencies', async () => {
     const imp = mdb.repos.projects.create({ slug: 'vibe-import', name: 'Vibe Import', key_prefix: 'IMP' });
-    const fixture = JSON.parse(
-      readFileSync(new URL('../../test/fixtures/tasks-yaml-import.json', import.meta.url), 'utf8'),
-    ) as { ops: { ref: string; task: { title: string; depends_on?: string[] } }[] };
+    // A generated backlog shaped like a real import: milestones of 10 tasks, chains, fan-in and forward references.
+    const fixture = {
+      ops: Array.from({ length: 100 }, (_, i) => {
+        const deps = new Set<string>();
+        if (i % 10 !== 0) deps.add(`T-${i - 1}`);
+        if (i >= 10 && i % 7 === 0) deps.add(`T-${i - 10}`);
+        if (i % 10 === 5 && (i + 5) % 7 !== 0 && i + 5 < 100) deps.add(`T-${i + 5}`); // forward reference
+        const task: { title: string; depends_on?: string[]; status?: 'backlog' } = {
+          title: `[M${Math.floor(i / 10)}] Task ${i}`,
+        };
+        if (deps.size > 0) task.depends_on = [...deps];
+        if (i % 4 === 0) task.status = 'backlog';
+        return { ref: `T-${i}`, task };
+      }),
+    };
     const ops = fixture.ops.map((o) => ({ op: 'create', project_id: imp.id, ref: o.ref, task: o.task }));
     const res = await call<TaskBulkResult>('POST', '/tasks/bulk', { ops });
     expect(res.status).toBe(200);

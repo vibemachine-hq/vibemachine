@@ -5,7 +5,7 @@ export interface TextLimit {
 }
 
 /**
- * Text fallback for limits (SPEC §6.4, LegacyAgent's patterns + Codex/OpenAI wording). Call it **only** on error
+ * Text fallback for limits (SPEC §6.4, the predecessor harness's patterns + Codex/OpenAI wording). Call it **only** on error
  * messages (error results, API error events), never on the agent's own prose.
  */
 export function limitFromText(text: string, now: Date): TextLimit | null {
@@ -20,7 +20,7 @@ export function limitFromText(text: string, now: Date): TextLimit | null {
 }
 
 /**
- * Reset times in provider limit messages (SPEC §6.4, the text fallback of LegacyAgent's `seconds_until_reset`):
+ * Reset times in provider limit messages (SPEC §6.4, a text fallback for `seconds_until_reset`):
  * `Claude AI usage limit reached|1795609800` (epoch seconds), `resets 3:30pm`, `resets at 3pm (Europe/Lisbon)`,
  * `resets Mon 12:00am`, Codex's `try again at 3:05 PM` and `try again in 2 days 3 hours 5 minutes`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
  * to the next such moment after `now`.

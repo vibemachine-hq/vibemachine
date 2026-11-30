@@ -6,7 +6,7 @@ describe('repo remotes (task 235)', () => {
     for (const ok of [
       '',
       'https://gitea.lan:3000/org/repo.git',
-      'http://10.0.1.185:8085/o/r.git',
+      'https://gitea.example.com/o/r.git',
       'https://user@host/o/r.git',
       'ssh://git@gitea.example.com:2222/o/r.git',
       'git@github.com:o/r.git',

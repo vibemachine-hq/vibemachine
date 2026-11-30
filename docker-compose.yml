@@ -8,7 +8,7 @@ x-vibem-image: &vibem-image
   build:
     context: .
     dockerfile: images/vibemachine/Dockerfile
-    # Build stamp (task 371); scripts/deploy-dev.sh and compose-smoke.sh export them from git.
+    # Build stamp (task 371); deploy scripts and compose-smoke.sh export them from git.
     args:
       VIBEM_BUILD_COMMIT: ${VIBEM_BUILD_COMMIT:-}
       VIBEM_BUILD_DIRTY: ${VIBEM_BUILD_DIRTY:-}
@@ -57,7 +57,7 @@ services:
       VIBEM_GITEA_TOKEN_SECRET: ${VIBEM_GITEA_TOKEN_SECRET:-GITEA_ADMIN_TOKEN}
       # In-process node (master+node, task 232): its data dir (accounts, tools, workspaces, caches) is a host directory
       # bind-mounted at the identical path, because the Docker daemon resolves run-container bind mounts on the host.
-      # Create it before the first start, owned by VIBEM_UID:VIBEM_GID (scripts/deploy-dev.sh does).
+      # Create it before the first start, owned by VIBEM_UID:VIBEM_GID (a deploy script typically does).
       VIBEM_NODE_DATA: ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
       # URL run containers use to reach this master (VIBEM_API); the in-process node's own URL is loopback inside this
       # container, so set it to an address reachable from containers, e.g. "http://10.0.1.140:3100".

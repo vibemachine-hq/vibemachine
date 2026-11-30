@@ -18,7 +18,7 @@ describe('Add node dialog (task 422)', () => {
   it('warns when the line uses an address the master certificate does not cover (VM-81)', () => {
     const cert = ['localhost', '127.0.0.1', '172.20.0.2'];
     expect(certWarning('http://10.0.1.185:3200', cert)).toMatch(
-      /uses 192\.168\.1\.185, which is not in the master's certificate.*VIBEM_PUBLIC_HOSTS.*localhost, 127\.0\.0\.1/,
+      /uses 10\.0\.1\.185, which is not in the master's certificate.*VIBEM_PUBLIC_HOSTS.*localhost, 127\.0\.0\.1/,
     );
     expect(certWarning('http://10.0.1.185:3200', [...cert, '10.0.1.185'])).toBeNull();
     expect(certWarning('http://Vibem.LAN:3200', ['vibem.lan'])).toBeNull();

@@ -8,7 +8,7 @@ describe('deriveKeyPrefix', () => {
     ['syncmusic', 'SyncMusic', 'SM'],
     ['vibemachine', 'VibeMachine', 'VM'],
     ['vibemachine', undefined, 'VIB'],
-    ['legacyagent', 'legacyagent', 'AUT'],
+    ['autopilot', 'autopilot', 'AUT'],
     ['my-big-new-shiny-app', undefined, 'MBNS'],
     ['ab', undefined, 'AB'],
     ['3d-print', undefined, 'P3P'],

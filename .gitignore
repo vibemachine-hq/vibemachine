@@ -24,8 +24,7 @@ node_modules/
 # OS specific
 .DS_Store
 
-# LegacyAgent / VibeMachine local
-.legacyagent/
+# Local data and build output
 .data/
 dist/
 build/
