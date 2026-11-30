@@ -221,6 +221,39 @@ test('screen long chat opens at its newest message above the pinned composer (ta
   expect(w.problems, 'chat-long: errors').toEqual([]);
 });
 
+test('project header and tabs stay on screen while a tab scrolls (VM-71)', async ({ page }, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const main = page.locator('#main');
+  const head = page.getByTestId('project-head');
+  const tabs = page.getByRole('navigation', { name: 'Project sections' });
+  for (const path of [`chats/${chat.id}`, 'settings']) {
+    await page.goto(`${base()}/projects/shop/${path}`);
+    await settle(page);
+    expect(await main.evaluate((m) => m.scrollHeight > m.clientHeight * 1.5), `${path}: long enough to scroll`).toBe(
+      true,
+    );
+    // Scrolled to the middle and to the end: the header block sits at the top of main, the tabs fully visible.
+    for (const at of [0.5, 1]) {
+      await main.evaluate((m, f) => (m.scrollTop = (m.scrollHeight - m.clientHeight) * f), at);
+      await expect(tabs).toBeInViewport({ ratio: 1 });
+      const [h, m] = [await head.boundingBox(), await main.boundingBox()];
+      expect(Math.abs(h!.y - m!.y), `${path}: header at the top of main`).toBeLessThan(2);
+      // Exactly one scroller: neither the page nor the content box scrolls on its own beside main.
+      expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
+    }
+    // Phones: one compact row + tabs (≤ 120 px of the screen).
+    if (info.project.name === 'phone') expect((await head.boundingBox())!.height).toBeLessThan(120);
+    await page.screenshot({ path: join(SHOTS, info.project.name, `project-sticky-${path.split('/')[0]}.png`) });
+  }
+  // A chat still ends above its pinned composer with the header on top: switching tabs works from the scrolled page.
+  await tabs.getByRole('link', { name: /^Board/ }).click();
+  await expect(page).toHaveURL(/\/projects\/shop\/board/);
+  expect(w.problems).toEqual([]);
+});
+
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/controller`);

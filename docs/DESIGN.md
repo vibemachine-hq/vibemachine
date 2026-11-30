@@ -95,7 +95,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `KPI` | label, mono 24 px value, sub line |
 | `Segmented` | on_limit policy (wait/fallback/ask), view toggles |
 | `CommandPalette` | Ctrl K: modal over a scrim; groups "Actions" (verb + object, e.g. "Run now · SyncMusic · test") and "Jump to"; ↑↓/↵/Tab hints in the footer |
-| `ProjectTabs` | project header (name, status pill, Pause, Run now ▾) + tabs Controller · Board · Milestones · Runs · Chats · Workbench · Containers · Memory · Repos · Automations · Settings |
+| `ProjectTabs` | project header (name, status pill, Pause, Run now ▾) + tabs Controller · Board · Milestones · Runs · Chats · Workbench · Containers · Memory · Repos · Automations · Settings. Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of the page's scroll area, the tab content scrolls beneath it (no second scroller; chat composers stay pinned at the bottom). Phone: the sticky part is one row — name (truncated), status pill, Pause/Resume icon button, Run now ▾ — plus the tab row; the meta line, rename/pin and the scheduler line sit below the tabs and scroll away |
 | `SubTabs` | small pill tabs inside a page (Workbench Browser/Files/Terminal, prompt-builder modes dev/test/merge) |
 | `SettingsSubNav` | 150–200 px vertical list for settings sections (global and project); active item s3 |
 | `Dialog` | centered card on `--scrim` (dark `rgba(5,6,8,.62)`, light `rgba(20,23,28,.38)`), title + close, primary action bottom-right |

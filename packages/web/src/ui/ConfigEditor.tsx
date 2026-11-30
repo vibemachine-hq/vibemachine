@@ -332,7 +332,7 @@ export function ConfigSectionPanel({
           errors={editing.fieldErrors}
         />
       </Card>
-      <Card className="sticky top-0 max-lg:hidden">
+      <Card className="sticky top-[var(--vm-head,0px)] max-lg:hidden">
         <CardHeader title="Explain" />
         <ExplainPanel row={allRows.find((r) => r.path === editing.selected)} />
       </Card>

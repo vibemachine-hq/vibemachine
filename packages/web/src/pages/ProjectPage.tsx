@@ -6,11 +6,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Repo, Run } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
+import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
@@ -174,34 +175,39 @@ function ProjectView({
         : null;
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-      <ProjectHeader project={project} stats={stats} />
-      <nav
-        ref={navRef}
-        aria-label="Project sections"
-        className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}
-      >
-        {projectTabs(project.kind).map(({ tab: t, label }) => (
-          <NavLink
-            key={t.path}
-            to={`/projects/${encodeURIComponent(project.slug)}/${t.path}`}
-            aria-current={t === tab ? 'page' : undefined}
-            className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap ${
-              t === tab ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
-            }`}
+      <ProjectHeader
+        project={project}
+        stats={stats}
+        nav={
+          <nav
+            ref={navRef}
+            aria-label="Project sections"
+            className={`-mx-6 flex gap-1 overflow-x-auto border-b border-bd px-6 max-md:-mx-3 max-md:px-3 ${SCROLL_FADE}`}
           >
-            {label}
-            {count(t.path) ? (
-              <span
-                className={`ml-1.5 font-mono text-[11px] ${t.path === 'runs' ? 'text-green' : 'text-tx3'}`}
-                aria-label={t.path === 'runs' ? `(${count(t.path)})` : `(${count(t.path)} open)`}
+            {projectTabs(project.kind).map(({ tab: t, label }) => (
+              <NavLink
+                key={t.path}
+                to={`/projects/${encodeURIComponent(project.slug)}/${t.path}`}
+                aria-current={t === tab ? 'page' : undefined}
+                className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap ${
+                  t === tab ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
+                }`}
               >
-                {count(t.path)}
-              </span>
-            ) : null}
-            {t === tab && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />}
-          </NavLink>
-        ))}
-      </nav>
+                {label}
+                {count(t.path) ? (
+                  <span
+                    className={`ml-1.5 font-mono text-[11px] ${t.path === 'runs' ? 'text-green' : 'text-tx3'}`}
+                    aria-label={t.path === 'runs' ? `(${count(t.path)})` : `(${count(t.path)} open)`}
+                  >
+                    {count(t.path)}
+                  </span>
+                ) : null}
+                {t === tab && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />}
+              </NavLink>
+            ))}
+          </nav>
+        }
+      />
       {tab.path === 'board' ? (
         <BoardPage project={project} />
       ) : tab.path === 'milestones' ? (
@@ -242,9 +248,25 @@ function ProjectView({
   );
 }
 
-function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType<typeof useProjectStats> }) {
+/**
+ * Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of `#main` — still the page's only
+ * scroll container, so the chat's pinned composer, stick-to-bottom and the Board's fill height work as before — with
+ * the tab content scrolling beneath it. Phones keep one row (name, status, Pause, Run now) plus the tabs sticky; the
+ * meta line, rename/pin and the scheduler line follow below the tabs and scroll away.
+ */
+function ProjectHeader({
+  project,
+  stats,
+  nav,
+}: {
+  project: Project;
+  stats: ReturnType<typeof useProjectStats>;
+  nav: ReactNode;
+}) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const head = useStickyHead<HTMLDivElement>();
   const [editing, setEditing] = useState(false);
   const workshop = project.kind === 'workshop';
   const refresh = (p: Project) => {
@@ -267,68 +289,151 @@ function ProjectHeader({ project, stats }: { project: Project; stats: ReturnType
     },
   });
   const error = pause.error ?? run.error;
+  const title = editing ? (
+    <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
+  ) : (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <h1 title={project.name} className="line-clamp-2 min-w-0 text-[20px] leading-7 font-[650] break-words">
+        {project.name}
+      </h1>
+      <RenameAndPin project={project} onRename={() => setEditing(true)} />
+    </div>
+  );
+  const pills = (
+    <>
+      <KindPill kind={project.kind} />
+      <DormantPill project={project} />
+      <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
+        {[
+          project.slug,
+          workshop ? null : `prio ${project.priority}`,
+          workshop ? null : stats.milestone,
+          stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
+          workshop && project.dormant_since ? 'wakes on your next message' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
+      </span>
+    </>
+  );
+  const actions = (
+    <div className="flex shrink-0 items-center gap-2">
+      {workshop ? (
+        <PromoteButton project={project} onDone={refresh} />
+      ) : (
+        <>
+          {(project.status === 'active' || project.status === 'paused') && (
+            <button
+              type="button"
+              onClick={() => pause.mutate()}
+              disabled={pause.isPending}
+              title={project.status === 'paused' ? 'Resume the project' : 'Pause the project'}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:w-11 max-md:justify-center max-md:px-0"
+            >
+              {project.status === 'paused' ? (
+                <Play size={14} aria-hidden="true" />
+              ) : (
+                <Pause size={14} aria-hidden="true" />
+              )}
+              <span className="max-md:sr-only">{project.status === 'paused' ? 'Resume' : 'Pause'}</span>
+            </button>
+          )}
+          <RunNowButton disabled={project.status !== 'active' || run.isPending} onRun={(m) => run.mutate(m)} />
+        </>
+      )}
+    </div>
+  );
+  const scheduler = workshop ? null : <ProjectSchedulerLine projectId={project.id} />;
   return (
-    <header className="flex flex-col gap-2">
-      <div className="flex items-start gap-x-4 gap-y-2 max-md:flex-col">
-        <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 max-md:w-full">
+    <>
+      <div
+        ref={head}
+        data-testid="project-head"
+        className="sticky -top-5 z-20 -mx-6 -mt-5 flex flex-col gap-3 bg-bg px-6 pt-5 max-md:-mx-3 max-md:-top-3 max-md:-mt-3 max-md:gap-2 max-md:px-3 max-md:pt-3"
+      >
+        {phone ? (
+          // One row on phones: the name, its status and the actions.
+          <header className="flex min-w-0 items-center gap-2">
+            <h1 title={project.name} className="min-w-0 flex-1 truncate text-[17px] leading-6 font-[650]">
+              {project.name}
+            </h1>
+            <StatusPill status={project.status} />
+            {actions}
+          </header>
+        ) : (
+          <header className="flex flex-col gap-2">
+            <div className="flex items-start gap-x-4 gap-y-2">
+              <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+                {title}
+                <StatusPill status={project.status} />
+                {pills}
+              </div>
+              {actions}
+            </div>
+            {scheduler}
+          </header>
+        )}
+        {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+        {nav}
+      </div>
+      {phone ? (
+        <div className="flex min-w-0 flex-col gap-2">
           {editing ? (
-            <RenameForm project={project} onDone={() => setEditing(false)} onSaved={refresh} />
+            title
           ) : (
-            <div className="flex min-w-0 items-center gap-1.5">
-              <h1 title={project.name} className="line-clamp-2 min-w-0 text-[20px] leading-7 font-[650] break-words">
-                {project.name}
-              </h1>
-              <button
-                type="button"
-                aria-label="Rename project"
-                onClick={() => setEditing(true)}
-                className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx"
-              >
-                <Pencil size={14} />
-              </button>
-              <PinButton project={project} />
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <RenameAndPin project={project} onRename={() => setEditing(true)} />
+              {pills}
             </div>
           )}
-          <StatusPill status={project.status} />
-          <KindPill kind={project.kind} />
-          <DormantPill project={project} />
-          <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
-            {[
-              project.slug,
-              workshop ? null : `prio ${project.priority}`,
-              workshop ? null : stats.milestone,
-              stats.repos === null ? null : `${stats.repos} repo${stats.repos === 1 ? '' : 's'}`,
-              workshop && project.dormant_since ? 'wakes on your next message' : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </span>
+          {scheduler}
         </div>
-        <div className="flex shrink-0 items-center gap-2 max-md:w-full">
-          {workshop ? (
-            <PromoteButton project={project} onDone={refresh} />
-          ) : (
-            <>
-              {(project.status === 'active' || project.status === 'paused') && (
-                <button
-                  type="button"
-                  onClick={() => pause.mutate()}
-                  disabled={pause.isPending}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:flex-1 max-md:justify-center"
-                >
-                  {project.status === 'paused' ? <Play size={14} /> : <Pause size={14} />}
-                  {project.status === 'paused' ? 'Resume' : 'Pause'}
-                </button>
-              )}
-              <RunNowButton disabled={project.status !== 'active' || run.isPending} onRun={(m) => run.mutate(m)} />
-            </>
-          )}
-        </div>
-      </div>
-      {workshop ? null : <ProjectSchedulerLine projectId={project.id} />}
-      {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
-    </header>
+      ) : null}
+    </>
   );
+}
+
+function RenameAndPin({ project, onRename }: { project: Project; onRename: () => void }) {
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Rename project"
+        onClick={onRename}
+        className="flex size-8 shrink-0 items-center justify-center rounded-md text-tx3 hover:bg-s2 hover:text-tx max-md:size-11"
+      >
+        <Pencil size={14} />
+      </button>
+      <PinButton project={project} />
+    </>
+  );
+}
+
+/**
+ * Publishes the sticky block's height on `#main` (task VM-71): `scroll-padding-top` so scrolled-to elements land below
+ * it, and `--vm-head` for sticky elements inside the content (`top-[var(--vm-head)]`).
+ */
+function useStickyHead<T extends HTMLElement>() {
+  const ref = useRef<T | null>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const main = typeof document === 'undefined' ? null : document.getElementById('main');
+    if (!el || !main) return;
+    const set = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      main.style.setProperty('--vm-head', `${h}px`);
+      main.style.scrollPaddingTop = `${h}px`;
+    };
+    set();
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(set);
+    ro?.observe(el);
+    return () => {
+      ro?.disconnect();
+      main.style.removeProperty('--vm-head');
+      main.style.scrollPaddingTop = '';
+    };
+  }, []);
+  return ref;
 }
 
 /** Pin / unpin the project in the sidebar (task 539); archived and trashed projects cannot be pinned. */
@@ -344,7 +449,7 @@ function PinButton({ project }: { project: Project }) {
       aria-pressed={pinned}
       title={pinned ? 'Unpin from the sidebar' : 'Pin to the sidebar'}
       onClick={() => pins.toggle(project.id)}
-      className={`flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-s2 hover:text-tx ${
+      className={`flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-s2 hover:text-tx max-md:size-11 ${
         pinned ? 'text-ac' : 'text-tx3'
       }`}
     >
@@ -423,9 +528,11 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:flex-1 max-md:justify-center"
+        aria-label="Promote to product…"
+        className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 max-md:h-11"
       >
-        <ArrowUpRight size={14} aria-hidden="true" /> Promote to product…
+        <ArrowUpRight size={14} aria-hidden="true" /> <span className="max-md:hidden">Promote to product…</span>
+        <span className="md:hidden">Promote…</span>
       </button>
       {open ? (
         <Dialog
@@ -473,22 +580,19 @@ function RunNowButton({
     };
   }, [open]);
   return (
-    <div ref={box} className="relative max-md:flex-1">
+    <div ref={box} className="relative">
       <button
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
-        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
+        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold whitespace-nowrap text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11"
       >
         <Play size={14} /> Run now <ChevronDown size={14} />
       </button>
       {open && (
-        <div
-          role="menu"
-          className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl max-md:left-0 max-md:w-full"
-        >
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
           {RUN_MODES.map((m) => (
             <button
               key={m.label}
