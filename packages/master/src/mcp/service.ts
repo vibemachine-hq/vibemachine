@@ -134,6 +134,15 @@ export function mcpSecretRefs(servers: readonly Pick<McpServer, 'env' | 'headers
   return [...names].sort();
 }
 
+/** `values` with every `{{secret:from}}` reference pointing at `to` (secret rename, task VM-105). */
+export function renameMcpSecretRefs(values: Record<string, string>, from: string, to: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, v] of Object.entries(values)) {
+    out[key] = v.replace(MCP_SECRET_REF, (ref: string, name: string) => (name === from ? `{{secret:${to}}}` : ref));
+  }
+  return out;
+}
+
 /** Fields a built-in entry keeps (they describe what the run image ships). */
 const BUILTIN_FIXED = ['transport', 'command', 'args', 'url', 'install'] as const;
 

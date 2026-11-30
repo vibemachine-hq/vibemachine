@@ -4,6 +4,7 @@
  */
 import type { JsonObject } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { secretSettingPaths } from '../secrets/inline.js';
 
 export function renameInConfig(
   repos: Pick<Repositories, 'config' | 'projects'>,
@@ -41,4 +42,28 @@ export function swapInModeLists(key: string, from: string, to: string) {
     }
     return changed ? { ...layer, [key]: next } : null;
   };
+}
+
+/**
+ * A swap for secret-name settings (task VM-105): every `SECRET_SETTING_PATHS` value equal to `from` becomes `to`
+ * (Telegram/ntfy tokens, gate hook HMAC secrets). Only the affected maps are copied.
+ */
+export function swapSecretSettings(from: string, to: string) {
+  return (layer: JsonObject): JsonObject | null => {
+    let next: JsonObject | null = null;
+    for (const path of secretSettingPaths(layer)) {
+      const keys = path.split('.');
+      let node: unknown = next ?? layer;
+      for (const key of keys) node = (node as JsonObject)[key];
+      if (node !== from) continue;
+      next = setIn(next ?? layer, keys, to);
+    }
+    return next;
+  };
+}
+
+/** `doc` with `value` at `keys` (copies along the path; the original is untouched). */
+function setIn(doc: JsonObject, keys: readonly string[], value: string): JsonObject {
+  const [head, ...rest] = keys as [string, ...string[]];
+  return { ...doc, [head]: rest.length ? setIn(doc[head] as JsonObject, rest, value) : value };
 }

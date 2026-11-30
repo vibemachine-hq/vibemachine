@@ -101,6 +101,7 @@ import { registerConfigRoutes } from './api/config.js';
 import { registerPreferencesRoutes } from './api/preferences.js';
 import { PreferencesService } from './preferences/service.js';
 import { ConfigService, secretSettingPaths } from './config/index.js';
+import { renameInConfig, swapSecretSettings } from './config/rename-refs.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { WorkshopSleep } from './projects/workshop.js';
@@ -181,6 +182,7 @@ import {
   InlineSecrets,
   redactExceptSecretInputs,
   SECRET_INPUT_FIELDS,
+  secretRenamedTo,
   SecretVault,
   SessionSecrets,
 } from './secrets/index.js';
@@ -236,6 +238,7 @@ import {
   McpService,
   mcpInstallRunner,
   mcpSecretRefs,
+  renameMcpSecretRefs,
   seedMcpCatalog,
   usableWithGit,
 } from './mcp/index.js';
@@ -496,19 +499,41 @@ export async function buildApp({
     });
   }
   // Inline secrets (task VM-65): pasted values become auto-named vault secrets; users register as `used_by` sources.
-  const inlineSecrets = secretVault ? new InlineSecrets(secretVault, bus) : undefined;
+  // A rename (task VM-105) moves every reference below in one transaction; former names resolve via the audit log.
+  const inlineSecrets = secretVault
+    ? new InlineSecrets(secretVault, bus, db ? secretRenamedTo(db.repos) : undefined)
+    : undefined;
   if (inlineSecrets && db) {
-    inlineSecrets.addSource(function* () {
-      for (const a of db.repos.accounts.list()) {
-        if (a.secret) yield { secret: a.secret, kind: 'account', id: a.name, label: `account ${a.name}` };
-      }
-    });
-    inlineSecrets.addSource(function* () {
-      for (const g of db.repos.gitProviders.list()) {
-        if (g.token_secret)
-          yield { secret: g.token_secret, kind: 'git_provider', id: g.name, label: `git provider ${g.name}` };
-      }
-    });
+    inlineSecrets.addSource(
+      function* () {
+        for (const a of db.repos.accounts.list()) {
+          if (a.secret) yield { secret: a.secret, kind: 'account', id: a.name, label: `account ${a.name}` };
+        }
+      },
+      (from, to) => {
+        for (const a of db.repos.accounts.list()) if (a.secret === from) db.repos.accounts.update(a.id, { secret: to });
+      },
+    );
+    inlineSecrets.addSource(
+      function* () {
+        for (const g of db.repos.gitProviders.list()) {
+          if (!g.token_secret) continue;
+          yield {
+            secret: g.token_secret,
+            kind: 'git_provider',
+            id: g.name,
+            label: `git provider ${g.name}`,
+            // The env-seeded provider takes its secret name from VIBEM_GITEA_TOKEN_SECRET on every start.
+            ...(g.env ? { fixed: 'named by VIBEM_GITEA_TOKEN_SECRET in the master environment' } : {}),
+          };
+        }
+      },
+      (from, to) => {
+        for (const g of db.repos.gitProviders.list()) {
+          if (!g.env && g.token_secret === from) db.repos.gitProviders.update(g.name, { token_secret: to });
+        }
+      },
+    );
   }
   const registry = registerMasterBuiltins({ env, vault: secretVault, ...(extensions ? { registry: extensions } : {}) });
   if (git) registry.register('git', git, { replace: true });
@@ -833,55 +858,92 @@ export async function buildApp({
     : undefined;
   if (inlineSecrets && db) {
     // Secret-name settings (Telegram bot token, ntfy token…) in the global layer and every project's overrides.
-    inlineSecrets.addSource(function* () {
-      const layers: [string, unknown][] = [['global', db.repos.config.get()?.data]];
-      for (const p of db.repos.projects.list()) layers.push([`project:${p.slug}`, p.config_overrides]);
-      for (const [layer, data] of layers) {
-        for (const path of secretSettingPaths(data)) {
-          const secret = valueAtPath(data, path);
-          if (typeof secret !== 'string' || !secret) continue;
-          const what = path.startsWith('gate_hooks.')
-            ? `gate hook ${path.split('.')[1]}`
-            : `setting ${SETTINGS_META[path]?.label ?? path}`;
-          const label = `${what}${layer === 'global' ? '' : ` (${layer.slice(8)})`}`;
-          yield { secret, kind: 'setting', id: layer === 'global' ? path : `${layer}:${path}`, label };
+    inlineSecrets.addSource(
+      function* () {
+        const layers: [string, unknown][] = [['global', db.repos.config.get()?.data]];
+        for (const p of db.repos.projects.list()) layers.push([`project:${p.slug}`, p.config_overrides]);
+        for (const [layer, data] of layers) {
+          for (const path of secretSettingPaths(data)) {
+            const secret = valueAtPath(data, path);
+            if (typeof secret !== 'string' || !secret) continue;
+            const what = path.startsWith('gate_hooks.')
+              ? `gate hook ${path.split('.')[1]}`
+              : `setting ${SETTINGS_META[path]?.label ?? path}`;
+            const label = `${what}${layer === 'global' ? '' : ` (${layer.slice(8)})`}`;
+            yield { secret, kind: 'setting', id: layer === 'global' ? path : `${layer}:${path}`, label };
+          }
         }
-      }
-    });
+      },
+      (from, to) => void renameInConfig(db.repos, swapSecretSettings(from, to)),
+    );
     // Repo credentials and mirror credentials (task VM-68).
-    inlineSecrets.addSource(function* () {
-      for (const p of db.repos.projects.list()) {
-        for (const r of db.repos.repos.list(p.id)) {
-          const id = `${p.slug}/${r.name}`;
-          if (r.credential) yield { secret: r.credential, kind: 'repo', id, label: `repo ${id}` };
-          for (const m of r.mirrors) {
-            if (m.credential) {
-              yield {
-                secret: m.credential,
-                kind: 'repo_mirror',
-                id: `${id}/${m.name}`,
-                label: `mirror ${m.name} of ${id}`,
-              };
+    inlineSecrets.addSource(
+      function* () {
+        for (const p of db.repos.projects.list()) {
+          for (const r of db.repos.repos.list(p.id)) {
+            const id = `${p.slug}/${r.name}`;
+            if (r.credential) yield { secret: r.credential, kind: 'repo', id, label: `repo ${id}` };
+            for (const m of r.mirrors) {
+              if (m.credential) {
+                yield {
+                  secret: m.credential,
+                  kind: 'repo_mirror',
+                  id: `${id}/${m.name}`,
+                  label: `mirror ${m.name} of ${id}`,
+                };
+              }
             }
           }
         }
-      }
-    });
+      },
+      (from, to) => {
+        for (const r of db.repos.repos.listAll()) {
+          const mirrors = r.mirrors.some((m) => m.credential === from);
+          if (r.credential !== from && !mirrors) continue;
+          db.repos.repos.update(r.id, {
+            ...(r.credential === from ? { credential: to } : {}),
+            ...(mirrors
+              ? { mirrors: r.mirrors.map((m) => (m.credential === from ? { ...m, credential: to } : m)) }
+              : {}),
+          });
+        }
+      },
+    );
     // Webhook signing secrets of automation rules (task VM-82).
-    inlineSecrets.addSource(function* () {
-      for (const a of db.repos.automations.list()) {
-        if (a.then.kind === 'webhook' && a.then.secret) {
-          yield { secret: a.then.secret, kind: 'automation', id: a.id, label: `automation ${a.name}` };
+    inlineSecrets.addSource(
+      function* () {
+        for (const a of db.repos.automations.list()) {
+          if (a.then.kind === 'webhook' && a.then.secret) {
+            yield { secret: a.then.secret, kind: 'automation', id: a.id, label: `automation ${a.name}` };
+          }
         }
-      }
-    });
-    inlineSecrets.addSource(function* () {
-      for (const m of db.repos.mcpCatalog.list()) {
-        for (const secret of mcpSecretRefs([m])) {
-          yield { secret, kind: 'mcp_server', id: m.name, label: `MCP server ${m.name}` };
+      },
+      (from, to) => {
+        for (const a of db.repos.automations.list()) {
+          if (a.then.kind === 'webhook' && a.then.secret === from) {
+            db.repos.automations.update(a.id, { then: { ...a.then, secret: to } });
+          }
         }
-      }
-    });
+      },
+    );
+    inlineSecrets.addSource(
+      function* () {
+        for (const m of db.repos.mcpCatalog.list()) {
+          for (const secret of mcpSecretRefs([m])) {
+            yield { secret, kind: 'mcp_server', id: m.name, label: `MCP server ${m.name}` };
+          }
+        }
+      },
+      (from, to) => {
+        for (const m of db.repos.mcpCatalog.list()) {
+          if (!mcpSecretRefs([m]).includes(from)) continue;
+          db.repos.mcpCatalog.update(m.name, {
+            env: renameMcpSecretRefs(m.env, from, to),
+            headers: renameMcpSecretRefs(m.headers, from, to),
+          });
+        }
+      },
+    );
   }
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
   // reach them lazily.

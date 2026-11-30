@@ -13,10 +13,18 @@ import type { SecretVault } from './vault.js';
 /** One reference to a secret by a user. */
 export interface SecretReference extends SecretUse {
   secret: string;
+  /** Why a rename cannot rewrite this reference (e.g. it comes from the master's environment); the rename is refused. */
+  fixed?: string;
 }
 
 /** Lists the current references of one kind of user (git providers, accounts, …). */
 export type SecretUseSource = () => Iterable<SecretReference>;
+
+/**
+ * Rewrites this kind of user's references from one secret name to another (task VM-105). Runs inside the rename's
+ * transaction; a source without one blocks renaming the secrets it uses.
+ */
+export type SecretRenameTarget = (from: string, to: string) => void;
 
 /** The user a field belongs to. */
 export interface SecretOwner {
@@ -54,29 +62,70 @@ export function secretInputName(input: SecretInput): string | undefined {
 }
 
 export class InlineSecrets {
-  private readonly sources: SecretUseSource[] = [];
+  private readonly sources: { list: SecretUseSource; rename?: SecretRenameTarget }[] = [];
 
   constructor(
-    private readonly vault: Pick<SecretVault, 'get' | 'put' | 'delete' | 'list'>,
+    private readonly vault: Pick<SecretVault, 'get' | 'put' | 'delete' | 'list'> & Partial<Pick<SecretVault, 'rename'>>,
     private readonly events?: Pick<EventBus, 'publish'>,
+    /** The current name of a secret renamed away from `name` (newest `secret.renamed`), for named inputs. */
+    private readonly renamedTo?: (name: string) => string | undefined,
   ) {}
 
-  /** Adds a kind of user to the `used_by` lists. */
-  addSource(source: SecretUseSource): void {
-    this.sources.push(source);
+  /** Adds a kind of user to the `used_by` lists; with `rename`, its references follow a secret's rename. */
+  addSource(source: SecretUseSource, rename?: SecretRenameTarget): void {
+    this.sources.push({ list: source, ...(rename ? { rename } : {}) });
   }
 
   /** Every reference, by secret name. */
   uses(): Map<string, SecretUse[]> {
     const out = new Map<string, SecretUse[]>();
     for (const source of this.sources) {
-      for (const { secret, kind, id, label } of source()) {
+      for (const { secret, kind, id, label } of source.list()) {
         const list = out.get(secret) ?? [];
         if (!list.some((u) => u.kind === kind && u.id === id)) list.push({ kind, id, label });
         out.set(secret, list);
       }
     }
     return out;
+  }
+
+  /**
+   * Renames a secret and every reference to it (task VM-105). Call inside a transaction: the vault row moves (value
+   * re-encrypted under the new name), then each source rewrites its references. Refused (409, `reason: 'in_use'`)
+   * before anything changes when a reference cannot follow — its users are listed in the message and `details.used_by`.
+   * The audit event carries names and users only, never the value.
+   */
+  rename(from: string, to: string, actor: string): Secret {
+    if (!this.vault.rename) throw new HttpError(503, 'unavailable', 'this vault cannot rename secrets');
+    const blocked: SecretUse[] = [];
+    const users: string[] = [];
+    for (const source of this.sources) {
+      for (const ref of source.list()) {
+        if (ref.secret !== from) continue;
+        const { kind, id, label } = ref;
+        if (!users.includes(label)) users.push(label);
+        if (!source.rename || ref.fixed) {
+          if (!blocked.some((u) => u.kind === kind && u.id === id)) {
+            blocked.push({ kind, id, label: ref.fixed ? `${label} (${ref.fixed})` : label });
+          }
+        }
+      }
+    }
+    if (blocked.length) {
+      throw HttpError.conflict(
+        `secret ${from} cannot be renamed: ${blocked.map((u) => u.label).join('; ')} cannot follow the new name`,
+        { reason: 'in_use', field: 'name', used_by: blocked },
+      );
+    }
+    const moved = this.vault.rename(from, to);
+    for (const source of this.sources) source.rename?.(from, to);
+    this.events?.publish({
+      type: 'secret.renamed',
+      actor,
+      summary: `secret renamed ${from} → ${to}${users.length ? ` (${users.join(', ')} follow)` : ''}`,
+      data: { from, name: to, used_by: users },
+    });
+    return moved;
   }
 
   /** Secret metadata with `used_by` filled in. */
@@ -93,9 +142,11 @@ export class InlineSecrets {
   resolve(input: SecretInput, owner: SecretOwner): string {
     const named = secretInputName(input);
     if (named !== undefined) {
-      if (!this.vault.get(named))
-        throw HttpError.notFound(`vault secret ${named} not found (vibem secret set ${named})`);
-      return named;
+      if (this.vault.get(named)) return named;
+      // A former name keeps working while its rename is the newest one (DECISIONS 2026-11-29, task VM-105).
+      const current = this.renamedTo?.(named);
+      if (current && this.vault.get(current)) return current;
+      throw HttpError.notFound(`vault secret ${named} not found (vibem secret set ${named})`);
     }
     const value = (input as { value: string }).value;
     const key = ownerKey(owner.kind, owner.id);

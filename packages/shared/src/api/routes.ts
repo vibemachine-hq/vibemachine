@@ -203,6 +203,7 @@ import {
   Secret,
   SecretCleanup,
   SecretName,
+  SecretPatch,
   SecretPut,
   UnusedSecrets,
 } from '../schemas/misc.js';
@@ -226,6 +227,7 @@ import {
   ApiToken,
   ApiTokenCreate,
   ApiTokenCreated,
+  ApiTokenPatch,
   NodeCa,
   NodeJoinTokenCreated,
   ProvisionTokenCreate,
@@ -3283,6 +3285,16 @@ export const routes = defineRoutes({
     response: ApiTokenCreated,
     status: 201,
   },
+  patchToken: {
+    method: 'PATCH',
+    path: '/tokens/:id',
+    summary: 'Rename an API token (display name only; If-Match)',
+    tags: ['tokens'],
+    scopes: [O],
+    params: IdParams,
+    body: ApiTokenPatch,
+    response: ApiToken,
+  },
   deleteToken: {
     method: 'DELETE',
     path: '/tokens/:id',
@@ -3312,6 +3324,17 @@ export const routes = defineRoutes({
     body: SecretPut,
     response: Secret,
     status: 201,
+  },
+  patchSecret: {
+    method: 'PATCH',
+    path: '/secrets/:name',
+    summary:
+      'Rename a secret (If-Match): every reference follows in one transaction, or 409 lists the users it cannot rewrite; a former name resolves',
+    tags: ['secrets'],
+    scopes: [O],
+    params: SecretParams,
+    body: SecretPatch,
+    response: Secret,
   },
   deleteSecret: {
     method: 'DELETE',

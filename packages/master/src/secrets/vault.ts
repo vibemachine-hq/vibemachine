@@ -83,6 +83,25 @@ export class SecretVault {
     return meta;
   }
 
+  /**
+   * Renames a secret (task VM-105): the value is decrypted and encrypted again under the new name (the name is the
+   * AEAD's additional data). 404 for an unknown name, 409 when `to` is taken, 500 when the value cannot be decrypted.
+   * Only the vault row moves; the references are the caller's ({@link InlineSecrets.rename}).
+   */
+  rename(from: string, to: string): Secret {
+    if (!this.repos.secrets.get(from)) throw HttpError.notFound('secret not found');
+    if (this.repos.secrets.get(to))
+      throw HttpError.conflict(`secret ${to} already exists`, { reason: 'exists', field: 'name' });
+    const value = this.tryDecrypt(from);
+    if (value === undefined) {
+      throw new HttpError(500, 'internal', 'secret cannot be decrypted (wrong master key or corrupted); set it again');
+    }
+    const moved = this.repos.secrets.rename(from, to, this.encrypt(to, value))!;
+    this.registered.delete(from);
+    this.register(to, value);
+    return moved;
+  }
+
   delete(name: string): boolean {
     const deleted = this.repos.secrets.delete(name);
     // Keep redacting the old value: it may still sit in a running container's env or in a transcript being written.

@@ -17,5 +17,7 @@ export {
   secretNameFrom,
   type SecretOwner,
   type SecretReference,
+  type SecretRenameTarget,
   type SecretUseSource,
 } from './inline.js';
+export { secretRenamedTo } from './renamed.js';

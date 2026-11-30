@@ -224,6 +224,7 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
+  .define(v1('secret.renamed', loose({ from: z.string(), name: z.string(), used_by: z.array(z.string()) })))
   .define(v1('run.queued', loose({ run: Run })))
   // A step of the run's system log (task VM-54), for live views.
   .define(v1('run.log', loose({ run_id: z.string(), entry: RunLogEntry })))
@@ -279,6 +280,7 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('auth.password_reset', loose({ sessions_signed_out: z.number().int(), initial: z.boolean() })))
   .define(v1('token.created', TokenMeta))
   .define(v1('token.revoked', TokenMeta))
+  .define(v1('token.renamed', TokenMeta.extend({ from: z.string() })))
   // Owner preferences changed (task 539): other devices refetch `GET /preferences`.
   .define(v1('preferences.changed', loose({ pinned_projects: z.array(Ulid) })))
   .define(

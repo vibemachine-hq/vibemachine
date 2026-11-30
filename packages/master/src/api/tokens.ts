@@ -14,7 +14,10 @@ function tokenProject(token: ApiToken): string | null {
   return m?.[1] ?? null;
 }
 
-/** `GET|POST /tokens`, `DELETE /tokens/:id` (owner only, API.md "Global"). Creation and revocation are audited. */
+/**
+ * `GET|POST /tokens`, `PATCH|DELETE /tokens/:id` (owner only, API.md "Global"). Creation, renaming (display name only,
+ * task VM-105) and revocation are audited.
+ */
 export function registerTokenRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & { repos: Pick<Repositories, 'apiTokens'> },
@@ -41,6 +44,23 @@ export function registerTokenRoutes(
         data: { id, name, scope },
       });
       return created;
+    }),
+  );
+  registerRoute(api, routes.patchToken, deps, ({ params, body, principal, expectVersion }) =>
+    atomic(() => {
+      const token = deps.repos.apiTokens.get(params.id);
+      if (!token) throw HttpError.notFound('token not found');
+      expectVersion(token);
+      if (body.name === token.name) return token;
+      const renamed = deps.repos.apiTokens.update(token.id, { name: body.name })!;
+      events?.publish({
+        type: 'token.renamed',
+        project_id: tokenProject(token),
+        actor: actorOf(principal),
+        summary: `API token renamed ${token.name ? `"${token.name}"` : '(unnamed)'} → ${body.name ? `"${body.name}"` : '(unnamed)'} (${token.scope})`,
+        data: { id: token.id, from: token.name, name: body.name, scope: token.scope },
+      });
+      return renamed;
     }),
   );
   registerRoute(api, routes.deleteToken, deps, ({ params, principal, expectVersion }) =>

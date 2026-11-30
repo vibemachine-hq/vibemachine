@@ -77,6 +77,14 @@ export const SecretPut = named(
 export type SecretPut = z.input<typeof SecretPut>;
 
 /**
+ * `PATCH /secrets/:name` (task VM-105) — renames a secret: every reference (settings, accounts, git providers, repo and
+ * mirror credentials, automations, MCP env/headers) follows in the same transaction, or the rename is refused (409)
+ * with the users it cannot rewrite. The value is re-encrypted under the new name and never leaves the master.
+ */
+export const SecretPatch = named('SecretPatch', z.strictObject({ name: SecretName }));
+export type SecretPatch = z.input<typeof SecretPatch>;
+
+/**
  * A field that takes a secret (inline secrets, task VM-65): the name of an existing vault secret (`"NAME"` or
  * `{"secret": "NAME"}`) or a value pasted in place (`{"value": "…"}`, write-only). A value is stored in the vault under
  * a generated name scoped to what uses it; the API keeps and returns only the name, never the value. A new value for

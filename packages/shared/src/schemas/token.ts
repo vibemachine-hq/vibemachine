@@ -67,6 +67,19 @@ export const ApiTokenCreate = named(
 );
 export type ApiTokenCreate = z.input<typeof ApiTokenCreate>;
 
+/** `PATCH /tokens/:id` (task VM-105): the display name only; the secret and scope never change. */
+export const ApiTokenPatch = named(
+  'ApiTokenPatch',
+  z.strictObject({
+    name: z
+      .string()
+      .trim()
+      .max(TEXT_LIMITS.name)
+      .refine((s) => !LINE_CONTROL_CHARS.test(s), { message: 'Must not contain control characters' }),
+  }),
+);
+export type ApiTokenPatch = z.input<typeof ApiTokenPatch>;
+
 /** Response of `POST /tokens`: the plaintext secret is returned exactly once. */
 export const ApiTokenCreated = named(
   'ApiTokenCreated',

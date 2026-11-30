@@ -4,6 +4,7 @@ export {
   MCP_INSTALL_JOB,
   mcpInstallRunner,
   mcpSecretRefs,
+  renameMcpSecretRefs,
   McpService,
   vibemMcpCost,
   nodeInstallable,

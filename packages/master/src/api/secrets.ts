@@ -3,9 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import { ANSWER_KEY_SECRET } from '../push/ntfy.js';
 import { VAPID_SECRET } from '../push/service.js';
 import type { EventBus } from '../events/bus.js';
+import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { isDeployKeySecret } from '../git/ssh.js';
 import type { InlineSecrets } from '../secrets/inline.js';
+import { secretRenamedTo } from '../secrets/renamed.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -32,12 +34,13 @@ function refuseSystemSecret(name: string): void {
 }
 
 /**
- * `GET|POST /secrets`, `DELETE /secrets/:name`, `POST /secrets/cleanup` (owner only; values are write-only, API.md
- * "Global"). With `inline`, metadata carries `used_by` and cleanup removes unused auto-created secrets (task VM-65).
+ * `GET|POST /secrets`, `PATCH|DELETE /secrets/:name`, `POST /secrets/cleanup` (owner only; values are write-only,
+ * API.md "Global"). With `inline`, metadata carries `used_by`, cleanup removes unused auto-created secrets (task
+ * VM-65) and a rename moves every reference with the secret (task VM-105).
  */
 export function registerSecretRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps,
+  deps: RegisterDeps & { repos: Pick<Repositories, 'secrets' | 'events'> },
   vault: SecretVault,
   events?: EventBus,
   inline?: InlineSecrets,
@@ -76,6 +79,30 @@ export function registerSecretRoutes(
     });
     return withUses([secret])[0]!;
   });
+  const renamedTo = secretRenamedTo(deps.repos);
+  registerRoute(api, routes.patchSecret, deps, ({ params, body, principal, expectVersion }) => {
+    // A former name still addresses the secret (DECISIONS 2026-11-29); the answer carries the current name.
+    const from = vault.get(params.name) ? params.name : (renamedTo(params.name) ?? params.name);
+    refuseSystemSecret(from);
+    refuseSystemSecret(body.name);
+    const existing = vault.get(from);
+    if (!existing) throw HttpError.notFound('secret not found');
+    expectVersion(existing);
+    if (body.name === from) return withUses([existing])[0]!;
+    const actor = actorOf(principal);
+    const moved = atomic(() => {
+      if (inline) return inline.rename(from, body.name, actor);
+      const renamed = vault.rename(from, body.name);
+      events?.publish({
+        type: 'secret.renamed',
+        actor,
+        summary: `secret renamed ${from} → ${body.name}`,
+        data: { from, name: body.name, used_by: [] },
+      });
+      return renamed;
+    });
+    return withUses([moved])[0]!;
+  });
   registerRoute(api, routes.cleanupSecrets, deps, ({ body, principal }) => {
     if (!inline) return { unused_secrets: [], deleted_secrets: [] };
     const unused = inline.allUnused();
@@ -88,7 +115,13 @@ export function registerSecretRoutes(
     const existing = vault.get(params.name);
     if (existing) expectVersion(existing);
     return atomic(() => {
-      if (!vault.delete(params.name)) throw HttpError.notFound('secret not found');
+      if (!vault.delete(params.name)) {
+        // Deleting is never done by a former name, but the answer says where the secret went.
+        const current = renamedTo(params.name);
+        throw HttpError.notFound(
+          current ? `secret not found: ${params.name} was renamed to ${current}` : 'secret not found',
+        );
+      }
       events?.publish({
         type: 'secret.deleted',
         actor: actorOf(principal),

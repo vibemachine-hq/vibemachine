@@ -141,6 +141,21 @@ export function secretRepository({ db, now }: RepoContext) {
       return db.update(secrets).set({ created_for: to }).where(eq(secrets.created_for, from)).run().changes;
     },
 
+    /**
+     * Moves a secret to a new name with `value_enc` re-encrypted for it (task VM-105); scope, owner and creation time
+     * stay, the version goes up. Call inside a transaction; the caller checks that `to` is free.
+     */
+    rename(from: string, to: string, value_enc: string): Secret | undefined {
+      const row = db.select().from(secrets).where(eq(secrets.name, from)).get();
+      if (!row) return undefined;
+      db.delete(secrets).where(eq(secrets.name, from)).run();
+      return db
+        .insert(secrets)
+        .values({ ...row, name: to, value_enc, version: row.version + 1, updated_at: now() })
+        .returning(secretMeta)
+        .get();
+    },
+
     get(name: string): Secret | undefined {
       return db.select(secretMeta).from(secrets).where(eq(secrets.name, name)).get();
     },
