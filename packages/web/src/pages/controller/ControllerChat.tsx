@@ -20,6 +20,7 @@ import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { EarlierSessions } from './EarlierSessions.js';
 import { useComposerKeys } from '../../ui/composer.js';
+import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 
 export interface ControllerChatProps {
@@ -406,23 +407,35 @@ export { mergeByTime, ownerBlocks } from '../../transcript/owner.js';
  */
 export function useChatScroll(count: number, sessionKey: string | null) {
   const [unseen, setUnseen] = useState(0);
-  const atBottom = useRef(true);
+  // Pinned by intent, not by position (task VM-114): an upward gesture unpins at once, only the very end re-pins.
+  const stick = useRef(new StickToBottom());
   const shown = useRef(0);
   const opened = useRef<string | null>(null);
   const main = () => (typeof document === 'undefined' ? null : document.getElementById('main'));
+  const toEnd = (el: HTMLElement, behavior?: ScrollBehavior) => {
+    stick.current.expectScroll();
+    el.scrollTo({ top: el.scrollHeight, ...(behavior ? { behavior } : {}) });
+  };
   useEffect(() => {
     const el = main();
     if (!el) return;
+    const s = stick.current;
     const onScroll = () => {
-      atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-      if (atBottom.current) setUnseen(0);
+      s.scroll({ top: el.scrollTop, height: el.clientHeight, scrollHeight: el.scrollHeight });
+      if (s.pinned) setUnseen(0);
     };
     onScroll();
     el.addEventListener('scroll', onScroll, { passive: true });
-    if (typeof ResizeObserver === 'undefined') return () => el.removeEventListener('scroll', onScroll);
-    // Content growth fires no scroll event: keep the end in view while the owner is (still) at the bottom.
+    const offIntent = attachIntent(el, s);
+    if (typeof ResizeObserver === 'undefined') {
+      return () => {
+        el.removeEventListener('scroll', onScroll);
+        offIntent();
+      };
+    }
+    // Content growth fires no scroll event: keep the end in view while the owner is pinned (never during a touch).
     const ro = new ResizeObserver(() => {
-      if (atBottom.current && opened.current !== null) el.scrollTo({ top: el.scrollHeight });
+      if (s.canFollow() && opened.current !== null) toEnd(el);
     });
     const observeChildren = () => {
       ro.disconnect();
@@ -433,6 +446,7 @@ export function useChatScroll(count: number, sessionKey: string | null) {
     mo?.observe(el, { childList: true });
     return () => {
       el.removeEventListener('scroll', onScroll);
+      offIntent();
       ro.disconnect();
       mo?.disconnect();
     };
@@ -441,10 +455,14 @@ export function useChatScroll(count: number, sessionKey: string | null) {
     const el = main();
     if (!el || count === 0) return;
     const fresh = opened.current !== sessionKey;
-    if (fresh || atBottom.current) {
+    const s = stick.current;
+    if (fresh) {
       opened.current = sessionKey;
-      atBottom.current = true;
-      requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight }));
+      s.pin();
+      requestAnimationFrame(() => toEnd(el));
+      setUnseen(0);
+    } else if (s.canFollow()) {
+      requestAnimationFrame(() => toEnd(el));
       setUnseen(0);
     } else if (count > shown.current) setUnseen((u) => u + count - shown.current);
     shown.current = count;
@@ -454,8 +472,8 @@ export function useChatScroll(count: number, sessionKey: string | null) {
     jump: () => {
       const el = main();
       if (!el) return;
-      atBottom.current = true;
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+      stick.current.pin();
+      toEnd(el, 'smooth');
       setUnseen(0);
     },
   };

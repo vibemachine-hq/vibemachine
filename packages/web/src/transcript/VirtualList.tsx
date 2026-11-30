@@ -5,6 +5,7 @@
  * end while new rows arrive, until the user scrolls up; `JumpToLatest` brings it back.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { attachIntent, StickToBottom } from '../ui/stick-bottom.js';
 
 /** Rows rendered before the first measurement (server render, tests). */
 export const INITIAL_ROWS = 40;
@@ -84,9 +85,9 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
   const [range, setRange] = useState<[number, number]>(() =>
     follow ? [Math.max(0, count - INITIAL_ROWS), count] : [0, Math.min(count, INITIAL_ROWS)],
   );
-  const pinned = useRef(follow);
+  // Pinned by intent (task VM-114): upward gestures unpin at once, the very end or "Jump to latest" re-pins.
+  const stick = useRef(new StickToBottom(follow));
   const [atEnd, setAtEnd] = useState(true);
-  const programmatic = useRef(false);
 
   const offsets = useMemo(() => {
     void version;
@@ -129,7 +130,7 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
   const toEnd = useCallback(() => {
     const s = scroller.current;
     if (!s) return;
-    programmatic.current = true;
+    stick.current.expectScroll();
     scrollToY(s, metrics(s).scrollHeight);
   }, []);
 
@@ -137,26 +138,25 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
     const s = scrollParent(list.current);
     scroller.current = s;
     const onScroll = () => {
-      const end = update();
-      if (programmatic.current) {
-        programmatic.current = false;
-        return;
-      }
-      pinned.current = follow && end === true;
+      update();
+      if (follow) stick.current.scroll(metrics(s));
+      else stick.current.pinned = false;
     };
     s.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
+    const offIntent = attachIntent(s, stick.current);
     update();
-    if (pinned.current) toEnd();
+    if (stick.current.canFollow()) toEnd();
     return () => {
       s.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
+      offIntent();
     };
   }, [update, toEnd, follow]);
 
   // New rows or new measurements: recompute the range; stay at the end while pinned.
   useIsoLayoutEffect(() => {
-    if (pinned.current) toEnd();
+    if (stick.current.canFollow()) toEnd();
     update();
   }, [count, version, update, toEnd]);
 
@@ -186,10 +186,10 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
           if (old !== undefined && rect.bottom <= viewTop) shift += h - old;
         }
       }
-      if (shift && s && !pinned.current) {
+      if (shift && s && !stick.current.pinned) {
         const to = shiftedTop(metrics(s), shift);
         if (to !== null) {
-          programmatic.current = true;
+          stick.current.expectScroll();
           scrollToY(s, to);
         }
       }
@@ -234,7 +234,7 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
             type="button"
             onClick={() => {
               // Stay at the end while the rows there get measured; a scroll by the user unpins.
-              pinned.current = true;
+              stick.current.pin();
               toEnd();
             }}
             className="pointer-events-auto h-9 rounded-full border border-bd bg-s2 px-4 text-[12px] font-semibold text-tx shadow-lg hover:bg-s3 max-md:h-11"

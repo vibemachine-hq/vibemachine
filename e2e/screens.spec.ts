@@ -2320,3 +2320,57 @@ test('board: long columns never overlap cards; only the columns scroll', async (
   }
   await check(page, w, info, 'board-long-column-scrolled');
 });
+
+// VM-114: a slow upward swipe in a long chat stays where the owner left it, also while content keeps growing (rows
+// measured, text streamed); at the end new content follows again. Touch via CDP at 390 px (phone project).
+test('chat: slow upward swipe is not snapped back to the end', async ({ page, browserName }, info) => {
+  test.skip(info.project.name !== 'phone' || browserName !== 'chromium', 'touch emulation on the phone project');
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const main = page.locator('#main');
+  const fromEnd = () => main.evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop);
+  await expect.poll(fromEnd, { timeout: 5000 }).toBeLessThan(2);
+  /** Content growth like streamed text: a block appended to the transcript list. */
+  const grow = (px: number) =>
+    page.evaluate((h) => {
+      const list = document.querySelector('[data-vkey]')!.parentElement!;
+      const d = document.createElement('div');
+      d.style.height = `${h}px`;
+      d.dataset.grow = '1';
+      list.appendChild(d);
+    }, px);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y: number) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: 195, y }],
+    });
+  let y = 300;
+  await touch('touchStart', y);
+  // 80 px in 4 px steps: inside the old 120 px "near the end" zone the whole time, growth every other frame.
+  for (let i = 0; i < 20; i++) {
+    y += 4; // slow: finger moving down = content up
+    await touch('touchMove', y);
+    // Headless touch emulation does not scroll the page by itself: scroll like the finger would.
+    await main.evaluate((m) => (m.scrollTop -= 4));
+    if (i % 2 === 0) await grow(40);
+    await page.waitForTimeout(16);
+  }
+  await page.waitForTimeout(100);
+  expect(await fromEnd(), 'still up while the finger is down').toBeGreaterThan(40);
+  await touch('touchEnd', y);
+  await grow(200);
+  await page.waitForTimeout(400);
+  const away = await fromEnd();
+  expect(away, 'stayed up after a slow swipe with growth').toBeGreaterThan(40);
+  await check(page, w, info, 'chat-slow-swipe-up');
+  // Back at the very end, growth follows again.
+  await main.evaluate((m) => m.scrollTo({ top: m.scrollHeight }));
+  await page.waitForTimeout(100);
+  await grow(300);
+  await expect.poll(fromEnd, { timeout: 3000 }).toBeLessThan(2);
+});
