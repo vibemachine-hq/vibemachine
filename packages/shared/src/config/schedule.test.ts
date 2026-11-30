@@ -9,6 +9,7 @@ import {
   minuteInRange,
   ownerTimeZone,
   parseTimeRange,
+  parseWorkWindow,
 } from './schedule.js';
 
 const at = (iso: string) => Date.parse(iso);
@@ -86,5 +87,29 @@ describe('owner time (task 176, SPEC §17.24)', () => {
     expect(iso(addActiveMinutes(at('2026-11-25T22:00:00Z'), 60, '23:00-08:00', 'UTC'))).toBe(
       '2026-11-25T23:00:00.000Z',
     );
+  });
+});
+
+describe('work windows with days (task VM-3)', () => {
+  // 2026-11-30 is a Monday; 2026-12-05 a Saturday.
+  const utc = (d: number, h: number, m = 0) => Date.UTC(2026, 10, d, h, m);
+  it('parses days, lists and ranges; refuses unknown days and bad times', () => {
+    expect([...parseWorkWindow('Mon-Fri 09:00-18:00').days!]).toEqual([1, 2, 3, 4, 5]);
+    expect([...parseWorkWindow('Sat,Sun 10:00-12:00').days!]).toEqual([6, 0]);
+    expect([...parseWorkWindow('Fri-Mon 10:00-12:00').days!]).toEqual([5, 6, 0, 1]);
+    expect(parseWorkWindow('22:00-06:00').days).toBeNull();
+    expect(() => parseWorkWindow('Funday 09:00-10:00')).toThrow(/unknown day/);
+    expect(() => parseWorkWindow('Mon 9-17')).toThrow(/invalid work window/);
+  });
+
+  it('days count in the owner time zone; a range past midnight belongs to its start day', () => {
+    expect(inWorkWindows(utc(30, 10), ['Mon-Fri 09:00-18:00'], 'UTC')).toBe(true);
+    expect(inWorkWindows(Date.UTC(2026, 11, 5, 10), ['Mon-Fri 09:00-18:00'], 'UTC')).toBe(false);
+    // Sunday 23:30 UTC is Monday 08:30 in Tokyo: outside, Monday 09:30 there is inside.
+    expect(inWorkWindows(utc(29, 23, 30), ['Mon 09:00-18:00'], 'Asia/Tokyo')).toBe(false);
+    expect(inWorkWindows(utc(30, 0, 30), ['Mon 09:00-18:00'], 'Asia/Tokyo')).toBe(true);
+    // Fri 22:00-06:00 covers Saturday 05:00, not Monday 05:00.
+    expect(inWorkWindows(Date.UTC(2026, 11, 5, 5), ['Fri 22:00-06:00'], 'UTC')).toBe(true);
+    expect(inWorkWindows(utc(30, 5), ['Fri 22:00-06:00'], 'UTC')).toBe(false);
   });
 });

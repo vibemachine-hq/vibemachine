@@ -187,6 +187,7 @@ import {
 import {
   DockerActionService,
   NodeDiskMonitor,
+  NodeThermalMonitor,
   NodeService,
   OrphanTracker,
   pruneRunner,
@@ -1545,6 +1546,15 @@ export async function buildApp({
       stopOnNode: (nodeId, runId, reason) => nodeService.stopRun(nodeId, runId, reason),
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
+    // Thermal policy (task VM-3): a hot node's running runs get less CPU until it cools down.
+    if (runService) {
+      nodeService.thermal = new NodeThermalMonitor({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        control: (run, action, actor) => runService.control(run, action, actor),
+        onError: (err) => app.log.warn({ err }, 'thermal policy'),
+      });
+    }
   }
   app.addHook('onReady', async () => orphans?.start());
   app.addHook('preClose', async () => orphans?.stop());

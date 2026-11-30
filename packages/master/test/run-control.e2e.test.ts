@@ -214,3 +214,40 @@ describe('steer (task 316)', () => {
     expect((await w.api('POST', `/runs/${run.id}/steer`, { text: 'late' })).status).toBe(409);
   });
 });
+
+describe('thermal policy (task VM-3)', () => {
+  it(
+    'a simulated hot heartbeat lowers the running run’s CPU over run control; cooling restores it',
+    { timeout: 60_000 },
+    async () => {
+      const calls: string[] = [];
+      world = await createWorld({ runControl: recordingControl(calls) });
+      const w = world;
+      const run = await runningRun(w);
+      const agent = w.node.agent as unknown as {
+        opts: { heartbeat: () => Promise<Record<string, unknown>> };
+        ws: unknown;
+        beat: (ws: unknown) => Promise<void>;
+      };
+      const real = agent.opts.heartbeat;
+      let temperature = 85;
+      agent.opts.heartbeat = async () => ({ ...(await real()), temperature, throttling: '0x0' });
+      const cpus = run.resources!.limits.cpus;
+
+      await agent.beat(agent.ws);
+      const hot = await until(() => (w.db.repos.runs.get(run.id) as Run).control?.cpus ?? null);
+      expect(hot).toBe(Math.max(0.5, Math.floor((cpus / 2) * 10) / 10));
+      expect(calls).toContain(`update ${JSON.stringify({ cpus: hot })}`);
+      const hotEvent = await until(() => w.db.repos.events.list({ limit: 50 }).find((e) => e.type === 'node.thermal'));
+      expect(hotEvent.summary).toMatch(/is hot \(85 °C ≥ 80 °C\): no new runs; CPU lowered/);
+      // Placement refuses the hot node meanwhile.
+      const refused = await w.api<{ error: { message: string } }>('POST', '/projects/demo/runs', { mode: 'test' });
+      expect(refused.body.error?.message ?? '').toMatch(/too hot \(85 °C ≥ 80 °C\)|already has an active run/);
+
+      temperature = 60;
+      await agent.beat(agent.ws);
+      await until(() => ((w.db.repos.runs.get(run.id) as Run).control?.cpus === cpus ? true : null));
+      expect(calls).toContain(`update ${JSON.stringify({ cpus })}`);
+    },
+  );
+});

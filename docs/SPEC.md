@@ -909,8 +909,8 @@ present + exposed + unlocked, provider CLI + an eligible account available, free
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
 run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
-Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above except work windows and devices
-(tasks 94, 93), in that order with the first failing one as the node's reason; `require` = config
+Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above except devices (task 93), in that
+order with the first failing one as the node's reason; `require` = config
 `placement.<mode>.require` plus the task's `requirements.labels` (task wins per key), and `arch`/`name` match the
 node's own fields unless the owner set such a label; a `NoSchedule`/`NoExecute` taint `key[=value]` refuses runs that
 do not require that key (and value), `PreferNoSchedule` costs 5 points; free RAM, temperature and "throttled now"
@@ -918,6 +918,17 @@ do not require that key (and value), `PreferNoSchedule` costs 5 points; free RAM
 in its last 50 runs, −3 per active run, −5 × load per core; ties by name. Every node's line (`x86: chosen, score 10
 (prefer speed=fast +10)` / `pi: labels: needs arch=amd64`) is in `409 no_placement` `nodes[]` and in the `run.queued`
 event's `data.placement`.
+- **Node work windows** (task VM-3): `node.work_windows` entries are `[days ]HH:MM-HH:MM` in the owner time zone
+  (`Mon-Fri 09:00-18:00`, `Sat,Sun 10:00-14:00`, `22:00-06:00`; a range past midnight belongs to the day it starts on;
+  validated on `PATCH /nodes/:id`). Work runs (dev/test/merge) are placed on a node with windows only inside one of
+  them (`outside its work windows (…)`, right after the connection check); controller and chat sessions are not
+  limited. Project windows stay `schedule.work_windows` (scheduler).
+- **Thermal policy** (task VM-3, `nodes/thermal.ts`): on each heartbeat the master checks the node; at `temperature ≥
+  capacity.max_temp_c` or Pi "throttled now" it is hot — placement refuses it, and every running docker run on it
+  gets half its CPU limit (the owner's live limit if set; at least 0.5) through run control (`run.control`, actor
+  `thermal`, audited). Runs that start while hot are throttled too. When the node is 5 °C below its limit and not
+  throttled, the runs get their limits back (unless the owner changed them meanwhile). Each change is a `node.thermal`
+  event (`state hot|cool`, temperature, runs). Host runs have no live limits and are left alone.
 
 ## 9. Accounts and limits
 - Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the

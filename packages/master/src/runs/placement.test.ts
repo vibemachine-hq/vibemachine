@@ -147,3 +147,25 @@ describe('placement engine (task 91)', () => {
     expect(throttledNow(null)).toBe(false);
   });
 });
+
+describe('node work windows (task VM-3)', () => {
+  // 2026-11-30 10:00 UTC, a Monday.
+  const at = Date.UTC(2026, 10, 30, 10, 0);
+  it('work runs go to a node only inside its windows (owner time zone); no windows = any time', () => {
+    const office = node('office', { work_windows: ['Mon-Fri 09:00-18:00'] });
+    const night = node('night', { work_windows: ['22:00-06:00'] });
+    const any = node('z-any');
+    const res = placeRun(base([office, night, any], { workWindows: { now: at, timeZone: 'UTC' } }));
+    expect(explainPlacement(res)).toEqual([
+      'office: chosen, score 0',
+      'night: outside its work windows (22:00-06:00)',
+      'z-any: eligible, score 0',
+    ]);
+    // In Tokyo it is 19:00: the office node is closed too.
+    const tokyo = placeRun(base([office, night], { workWindows: { now: at, timeZone: 'Asia/Tokyo' } }));
+    expect(tokyo.chosen).toBeNull();
+    expect(explainPlacement(tokyo)[0]).toBe('office: outside its work windows (Mon-Fri 09:00-18:00)');
+    // Without the input (controller and chat sessions) windows are not checked.
+    expect(placeRun(base([night])).chosen?.node.name).toBe('night');
+  });
+});

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { NonEmptyString, StringMap, TEXT_LIMITS, Timestamp, Ulid, Version } from './common.js';
 import { Device, DiscoveredDevice } from './device.js';
 import { named } from './registry.js';
+import { parseWorkWindow } from '../config/schedule.js';
 import { nodeReserveMemoryMb, NODE_RESERVE_DEFAULT } from './node-reserve.js';
 
 export * from './node-reserve.js';
@@ -153,6 +154,15 @@ export const DISK_GC_TARGET = 0.8;
 export const HOST_DISK_FLOOR_PCT = 10;
 /** A run gets a warning at this share of its `disk_gb` limit and is stopped (`disk_quota`) at 100 %. */
 export const RUN_DISK_WARN = 0.9;
+
+function validWorkWindow(w: string): boolean {
+  try {
+    parseWorkWindow(w);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export const NODE_PIDS_DEFAULT = 8192;
 
@@ -329,7 +339,10 @@ export const NodePatch = named(
       labels: StringMap,
       taints: z.array(z.string()),
       capacity: NodeCapacity.partial(),
-      work_windows: z.array(z.string()),
+      /** `[days ]HH:MM-HH:MM` (`Mon-Fri 09:00-18:00`, `22:00-06:00`; task VM-3), owner time zone. */
+      work_windows: z.array(
+        z.string().refine(validWorkWindow, 'expected [days ]HH:MM-HH:MM, e.g. Mon-Fri 09:00-18:00'),
+      ),
       /** Merged into the stored settings; a key set to null returns to its default. */
       resources: z.object({
         allocatable: z.record(z.string(), z.number().nullable()).optional(),

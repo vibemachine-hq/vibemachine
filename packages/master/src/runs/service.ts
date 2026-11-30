@@ -28,6 +28,7 @@ import {
   type RunRuntime,
   type WorkMode,
   refreshThreshold,
+  ownerTimeZone,
 } from '@vibem/shared';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
@@ -368,6 +369,8 @@ export class RunService {
       );
     }
     const wantedResources = runResources(config);
+    // Node work windows apply to work runs, not to the controller and chats the owner talks to (task VM-3).
+    const windowsTz = interactive ? null : ownerTimeZone(config.schedule.timezone);
     // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
     const placementLabels = {
       require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
@@ -410,7 +413,7 @@ export class RunService {
           : {}),
         usable: (provider) => {
           try {
-            this.place(project, provider, body.node, wantedResources, nodeCaps, runtime, placementLabels);
+            this.place(project, provider, body.node, wantedResources, nodeCaps, runtime, placementLabels, windowsTz);
             return true;
           } catch {
             return false;
@@ -425,6 +428,7 @@ export class RunService {
       nodeCaps,
       runtime,
       placementLabels,
+      windowsTz,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) return undefined as unknown as Run;
@@ -1121,6 +1125,7 @@ export class RunService {
     nodeCaps = false,
     runtime: RunRuntime = 'docker',
     labels: { require: Record<string, string>; prefer: Record<string, string> } = { require: {}, prefer: {} },
+    windowsTimeZone: string | null = null,
   ): { node: Node; account: ReturnType<AccountService['select']>; explain: string[]; resources: RunResources } {
     const { repos } = this.opts;
     const connected = new Set(
@@ -1168,6 +1173,7 @@ export class RunService {
         : {}),
       recentNodes,
       provider,
+      ...(windowsTimeZone ? { workWindows: { now: this.now(), timeZone: windowsTimeZone } } : {}),
     });
     const explain = explainPlacement(result);
     if (result.chosen) {

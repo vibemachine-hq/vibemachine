@@ -3,6 +3,7 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
+import type { NodeThermalMonitor } from './thermal.js';
 import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
@@ -235,6 +236,8 @@ export class NodeService {
   orphans: { orphanOf(nodeId: string, containerId: string): ContainerOrphan | null } | undefined;
   /** Disk quotas and automatic GC (task 132; set by the app). */
   disk: NodeDiskMonitor | undefined;
+  /** Thermal policy (task VM-3): set by the app once runs can be controlled. */
+  thermal: NodeThermalMonitor | undefined;
   /** Run lifecycle reports of the node (`run.status`, `run.exit`; task 268; set by the app). */
   runReports:
     | {
@@ -1536,6 +1539,7 @@ export class NodeService {
       const fresh = this.repos.nodes.get(nodeId);
       if (fresh) this.disk.onHeartbeat(fresh, stamped, this.connections.get(nodeId)?.proto ?? 0);
     }
+    if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {
       const updated = this.repos.nodes.update(nodeId, { status: 'ready' });
       if (updated) this.publish('node.status', updated, `node ${node.name} is back`);

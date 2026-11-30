@@ -76,11 +76,66 @@ export function isQuietTime(ts: number, quietHours: string | null, timeZone: str
   return quietHours !== null && minuteInRange(localMinuteOfDay(ts, timeZone), parseTimeRange(quietHours));
 }
 
-/** Whether `ts` falls into one of the work windows (empty list = always). */
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const weekdayFormatters = new Map<string, Intl.DateTimeFormat>();
+
+/** Day of the week (0 = Sunday) of `ts` in `timeZone`. */
+export function localDayOfWeek(ts: number, timeZone: string): number {
+  let f = weekdayFormatters.get(timeZone);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' });
+    weekdayFormatters.set(timeZone, f);
+  }
+  return DAYS.indexOf(f.format(new Date(ts)) as (typeof DAYS)[number]);
+}
+
+/** A work window: optional days (`Mon-Fri`, `Sat,Sun`, `Mon,Wed-Fri`; null = every day) and a time range. */
+export interface WorkWindow {
+  days: ReadonlySet<number> | null;
+  range: MinuteRange;
+}
+
+/**
+ * Parses `[days ]HH:MM-HH:MM` (task VM-3: node work windows such as `Mon-Fri 09:00-18:00`); throws when malformed.
+ * A range past midnight belongs to the day it starts on (`Fri 22:00-06:00` includes Saturday 05:00).
+ */
+export function parseWorkWindow(window: string): WorkWindow {
+  const m = /^(?:([A-Za-z,-]+)\s+)?(\d{2}:\d{2}-\d{2}:\d{2})$/.exec(window.trim());
+  if (!m) throw new Error(`invalid work window ${window}`);
+  const range = parseTimeRange(m[2]!);
+  if (!m[1]) return { days: null, range };
+  const day = (name: string) => {
+    const i = DAYS.findIndex((d) => d.toLowerCase() === name.toLowerCase());
+    if (i < 0) throw new Error(`invalid work window ${window}: unknown day ${name}`);
+    return i;
+  };
+  const days = new Set<number>();
+  for (const part of m[1].split(',')) {
+    const [a, b] = part.split('-');
+    if (!a) throw new Error(`invalid work window ${window}`);
+    const from = day(a);
+    const to = b === undefined ? from : day(b);
+    for (let d = from; ; d = (d + 1) % 7) {
+      days.add(d);
+      if (d === to) break;
+    }
+  }
+  return { days, range };
+}
+
+/** Whether `ts` falls into one of the work windows (empty list = always); see {@link parseWorkWindow}. */
 export function inWorkWindows(ts: number, windows: readonly string[], timeZone: string): boolean {
   if (windows.length === 0) return true;
   const minute = localMinuteOfDay(ts, timeZone);
-  return windows.some((w) => minuteInRange(minute, parseTimeRange(w)));
+  return windows.some((w) => {
+    const { days, range } = parseWorkWindow(w);
+    if (!minuteInRange(minute, range)) return false;
+    if (!days) return true;
+    const today = localDayOfWeek(ts, timeZone);
+    // The early-morning part of a range past midnight belongs to the day before.
+    const startDay = range.start > range.end && minute < range.end ? (today + 6) % 7 : today;
+    return days.has(startDay);
+  });
 }
 
 /**
