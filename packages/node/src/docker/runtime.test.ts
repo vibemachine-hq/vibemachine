@@ -118,6 +118,20 @@ describe('DockerRuntime.createBody (task 36)', () => {
     expect(plain.HostConfig).not.toHaveProperty('ExtraHosts');
   });
 
+  it('node mounts (task VM-135): bind mounts, read-only unless rw, the owner flag does not reach Docker', () => {
+    const body = rt.createBody({
+      ...spec,
+      mounts: [
+        { source: '/srv/models', target: '/srv/models', readonly: true, keepOwner: true },
+        { source: '/mnt/nas/out', target: '/data/out', readonly: false, keepOwner: true },
+      ],
+    }) as unknown as CreateBody;
+    expect(body.HostConfig.Mounts).toEqual([
+      { Type: 'bind', Source: '/srv/models', Target: '/srv/models', ReadOnly: true },
+      { Type: 'bind', Source: '/mnt/nas/out', Target: '/data/out', ReadOnly: false },
+    ]);
+  });
+
   it('sets limits, labels, mounts and keeps the run off the host network', () => {
     const body = rt.createBody(spec) as unknown as CreateBody;
     expect(body.Cmd).toEqual(['claude', '-p', 'hi']);

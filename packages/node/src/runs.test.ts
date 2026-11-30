@@ -541,6 +541,67 @@ describe('RunExecutor', () => {
     expect(reports.find((r) => r.type === 'run.status')).toMatchObject({ image: 'vibemachine-run:custom' });
   });
 
+  it('node mounts and env (task VM-135): checked sources and plain env reach the spec, ro by default', async () => {
+    const shared = join(tmp, 'shared');
+    const models = join(tmp, 'models');
+    await mkdir(shared, { recursive: true });
+    await mkdir(models, { recursive: true });
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(
+      run({
+        node_mounts: [
+          { source: shared, target: '/data/shared', readonly: true, required: true },
+          { source: models, target: '/srv/models', readonly: false, required: false },
+          { source: join(tmp, 'absent'), target: '/srv/absent', readonly: true, required: false },
+        ],
+        node_env: { HF_HOME: '/srv/models', VIBEM_API: 'http://evil' },
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()!.outcome).toBe('succeeded');
+    const spec = runtime.started[0]!;
+    expect(spec.mounts).toEqual(
+      expect.arrayContaining([
+        { source: shared, target: '/data/shared', readonly: true, keepOwner: true },
+        { source: models, target: '/srv/models', readonly: false, keepOwner: true },
+      ]),
+    );
+    expect(spec.mounts!.some((m) => m.target === '/srv/absent')).toBe(false);
+    expect(spec.env.HF_HOME).toBe('/srv/models');
+    // The node env is the lowest layer: the master's VIBEM_API wins.
+    expect(spec.env.VIBEM_API).not.toBe('http://evil');
+    const placement = steps.find((s) => s.step === 'placement');
+    expect(placement).toMatchObject({ state: 'warn' });
+    expect(placement!.detail).toContain('/srv/absent: source');
+  });
+
+  it('a missing required node mount refuses the run before the workspace (task VM-135)', async () => {
+    await executor.start(
+      run({ node_mounts: [{ source: join(tmp, 'nope'), target: '/data/x', readonly: true, required: true }] }),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'failed' });
+    expect(exitReport()!.reason).toMatch(/placement refused on this node: required mount .*nope.* missing/);
+    expect(runtime.started).toHaveLength(0);
+    expect(steps.some((s) => s.step === 'workspace')).toBe(false);
+  });
+
+  it('a node mount of the data dir or a login dir is refused on the node (task VM-135)', async () => {
+    const home = join(tmp, 'somehome');
+    await mkdir(join(home, '.claude'), { recursive: true });
+    await executor.start(
+      run({
+        node_mounts: [
+          { source: join(tmp, 'data'), target: '/data/d', readonly: true, required: false },
+          { source: home, target: '/data/h', readonly: true, required: true },
+        ],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()!.reason).toMatch(/holds \.claude/);
+    expect(steps.find((s) => s.step === 'placement')).toMatchObject({ state: 'failed' });
+  });
+
   it('memory.high at 100 % is off (task VM-134)', async () => {
     runtime.script({ output: [], exitCode: 0 });
     await executor.start(run({ resources: { mem_limit_mb: 2000, cpus: 2, pids: 512, memory_high_pct: 100 } }));

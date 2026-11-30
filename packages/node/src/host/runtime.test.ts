@@ -335,6 +335,37 @@ describe('HostRuntime', () => {
     expect(fake.calls.filter((c) => c[0] === 'chown')).toEqual([]);
   });
 
+  it('node mounts (task VM-135): BindPaths/BindReadOnlyPaths, and an owner rw path is never chowned', async () => {
+    const args = hostUnitArgs(
+      {
+        ...base,
+        mounts: [
+          { source: '/srv/models', target: '/srv/models', readonly: true, keepOwner: true },
+          { source: '/mnt/nas/out', target: '/data/out', readonly: false, keepOwner: true },
+        ],
+      },
+      { files: [], envFile: null },
+      { exists: (p) => p === '/srv' },
+    );
+    const props = args.filter((_, i) => args[i - 1] === '-p');
+    expect(props).toContain('BindReadOnlyPaths=/srv/models:/srv/models');
+    expect(props).toContain('BindPaths=/mnt/nas/out:/data/out');
+    // A top-level target missing on the host becomes a private read-only tmpfs (no stub dirs on the host).
+    expect(props).toContain('TemporaryFileSystem=/data:ro');
+    expect(props).not.toContain('TemporaryFileSystem=/srv:ro');
+    const fake = fakeSystemd();
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, chownRw: true });
+    await (
+      await rt.start({
+        ...base,
+        argv: ['true'],
+        user: '4242:4242',
+        mounts: [{ source: dir, target: '/w', readonly: false, keepOwner: true }],
+      })
+    ).wait();
+    expect(fake.calls.filter((c) => c[0] === 'chown')).toEqual([]);
+  });
+
   it('reapOrphans stops units of inactive runs and this node’s jobs, keeps active runs and other nodes', async () => {
     const fake = fakeSystemd();
     const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
