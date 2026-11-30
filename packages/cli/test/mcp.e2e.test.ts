@@ -116,4 +116,18 @@ describe('vibem mcp', () => {
       'env: TRACKER_TOKEN={{secret:MCP_TRACKER_TRACKER_TOKEN}}',
     );
   });
+
+  it('set --name renames; the old name still resolves with a hint; built-ins keep theirs (VM-104)', async () => {
+    expect((await vibem(['mcp', 'add', 'docs-a', '--url', 'https://docs.example.com/mcp'])).code).toBe(0);
+    const r = await vibem(['mcp', 'set', 'docs-a', '--name', 'docs-b']);
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(r.out.join('\n')).toMatch(/renamed docs-a → docs-b; docs-b: version \d+/);
+    const old = await vibem(['mcp', 'show', 'docs-a']);
+    expect(old.code).toBe(0);
+    expect(old.out.join('\n')).toMatch(/mcp:\s+docs-b/);
+    expect(old.err.join('\n')).toMatch(/MCP server docs-a was renamed to docs-b/);
+    const builtin = await vibem(['mcp', 'set', 'context7', '--name', 'c7']);
+    expect(builtin.code).not.toBe(0);
+    expect(builtin.err.join('\n')).toMatch(/keeps its name/);
+  });
 });

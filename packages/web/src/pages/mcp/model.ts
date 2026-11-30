@@ -160,9 +160,9 @@ const list = (text: string) =>
     .filter(Boolean);
 
 /** Problems the form can tell before the master does. */
-export function formProblems(f: McpForm, creating: boolean): string[] {
+export function formProblems(f: McpForm, _creating: boolean): string[] {
   const out: string[] = [];
-  if (creating && !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(f.name)) {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(f.name)) {
     out.push('Name: lowercase letters, digits, "_" and "-" (max 64).');
   }
   if (f.providers.length === 0) out.push('Pick at least one provider.');
@@ -244,6 +244,8 @@ export function patchBody(f: McpForm, s: McpServer): McpServerPatch {
     if (locked.has(k)) continue;
     if (JSON.stringify(v) !== JSON.stringify(cur[k])) out[k] = v;
   }
+  // A rename (task VM-104): owner-defined entries only; config mcp lists follow on the master.
+  if (!s.builtin && f.name.trim() && f.name.trim() !== s.name) out.name = f.name.trim();
   return out as McpServerPatch;
 }
 

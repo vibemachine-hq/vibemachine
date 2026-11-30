@@ -92,3 +92,71 @@ describe('MCP catalog (task 40)', () => {
     expect((await get('/mcp', tokens.create({ scope: `controller:${project.id}` }).secret)).status).toBe(403);
   });
 });
+
+describe('MCP rename (VM-104)', () => {
+  const send = async <T>(method: 'POST' | 'PATCH' | 'DELETE', url: string, payload?: object) => {
+    const res = await app.inject({
+      method,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${owner}` },
+      ...(payload ? { payload } : {}),
+    });
+    return { status: res.statusCode, body: res.json() as T };
+  };
+
+  it('renames an owner entry: config lists, checks and auto-created secrets follow; the old name still resolves', async () => {
+    const shop = db.repos.projects.create({
+      slug: 'shop',
+      name: 'Shop',
+      config_overrides: { mcp: { dev: ['docs-search', 'context7'] } },
+    });
+    expect(
+      (
+        await send('POST', '/mcp', {
+          name: 'docs-search',
+          transport: 'http',
+          url: 'https://docs.example.com/mcp',
+          providers: ['claude'],
+        })
+      ).status,
+    ).toBe(200);
+    db.repos.config.put({ mcp: { controller: ['docs-search'] } });
+    const node = db.repos.nodes.create({ name: 'n1', arch: 'arm64' } as never);
+    db.repos.mcpChecks.record({
+      name: 'docs-search',
+      node_id: node.id,
+      ok: true,
+      tools: ['search'],
+      schema_tokens: 10,
+      ms: 5,
+      skipped_env: [],
+      error: null,
+      checked_at: new Date().toISOString(),
+    } as never);
+    db.repos.secrets.put({ name: 'MCP_DOCS_SEARCH_KEY', value_enc: 'x', created_for: 'mcp_server:docs-search' });
+    const res = await send<McpServer>('PATCH', '/mcp/docs-search', { name: 'docs', notes: 'renamed' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ name: 'docs', notes: 'renamed', url: 'https://docs.example.com/mcp' });
+    expect(db.repos.mcpCatalog.get('docs-search')).toBeUndefined();
+    expect(db.repos.secrets.get('MCP_DOCS_SEARCH_KEY')!.created_for).toBe('mcp_server:docs');
+    expect(db.repos.mcpChecks.list('docs').map((c) => c.node_id)).toEqual([node.id]);
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ mcp: { dev: ['docs', 'context7'] } });
+    expect(db.repos.config.get()!.data).toEqual({ mcp: { controller: ['docs'] } });
+    // The project's dev mode still gets the server under its new name.
+    const forDev = await get<ProjectMcp>('/projects/shop/mcp?mode=dev&provider=claude');
+    expect(forDev.body.servers.map((s) => s.name)).toContain('docs');
+    // The old name still finds it; the event records the rename.
+    expect((await get<McpServer>('/mcp/docs-search')).body.name).toBe('docs');
+    const ev = db.repos.events.list({ type: 'mcp.renamed', limit: 5 });
+    expect(ev[0]!.data).toMatchObject({ from: 'docs-search', name: 'docs', config: ['global', 'shop'] });
+  });
+
+  it('built-ins keep their name; a taken name is 409', async () => {
+    const builtin = await send<{ error: { message: string } }>('PATCH', '/mcp/context7', { name: 'c7' });
+    expect(builtin.status).toBe(409);
+    expect(builtin.body.error.message).toMatch(/keeps its name/);
+    await send('POST', '/mcp', { name: 'a-one', transport: 'http', url: 'https://a.example.com/mcp' });
+    const taken = await send('PATCH', '/mcp/a-one', { name: 'fetch' });
+    expect(taken.status).toBe(409);
+  });
+});

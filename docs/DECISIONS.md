@@ -1424,3 +1424,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   default, per project override, null = never), since the work already continued with it; Change afterwards still
   creates a "Revisit assumption" task. No backfill of older assumptions: the owner accepted the three open ones
   (VM-44, VM-47, VM-67) on 2026-11-29, and an item created already resolved would only add noise.
+- **2026-11-30 — MCP entry and skill renames (task VM-104).** Same rule as VM-46/VM-103: the old name resolves through
+  the newest `mcp.renamed` / `skill.renamed` event. MCP entries are keyed by name, so a rename moves the row and its
+  node checks in one transaction and rewrites the `mcp.<mode>` lists of every config layer and the `created_for` of
+  secrets auto-created for it. Built-in MCP entries keep their names: the master seeds them by name and would add the
+  old one back. A skill's name is its SKILL.md frontmatter name, so a rename rewrites that line (editing the
+  frontmatter name is a rename too, instead of the earlier 400); a global skill's rename leaves projects that have
+  their own skill of the old name alone, since that one is what their lists mean. Free-text prompts are not rewritten.

@@ -175,18 +175,28 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
       >
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-3">
           {locked ? <Note>Built-in server: transport, command, args and install come with VibeMachine.</Note> : null}
-          {creating ? (
-            <Labeled label="Name" hint="Tools appear as mcp__<name>__<tool>.">
-              <input
-                aria-label="Server name"
-                value={form.name}
-                onChange={(e) => set('name', e.target.value)}
-                placeholder="linear"
-                className={`${input} font-mono`}
-                autoFocus
-              />
-            </Labeled>
-          ) : null}
+          <Labeled
+            label="Name"
+            hint={
+              creating
+                ? 'Tools appear as mcp__<name>__<tool>.'
+                : locked
+                  ? 'Built-in servers keep their name.'
+                  : form.name.trim() !== server.name
+                    ? `Renaming: projects and modes that enable ${server.name} follow; the old name keeps working in the CLI. Tools become mcp__${form.name.trim() || '<name>'}__<tool>.`
+                    : 'Tools appear as mcp__<name>__<tool>. Renaming updates the projects and modes that enable it.'
+            }
+          >
+            <input
+              aria-label="Server name"
+              value={form.name}
+              disabled={locked}
+              onChange={(e) => set('name', e.target.value)}
+              placeholder="linear"
+              className={`${input} font-mono`}
+              autoFocus={creating}
+            />
+          </Labeled>
           <Labeled label="Scope">
             <select
               aria-label="Scope"

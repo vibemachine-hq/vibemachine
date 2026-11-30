@@ -90,10 +90,41 @@ describe('SkillService (task 145)', () => {
     expect(() => svc.create({ content: md('notes') }, null, 'owner')).toThrow(/already exists globally/);
     // The same name in a project is an override, not a clash.
     expect(svc.create({ project: 'shop', content: md('notes') }, null, 'owner').scope).toBe('project');
-    expect(() => svc.patch(s.id, { content: md('renamed') }, undefined, null, 'owner')).toThrow(/must stay notes/);
+    // A different frontmatter name is a rename now (task VM-104); a taken one is 409.
+    svc.create({ content: md('other') }, null, 'owner');
+    expect(() => svc.patch(s.id, { content: md('other') }, undefined, null, 'owner')).toThrow(/already exists/);
     expect(() => svc.patch('builtin:vibem-protocol', { content: md('vibem-protocol') }, undefined, null, 'o')).toThrow(
       /read-only/,
     );
+  });
+
+  it('renames a skill: frontmatter rewritten, config lists follow, project overrides of the old name keep theirs (VM-104)', () => {
+    const shop = db.repos.projects.create({
+      slug: 'shop',
+      name: 'Shop',
+      config_overrides: { skills: { dev: ['notes', 'x'] } },
+    });
+    const cafe = db.repos.projects.create({
+      slug: 'cafe',
+      name: 'Cafe',
+      config_overrides: { skills: { test: ['notes'] } },
+    });
+    db.repos.config.put({ skills: { controller: ['notes'] } });
+    const g = svc.create({ content: md('notes', 'Global notes.') }, null, 'owner');
+    // Cafe has its own `notes`: its list keeps naming that one.
+    const own = svc.create({ project: 'cafe', content: md('notes', 'Cafe notes.') }, null, 'owner');
+    const renamed = svc.patch(g.id, { name: 'release-notes' }, undefined, null, 'owner');
+    expect(renamed.name).toBe('release-notes');
+    expect(renamed.content).toContain('name: release-notes');
+    expect(renamed.content).toContain('description: Global notes.');
+    expect(db.repos.config.get()!.data).toEqual({ skills: { controller: ['release-notes'] } });
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ skills: { dev: ['release-notes', 'x'] } });
+    expect(db.repos.projects.get(cafe.id)!.config_overrides).toEqual({ skills: { test: ['notes'] } });
+    expect(svc.forRun(db.repos.projects.get(shop.id)!, 'dev').skills.map((x) => x.name)).toEqual(['release-notes']);
+    // A project skill rename touches its own project only.
+    svc.patch(own.id, { content: md('cafe-notes', 'Cafe notes.') }, undefined, null, 'owner');
+    expect(db.repos.projects.get(cafe.id)!.config_overrides).toEqual({ skills: { test: ['cafe-notes'] } });
+    expect(db.repos.config.get()!.data).toEqual({ skills: { controller: ['release-notes'] } });
   });
 
   it('every change is a version in the entity history', () => {

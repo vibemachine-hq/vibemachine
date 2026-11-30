@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contentProblem,
   frontmatterOf,
+  renameOf,
   skillKind,
   skillsListKey,
   tokensOf,
@@ -48,7 +49,10 @@ describe('skills model', () => {
     expect(frontmatterOf('no block')).toBeNull();
     expect(contentProblem('x')).toMatch(/frontmatter/);
     expect(contentProblem(md('Bad_Name'))).toMatch(/lower-case/);
-    expect(contentProblem(md('other'), 'notes')).toBe('the name must stay notes');
+    expect(contentProblem(md('other'))).toBeNull();
+    expect(renameOf(md('other'), 'notes')).toEqual({ from: 'notes', to: 'other' });
+    expect(renameOf(md('notes'), 'notes')).toBeNull();
+    expect(renameOf(md('notes'), undefined)).toBeNull();
     expect(contentProblem('---\nname: a\n---\n')).toMatch(/description/);
     expect(contentProblem(md('notes'))).toBeNull();
     const t = tokensOf(md('notes', 'abcd'));

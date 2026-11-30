@@ -21,6 +21,7 @@ import { Button } from '../controls.js';
 import {
   contentProblem,
   frontmatterOf,
+  renameOf,
   KIND_TONE,
   NEW_SKILL,
   SKILL_MODES,
@@ -262,7 +263,8 @@ function SkillEditor({
   const fm = frontmatterOf(content);
   const tokens = tokensOf(content);
   const dirty = !skill || content !== skill.content || JSON.stringify(files) !== JSON.stringify(skill.files);
-  const problem = editable ? contentProblem(content, skill?.name) : null;
+  const problem = editable ? contentProblem(content) : null;
+  const rename = editable ? renameOf(content, skill?.name) : null;
   useEffect(() => setDiff(false), [skill?.id]);
   const builtin = useQuery({
     queryKey: ['skills', 'builtin', skill?.name],
@@ -545,7 +547,13 @@ function SkillEditor({
           </article>
         </div>
       )}
-      {problem && dirty ? <Note tone="yellow">{problem}</Note> : null}
+      {problem && dirty ? (
+        <Note tone="yellow">{problem}</Note>
+      ) : rename ? (
+        <Note>
+          {`Saving renames ${rename.from} to ${rename.to}: modes that enable ${rename.from} follow, and the old name keeps working in the CLI.`}
+        </Note>
+      ) : null}
       {error ? <Note tone="red">{errorMessage(error)}</Note> : null}
     </section>
   );

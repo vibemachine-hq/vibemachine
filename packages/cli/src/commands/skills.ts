@@ -57,7 +57,28 @@ async function skillByRef(ctx: Context, ref: string): Promise<Skill> {
     const hit = named.find((s) => s.scope === 'global') ?? named.find((s) => s.scope === 'builtin');
     if (hit) return hit;
   }
+  // A former name (task VM-104): the newest `skill.renamed` from it names the skill's id.
+  const id = await renamedSkill(ctx, ref);
+  if (id) {
+    const skill = await ctx.call('getSkill', { params: { id } }).catch(() => undefined);
+    if (skill) {
+      ctx.renamedHint('skill', ref, skill.name);
+      return skill;
+    }
+  }
   throw new UsageError(`no skill ${ref}${project ? ` in project ${project}` : ''} (vibem skill ls)`, ctx.command);
+}
+
+async function renamedSkill(ctx: Context, name: string): Promise<string | undefined> {
+  try {
+    const page = (await ctx.call('listActivity', { query: { type: 'skill.renamed', limit: 200 } as never })) as {
+      items: { data?: Record<string, unknown> }[];
+    };
+    const id = page.items.find((e) => e.data?.from === name)?.data?.id;
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A custom skill to change: by name it is the project's own (with -p) or the global one. */
@@ -214,6 +235,24 @@ export const skillCommands: Command[] = [
         body: { content, ...(files ? { files } : {}) },
       });
       ctx.print(s, () => [`${s.name}: version ${s.version}`]);
+    },
+  },
+  {
+    path: ['skill', 'rename'],
+    summary: 'rename a custom skill (its SKILL.md name; config skills lists follow, the old name keeps resolving)',
+    args: [
+      { name: 'skill', required: true },
+      { name: 'new-name', required: true },
+    ],
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const skill = await customByRef(ctx, ctx.arg('skill') as string);
+      const s = await ctx.call('patchSkill', {
+        params: { id: skill.id },
+        body: { name: ctx.arg('new-name') as string },
+      });
+      ctx.print(s, () => [`renamed ${scopeLabel(s)} skill ${skill.name} → ${s.name} (version ${s.version})`]);
     },
   },
   {

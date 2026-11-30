@@ -198,6 +198,7 @@ export const mcpCommands: Command[] = [
     args: [{ name: 'name', required: true }],
     async run(ctx) {
       const m = await ctx.call('getMcp', { params: { name: ctx.arg('name') as string } });
+      ctx.renamedHint('MCP server', ctx.arg('name') as string, m.name);
       const checks = ctx.json
         ? undefined
         : await ctx.call('getMcpChecks', { params: { name: m.name } }).catch(() => undefined);
@@ -303,6 +304,11 @@ export const mcpCommands: Command[] = [
     write: true,
     options: {
       ...SERVER_OPTIONS,
+      name: {
+        type: 'string',
+        value: '<new>',
+        description: 'rename it (owner-defined only; config mcp lists follow, the old name keeps resolving)',
+      },
       enable: { type: 'boolean', description: 'enable it' },
       disable: { type: 'boolean', description: 'disable it (never rendered into runs)' },
     },
@@ -312,9 +318,17 @@ export const mcpCommands: Command[] = [
         throw new UsageError('--enable or --disable, not both', ctx.command);
       if (ctx.flag('enable')) body.enabled = true;
       if (ctx.flag('disable')) body.enabled = false;
+      const rename = ctx.str('name');
+      if (rename !== undefined) body.name = rename;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
-      const m = await ctx.call('patchMcp', { params: { name: ctx.arg('name') as string }, body });
-      ctx.print(m, () => [`${m.name}: version ${m.version}${m.enabled ? '' : ' (disabled)'}`]);
+      const ref = ctx.arg('name') as string;
+      const m = await ctx.call('patchMcp', { params: { name: ref }, body });
+      if (rename === undefined) ctx.renamedHint('MCP server', ref, m.name);
+      ctx.print(m, () => [
+        `${rename !== undefined && rename !== ref ? `renamed ${ref} → ${m.name}; ` : ''}${m.name}: version ${m.version}${
+          m.enabled ? '' : ' (disabled)'
+        }`,
+      ]);
     },
   },
   {

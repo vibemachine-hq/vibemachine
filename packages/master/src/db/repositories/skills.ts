@@ -13,7 +13,7 @@ export interface SkillInput {
   files: Record<string, string>;
 }
 
-export type SkillUpdate = Partial<Pick<SkillInput, 'description' | 'content' | 'files'>>;
+export type SkillUpdate = Partial<Pick<SkillInput, 'name' | 'description' | 'content' | 'files'>>;
 
 /** Custom skills, versioned in the entity history (`skill`). */
 export function skillRepository({ db, newId, now, history }: RepoContext) {

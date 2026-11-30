@@ -337,8 +337,16 @@ export const McpServerCreate = named(
 );
 export type McpServerCreate = z.input<typeof McpServerCreate>;
 
-/** `PATCH /mcp/:name` (If-Match) — any writable field; built-in entries keep their command/url/transport. */
-export const McpServerPatch = named('McpServerPatch', McpServerFields.partial().strict());
+/**
+ * `PATCH /mcp/:name` (If-Match) — any writable field; built-in entries keep their command/url/transport and name.
+ * `name` renames an owner-defined entry (task VM-104): config `mcp.<mode>` lists follow, the old name still resolves.
+ */
+export const McpServerPatch = named(
+  'McpServerPatch',
+  McpServerFields.partial()
+    .extend({ name: z.string().regex(MCP_NAME_PATTERN, 'lowercase letters, digits, "_" and "-" (max 64)').optional() })
+    .strict(),
+);
 export type McpServerPatch = z.input<typeof McpServerPatch>;
 
 /**

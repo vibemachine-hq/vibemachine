@@ -1297,6 +1297,11 @@ event's `data.placement`.
   message).
 - **Custom skills**: global or per project, created/edited in UI or by controllers (Claude Code `SKILL.md` format with
   frontmatter + optional files), versioned; built-ins can be overridden per project (override shown as such).
+- **Renames** (task VM-104): a custom skill is renamed through its frontmatter name (UI editor, `vibem skill rename`)
+  and an owner-defined MCP entry through its drawer or `vibem mcp set --name`; the config lists that enable them
+  follow and the old name keeps resolving through the newest `skill.renamed` / `mcp.renamed` event. Built-in MCP
+  entries and built-in skills keep their names (a skill override with another name is a new skill). Prompt texts that
+  mention a renamed skill are not rewritten.
 - Delivered into runs/controllers in the run container only (task 145; never the account dir or the repo): Claude
   gets a session-only plugin `vibem` (`--plugin-dir /tmp/vibem-skills/vibem`; skills appear as `vibem:<name>`), Codex
   reads `$HOME/.agents/skills/<name>/` (`HOME=/home/vibem`). Verified without model calls: Claude Code 2.1

@@ -136,6 +136,11 @@ export function secretRepository({ db, now }: RepoContext) {
         .get();
     },
 
+    /** Moves auto-created secrets to a renamed owner (`created_for` `<kind>:<old>` → `<kind>:<new>`, task VM-104). */
+    renameOwner(from: string, to: string): number {
+      return db.update(secrets).set({ created_for: to }).where(eq(secrets.created_for, from)).run().changes;
+    },
+
     get(name: string): Secret | undefined {
       return db.select(secretMeta).from(secrets).where(eq(secrets.name, name)).get();
     },

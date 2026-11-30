@@ -3188,3 +3188,70 @@ test('rename an environment from its edit dialog; deploy rules follow (VM-103)',
   await rename(`dev-renamed-${tag}`, 'dev');
   expect(w.problems).toEqual([]);
 });
+
+test('rename an MCP server in its drawer and a skill through its SKILL.md name (VM-104)', async ({ page }, info) => {
+  const w = watch(page);
+  const tag = info.project.name === 'phone' ? 'p' : 'd';
+  const post = async (path: string, data: object) => {
+    const res = await page.request.post(`${base()}/api/v1${path}`, { data });
+    expect(res.ok(), `POST ${path}: ${await res.text()}`).toBe(true);
+    return (await res.json()) as { id?: string; name: string };
+  };
+  // Leftovers of a failed earlier attempt.
+  for (const n of [`docs-${tag}`, `docs-renamed-${tag}`]) await page.request.delete(`${base()}/api/v1/mcp/${n}`);
+  const leftover = await api<{ items: { id: string; name: string }[] }>(page, '/skills?limit=500');
+  for (const s of leftover.items.filter(
+    (x) => x.name.startsWith(`notes-${tag}`) || x.name.startsWith(`release-notes-${tag}`),
+  ))
+    await page.request.delete(`${base()}/api/v1/skills/${s.id}`);
+
+  await post('/mcp', {
+    name: `docs-${tag}`,
+    transport: 'http',
+    url: 'https://docs.example.com/mcp',
+    providers: ['claude'],
+  });
+  await page.goto(`${base()}/settings?section=mcp`);
+  await settle(page);
+  await page
+    .getByRole('button', { name: `Edit docs-${tag}` })
+    .first()
+    .click();
+  const drawer = page.getByRole('complementary', { name: `MCP server docs-${tag}` });
+  await expect(drawer).toBeVisible();
+  await drawer.getByLabel('Server name').fill(`docs-renamed-${tag}`);
+  await expect(drawer.getByText(`Renaming: projects and modes that enable docs-${tag} follow`)).toBeVisible();
+  await check(page, w, info, 'mcp-rename');
+  await drawer.getByRole('button', { name: 'Save' }).click();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole('button', { name: `Edit docs-renamed-${tag}` }).first()).toBeVisible();
+  // The old name still resolves on the API.
+  expect((await api<{ name: string }>(page, `/mcp/docs-${tag}`)).name).toBe(`docs-renamed-${tag}`);
+  // A built-in's name is locked.
+  await page.getByRole('button', { name: 'Edit context7' }).first().click();
+  const builtin = page.getByRole('complementary', { name: 'MCP server context7' });
+  await expect(builtin.getByLabel('Server name')).toBeDisabled();
+  await expect(builtin.getByText('Built-in servers keep their name.')).toBeVisible();
+  await builtin.getByRole('button', { name: 'Close' }).click();
+
+  const md = (name: string) =>
+    `---\nname: ${name}\ndescription: Release notes steps. Use when releasing.\n---\n\nSteps.\n`;
+  await post('/skills', { content: md(`notes-${tag}`) });
+  await page.goto(`${base()}/settings?section=skills`);
+  await settle(page);
+  await page.getByRole('region', { name: 'Skills' }).getByText(`notes-${tag}`, { exact: true }).first().click();
+  const editor = page.getByRole('region', { name: `Skill notes-${tag}` });
+  await editor.getByLabel('SKILL.md').fill(md(`release-notes-${tag}`));
+  await expect(page.getByText(`Saving renames notes-${tag} to release-notes-${tag}`)).toBeVisible();
+  await check(page, w, info, 'skill-rename');
+  await editor.getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('region', { name: `Skill release-notes-${tag}` })).toBeVisible();
+  await check(page, w, info, 'skill-renamed');
+
+  // Clean up (other screens list the catalog and the skills).
+  await page.request.delete(`${base()}/api/v1/mcp/docs-renamed-${tag}`);
+  const skills = await api<{ items: { id: string; name: string }[] }>(page, '/skills?limit=500');
+  for (const s of skills.items.filter((x) => x.name === `release-notes-${tag}`))
+    await page.request.delete(`${base()}/api/v1/skills/${s.id}`);
+  expect(w.problems).toEqual([]);
+});

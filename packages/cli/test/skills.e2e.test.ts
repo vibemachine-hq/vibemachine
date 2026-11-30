@@ -65,4 +65,18 @@ describe('vibem skill', () => {
     expect((await vibem(['skill', 'ls', '-p', 'shop'])).out).toMatch(/vibem-protocol\s+built-in/);
     expect((await vibem(['skill', 'rm', 'notes'])).code).toBe(0);
   });
+
+  it('rename: the config list follows and the old name still finds it with a hint (VM-104)', async () => {
+    expect((await vibem(['skill', 'add', 'd.md'], { 'd.md': md('deploy-notes', 'Deploy notes.') })).code).toBe(0);
+    await vibem(['skill', 'enable', 'deploy-notes', '-p', 'shop', '-m', 'dev']);
+    const r = await vibem(['skill', 'rename', 'deploy-notes', 'release-notes']);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toMatch(/renamed global skill deploy-notes → release-notes \(version 2\)/);
+    expect((await vibem(['skill', 'ls', '-p', 'shop'])).out).toMatch(/release-notes\s+global\s+dev/);
+    const old = await vibem(['skill', 'show', 'deploy-notes']);
+    expect(old.code, old.err).toBe(0);
+    expect(old.out).toContain('name: release-notes');
+    expect(old.err).toMatch(/skill deploy-notes was renamed to release-notes/);
+    expect((await vibem(['skill', 'rename', 'vibem-protocol', 'x'])).code).toBe(2);
+  });
 });

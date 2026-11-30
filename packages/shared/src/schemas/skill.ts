@@ -73,8 +73,15 @@ export type SkillCreate = z.infer<typeof SkillCreate>;
 export const SkillPatch = named(
   'SkillPatch',
   z.object({
-    /** The new SKILL.md; its frontmatter name must stay the same. */
+    /**
+     * The new SKILL.md. A different frontmatter name renames the skill (task VM-104), like `name`.
+     */
     content: z.string().min(1).max(SKILL_MAX_BYTES).optional(),
+    /**
+     * Renames the skill (task VM-104): the frontmatter `name:` line is rewritten, the `skills.<mode>` config lists that
+     * use it follow, and `skill.renamed {id, from, name}` is recorded. 409 when the scope already has a skill of that name.
+     */
+    name: SkillName.optional(),
     /** Replaces all extra files. */
     files: SkillFiles.optional(),
   }),
@@ -149,4 +156,12 @@ export function skillTokens(skill: { name: string; description: string; content:
     always: Math.ceil((skill.name.length + skill.description.length + 12) / 4),
     on_use: Math.ceil(skill.content.length / 4),
   };
+}
+
+/** SKILL.md with its frontmatter `name:` set to `name` (task VM-104: renames rewrite the file the agents get). */
+export function withSkillName(content: string, name: string): string {
+  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content);
+  if (!m) return content;
+  const head = m[1]!.replace(/^name:.*$/m, `name: ${name}`);
+  return content.slice(0, m.index) + m[0].replace(m[1]!, head) + content.slice(m.index + m[0].length);
 }

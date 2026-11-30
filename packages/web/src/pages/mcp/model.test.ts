@@ -129,6 +129,10 @@ describe('mcp model (task 138)', () => {
     });
     const b = server({ builtin: true, transport: 'stdio', command: 'npx', url: null, headers: {} });
     expect(patchBody({ ...mcpForm(b), command: 'other', enabled: false }, b)).toEqual({ enabled: false });
+    // Renames (VM-104): owner entries send the new name; built-ins never do.
+    expect(patchBody({ ...mcpForm(s), name: 'renamed' }, s)).toEqual({ name: 'renamed' });
+    expect(patchBody({ ...mcpForm(b), name: 'renamed' }, b)).toEqual({});
+    expect(formProblems({ ...mcpForm(s), name: 'Bad Name' }, false)[0]).toContain('Name');
   });
 
   it('pending pasted/picked secrets go into env/headers as {value}/{secret} and win over text lines (VM-67)', () => {

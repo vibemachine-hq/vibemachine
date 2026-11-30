@@ -43,11 +43,10 @@ export function frontmatterOf(content: string): Frontmatter | null {
 }
 
 /** Problems the master would reject, shown before saving (it still validates). */
-export function contentProblem(content: string, name?: string): string | null {
+export function contentProblem(content: string): string | null {
   const fm = frontmatterOf(content);
   if (!fm) return 'SKILL.md must start with a --- frontmatter block (name, description)';
   if (!/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(fm.name)) return 'name: lower-case letters, digits and dashes';
-  if (name && fm.name !== name) return `the name must stay ${name}`;
   if (!fm.description) return 'the frontmatter needs a description (what the skill does and when to use it)';
   if (fm.description.length > 1024) return 'the description is longer than 1024 characters';
   return null;
@@ -78,4 +77,10 @@ description: What this skill does and when to use it (one or two sentences; alwa
 export function toggledName(names: readonly string[], name: string, on: boolean): string[] {
   const rest = names.filter((n) => n !== name);
   return on ? [...rest, name] : rest;
+}
+
+/** The rename a save would make (task VM-104): the frontmatter names another skill than the saved one. */
+export function renameOf(content: string, saved: string | undefined): { from: string; to: string } | null {
+  const to = frontmatterOf(content)?.name;
+  return saved && to && to !== saved ? { from: saved, to } : null;
 }

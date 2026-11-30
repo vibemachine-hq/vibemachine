@@ -12,6 +12,7 @@ import {
   SKILL_MAX_TOTAL_BYTES,
   skillTokens,
   type ConfigOverrides,
+  type JsonObject,
   type Project,
   type ProjectSkill,
   type RunMode,
@@ -20,7 +21,9 @@ import {
   type SkillCreate,
   type SkillPatch,
   type SkillScope,
+  withSkillName,
 } from '@vibem/shared';
+import { renameInConfig, swapInModeLists } from '../config/rename-refs.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
@@ -32,6 +35,8 @@ import { BUILTIN_SKILLS, GLOBAL_CONTROLLER_SKILLS, type BuiltinSkill } from './b
 export interface SkillServiceDeps {
   repos: Pick<Repositories, 'skills' | 'projects' | 'config'>;
   events?: EventBus;
+  /** Runs a rename and its config rewrite in one transaction (task VM-104). */
+  transaction?: <T>(fn: () => T) => T;
   /** Built-ins (tests pass their own). */
   builtins?: readonly BuiltinSkill[];
 }
@@ -177,20 +182,70 @@ export class SkillService {
   patch(id: string, body: SkillPatch, ifMatch: number[] | undefined, grant: Grant | null, actor: string): Skill {
     const row = this.writable(id, grant);
     checkVersion(row, ifMatch);
-    const content = body.content ?? row.content;
+    const given = body.content ?? row.content;
+    const content = body.name !== undefined ? withSkillName(given, body.name) : given;
     const files = body.files ?? row.files;
     const fm = this.validate(content, files);
-    if (fm.name !== row.name) {
-      throw HttpError.badRequest(`the frontmatter name must stay ${row.name} (add a new skill to rename)`, {
-        field: 'content',
+    const renamed = fm.name !== row.name;
+    if (renamed && this.repos.skills.byName(row.project_id, fm.name)) {
+      throw HttpError.conflict(`skill ${fm.name} already exists ${row.project_id ? 'in this project' : 'globally'}`, {
+        reason: 'exists',
+        field: 'name',
       });
     }
-    const updated = this.repos.skills.update(id, {
-      ...(body.content !== undefined ? { content, description: fm.description } : {}),
-      ...(body.files !== undefined ? { files } : {}),
-    })!;
-    this.publish('skill.updated', updated, actor, `skill ${updated.name} changed`);
-    return this.view(updated);
+    const contentChanged = content !== row.content;
+    return this.atomic(() => {
+      const updated = this.repos.skills.update(id, {
+        ...(contentChanged ? { content, description: fm.description } : {}),
+        ...(renamed ? { name: fm.name } : {}),
+        ...(body.files !== undefined ? { files } : {}),
+      })!;
+      if (renamed) {
+        const config = this.renameInConfig(row, fm.name);
+        this.publish('skill.renamed', updated, actor, `skill renamed ${row.name} → ${fm.name}`, {
+          from: row.name,
+          config,
+        });
+      }
+      this.publish('skill.updated', updated, actor, `skill ${updated.name} changed`);
+      return this.view(updated);
+    });
+  }
+
+  /**
+   * `skills.<mode>` lists follow a rename (task VM-104): a project skill's own project only; a global skill the global
+   * config and every project that has no skill of the old name of its own (that one would still answer to it).
+   */
+  private renameInConfig(row: SkillRow, to: string): string[] {
+    const swap = swapInModeLists('skills', row.name, to);
+    const repos = this.repos;
+    if (row.project_id) {
+      const project = repos.projects.get(row.project_id);
+      const next = project?.config_overrides ? swap(project.config_overrides as JsonObject) : null;
+      if (!project || !next) return [];
+      repos.projects.update(project.id, { config_overrides: next });
+      return [project.slug];
+    }
+    const shadowed = new Set(
+      repos.skills
+        .list()
+        .filter((r) => r.project_id && r.name === row.name)
+        .map((r) => r.project_id),
+    );
+    return renameInConfig(
+      {
+        config: repos.config,
+        projects: {
+          list: () => repos.projects.list().filter((p) => !shadowed.has(p.id)),
+          update: (id, patch) => repos.projects.update(id, patch),
+        } as Pick<Repositories, 'projects'>['projects'],
+      },
+      swap,
+    );
+  }
+
+  private atomic<T>(fn: () => T): T {
+    return this.deps.transaction ? this.deps.transaction(fn) : fn();
   }
 
   delete(id: string, grant: Grant | null, actor: string): { ok: true } {
@@ -217,13 +272,19 @@ export class SkillService {
     return row;
   }
 
-  private publish(type: string, row: SkillRow, actor: string, summary: string): void {
+  private publish(type: string, row: SkillRow, actor: string, summary: string, extra?: object): void {
     this.deps.events?.publish({
       type,
       actor,
       ...(row.project_id ? { project_id: row.project_id } : {}),
       summary,
-      data: { id: row.id, name: row.name, scope: row.project_id ? 'project' : 'global', version: row.version },
+      data: {
+        id: row.id,
+        name: row.name,
+        scope: row.project_id ? 'project' : 'global',
+        version: row.version,
+        ...extra,
+      } as never,
     });
   }
 

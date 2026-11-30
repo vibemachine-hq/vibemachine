@@ -162,6 +162,21 @@ export function mcpCatalogRepository({ db }: RepoContext) {
     delete(name: string): boolean {
       return db.delete(mcpCatalog).where(eq(mcpCatalog.name, name)).run().changes > 0;
     },
+
+    /**
+     * Renames an entry (task VM-104): the row is copied under the new name, its checks follow, the old row goes.
+     * Call inside a transaction; the caller checks that `to` is free.
+     */
+    rename(from: string, to: string): McpServer | undefined {
+      const row = this.get(from);
+      if (!row) return undefined;
+      db.insert(mcpCatalog)
+        .values({ ...row, name: to, version: row.version + 1 })
+        .run();
+      db.update(mcpChecks).set({ name: to }).where(eq(mcpChecks.name, from)).run();
+      db.delete(mcpCatalog).where(eq(mcpCatalog.name, from)).run();
+      return this.get(to);
+    },
   };
 }
 

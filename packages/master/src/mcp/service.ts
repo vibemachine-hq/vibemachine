@@ -45,6 +45,7 @@ import { HealthItems } from '../inbox/health.js';
 import type { JobRunner } from '../jobs/index.js';
 import { ownerKey, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 import { parseMcpImport } from './import.js';
+import { renameInConfig, swapInModeLists } from '../config/rename-refs.js';
 import type { NodeMcpCheckResult } from '../nodes/service.js';
 
 /** Key of an MCP server's "fails its check" health item on one node (task VM-166). */
@@ -87,7 +88,7 @@ const CHECK_FIELDS = ['transport', 'command', 'args', 'url', 'env', 'headers', '
 
 export interface McpServiceDeps {
   repos: Pick<Repositories, 'mcpCatalog' | 'mcpChecks' | 'config' | 'projects' | 'nodes'> &
-    Partial<Pick<Repositories, 'inbox'>>;
+    Partial<Pick<Repositories, 'inbox' | 'events' | 'secrets'>>;
   /** Send secrets for checks over plain ws:// too (`VIBEM_NODE_SECRETS_INSECURE`, task 214). */
   allowInsecureSecrets?: boolean;
   now?: () => number;
@@ -149,10 +150,61 @@ export class McpService {
     return this.repos.mcpCatalog.list();
   }
 
+  /**
+   * By name; a former name (newest `mcp.renamed` from it, task VM-104) still finds the entry — callers see the new
+   * `name` in the result. 404 otherwise.
+   */
   get(name: string): McpServer {
-    const entry = this.repos.mcpCatalog.get(name);
+    const entry = this.repos.mcpCatalog.get(name) ?? this.byFormerName(name);
     if (!entry) throw HttpError.notFound('MCP server not found');
     return entry;
+  }
+
+  private byFormerName(name: string): McpServer | undefined {
+    let current = name;
+    const seen = new Set<string>();
+    while (!seen.has(current)) {
+      seen.add(current);
+      const from = current;
+      const hit = this.repos.events
+        ?.list({ type: 'mcp.renamed', limit: 200 })
+        .find((e) => (e.data as { from?: unknown }).from === from);
+      const to = (hit?.data as { name?: unknown } | undefined)?.name;
+      if (typeof to !== 'string') return undefined;
+      const entry = this.repos.mcpCatalog.get(to);
+      if (entry) return entry;
+      current = to;
+    }
+    return undefined;
+  }
+
+  /**
+   * Renames an owner-defined entry (task VM-104): built-ins keep their name (the master seeds them by it); a taken
+   * name is 409. The `mcp.<mode>` lists of the global config and every project's overrides follow, and secrets
+   * auto-created for it (`created_for mcp_server:<name>`) move with it; `mcp.renamed` names the config layers changed.
+   */
+  private rename(current: McpServer, to: string, actor: string): McpServer {
+    if (current.builtin) {
+      throw HttpError.conflict(`built-in MCP server ${current.name} keeps its name (it ships in the run image)`, {
+        reason: 'builtin',
+        field: 'name',
+      });
+    }
+    if (this.repos.mcpCatalog.get(to)) {
+      throw HttpError.conflict(`MCP server ${to} already exists`, { reason: 'exists', field: 'name' });
+    }
+    const from = current.name;
+    const renamed = this.repos.mcpCatalog.rename(from, to)!;
+    const config = renameInConfig(this.repos, swapInModeLists('mcp', from, to));
+    this.repos.secrets?.renameOwner(ownerKey('mcp_server', from), ownerKey('mcp_server', to));
+    this.deps.events?.publish({
+      type: 'mcp.renamed',
+      actor,
+      ...(renamed.project_id ? { project_id: renamed.project_id } : {}),
+      summary: `MCP server renamed ${from} → ${to}${config.length ? ` (mcp lists in ${config.join(', ')})` : ''}`,
+      data: { from, name: to, scope: renamed.scope, config },
+    });
+    return renamed;
   }
 
   /** `POST /mcp` — an owner-defined server. */
@@ -223,9 +275,14 @@ export class McpService {
     return this.atomic(() => this.patchNow(name, input, ifMatch, writer));
   }
 
-  private patchNow(name: string, input: McpServerPatch, ifMatch: number[] | undefined, writer: McpWriter): McpServer {
-    const current = checkVersion(this.get(name), ifMatch);
-    const { env, headers, ...plain } = input;
+  private patchNow(ref: string, input: McpServerPatch, ifMatch: number[] | undefined, writer: McpWriter): McpServer {
+    let current = checkVersion(this.get(ref), ifMatch);
+    const { env, headers, name: newName, ...plain } = input;
+    if (newName !== undefined && newName !== current.name) {
+      current = this.rename(current, newName, writer.actor);
+      if (Object.values(input).filter((v) => v !== undefined).length === 1) return current;
+    }
+    const name = current.name;
     const patch: Partial<McpServer> = {
       ...plain,
       ...(env !== undefined ? { env: this.resolveValues(name, 'env', env, current.env, writer) } : {}),
@@ -253,8 +310,9 @@ export class McpService {
    * `DELETE /mcp/:name` — built-ins can only be disabled (the master would seed them again). Reports the vault
    * secrets auto-created for it that nothing else uses (`deleteSecrets` deletes them, task VM-67).
    */
-  delete(name: string, opts: { actor?: string; deleteSecrets?: boolean } = {}): UnusedSecrets & { ok: true } {
-    const current = this.get(name);
+  delete(ref: string, opts: { actor?: string; deleteSecrets?: boolean } = {}): UnusedSecrets & { ok: true } {
+    const current = this.get(ref);
+    const name = current.name;
     if (current.builtin) throw HttpError.conflict('built-in MCP servers cannot be removed; disable them instead');
     const actor = opts.actor ?? 'owner';
     return this.atomic(() => {
@@ -419,8 +477,8 @@ export class McpService {
   }
 
   /** `GET /mcp/:name/checks` */
-  checks(name: string): McpCheckList {
-    this.get(name);
+  checks(ref: string): McpCheckList {
+    const name = this.get(ref).name;
     const names = new Map(this.repos.nodes.list().map((n) => [n.id, n.name]));
     return {
       name,
@@ -434,8 +492,9 @@ export class McpService {
    * secure channel (task 214): such entries are left out and listed in `skipped_env`. A failing check of an enabled
    * server raises a `node` inbox item when the node's previous check was not failing already.
    */
-  async check(name: string, req: McpCheckRequest = {}): Promise<McpCheckList> {
-    const entry = this.get(name);
+  async check(ref: string, req: McpCheckRequest = {}): Promise<McpCheckList> {
+    const entry = this.get(ref);
+    const name = entry.name;
     const nodes = this.nodes;
     if (!nodes) throw new HttpError(503, 'unavailable', 'MCP checks need nodes');
     const targets = req.node ? [this.repos.nodes.get(this.nodeId(req.node))!] : nodes.connectedNodes();

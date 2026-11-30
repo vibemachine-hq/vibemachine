@@ -811,7 +811,9 @@ export async function buildApp({
   // Built-in MCP servers of the run image (SPEC §13): inserted when missing, owner edits kept.
   if (db) seedMcpCatalog(db.repos);
   // Skills library (SPEC §13.2, task 145): stamped on runs, delivered through run.start.
-  const skillService = db ? new SkillService({ repos: db.repos, ...(bus ? { events: bus } : {}) }) : undefined;
+  const skillService = db
+    ? new SkillService({ repos: db.repos, transaction: db.transaction, ...(bus ? { events: bus } : {}) })
+    : undefined;
   const mcpService = db
     ? new McpService({
         repos: db.repos,
