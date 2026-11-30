@@ -490,3 +490,50 @@ describe('Scheduler status (task 530)', () => {
     expect(s.status().projects[0]).toMatchObject({ state: 'waiting', reason: 'no node is connected' });
   });
 });
+
+describe('stuck placement (task VM-117)', () => {
+  it('owner-fixable refusals for 10 min raise one item; a started run resolves it; transient ones never do', async () => {
+    node('pi', 5);
+    const a = project('a');
+    let refusal: string | null =
+      "no node can take the run: pi: run limits above the node's per-run max (cpus 4 CPUs > 3 CPUs)";
+    const fake = Object.create(runs) as RunService;
+    fake.start = (...args: Parameters<RunService['start']>) =>
+      refusal ? Promise.reject(new Error(refusal)) : runs.start(...args);
+    const raised: { slug: string; reason: string; since: number }[] = [];
+    const resolved: string[] = [];
+    const s = scheduler({
+      runs: fake,
+      stuck: {
+        raise: (p, reason, since) => raised.push({ slug: p.slug, reason, since }),
+        resolve: (p) => resolved.push(p.slug),
+      },
+    });
+    const start = now;
+    await s.tick();
+    expect(s.status().projects.find((p) => p.slug === 'a')?.cannot_start).toEqual({
+      reason: refusal,
+      since: new Date(start).toISOString(),
+    });
+    now += 9 * 60_000;
+    await s.tick();
+    expect(raised).toEqual([]);
+    now += 2 * 60_000;
+    await s.tick();
+    await s.tick();
+    expect(raised).toEqual([{ slug: 'a', reason: refusal, since: start }]); // exactly one
+    refusal = null;
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['a']);
+    expect(resolved).toEqual(['a']);
+    expect(s.status().projects.find((p) => p.project_id === a.id)?.cannot_start).toBeUndefined();
+
+    // A busy cluster is not the owner's to fix: no item however long it lasts.
+    endRun('a');
+    refusal =
+      'no node can take the run: pi: not enough allocatable resources (cpus: 4 CPUs requested by 2 active runs)';
+    await s.tick();
+    now += 60 * 60_000;
+    await s.tick();
+    expect(raised).toHaveLength(1);
+  });
+});

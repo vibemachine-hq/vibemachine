@@ -184,12 +184,15 @@ export function SaveBar({
   error,
   onDiscard,
   onSave,
+  onForce,
 }: {
   count: number;
   saving: boolean;
   error: string | null;
   onDiscard: () => void;
   onSave: () => void;
+  /** Offered when the server refused run limits no online node fits (task VM-117): save them anyway. */
+  onForce?: (() => void) | undefined;
 }) {
   if (count === 0 && !error) return null;
   // Above the phone tab bar (fixed over #main below 768 px), like the Prompt builder bar (task VM-100).
@@ -205,6 +208,11 @@ export function SaveBar({
       <Button onClick={onDiscard} disabled={saving}>
         Discard
       </Button>
+      {onForce ? (
+        <Button kind="danger" onClick={onForce} disabled={saving || count === 0}>
+          Save anyway
+        </Button>
+      ) : null}
       <Button kind="primary" onClick={onSave} disabled={saving || count === 0}>
         {saving ? 'Saving…' : 'Save'}
       </Button>
@@ -222,6 +230,8 @@ export interface ConfigEditing {
   undo: (path: string) => void;
   discard: () => void;
   submit: () => void;
+  /** Set when the last save was refused with `no_node_fits` (task VM-117): repeat it with `?force=1`. */
+  submitForce?: (() => void) | undefined;
   saving: boolean;
   error: string | null;
   /** Server-side errors of the last save by config path (shown on the rows). */
@@ -243,13 +253,14 @@ function saveError(err: unknown): string {
 /** Pending edits of one config layer and their save (one merge patch with If-Match on the document's version). */
 export function useConfigEditing(
   doc: ConfigDocument | undefined,
-  patch: (body: Record<string, unknown>, version: number) => Promise<unknown>,
+  patch: (body: Record<string, unknown>, version: number, force?: boolean) => Promise<unknown>,
 ): ConfigEditing {
   const qc = useQueryClient();
   const [pending, setPending] = useState<Map<string, PendingEdit>>(new Map());
   const [selected, setSelected] = useState<string | null>(null);
   const save = useMutation({
-    mutationFn: (v: { body: Record<string, unknown>; version: number }) => patch(v.body, v.version),
+    mutationFn: (v: { body: Record<string, unknown>; version: number; force?: boolean }) =>
+      patch(v.body, v.version, v.force),
     onSuccess: () => setPending(new Map()),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['config'] });
@@ -276,6 +287,10 @@ export function useConfigEditing(
       setPending(new Map());
     },
     submit: () => doc && save.mutate({ body: buildPatch(pending), version: doc.version }),
+    submitForce:
+      save.error instanceof ApiError && save.error.code === 'no_node_fits' && doc
+        ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true })
+        : undefined,
     saving: save.isPending,
     error: save.error ? saveError(save.error) : null,
     fieldErrors: save.error instanceof ApiError ? configFieldErrors(save.error.details) : NO_FIELD_ERRORS,
@@ -334,6 +349,7 @@ export function ConfigSaveBar({ editing }: { editing: ConfigEditing }) {
       error={editing.error}
       onDiscard={editing.discard}
       onSave={editing.submit}
+      onForce={editing.submitForce}
     />
   );
 }

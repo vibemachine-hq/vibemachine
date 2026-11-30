@@ -11,6 +11,7 @@ import {
   parseQueryString,
   type Health,
   type InboxItem,
+  type JsonObject,
   type OpenApiDocument,
   type Project,
   type Task,
@@ -235,6 +236,7 @@ import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
 import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
+import { noNodeFits, runResources } from './runs/resources.js';
 import { RunLogService, runLogText } from './runs/run-log.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
@@ -707,6 +709,12 @@ export async function buildApp({
     ? new ConfigService({
         db,
         now,
+        // Run limits no online node fits are refused on save (task VM-117).
+        checkRunLimits: (config) =>
+          noNodeFits(
+            db.repos.nodes.list().filter((n) => n.status !== 'unreachable'),
+            runResources(config),
+          ),
         ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(env.schedulerLocked
           ? { envOverrides: { 'cluster.scheduler': { name: 'VIBEM_SCHEDULER_LOCK', value: 'off' } } }
@@ -1238,6 +1246,45 @@ export async function buildApp({
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
+      // Runs that cannot start for a reason the owner must fix (task VM-117): one `blocked` inbox item per episode.
+      stuck: {
+        raise: (project, reason, since) => {
+          const item = db.repos.inbox.create({
+            project_id: project.id,
+            type: 'blocked',
+            title: `Runs cannot start in ${project.name}`.slice(0, 200),
+            context: [
+              `Since ${new Date(since).toISOString()} no run of ${project.name} could start:`,
+              '',
+              `> ${reason.slice(0, 2000)}`,
+              '',
+              /per-run max/.test(reason)
+                ? "Fix: lower the project's run limits (Settings → Resources: `resources.limits.*`) to fit a node's per-run max, or raise the node's resources."
+                : /account/.test(reason)
+                  ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
+                  : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
+              '',
+              'This item resolves itself when a run of the project starts.',
+            ].join('\n'),
+            urgency: 'urgent',
+            created_by: 'system',
+          });
+          bus?.publish({
+            type: 'inbox.created',
+            project_id: project.id,
+            actor: 'system',
+            summary: item.title,
+            data: item as unknown as JsonObject,
+          });
+        },
+        resolve: (project) => {
+          for (const i of db.repos.inbox.list({ project_id: project.id, status: 'open' })) {
+            if (i.type === 'blocked' && i.created_by === 'system' && i.title.startsWith('Runs cannot start in ')) {
+              db.repos.inbox.update(i.id, { status: 'resolved' });
+            }
+          }
+        },
+      },
     });
     if (schedulerEnabled) {
       scheduler = sched;

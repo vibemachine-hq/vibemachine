@@ -57,6 +57,16 @@ export interface ConfigServiceOptions {
   envOverrides?: Record<string, { name: string; value: unknown }>;
   /** Resolves `{"value"}` / `{"secret"}` at secret-name settings (inline secrets, task VM-67). */
   inline?: InlineSecrets;
+  /**
+   * Why no online node could take a run with these effective run limits (task VM-117), or null when one can (or no
+   * node is online to judge). Checked when a patch changes `resources.*`.
+   */
+  checkRunLimits?: (effective: Config) => string | null;
+}
+
+/** `?force=1` on a config patch (task VM-117): save run limits no node fits, with a warning. */
+export interface ConfigPatchOptions {
+  force?: boolean;
 }
 
 export { SECRET_SETTING_PATHS, secretSettingPaths } from '../secrets/inline.js';
@@ -311,6 +321,7 @@ export class ConfigService {
     view: ConfigView = {},
     writer: ConfigWriter = { owner: true },
     danger?: DangerChange,
+    opts: ConfigPatchOptions = {},
   ): ConfigDocument {
     return this.atomic(() => {
       const stored = this.repos.config.get();
@@ -328,6 +339,7 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
+      const warnings = this.limitsCheck(paths, { global: next as ConfigOverrides }, opts);
       if (paths.length > 0) {
         this.repos.config.put(next);
         this.opts.events?.publish({
@@ -339,7 +351,25 @@ export class ConfigService {
           data: { layer: 'global', paths, ...(danger ? { danger: danger.data } : {}) },
         });
       }
-      return this.global(view);
+      const doc = this.global(view);
+      return warnings.length ? { ...doc, warnings } : doc;
+    });
+  }
+
+  /**
+   * Run limits no online node fits (task VM-117): 422 `no_node_fits`, or with `force` a warning in the answer.
+   */
+  private limitsCheck(
+    paths: string[],
+    layers: { global: ConfigOverrides; project?: ConfigOverrides },
+    opts: ConfigPatchOptions,
+  ): string[] {
+    if (!this.opts.checkRunLimits || !paths.some((p) => p.startsWith('resources.'))) return [];
+    const refusal = this.opts.checkRunLimits(resolveConfig(layers).config);
+    if (!refusal) return [];
+    if (opts.force) return [refusal];
+    throw new HttpError(422, 'no_node_fits', `${refusal} — lower the limits, or save anyway with force`, {
+      reason: 'no_node_fits',
     });
   }
 
@@ -352,6 +382,7 @@ export class ConfigService {
     view: ConfigView = {},
     writer: ConfigWriter = { owner: true },
     danger?: DangerChange,
+    opts: ConfigPatchOptions = {},
   ): ConfigDocument {
     return this.atomic(() => {
       const current = this.repos.projects.get(project.id) ?? project;
@@ -374,6 +405,11 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
+      const warnings = this.limitsCheck(
+        paths,
+        { global: global as ConfigOverrides, project: next as ConfigOverrides },
+        opts,
+      );
       let updated = current;
       if (paths.length > 0) {
         updated = this.repos.projects.update(project.id, { config_overrides: next }) ?? current;
@@ -387,7 +423,8 @@ export class ConfigService {
           data: { layer: 'project', paths, ...(danger ? { danger: danger.data } : {}) },
         });
       }
-      return this.project(updated, view);
+      const doc = this.project(updated, view);
+      return warnings.length ? { ...doc, warnings } : doc;
     });
   }
 

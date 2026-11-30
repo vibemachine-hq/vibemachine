@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { SchedulerStatus } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ProjectSchedulerLine, SCHEDULER_KEY, SchedulerBanner, schedulerOff } from './scheduler.js';
 
@@ -17,7 +18,11 @@ const status = (over: Partial<SchedulerStatus> = {}): SchedulerStatus => ({
 function render(node: React.ReactNode, s: SchedulerStatus) {
   const client = new QueryClient();
   client.setQueryData(SCHEDULER_KEY, s);
-  return renderToString(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <StaticRouter location="/">{node}</StaticRouter>
+    </QueryClientProvider>,
+  );
 }
 
 describe('scheduler UI (task 530)', () => {
@@ -43,5 +48,27 @@ describe('scheduler UI (task 530)', () => {
     });
     expect(render(<ProjectSchedulerLine projectId="P1" />, waiting)).toContain('the project is paused');
     expect(render(<ProjectSchedulerLine projectId="P2" />, waiting)).toBe('');
+  });
+
+  it('runs that cannot start for an owner-fixable reason show a banner with a Settings link (VM-117)', () => {
+    const stuck = status({
+      projects: [
+        {
+          project_id: 'P1',
+          slug: 'demo',
+          state: 'waiting',
+          reason: 'dev run cannot start: no node can take the run',
+          cannot_start: {
+            reason: "pi: run limits above the node's per-run max (cpus 4 CPUs > 3 CPUs)",
+            since: '2026-11-30T10:00:00.000Z',
+          },
+        },
+      ],
+    });
+    const html = render(<ProjectSchedulerLine projectId="P1" />, stuck);
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('Runs cannot start:');
+    expect(html).toContain('cpus 4 CPUs &gt; 3 CPUs');
+    expect(html).toContain('href="/projects/demo/settings"');
   });
 });

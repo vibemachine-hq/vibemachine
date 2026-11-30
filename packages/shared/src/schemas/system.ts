@@ -86,6 +86,11 @@ export const SchedulerStatus = named(
         slug: z.string(),
         state: z.enum(SCHEDULER_PROJECT_STATES),
         reason: z.string(),
+        /**
+         * Why the project's runs cannot start, when the owner has to fix it (run limits above every node, no node
+         * with the required labels/devices, no usable account; task VM-117), with the time it started; else absent.
+         */
+        cannot_start: z.object({ reason: z.string(), since: z.string() }).optional(),
       }),
     ),
   }),

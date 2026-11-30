@@ -304,9 +304,12 @@ function dangerLines(st: DangerState): string[] {
 }
 
 async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promise<void> {
+  // `--force` saves run limits no online node fits (task VM-117); the answer carries the warning.
+  const query = ctx.flag('force') ? { query: { force: true } } : {};
   const doc = ctx.flag('global')
-    ? await ctx.call('patchConfig', { body: patch })
-    : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch });
+    ? await ctx.call('patchConfig', { body: patch, ...query } as never)
+    : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch, ...query } as never);
+  for (const w of doc.warnings ?? []) ctx.io.err(`warning: ${w}`);
   ctx.print(doc, () => [`${doc.layer} config v${doc.version}`, ...configLines(doc, ctx)]);
 }
 
@@ -938,7 +941,11 @@ export const adminCommands: Command[] = [
       { name: 'value', required: true },
     ],
     write: true,
-    options: { ...configScope, string: { type: 'boolean', description: 'treat the value as a string' } },
+    options: {
+      ...configScope,
+      string: { type: 'boolean', description: 'treat the value as a string' },
+      force: { type: 'boolean', description: 'save run limits even if no online node fits them (warns)' },
+    },
     async run(ctx) {
       const path = ctx.arg('path') as string;
       await patchConfig(ctx, overrideAtPath(path, configValue(ctx.arg('value') as string, ctx.flag('string'))));

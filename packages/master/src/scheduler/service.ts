@@ -70,6 +70,13 @@ export interface SchedulerOptions {
   eventDelayMs?: number;
   minGapMs?: number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * A project whose runs could not start for {@link stuckAfterMs} for a reason the owner must fix (task VM-117):
+   * `raise` once (an inbox item), `resolve` when one of its runs starts again.
+   */
+  stuck?: { raise(project: Project, reason: string, since: number): void; resolve(project: Project): void };
+  /** Default 10 minutes. */
+  stuckAfterMs?: number;
 }
 
 export interface SchedulerPass {
@@ -98,6 +105,8 @@ export class Scheduler {
   private lastPassAt = 0;
   /** Last refusal reported per project, so a stuck project is logged once per reason. */
   private readonly reported = new Map<string, string>();
+  /** Owner-fixable refusals per project (task VM-117): since when, and whether the inbox item was raised. */
+  private readonly stuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
 
   constructor(private readonly opts: SchedulerOptions) {}
 
@@ -247,6 +256,7 @@ export class Scheduler {
           if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
           free -= 1;
           this.reported.delete(c.project.id);
+          this.unstuck(c.project);
           result.started.push({ project: c.project.slug, run: run.id, mode: run.mode });
         } catch (err) {
           this.refuse(result, c.project, err instanceof Error ? err.message : String(err));
@@ -334,8 +344,16 @@ export class Scheduler {
         continue;
       }
       const refused = this.reported.get(project.id);
-      if (refused) entry('waiting', `${choice.mode} run cannot start: ${refused}`);
-      else if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
+      const stuck = this.stuckSince.get(project.id);
+      if (refused) {
+        entry('waiting', `${choice.mode} run cannot start: ${refused}`);
+        if (stuck) {
+          projects[projects.length - 1]!.cannot_start = {
+            reason: stuck.reason,
+            since: new Date(stuck.since).toISOString(),
+          };
+        }
+      } else if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
       else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})`);
     }
     return {
@@ -350,9 +368,37 @@ export class Scheduler {
   /** Records why a project could not start (logged once per distinct reason). */
   private refuse(result: SchedulerPass, project: Project, reason: string): void {
     result.refused.push({ project: project.slug, reason });
+    if (ownerFixable(reason)) {
+      const now = this.now;
+      const cur = this.stuckSince.get(project.id) ?? { since: now, reason, raised: false };
+      cur.reason = reason;
+      this.stuckSince.set(project.id, cur);
+      if (!cur.raised && now - cur.since >= (this.opts.stuckAfterMs ?? STUCK_AFTER_MS)) {
+        cur.raised = true;
+        try {
+          this.opts.stuck?.raise(project, reason, cur.since);
+        } catch (err) {
+          this.opts.log?.('raising the stuck-placement item failed', { project: project.slug, error: String(err) });
+        }
+      }
+    } else this.unstuck(project, false);
     if (this.reported.get(project.id) !== reason) {
       this.reported.set(project.id, reason);
       this.opts.log?.('scheduler could not start a run', { project: project.slug, reason });
+    }
+  }
+
+  /** A run started (or the reason is no longer the owner's to fix): forget the episode, resolve its item. */
+  private unstuck(project: Project, resolve = true): void {
+    const cur = this.stuckSince.get(project.id);
+    if (!cur) return;
+    this.stuckSince.delete(project.id);
+    if (resolve && cur.raised) {
+      try {
+        this.opts.stuck?.resolve(project);
+      } catch (err) {
+        this.opts.log?.('resolving the stuck-placement item failed', { project: project.slug, error: String(err) });
+      }
     }
   }
 
@@ -434,4 +480,15 @@ export function streakMs(runs: readonly Pick<Run, 'started_at' | 'created_at' | 
     begin = Math.min(begin, startOf(r));
   }
   return now - begin;
+}
+
+/** How long owner-fixable refusals last before the inbox hears of them (task VM-117). */
+export const STUCK_AFTER_MS = 10 * 60_000;
+
+/**
+ * Refusals only the owner can fix (task VM-117): run limits above a node's per-run max, missing labels/devices/runtime,
+ * no usable account. Busy nodes, full slots and offline nodes (the self-test reports those) are not counted.
+ */
+export function ownerFixable(reason: string): boolean {
+  return /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runtime|device/i.test(reason);
 }

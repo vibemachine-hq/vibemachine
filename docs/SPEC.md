@@ -825,6 +825,13 @@ the run page's message box, `vibem run say`) resume the same provider session in
   window, no node, refused start with its reason, no free slot); the UI shows a "Scheduler is off" banner with Turn on
   on the Dashboard and project pages, and the project's reason. Test masters never schedule.
 
+- **Runs that cannot start** (task VM-117): run limits are checked on save — a config patch changing `resources.*` whose
+  limits no online node's per-run max fits is refused (422 `no_node_fits`) unless forced (`?force=1`, warning in the
+  answer). When the scheduler is refused for 10 minutes for a reason the owner must fix (run limits above a node's
+  per-run max, missing labels or runtime, no usable account — not busy nodes or full slots), it raises one urgent
+  `blocked` inbox item "Runs cannot start in <project>" with the reason and a fix, resolved when a run of the project
+  starts; `GET /scheduler` marks the project with `cannot_start {reason, since}` and the project header shows a banner.
+
 ## 8. Placement
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
 present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**

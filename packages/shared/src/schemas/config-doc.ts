@@ -33,11 +33,16 @@ export const ConfigDocument = named(
     effective: JsonObject.optional(),
     /** With `?explain=1`: provenance of every leaf of the effective config. */
     explain: z.array(ConfigExplainItem).optional(),
+    /** Only in a patch answer saved with `?force=1` (task VM-117): e.g. run limits no online node fits. */
+    warnings: z.array(z.string()).optional(),
   }),
 );
 export type ConfigDocument = z.infer<typeof ConfigDocument>;
 
 export const ConfigGetQuery = z.object({ effective: QueryFlag.optional(), explain: QueryFlag.optional() });
+
+/** `PATCH …/config?force=1` (task VM-117): save run limits no online node fits (the answer carries a warning). */
+export const ConfigPatchQuery = z.object({ force: QueryFlag.optional() });
 
 /**
  * `PATCH /config`, `PATCH /projects/:id/config`: a JSON Merge Patch (RFC 7396) of the layer's overrides — objects

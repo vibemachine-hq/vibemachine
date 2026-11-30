@@ -115,8 +115,11 @@ export function GlobalSettings() {
   const section: SectionKey =
     raw && ALIASES[raw] ? ALIASES[raw] : SETTINGS_NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   const doc = useGlobalConfigExplain();
-  const editing = useConfigEditing(doc.data, (body, version) =>
-    api.ops.patchConfig({ body: body as never }, { ifVersion: version }),
+  const editing = useConfigEditing(doc.data, (body, version, force) =>
+    api.ops.patchConfig(
+      { body: body as never, ...(force ? { query: { force: true } as never } : {}) },
+      { ifVersion: version },
+    ),
   );
   const rows = rowsOf(doc.data);
   const overrides = rows.filter((r) => r.source === 'global').length;

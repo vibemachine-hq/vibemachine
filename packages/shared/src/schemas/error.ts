@@ -33,6 +33,8 @@ export const ERROR_CODES = [
    * (409, task VM-88): `details {review, threshold}`; finish the current task and end the run.
    */
   'review_queue_full',
+  /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
+  'no_node_fits',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

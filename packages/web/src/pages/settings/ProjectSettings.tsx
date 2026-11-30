@@ -63,8 +63,11 @@ export function ProjectSettings({ project }: { project: Project }) {
   // The former config sections (Modes & models, Limits & budget, …) are General › Advanced now (task 550).
   const legacy = !!raw && PROJECT_CONFIG_SECTIONS.some((s) => s.key === raw);
   const doc = useProjectConfig(project.id);
-  const editing = useConfigEditing(doc.data, (body, version) =>
-    api.ops.patchProjectConfig({ params: { id: project.id }, body: body as never }, { ifVersion: version }),
+  const editing = useConfigEditing(doc.data, (body, version, force) =>
+    api.ops.patchProjectConfig(
+      { params: { id: project.id }, body: body as never, ...(force ? { query: { force: true } as never } : {}) },
+      { ifVersion: version },
+    ),
   );
   const go = (k: SectionKey) => {
     const next = new URLSearchParams(params);

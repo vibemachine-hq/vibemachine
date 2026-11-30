@@ -103,6 +103,7 @@ import {
 import {
   ConfigDocument,
   ConfigGetQuery,
+  ConfigPatchQuery,
   ConfigPatch,
   DangerState,
   DangerSwitchRequest,
@@ -572,6 +573,7 @@ export const routes = defineRoutes({
     tags: ['config'],
     scopes: [O, C],
     params: ProjectParams,
+    query: ConfigPatchQuery,
     body: ConfigPatch,
     response: ConfigDocument,
   },
@@ -2389,6 +2391,7 @@ export const routes = defineRoutes({
     summary: 'Change the global config (JSON Merge Patch; null removes a key, {"$null": true} stores null)',
     tags: ['config'],
     scopes: [O, CG],
+    query: ConfigPatchQuery,
     body: ConfigPatch,
     response: ConfigDocument,
   },

@@ -2374,3 +2374,35 @@ test('chat: slow upward swipe is not snapped back to the end', async ({ page, br
   await grow(300);
   await expect.poll(fromEnd, { timeout: 3000 }).toBeLessThan(2);
 });
+
+// VM-117: runs that cannot start for a reason the owner must fix show a banner under the project header.
+test('project: runs cannot start banner', async ({ page }, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const status = await api<{ projects: Record<string, unknown>[] }>(page, '/scheduler');
+  await page.route('**/api/v1/scheduler', (r) =>
+    r.fulfill({
+      json: {
+        ...status,
+        projects: [
+          {
+            project_id: shop.id,
+            slug: 'shop',
+            state: 'waiting',
+            reason: 'dev run cannot start: no node can take the run',
+            cannot_start: {
+              reason:
+                "no node can take the run: pi5-master: run limits above the node's per-run max (cpus 4 CPUs > 3 CPUs, memory 6656 MB > 6014 MB)",
+              since: new Date().toISOString(),
+            },
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto(`${base()}/projects/shop/board`);
+  const banner = page.getByTestId('project-cannot-start');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('memory 6656 MB > 6014 MB');
+  await check(page, w, info, 'project-cannot-start');
+});

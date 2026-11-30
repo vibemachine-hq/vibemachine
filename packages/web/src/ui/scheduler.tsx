@@ -5,7 +5,8 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
-import { CalendarClock, PauseCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, PauseCircle } from 'lucide-react';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 
 export const SCHEDULER_KEY = ['config', 'scheduler'] as const;
@@ -79,6 +80,24 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const entry = q.data?.projects.find((p) => p.project_id === projectId);
   if (!entry) return null;
   const label = { running: 'Running', ready: 'Next', idle: 'Idle', waiting: 'Waiting' }[entry.state];
+  // Runs cannot start for a reason the owner has to fix (task VM-117): a banner instead of a quiet line.
+  if (entry.cannot_start) {
+    return (
+      <div
+        role="alert"
+        data-testid="project-cannot-start"
+        className="flex min-w-0 items-start gap-2 rounded-md border border-red/40 bg-red/10 px-3 py-2 text-[12px]"
+      >
+        <AlertTriangle size={14} className="mt-0.5 shrink-0 text-red" aria-hidden="true" />
+        <span className="min-w-0 break-words">
+          <span className="font-semibold text-tx">Runs cannot start:</span> {entry.cannot_start.reason}{' '}
+          <Link to={`/projects/${entry.slug}/settings`} className="text-blue hover:underline">
+            Settings
+          </Link>
+        </span>
+      </div>
+    );
+  }
   return (
     <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
       <CalendarClock size={13} className="shrink-0" aria-hidden="true" />

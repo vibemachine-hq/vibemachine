@@ -64,6 +64,45 @@ export function resourceRefusal(
 }
 
 /**
+ * Why no online node can take a run with these limits at all (task VM-117: checked when run limits are saved), or
+ * null when one can — or when no node is online or none reports its per-run max (nothing to judge).
+ */
+export function noNodeFits(
+  nodes: readonly Pick<Node, 'name' | 'effective_resources'>[],
+  resources: RunResources,
+): string | null {
+  const judged = nodes.filter((n) => {
+    const m = n.effective_resources.limits_per_run_max;
+    return m.cpus !== null || m.memory_mb !== null || m.disk_gb !== null;
+  });
+  if (judged.length === 0) return null;
+  const why: string[] = [];
+  for (const n of judged) {
+    const refusal = resourceRefusal(
+      {
+        effective_resources: {
+          ...n.effective_resources,
+          allocatable: { cpus: null, memory_mb: null, pids: null, disk_gb: null },
+        },
+      },
+      resources,
+      [],
+    );
+    if (!refusal) return null;
+    const max = n.effective_resources.limits_per_run_max;
+    why.push(
+      `${n.name} (max ${(['cpus', 'memory_mb', 'disk_gb'] as const)
+        .filter((k) => max[k] !== null)
+        .map((k) => fmt(k, max[k]!))
+        .join(', ')})`,
+    );
+  }
+  return `no online node fits these run limits (${(['cpus', 'memory_mb', 'disk_gb'] as const)
+    .map((k) => `${LABEL[k]} ${fmt(k, resources.limits[k])}`)
+    .join(', ')}): per-run max of ${why.join('; ')}`;
+}
+
+/**
  * What a node's active runs hold (task 277): summed requests (as placement counts them) and per run its requests,
  * limits and live usage from the node's last heartbeat (`run_stats` CPU/memory, `run_disk_mb`).
  */
