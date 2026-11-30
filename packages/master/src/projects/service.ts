@@ -267,6 +267,66 @@ export class ProjectService {
     return projects.get(project.id) ?? project;
   }
 
+  /**
+   * Moves the master's internal project (the global controller's, task 77) onto `providerName` (task VM-178): a git
+   * provider that is down must never take the global controller down, so it lives on the master's built-in git (or
+   * none). A provider with repos gets a fresh, seeded workspace repo that replaces the old workspace remote; repos of
+   * the old provider are dropped from the project (their remotes stay where they are). Without repos the project has
+   * none. No-op when the project is there already.
+   */
+  async rehomeInternal(project: Project, providerName: string, actor = 'system'): Promise<Project> {
+    if (!project.internal) throw HttpError.conflict(`${project.slug} is not the internal project`);
+    const { projects, repos } = this.opts.db.repos;
+    const { name, git } = this.opts.gitFor?.forNewProject(providerName) ?? { name: providerName, git: this.opts.git };
+    const rows = repos.list(project.id);
+    const workspace = rows.find((r) => r.role === 'workspace');
+    if (project.git_provider === name) return project;
+    let remote: string | null = null;
+    if (git.capabilities.repos) {
+      const branch = workspace?.default_branch ?? 'main';
+      const created = await createProjectRemote(git, project.slug, workspace?.name ?? 'workspace', {
+        description: `${project.name} — workspace repo (VibeMachine)`,
+        defaultBranch: branch,
+      });
+      await git.seedFiles({
+        repo: created.name,
+        branch,
+        message: 'Seed workspace from the default template',
+        files: templateFiles('default', {
+          name: project.name,
+          slug: project.slug,
+          keyPrefix: project.key_prefix,
+          description: project.description,
+          repos: [],
+        }),
+      });
+      remote = created.cloneUrl;
+      const target = { remote, default_branch: branch, merge_to: workspace?.merge_to ?? branch, readonly: false };
+      await protectRepoBranches(git, target, created.name).catch(() => false);
+    }
+    return this.atomic(() => {
+      for (const r of rows) {
+        if (r.role === 'workspace' && remote) {
+          repos.update(r.id, { remote, provider_access: true, credential: null });
+        } else {
+          repos.delete(r.id);
+        }
+      }
+      if (remote && !workspace) {
+        repos.create({ project_id: project.id, name: 'workspace', role: 'workspace', remote, provider_access: true });
+      }
+      const updated = projects.update(project.id, { git_provider: name }) ?? project;
+      this.opts.events?.publish({
+        type: 'project.updated',
+        project_id: project.id,
+        actor,
+        summary: `${project.name} moved to the ${name} git provider${remote ? ` (workspace ${remote})` : ''}`,
+        data: { fields: ['git_provider'], from: project.git_provider, to: name },
+      });
+      return updated;
+    });
+  }
+
   /** A state change and its events in one transaction; events reach listeners after the commit (SPEC §17.3). */
   private atomic<T>(fn: () => T): T {
     return this.opts.events

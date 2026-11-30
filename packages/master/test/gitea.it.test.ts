@@ -17,11 +17,16 @@ import { GitProviderService } from '../src/git/providers.js';
 import { RepoService } from '../src/projects/repos.js';
 import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
+import type { Run } from '@vibem/shared';
+import { NodeRunDispatcher } from '../src/runs/dispatch.js';
+import { gitCredentials, remoteCredentials } from '../../node/src/runs.js';
+import { nodeCredentials } from '../../node/src/workspace.js';
 
 const run = promisify(execFile);
 const url = process.env.VIBEM_IT_GITEA_URL;
 const token = process.env.VIBEM_IT_GITEA_TOKEN;
 const owner = process.env.VIBEM_IT_GITEA_OWNER ?? 'vibem-it';
+const userToken = process.env.VIBEM_IT_GITEA_USER_TOKEN;
 const baseUrl = url ?? 'http://127.0.0.1:1';
 
 describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', () => {
@@ -454,6 +459,112 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       db.close();
     }
   });
+
+  /**
+   * Task VM-178: a project created on an added (non-env) Gitea provider, run through the real dispatcher: the session
+   * env must let the node clone and push the provisioned repos with provider tokens, no repo credential.
+   */
+  async function addedProviderRun(providerToken: string, providerOwner: string | undefined, slugName: string) {
+    const registry = new ExtensionRegistry();
+    registry.registerBuiltin('git', new NoGitProvider());
+    const db = memoryDb();
+    const providers = new GitProviderService({
+      repos: db.repos,
+      registry,
+      env: { gitProvider: 'none', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'GITEA_ADMIN_TOKEN' },
+      createGitea: (cfg) =>
+        new GiteaProvider({ url: cfg.url, owner: cfg.owner ?? undefined, token: () => providerToken }),
+    });
+    providers.seed();
+    providers.create(
+      {
+        name: 'home-gitea',
+        kind: 'gitea',
+        url: baseUrl,
+        token_secret: 'HOME_GITEA',
+        ...(providerOwner ? { owner: providerOwner } : {}),
+      },
+      'owner',
+    );
+    providers.setDefault('home-gitea', 'owner');
+    const projects = new ProjectService({ db, git: new NoGitProvider(), gitFor: providers });
+    const p = await projects.create({ name: slugName }, 'system');
+    const ws = db.repos.repos.list(p.id).find((r) => r.role === 'workspace')!;
+    expect(ws).toMatchObject({ provider_access: true, credential: null });
+    const tokens = new TokenService({ repos: db.repos });
+    const logged: string[] = [];
+    const dispatcher = new NodeRunDispatcher({
+      repos: db.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs: { end: () => undefined } as never,
+      tokens,
+      git: new NoGitProvider(),
+      gitFor: providers,
+      log: (msg, data) => logged.push(`${msg} ${JSON.stringify(data ?? {})}`),
+    });
+    const nodeId = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never).id;
+    const r = db.repos.runs.create({
+      project_id: p.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      node_id: nodeId,
+    } as never) as Run;
+    await dispatcher.start(r);
+    const env = dispatcher.sessionEnv({ id: r.id, project_id: p.id, node_id: nodeId });
+    return { db, p, ws, env, logged, dispatcher, providers, runId: r.id };
+  }
+
+  /** Clones and pushes `remote` like the node does: its credential helper answers from the session env. */
+  async function nodeCloneAndPush(remote: string, env: Record<string, string>, branch: string) {
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-gitea-it-node-'));
+    tmp.push(dir);
+    const creds = gitCredentials(env);
+    const remoteCreds = remoteCredentials(env);
+    const c =
+      creds ?? (remoteCreds.workspace ? { ...remoteCreds.workspace, origin: new URL(remote).origin } : undefined);
+    const { args, env: credEnv } = c ? nodeCredentials(c) : { args: [], env: {} };
+    const genv = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...credEnv };
+    const g = (...a: string[]) => run('git', [...args, ...a], { cwd: dir, env: genv });
+    await g('clone', '-q', remote, 'w');
+    await writeFile(join(dir, 'w', 'NOTE.md'), 'run\n');
+    const gw = (...a: string[]) => run('git', [...args, '-C', join(dir, 'w'), ...a], { env: genv });
+    await gw('add', '.');
+    await gw('-c', 'user.name=it', '-c', 'user.email=it@vibemachine.invalid', 'commit', '-qm', 'run');
+    await gw('push', '-q', 'origin', `HEAD:${branch}`);
+  }
+
+  it('a project on an added Gitea (admin token): the run session env clones and pushes, no credential (task VM-178)', async () => {
+    const t = await addedProviderRun(token!, owner, 'It Added Admin');
+    try {
+      expect(t.logged).toEqual([]);
+      expect(t.env).toMatchObject({ VIBEM_GIT_TOKEN: expect.any(String), VIBEM_GIT_PUSH_TOKEN: expect.any(String) });
+      await nodeCloneAndPush(t.ws.remote, t.env, `vibem/run-${t.runId}`);
+    } finally {
+      await t.providers
+        .forProject(t.p.id)
+        .revokePrincipal?.(t.p.slug)
+        .catch(() => false);
+      await git.deleteRepo(`${t.p.slug}-workspace`).catch(() => false);
+      t.db.close();
+    }
+  }, 120_000);
+
+  it.skipIf(!userToken)(
+    'a project on an added Gitea with a regular token: the node clones and pushes (task VM-178)',
+    async () => {
+      const t = await addedProviderRun(userToken!, undefined, 'It Added Regular');
+      try {
+        await nodeCloneAndPush(t.ws.remote, t.env, `vibem/run-${t.runId}`);
+      } finally {
+        const user = new GiteaProvider({ url: baseUrl, token: () => userToken });
+        await user.deleteRepo(`${t.p.slug}-workspace`).catch(() => false);
+        t.db.close();
+      }
+    },
+    120_000,
+  );
 
   it('rejects a wrong admin token', async () => {
     const bad = new GiteaProvider({ url: baseUrl, owner, token: () => 'not-a-token' });

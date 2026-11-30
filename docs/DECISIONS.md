@@ -1431,3 +1431,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   old one back. A skill's name is its SKILL.md frontmatter name, so a rename rewrites that line (editing the
   frontmatter name is a rename too, instead of the earlier 400); a global skill's rename leaves projects that have
   their own skill of the old name alone, since that one is what their lists mean. Free-text prompts are not rewritten.
+- **2026-11-30 — Regular-mode Gitea: the node uses the provider token; the global controller has its own git (task
+  VM-178).** On prod the global controller's internal project was provisioned on an added Gitea in regular mode
+  (non-admin token): no machine accounts, so no run tokens, and every controller message and the provisioning session
+  failed with `could not read Username` (reproduced by `gitea.it.test.ts` with a non-admin user; the admin path on an
+  added provider works). Until VM-146 brings scoped in-container access, a provider that mints no run tokens (known up
+  front or found out by the first token call) gives the run's **node** its own credential for the project's provider
+  repos, delivered like a repo credential (`VIBEM_GIT_REMOTE_CREDS`, never in the container): the node already clones
+  and pushes, and this is what the owner's manual workaround (`--credential`) did, now automatic. The container
+  still gets no Gitea credential. Other token failures stay failures. The internal project no longer follows the
+  default provider: `builtin` (or `none`), so an external git server can never take the global controller down; an
+  existing one is moved once with a fresh seeded workspace (its state lives in the master's database; the old
+  workspace stays on the old provider).

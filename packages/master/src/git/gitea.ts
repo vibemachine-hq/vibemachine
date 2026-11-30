@@ -39,13 +39,13 @@ export interface GiteaProviderOptions {
 }
 
 /**
- * What a regular (non-admin) token cannot do (task VM-64), shown by `check()` and Settings › Git. Runs then get no
- * Gitea credential, so they cannot fetch or push this provider's repos until run access without machine accounts
- * exists (VM-146).
+ * What a regular (non-admin) token cannot do (task VM-64), shown by `check()` and Settings › Git. Runs get no Gitea
+ * credential inside their container; their node clones, fetches and pushes with this token instead (task VM-178).
+ * Scoped in-container access without admin rights: VM-146.
  */
 export const GITEA_REGULAR_DEGRADED = [
-  'No per-run Gitea tokens: machine accounts need a site-admin token, so runs cannot clone or push repos of this ' +
-    'provider (run access without admin rights: VM-146).',
+  'No per-run Gitea tokens (machine accounts need a site-admin token): nodes clone and push with this token, ' +
+    'but agents cannot fetch, push or use the Gitea MCP server from inside a run (VM-146).',
   'Repos are created only for the token user or an organisation it may create repos in.',
 ];
 
@@ -535,7 +535,9 @@ export class GiteaProvider implements GitProvider {
   /** Resolves (and caches) the repo owner: configured org/user or the token's own user. */
   private owner(): Promise<{ login: string; isOrg: boolean }> {
     this.ownerInfo ??= (async () => {
-      const login = this.opts.owner ?? (await this.tokenUser());
+      // No owner configured: the token's own user (no org lookup, which needs `read:organization`; task VM-178).
+      if (!this.opts.owner) return { login: await this.tokenUser(), isOrg: false };
+      const login = this.opts.owner;
       const org = await this.request('GET', `/orgs/${enc(login)}`, { allow: [404] });
       if (org.status !== 404) return { login, isOrg: true };
       const user = await this.request('GET', `/users/${enc(login)}`, { allow: [404] });

@@ -1633,7 +1633,24 @@ export async function buildApp({
   // The global controller (task 77): one pinned session in the master's internal project.
   const globalController =
     db && runService && projectService
-      ? new GlobalController({ repos: db.repos, projects: projectService, runs: runService })
+      ? new GlobalController({
+          repos: db.repos,
+          projects: projectService,
+          runs: runService,
+          // Its own git on the master (task VM-178): a broken default provider never takes it down. It stays on
+          // `builtin`/`none` once there; without any provider configured (`none` default) it needs none either.
+          ...(gitProviders
+            ? {
+                gitProvider: (current?: string | null) =>
+                  current === 'builtin' || current === 'none'
+                    ? current
+                    : gitProviders.defaultName() !== 'none' && gitProviders.get('builtin')
+                      ? 'builtin'
+                      : 'none',
+              }
+            : {}),
+          log: (msg) => app.log.warn(msg),
+        })
       : undefined;
   // Branch protection of hosted project repos (task 287): reconciled once per start, in the background.
   if (db) {

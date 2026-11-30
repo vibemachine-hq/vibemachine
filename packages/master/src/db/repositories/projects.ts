@@ -39,6 +39,7 @@ export type ProjectUpdate = Partial<
     | 'definition_of_done'
     | 'deleted_at'
     | 'purge_at'
+    | 'git_provider'
   >
 > & { deletion?: ProjectDeletionRecord | null };
 

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { EventBus } from '../events/index.js';
 import { HttpError } from '../errors.js';
+import { REMOTE_CREDS_ENV } from '../git/remote-creds.js';
 import { SessionSecrets } from './session.js';
 import { SecretVault } from './vault.js';
 
@@ -58,6 +59,26 @@ describe('SessionSecrets.forRun (task 214)', () => {
     expect(event.run_id).toBe(t.run.id);
     expect(event.data).toEqual({ run_id: t.run.id, names: ['API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'], unreadable: [] });
     expect(JSON.stringify(event)).not.toContain('demo-api-key-value');
+  });
+
+  it('node-only repo credentials of several sources add up; a later source wins per repo (task VM-178)', () => {
+    const t = fixture();
+    const creds = (...list: { repo: string; password: string }[]) => ({
+      [REMOTE_CREDS_ENV]: JSON.stringify(list.map((c) => ({ ...c, remote: `http://g/${c.repo}.git`, username: 'u' }))),
+    });
+    const sessions = new SessionSecrets({
+      repos: t.db.repos,
+      vault: new SecretVault({ repos: t.db.repos, key: randomBytes(32) }),
+      sources: [
+        () => creds({ repo: 'workspace', password: 'provider' }, { repo: 'lib', password: 'provider' }),
+        () => ({ OTHER: 'x' }),
+        () => creds({ repo: 'lib', password: 'own' }),
+      ],
+    });
+    const env = sessions.forRun(t.node.id, t.run.id, { secure: true });
+    const list = JSON.parse(env[REMOTE_CREDS_ENV]!) as { repo: string; password: string }[];
+    expect(list.map((c) => `${c.repo}:${c.password}`)).toEqual(['workspace:provider', 'lib:provider', 'lib:own']);
+    expect(env.OTHER).toBe('x');
   });
 
   it('refuses plain channels unless the owner opted in', () => {

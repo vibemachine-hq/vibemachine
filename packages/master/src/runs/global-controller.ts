@@ -73,8 +73,15 @@ run or job; it carries the facts the master has. Find the cause before proposing
 
 export interface GlobalControllerOptions {
   repos: Pick<Repositories, 'projects' | 'repos'>;
-  projects: Pick<ProjectService, 'create'>;
+  projects: Pick<ProjectService, 'create'> & Partial<Pick<ProjectService, 'rehomeInternal'>>;
   runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh' | 'controllerCompact'>;
+  /**
+   * The git provider of the internal project (task VM-178): the master's built-in git, else none — never the default
+   * provider, whose outage would take the global controller down. Gets the existing project's provider (undefined
+   * before it exists). Undefined = the default (a fixed provider in tests).
+   */
+  gitProvider?: (current?: string | null) => string | undefined;
+  log?: (msg: string) => void;
 }
 
 export class GlobalController {
@@ -90,12 +97,29 @@ export class GlobalController {
   /** The internal project, created on first use (one creation at a time). */
   async ensure(): Promise<Project> {
     const existing = this.project();
-    if (existing) return existing;
+    const provider = this.opts.gitProvider?.(existing?.git_provider);
+    if (existing) {
+      if (!provider || existing.git_provider === provider || !this.opts.projects.rehomeInternal) return existing;
+      // An internal project from before (on the default provider then): moved once (task VM-178).
+      this.creating ??= this.opts.projects
+        .rehomeInternal(existing, provider)
+        .catch((err: unknown) => {
+          this.opts.log?.(
+            `moving the global controller's project to the ${provider} git provider failed: ${err instanceof Error ? err.message : String(err)}`,
+          );
+          return existing;
+        })
+        .finally(() => {
+          this.creating = null;
+        });
+      return this.creating;
+    }
     this.creating ??= this.opts.projects
       .create(
         {
           name: GLOBAL_CONTROLLER_PROJECT.name,
           description: "The global controller's workspace (internal project of VibeMachine).",
+          ...(provider ? { git_provider: provider } : {}),
         },
         'system',
         { internal: true },

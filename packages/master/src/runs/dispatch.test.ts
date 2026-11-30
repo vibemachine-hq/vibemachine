@@ -6,7 +6,7 @@ import { memoryDb } from '../../test/db.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
-import { FakeGitProvider } from '../git/index.js';
+import { FakeGitProvider, GitProviderError } from '../git/index.js';
 import { HttpError } from '../errors.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
@@ -493,6 +493,67 @@ describe('NodeRunDispatcher git (task 269)', () => {
       env: { GITEA_HOST: '${VIBEM_GITEA_URL}', GITEA_ACCESS_TOKEN: '${VIBEM_GIT_TOKEN}' },
       tool_allowlist: [],
     });
+  });
+
+  it('a provider without run tokens (Gitea regular mode): node-only provider credentials, none for the container (task VM-178)', async () => {
+    const git = new FakeGitProvider();
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const remote = git.repos.get('alpha-workspace')!.cloneUrl;
+    const ws = mdb.repos.repos.list(project.id)[0]!;
+    mdb.repos.repos.update(ws.id, { remote });
+    // A repo with its own credential and a remote of another project stay out (tasks 332, 414).
+    mdb.repos.repos.create({
+      project_id: project.id,
+      name: 'ext',
+      role: 'code',
+      remote: 'http://other/x.git',
+      credential: 'X',
+    } as never);
+    const issue = vi.spyOn(git, 'issueScopedToken');
+    const mk = () =>
+      new NodeRunDispatcher({
+        repos: mdb.repos,
+        nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+        runs,
+        tokens,
+        events,
+        redactor,
+        git,
+      });
+    const expectFallback = (env: Record<string, string>) => {
+      expect(env.VIBEM_GIT_TOKEN).toBeUndefined();
+      expect(env.VIBEM_GIT_PUSH_TOKEN).toBeUndefined();
+      expect(JSON.parse(env.VIBEM_GIT_REMOTE_CREDS!)).toEqual([
+        { repo: 'workspace', remote, username: 'vibem', password: 'fake-admin-token' },
+      ]);
+      expect(redactor.redactString('fake-admin-token')).not.toContain('fake-admin-token');
+    };
+    // Known up front (capabilities.scopedTokens = false).
+    git.capabilities.scopedTokens = false;
+    const d = mk();
+    const run = mkRun();
+    await d.start(run);
+    expectFallback(d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId }));
+    expect(issue).not.toHaveBeenCalled();
+    // Found out by the first token call (a Gitea token's mode is known after its first request).
+    git.capabilities.scopedTokens = true;
+    issue.mockImplementationOnce(() => {
+      git.capabilities.scopedTokens = false;
+      return Promise.reject(new GitProviderError('unauthorized', 'needs a site-admin token', 403));
+    });
+    const d2 = mk();
+    const run2 = mkRun();
+    await d2.start(run2);
+    expectFallback(d2.sessionEnv({ id: run2.id, project_id: project.id, node_id: nodeId }));
+    // Other provider failures stay failures: no credentials, logged.
+    git.capabilities.scopedTokens = true;
+    issue.mockRejectedValueOnce(new GitProviderError('unavailable', 'down'));
+    const d3 = mk();
+    const run3 = mkRun();
+    await d3.start(run3);
+    expect(
+      d3.sessionEnv({ id: run3.id, project_id: project.id, node_id: nodeId }).VIBEM_GIT_REMOTE_CREDS,
+    ).toBeUndefined();
   });
 
   it('issues a project-scoped git token for the session env, records pushed branches and commits at exit', async () => {

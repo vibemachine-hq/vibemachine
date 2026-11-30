@@ -279,7 +279,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   owns; never `write:admin`): repo creation for the token user or an organisation it may create repos in, branch
   protection (push/merge whitelist = the token user), post-run merges and seeding work; per-run tokens do not
   (`capabilities.scoped_tokens` false, `issueScopedToken` → 403 `unauthorized` naming regular mode; revoking is a
-  no-op), so runs get no Gitea credential until run access without machine accounts exists (VM-146). `check()` is ok
+  no-op). Runs then get no Gitea credential inside their container; the master hands the provider's own token to the
+  run's node only (`VIBEM_GIT_REMOTE_CREDS`, like a repo credential, stripped before the container starts), so the
+  node clones, fetches and pushes the project's provider repos (task VM-178); scoped in-container access without admin
+  rights is VM-146. `check()` is ok
   in both modes and reports `mode` and the degraded features; Settings › Git shows them.
   Remote names: `<slug>-<repo name>` under the owner (e.g. `sync-music-code`), lowercased, `[a-z0-9_.-]`, ≤ 100
   chars (a hash suffix keeps cut names distinct). `<slug>-<repo>` is ambiguous (project `a-b` + repo `c` and project
@@ -928,9 +931,13 @@ event's `data.placement`.
   changing and deleting accounts stays with the owner, task 427) + global config; creates projects.
   Implemented (task 77, API.md `/controller`): one pinned session in the master's **internal project**
   (`projects.internal`, "Global controller", created on first use, hidden from `GET /projects`), token scope
-  `controller:global`, vibem MCP tool set `vibem_mcp.tools.global_controller`. Without a repo-hosting git provider the
-  internal project has no repos and the node runs its sessions in a local scratch workspace (empty git repo, no remote,
-  nothing pushed; task 428). New projects follow **proposal → owner
+  `controller:global`, vibem MCP tool set `vibem_mcp.tools.global_controller`. The internal project never uses the
+  default git provider (task VM-178: a broken or regular-mode Gitea took the global controller and node provisioning
+  down): it lives on the master's built-in git (`builtin`), or on `none` when the default is `none` or there is no
+  built-in git, and stays there when the default changes. An internal project from before on another provider is moved
+  on its next use (fresh seeded workspace on `builtin`, the old provider's repos leave the project, nothing is deleted
+  there; a failed move is logged and retried later). On `none` the internal project has no repos and the node runs its
+  sessions in a local scratch workspace (empty git repo, no remote, nothing pushed; task 428). New projects follow **proposal → owner
   OK → setup**: it proposes (name, goal, milestones, first tasks, repos, questions) in chat or as a `proposal` inbox
   item, waits for the owner's agreement, then creates the project, milestones, tasks and decision memory through
   `vibem`. Its UI page (chat) comes with the controller chat component (task 406).

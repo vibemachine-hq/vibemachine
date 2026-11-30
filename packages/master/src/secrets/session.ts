@@ -14,6 +14,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeChannelInfo } from '../nodes/service.js';
 import type { SecretVault } from './vault.js';
+import { REMOTE_CREDS_ENV } from '../git/remote-creds.js';
 
 /** Run statuses during which a node may fetch the session env. */
 const DELIVERABLE = new Set(['starting', 'running']);
@@ -57,7 +58,11 @@ export class SessionSecrets {
     const { values, unreadable } = this.opts.vault.valuesForProject(run.project_id);
     const env: Record<string, string> = { ...values };
     for (const source of this.opts.sources ?? []) {
-      Object.assign(env, source({ id: run.id, project_id: run.project_id, node_id: nodeId }));
+      const add = source({ id: run.id, project_id: run.project_id, node_id: nodeId });
+      // Node-only repo credentials from several sources (provider fallback, repo credentials; task VM-178) add up;
+      // a later source's entry for the same repo wins on the node.
+      const remotes = mergeRemoteCreds(env[REMOTE_CREDS_ENV], add[REMOTE_CREDS_ENV]);
+      Object.assign(env, add, remotes ? { [REMOTE_CREDS_ENV]: remotes } : {});
     }
     this.opts.events?.publish({
       type: 'secrets.delivered',
@@ -70,4 +75,18 @@ export class SessionSecrets {
     });
     return env;
   }
+}
+
+/** Two {@link REMOTE_CREDS_ENV} values (JSON arrays) as one; undefined when neither is set. */
+function mergeRemoteCreds(a: string | undefined, b: string | undefined): string | undefined {
+  if (!a || !b) return b ?? a;
+  const list = (v: string): unknown[] => {
+    try {
+      const parsed: unknown = JSON.parse(v);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+  return JSON.stringify([...list(a), ...list(b)]);
 }

@@ -38,6 +38,7 @@ import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
+import { REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
 import type { RunLogService } from './run-log.js';
 import type { DeviceService } from '../nodes/devices.js';
 
@@ -64,7 +65,8 @@ export interface NodeRunDispatcherOptions {
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
   redactor?: Redactor;
   /** Git provider for run-scoped repo credentials (task 269); without scoped tokens runs clone anonymously. */
-  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> & { readonly name?: string };
+  git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> &
+    Partial<Pick<GitProvider, 'gitCredential'>> & { readonly name?: string };
   /** Providers per project (decision 59, task 411); preferred over `git`. */
   gitFor?: Pick<ProjectGit, 'forProject'>;
   /** The run's system log (task VM-54): node steps (`run.step`) and the session start. */
@@ -538,7 +540,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     names: { read: string; push?: string },
   ): Promise<Record<string, string> | null> {
     const git = this.git(projectId);
-    if (!git?.capabilities.scopedTokens) return null;
+    if (!git) return null;
     // Repos with their own credential are generic remotes (task 332): the provider has nothing to issue for them.
     // Only repos the provider provisioned for this project or the owner bound carry provider access: a remote a
     // controller added may be another project's repo (task 414).
@@ -554,6 +556,9 @@ export class NodeRunDispatcher implements RunDispatcher {
       .filter((x): x is { r: (typeof repos)[number]; url: URL } => x.url !== null);
     const origin = onProvider[0]?.url.origin;
     if (!origin) return null;
+    // A provider that mints no per-run tokens (a Gitea regular-mode token, task VM-178): the node clones, fetches and
+    // pushes the repos with the provider's own credential, which never enters the container (like a repo credential).
+    if (!git.capabilities.scopedTokens) return this.providerNodeCredentials(git, onProvider, origin);
     const access = onProvider
       .filter((x) => x.url.origin === origin)
       .map((x) => ({
@@ -564,7 +569,17 @@ export class NodeRunDispatcher implements RunDispatcher {
         access: (x.r.readonly || x.r.role === 'reference' ? 'read' : 'write') as 'read' | 'write',
       }));
     return this.gitCall(principal, async () => {
-      const read = await git.issueScopedToken({ principal, repos: access, tokenName: names.read, scope: 'read' });
+      let read: Awaited<ReturnType<typeof git.issueScopedToken>>;
+      try {
+        read = await git.issueScopedToken({ principal, repos: access, tokenName: names.read, scope: 'read' });
+      } catch (err) {
+        // The provider found out only now that it mints no run tokens (a Gitea token's mode is known after its
+        // first call): fall back like above. Other failures stay failures.
+        if (git.capabilities.scopedTokens) throw err;
+        const fallback = await this.providerNodeCredentials(git, onProvider, origin);
+        if (!fallback) throw err;
+        return fallback;
+      }
       this.opts.redactor?.addSecret(read.token);
       const push =
         names.push && access.some((r) => r.access === 'write')
@@ -580,6 +595,26 @@ export class NodeRunDispatcher implements RunDispatcher {
         ...(git.name === 'gitea' ? { VIBEM_GITEA_URL: origin } : {}),
       };
     });
+  }
+
+  /**
+   * Node-only credentials for the project's repos on a provider without per-run tokens (task VM-178): the provider's
+   * own identity per repo under {@link REMOTE_CREDS_ENV}, which the node strips before the container starts. The run
+   * itself gets no provider credential (it cannot fetch from inside, like generic remotes); the node clones, fetches
+   * and pushes the run branch. Null when the provider has no identity to hand out.
+   */
+  private async providerNodeCredentials(
+    git: NonNullable<NodeRunDispatcherOptions['git']>,
+    onProvider: readonly { r: NodeRunStartMessage['run']['repos'][number]; url: URL }[],
+    origin: string,
+  ): Promise<Record<string, string> | null> {
+    const cred = await git.gitCredential?.();
+    if (!cred) return null;
+    this.opts.redactor?.addSecret(cred.password);
+    const creds: RemoteCredential[] = onProvider
+      .filter((x) => x.url.origin === origin)
+      .map((x) => ({ repo: x.r.name, remote: x.r.remote, username: cred.username, password: cred.password }));
+    return { [REMOTE_CREDS_ENV]: JSON.stringify(creds) };
   }
 
   /** The run ended: forget its git credentials and revoke its tokens at the provider (best effort, task 238). */
