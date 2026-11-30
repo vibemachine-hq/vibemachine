@@ -39,6 +39,7 @@ export const inboxLine = (i: InboxItem) =>
     i.gate && `gate:${i.gate}`,
     oneLine(i.title, 80),
     i.status === 'open' && i.auto_resolve_at && `auto ${i.default_option ?? ''} at ${i.auto_resolve_at}`,
+    i.muted_until && Date.parse(i.muted_until) > Date.now() && `muted until ${i.muted_until}`,
   );
 
 /** Project slug and task keys instead of ULIDs in `inbox show` (task 303). */
@@ -66,6 +67,8 @@ function inboxDetail(i: InboxItem, names: { project?: string; tasks?: string[] }
       ['created', `${i.created_at} by ${i.created_by}`],
       ['default', i.default_option],
       ['auto resolve at', i.auto_resolve_at],
+      ['check', i.dedup_key],
+      ['muted until', i.muted_until],
       ['version', i.version],
     ]),
     ...(i.options.length > 0
@@ -186,7 +189,11 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
 
 const listOptions = {
   status: { type: 'string', short: 's', value: '<status>', description: 'open|answered|resolved|expired' },
-  type: { type: 'string', value: '<type>', description: 'question|decision|approval|blocked|owner_task|proposal|…' },
+  type: {
+    type: 'string',
+    value: '<type>',
+    description: 'question|decision|approval|blocked|owner_task|proposal|health|limit|node',
+  },
   urgency: { type: 'string', value: '<urgency>', description: 'low|normal|urgent' },
   project: { ...projectOpt, value: '<slug|global>', description: 'only this project, or global (default all)' },
 } as const;
@@ -276,6 +283,26 @@ export const inboxCommands: Command[] = [
     async run(ctx) {
       const item = await ctx.call('resolveInboxItem', { params: { id: ctx.arg('id') as string } });
       ctx.print(item, () => [`resolved ${inboxLine(item)}`]);
+    },
+  },
+  {
+    path: ['inbox', 'mute'],
+    summary:
+      "mute a system health item's check for <duration> (30m, 2h, 1d; max 30d; 0 lifts it): resolves the item, no new " +
+      'item for the check until then',
+    args: [
+      { name: 'id', required: true },
+      { name: 'duration', required: true },
+    ],
+    write: true,
+    async run(ctx) {
+      const raw = ctx.arg('duration') as string;
+      const minutes = /^(0|off|none)$/i.test(raw.trim()) ? 0 : parseDuration(raw);
+      if (minutes === undefined || minutes === null) {
+        throw new UsageError(`duration ${raw}: expected e.g. 30m, 2h, 1d, or 0 to unmute`, ctx.command);
+      }
+      const item = await ctx.call('muteInboxItem', { params: { id: ctx.arg('id') as string }, body: { minutes } });
+      ctx.print(item, () => [`${minutes === 0 ? 'unmuted' : 'muted'} ${inboxLine(item)}`]);
     },
   },
   {

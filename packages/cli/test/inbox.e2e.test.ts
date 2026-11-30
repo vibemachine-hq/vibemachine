@@ -2,6 +2,7 @@
 // test master.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
+import { HealthItems } from '../../master/src/inbox/health.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
@@ -279,5 +280,32 @@ describe('vibem inbox', () => {
     expect(show.out).toContainEqual(expect.stringMatching(/^answer: s {2}by auto \(auto-resolved default\) /));
     const json = parse<{ status: string; answer: { by: string } }>((await vibem(['inbox', 'show', id, '--json'])).out);
     expect(json).toMatchObject({ status: 'expired', answer: { by: 'auto' } });
+  });
+});
+
+describe('system health items (VM-145)', () => {
+  it('inbox ls --type health lists them; inbox mute mutes and lifts the check', async () => {
+    const item = new HealthItems({ repos: m.db.repos }).raise({
+      key: 'doctor:disk@N9',
+      title: 'Disk almost full on n9',
+      context: '93 % used',
+      urgency: 'urgent',
+    }).item;
+    const ls = await vibem(['inbox', 'ls', '--type', 'health']);
+    expect(ls.code).toBe(0);
+    expect(ls.out).toHaveLength(1);
+    expect(ls.out[0]).toMatch(new RegExp(`^${item.id} {2}health {2}open {2}urgent {2}Disk almost full on n9$`));
+    expect((await vibem(['inbox', 'mute', item.id, 'soon'])).code).toBe(2);
+    const muted = await vibem(['inbox', 'mute', item.id, '2h']);
+    expect(muted.code).toBe(0);
+    expect(muted.out[0]).toMatch(
+      /^muted \S+ {2}health {2}resolved {2}urgent {2}Disk almost full on n9 {2}muted until \d{4}-/,
+    );
+    const show = await vibem(['inbox', 'show', item.id]);
+    expect(show.out).toContain('check: doctor:disk@N9');
+    expect(show.out.some((l) => l.startsWith('muted until: '))).toBe(true);
+    const lifted = await vibem(['inbox', 'mute', item.id, '0']);
+    expect(lifted.out[0]).toMatch(/^unmuted /);
+    expect(lifted.out[0]).not.toMatch(/muted until/);
   });
 });
