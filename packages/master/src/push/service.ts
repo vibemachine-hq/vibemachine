@@ -351,14 +351,17 @@ export class PushService {
         if (item.type === 'health' && item.dedup_key?.startsWith('doctor:node.connection@')) return null;
         // Health items push on their own (owner decision 2026-11-29, VM-166) through their own route
         // `notifications.routes.health` (task VM-145); low-urgency ones route like non-blocking questions.
+        // Agent decisions (task VM-97) have their own route `inbox_assumption` (no channel by default).
         const kind: NotifyEvent =
           item.type === 'health' && item.urgency !== 'low'
             ? 'health'
-            : item.urgency === 'urgent' || item.blocking || item.type === 'blocked'
-              ? 'inbox_blocking'
-              : item.type === 'approval'
-                ? 'inbox_approval'
-                : 'inbox_question';
+            : item.type === 'assumption'
+              ? 'inbox_assumption'
+              : item.urgency === 'urgent' || item.blocking || item.type === 'blocked'
+                ? 'inbox_blocking'
+                : item.type === 'approval'
+                  ? 'inbox_approval'
+                  : 'inbox_question';
         return {
           kind,
           item,

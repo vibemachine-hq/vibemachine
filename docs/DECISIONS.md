@@ -1414,3 +1414,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   with a plain question whose "Resume now" answer resumes; `focus` narrows `task next` while the point is pending.
   Runs of a paused project now get 409 `project_paused` for tasks they have not claimed (before, a running run kept
   taking tasks after a pause). Tasks that are cancelled count as reached; a milestone without tasks never fires.
+- **2026-11-30 — Agent decisions become low-urgency inbox items (task VM-97).** The owner saw none of the agents' own
+  decisions: `vibem assume` only wrote `task.assumptions[]`. Every assumption now also raises an inbox item of a new
+  type `assumption` (rather than `decision` with a kind: its options, routing, sorting and auto-resolve differ from an
+  agent's question, and a type keeps filters and the API simple). It is never blocking — the dev prompt's "ask only
+  when blocked, otherwise assume" rule stays — so the item is a notice with OK / Change / Discuss, low urgency, sorted
+  after everything else and pushed only through its own route `inbox_assumption` (no channel by default; inbox and
+  digest only). Unanswered it counts as confirmed after `inbox.auto_resolve_minutes.assumption` (one value, 48 h by
+  default, per project override, null = never), since the work already continued with it; Change afterwards still
+  creates a "Revisit assumption" task. No backfill of older assumptions: the owner accepted the three open ones
+  (VM-44, VM-47, VM-67) on 2026-11-29, and an item created already resolved would only add noise.

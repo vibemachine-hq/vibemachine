@@ -3,7 +3,7 @@
  * source statuses the master accepts, so a drop the board allows is a move the master accepts), card flags, filters,
  * form ↔ request bodies and the create / edit / move flows over the typed client (If-Match on every write).
  */
-import type { Task, TaskAction, TaskCreate, TaskPatch, TaskStatus, TaskType } from '@vibem/shared';
+import type { InboxItem, Task, TaskAction, TaskCreate, TaskPatch, TaskStatus, TaskType } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
@@ -634,4 +634,39 @@ export function moveTask(task: Task, to: TaskStatus, note?: string, client: Boar
 export function upsert(list: Task[] | undefined, t: Task): Task[] {
   const cur = list ?? [];
   return cur.some((x) => x.id === t.id) ? cur.map((x) => (x.id === t.id ? t : x)) : [...cur, t];
+}
+
+/** Inbox state of a task assumption (task VM-97): waiting, confirmed (OK), changed, auto-confirmed, or dismissed. */
+export type AssumptionState = 'open' | 'ok' | 'changed' | 'auto' | 'dismissed';
+export const ASSUMPTION_STATE_LABEL: Record<AssumptionState, string> = {
+  open: 'open',
+  ok: 'OK',
+  changed: 'changed',
+  auto: 'auto',
+  dismissed: 'dismissed',
+};
+
+/**
+ * The inbox item an assumption came with (`… (inbox <id>; …)`, `vibem assume` or a question's default) and its
+ * state; null when the assumption has no item (recorded before task VM-97) or the item is not loaded.
+ */
+export function assumptionState(
+  text: string,
+  items: readonly Pick<InboxItem, 'id' | 'status' | 'answer' | 'default_option'>[],
+): { id: string; state: AssumptionState } | null {
+  const id = /\(inbox ([0-9A-Z]{26});/.exec(text)?.[1];
+  const item = id ? items.find((i) => i.id === id) : undefined;
+  if (!item) return null;
+  const a = item.answer;
+  const state: AssumptionState =
+    item.status === 'open'
+      ? 'open'
+      : !a
+        ? 'dismissed'
+        : a.by === 'auto'
+          ? 'auto'
+          : a.option === item.default_option && !a.text
+            ? 'ok'
+            : 'changed';
+  return { id: item.id, state };
 }

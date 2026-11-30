@@ -49,6 +49,7 @@ export const INBOX_TYPE_CHIPS = [
   'decision',
   'approval',
   'proposal',
+  'assumption',
   'blocked',
   'owner_task',
   'health',
@@ -113,6 +114,8 @@ export function edgeTone(type: InboxType, urgency: Urgency): Tone {
 export function typeLabel(type: InboxType): string {
   // Health items (task VM-125) read as "System health".
   if (type === 'health') return 'system health';
+  // `vibem assume` items (task VM-97) read as "agent decision".
+  if (type === 'assumption') return 'agent decision';
   return type.replace(/_/g, ' ');
 }
 
@@ -196,6 +199,9 @@ export function answerDestination(
       ? `${who} Approving runs the "${item.gate}" gate action of this project.`
       : `${who} Approve marks the task done; Reject sends it back to ready with your text as the rejection note.`;
   }
+  if (item.type === 'assumption') {
+    return 'An agent decided this on its own and went on. OK confirms it; Change (say what instead) creates a "Revisit assumption" task; Discuss talks it over with the controller. Unanswered, it counts as confirmed.';
+  }
   if (item.blocking && tasks > 0) return `Your answer unblocks the ${linked}; the next run gets it with the task.`;
   if (item.default_option && tasks > 0) {
     return `The agent assumed the default for the ${linked}. Answering with the default resolves it; any other answer creates a "Revisit assumption" task.`;
@@ -208,7 +214,19 @@ export function answerDestination(
 
 // ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const byNewest = (a: InboxItem, b: InboxItem) => b.created_at.localeCompare(a.created_at);
+/** List order (task VM-97): low-urgency items (agent decisions, …) after everything else, newest first in each. */
+export function inboxOrder(
+  a: Pick<InboxItem, 'urgency' | 'created_at'>,
+  b: Pick<InboxItem, 'urgency' | 'created_at'>,
+): number {
+  const low = Number(a.urgency === 'low') - Number(b.urgency === 'low');
+  return low || b.created_at.localeCompare(a.created_at);
+}
+
+/** Whether an answer needs a text first: Change on an agent decision says what to do instead (task VM-97). */
+export function needsText(item: Pick<InboxItem, 'type'>, option: string | null): boolean {
+  return item.type === 'assumption' && option === 'change';
+}
 
 async function fetchList(view: InboxView, type: InboxType | null, project: ProjectFilter): Promise<InboxItem[]> {
   const pages = await Promise.all(
@@ -223,7 +241,7 @@ async function fetchList(view: InboxView, type: InboxType | null, project: Proje
       }),
     ),
   );
-  return pages.flatMap((p) => p.items as InboxItem[]).sort(byNewest);
+  return pages.flatMap((p) => p.items as InboxItem[]).sort(inboxOrder);
 }
 
 function useInboxMutations() {
@@ -317,7 +335,8 @@ export function InboxPage() {
   const blocking = loaded.filter((i) => i.blocking).length;
   const items = loaded.filter((i) => matchesFocus(i, focus));
   const filtered = type !== null || project !== null || focus !== null;
-  const advanced = view !== 'open' || (type !== null && type !== 'approval') || project !== null;
+  const advanced =
+    view !== 'open' || (type !== null && type !== 'approval' && type !== 'assumption') || project !== null;
 
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
@@ -383,6 +402,9 @@ export function InboxPage() {
           <Chip active={type === 'approval'} onClick={() => set('type', type === 'approval' ? null : 'approval')}>
             Approvals
           </Chip>
+          <Chip active={type === 'assumption'} onClick={() => set('type', type === 'assumption' ? null : 'assumption')}>
+            Agent decisions
+          </Chip>
         </div>
         <button
           type="button"
@@ -429,7 +451,7 @@ export function InboxPage() {
         {INBOX_TYPE_CHIPS.map((t) => (
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
             {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
-            {typeLabel(t)}
+            {t === 'assumption' ? 'agent decisions' : typeLabel(t)}
           </Chip>
         ))}
         <label className="ml-auto flex h-8 items-center gap-1.5 text-[12px] leading-none text-tx2 max-md:ml-0 max-md:h-11 max-md:w-full">
@@ -465,7 +487,7 @@ export function InboxPage() {
         </Card>
       ) : items.length === 0 && view === 'open' && !filtered ? (
         <EmptyState title="Agents need nothing from you right now">
-          Questions, approvals, proposals and limits show up here as soon as an agent needs you.
+          Questions, approvals, proposals, agent decisions and limits show up here as soon as an agent needs you.
         </EmptyState>
       ) : (
         <div className="grid min-w-0 grid-cols-[440px_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-[360px_minmax(0,1fr)] max-md:grid-cols-1">
@@ -820,10 +842,13 @@ function DetailCard({
   const [option, setOption] = useState<string | null>(null);
   const [text, setText] = useState('');
   const [reply, setReply] = useState('');
+  // An auto-resolved (`expired`) item stays reviewable (SPEC §17.24): the owner can still answer it.
   const open = item.status === 'open';
+  const reviewing = item.status === 'expired' && item.options.length > 0 && item.type !== 'approval';
+  const answerable = open || reviewing;
   const { answer, message, resolve, discuss } = mutations;
   const busy = answer.isPending || resolve.isPending;
-  const canAnswer = option !== null || text.trim() !== '';
+  const canAnswer = (option !== null || text.trim() !== '') && !(needsText(item, option) && !text.trim());
   // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
   const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(item.context) : null;
 
@@ -840,7 +865,7 @@ function DetailCard({
   }, setText);
   const pick = (key: string) => {
     // Phones: one tap answers (DESIGN §5 "Inbox phone"); desktop: pick, then Answer (optionally with a text).
-    if (isPhoneWidth()) submit(key);
+    if (isPhoneWidth() && !needsText(item, key)) submit(key);
     else setOption((cur) => (cur === key ? null : key));
   };
   const controllerPath = slug ? `/projects/${slug}/controller` : '/controller';
@@ -873,7 +898,10 @@ function DetailCard({
           <span className="min-w-0 break-words">by {item.created_by}</span>
           {open && item.auto_resolve_at ? (
             <span title={new Date(item.auto_resolve_at).toLocaleString()}>
-              default applies at <span className="font-mono text-tx2">{clock(item.auto_resolve_at)}</span>
+              {item.type === 'assumption' ? 'confirms itself ' : 'default applies at '}
+              <span className="font-mono text-tx2">
+                {item.type === 'assumption' ? untilText(item.auto_resolve_at) : clock(item.auto_resolve_at)}
+              </span>
             </span>
           ) : null}
         </div>
@@ -943,17 +971,36 @@ function DetailCard({
           </div>
           {actionError ? <ActionError error={actionError} /> : null}
         </Section>
-      ) : open ? (
-        <Section label={item.options.length ? 'Options' : 'Answer'}>
+      ) : answerable ? (
+        <Section label={reviewing ? 'Review' : item.options.length ? 'Options' : 'Answer'}>
+          {reviewing ? (
+            <p className="text-[12px] text-tx3">
+              {item.type === 'assumption'
+                ? 'Nobody answered in time, so it counts as confirmed. You can still change it.'
+                : 'The default applied on its own. Answer differently to create a "Revisit assumption" task.'}
+            </p>
+          ) : null}
           {item.options.length ? <OptionButtons item={item} onPick={pick} selected={option} disabled={busy} /> : null}
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
-            <span>{item.options.length ? 'Add a note (optional)' : 'Your answer'}</span>
+            <span>
+              {needsText(item, option)
+                ? 'What should be done instead?'
+                : item.options.length
+                  ? 'Add a note (optional)'
+                  : 'Your answer'}
+            </span>
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={keys.onKeyDown}
               rows={3}
-              placeholder={item.options.length ? 'Explain or add constraints…' : 'Type your answer…'}
+              placeholder={
+                needsText(item, option)
+                  ? 'Describe the change; it becomes a "Revisit assumption" task…'
+                  : item.options.length
+                    ? 'Explain or add constraints…'
+                    : 'Type your answer…'
+              }
               className="w-full min-w-0 resize-y rounded-md border border-bd bg-s1 px-3 py-2 text-[13px] text-tx max-md:text-[16px]"
             />
             <span className="text-[11px] text-tx3">{keys.hint}</span>

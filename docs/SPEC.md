@@ -337,7 +337,7 @@ done|reopened`.
 
 ### 4.5 Inbox item
 ```
-id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|limit|node),
+id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|assumption|limit|node),
 title, context (markdown), options [{key,label,description}], default_option, urgency (low|normal|urgent),
 blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired), answer {option,text,by,at},
 thread (messages), created_by, created_at
@@ -367,6 +367,19 @@ thread (messages), created_by, created_at
   resolves when the task leaves review.
 - **Non-blocking questions**: the agent records its default as an assumption and continues; the answer later either
   confirms it (auto-resolve) or creates a follow-up task.
+- **Agent decisions** (task VM-97): every `vibem assume <KEY> "<text>"` (CLI, MCP, `POST /tasks/:id/assumptions`)
+  records the assumption on the task **and** raises an `assumption` item — "agent decision" in the UI — with urgency
+  `low`, linked to the task and the run, title = the first line of the text, context = the text and the task. Options
+  **OK** (`ok`, the default) and **Change** (`change`, with a text saying what instead); **Discuss** opens the project
+  controller with the item, like any item. OK resolves it (the task's assumption becomes `Answered: … (OK by the
+  owner)`); Change (or any text) records the answer and creates a "Revisit assumption: <title>" task (chore, P1,
+  label `assumption`) naming the original task. Unanswered it auto-confirms after
+  `inbox.auto_resolve_minutes.assumption` (default 2880 = 48 h, per project override, null = never; §17.24): status
+  `expired`, `answer.by = auto`, still changeable from the archive. Agent decisions sort after every other open item,
+  push only through `notifications.routes.inbox_assumption` (no channel by default: inbox and digest only), are never
+  blocking and cannot be created through `POST /inbox`. The inbox has an "Agent decisions" filter; the task drawer
+  shows each assumption's item state (open / OK / changed / auto). Assumptions recorded before VM-97 got no item (no
+  backfill: the owner had already accepted the three open ones, VM-44/47/67, on 2026-11-29).
 - **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the
   next run's context.
 - "Discuss" opens the project controller with the item in context; the controller may answer on the owner's behalf
@@ -575,9 +588,10 @@ attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, im
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
-                          proposal|blocked: { low: null, normal: null, urgent: null } },
+                          proposal|blocked: { low: null, normal: null, urgent: null },
+                          assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush] } }   # §11 routing (task 86)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97)
 git: { poll_minutes: 5 }   # generic remotes polled for external pushes (task 334); 0 = off
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -1698,7 +1712,9 @@ item stays visible as auto-resolved for review. Owner timezone (global setting) 
 digests and auto-resolve clocks (quiet hours pause the countdown if configured).
 The timezone is `schedule.timezone` (IANA name, e.g. `Europe/Lisbon` — set on the dev instance; null = the master host's zone). An auto-resolved item has status
 `expired` and `answer.by = "auto"`; the owner reviews it later (confirm → resolved, another answer → "Revisit
-assumption" task, since the work already continued with the default).
+assumption" task, since the work already continued with the default). Agent decisions (`assumption` items, §4.5,
+task VM-97) use `inbox.auto_resolve_minutes.assumption` (one value, they are always low urgency; default 48 h):
+auto-resolving one confirms it.
 
 ### 17.25 Config as code (optional)
 Per project, optional two-way sync between the DB and `.vibemachine/project.yaml` in the workspace repo (config

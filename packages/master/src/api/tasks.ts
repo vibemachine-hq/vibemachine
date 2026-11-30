@@ -1,6 +1,7 @@
 import { filterKinds, routes, TASK_FILTERS, type TaskAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
+import type { InboxService } from '../inbox/service.js';
 import type { TaskService } from '../tasks/index.js';
 import { checkProjectPaused } from '../projects/pause-points.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
@@ -28,6 +29,7 @@ export function registerTaskRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & { now?: () => number },
   service: TaskService,
+  inbox?: Pick<InboxService, 'recordAssumption'>,
 ): void {
   const now = deps.now ?? Date.now;
   const project = (ref: string) => {
@@ -135,9 +137,13 @@ export function registerTaskRoutes(
   registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal, expectVersion }) =>
     service.handoff(expectVersion(service.load(params.id)), body.text, who(principal)),
   );
-  registerRoute(api, routes.addAssumption, deps, ({ params, body, principal, expectVersion }) =>
-    service.addAssumption(expectVersion(service.load(params.id)), body.text, who(principal)),
-  );
+  // Every assumption also becomes a low-urgency `assumption` inbox item (task VM-97) when the inbox is wired.
+  registerRoute(api, routes.addAssumption, deps, ({ params, body, principal, expectVersion }) => {
+    const task = expectVersion(service.load(params.id));
+    return inbox
+      ? inbox.recordAssumption(task, body.text, who(principal)).task
+      : service.addAssumption(task, body.text, who(principal));
+  });
   registerRoute(api, routes.bulkTasks, deps, ({ body, principal }) =>
     service.bulk(body.ops, principal?.grant ?? null, who(principal)),
   );

@@ -29,6 +29,7 @@ export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }>
   inbox_blocking: { label: 'Inbox · blocking or urgent', hint: 'a question that holds work, or anything urgent' },
   inbox_approval: { label: 'Inbox · approval', hint: 'a gated action waits for you' },
   inbox_question: { label: 'Inbox · question (non-blocking)', hint: 'answer when convenient' },
+  inbox_assumption: { label: 'Inbox · agent decision', hint: 'an agent assumed something; OK it when convenient' },
   run_failed: { label: 'Run failed', hint: 'a dev, test or merge run ended failed' },
   milestone_done: { label: 'Milestone done', hint: 'all its tasks done and acceptance checked' },
   account_limit: { label: 'Account login invalid', hint: 'an account must log in again on a node' },

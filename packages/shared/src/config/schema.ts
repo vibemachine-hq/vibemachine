@@ -17,7 +17,8 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
 /**
  * What can notify (task 86, SPEC §11 routing): inbox items by kind — `inbox.blocking` (blocking questions and
- * `blocked` items, plus every urgent item), `inbox.approval` (gated actions), `inbox.question` (non-blocking) — failed
+ * `blocked` items, plus every urgent item), `inbox.approval` (gated actions), `inbox.question` (non-blocking),
+ * `inbox.assumption` (agents' own decisions, task VM-97; no channel by default = digest/inbox only) — failed
  * runs, finished milestones, account limits / invalid logins, nodes going offline, and system health items (`health`,
  * task VM-145: type `health` items unless low urgency; urgent ones bypass quiet hours with `urgent_bypass_quiet`).
  */
@@ -25,6 +26,7 @@ export const NOTIFY_EVENTS = [
   'inbox_blocking',
   'inbox_approval',
   'inbox_question',
+  'inbox_assumption',
   'run_failed',
   'milestone_done',
   'account_limit',
@@ -455,6 +457,11 @@ function build() {
         decision: autoResolve,
         proposal: autoResolve,
         blocked: autoResolve,
+        /**
+         * Agent decisions (`vibem assume`, task VM-97; always low urgency): minutes until they count as confirmed by
+         * the owner; default 48 h, null = never.
+         */
+        assumption: minutesOrNever,
       }),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
@@ -526,6 +533,7 @@ function build() {
         inbox_blocking: channelList,
         inbox_approval: channelList,
         inbox_question: channelList,
+        inbox_assumption: channelList,
         run_failed: channelList,
         milestone_done: channelList,
         account_limit: channelList,
@@ -883,6 +891,7 @@ export const DEFAULT_CONFIG: Config = {
       decision: { low: 1440, normal: 2880, urgent: null },
       proposal: { low: null, normal: null, urgent: null },
       blocked: { low: null, normal: null, urgent: null },
+      assumption: 2880,
     },
     pause_in_quiet_hours: false,
   },
@@ -900,6 +909,7 @@ export const DEFAULT_CONFIG: Config = {
       inbox_blocking: ['webpush'],
       inbox_approval: ['webpush'],
       inbox_question: [],
+      inbox_assumption: [],
       run_failed: ['webpush'],
       milestone_done: [],
       account_limit: ['webpush'],

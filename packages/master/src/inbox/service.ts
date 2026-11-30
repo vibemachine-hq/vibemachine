@@ -55,6 +55,20 @@ export const AUTO_ACTOR = 'auto';
 const AUTO_RESOLVE_TYPES = ['question', 'decision', 'proposal', 'blocked'] as const;
 type AutoResolveType = (typeof AUTO_RESOLVE_TYPES)[number];
 
+/** Options of an agent decision item (task VM-97): OK confirms it (the default), Change asks for a revisit. */
+export const ASSUMPTION_OK = 'ok';
+export const ASSUMPTION_CHANGE = 'change';
+const ASSUMPTION_OPTIONS = [
+  { key: ASSUMPTION_OK, label: 'OK', description: 'The assumption is fine.' },
+  {
+    key: ASSUMPTION_CHANGE,
+    label: 'Change',
+    description: 'Say what to do instead; a "Revisit assumption" task follows.',
+  },
+];
+/** `(inbox <id>; …)`: the marker linking a task assumption to its inbox item. */
+const assumptionMarker = (itemId: string) => `(inbox ${itemId};`;
+
 /** Item types each caller may create; `limit`/`node` items come from the runtime only. */
 const CREATABLE: Record<'owner' | 'controller' | 'run', readonly InboxType[]> = {
   owner: ['question', 'decision', 'approval', 'blocked', 'owner_task', 'proposal'],
@@ -143,9 +157,11 @@ export class InboxService {
     const config = this.config(projectId);
     const minutes =
       input.auto_resolve_after ??
-      ((AUTO_RESOLVE_TYPES as readonly string[]).includes(input.type)
-        ? config.inbox.auto_resolve_minutes[input.type as AutoResolveType][urgency]
-        : null);
+      (input.type === 'assumption'
+        ? config.inbox.auto_resolve_minutes.assumption
+        : (AUTO_RESOLVE_TYPES as readonly string[]).includes(input.type)
+          ? config.inbox.auto_resolve_minutes[input.type as AutoResolveType][urgency]
+          : null);
     if (!minutes) return none;
     const quiet = config.inbox.pause_in_quiet_hours ? config.schedule.quiet_hours : null;
     const at = addActiveMinutes(this.now(), minutes, quiet, ownerTimeZone(config.schedule.timezone));
@@ -275,6 +291,50 @@ export class InboxService {
   }
 
   /**
+   * `vibem assume` (task VM-97): records the assumption on the task and raises a low-urgency `assumption` item for it
+   * (options OK / Change, default OK, linked to the task and the run), in one transaction. The task's assumption
+   * carries the item's marker (`(inbox <id>; open until answered)`), so answers update it like question defaults.
+   */
+  recordAssumption(task: Task, text: string, who: TaskActor): { task: Task; item: InboxItem } {
+    const clean = text.trim();
+    if (!clean) throw new HttpError(400, 'validation_failed', 'text is required');
+    const firstLine = clean.split('\n')[0]!.replace(/\s+/g, ' ').trim();
+    const title = firstLine.length > 160 ? `${firstLine.slice(0, 159)}…` : firstLine;
+    const input: InboxCreate = {
+      type: 'assumption',
+      title,
+      options: ASSUMPTION_OPTIONS,
+      default: ASSUMPTION_OK,
+    };
+    const auto = this.autoResolve(input, task.project_id, 'low');
+    return this.atomic(() => {
+      const item = this.repos.inbox.create({
+        project_id: task.project_id,
+        type: 'assumption',
+        title,
+        context: `${clean}\n\nTask ${task.key}: ${task.title}`.slice(0, TEXT_MAX),
+        options: ASSUMPTION_OPTIONS,
+        default_option: ASSUMPTION_OK,
+        urgency: 'low',
+        blocking: false,
+        task_ids: [task.id],
+        run_id: who.kind === 'run' ? who.runId : null,
+        gate: null,
+        ...auto,
+        created_by: who.actor,
+      });
+      this.publish('inbox.created', item, who.actor, item.title);
+      const current = this.repos.tasks.get(task.id) ?? task;
+      const updated = this.opts.tasks.addAssumption(
+        current,
+        `${clean.slice(0, TEXT_MAX - 80)} ${assumptionMarker(item.id)} open until answered)`,
+        who,
+      );
+      return { task: updated, item: this.repos.inbox.get(item.id) ?? item };
+    });
+  }
+
+  /**
    * The approval item of a destructive controller call (task 147; gate `confirm`, options approve/reject, owner only).
    * Created by the master itself, so it skips the configured-gates check; `extra` runs in the same transaction.
    */
@@ -394,6 +454,8 @@ export class InboxService {
       for (const t of linked.filter((x) => x.status === 'blocked')) {
         if (!this.otherBlockers(t.id, item.id)) this.opts.tasks.act(t, 'reopen', system, why);
       }
+    } else if (item.type === 'assumption') {
+      updated = this.settleAssumption(updated, answer, linked, who.actor, auto);
     } else if (item.type === 'question' && item.default_option && !auto) {
       if (answer.option === item.default_option && !text) {
         // The answer confirms the assumption the agent made: nothing left to do.
@@ -422,13 +484,84 @@ export class InboxService {
       `${item.title} → ${shown.slice(0, 200)} (review${via ? `, via ${via}` : ''})`,
     );
     const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
-    if (confirms) {
+    if (item.type === 'assumption') {
+      this.settleAssumption(updated, answer, linked, who.actor, false);
+    } else if (confirms) {
       this.answerAssumptions(item, answer, linked, system, true, null);
       updated = this.resolveSilently(updated, who.actor, 'review confirms the auto-resolved default');
     } else {
       this.answerAssumptions(item, answer, linked, system, false, this.revisit(item, answer, linked, system));
     }
     return this.repos.inbox.get(item.id) ?? updated;
+  }
+
+  /**
+   * An answer to an agent decision (task VM-97): OK (the default, no text) confirms it and resolves the item;
+   * auto-resolve confirms it too (the item stays `expired`, reviewable); anything else — Change, or a text — creates
+   * a "Revisit assumption" task. The task's assumption is marked answered with the outcome.
+   */
+  private settleAssumption(
+    item: InboxItem,
+    answer: InboxAnswer,
+    linked: readonly Task[],
+    actor: string,
+    auto: boolean,
+  ): InboxItem {
+    const system: TaskActor = { kind: 'controller', actor };
+    const confirms = auto || (answer.option !== ASSUMPTION_CHANGE && !answer.text);
+    const followUp = confirms ? null : this.revisitAssumption(item, answer, linked, system);
+    const outcome = auto
+      ? 'auto-confirmed'
+      : confirms
+        ? 'OK by the owner'
+        : `changed by the owner${answer.text ? `: ${answer.text.replace(/\s+/g, ' ').slice(0, 500)}` : ''}${
+            followUp ? `; revisit in ${followUp.key}` : ''
+          }`;
+    const marker = assumptionMarker(item.id);
+    for (const t of linked) {
+      const current = this.repos.tasks.get(t.id) ?? t;
+      const original = current.assumptions.find((a) => a.includes(marker));
+      if (original === undefined) continue;
+      const stripped = original.startsWith(ANSWERED_ASSUMPTION_PREFIX)
+        ? original.slice(ANSWERED_ASSUMPTION_PREFIX.length)
+        : original;
+      const said = stripped.slice(0, stripped.lastIndexOf(marker)).trimEnd();
+      const text = `${ANSWERED_ASSUMPTION_PREFIX}${said} ${marker} ${outcome})`;
+      this.opts.tasks.answerAssumption(current, item.id, text.slice(0, TEXT_MAX), system);
+    }
+    if (confirms && !auto) return this.resolveSilently(item, actor, 'assumption confirmed');
+    return this.repos.inbox.get(item.id) ?? item;
+  }
+
+  /** Follow-up of an agent decision the owner wants changed (task VM-97). */
+  private revisitAssumption(
+    item: InboxItem,
+    answer: InboxAnswer,
+    linked: readonly Task[],
+    system: TaskActor,
+  ): Task | null {
+    if (!item.project_id) return null;
+    return this.opts.tasks.create(
+      item.project_id,
+      {
+        title: `Revisit assumption: ${item.title}`.slice(0, 200),
+        description: [
+          `The owner wants an agent's assumption changed (inbox item ${item.id}).`,
+          '',
+          `Assumption: ${item.context.split('\n\nTask ')[0]}`,
+          '',
+          `Owner: ${answer.text?.trim() || 'Change (no details given; ask the owner in the item thread or the inbox)'}`,
+          linked.length ? `\nAffected tasks: ${linked.map((t) => t.key).join(', ')}` : '',
+        ]
+          .filter((l) => l !== '')
+          .join('\n')
+          .slice(0, TEXT_MAX),
+        type: 'chore',
+        priority: 1,
+        labels: ['assumption'],
+      },
+      system,
+    );
   }
 
   /** Follow-up task when the owner's answer differs from the default the work continued with. */
@@ -629,6 +762,13 @@ export function discussMessage(item: InboxItem): string {
       item.blocking ? ', blocking' : ''
     }): "${item.title}".`,
   ];
+  if (item.type === 'assumption') {
+    lines.push(
+      '',
+      'It is an agent decision (`vibem assume`): the agent made it on its own and went on. OK confirms it; Change ' +
+        '(with a text saying what instead) creates a "Revisit assumption" task.',
+    );
+  }
   if (item.context.trim()) lines.push('', 'Context:', item.context.trim());
   if (item.options.length) {
     lines.push('', 'Options:');

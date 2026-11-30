@@ -676,11 +676,12 @@ export class TaskService {
   }
 
   /**
-   * Replaces the assumption recorded for inbox item `itemId` (`… (inbox <id>; open until answered)`) by `text`
-   * (task 313: the owner answered the question). No-op when the task has no such assumption.
+   * Replaces the assumption recorded for inbox item `itemId` (`… (inbox <id>; open until answered)`, or one already
+   * answered, `… (inbox <id>; <outcome>)`) by `text` (task 313: the owner answered the question; task VM-97: a later
+   * review). No-op when the task has no such assumption.
    */
   answerAssumption(task: Task, itemId: string, text: string, who: TaskActor): Task {
-    const marker = `(inbox ${itemId}; open until answered)`;
+    const marker = `(inbox ${itemId};`;
     if (!task.assumptions.some((a) => a.includes(marker))) return task;
     const assumptions = task.assumptions.map((a) => (a.includes(marker) ? text : a));
     const updated = this.repos.tasks.update(task.id, { assumptions }) ?? task;

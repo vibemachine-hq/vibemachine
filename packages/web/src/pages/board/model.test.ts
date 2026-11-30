@@ -557,3 +557,22 @@ describe('landingIndex (task 544)', () => {
     expect(landingIndex(t('SHO-5', 2), ready, 'done')).toBe(0);
   });
 });
+
+describe('assumption states (VM-97)', () => {
+  it('maps an assumption to its inbox item state', async () => {
+    const { assumptionState } = await import('./model.js');
+    const id = '01JITEM0000000000000000001';
+    const text = `Used WAL (inbox ${id}; open until answered)`;
+    const base = { id, default_option: 'ok', answer: null };
+    const answer = (option: string | null, by = 'owner', t: string | null = null) => ({ option, text: t, by, at: '' });
+    expect(assumptionState('no marker', [])).toBeNull();
+    expect(assumptionState(text, [])).toBeNull();
+    expect(assumptionState(text, [{ ...base, status: 'open' }])).toEqual({ id, state: 'open' });
+    expect(assumptionState(text, [{ ...base, status: 'resolved', answer: answer('ok') }])?.state).toBe('ok');
+    expect(assumptionState(text, [{ ...base, status: 'expired', answer: answer('ok', 'auto') }])?.state).toBe('auto');
+    expect(
+      assumptionState(text, [{ ...base, status: 'answered', answer: answer('change', 'owner', 'x') }])?.state,
+    ).toBe('changed');
+    expect(assumptionState(text, [{ ...base, status: 'resolved' }])?.state).toBe('dismissed');
+  });
+});

@@ -323,3 +323,40 @@ describe('system health items (VM-145)', () => {
     expect(html3).not.toContain('Mute this check');
   });
 });
+
+describe('agent decisions (VM-97)', () => {
+  it('filter chip, label, low urgency after the rest, Change needs a text', async () => {
+    const { inboxOrder, needsText, typeLabel } = await import('./InboxPage.js');
+    expect(parseType('assumption')).toBe('assumption');
+    expect(typeLabel('assumption')).toBe('agent decision');
+    const at = (urgency: 'low' | 'normal' | 'urgent', created_at: string) => ({ urgency, created_at });
+    const sorted = [
+      at('low', '2026-11-30T10:00:00Z'),
+      at('normal', '2026-11-29T10:00:00Z'),
+      at('low', '2026-11-30T11:00:00Z'),
+      at('urgent', '2026-11-28T10:00:00Z'),
+    ].sort(inboxOrder);
+    expect(sorted.map((i) => `${i.urgency}@${i.created_at.slice(8, 13)}`)).toEqual([
+      'normal@29T10',
+      'urgent@28T10',
+      'low@30T11',
+      'low@30T10',
+    ]);
+    expect(needsText({ type: 'assumption' }, 'change')).toBe(true);
+    expect(needsText({ type: 'assumption' }, 'ok')).toBe(false);
+    expect(needsText({ type: 'question' }, 'change')).toBe(false);
+    expect(answerDestination({ ...question, type: 'assumption', blocking: false })).toMatch(/^An agent decided this/);
+  });
+
+  it('renders the Agent decisions filter', () => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/inbox?type=assumption">
+          <InboxPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Agent decisions');
+    expect(html).toContain('agent decisions');
+  });
+});

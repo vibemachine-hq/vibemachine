@@ -996,6 +996,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       nullLabel: 'never',
     },
+    'inbox.auto_resolve_minutes.assumption': {
+      label: 'Auto-confirm agent decisions',
+      description:
+        "How long an agent's own decision (vibem assume) waits in the inbox before it counts as confirmed; you can " +
+        'still change it afterwards from the archive. Empty = never.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+      nullLabel: 'never',
+    },
     'inbox.pause_in_quiet_hours': {
       label: 'Pause auto-resolve during quiet hours',
       description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',

@@ -28,6 +28,8 @@ import { TaskAttachments } from './TaskAttachments.js';
 import {
   ACTION_LABEL,
   actOnTask,
+  ASSUMPTION_STATE_LABEL,
+  assumptionState,
   boardKey,
   byPriority,
   legalActions,
@@ -285,13 +287,7 @@ function DrawerBody({
       </Section>
       {task.assumptions.length ? (
         <Section title="Assumptions" right={<span className="font-mono normal-case">{task.assumptions.length}</span>}>
-          <ul className="flex list-disc flex-col gap-1 pl-4 text-[13px] text-tx2">
-            {task.assumptions.map((a, i) => (
-              <li key={i} className="break-words">
-                {a}
-              </li>
-            ))}
-          </ul>
+          <Assumptions task={task} />
         </Section>
       ) : null}
       <Section title="Dependencies">
@@ -431,8 +427,8 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
   );
 }
 
-function InboxLinks({ task }: { task: Task }) {
-  const q = useQuery({
+function useTaskInbox(task: Task) {
+  return useQuery({
     queryKey: taskInboxKey(task.id),
     queryFn: async () =>
       (
@@ -441,6 +437,38 @@ function InboxLinks({ task }: { task: Task }) {
         }
       ).items,
   });
+}
+
+const ASSUMPTION_TONE = { open: 'blue', ok: 'green', changed: 'ac', auto: 'gray', dismissed: 'gray' } as const;
+
+/** The task's assumptions, each with the state of its inbox item (task VM-97: open / OK / changed / auto). */
+function Assumptions({ task }: { task: Task }) {
+  const items = useTaskInbox(task).data ?? [];
+  return (
+    <ul className="flex list-disc flex-col gap-1.5 pl-4 text-[13px] text-tx2">
+      {task.assumptions.map((a, i) => {
+        const s = assumptionState(a, items);
+        return (
+          <li key={i} className="break-words">
+            {s ? (
+              <Link
+                to={`/inbox?item=${s.id}`}
+                className="mr-1.5 inline-flex align-[1px]"
+                title="Open the inbox item of this assumption"
+              >
+                <Pill tone={ASSUMPTION_TONE[s.state]}>{ASSUMPTION_STATE_LABEL[s.state]}</Pill>
+              </Link>
+            ) : null}
+            {a}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function InboxLinks({ task }: { task: Task }) {
+  const q = useTaskInbox(task);
   const items = q.data ?? [];
   return (
     <Section title="Inbox" right={<span className="font-mono normal-case">{items.length || ''}</span>}>
@@ -456,8 +484,18 @@ function InboxLinks({ task }: { task: Task }) {
                 to={`/inbox?item=${i.id}`}
                 className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
               >
-                <Pill tone={i.type === 'question' ? 'blue' : i.type === 'proposal' ? 'yellow' : 'ac'}>
-                  {i.type.replace(/_/g, ' ')}
+                <Pill
+                  tone={
+                    i.type === 'question'
+                      ? 'blue'
+                      : i.type === 'proposal'
+                        ? 'yellow'
+                        : i.type === 'assumption'
+                          ? 'gray'
+                          : 'ac'
+                  }
+                >
+                  {i.type === 'assumption' ? 'agent decision' : i.type.replace(/_/g, ' ')}
                 </Pill>
                 <span className="min-w-0 flex-1 truncate">{i.title}</span>
                 <StatusPill status={i.status} />

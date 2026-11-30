@@ -24,6 +24,11 @@ export const INBOX_TYPES = [
   /** System health (task VM-125): raised by code when something becomes unavailable, resolved on recovery. */
   'health',
   'proposal',
+  /**
+   * An agent's own decision (task VM-97): every `vibem assume` raises one, low urgency, options OK/Change with OK as
+   * the default; it auto-resolves as confirmed after `inbox.auto_resolve_minutes.assumption` (48 h by default).
+   */
+  'assumption',
   'limit',
   'node',
 ] as const;
