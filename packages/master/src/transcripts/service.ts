@@ -173,7 +173,12 @@ export class TranscriptService {
   }
 
   private updateRun(run: Run, fresh: readonly TranscriptEntry[]): void {
-    const patch: { transcript_ref?: string; session_ref?: string } = {};
+    const patch: {
+      transcript_ref?: string;
+      session_ref?: string;
+      context_tokens?: number | null;
+      context_window?: number;
+    } = {};
     const ref = this.opts.store.ref(run.id);
     if (run.transcript_ref !== ref) patch.transcript_ref = ref;
     for (const e of fresh) {
@@ -182,7 +187,22 @@ export class TranscriptService {
         if (ev.kind === 'session' && typeof sid === 'string' && sid && sid !== run.session_ref) {
           patch.session_ref = sid.slice(0, 200);
         }
+        // Current context (task VM-78): the latest call's size; a compaction resets it until the next call reports.
+        if (ev.kind === 'context') {
+          const c = ev as { tokens?: unknown; window?: unknown };
+          if (typeof c.tokens === 'number' && Number.isFinite(c.tokens) && c.tokens >= 0) {
+            patch.context_tokens = Math.round(c.tokens);
+          }
+          if (typeof c.window === 'number' && Number.isFinite(c.window) && c.window > 0) {
+            patch.context_window = Math.round(c.window);
+          }
+        } else if (ev.kind === 'compaction') patch.context_tokens = null;
       }
+    }
+    // A session that has not reported its window yet starts with the last one known for its account and model.
+    if (run.context_window === null && patch.context_window === undefined && run.account_id) {
+      const known = this.opts.repos.runs.lastContextWindow(run.account_id, run.model);
+      if (known) patch.context_window = known;
     }
     if (Object.keys(patch).length > 0) this.opts.repos.runs.update(run.id, patch);
   }

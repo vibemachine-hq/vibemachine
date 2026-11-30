@@ -273,6 +273,13 @@ export const Run = named(
     transcript_ref: z.string().nullable(),
     /** Provider session id, for resume. */
     session_ref: z.string().nullable(),
+    /**
+     * Current context of the session (task VM-78): the latest model call's prompt + output as the provider reported
+     * it; null = not known yet, or reset by a compaction until the next call.
+     */
+    context_tokens: z.number().int().nonnegative().nullable(),
+    /** The model's context window for this session (reported, else the last known for its account and model). */
+    context_window: z.number().int().positive().nullable(),
     takeover: z.boolean(),
     /** Parallel lane of the run (SPEC §17.35, task 475); null = the project's main stream. */
     lane_id: Ulid.nullable(),

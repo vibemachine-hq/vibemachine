@@ -6,7 +6,7 @@
  * starts a fresh one that gets the summary.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, MessageAttachment, Node, Run } from '@vibem/shared';
+import { refreshThreshold, type ActivityEvent, type MessageAttachment, type Node, type Run } from '@vibem/shared';
 import { Loader2, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
@@ -32,8 +32,11 @@ export interface ControllerChatProps {
   send: (text: string, attachments: MessageAttachment[]) => Promise<Run>;
   /** Fresh context (task 78): ends the session after a summary (`POST …/controller/refresh`). */
   refresh?: () => Promise<Run>;
-  /** `controller.refresh_after_tokens`: shown as `context 118k / 150k` (task 78). */
-  contextLimit?: number | undefined;
+  /**
+   * The controller's automatic refresh settings (tasks 78, VM-78): the meter marks the threshold and warns past it.
+   * Manual chats have none (they are never refreshed automatically).
+   */
+  refreshConfig?: RefreshConfig | undefined;
   /** Ends a manual chat (task 80, `POST /runs/:id/stop`); an ended chat takes no more messages. */
   end?: () => Promise<Run>;
   /** Extra header items for the session (a chat's branch pill). */
@@ -81,7 +84,7 @@ export function ControllerChat({
   load,
   send,
   refresh,
-  contextLimit,
+  refreshConfig,
   end,
   headerExtra,
   scope,
@@ -171,9 +174,7 @@ export function ControllerChat({
   // Every transcript update recomputes it; keep the state (and this view) unchanged unless a number moved.
   const setCompaction = useCallback(
     (c: Compaction) =>
-      setCompactionState((p) =>
-        p && p.count === c.count && p.before === c.before && p.pendingSince === c.pendingSince ? p : c,
-      ),
+      setCompactionState((p) => (p && p.count === c.count && p.pendingSince === c.pendingSince ? p : c)),
     [],
   );
   const compactingFor = useElapsed(compaction?.pendingSince ?? null);
@@ -195,6 +196,14 @@ export function ControllerChat({
   // A chat that ended is closed: a new chat is a new session (the controller's next message starts one instead).
   const closed = Boolean(end) && run !== null && !open && !starting;
   const used = run ? contextTokens(run) : 0;
+  // Window of the session's model and the refresh threshold (task VM-78).
+  const meter = useMemo(() => {
+    const window = run?.context_window ?? null;
+    if (!refreshConfig) return { window, threshold: null, source: null };
+    const t = refreshThreshold(refreshConfig, window);
+    return { window, threshold: t.tokens, source: t.source };
+  }, [run?.context_window, refreshConfig]);
+  const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
   const hint =
     refreshed && !run
       ? 'Fresh context — your next message starts a new session with a summary.'
@@ -217,58 +226,88 @@ export function ControllerChat({
     >
       {/* Task VM-76: one slim bar that stays on screen below the project header (VM-71): session, state (what the next
           message does is its tooltip), context, the transcript's filters and stats, and the session actions. */}
-      <div
-        data-testid="chat-status-bar"
-        className="sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:top-[calc(var(--vm-head,0px)-12px)] max-md:gap-1.5 max-md:px-2 max-md:py-1"
-      >
-        {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
+      <div className="sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
+        <div
+          data-testid="chat-status-bar"
+          className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-1"
+        >
+          {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
             controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
             filters and actions out, and a running step comes right after the state so it stays in view. */}
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
-          <span className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@3xl:inline'}` : ''}`}>
-            {scope}
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
+            <span className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@3xl:inline'}` : ''}`}>
+              {scope}
+            </span>
+            {run ? (
+              <>
+                <span title={hint} className="inline-flex shrink-0 cursor-help">
+                  <StatusPill status={run.status} />
+                </span>
+                {compaction?.pendingSince && open ? (
+                  <LiveStep label="Compacting context…" elapsed={compactingFor} />
+                ) : null}
+                {nodeDown ? <Pill tone="red">node offline</Pill> : null}
+                {open && (used > 0 || meter.window || meter.threshold) ? (
+                  <ContextMeter
+                    used={used}
+                    window={meter.window}
+                    threshold={meter.threshold}
+                    source={meter.source}
+                    model={run.model}
+                    compacted={compaction?.count ?? 0}
+                    reset={run.context_tokens === null && (compaction?.count ?? 0) > 0}
+                  />
+                ) : null}
+                {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
+              </>
+            ) : (
+              <span className="min-w-0 truncate text-tx3">{hint}</span>
+            )}
+            {doRefresh.isPending ? <LiveStep label="Writing summary…" elapsed={refreshingFor} /> : null}
+          </div>
+          <span className="sr-only" aria-live="polite">
+            {hint}
           </span>
-          {run ? (
-            <>
-              <span title={hint} className="inline-flex shrink-0 cursor-help">
-                <StatusPill status={run.status} />
-              </span>
-              {compaction?.pendingSince && open ? (
-                <LiveStep label="Compacting context…" elapsed={compactingFor} />
-              ) : null}
-              {nodeDown ? <Pill tone="red">node offline</Pill> : null}
-              {open && (used > 0 || contextLimit) ? (
-                <ContextMeter
-                  used={Math.max(0, used - (compaction?.before ?? 0))}
-                  limit={contextLimit}
-                  compacted={compaction?.count ?? 0}
-                />
-              ) : null}
-              {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
-            </>
-          ) : (
-            <span className="min-w-0 truncate text-tx3">{hint}</span>
-          )}
-          {doRefresh.isPending ? <LiveStep label="Writing summary…" elapsed={refreshingFor} /> : null}
+          <div ref={setToolbarIn} className="flex shrink-0 items-center" />
+          {canRefresh ? (
+            <Button
+              square
+              onClick={() => setConfirmRefresh(true)}
+              title="Fresh context: end this session and start the next one from a summary"
+              label="Fresh context"
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+            </Button>
+          ) : null}
+          {end && open ? (
+            <Button square onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
+              <Square size={13} aria-hidden="true" />
+            </Button>
+          ) : null}
         </div>
-        <span className="sr-only" aria-live="polite">
-          {hint}
-        </span>
-        <div ref={setToolbarIn} className="flex shrink-0 items-center" />
-        {canRefresh ? (
-          <Button
-            square
-            onClick={() => setConfirmRefresh(true)}
-            title="Fresh context: end this session and start the next one from a summary"
-            label="Fresh context"
+        {/* Past the refresh threshold (task VM-78): say when the automatic refresh happens and offer it now. */}
+        {pastThreshold ? (
+          <div
+            role="note"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-3 py-1.5 text-[12px] text-tx2 max-md:px-2"
+            style={{ background: 'color-mix(in srgb, var(--yellow) 10%, transparent)' }}
           >
-            <RotateCcw size={14} aria-hidden="true" />
-          </Button>
-        ) : null}
-        {end && open ? (
-          <Button square onClick={() => setConfirmEnd(true)} title="End the chat; its commits merge" label="End chat">
-            <Square size={13} aria-hidden="true" />
-          </Button>
+            <span className="min-w-0 flex-1">
+              {`Context past the refresh threshold (${kTokens(meter.threshold!)}). `}
+              {run?.status === 'running'
+                ? 'A running session is never cut off: it is refreshed on your next message once it is idle.'
+                : 'Your next message refreshes it first: a summary is written and a fresh session continues.'}
+            </span>
+            {canRefresh ? (
+              <button
+                type="button"
+                onClick={() => setConfirmRefresh(true)}
+                className="h-7 shrink-0 rounded-md border border-bd bg-s2 px-2.5 text-[12px] font-semibold text-tx hover:bg-s3 max-md:h-9"
+              >
+                Fresh context now
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
       {confirmEnd ? (
@@ -401,15 +440,29 @@ export function useFillMain<T extends HTMLElement>() {
   return { ref, minHeight };
 }
 
-/** `controller.refresh_after_tokens` of an effective config document (task 78). */
-export function refreshAfter(doc: { effective?: unknown } | undefined): number | undefined {
-  const v = (doc?.effective as { controller?: { refresh_after_tokens?: unknown } } | undefined)?.controller
-    ?.refresh_after_tokens;
-  return typeof v === 'number' && v > 0 ? v : undefined;
+/** The controller's refresh settings in an effective config document (tasks 78, VM-78). */
+export function refreshAfter(doc: { effective?: unknown } | undefined): RefreshConfig | undefined {
+  const c = (doc?.effective as { controller?: { refresh_after?: unknown; refresh_after_tokens?: unknown } } | undefined)
+    ?.controller;
+  if (!c) return undefined;
+  return {
+    ...(typeof c.refresh_after === 'number' && c.refresh_after > 0 ? { refresh_after: c.refresh_after } : {}),
+    refresh_after_tokens:
+      typeof c.refresh_after_tokens === 'number' && c.refresh_after_tokens > 0 ? c.refresh_after_tokens : null,
+  };
 }
 
-/** Approximate context of a session (as the master counts it, task 78): input + cache writes + output. */
-export function contextTokens(run: Pick<Run, 'usage'>): number {
+export interface RefreshConfig {
+  refresh_after?: number;
+  refresh_after_tokens: number | null;
+}
+
+/**
+ * Current context of a session, as the master counts it (task VM-78): the provider-reported latest call (prompt +
+ * output, reset by a compaction); older sessions fall back to the estimate of task 78 (input + cache writes + output).
+ */
+export function contextTokens(run: Pick<Run, 'usage'> & { context_tokens?: number | null }): number {
+  if (typeof run.context_tokens === 'number') return run.context_tokens;
   const u = run.usage;
   return u ? u.input + u.cache_write + u.output : 0;
 }
@@ -551,39 +604,69 @@ function ChatTranscript({
 }
 
 /**
- * Context of the session against `controller.refresh_after_tokens` (task 78) in the status bar (task VM-76): a small
- * bar and `118k / 150k`, yellow from 80 %, red from 90 % (a fresh session starts past the limit). After a compaction
- * (task VM-77) it counts from there and says how often the context was compacted.
+ * The session's context in the status bar (tasks VM-76, VM-77, VM-78): `used / window` of its model with a tick at the
+ * refresh threshold, yellow past the threshold, red from 95 % of the window. Without a known window it shows the
+ * threshold as the limit; without either just the size. After a compaction it says how often, and `—` until the next
+ * call reports the new size.
  */
 export function ContextMeter({
   used,
-  limit,
+  window,
+  threshold = null,
+  source = null,
+  model,
   compacted = 0,
+  reset = false,
 }: {
   used: number;
-  limit?: number | undefined;
+  window: number | null;
+  threshold?: number | null;
+  source?: 'tokens' | 'share' | 'fallback' | null;
+  model?: string;
   compacted?: number;
+  /** Compacted and not measured since: the size is unknown until the next call. */
+  reset?: boolean;
 }) {
-  const pct = limit ? Math.min(100, Math.round((used / limit) * 100)) : null;
-  const tone = pct === null ? 'muted' : pct >= 90 ? 'red' : pct >= 80 ? 'yellow' : 'muted';
+  const max = window ?? threshold;
+  const pct = max ? Math.min(100, Math.round((used / max) * 100)) : null;
+  const tick = window && threshold ? Math.min(100, Math.round((threshold / window) * 100)) : null;
+  const tone =
+    reset || pct === null
+      ? 'muted'
+      : window && used >= window * 0.95
+        ? 'red'
+        : threshold && used >= threshold
+          ? 'yellow'
+          : 'muted';
   const text = { muted: 'text-tx3', yellow: 'text-yellow', red: 'text-red' }[tone];
   const fill = { muted: 'bg-tx3', yellow: 'bg-yellow', red: 'bg-red' }[tone];
+  const sourceText =
+    source === 'share'
+      ? 'a share of the window (controller.refresh_after)'
+      : source === 'tokens'
+        ? 'a fixed size (controller settings)'
+        : source === 'fallback'
+          ? 'the fallback (window not known yet)'
+          : null;
   const title = [
-    'Approximate context of this session',
-    limit ? `${pct}% of ${kTokens(limit)}; a fresh session starts past the limit` : null,
-    compacted ? `compacted ${compacted}× (counted since the last compaction)` : null,
+    `Current context of this session${model ? ` (${model})` : ''}: ${reset ? 'not measured since the compaction' : kTokens(used)}`,
+    window ? `context window ${kTokens(window)}` : 'context window not known yet',
+    threshold ? `refresh at ${kTokens(threshold)} — ${sourceText}` : null,
+    compacted ? `compacted ${compacted}×` : null,
   ]
     .filter(Boolean)
     .join(' · ');
   return (
     <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 font-mono ${text}`}>
       {pct !== null ? (
-        <span aria-hidden="true" className="hidden h-1.5 w-10 overflow-hidden rounded-full bg-s3 @xl:block">
-          <span className={`block h-full ${fill}`} style={{ width: `${pct}%` }} />
+        <span aria-hidden="true" className="relative hidden h-1.5 w-12 rounded-full bg-s3 @xl:block">
+          <span className={`block h-full rounded-full ${fill}`} style={{ width: `${reset ? 0 : pct}%` }} />
+          {tick !== null ? <span className="absolute -top-0.5 h-2.5 w-px bg-tx2" style={{ left: `${tick}%` }} /> : null}
         </span>
       ) : null}
       <span className="hidden @xl:inline">context</span>
-      {limit ? `${kTokens(used)} / ${kTokens(limit)}` : kTokens(used)}
+      {`${reset ? '—' : kTokens(used)}${max ? ` / ${kTokens(max)}` : ''}`}
+      {!window && threshold ? <span className="hidden text-tx3 @2xl:inline">(refresh)</span> : null}
       {compacted ? <span className="hidden text-[11px] text-tx3 @2xl:inline">{`compacted ×${compacted}`}</span> : null}
     </span>
   );

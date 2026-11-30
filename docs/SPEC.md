@@ -363,7 +363,7 @@ thread (messages), created_by, created_at
 id, project_id, mode (dev|test|merge|controller|chat), node_id, account_id, provider, model, effort, image_digest,
 status (queued|starting|running|succeeded|failed|stopped|lost|yielded|limited|idle — a resumable controller/chat session, task 360), reason, task_ids[], started_at,
 created_at (queue order), ended_at, usage {input,output,cache_read,cache_write,cost_usd}, branches {repo: branch}, commits[], progress (bool),
-transcript_ref, session_ref (provider session id, for resume), takeover (bool)
+transcript_ref, session_ref (provider session id, for resume), context_tokens / context_window (current context and the model's window, task VM-78), takeover (bool)
 ```
 
 ### 4.7 Node
@@ -514,7 +514,7 @@ modes:
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
-controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after_tokens: 150000 }
+controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
 alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
 require_test_verification: true
 stall: { limit: 3, cooldown_minutes: 60 }
@@ -913,9 +913,19 @@ event's `data.placement`.
   `controller`, `refresh`; no model call): the owner's last messages, the controller's last answers, open inbox items,
   unfinished tasks, open milestones, what the session changed (projects, milestones, tasks it created or updated, from the activity log; task 524), for the global controller the active projects (slug, name), and recent decisions — then ends the session (`run.refreshed`). The next message
   starts a fresh session whose prompt carries that summary ("Last controller run summary") besides project state and
-  memory. Automatic: a message to an **idle** session whose context (`usage.input + cache_write + output`; cache
-  reads re-read what is already counted) reached `controller.refresh_after_tokens` refreshes it first; a running
-  session is never cut off mid-turn.
+  memory. Automatic: a message to an **idle** session whose context reached the refresh threshold refreshes it first;
+  a running session is never cut off mid-turn. Task VM-78: the context is the session's **current** context
+  (`run.context_tokens`: the latest model call's prompt — uncached + cache read + cache write — plus its output, from
+  the adapters' `context` event; a compaction resets it until the next call; sessions without it fall back to the old
+  estimate `usage.input + cache_write + output`). The threshold is `controller.refresh_after`: ≤ 1 a share of the
+  session's context window (default 0.8), > 1 tokens; the legacy `refresh_after_tokens` still wins when set. The
+  window (`run.context_window`) is what the provider reports (Claude `modelUsage.<model>.contextWindow` of each result;
+  a new session starts with the last one known for its account and model), else a per-provider fallback table in
+  `packages/agent-adapters` (`contextWindowOf`: Claude 200k, Codex 272k — Codex reports none); with no window at all
+  a share falls back to 150k. The chat status bar's meter shows `used / window` with a tick at the threshold (yellow
+  past it, red from 95 % of the window; without a window the threshold is the limit, marked "(refresh)"), its tooltip
+  names model, window and where the threshold comes from; past the threshold a note under the bar says when the
+  refresh happens (next message, once idle) and offers **Fresh context now**. Manual chats show the window only.
 - **Session lifecycle** (tasks 359, 360): controller and chat runs are interactive — the node keeps the CLI's input
   open across messages (`POST /runs/:id/input` → `run.input`) and lets the session go after
   `INTERACTIVE_IDLE_MINUTES` (30) without input: the run becomes **`idle`** (not ended, no merge, run tokens revoked)
@@ -958,10 +968,10 @@ event's `data.placement`.
   `compacting` event, or an owner `/compact` with nothing after it yet — a pending divider "Compacting context…" with
   a spinner and elapsed time, and the same live step in the chat status bar; a turn that ends with an error before
   the boundary turns it into "Compaction failed". The status bar's context meter then counts from the last compaction
-  and says `compacted ×N` (it turns red from 90 % of `controller.refresh_after_tokens`). The master's automatic refresh
-  still counts the session's whole usage (VM-152). Fresh context shows "Writing summary…" (bar and list, elapsed time)
-  while the call runs, then the ended session stays in view above the composer with its "Fresh context" divider and
-  summary link; the next message starts the new session in the same view.
+  and says `compacted ×N`; the master resets the session's current context at a compaction (VM-78). Fresh context
+  shows "Writing summary…" (bar and list, elapsed time) while the call runs, then the ended session stays in view
+  above the composer with its "Fresh context" divider and summary link; the next message starts the new session in
+  the same view.
 - **Attachments** (owner 2026-11-29, task 537): every message composer — project and global controller, manual chats,
   steer, takeover (and so Discuss from the Inbox, which opens the controller chat) — takes images and files: paste
   (Ctrl+V of a screenshot or copied files), drag & drop onto the composer, the file picker (paperclip) and the

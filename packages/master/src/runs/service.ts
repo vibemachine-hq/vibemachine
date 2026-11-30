@@ -27,8 +27,9 @@ import {
   type Task,
   type RunRuntime,
   type WorkMode,
+  refreshThreshold,
 } from '@vibem/shared';
-import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -139,13 +140,24 @@ export interface RunServiceOptions {
  * accepts runs (disk) and has a usable account for the provider.
  */
 /**
- * Approximate context size of an interactive session (task 78): the tokens that entered it — new input, newly cached
- * input and output. Cache reads re-read context already counted, so they are left out (else every turn would count the
- * whole conversation again).
+ * Context size of an interactive session (task VM-78): the provider-reported current context (the latest model call's
+ * prompt + output, `context_tokens`; reset by a compaction). Sessions without it (older runs, providers that report no
+ * per-call usage) fall back to the estimate of task 78: new input + newly cached input + output summed over the run.
  */
-export function sessionContextTokens(run: Pick<Run, 'usage'>): number {
+export function sessionContextTokens(run: Pick<Run, 'usage'> & { context_tokens?: number | null }): number {
+  if (typeof run.context_tokens === 'number') return run.context_tokens;
   const u = run.usage;
   return u ? u.input + u.cache_write + u.output : 0;
+}
+
+/**
+ * The session's context window (task VM-78): reported by the provider (or the last known for its account and model,
+ * filled in when the session starts), else the fallback table of the adapters.
+ */
+export function sessionContextWindow(
+  run: Pick<Run, 'provider' | 'model'> & { context_window?: number | null },
+): number | null {
+  return run.context_window ?? contextWindowOf(run.provider, run.model);
 }
 
 /** Runs that count toward run caps (SPEC §7: controllers and chats do not). */
@@ -760,7 +772,7 @@ export class RunService {
     // Automatic refresh (task 78): an idle session past `controller.refresh_after_tokens` is ended with a summary and
     // the message starts a fresh one. A running session is never cut off mid-turn; it is refreshed once idle.
     if (current?.status === 'idle') {
-      const limit = this.config(project).controller.refresh_after_tokens;
+      const limit = refreshThreshold(this.config(project).controller, sessionContextWindow(current)).tokens;
       const used = sessionContextTokens(current);
       const why =
         used >= limit
@@ -911,7 +923,12 @@ export class RunService {
       run_id: run.id,
       ...(run.node_id ? { node_id: run.node_id } : {}),
       summary: `${runLabel(run)} refreshed (${why})`,
-      data: { reason: why, context_tokens: sessionContextTokens(run), mode: run.mode },
+      data: {
+        reason: why,
+        context_tokens: sessionContextTokens(run),
+        ...(run.context_window ? { context_window: run.context_window } : {}),
+        mode: run.mode,
+      },
     });
     return this.stop(run, actor, `refreshed (${why})`);
   }

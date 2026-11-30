@@ -639,7 +639,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
         })) as Run
       }
       refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
-      contextLimit={refreshAfter(config.data)}
+      refreshConfig={refreshAfter(config.data)}
       scope={`controller:${project.slug}`}
       confirmActor={`controller:${project.id}`}
       history

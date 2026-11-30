@@ -835,21 +835,21 @@ describe('interactive sessions (task 360)', () => {
     expect(stdin).toContain('Which database did we choose?');
     expect(t.runtime.started[1]!.argv).not.toContain('--resume');
 
-    // Automatic: an idle session past controller.refresh_after_tokens is refreshed by the next message.
+    // Automatic: an idle session past the refresh threshold is refreshed by the next message. Task VM-78: the
+    // threshold is a share of the session's window (default 0.8 × 1000 = 800) and the session's current context
+    // (950) counts, not its cumulative usage.
     await until(() => t.db.repos.runs.get(fresh.body.id)!.status === 'idle');
-    const project = t.db.repos.projects.get(t.project.id)!;
-    t.db.repos.projects.update(t.project.id, {
-      config_overrides: { ...project.config_overrides, controller: { refresh_after_tokens: 800 } },
-    } as never);
     t.db.repos.runs.update(fresh.body.id, {
-      usage: { input: 200, output: 300, cache_read: 900_000, cache_write: 400, cost_usd: 0 },
+      usage: { input: 200_000, output: 300_000, cache_read: 900_000, cache_write: 400_000, cost_usd: 0 },
+      context_tokens: 950,
+      context_window: 1000,
     } as never);
     t.runtime.script({ hang: true, output: [init('R3'), result('fresh again')], echo });
     const third = await t.call('POST', '/projects/demo/controller', { text: 'Next step?' });
     expect(third.status, JSON.stringify(third.body)).toBe(200);
     expect(third.body.id).not.toBe(fresh.body.id);
     expect(t.db.repos.runs.get(fresh.body.id)).toMatchObject({ status: 'stopped' });
-    expect(t.db.repos.runs.get(fresh.body.id)!.reason).toContain('automatic: ~900 context tokens ≥ 800');
+    expect(t.db.repos.runs.get(fresh.body.id)!.reason).toContain('automatic: ~950 context tokens ≥ 800');
 
     // An idle session without a provider session cannot be resumed: the message starts a fresh one (task 430).
     await until(() => t.db.repos.runs.get(third.body.id)!.status === 'idle');

@@ -1362,3 +1362,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `run.start.attachments` under `attachments/task-<KEY>/` (node protocol 26; the master accepts N-1, so protocol-24
   nodes are now cordoned like any N-2 node). Dev runs pick later tasks themselves with `vibem next`, which names the
   files, and `vibem task files <KEY>` fetches them — no new node message is needed for those.
+- **2026-11-30 — Controller context is the current context, the refresh threshold a share of the window (task
+  VM-78).** The meter and the automatic refresh used the session's cumulative usage, which only grows (every re-cache
+  adds to it) and never drops after a compaction, against a fixed 150k that had nothing to do with the model's real
+  window (200k to 1M). Now the adapters report the latest call's size (`context` event) and the model's window
+  (Claude result `modelUsage.contextWindow`); the master keeps both on the run (`context_tokens`, reset by a
+  compaction; `context_window`, seeded from the last session of the same account and model) and refreshes at
+  `controller.refresh_after` — a share of the window (default 0.8), or tokens when > 1. `refresh_after_tokens` stays
+  as a legacy absolute value that wins when set, so existing overrides keep working; without any known window a
+  share means 150k as before. Codex reports neither, so its sessions use a per-provider fallback window and the old
+  cumulative estimate. The chat-side "count since the last compaction" of VM-77 was dropped in favour of the
+  master's number.

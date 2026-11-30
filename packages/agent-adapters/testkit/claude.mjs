@@ -555,6 +555,9 @@ function modelUsage(input, output, cacheRead, cacheWrite, thinking, cost) {
     thinkingTokens: thinking,
     webSearchRequests: 0,
     costUSD: cost ?? (input * 1 + output * 5 + cacheRead * 0.1 + cacheWrite * 1.25) / 1e6,
+    // As recorded with Claude Code 2.1.332 (task VM-78: the adapter reads the window from here).
+    contextWindow: 1000000,
+    maxOutputTokens: 128000,
   };
 }
 

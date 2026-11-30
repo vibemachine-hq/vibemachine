@@ -12,7 +12,13 @@ import {
   normalizeConfigLayer,
   validateConfigOverrides,
 } from './merge.js';
-import { ConfigSchema, DEFAULT_CONFIG, type ConfigOverrides } from './schema.js';
+import {
+  ConfigSchema,
+  DEFAULT_CONFIG,
+  REFRESH_FALLBACK_TOKENS,
+  refreshThreshold,
+  type ConfigOverrides,
+} from './schema.js';
 
 describe('defaults', () => {
   it('are a valid complete config', () => {
@@ -43,7 +49,8 @@ describe('defaults', () => {
       provider: 'claude',
       model: 'claude-opus-5-5',
       effort: 'medium',
-      refresh_after_tokens: 150000,
+      refresh_after: 0.8,
+      refresh_after_tokens: null,
     });
     expect(c.alternation).toEqual({ test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 });
     expect(c.require_test_verification).toBe(true);
@@ -379,5 +386,26 @@ describe('enum-keyed records in a layer (task VM-100)', () => {
     expect(validateConfigOverrides({ model_policy: { providers: { codex: { model: 'x', extra: 1 } } } }).ok).toBe(
       false,
     );
+  });
+});
+
+describe('refreshThreshold (task VM-78)', () => {
+  it('takes a share of the window, absolute tokens above 1, the legacy setting first, 150k without a window', () => {
+    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: null }, 1_000_000)).toEqual({
+      tokens: 800_000,
+      source: 'share',
+    });
+    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: null }, null)).toEqual({
+      tokens: REFRESH_FALLBACK_TOKENS,
+      source: 'fallback',
+    });
+    expect(refreshThreshold({ refresh_after: 120_000, refresh_after_tokens: null }, 1_000_000)).toEqual({
+      tokens: 120_000,
+      source: 'tokens',
+    });
+    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: 800 }, 1_000_000)).toEqual({
+      tokens: 800,
+      source: 'tokens',
+    });
   });
 });

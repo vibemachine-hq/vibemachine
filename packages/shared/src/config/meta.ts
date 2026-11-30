@@ -282,12 +282,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'effort' },
       basic: true,
     },
-    'controller.refresh_after_tokens': {
+    'controller.refresh_after': {
       label: 'Controller refresh after',
       description:
-        'Context size after which the controller session is refreshed: it writes a handoff and a fresh session ' +
-        'continues from it. Lower keeps answers sharp and cheaper, higher keeps more conversation in context.',
-      control: { kind: 'slider', min: 20_000, max: 500_000, step: 10_000 },
+        'When the controller session is refreshed (it writes a summary and a fresh session continues from it): a ' +
+        "share of the model's context window (0.8 = at 80 %, the default), or a number of tokens above 1. Lower " +
+        'keeps answers sharp and cheaper, higher keeps more conversation in context. Without a known window 150k.',
+      control: { kind: 'slider', min: 0.3, max: 0.95, step: 0.05 },
+      unit: 'share',
+      related: ['controller.refresh_after_tokens'],
+    },
+    'controller.refresh_after_tokens': {
+      label: 'Controller refresh after (tokens, legacy)',
+      description:
+        'A fixed context size for the refresh, from before the share setting. Empty (the default) = use the share ' +
+        'above; when set it wins.',
+      control: num(20_000),
+      nullLabel: 'use the share',
       unit: 'tokens',
     },
     'model_policy.rules': {

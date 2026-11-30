@@ -6,6 +6,13 @@ import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from './claude.js';
 import { resetFromText } from './limits.js';
 
+/** Output tokens of the n-th assistant line of the tool-call fixture. */
+const ctxOut = (n: number) =>
+  fixture('tool-call')
+    .filter((l) => l.includes('"type":"assistant"'))
+    .map((l) => JSON.parse(l) as { message: { usage: { output_tokens?: number } } })[n]!.message.usage.output_tokens ??
+  0;
+
 const fixture = (name: string) =>
   readFileSync(join(import.meta.dirname, '..', 'test', 'fixtures', 'claude', `${name}.jsonl`), 'utf8').split('\n');
 const NOW = new Date('2026-11-25T10:00:00Z');
@@ -121,7 +128,23 @@ describe('ClaudeCodeAdapter.command', () => {
 describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
   it('normal run with a tool call: session, tool, text, usage of the turn, result', () => {
     const events = parseAll(fixture('tool-call'));
-    expect(events.map((e) => e.kind)).toEqual(['session', 'tool', 'rate_windows', 'text', 'usage', 'result']);
+    expect(events.map((e) => e.kind)).toEqual([
+      'session',
+      'tool',
+      'context',
+      'rate_windows',
+      'text',
+      'context',
+      'usage',
+      'context',
+      'result',
+    ]);
+    // Task VM-78: each top-level call's prompt + output, and the main model's window from the result.
+    expect(ofKind(events, 'context')).toEqual([
+      { kind: 'context', tokens: 18508 + ctxOut(0), model: 'claude-haiku-5-5' },
+      { kind: 'context', tokens: 18618 + ctxOut(1), model: 'claude-haiku-5-5' },
+      { kind: 'context', window: 1000000, model: 'claude-haiku-5-5' },
+    ]);
     // Task 528: the account-wide windows of every rate_limit_event, not only rejected ones.
     expect(events.find((e) => e.kind === 'rate_windows')).toEqual({
       kind: 'rate_windows',
@@ -142,8 +165,8 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
     });
     expect(events[0]).toEqual({ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' });
     expect(events[1]).toEqual({ kind: 'tool', name: 'Read', input: { file_path: '/workspace/note.txt' } });
-    expect(events[3]).toEqual({ kind: 'text', text: 'pineapple' });
-    expect(events[4]).toEqual({
+    expect(ofKind(events, 'text')[0]).toEqual({ kind: 'text', text: 'pineapple' });
+    expect(ofKind(events, 'usage')[0]).toEqual({
       kind: 'usage',
       model: 'claude-haiku-5-5',
       usage: {
@@ -155,7 +178,7 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
         cost_usd: 0.0016957500000000004,
       },
     });
-    expect(events[5]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
+    expect(ofKind(events, 'result')[0]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
     // An allowed rate_limit_event is not a limit.
     expect(ofKind(events, 'limit')).toEqual([]);
   });
@@ -173,7 +196,7 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
 describe('ClaudeCodeAdapter.parse (context compaction, task VM-77)', () => {
   it('maps the compacting status and compact_boundary (auto and manual) to compaction events', () => {
     const events = parseAll(fixture('compaction'));
-    expect(events.map((e) => e.kind)).toEqual([
+    expect(events.map((e) => e.kind).filter((k) => k !== 'context')).toEqual([
       'session',
       'text',
       'usage',

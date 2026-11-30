@@ -89,7 +89,7 @@ describe('controller chat (task 406)', () => {
     const c = new QueryClient();
     const r = run({
       status: 'running',
-      usage: { input: 100_000, cache_write: 20_000, output: 5_000, cache_read: 0 },
+      usage: { input: 140_000, cache_write: 20_000, output: 5_000, cache_read: 0 },
     } as Partial<Run>);
     c.setQueryData(['controller', 'p'], r);
     c.setQueryData(['runs', r.id, 'inputs'], []);
@@ -100,7 +100,7 @@ describe('controller chat (task 406)', () => {
           load={() => Promise.reject(new Error('unused'))}
           send={() => Promise.reject(new Error('unused'))}
           refresh={() => Promise.reject(new Error('unused'))}
-          contextLimit={150_000}
+          refreshConfig={{ refresh_after: 0.8, refresh_after_tokens: null }}
           scope="controller:shop"
           intro={null}
           placeholder="Ask"
@@ -111,29 +111,45 @@ describe('controller chat (task 406)', () => {
     expect(html).toMatch(/class="sticky top-\[calc\(var\(--vm-head,0px\)-20px\)\]/);
     expect(html).toContain('title="Running — your message goes straight into the session."');
     expect(html).toMatch(/aria-live="polite">Running — your message goes straight/);
-    // Context lives in the bar now (amber from 80 %), no longer in the composer; Fresh context is an icon button.
-    expect(html).toContain('125k / 150k');
+    // Context lives in the bar now, no longer in the composer; without a known window the threshold (150k fallback)
+    // is the limit, and past it the bar explains when the refresh happens and offers it now (VM-78).
+    expect(html).toContain('165k / 150k');
     expect(html).toContain('text-yellow');
     expect(html).toMatch(/aria-label="Fresh context"[^>]*><svg/);
+    expect(html).toContain('Context past the refresh threshold (150k)');
+    expect(html).toContain('A running session is never cut off');
+    expect(html).toContain('Fresh context now');
   });
 
-  it('meters the context against the refresh limit (VM-76)', () => {
-    const low = renderToString(<ContextMeter used={30_000} limit={150_000} />);
-    expect(low).toContain('30k / 150k');
-    expect(low).toContain('width:20%');
+  it('meters the current context against the window with a tick at the threshold (VM-76, VM-78)', () => {
+    const low = renderToString(<ContextMeter used={30_000} window={200_000} threshold={160_000} source="share" />);
+    expect(low).toContain('30k / 200k');
+    expect(low).toContain('width:15%');
+    expect(low).toContain('left:80%');
     expect(low).not.toContain('text-yellow');
-    expect(renderToString(<ContextMeter used={160_000} limit={150_000} />)).toContain('width:100%');
-    // Without a limit: just the size, no bar.
-    const plain = renderToString(<ContextMeter used={1_200_000} />);
+    expect(low).toContain('refresh at 160k — a share of the window');
+    // Past the threshold: yellow; from 95 % of the window: red.
+    expect(renderToString(<ContextMeter used={170_000} window={200_000} threshold={160_000} />)).toContain(
+      'text-yellow',
+    );
+    expect(renderToString(<ContextMeter used={192_000} window={200_000} threshold={160_000} />)).toContain('text-red');
+    // No window known: the threshold is the limit, said so.
+    const fallback = renderToString(<ContextMeter used={30_000} window={null} threshold={150_000} source="fallback" />);
+    expect(fallback).toContain('30k / 150k');
+    expect(fallback).toContain('(refresh)');
+    expect(fallback).toContain('context window not known yet');
+    // A manual chat: window only, no tick; nothing known: just the size.
+    expect(renderToString(<ContextMeter used={30_000} window={1_000_000} />)).not.toContain('left:');
+    const plain = renderToString(<ContextMeter used={1_200_000} window={null} />);
     expect(plain).toContain('1.2M');
     expect(plain).not.toContain('width:');
   });
 
-  it('turns red from 90 % and says how often the context was compacted (VM-77)', () => {
-    const red = renderToString(<ContextMeter used={140_000} limit={150_000} compacted={2} />);
-    expect(red).toContain('text-red');
-    expect(red).toContain('compacted ×2');
-    expect(red).toContain('compacted 2× (counted since the last compaction)');
-    expect(renderToString(<ContextMeter used={10_000} limit={150_000} />)).not.toContain('compacted');
+  it('says how often the context was compacted, and — until the next call measures it (VM-77, VM-78)', () => {
+    const c = renderToString(<ContextMeter used={0} window={200_000} compacted={2} reset />);
+    expect(c).toContain('compacted ×2');
+    expect(c).toContain('— / 200k');
+    expect(c).toContain('not measured since the compaction');
+    expect(renderToString(<ContextMeter used={10_000} window={200_000} />)).not.toContain('compacted');
   });
 });

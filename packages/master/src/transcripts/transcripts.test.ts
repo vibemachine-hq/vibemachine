@@ -79,6 +79,43 @@ describe('TranscriptService.ingest', () => {
     expect(db.repos.runs.get(run.id)).toMatchObject({ session_ref: 'sess-1', transcript_ref: `memory:${run.id}` });
   });
 
+  it('tracks the current context and window; a compaction resets it; new sessions start with the known window (VM-78)', () => {
+    const { node, project } = fixture();
+    const account = db.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
+    const mk = () =>
+      db.repos.runs.create({
+        project_id: project.id,
+        mode: 'controller',
+        node_id: node.id,
+        account_id: account.id,
+        provider: 'claude',
+        model: 'claude-haiku-5-5',
+        effort: 'low',
+      });
+    const svc = new TranscriptService({ repos: db.repos, store: new MemoryTranscriptStore() });
+    const first = mk();
+    expect(db.repos.runs.get(first.id)).toMatchObject({ context_tokens: null, context_window: null });
+    svc.ingest(node.id, first.id, [
+      entry(1, [{ kind: 'session', sessionId: 's' }]),
+      entry(2, [{ kind: 'context', tokens: 41_000, model: 'claude-haiku-5-5' }]),
+      entry(3, [{ kind: 'context', tokens: 148_500, model: 'claude-haiku-5-5' }]),
+      entry(4, [
+        { kind: 'context', window: 1_000_000, model: 'claude-haiku-5-5' },
+        { kind: 'result', ok: true },
+      ]),
+    ]);
+    // The latest call, not a sum.
+    expect(db.repos.runs.get(first.id)).toMatchObject({ context_tokens: 148_500, context_window: 1_000_000 });
+    svc.ingest(node.id, first.id, [entry(5, [{ kind: 'compaction', trigger: 'manual', preTokens: 148_500 }])]);
+    expect(db.repos.runs.get(first.id)).toMatchObject({ context_tokens: null, context_window: 1_000_000 });
+    svc.ingest(node.id, first.id, [entry(6, [{ kind: 'context', tokens: 12_300 }])]);
+    expect(db.repos.runs.get(first.id)!.context_tokens).toBe(12_300);
+    // The next session of the same account and model knows the window from its first entry on.
+    const second = mk();
+    svc.ingest(node.id, second.id, [entry(1, [{ kind: 'session', sessionId: 's2' }])]);
+    expect(db.repos.runs.get(second.id)).toMatchObject({ context_tokens: null, context_window: 1_000_000 });
+  });
+
   it('pages normalised entries (skipping lines without events) and raw lines by seq', () => {
     const { node, run } = fixture();
     const svc = new TranscriptService({ repos: db.repos, store: new MemoryTranscriptStore() });

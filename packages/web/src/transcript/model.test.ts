@@ -416,7 +416,7 @@ describe('context compaction (task VM-77)', () => {
     );
     expect(blocks.map((b) => b.type)).toEqual(['usage', 'compaction', 'message', 'usage']);
     expect(blocks[1]).toMatchObject({ trigger: 'auto', preTokens: 149_210, postTokens: 12_304 });
-    expect(compactionsOf(blocks)).toEqual({ count: 1, before: 149_010, pendingSince: null });
+    expect(compactionsOf(blocks)).toEqual({ count: 1, pendingSince: null });
   });
 
   it('shows a running compaction, fails it on an error result, drops it on a plain success', () => {

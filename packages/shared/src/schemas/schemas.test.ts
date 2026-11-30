@@ -156,6 +156,8 @@ const run = {
   progress: true,
   transcript_ref: null,
   session_ref: null,
+  context_tokens: 41_200,
+  context_window: 1_000_000,
   takeover: false,
   lane_id: null,
   as_root: false,

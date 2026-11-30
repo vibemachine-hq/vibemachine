@@ -102,10 +102,15 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     expect(r.code).toBe(0);
     const recorded = fixtureLines('claude', 'tool-call').flatMap((l) => claude.parse(l));
     expect(kinds(r.events)).toEqual(kinds(recorded));
-    expect(drop(r.events)[1]).toEqual({ kind: 'tool', name: 'Read', input: { file_path: join(cwd, 'note.txt') } });
-    expect(drop(r.events)[2]).toEqual({ kind: 'text', text: 'pineapple' });
-    expect(drop(r.events)[3]).toMatchObject({ kind: 'usage', model: 'claude-haiku-5-5', usage: { requests: 2 } });
-    expect(drop(r.events)[4]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
+    expect(ofKind(r.events, 'tool')[0]).toEqual({
+      kind: 'tool',
+      name: 'Read',
+      input: { file_path: join(cwd, 'note.txt') },
+    });
+    expect(ofKind(r.events, 'text')[0]).toEqual({ kind: 'text', text: 'pineapple' });
+    expect(ofKind(r.events, 'usage')[0]).toMatchObject({ model: 'claude-haiku-5-5', usage: { requests: 2 } });
+    expect(ofKind(r.events, 'result')[0]).toEqual({ kind: 'result', ok: true, summary: 'pineapple' });
+    expect(ofKind(r.events, 'context').at(-1)).toEqual({ kind: 'context', window: 1000000, model: 'claude-haiku-5-5' });
     // The tool result carries the real file content.
     const toolResult = r.lines.map((l) => JSON.parse(l)).find((e) => e.type === 'user');
     expect(toolResult.message.content[0].content).toContain('the secret word is pineapple');
@@ -176,7 +181,7 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     const r = await run(claude, { cwd: workdir() }, 'crash');
     expect(r.code).toBe(3);
     expect(r.stderr).toMatch(/heap out of memory/);
-    expect(kinds(r.events)).toEqual(['session', 'text']);
+    expect(kinds(r.events)).toEqual(['session', 'text', 'context']);
   });
 
   it('malformed line ignored, 2 MB tool result parsed, sub-agent events', async () => {
@@ -200,7 +205,7 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     const r = await run(claude, { cwd: workdir() }, 'stall', { stopAfterMs: 400 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(400);
     expect(r.signal).toBe('SIGTERM');
-    expect(kinds(r.events)).toEqual(['session', 'text']);
+    expect(kinds(r.events)).toEqual(['session', 'text', 'context']);
   });
 
   it('several stream-json messages on stdin (steer) play one turn each', async () => {

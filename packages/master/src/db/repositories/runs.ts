@@ -85,6 +85,8 @@ export function runRepository({ db, newId, now }: RepoContext) {
             progress: false,
             transcript_ref: null,
             session_ref: null,
+            context_tokens: null,
+            context_window: null,
             takeover: input.takeover ?? false,
             lane_id: input.lane_id ?? null,
             as_root: input.as_root ?? false,
@@ -117,6 +119,21 @@ export function runRepository({ db, newId, now }: RepoContext) {
         )
         .orderBy(desc(runs.created_at), desc(runs.id));
       return (filter.limit !== undefined ? query.limit(filter.limit).all() : query.all()).map((r) => withStamps(r));
+    },
+
+    /**
+     * The newest context window reported for an account and model (task VM-78): the window a new session of it
+     * starts with before its provider reports one.
+     */
+    lastContextWindow(accountId: string, model: string): number | null {
+      const row = db
+        .select({ w: runs.context_window })
+        .from(runs)
+        .where(and(eq(runs.account_id, accountId), eq(runs.model, model), sql`${runs.context_window} is not null`))
+        .orderBy(desc(runs.created_at))
+        .limit(1)
+        .get();
+      return row?.w ?? null;
     },
 
     /** Run counts per status (metrics). */

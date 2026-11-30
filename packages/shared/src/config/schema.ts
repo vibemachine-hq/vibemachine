@@ -133,7 +133,13 @@ function build() {
       provider,
       model: z.string().min(1),
       effort: z.enum(EFFORTS),
-      refresh_after_tokens: z.number().int().positive(),
+      /**
+       * Automatic refresh threshold (task VM-78): ≤ 1 = a share of the session's context window (default 0.8), > 1 =
+       * absolute tokens. Without a known window a share falls back to {@link REFRESH_FALLBACK_TOKENS}.
+       */
+      refresh_after: z.number().positive(),
+      /** Absolute threshold of before VM-78; when set it still wins over `refresh_after`. */
+      refresh_after_tokens: z.number().int().positive().nullable(),
     }),
     alternation: obj({
       /** Count trigger (null = off, the default): a test run every N dev runs even while dev work waits (task 532). */
@@ -632,7 +638,13 @@ export const DEFAULT_CONFIG: Config = {
     test: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low', max_run_minutes: 60 },
     merge: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low', max_run_minutes: 30 },
   },
-  controller: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', refresh_after_tokens: 150000 },
+  controller: {
+    provider: 'claude',
+    model: 'claude-opus-5-5',
+    effort: 'medium',
+    refresh_after: 0.8,
+    refresh_after_tokens: null,
+  },
   alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 },
   require_test_verification: true,
   stall: { limit: 3, cooldown_minutes: 60 },
@@ -871,3 +883,22 @@ export const DEFAULT_CONFIG: Config = {
   },
   history: { retention_days: { task: 90, project: null, milestone: null, config: null } },
 };
+
+/** Threshold when the share cannot be applied: no context window known for the session's model (task VM-78). */
+export const REFRESH_FALLBACK_TOKENS = 150_000;
+
+/**
+ * The controller's automatic refresh threshold for a session (task VM-78): the legacy absolute
+ * `refresh_after_tokens` when set, else `refresh_after` (a share of `window`, or absolute tokens when > 1); a share
+ * without a known window falls back to {@link REFRESH_FALLBACK_TOKENS}.
+ */
+export function refreshThreshold(
+  c: { refresh_after?: number | undefined; refresh_after_tokens?: number | null | undefined },
+  window: number | null | undefined,
+): { tokens: number; source: 'tokens' | 'share' | 'fallback' } {
+  if (c.refresh_after_tokens) return { tokens: c.refresh_after_tokens, source: 'tokens' };
+  const r = c.refresh_after ?? 0.8;
+  if (r > 1) return { tokens: Math.round(r), source: 'tokens' };
+  if (window && window > 0) return { tokens: Math.round(window * r), source: 'share' };
+  return { tokens: REFRESH_FALLBACK_TOKENS, source: 'fallback' };
+}

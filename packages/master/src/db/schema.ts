@@ -334,6 +334,9 @@ export const runs = sqliteTable(
     progress: bool('progress').notNull().default(false),
     transcript_ref: text('transcript_ref'),
     session_ref: text('session_ref'),
+    /** Current context and the model's window (task VM-78); null = not known. */
+    context_tokens: integer('context_tokens'),
+    context_window: integer('context_window'),
     takeover: bool('takeover').notNull().default(false),
     /** Parallel lane of a dev run (SPEC §17.35, task 475); null = the main stream. */
     lane_id: text('lane_id'),

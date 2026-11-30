@@ -429,6 +429,31 @@ test('compaction and fresh context show in the chat: dividers, live state with e
   await check(page, w, info, 'chat-refresh-done');
 });
 
+test('context meter shows the window with the refresh tick; past the threshold it explains and offers Fresh context (VM-78)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const bar = page.getByTestId('chat-status-bar');
+  // The project controller session reports 170k of a 200k window: past the default threshold (0.8 × 200k = 160k).
+  await page.route('**/api/v1/projects/*/controller', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const response = await r.fetch();
+    const run = (await response.json()) as Record<string, unknown>;
+    await r.fulfill({ response, json: { ...run, context_tokens: 170_000, context_window: 200_000 } });
+  });
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  await expect(bar).toContainText('170k / 200k');
+  await expect(bar.locator('[title*="refresh at 160k"]')).toHaveCount(1);
+  const note = page.getByRole('note').filter({ hasText: 'Context past the refresh threshold (160k)' });
+  await expect(note).toBeVisible();
+  await expect(note).toContainText(/next message/);
+  await note.getByRole('button', { name: 'Fresh context now' }).click();
+  await expect(page.getByRole('dialog', { name: 'Start with fresh context?' })).toBeVisible();
+  await page.getByRole('button', { name: 'Keep session' }).click();
+  await check(page, w, info, 'chat-context-meter');
+});
+
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/controller`);

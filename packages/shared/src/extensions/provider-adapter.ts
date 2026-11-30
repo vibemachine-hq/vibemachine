@@ -108,6 +108,11 @@ export type AgentEvent =
    * `/compact`; `preTokens` = context size before it.
    */
   | { kind: 'compaction'; trigger: 'auto' | 'manual'; preTokens?: number }
+  /**
+   * The session's current context (task VM-78): `tokens` = the prompt of the latest model call plus its output (not the
+   * cumulative usage), `window` = the model's context window when the provider reports it; either may be absent.
+   */
+  | { kind: 'context'; tokens?: number; window?: number; model?: string }
   /** `reason: 'auth'` = the account's login is unusable (expired/rotated token, bad key): re-login needed (task 41). */
   | { kind: 'error'; message: string; reason?: 'auth' }
   /**

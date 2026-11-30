@@ -24,3 +24,4 @@ export {
   type OutputSchema,
   type ShapeSchema,
 } from './conformance.js';
+export { contextWindowOf } from './context-window.js';

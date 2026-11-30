@@ -535,27 +535,24 @@ export function withCompactionState(blocks: readonly Block[], live: boolean): Bl
 
 export interface Compaction {
   count: number;
-  /** Context counted (input + cache write + output) before the last compaction. */
-  before: number;
   /** Start of a running compaction. */
   pendingSince: string | null;
 }
 
-/** Compactions of a session and the context counted before the last one (the chat's meter restarts there). */
+/**
+ * Compactions of a session and a running one (task VM-77); the context size itself comes from the master, which
+ * resets it at a compaction (task VM-78).
+ */
 export function compactionsOf(blocks: readonly Block[]): Compaction {
   let count = 0;
-  let before = 0;
-  let sum = 0;
   let pendingSince: string | null = null;
   for (const b of blocks) {
-    if (b.type === 'usage') sum += b.usage.input + b.usage.cache_write + b.usage.output;
-    else if (b.type === 'compaction') {
+    if (b.type === 'compaction') {
       count++;
-      before = sum;
       pendingSince = null;
     } else if (b.type === 'compacting') pendingSince = b.failed ? null : b.at;
   }
-  return { count, before, pendingSince };
+  return { count, pendingSince };
 }
 
 export interface TranscriptStats {

@@ -149,6 +149,23 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         out.push({ kind: 'tool', name: c.name, input: c.input });
       }
     }
+    // The session's current context (task VM-78): this call's prompt (uncached + cache read + cache write) and its
+    // output. Sub-agent calls (`parent_tool_use_id`) have their own context and do not count.
+    const usage = obj(message?.usage);
+    if (usage && !ev.parent_tool_use_id) {
+      const tokens =
+        num(usage.input_tokens) +
+        num(usage.cache_read_input_tokens) +
+        num(usage.cache_creation_input_tokens) +
+        num(usage.output_tokens);
+      if (tokens > 0) {
+        out.push({
+          kind: 'context',
+          tokens,
+          ...(typeof message?.model === 'string' ? { model: message.model } : {}),
+        });
+      }
+    }
     return out;
   }
 
@@ -183,7 +200,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
   }
 
   private result(ev: Json): AgentEvent[] {
-    const out: AgentEvent[] = [...usageOf(ev)];
+    const out: AgentEvent[] = [...usageOf(ev), ...windowOf(ev)];
     const isError = ev.is_error === true || (typeof ev.subtype === 'string' && ev.subtype !== 'success');
     const summary = typeof ev.result === 'string' ? ev.result : undefined;
     if (isError) {
@@ -245,6 +262,24 @@ function usageOf(ev: Json): AgentEvent[] {
     };
     return { kind: 'usage', model, usage } satisfies AgentEvent;
   });
+}
+
+/**
+ * The main model's context window (task VM-78): `modelUsage.<model>.contextWindow` of the result (recorded with Claude
+ * Code 2.1.332: 1000000 for claude-haiku-5-5); the main model is the one with the most output.
+ */
+function windowOf(ev: Json): AgentEvent[] {
+  const per = obj(ev.modelUsage);
+  if (!per) return [];
+  let best: { model: string; out: number; window: number } | null = null;
+  for (const [model, raw] of Object.entries(per)) {
+    const m = obj(raw);
+    const window = num(m?.contextWindow);
+    if (window <= 0) continue;
+    const out = num(m?.outputTokens);
+    if (!best || out > best.out) best = { model, out, window };
+  }
+  return best ? [{ kind: 'context', window: best.window, model: best.model }] : [];
 }
 
 function parseJson(line: string): Json | null {
