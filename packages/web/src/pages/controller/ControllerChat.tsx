@@ -332,6 +332,14 @@ export function ControllerChat({
           say_(name, r.body, r.kind === 'error' ? 'error' : 'info');
           return;
         }
+        if (!configProject) {
+          say_(
+            name,
+            ['No session yet — send a message first, then change it here (or in Settings → Controller).'],
+            'error',
+          );
+          return;
+        }
         setConfig(c.name, r.value).then(
           () => say_(name, r.body),
           (err) => say_(name, [errorMessage(err)], 'error'),
