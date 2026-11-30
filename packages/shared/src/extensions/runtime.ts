@@ -27,6 +27,14 @@ export interface RuntimeLimits {
    * Bind-mounted workspaces are not covered.
    */
   diskGb?: number;
+  /**
+   * Priority under host pressure (task VM-130; agent runs): `memory.high` (the kernel reclaims above it, below the hard
+   * `memoryMb`), the OOM score adjustment (high = killed first) and the CPU weight in Docker `CpuShares` units (1024 =
+   * the default the master and node run with). Runtimes apply what they can.
+   */
+  memoryHighMb?: number;
+  oomScoreAdj?: number;
+  cpuShares?: number;
 }
 
 export interface RuntimeSpec {

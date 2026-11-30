@@ -2,7 +2,8 @@
  * Placement engine (SPEC §8, task 91): filters the nodes a run may go to and scores the rest; every node gets a line
  * explaining why it was refused or how it scored, so `409 no_placement` and the `run.queued` event can say why.
  *
- * Filters (in order, the first failing one is the reason): status `ready`, connected, the wanted runtime (task 467),
+ * Filters (in order, the first failing one is the reason): status `ready`, connected, inside the node's work windows
+ * (work runs), the wanted runtime (task 467),
  * `require` labels (config `placement.<mode>.require` + the task's `requirements.labels`; `arch` and `name` match the
  * node's own fields when the owner set no such label), taints (`key=value:NoSchedule` / `NoExecute` refuse unless the
  * run requires exactly `key=value`; `PreferNoSchedule` only lowers the score), disk accepting runs, the run limit
@@ -11,9 +12,10 @@
  *
  * Score (higher wins, ties by name): +10 per matching `prefer` label, +5 locality (the node ran this project recently,
  * so its mirrors and caches are warm), −3 per active run, −5 × load per core, −5 for a `PreferNoSchedule` taint.
- * Work windows and the thermal policy for running containers are task 94.
+ * Node work windows (task VM-3) refuse work runs outside them; the thermal policy for running containers is
+ * `nodes/thermal.ts`.
  */
-import type { Node, Run } from '@vibem/shared';
+import { inWorkWindows, type Node, type Run } from '@vibem/shared';
 
 export interface PlacementCandidate {
   node: Node;
@@ -42,6 +44,11 @@ export interface PlacementInput<A> {
   recentNodes?: ReadonlySet<string>;
   /** Named in the account refusal (`no usable claude account`). */
   provider?: string;
+  /**
+   * Node work windows (task VM-3): with it, a node with `work_windows` takes the run only inside one of them (owner
+   * time zone). Absent for controller and chat sessions, which the owner starts by hand.
+   */
+  workWindows?: { now: number; timeZone: string };
 }
 
 export interface PlacementResult<A> {
@@ -83,6 +90,19 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
     if (!input.connected.has(node.id)) {
       refuse('not connected');
       continue;
+    }
+    if (input.workWindows) {
+      const { now, timeZone } = input.workWindows;
+      let open: boolean | string;
+      try {
+        open = inWorkWindows(now, node.work_windows, timeZone);
+      } catch (err) {
+        open = err instanceof Error ? err.message : String(err);
+      }
+      if (open !== true) {
+        refuse(open === false ? `outside its work windows (${node.work_windows.join(', ')})` : open);
+        continue;
+      }
     }
     if (!(hb?.runtimes ?? ['docker']).includes(input.runtime)) {
       refuse(`no ${input.runtime} runtime`);

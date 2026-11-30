@@ -152,7 +152,7 @@ export function firstValue(control: SettingControl, fallback: unknown): unknown 
     case 'number':
       return control.initial ?? control.min ?? 1;
     case 'slider':
-      return control.min;
+      return control.initial ?? control.min;
     case 'duration':
       return control.unit === 'minutes' ? 60 : 1;
     case 'time':

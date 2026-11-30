@@ -33,6 +33,11 @@ import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
 /** A node without a heartbeat for this long is `unreachable` (SPEC §3.3). */
 export const NODE_UNREACHABLE_AFTER_MS = 60_000;
+/**
+ * An unreachable node's active runs are `lost` once its last heartbeat is this old (SPEC §3.3, task VM-4): their tasks
+ * go back to `ready` with the handoff, and the scheduler continues them on another node.
+ */
+export const NODE_LOST_AFTER_MS = 10 * 60_000;
 /** The node must send `hello` this soon after connecting. */
 export const NODE_HELLO_TIMEOUT_MS = 10_000;
 /** Default lifetime of a join token. */

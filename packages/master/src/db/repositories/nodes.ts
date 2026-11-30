@@ -1,5 +1,6 @@
 import type {
   Device,
+  GpuInfo,
   DeviceKind,
   DeviceMatch,
   DeviceProtect,
@@ -50,6 +51,7 @@ export interface DeviceInput {
   protect?: DeviceProtect;
   allowed_projects?: string[];
   all_projects?: boolean;
+  gpu?: GpuInfo | null;
 }
 
 export type DeviceUpdate = Partial<Omit<Device, 'id' | 'node_id'>>;
@@ -156,6 +158,7 @@ export function deviceRepository({ db, newId }: RepoContext) {
           allowed_projects: input.allowed_projects ?? [],
           all_projects: input.all_projects ?? false,
           lock_run_id: null,
+          gpu: input.gpu ?? null,
         })
         .returning()
         .get();

@@ -28,6 +28,7 @@ import {
   type RunRuntime,
   type WorkMode,
   refreshThreshold,
+  ownerTimeZone,
 } from '@vibem/shared';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
@@ -41,7 +42,13 @@ import type { ModeChoice } from './mode.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import type { RunLogService } from './run-log.js';
-import { resourceRefusal, resourceShortfall, runResources } from './resources.js';
+import {
+  resolveRunResources,
+  resourceRefusal,
+  resourceShortfall,
+  runResources,
+  type WantedResources,
+} from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 import {
   attachmentsSuffix,
@@ -376,20 +383,22 @@ export class RunService {
       );
     }
     const configured = runResources(config);
-    const resources: RunResources = opts.requests
+    const wantedResources: WantedResources = opts.requests
       ? {
           limits: configured.limits,
           requests: {
             ...configured.requests,
             ...Object.fromEntries(
-              Object.entries(opts.requests).map(([k, v]) => [
-                k,
-                Math.min(v, configured.limits[k as keyof RunResources['limits']]),
-              ]),
+              Object.entries(opts.requests).map(([k, v]) => {
+                const limit = configured.limits[k as keyof WantedResources['limits']];
+                return [k, limit === null ? v : Math.min(v, limit)];
+              }),
             ),
           },
         }
       : configured;
+    // Node work windows apply to work runs, not to the controller and chats the owner talks to (task VM-3).
+    const windowsTz = interactive ? null : ownerTimeZone(config.schedule.timezone);
     // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
     const placementLabels = {
       require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
@@ -432,21 +441,32 @@ export class RunService {
           : {}),
         usable: (provider) => {
           try {
-            this.place(project, provider, body.node, resources, nodeCaps, runtime, placementLabels, force);
+            this.place(
+              project,
+              provider,
+              body.node,
+              wantedResources,
+              nodeCaps,
+              runtime,
+              placementLabels,
+              windowsTz,
+              force,
+            );
             return true;
           } catch {
             return false;
           }
         },
       });
-    const { node, account, explain, overcommit } = this.place(
+    const { node, account, explain, resources, overcommit } = this.place(
       project,
       profile.provider,
       body.node,
-      resources,
+      wantedResources,
       nodeCaps,
       runtime,
       placementLabels,
+      windowsTz,
       force,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
@@ -521,6 +541,16 @@ export class RunService {
         detail: `started anyway: node ${node.name} is overcommitted — ${overcommit}; the run may be OOM-killed`,
       });
     }
+    // The limits it got on that node (task VM-130): automatic ones, and limits capped at the node's per-run max.
+    this.opts.runLog?.record(run.id, {
+      step: 'placement',
+      state: resources.notes?.length ? 'warn' : 'info',
+      detail:
+        `limits ${resources.limits.cpus} CPUs, ${resources.limits.memory_mb} MB` +
+        `${resources.auto?.length ? ` (${resources.auto.map((k) => (k === 'cpus' ? 'CPU' : 'memory')).join(' and ')} auto: node max)` : ''}` +
+        `; requests ${resources.requests.cpus} CPUs, ${resources.requests.memory_mb} MB` +
+        `${resources.notes?.length ? ` — ${resources.notes.join('; ')}` : ''}`,
+    });
     // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side),
     // with its attachments stored as artifacts of the new run (task 537).
     const prepared = await this.prepareAttachments(run, attached, actor);
@@ -1155,13 +1185,20 @@ export class RunService {
     project: Project,
     provider: Provider,
     nodeRef: string | undefined,
-    resources: RunResources,
+    wanted: WantedResources,
     nodeCaps = false,
     runtime: RunRuntime = 'docker',
     labels: { require: Record<string, string>; prefer: Record<string, string> } = { require: {}, prefer: {} },
+    windowsTimeZone: string | null = null,
     /** The owner starts it anyway (task VM-177): the requests sum does not refuse; `overcommit` says what is short. */
     force = false,
-  ): { node: Node; account: ReturnType<AccountService['select']>; explain: string[]; overcommit: string | null } {
+  ): {
+    node: Node;
+    account: ReturnType<AccountService['select']>;
+    explain: string[];
+    resources: RunResources;
+    overcommit: string | null;
+  } {
     const { repos } = this.opts;
     const connected = new Set(
       (this.opts.connectedNodes?.() ?? repos.nodes.list().filter((n) => n.status === 'ready')).map((n) => n.id),
@@ -1203,23 +1240,31 @@ export class RunService {
         prefer: labels.prefer,
         active,
         ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
-        resourceRefusal: (node, list) => resourceRefusal(node, resources, list, overcommit),
+        resourceRefusal: (node, list) => resourceRefusal(node, wanted, list, overcommit),
         ...(accounts
           ? { account: (node: Node) => accounts.select({ provider, projectId: project.id, nodeId: node.id }) ?? null }
           : {}),
         recentNodes,
         provider,
+        ...(windowsTimeZone ? { workWindows: { now: this.now(), timeZone: windowsTimeZone } } : {}),
       });
     const result = attempt(force);
     const explain = explainPlacement(result);
     if (result.chosen) {
       const { node } = result.chosen;
+      const resources = resolveRunResources(node, wanted, active(node.id));
       const overcommit = force ? resourceShortfall(node, resources, active(node.id)) : null;
-      return { node, account: result.chosen.account, explain, overcommit };
+      return { node, account: result.chosen.account, explain, resources, overcommit };
     }
     // Only the requests sum refused (task VM-177): the owner may start it anyway; the answer says so and what is short.
     const forced = force ? null : attempt(true).chosen;
-    const shortfall = forced ? resourceShortfall(forced.node, resources, active(forced.node.id)) : null;
+    const shortfall = forced
+      ? resourceShortfall(
+          forced.node,
+          resolveRunResources(forced.node, wanted, active(forced.node.id)),
+          active(forced.node.id),
+        )
+      : null;
     throw new HttpError(
       409,
       'conflict',

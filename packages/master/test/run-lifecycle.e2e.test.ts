@@ -364,7 +364,7 @@ describe('version stamping (task 156)', () => {
 });
 
 describe('run resources (task 212)', () => {
-  it('runs record requests/limits; placement checks the per-run max and the allocatable left; Docker gets the limits', async () => {
+  it('runs record requests/limits; limits are capped at the per-run max, requests checked against the allocatable left; Docker gets the limits', async () => {
     const t = await setup();
     t.db.repos.nodes.update(t.node.id, {
       resources: { allocatable: { cpus: 3, memory_mb: 4096 }, limits_per_run_max: { memory_mb: 3072 } },
@@ -375,14 +375,42 @@ describe('run resources (task 212)', () => {
       } as never);
     type Refusal = { error: { message: string; details: { reason: string } } };
 
-    // Limits above the node's per-run max.
-    configure({ limits: { memory_mb: 4096 }, requests: { memory_mb: 1024 } });
-    const tooBig = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(tooBig.status).toBe(409);
-    expect(tooBig.body.error.details.reason).toBe('no_placement');
-    expect(tooBig.body.error.message).toContain("run limits above the node's per-run max (memory 4096 MB > 3072 MB)");
-
     // Requests above what the active runs left of the allocatable memory.
+    configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
+    const holder = t.db.repos.runs.create({
+      project_id: t.project.id,
+      mode: 'dev',
+      provider: 'codex',
+      model: 'x',
+      effort: 'low',
+      node_id: t.node.id,
+      status: 'running',
+      resources: {
+        limits: { cpus: 1, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+        requests: { cpus: 1, memory_mb: 3000, pids: 1024, disk_gb: 20 },
+      },
+    });
+    const full = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(full.status).toBe(409);
+    expect(full.body.error.message).toContain(
+      'not enough allocatable resources (memory: 3000 MB requested by 1 active run + 1536 MB > 4096 MB)',
+    );
+    // Task VM-177: only the requests sum refused, so the answer offers a forced start.
+    expect(full.body.error.details).toMatchObject({ forceable: true, force_node: 'pi' });
+    // Only the owner forces; a controller is refused.
+    const ctl = t.token(`controller:${t.project.id}`);
+    const notOwner = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev', force: true }, ctl);
+    expect(notOwner.status).toBe(403);
+    // The owner starts it anyway: the run says what is short; the activity records it.
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const forced = await t.call('POST', '/projects/demo/runs', { mode: 'dev', force: true });
+    expect(forced.status, JSON.stringify(forced.body)).toBe(201);
+    expect(forced.body.stamps.overcommit).toBe(
+      'not enough allocatable resources (memory: 3000 MB requested by 1 active run + 1536 MB > 4096 MB)',
+    );
+    const queued = t.db.repos.events.list({ type: 'run.queued', limit: 5 }).find((e) => e.run_id === forced.body.id)!;
+    expect(queued.summary).toContain('started anyway by owner, node overcommitted: not enough allocatable resources');
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(forced.body.id)!.status));
     configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
     const holder = t.db.repos.runs.create({
       project_id: t.project.id,
@@ -436,8 +464,21 @@ describe('run resources (task 212)', () => {
       requests: { cpus: 1, memory_mb: 1536, pids: 1024, disk_gb: 20 },
     });
     await until(() => t.runtime.started.length > 0);
-    expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024, diskGb: 20 });
+    expect(t.runtime.started[0]!.limits).toMatchObject({ memoryMb: 2048, cpus: 1, pids: 1024, diskGb: 20 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
+
+    // A limit above the node's per-run max is capped with a note, never refused or left waiting (task VM-130).
+    configure({ limits: { memory_mb: 4096 }, requests: { memory_mb: 1024 } });
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const capped = await t.call<{ id: string; resources: object }>('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(capped.status).toBe(201);
+    expect(capped.body.resources).toEqual({
+      limits: { cpus: 3, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+      requests: { cpus: 1, memory_mb: 1024, pids: 1024, disk_gb: 20 },
+      auto: ['cpus'],
+      notes: ["memory limit 4096 MB capped at pi's per-run max 3072 MB"],
+    });
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(capped.body.id)!.status));
   });
 });
 
@@ -472,9 +513,9 @@ describe('provisioning agent requests (task VM-179)', () => {
     const light = await runs.startChat(project, { text: 'provision it' }, 'owner', {
       requests: PROVISION_AGENT_REQUESTS,
     });
-    // Placement reserved the small request; Docker keeps the configured limits.
+    // Placement reserved the small request; the automatic memory limit is what the node has left (request as floor, VM-130).
     expect(light.resources?.requests).toMatchObject({ cpus: 0.5, memory_mb: 512 });
-    expect(light.resources?.limits).toMatchObject({ memory_mb: 3072 });
+    expect(light.resources?.limits).toMatchObject({ memory_mb: 512 });
     expect(light.stamps.overcommit ?? null).toBeNull();
     await runs.stop(light, 'owner');
   });
@@ -1074,4 +1115,61 @@ describe('interactive sessions (task 360)', () => {
     expect(handed).toContain(`vibem inbox answer ${item.id} <option>`);
     expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
+});
+
+describe('node failure recovery (task VM-4)', () => {
+  it(
+    'pulling the plug: after the grace the run is lost and its task ready with the handoff; a node that comes back stops the session',
+    { timeout: 30_000 },
+    async () => {
+      const t = await setup();
+      const task = t.db.repos.tasks.create({
+        project_id: t.project.id,
+        key: 'DEMO-1',
+        title: 'Add a greeting',
+      } as never);
+      t.db.repos.tasks.update(task.id, { handoff: 'half way: greeting added, test missing' } as never);
+      t.runtime.script({ hang: true });
+      const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev', task: task.id });
+      expect(started.status).toBe(201);
+      await until(() => t.db.repos.runs.get(started.body.id)?.status === 'running');
+      // The agent took the task (`vibem task start`).
+      t.db.repos.tasks.update(task.id, { status: 'in_progress' } as never);
+
+      // Unplug: no more heartbeats; the sweep marks the node unreachable, but its run waits out the grace.
+      t.agent.stop();
+      const beat = (minutesAgo: number) => {
+        const hb = t.db.repos.nodes.get(t.node.id)!.last_heartbeat!;
+        t.db.repos.nodes.recordHeartbeat(t.node.id, {
+          ...hb,
+          at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+        });
+      };
+      beat(2);
+      await until(() => (t.app.nodes!.sweep(), t.db.repos.nodes.get(t.node.id)!.status === 'unreachable'));
+      expect(t.db.repos.runs.get(started.body.id)!.status).toBe('running');
+
+      beat(11);
+      // (The master notices the closed socket a moment after the agent stopped.)
+      await until(() => (t.app.nodes!.sweep(), t.db.repos.runs.get(started.body.id)!.status === 'lost'));
+      const lost = t.db.repos.runs.get(started.body.id)!;
+      expect(lost.status).toBe('lost');
+      expect(lost.reason).toMatch(/^node pi unreachable for 11 min; the session is gone/);
+      // The task goes back to ready with its handoff, so the scheduler continues it on a node that is up.
+      const released = t.db.repos.tasks.get(task.id)!;
+      expect(released.status).toBe('ready');
+      expect(released.handoff).toContain('half way: greeting added, test missing');
+      // Repeated sweeps change nothing.
+      t.app.nodes!.sweep();
+      expect(t.db.repos.runs.get(started.body.id)!.status).toBe('lost');
+
+      // The node comes back with the session still alive: the master stops it there.
+      const live = async () => (await t.runtime.list()).filter((i) => i.state !== 'exited').length;
+      expect(await live()).toBe(1); // still running on the node while it was away
+      t.agent.start();
+      const deadline = Date.now() + 8000;
+      while ((await live()) > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      expect(await live()).toBe(0);
+    },
+  );
 });

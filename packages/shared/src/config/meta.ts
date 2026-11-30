@@ -107,7 +107,14 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
 export type SettingControl =
   | { kind: 'switch' }
   | { kind: 'select'; options: readonly string[] }
-  | { kind: 'slider'; min: number; max: number; step: number }
+  | {
+      kind: 'slider';
+      min: number;
+      max: number;
+      step: number;
+      /** Value staged when a nullable key is switched on (default `min`). */
+      initial?: number;
+    }
   | {
       kind: 'number';
       min?: number;
@@ -719,18 +726,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'resources.limits.cpus': {
       label: 'CPU limit per run',
       description:
-        'Most CPU cores one run may use; Docker enforces it. Lower keeps the node responsive, higher speeds up ' +
-        'builds and tests.',
-      control: { kind: 'slider', min: 0.5, max: 32, step: 0.5 },
+        'Most CPU cores one run may use; Docker enforces it. Empty (the default) = the node’s per-run max, all its ' +
+        'cores: CPU limits only throttle, and runs have a lower CPU weight than the host, master and node. A number ' +
+        'caps the run; one above the node’s max is capped at the max.',
+      control: { kind: 'slider', min: 0.5, max: 32, step: 0.5, initial: 2 },
       unit: 'cores',
+      nullLabel: 'node max (auto)',
     },
     'resources.limits.memory_mb': {
       label: 'Memory limit per run',
       description:
-        'Most memory one run may use; past it processes in the run are killed. Raise it for memory-hungry builds ' +
-        'or browsers.',
-      control: { kind: 'slider', min: 256, max: 65_536, step: 256 },
+        'Most memory one run may use; past it processes in the run are killed. Empty (the default) = the node’s ' +
+        'per-run max, shared with the limits of its other active runs (never below the reserved memory). A number ' +
+        'caps the run; one above the node’s max is capped at the max. Under host memory pressure run processes are ' +
+        'reclaimed and killed first.',
+      control: { kind: 'slider', min: 256, max: 65_536, step: 256, initial: 4096 },
       unit: 'MB',
+      nullLabel: 'node max (auto)',
     },
     'resources.limits.pids': {
       label: 'Process limit per run',
@@ -748,7 +760,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'CPU reserved per run',
       description:
         'CPU cores placement reserves on a node for each run, which decides how many runs fit on it. Empty = the ' +
-        'limit; a request above the limit is capped at it.',
+        'limit (1 core under an automatic limit); a request above the limit is capped at it.',
       control: { kind: 'slider', min: 0.5, max: 32, step: 0.5 },
       unit: 'cores',
       nullLabel: 'same as the limit',
@@ -756,7 +768,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'resources.requests.memory_mb': {
       label: 'Memory reserved per run',
       description:
-        'Memory placement reserves on a node for each run, which decides how many runs fit on it. Empty = the limit.',
+        'Memory placement reserves on a node for each run, which decides how many runs fit on it. Empty = the limit ' +
+        '(2048 MB under an automatic limit).',
       control: { kind: 'slider', min: 64, max: 65_536, step: 64 },
       unit: 'MB',
       nullLabel: 'same as the limit',

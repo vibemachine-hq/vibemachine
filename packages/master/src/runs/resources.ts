@@ -1,23 +1,44 @@
 /**
- * Run resources (SPEC §4.7.1, task 212): requests/limits from the effective config, and whether a node can take them —
- * limits within the node's `limits_per_run_max`, requests within its allocatable minus what its active runs request.
+ * Run resources (SPEC §4.7.1, tasks 212, VM-130): requests/limits from the effective config, resolved per node. CPU
+ * and memory limits that are null (the default) take the node's per-run max — memory shared with the limits of the
+ * node's other active runs, the request as a floor; a configured limit above the per-run max is capped with a note,
+ * never left waiting. Placement packs runs by their requests against the node's allocatable.
  */
-import type { Config, Node, Run, RunResources } from '@vibem/shared';
+import { RUN_REQUEST_FALLBACK, type Config, type Node, type Run, type RunResources } from '@vibem/shared';
 
 const KEYS = ['cpus', 'memory_mb', 'pids', 'disk_gb'] as const;
 type Key = (typeof KEYS)[number];
+const MAX_KEYS = ['cpus', 'memory_mb', 'disk_gb'] as const;
 const UNIT: Record<Key, string> = { cpus: ' CPUs', memory_mb: ' MB', pids: ' PIDs', disk_gb: ' GB' };
 const fmt = (k: Key, n: number) => `${Math.round(n * 100) / 100}${UNIT[k]}`;
 /** Resource names in messages; the unit comes with the amount (`memory 4096 MB > 3072 MB`, task 275). */
 const LABEL: Record<Key, string> = { cpus: 'cpus', memory_mb: 'memory', pids: 'pids', disk_gb: 'disk' };
 
+/** Limits of a run before placement: CPU/memory null = automatic (the node's per-run max, task VM-130). */
+export interface WantedResources {
+  limits: { cpus: number | null; memory_mb: number | null; pids: number; disk_gb: number };
+  requests: Record<Key, number>;
+}
+
 /**
- * Requests and limits of a run from the effective config: a missing request is the limit, a request above the limit
- * is capped at it (e.g. the default 2048 MB request under a project limit of 1024 MB).
+ * Limits for nodes that do not report their per-run max yet (no heartbeat): the fixed defaults from before task
+ * VM-130, so an automatic limit is still a hard one (CLAUDE.md hard rule 4).
  */
-export function runResources(config: Pick<Config, 'resources'>): RunResources {
+export const AUTO_LIMIT_UNKNOWN_NODE = { cpus: 2, memory_mb: 3072 } as const;
+
+/**
+ * Requests and limits of a run from the effective config: a missing request is the limit (or
+ * {@link RUN_REQUEST_FALLBACK} under an automatic limit), a request above an explicit limit is capped at it (e.g. a
+ * 2048 MB request under a project limit of 1024 MB).
+ */
+export function runResources(config: Pick<Config, 'resources'>): WantedResources {
   const { limits, requests } = config.resources;
-  const req = (k: Key) => Math.min(requests[k] ?? limits[k], limits[k]);
+  const req = (k: Key) => {
+    const limit = limits[k];
+    const fallback = k === 'cpus' || k === 'memory_mb' ? RUN_REQUEST_FALLBACK[k] : null;
+    const r = requests[k] ?? limit ?? fallback!;
+    return limit === null ? r : Math.min(r, limit);
+  };
   return {
     limits: { ...limits },
     requests: { cpus: req('cpus'), memory_mb: req('memory_mb'), pids: req('pids'), disk_gb: req('disk_gb') },
@@ -32,25 +53,76 @@ export function requestedBy(runs: readonly Pick<Run, 'resources'>[]): Record<Key
 }
 
 /**
+ * The resources a run gets on this node (task VM-130). Explicit limits above the node's per-run max are capped at it;
+ * automatic ones take the per-run max — CPU whole (CPU only throttles; run containers have a low CPU weight), memory
+ * at most what the node's allocatable leaves after the limits of `active` runs, never below the request. Requests
+ * never exceed the limit. `notes` say what was capped or shared (run log, `resources.notes`).
+ */
+export function resolveRunResources(
+  node: Pick<Node, 'name' | 'effective_resources'>,
+  wanted: WantedResources,
+  active: readonly Pick<Run, 'resources'>[] = [],
+): RunResources {
+  const max = node.effective_resources.limits_per_run_max;
+  const notes: string[] = [];
+  const auto: ('cpus' | 'memory_mb')[] = [];
+  const limits = { ...wanted.limits } as Record<Key, number | null>;
+  for (const k of MAX_KEYS) {
+    const want = wanted.limits[k];
+    const m = max[k];
+    if (want === null) {
+      auto.push(k as 'cpus' | 'memory_mb');
+      limits[k] = m ?? AUTO_LIMIT_UNKNOWN_NODE[k as 'cpus' | 'memory_mb'];
+      if (m === null) notes.push(`${LABEL[k]}: ${node.name} reports no per-run max yet, so ${fmt(k, limits[k]!)}`);
+    } else if (m !== null && want > m) {
+      limits[k] = m;
+      notes.push(`${LABEL[k]} limit ${fmt(k, want)} capped at ${node.name}'s per-run max ${fmt(k, m)}`);
+    }
+  }
+  // Memory of an automatic limit is shared with the other active runs (their limits, not just their requests).
+  const alloc = node.effective_resources.allocatable.memory_mb;
+  if (wanted.limits.memory_mb === null && alloc !== null && active.length > 0) {
+    const held = active.reduce(
+      (sum, r) => sum + (r.resources?.limits.memory_mb ?? r.resources?.requests.memory_mb ?? 0),
+      0,
+    );
+    const left = Math.max(wanted.requests.memory_mb, Math.floor(alloc - held));
+    if (left < limits.memory_mb!) {
+      notes.push(
+        `memory ${fmt('memory_mb', left)}: ${node.name}'s allocatable ${fmt('memory_mb', alloc)} minus ` +
+          `${fmt('memory_mb', held)} held by ${active.length} active run${active.length === 1 ? '' : 's'}` +
+          (left === wanted.requests.memory_mb && alloc - held < left ? ' (the request as a floor)' : ''),
+      );
+      limits.memory_mb = left;
+    }
+  }
+  const resolved = limits as Record<Key, number>;
+  const requests = Object.fromEntries(KEYS.map((k) => [k, Math.min(wanted.requests[k], resolved[k])])) as Record<
+    Key,
+    number
+  >;
+  return {
+    limits: resolved,
+    requests,
+    ...(auto.length ? { auto } : {}),
+    ...(notes.length ? { notes } : {}),
+  };
+}
+
+/**
  * Why the node cannot take a run with these resources, or null when it fits. `active` = the node's queued, starting
- * and running runs. Unknown node amounts (no heartbeat yet) are not checked.
+ * and running runs. Limits never refuse a run (task VM-130: they are capped at the per-run max); the requests must
+ * fit the node's allocatable minus what its active runs request. Unknown node amounts (no heartbeat yet) are not
+ * checked.
  */
 export function resourceRefusal(
-  node: Pick<Node, 'effective_resources'>,
-  resources: RunResources,
+  node: Pick<Node, 'name' | 'effective_resources'>,
+  wanted: WantedResources,
   active: readonly Pick<Run, 'resources'>[],
   /** The owner starts it anyway (task VM-177): only the per-run max refuses, not the requests sum. */
   overcommit = false,
 ): string | null {
-  const max = node.effective_resources.limits_per_run_max;
-  const over = (['cpus', 'memory_mb', 'disk_gb'] as const).filter(
-    (k) => max[k] !== null && resources.limits[k] > max[k],
-  );
-  if (over.length > 0) {
-    return `run limits above the node's per-run max (${over
-      .map((k) => `${LABEL[k]} ${fmt(k, resources.limits[k])} > ${fmt(k, max[k]!)}`)
-      .join(', ')})`;
-  }
+  const resources = resolveRunResources(node, wanted, active);
   return overcommit ? null : resourceShortfall(node, resources, active);
 }
 
@@ -78,13 +150,16 @@ export function resourceShortfall(
 }
 
 /**
- * Why no online node can take a run with these limits at all (task VM-117: checked when run limits are saved), or
- * null when one can — or when no node is online or none reports its per-run max (nothing to judge).
+ * Why no online node offers these explicit run limits (task VM-117: checked when run limits are saved), or null when
+ * one does — or when the limits are automatic, no node is online or none reports its per-run max (nothing to judge).
+ * Runs are capped at the per-run max of their node and never wait for it (task VM-130); this only tells the owner.
  */
 export function noNodeFits(
   nodes: readonly Pick<Node, 'name' | 'effective_resources'>[],
-  resources: RunResources,
+  wanted: WantedResources,
 ): string | null {
+  const keys = MAX_KEYS.filter((k) => wanted.limits[k] !== null);
+  if (keys.length === 0) return null;
   const judged = nodes.filter((n) => {
     const m = n.effective_resources.limits_per_run_max;
     return m.cpus !== null || m.memory_mb !== null || m.disk_gb !== null;
@@ -92,28 +167,17 @@ export function noNodeFits(
   if (judged.length === 0) return null;
   const why: string[] = [];
   for (const n of judged) {
-    const refusal = resourceRefusal(
-      {
-        effective_resources: {
-          ...n.effective_resources,
-          allocatable: { cpus: null, memory_mb: null, pids: null, disk_gb: null },
-        },
-      },
-      resources,
-      [],
-    );
-    if (!refusal) return null;
     const max = n.effective_resources.limits_per_run_max;
+    if (keys.every((k) => max[k] === null || wanted.limits[k]! <= max[k])) return null;
     why.push(
-      `${n.name} (max ${(['cpus', 'memory_mb', 'disk_gb'] as const)
-        .filter((k) => max[k] !== null)
+      `${n.name} (max ${MAX_KEYS.filter((k) => max[k] !== null)
         .map((k) => fmt(k, max[k]!))
         .join(', ')})`,
     );
   }
-  return `no online node fits these run limits (${(['cpus', 'memory_mb', 'disk_gb'] as const)
-    .map((k) => `${LABEL[k]} ${fmt(k, resources.limits[k])}`)
-    .join(', ')}): per-run max of ${why.join('; ')}`;
+  return `no online node fits these run limits (${keys
+    .map((k) => `${LABEL[k]} ${fmt(k, wanted.limits[k]!)}`)
+    .join(', ')}): per-run max of ${why.join('; ')}; runs get at most the per-run max of their node`;
 }
 
 /**

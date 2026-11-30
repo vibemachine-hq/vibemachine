@@ -67,6 +67,18 @@ describe('hostUnitArgs', () => {
     expect(env).toEqual([`HOME=${HOST_HOME}`, 'PATH=/vibem/bin:/vibem/tools/claude/1/bin:/usr/bin', 'A=x y']);
   });
 
+  it('run pressure settings (task VM-130): MemoryHigh, CPUWeight below the default 100, OOMScoreAdjust', () => {
+    const args = hostUnitArgs(
+      { ...base, limits: { memoryMb: 2048, memoryHighMb: 1946, cpus: 4, oomScoreAdj: 800, cpuShares: 256 } },
+      { files: [], envFile: null },
+      { exists: () => false },
+    );
+    const props = args.filter((_, i) => args[i - 1] === '-p');
+    expect(props).toEqual(
+      expect.arrayContaining(['MemoryMax=2048M', 'MemoryHigh=1946M', 'CPUWeight=10', 'OOMScoreAdjust=800']),
+    );
+  });
+
   it('/vibem is always a private tmpfs, even when it exists on the host', () => {
     const args = hostUnitArgs(
       { ...base, mounts: [{ source: '/data/tools', target: '/vibem/tools' }] },

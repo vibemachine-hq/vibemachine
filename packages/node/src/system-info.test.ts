@@ -1,0 +1,116 @@
+// System facts of a node (task VM-133): parsed from fake /proc, os-release, Docker info and OS facts; no secrets.
+import { describe, expect, it } from 'vitest';
+import { collectSystemInfo, safeUrl } from './system-info.js';
+import { MetricsCollector } from './metrics.js';
+
+const files: Record<string, string> = {
+  '/etc/os-release': 'NAME="Debian GNU/Linux"\nPRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nID=debian\n',
+  '/proc/meminfo': 'MemTotal:        8062000 kB\nSwapTotal:       2097148 kB\nSwapFree:        1048576 kB\n',
+  '/proc/mounts': [
+    '/dev/nvme0n1p2 / ext4 rw,noatime 0 0',
+    'proc /proc proc rw 0 0',
+    'tmpfs /run tmpfs rw 0 0',
+    '/dev/nvme0n1p2 /etc/hosts ext4 rw 0 0',
+    '/dev/nvme0n1p1 /boot/firmware vfat rw 0 0',
+    'overlay /var/lib/docker/overlay2/x/merged overlay rw 0 0',
+  ].join('\n'),
+};
+
+const sources = (docker: Record<string, unknown> | null) => ({
+  probe: {
+    readFile: (p: string) => (p in files ? Promise.resolve(files[p]!) : Promise.reject(new Error('ENOENT'))),
+    exec: (cmd: string) =>
+      cmd === 'systemctl' ? Promise.resolve('systemd 257 (257.7-1)\n+PAM +AUDIT\n') : Promise.reject(new Error('nope')),
+    disk: (p: string) =>
+      Promise.resolve(
+        p === '/'
+          ? { total: 467968 * 1024 * 1024, free: 300000 * 1024 * 1024 }
+          : { total: 512 * 1024 * 1024, free: 400 * 1024 * 1024 },
+      ),
+  },
+  dockerInfo: () => Promise.resolve(docker),
+  masterUrl: 'https://admin:s3cret@10.0.1.5:3200/?token=vbm_abc#x',
+  dataDir: '/var/lib/vibemachine',
+  hostRuntime: 'root (runs as 1001:1001)',
+  now: () => Date.UTC(2026, 10, 30, 12),
+  os: {
+    hostname: () => 'pi5',
+    release: () => '6.12.47+rpt-rpi-2712',
+    arch: () => 'arm64',
+    uptime: () => 86_400.4,
+    cpus: () => Array.from({ length: 4 }, () => ({ model: 'Cortex-A76 ' })),
+    interfaces: () => ({
+      lo: [{ address: '127.0.0.1', internal: true }],
+      eth0: [{ address: '10.0.1.20', internal: false }],
+      veth123: [{ address: '172.17.0.1', internal: false }],
+    }),
+    inContainer: () => false,
+  },
+});
+
+describe('collectSystemInfo (task VM-133)', () => {
+  it('collects hardware, OS, mounts, Docker, host runtime, network and VibeMachine facts', async () => {
+    const info = await collectSystemInfo(
+      sources({
+        ServerVersion: '28.5.1',
+        Driver: 'overlayfs',
+        DockerRootDir: '/var/lib/docker',
+        CgroupVersion: '2',
+        CgroupDriver: 'systemd',
+        SecurityOptions: ['name=seccomp,profile=builtin', 'name=cgroupns'],
+        Runtimes: { runc: {}, 'io.containerd.runc.v2': {} },
+      }),
+    );
+    expect(info).toMatchObject({
+      collected_at: '2026-11-30T12:00:00.000Z',
+      hostname: 'pi5',
+      os: { name: 'Debian GNU/Linux 13 (trixie)', kernel: '6.12.47+rpt-rpi-2712', arch: 'arm64' },
+      uptime_s: 86400,
+      cpu: { model: 'Cortex-A76', cores: 4 },
+      swap: { total_mb: 2048, free_mb: 1024 },
+      mounts: [
+        { path: '/', fs: 'ext4', total_mb: 467968, free_mb: 300000 },
+        { path: '/boot/firmware', fs: 'vfat', total_mb: 512, free_mb: 400 },
+      ],
+      docker: {
+        version: '28.5.1',
+        storage_driver: 'overlayfs',
+        root_dir: '/var/lib/docker',
+        cgroup_version: '2',
+        cgroup_driver: 'systemd',
+        rootless: false,
+        runtimes: ['runc', 'io.containerd.runc.v2'],
+      },
+      host: { systemd: 'systemd 257 (257.7-1)', host_runtime: 'root (runs as 1001:1001)', in_container: false },
+      network: { addresses: [{ iface: 'eth0', address: '10.0.1.20' }], master_url: 'https://10.0.1.5:3200' },
+      vibem: { version: expect.any(String), protocol: expect.any(Number), data_dir: '/var/lib/vibemachine' },
+    });
+  });
+
+  it('never carries secrets; missing sources are null', async () => {
+    const info = await collectSystemInfo(sources(null));
+    const text = JSON.stringify(info);
+    expect(text).not.toMatch(/s3cret|vbm_|token|admin/);
+    expect(info.docker).toBeNull();
+    expect(safeUrl('not a url')).toBeNull();
+    expect(safeUrl('http://u:p@m:3100/api')).toBe('http://m:3100/api');
+  });
+
+  it('the metrics collector sends it with the heartbeat, refreshed at most once a minute', async () => {
+    let t = 0;
+    let calls = 0;
+    const m = new MetricsCollector({
+      now: () => t,
+      system: () => (calls++, collectSystemInfo(sources(null))),
+    });
+    expect((await m.collect()).system).toBeUndefined(); // collected in the background
+    await m.systemSettled();
+    expect((await m.collect()).system?.hostname).toBe('pi5');
+    t = 30_000;
+    await m.collect();
+    t = 61_000;
+    await m.collect();
+    await m.systemSettled();
+    expect(calls).toBe(2);
+  });
+});

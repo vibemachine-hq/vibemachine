@@ -183,6 +183,13 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
+  Implemented (task VM-4): the node sweep (every 10 s) hands nodes whose last heartbeat is older than
+  `NODE_LOST_AFTER_MS` (10 min) to the dispatcher, which ends their queued/starting/running runs `lost` ("node <name>
+  unreachable for N min; the session is gone"), controller/chat sessions included (an idle resume would need the
+  missing node). Ending releases their tasks (§4.3 released tasks), so the scheduler continues them on another node,
+  which clones the workspace from the git remote (work the lost session did not push stays on the dead node). A node
+  that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
+  runs never work one task.
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
   cordoned, UI offers "update node".
 - **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an
@@ -197,6 +204,14 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
   containers, the session dirs of runs without a running container (uncommitted work of a lost run is not kept) and
   treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task 274).
+- **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
+  minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
+  (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and
+  driver, rootless, runtimes), host (systemd version, the host-runtime mode `root`/`sudo`/`off: <why>` — the node never
+  runs sudo to find out — and whether the node is containerised), non-loopback addresses, the master URL without
+  credentials, VibeMachine version/protocol and data dir. No environment, tokens or keys. Shown on the node page
+  ("System" card) and by `vibem node show` (summary lines; `--json` the whole node with `last_heartbeat.system`); the
+  live metrics, devices, disk usage, Docker inventory, resources and runs keep their own cards.
 - **Heartbeat fields** (task 31): `cpu` = busy share of all cores since the previous heartbeat (%), `load` (1/5/15
   min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —
@@ -413,11 +428,12 @@ allocatable:                 # node settings; defaults = totals minus a host res
   pids: 8192
   gpus: [ { id: gpu0, share: exclusive } ]   # only exposed GPUs, see 4.8
 limits_per_run_max: { cpus: 2, memory_mb: 3072, disk_gb: 30 }   # hard ceiling for any single run on the node
-reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compute default allocatable
+reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compute default allocatable (VM-130)
 ```
 - Implemented (task 131): owner overrides live in the node's `resources`; `effective_resources` fills the rest
-  (totals from the heartbeat: `cpus`, `ram.total_mb`, `disk.total_mb`; reserve default 1 CPU / 2048 MB / 20 GB;
-  pids default 8192; per-run max default = allocatable). The Docker runtime reports OOM kills (`exit.oom`).
+  (totals from the heartbeat: `cpus`, `ram.total_mb`, `disk.total_mb`; reserve default — task VM-130, superseding 1
+  CPU / 2048 MB — **0 CPU**, memory **max(768 MB, 10 % of RAM) capped at 4 GB** (Pi 5 8 GB → 806 MB; 768 MB before
+  the first heartbeat), 20 GB disk; pids default 8192; per-run max default = allocatable). The Docker runtime reports OOM kills (`exit.oom`).
   Validation (task 224): with known totals, `PATCH /nodes/:id` refuses an allocatable amount above the node total
   and a reserve not below it (400, e.g. `allocatable.cpus (16) exceeds the node total (4)`); the per-run max must fit
   the allocatable. A default allocatable never drops below the floor 0.5 CPU / 256 MB / 1 GB. Without a heartbeat
@@ -426,11 +442,23 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
   from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
   Implemented (task 212): config `resources {limits {cpus, memory_mb, pids, disk_gb}, requests {… | null}}` (defaults
-  2 CPUs / 3072 MB / 1024 PIDs / 20 GB, requests 1 CPU / 2048 MB); a request above its limit is capped at the limit;
-  the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer. A run
-  records both at creation (`Run.resources`). Placement refuses a node whose `limits_per_run_max` is below the run's
-  limits or whose allocatable minus the requests of its queued/starting/running runs cannot hold the run's requests
-  (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are not checked).
+  1024 PIDs / 20 GB, requests 1 CPU / 2048 MB); a request above its limit is capped at the limit;
+  the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer.
+  **Automatic limits** (task VM-130): `limits.cpus` and `limits.memory_mb` are `null` by default = the node's per-run
+  max; a number in any layer caps the run. A null request under an automatic limit is 1 CPU / 2048 MB. Limits are
+  resolved for the chosen node at placement and recorded on the run (`Run.resources.limits`, `auto` = the keys that
+  were automatic, `notes`): a limit above the node's `limits_per_run_max` is **capped** at it with a note (run log
+  `placement` step, `warn`) — never a refusal or a silent wait; automatic CPU = the whole per-run max (CPU limits
+  only throttle); automatic memory = min(per-run max, allocatable − the memory limits of the node's other
+  queued/starting/running runs), never below the run's request; before a node's first heartbeat automatic limits are 2
+  CPUs / 3072 MB. Placement refuses a node whose allocatable minus the requests of its queued/starting/running runs
+  cannot hold the run's requests (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are
+  not checked). **Host first under pressure** (VM-130): every run container still gets a hard memory limit (= its
+  resolved limit, never unlimited) plus `OomScoreAdj` 800 (master, node and host services stay at 0, so the kernel
+  kills run processes first), `CpuShares` 256 (≈ cgroup v2 `cpu.weight` 10 against the default 100 of the master and
+  node) and `memory.high` 5 % (≥ 64 MB) below the limit (the Engine API cannot set it: the node writes it into the
+  container's cgroup after start when it runs as root on the host, else logs once; label `vibem.memory_high_mb`).
+  Host runs get the same as `MemoryHigh=`, `CPUWeight=10`, `OOMScoreAdjust=800`.
   **Start anyway (task VM-177):** when only the requests sum refuses, the 409 says so (`forceable`, the node, what is
   short) and the owner may start the run, chat or provisioning agent with `force` (UI "Start anyway" with the
   overcommit in MB, CLI `--force`). Placement then skips the requests sum and nothing else (status, runtime, labels,
@@ -500,6 +528,13 @@ devices (no hubs), disks attached over USB, `ttyUSB*`/`ttyACM*`, KVM and PCI ren
 every heartbeat; without a serial a device is told apart by its USB port. The master keeps one device per identity
 (name, current `dev_path`, connected), raises `device.connected`/`disconnected` on hotplug and keeps the owner's
 settings across replugs; new devices are not exposed.
+*GPU facts (task VM-189):* each `gpu` device carries `gpu {vendor, model, vram_mb, driver, index, unavailable}`
+(stored on the device, shown on the node page). NVIDIA: `nvidia-smi --query-gpu=index,name,memory.total,
+driver_version,pci.bus_id` matched by PCI bus id, driver version from `/sys/module/nvidia/version` (a node container
+without nvidia-smi still sees it); unavailable when the kernel module is not loaded, or Docker has no `nvidia`
+runtime (nvidia-container-toolkit). Tools run only when an NVIDIA GPU is present and are cached for 10 min. AMD: VRAM
+from sysfs `mem_info_vram_total`, unavailable without `/sys/class/kfd` (amdkfd). Intel: render node only (VRAM null).
+Assignment to runs, shared GPUs and VRAM monitoring: VM-190, VM-191.
 *Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
 node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
 — `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive
@@ -576,7 +611,7 @@ placement:
   test:  { require: {}, prefer: {} }
   merge: { require: {}, prefer: {} }
 resources:                       # per run; see 4.7.1 (requests reserve, limits enforce)
-  limits:   { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20, gpu: null }   # gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
+  limits:   { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048 }
 gpu: { enforce_vram: warn }
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
@@ -893,9 +928,10 @@ the run page's message box, `vibem run say`) resume the same provider session in
   on the Dashboard and project pages, and the project's reason. Test masters never schedule.
 
 - **Runs that cannot start** (task VM-117): run limits are checked on save — a config patch changing `resources.*` whose
-  limits no online node's per-run max fits is refused (422 `no_node_fits`) unless forced (`?force=1`, warning in the
-  answer). When the scheduler is refused for 10 minutes for a reason the owner must fix (run limits above a node's
-  per-run max, missing labels or runtime, no usable account — not busy nodes or full slots), it raises one urgent
+  explicit limits no online node's per-run max fits is refused (422 `no_node_fits`) unless forced (`?force=1`, warning
+  in the answer; automatic null limits are never refused). Since task VM-130 such runs still start, capped at their
+  node's per-run max. When the scheduler is refused for 10 minutes for a reason the owner must fix (missing labels or
+  runtime, no usable account — not busy nodes or full slots), it raises one urgent
   `health` inbox item "Runs cannot start in <project>" with the reason and a fix, resolved when a run of the project
   starts; `GET /scheduler` marks the project with `cannot_start {reason, since}` and the project header shows a banner.
 
@@ -905,8 +941,8 @@ present + exposed + unlocked, provider CLI + an eligible account available, free
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
 run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
-Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above except work windows and devices
-(tasks 94, 93), in that order with the first failing one as the node's reason; `require` = config
+Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above except devices (task 93), in that
+order with the first failing one as the node's reason; `require` = config
 `placement.<mode>.require` plus the task's `requirements.labels` (task wins per key), and `arch`/`name` match the
 node's own fields unless the owner set such a label; a `NoSchedule`/`NoExecute` taint `key[=value]` refuses runs that
 do not require that key (and value), `PreferNoSchedule` costs 5 points; free RAM, temperature and "throttled now"
@@ -914,6 +950,17 @@ do not require that key (and value), `PreferNoSchedule` costs 5 points; free RAM
 in its last 50 runs, −3 per active run, −5 × load per core; ties by name. Every node's line (`x86: chosen, score 10
 (prefer speed=fast +10)` / `pi: labels: needs arch=amd64`) is in `409 no_placement` `nodes[]` and in the `run.queued`
 event's `data.placement`.
+- **Node work windows** (task VM-3): `node.work_windows` entries are `[days ]HH:MM-HH:MM` in the owner time zone
+  (`Mon-Fri 09:00-18:00`, `Sat,Sun 10:00-14:00`, `22:00-06:00`; a range past midnight belongs to the day it starts on;
+  validated on `PATCH /nodes/:id`). Work runs (dev/test/merge) are placed on a node with windows only inside one of
+  them (`outside its work windows (…)`, right after the connection check); controller and chat sessions are not
+  limited. Project windows stay `schedule.work_windows` (scheduler).
+- **Thermal policy** (task VM-3, `nodes/thermal.ts`): on each heartbeat the master checks the node; at `temperature ≥
+  capacity.max_temp_c` or Pi "throttled now" it is hot — placement refuses it, and every running docker run on it
+  gets half its CPU limit (the owner's live limit if set; at least 0.5) through run control (`run.control`, actor
+  `thermal`, audited). Runs that start while hot are throttled too. When the node is 5 °C below its limit and not
+  throttled, the runs get their limits back (unless the owner changed them meanwhile). Each change is a `node.thermal`
+  event (`state hot|cool`, temperature, runs). Host runs have no live limits and are left alone.
 
 ## 9. Accounts and limits
 - Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the

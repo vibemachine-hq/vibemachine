@@ -198,6 +198,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     no real LAN addresses or host names (examples use `10.0.1.x`, `192.0.2.x`, `gitea.example.com`); the gate's
     public-tree check fails on a deny-list stored only as salted hashes (`scripts/public-tree-denylist.json`, plain
     list in the private repo). History rewrite of the published identity is a separate step (VM-58).
+69. **Runs use the node's resources by default** (owner 2026-11-29, task VM-130; supersedes the node reserve default
+    1 CPU / 2048 MB of task 131 and the run limit defaults 2 CPUs / 3072 MB of task 212): `resources.limits.cpus` and
+    `.memory_mb` default to null = the node's per-run max; a number in any layer caps the run, and a number above the
+    node's per-run max is capped at it with a note — runs never wait for it. Default node reserve: 0 CPU (CPU limits
+    only throttle; run containers get a low CPU weight instead) and memory max(768 MB, 10 % of RAM) capped at 4 GB.
+    Every run keeps a hard memory limit (never unlimited) plus a high OOM score and `memory.high` below the limit, so
+    the kernel reclaims and kills run processes before the master, the node or other host services. Requests still drive
+    placement. **Concurrent runs**: a run with an automatic memory limit that starts next to others gets
+    min(per-run max, allocatable − the memory limits of the node's other active runs), with its request as the
+    floor; automatic CPU is not shared (all of the per-run max: throttling plus CPU weight keep runs fair).
 
 ## Agent decisions
 

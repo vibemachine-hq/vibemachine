@@ -449,6 +449,13 @@
       "when": 1796052353232,
       "tag": "0063_pause_points",
       "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1796066981354,
+      "tag": "0064_device_gpu",
+      "breakpoints": true
     }
   ]
 }

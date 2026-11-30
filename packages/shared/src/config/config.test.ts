@@ -66,7 +66,7 @@ describe('defaults', () => {
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({
-      limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+      limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20 }, // null = node per-run max (VM-130)
       requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
     });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });

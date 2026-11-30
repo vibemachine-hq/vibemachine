@@ -1,7 +1,7 @@
 // Device discovery over sysfs (task 518): a fake /sys tree with a USB stick, a serial adapter, a hub, KVM, an NVIDIA
 // GPU and the Pi's VideoCore.
 import { describe, expect, it } from 'vitest';
-import { discoverDevices, type DeviceFs } from './devices.js';
+import { discoverDevices, hostGpuProbe, parseNvidiaSmi, type DeviceFs, type GpuProbe } from './devices.js';
 
 function fakeFs(files: Record<string, string>, links: Record<string, string>): DeviceFs {
   const paths = [...Object.keys(files), ...Object.keys(links)];
@@ -121,6 +121,15 @@ describe('discoverDevices (task 518)', () => {
         match: { vendor: '10de', product: '2786', path: '0000:01:00.0' },
         name: 'NVIDIA 0x2786 (nvidia)',
         dev_path: '/dev/dri/renderD128',
+        // Without a probe and without the kernel module in sysfs: the driver is missing.
+        gpu: {
+          vendor: 'nvidia',
+          model: 'NVIDIA 0x2786 (nvidia)',
+          vram_mb: null,
+          driver: 'nvidia',
+          index: null,
+          unavailable: expect.stringMatching(/NVIDIA kernel driver is not loaded/),
+        },
       },
     ]);
   });
@@ -133,5 +142,108 @@ describe('discoverDevices (task 518)', () => {
     const found = await discoverDevices();
     expect(Array.isArray(found)).toBe(true);
     for (const d of found) expect(d.match.vendor === '1d6b').toBe(false);
+  });
+});
+
+describe('GPU facts (task VM-189)', () => {
+  const NV = '/sys/devices/pci0000:00/0000:01:00.0';
+  const AMD = '/sys/devices/pci0000:00/0000:03:00.0';
+  const INTEL = '/sys/devices/pci0000:00/0000:00:02.0';
+  const gpuFiles = (extra: Record<string, string> = {}) => ({
+    [`${NV}/vendor`]: '0x10de',
+    [`${NV}/device`]: '0x2786',
+    [`${NV}/drm/renderD128/dev`]: '226:128',
+    '/sys/bus/pci/drivers/nvidia/bind': '',
+    [`${AMD}/vendor`]: '0x1002',
+    [`${AMD}/device`]: '0x744c',
+    [`${AMD}/mem_info_vram_total`]: String(24 * 1024 * 1024 * 1024),
+    [`${AMD}/drm/renderD129/dev`]: '226:129',
+    '/sys/bus/pci/drivers/amdgpu/bind': '',
+    [`${INTEL}/vendor`]: '0x8086',
+    [`${INTEL}/device`]: '0x56a0',
+    [`${INTEL}/drm/renderD130/dev`]: '226:130',
+    '/sys/bus/pci/drivers/i915/bind': '',
+    ...extra,
+  });
+  const gpuLinks = {
+    '/sys/class/drm/renderD128': `${NV}/drm/renderD128`,
+    [`${NV}/drm/renderD128/device`]: NV,
+    [`${NV}/driver`]: '/sys/bus/pci/drivers/nvidia',
+    '/sys/class/drm/renderD129': `${AMD}/drm/renderD129`,
+    [`${AMD}/drm/renderD129/device`]: AMD,
+    [`${AMD}/driver`]: '/sys/bus/pci/drivers/amdgpu',
+    '/sys/class/drm/renderD130': `${INTEL}/drm/renderD130`,
+    [`${INTEL}/drm/renderD130/device`]: INTEL,
+    [`${INTEL}/driver`]: '/sys/bus/pci/drivers/i915',
+  };
+  const SMI = '0, NVIDIA GeForce RTX 4060 Ti, 16380, 550.54.14, 00000000:01:00.0\n';
+  const probe = (smi: string | null, runtimes: string[] | null): GpuProbe & { calls: string[] } => {
+    const calls: string[] = [];
+    return {
+      calls,
+      run: (cmd) => (calls.push(cmd), Promise.resolve(cmd === 'nvidia-smi' ? smi : null)),
+      dockerRuntimes: () => (calls.push('docker'), Promise.resolve(runtimes)),
+    };
+  };
+  const gpus = async (files: Record<string, string>, p?: GpuProbe) =>
+    (await discoverDevices(fakeFs(files, gpuLinks), '/sys', p)).filter((d) => d.kind === 'gpu').map((d) => d.gpu);
+
+  it('parses nvidia-smi CSV', () => {
+    expect(parseNvidiaSmi(`${SMI}1, Tesla T4, [N/A], [N/A], 0000:02:00.0\ngarbage`)).toEqual([
+      { index: 0, name: 'NVIDIA GeForce RTX 4060 Ti', vram_mb: 16380, driver: '550.54.14', bus: '01:00.0' },
+      { index: 1, name: 'Tesla T4', vram_mb: null, driver: null, bus: '02:00.0' },
+    ]);
+  });
+
+  it('NVIDIA with driver and toolkit, AMD with VRAM from sysfs and /dev/kfd, Intel: all usable', async () => {
+    const p = probe(SMI, ['io.containerd.runc.v2', 'nvidia', 'runc']);
+    expect(
+      await gpus(gpuFiles({ '/sys/module/nvidia/version': '550.54.14', '/sys/class/kfd/kfd/dev': '235:0' }), p),
+    ).toEqual([
+      {
+        vendor: 'nvidia',
+        model: 'NVIDIA GeForce RTX 4060 Ti',
+        vram_mb: 16380,
+        driver: 'nvidia 550.54.14',
+        index: 0,
+        unavailable: null,
+      },
+      { vendor: 'amd', model: 'AMD 0x744c (amdgpu)', vram_mb: 24576, driver: 'amdgpu', index: 0, unavailable: null },
+      { vendor: 'intel', model: 'Intel 0x56a0 (i915)', vram_mb: null, driver: 'i915', index: null, unavailable: null },
+    ]);
+  });
+
+  it('unavailable reasons: no NVIDIA driver, no container toolkit, no /dev/kfd', async () => {
+    // Kernel module loaded but Docker has no nvidia runtime.
+    const [nv1, amd] = await gpus(gpuFiles({ '/sys/module/nvidia/version': '550.54.14' }), probe(SMI, ['runc']));
+    expect(nv1!.unavailable).toBe('Docker has no nvidia runtime: install nvidia-container-toolkit');
+    expect(amd!.unavailable).toBe('no /dev/kfd: the ROCm kernel driver (amdkfd) is not loaded');
+    // No module and no nvidia-smi (nouveau or nothing).
+    const [nv2] = await gpus(gpuFiles(), probe(null, ['runc', 'nvidia']));
+    expect(nv2!.unavailable).toMatch(/^the NVIDIA kernel driver is not loaded/);
+    // A containerised node without nvidia-smi: the module in sysfs is enough, the model stays the PCI name.
+    const [nv3] = await gpus(gpuFiles({ '/sys/module/nvidia/version': '550.54.14' }), probe(null, ['nvidia']));
+    expect(nv3).toMatchObject({ model: 'NVIDIA 0x2786 (nvidia)', driver: 'nvidia 550.54.14', unavailable: null });
+  });
+
+  it('vendor tools run only when an NVIDIA GPU is present; the host probe caches them', async () => {
+    const p = probe(SMI, ['nvidia']);
+    const noNvidia = Object.fromEntries(
+      Object.entries(gpuLinks).filter(([k]) => !k.includes('renderD128') && !k.startsWith(NV)),
+    );
+    await discoverDevices(fakeFs(gpuFiles(), noNvidia), '/sys', p);
+    expect(p.calls).toEqual([]);
+    let t = 0;
+    let asked = 0;
+    const host = hostGpuProbe(
+      () => (asked++, Promise.resolve(['runc'])),
+      1000,
+      () => t,
+    );
+    await host.dockerRuntimes();
+    await host.dockerRuntimes();
+    t = 1500;
+    expect(await host.dockerRuntimes()).toEqual(['runc']);
+    expect(asked).toBe(2);
   });
 });

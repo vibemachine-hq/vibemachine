@@ -148,7 +148,19 @@ const ResourceAmounts = z.object({
  * A run's resources (SPEC §4.7.1, task 212): `limits` enforced by Docker (memory = memory+swap, CPU quota, PIDs; disk
  * measured, stop at 100 %), `requests` reserved on the node by placement (a missing request = the limit).
  */
-export const RunResources = named('RunResources', z.object({ limits: ResourceAmounts, requests: ResourceAmounts }));
+export const RunResources = named(
+  'RunResources',
+  z.object({
+    limits: ResourceAmounts,
+    requests: ResourceAmounts,
+    /**
+     * Limits that were automatic (config null = the node's per-run max, task VM-130), and how the node's limits shaped
+     * them (a configured limit capped at the per-run max, an automatic one shared with the other active runs).
+     */
+    auto: z.array(z.enum(['cpus', 'memory_mb'])).optional(),
+    notes: z.array(z.string()).optional(),
+  }),
+);
 export type RunResources = z.infer<typeof RunResources>;
 
 /**

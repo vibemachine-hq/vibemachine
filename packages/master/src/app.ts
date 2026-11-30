@@ -187,6 +187,7 @@ import {
 import {
   DockerActionService,
   NodeDiskMonitor,
+  NodeThermalMonitor,
   NodeService,
   OrphanTracker,
   pruneRunner,
@@ -1252,6 +1253,7 @@ export async function buildApp({
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
       step: (nodeId, msg) => runDispatcher.onStep(nodeId, msg),
       lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
+      unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
     };
   }
   // Scheduler (SPEC §7, task 48): only when enabled (server.ts, VIBEM_SCHEDULER) — test masters never start runs alone.
@@ -1551,6 +1553,15 @@ export async function buildApp({
       stopOnNode: (nodeId, runId, reason) => nodeService.stopRun(nodeId, runId, reason),
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
+    // Thermal policy (task VM-3): a hot node's running runs get less CPU until it cools down.
+    if (runService) {
+      nodeService.thermal = new NodeThermalMonitor({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        control: (run, action, actor) => runService.control(run, action, actor),
+        onError: (err) => app.log.warn({ err }, 'thermal policy'),
+      });
+    }
   }
   app.addHook('onReady', async () => orphans?.start());
   app.addHook('preClose', async () => orphans?.stop());

@@ -167,7 +167,11 @@ export function hostUnitArgs(
     prop(`MemoryMax=${Math.floor(l.memoryMb)}M`);
     prop('MemorySwapMax=0');
   }
+  if (l.memoryHighMb) prop(`MemoryHigh=${Math.floor(l.memoryHighMb)}M`);
   if (l.cpus) prop(`CPUQuota=${Math.round(l.cpus * 100)}%`);
+  // Docker CpuShares → cgroup v2 cpu.weight as runc maps it (1024 → 39; the systemd default is 100).
+  if (l.cpuShares) prop(`CPUWeight=${Math.max(1, Math.floor(1 + ((l.cpuShares - 2) * 9999) / 262142))}`);
+  if (l.oomScoreAdj !== undefined) prop(`OOMScoreAdjust=${l.oomScoreAdj}`);
   if (l.pids) prop(`TasksMax=${Math.floor(l.pids)}`);
   prop(`IOWeight=${opts.ioWeight ?? 50}`);
   prop('OOMPolicy=continue');

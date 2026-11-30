@@ -6,6 +6,7 @@ import {
   taskAttachmentDir,
   type ConfigOverrides,
   type JsonObject,
+  type Node,
   type McpServer,
   type NodeAttachment,
   type NodeRunExitMessage,
@@ -26,6 +27,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems, toolInstallKey } from '../inbox/health.js';
 import type { NodeService } from '../nodes/index.js';
+import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
@@ -417,6 +419,16 @@ export class NodeRunDispatcher implements RunDispatcher {
    */
   onNodeSessions(nodeId: string, activeRuns: readonly string[]): void {
     const live = new Set(activeRuns);
+    // Sessions the master gave up while the node was away (lost after the grace, task VM-4; or stopped meanwhile):
+    // their tasks may already continue elsewhere, so the node stops them instead of letting two runs work one task.
+    for (const runId of live) {
+      const run = this.opts.repos.runs.get(runId) as Run | undefined;
+      if (run && ENDED_RUN_STATUSES.has(run.status)) {
+        void this.stop(run, `the master ended this run (${run.status}) while the node was unreachable`, true).catch(
+          () => false,
+        );
+      }
+    }
     for (const status of ['starting', 'running'] as const) {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
         if (live.has(run.id)) continue;
@@ -429,6 +441,29 @@ export class NodeRunDispatcher implements RunDispatcher {
           continue;
         }
         this.opts.runs.end(run, 'lost', 'the node restarted; the session is gone', 'system');
+      }
+    }
+  }
+
+  /**
+   * The node has been unreachable longer than the grace (task VM-4, SPEC §3.3): its queued/starting/running runs are
+   * `lost` (tasks back to `ready` with their handoff; the scheduler continues them on another node, which clones the
+   * workspace from the git remote). Interactive sessions end too: an idle one would resume on the missing node; the
+   * next message starts a fresh one. Should the node come back with such a session alive, {@link onNodeSessions} stops
+   * it.
+   */
+  onNodeUnreachable(node: Pick<Node, 'id' | 'name'>, minutes: number): void {
+    for (const status of ['queued', 'starting', 'running'] as const) {
+      for (const run of this.opts.repos.runs.list({ node_id: node.id, status }) as Run[]) {
+        this.opts.tokens.revokeRunTokens(run.id);
+        this.endGit(run.id);
+        this.opts.devices?.release(run.id);
+        this.opts.runs.end(
+          run,
+          'lost',
+          `node ${node.name} unreachable for ${minutes} min; the session is gone (uncommitted work stays on that node)`,
+          'system',
+        );
       }
     }
   }
@@ -712,9 +747,14 @@ export class NodeRunDispatcher implements RunDispatcher {
       branch,
       // Controller and chat sessions never time out (owner decision, task VM-87): they go idle and resume instead.
       max_run_minutes: INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode].max_run_minutes,
-      // Docker limits of the run (task 212); runs from before carry none and use the current config.
+      // Docker limits of the run (task 212), resolved for its node at placement (VM-130); runs from before carry none
+      // and use the current config (automatic limits as the fixed defaults of that time).
       resources: (({ memory_mb, cpus, pids, disk_gb }) => ({ mem_limit_mb: memory_mb, cpus, pids, disk_gb }))(
-        run.resources?.limits ?? config.resources.limits,
+        run.resources?.limits ?? {
+          ...config.resources.limits,
+          cpus: config.resources.limits.cpus ?? AUTO_LIMIT_UNKNOWN_NODE.cpus,
+          memory_mb: config.resources.limits.memory_mb ?? AUTO_LIMIT_UNKNOWN_NODE.memory_mb,
+        },
       ),
       network: { policy: network.policy, allow: [...network.allow] },
       // A filtered Docker socket for test stacks (task 97; owner-only config). Host runs have none.

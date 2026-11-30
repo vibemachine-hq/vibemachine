@@ -9,7 +9,7 @@ import { readdir, readFile, statfs } from 'node:fs/promises';
 import { request } from 'node:http';
 import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
-import type { DiscoveredDevice, NodeHeartbeat } from '@vibem/shared';
+import type { DiscoveredDevice, NodeHeartbeat, NodeSystemInfo } from '@vibem/shared';
 import type { DiskReport } from './disk.js';
 
 const MB = 1024 * 1024;
@@ -66,6 +66,9 @@ export interface MetricsOptions {
   /** Devices plugged into the node (task 518): sysfs discovery, at most every `devicesEveryMs` (default 10 s). */
   devices?: () => Promise<DiscoveredDevice[]>;
   devicesEveryMs?: number;
+  /** System facts (task VM-133), collected in the background at most every `systemEveryMs` (default 60 s). */
+  system?: () => Promise<NodeSystemInfo>;
+  systemEveryMs?: number;
   now?: () => number;
 }
 
@@ -121,6 +124,9 @@ export class MetricsCollector {
   private statsStarted: number | undefined;
   private statsInflight: Promise<void> | undefined;
   private deviceList: { at: number; devices: DiscoveredDevice[] } | undefined;
+  private systemInfo: NodeSystemInfo | undefined;
+  private systemStarted: number | undefined;
+  private systemInflight: Promise<void> | undefined;
 
   constructor(private readonly opts: MetricsOptions = {}) {
     this.probe = opts.probe ?? realProbe;
@@ -172,7 +178,26 @@ export class MetricsCollector {
     if (this.stats) hb.run_stats = this.stats;
     const devices = await this.discovered(now);
     if (devices) hb.devices = devices;
+    this.refreshSystem(now);
+    if (this.systemInfo) hb.system = this.systemInfo;
     return hb;
+  }
+
+  /** Starts a background collection of the system facts when the last one is older than `systemEveryMs`. */
+  private refreshSystem(now: number): void {
+    const collect = this.opts.system;
+    if (!collect || this.systemInflight) return;
+    if (this.systemStarted !== undefined && now - this.systemStarted < (this.opts.systemEveryMs ?? 60_000)) return;
+    this.systemStarted = now;
+    this.systemInflight = collect()
+      .then((info) => void (this.systemInfo = info))
+      .catch(() => undefined)
+      .finally(() => (this.systemInflight = undefined));
+  }
+
+  /** Resolves when a running system-facts collection finished (tests). */
+  async systemSettled(): Promise<void> {
+    await this.systemInflight;
   }
 
   /** The discovered devices, rescanned at most every `devicesEveryMs`; a failing scan keeps the last list. */

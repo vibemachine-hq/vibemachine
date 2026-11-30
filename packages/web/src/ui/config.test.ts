@@ -121,8 +121,12 @@ describe('config editing model (task 70)', () => {
     expect(displayValue('stall.cooldown_minutes', 120)).toBe('2 h');
     expect(displayValue('cluster.slice_hours', 4)).toBe('4 h');
     expect(displayValue('resources.limits.memory_mb', 3072)).toBe('3072 MB');
+    // Automatic run limits (task VM-130) and other nullable keys say what null means.
+    expect(displayValue('resources.limits.memory_mb', null)).toBe('node max (auto)');
+    expect(displayValue('resources.limits.cpus', null)).toBe('node max (auto)');
     expect(displayValue('cluster.max_parallel_runs', 2)).toBe('2');
-    expect(displayValue('schedule.timezone', null)).toBe('not set');
+    expect(displayValue('schedule.timezone', null)).toBe('master host’s zone');
+    expect(displayValue('x.unknown', null)).toBe('not set');
     expect(displayValue('schedule.work_windows', [])).toBe('none');
     expect(displayValue('gates', ['deploy', 'merge'])).toBe('deploy, merge');
     expect(displayValue('inbox.pause_in_quiet_hours', false)).toBe('off');

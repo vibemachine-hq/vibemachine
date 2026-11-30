@@ -4,7 +4,7 @@
  * layer) turned into one JSON Merge Patch of the layer (`null` removes a key, `{"$null": true}`
  * stores null).
  */
-import type { ConfigDocument } from '@vibem/shared';
+import { settingMeta, type ConfigDocument } from '@vibem/shared';
 import { EXPLICIT_NULL } from '@vibem/shared/light';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
@@ -179,7 +179,8 @@ function withUnit(n: number, unit: Unit | null): string {
  * strings bare and other objects as compact JSON.
  */
 export function displayValue(path: string, v: unknown): string {
-  if (v === null || v === undefined) return 'not set';
+  // A nullable key's meaning of null (`node max (auto)`, `same as the limit`), else "not set".
+  if (v === null || v === undefined) return (path && settingMeta(path)?.nullLabel) || 'not set';
   // A secret pasted into a secret setting (inline secrets, task VM-67) is never shown, not even while pending.
   if (typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length === 1) {
     if ('value' in v) return '•••••••• (pasted, stored in the vault on save)';

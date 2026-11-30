@@ -9,6 +9,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodePatch } from '@vibem/shared';
+import { reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
@@ -36,6 +37,7 @@ import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard } from './settings/DiagnosticsSettings.js';
+import { NodeSystemCard } from './NodeSystemCard.js';
 import { Button, Dialog, Field, Tag, TagListEditor } from './controls.js';
 
 export const NODES_KEYS = {
@@ -517,6 +519,7 @@ function NodeDetail() {
           <ResourcesCard node={n} />
           <RunsCard node={n} />
           <DevicesCard node={n} />
+          <NodeSystemCard node={n} />
         </div>
         <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
           <LiveCard node={n} />
@@ -690,6 +693,9 @@ function ResourcesCard({ node }: { node: Node }) {
           </li>
         ))}
       </ul>
+      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="reserve-explanation">
+        Reserve: {reserveExplanation(node.resources)}
+      </p>
     </Card>
   );
 }
@@ -941,6 +947,12 @@ function DevicesCard({ node }: { node: Node }) {
                 <div className="truncate font-mono text-[11px] text-tx3">
                   {[d.label ? d.name : '', d.dev_path, deviceIdentity(d)].filter(Boolean).join(' · ')}
                 </div>
+                {d.gpu ? (
+                  <div className="truncate font-mono text-[11px] text-tx2" data-testid="gpu-facts">
+                    {gpuFacts(d.gpu)}
+                  </div>
+                ) : null}
+                {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>
@@ -951,6 +963,7 @@ function DevicesCard({ node }: { node: Node }) {
                     {deviceProjectsText(d)}
                   </Pill>
                 ) : null}
+                {d.gpu?.unavailable ? <Pill tone="yellow">unavailable</Pill> : null}
                 {d.lock_run_id ? <Pill tone="teal">{`locked · ${d.lock_run_id.slice(-8)}`}</Pill> : null}
               </div>
               <Button onClick={() => setEditing(d)} label={`Edit ${deviceTitle(d)}`}>
@@ -965,15 +978,22 @@ function DevicesCard({ node }: { node: Node }) {
   );
 }
 
-/** The owner's label, else what discovery called it. */
-export function deviceTitle(d: Pick<Device, 'label' | 'name' | 'match' | 'id'>): string {
-  return d.label || d.name || d.match.product || d.id;
+/** The owner's label, else the GPU model (task VM-189), else what discovery called it. */
+export function deviceTitle(d: Pick<Device, 'label' | 'name' | 'match' | 'id'> & Partial<Pick<Device, 'gpu'>>): string {
+  return d.label || d.gpu?.model || d.name || d.match.product || d.id;
 }
 
 /**
  * `0781:5567:4C530001` or `0403:6001 @1-2` (vendor:product:serial, else the USB port); empty when it is just the
  * device path shown next to it (`/dev/kvm`, task 522).
  */
+/** One line of GPU facts (task VM-189; the model is the device title): `16 GB VRAM · nvidia 550.54.14 · #0`. */
+export function gpuFacts(g: NonNullable<Device['gpu']>): string {
+  const vram =
+    g.vram_mb === null ? null : g.vram_mb >= 1024 ? `${Math.round(g.vram_mb / 102.4) / 10} GB` : `${g.vram_mb} MB`;
+  return [vram ? `${vram} VRAM` : null, g.driver, g.index !== null ? `#${g.index}` : null].filter(Boolean).join(' · ');
+}
+
 export function deviceIdentity(d: Pick<Device, 'match'> & Partial<Pick<Device, 'dev_path'>>): string {
   const m = d.match;
   const vp = [m.vendor, m.product].filter(Boolean).join(':');

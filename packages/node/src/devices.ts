@@ -6,12 +6,110 @@
  * - `block`: disks attached over USB (sticks, card readers, external drives), `/dev/sdX`;
  * - `serial`: `ttyUSB*` / `ttyACM*` (USB serial adapters, boards);
  * - `kvm`: `/dev/kvm` when the kvm module is loaded;
- * - `gpu`: DRM render nodes of PCI GPUs (`/dev/dri/renderD*`; the Pi's VideoCore is not offered, SPEC §4.8).
+ * - `gpu`: DRM render nodes of PCI GPUs (`/dev/dri/renderD*`; the Pi's VideoCore is not offered, SPEC §4.8), with vendor,
+ *   model, VRAM, driver, index and why runs cannot use it (`nvidia-smi`, Docker runtimes, `/sys/class/kfd`; task VM-189).
  * Identity (`match`) is vendor:product:serial, else vendor:product + the USB port — never the `/dev` name.
  */
+import { execFile } from 'node:child_process';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { dirname, join } from 'node:path';
-import type { DiscoveredDevice, DeviceMatch } from '@vibem/shared';
+import type { DiscoveredDevice, DeviceMatch, GpuInfo } from '@vibem/shared';
+
+/** Vendor tools and the container runtime, for GPU facts (task VM-189; fakes in unit tests). */
+export interface GpuProbe {
+  /** Stdout of a vendor tool (`nvidia-smi`, `rocm-smi`), or null when it is missing or fails. */
+  run(cmd: string, args: readonly string[]): Promise<string | null>;
+  /** Docker's runtimes (`GET /info` `Runtimes`: `runc`, `nvidia`, …), or null when Docker cannot be asked. */
+  dockerRuntimes(): Promise<string[] | null>;
+}
+
+interface NvidiaGpu {
+  index: number;
+  name: string;
+  vram_mb: number | null;
+  driver: string | null;
+  /** PCI bus id without the domain, lower case (`01:00.0`). */
+  bus: string;
+}
+
+/** `nvidia-smi --query-gpu=…` (null when nvidia-smi is missing or fails: no driver, or a node container without it). */
+async function nvidiaGpus(probe: GpuProbe): Promise<NvidiaGpu[] | null> {
+  const out = await probe
+    .run('nvidia-smi', [
+      '--query-gpu=index,name,memory.total,driver_version,pci.bus_id',
+      '--format=csv,noheader,nounits',
+    ])
+    .catch(() => null);
+  if (out === null) return null;
+  return parseNvidiaSmi(out);
+}
+
+/** Parses `nvidia-smi --query-gpu=index,name,memory.total,driver_version,pci.bus_id --format=csv,noheader,nounits`. */
+export function parseNvidiaSmi(out: string): NvidiaGpu[] {
+  const gpus: NvidiaGpu[] = [];
+  for (const line of out.split('\n')) {
+    const f = line.split(',').map((x) => x.trim());
+    if (f.length < 5 || !/^\d+$/.test(f[0]!)) continue;
+    const vram = Number(f[2]);
+    gpus.push({
+      index: Number(f[0]),
+      name: f[1]!,
+      vram_mb: Number.isFinite(vram) && vram > 0 ? Math.round(vram) : null,
+      driver: f[3] && f[3] !== '[N/A]' ? f[3] : null,
+      bus: pciBus(f[4]!),
+    });
+  }
+  return gpus;
+}
+
+/** `00000000:01:00.0` / `0000:01:00.0` → `01:00.0`. */
+const pciBus = (id: string) => id.toLowerCase().split(':').slice(-2).join(':');
+
+const VENDOR_IDS: Record<string, GpuInfo['vendor']> = { '0x10de': 'nvidia', '0x1002': 'amd', '0x8086': 'intel' };
+
+async function gpuInfo(
+  fs: DeviceFs,
+  g: {
+    vendor: string;
+    device: string;
+    driver: string;
+    pci: string;
+    name: string;
+    nvidia: NvidiaGpu[] | null;
+    runtimes: string[] | null;
+    kfd: boolean;
+    /** `/sys/module/nvidia/version`, null when the module is not loaded. */
+    nvidiaModule: string | null;
+    probed: boolean;
+  },
+): Promise<GpuInfo> {
+  const vendor = VENDOR_IDS[g.vendor] ?? 'other';
+  const sysVram = Number(await fs.read(join(g.device, 'mem_info_vram_total')));
+  const base: GpuInfo = {
+    vendor,
+    model: g.name,
+    vram_mb: Number.isFinite(sysVram) && sysVram > 0 ? Math.round(sysVram / 1024 / 1024) : null,
+    driver: g.driver || null,
+    index: null,
+    unavailable: null,
+  };
+  if (vendor === 'nvidia') {
+    const smi = g.nvidia?.find((n) => n.bus === pciBus(g.pci));
+    if (smi) Object.assign(base, { model: smi.name, vram_mb: smi.vram_mb, index: smi.index });
+    // The kernel module's version is in sysfs, which a containerised node sees too (nvidia-smi it may not have).
+    const version = smi?.driver ?? g.nvidiaModule;
+    if (version) base.driver = `nvidia ${version}`;
+    if (!g.nvidiaModule && !smi) {
+      base.unavailable = 'the NVIDIA kernel driver is not loaded (nouveau or no driver): install the NVIDIA driver';
+    } else if (g.probed && g.runtimes !== null && !g.runtimes.includes('nvidia')) {
+      base.unavailable = 'Docker has no nvidia runtime: install nvidia-container-toolkit';
+    }
+  } else if (vendor === 'amd' && !g.kfd) {
+    base.unavailable = 'no /dev/kfd: the ROCm kernel driver (amdkfd) is not loaded';
+  }
+  return base;
+}
 
 export interface DeviceFs {
   /** File content (trimmed), or null when it does not exist / cannot be read. */
@@ -44,6 +142,8 @@ const HUB_CLASS = '09';
 const GPU_VENDORS: Record<string, string> = { '0x10de': 'NVIDIA', '0x1002': 'AMD', '0x8086': 'Intel' };
 /** Render nodes of SoC GPUs that are not offered as compute GPUs (Pi VideoCore). */
 const SOC_DRIVERS = new Set(['v3d', 'vc4']);
+
+const execFileP = promisify(execFile);
 
 const clean = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
 
@@ -95,8 +195,41 @@ function sizeLabel(mb: number): string {
   return mb >= 1024 ? `${Math.round(mb / 1024)} GB` : `${mb} MB`;
 }
 
+/**
+ * The node's real vendor tools and Docker (task VM-189): `nvidia-smi` (5 s timeout) and the Docker daemon's runtimes,
+ * each cached for `ttlMs` (default 10 min) — discovery runs with every heartbeat.
+ */
+export function hostGpuProbe(
+  docker: () => Promise<string[] | null>,
+  ttlMs = 10 * 60_000,
+  now: () => number = Date.now,
+): GpuProbe {
+  const cache = new Map<string, { at: number; value: Promise<unknown> }>();
+  const cached = <T>(key: string, load: () => Promise<T>): Promise<T> => {
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < ttlMs) return hit.value as Promise<T>;
+    const value = load();
+    cache.set(key, { at: now(), value });
+    return value;
+  };
+  return {
+    run: (cmd, args) =>
+      cached(`${cmd} ${args.join(' ')}`, () =>
+        execFileP(cmd, [...args], { timeout: 5000 }).then(
+          (r) => r.stdout,
+          () => null,
+        ),
+      ),
+    dockerRuntimes: () => cached('docker', () => docker().catch(() => null)),
+  };
+}
+
 /** Everything discoverable under `sys` (default `/sys`), in a stable order. */
-export async function discoverDevices(fs: DeviceFs = realDeviceFs, sys = '/sys'): Promise<DiscoveredDevice[]> {
+export async function discoverDevices(
+  fs: DeviceFs = realDeviceFs,
+  sys = '/sys',
+  gpu?: GpuProbe,
+): Promise<DiscoveredDevice[]> {
   const out: DiscoveredDevice[] = [];
 
   // USB devices (the raw device: libusb tools, adb, programmers).
@@ -150,7 +283,19 @@ export async function discoverDevices(fs: DeviceFs = realDeviceFs, sys = '/sys')
     out.push({ kind: 'kvm', match: { path: '/dev/kvm' }, name: 'KVM (hardware virtualisation)', dev_path: '/dev/kvm' });
   }
 
-  // PCI GPUs (render nodes).
+  // PCI GPUs (render nodes), with what the vendor tools know (task VM-189).
+  // Vendor tools only run when an NVIDIA GPU is there (the Pi and most nodes never call them).
+  let tools: Promise<{ nvidia: NvidiaGpu[] | null; runtimes: string[] | null }> | undefined;
+  const nvidiaTools = () =>
+    (tools ??= gpu
+      ? Promise.all([nvidiaGpus(gpu), gpu.dockerRuntimes().catch(() => null)]).then(([nvidia, runtimes]) => ({
+          nvidia,
+          runtimes,
+        }))
+      : Promise.resolve({ nvidia: null, runtimes: null }));
+  const kfd = await fs.exists(join(sys, 'class/kfd'));
+  const nvidiaModule = await fs.read(join(sys, 'module/nvidia/version'));
+  let amdIndex = 0;
   for (const node of (await fs.list(join(sys, 'class/drm'))).sort()) {
     if (!/^renderD\d+$/.test(node)) continue;
     const device = await fs.real(join(sys, 'class/drm', node, 'device'));
@@ -160,17 +305,30 @@ export async function discoverDevices(fs: DeviceFs = realDeviceFs, sys = '/sys')
     const vendor = await fs.read(join(device, 'vendor'));
     const product = await fs.read(join(device, 'device'));
     if (!vendor) continue;
+    const pci = device.split('/').pop() ?? node;
+    const name = `${GPU_VENDORS[vendor] ?? `GPU ${vendor}`} ${product ?? ''}${driver ? ` (${driver})` : ''}`
+      .replace(/\s+/g, ' ')
+      .trim();
+    const { nvidia, runtimes } = vendor === '0x10de' ? await nvidiaTools() : { nvidia: null, runtimes: null };
+    const info = await gpuInfo(fs, {
+      vendor,
+      device,
+      driver,
+      pci,
+      name,
+      nvidia,
+      runtimes,
+      kfd,
+      nvidiaModule,
+      probed: !!gpu,
+    });
+    if (info.vendor === 'amd') info.index ??= amdIndex++;
     out.push({
       kind: 'gpu',
-      match: {
-        vendor: vendor.replace(/^0x/, ''),
-        product: (product ?? '').replace(/^0x/, ''),
-        path: device.split('/').pop() ?? node,
-      },
-      name: `${GPU_VENDORS[vendor] ?? `GPU ${vendor}`} ${product ?? ''}${driver ? ` (${driver})` : ''}`
-        .replace(/\s+/g, ' ')
-        .trim(),
+      match: { vendor: vendor.replace(/^0x/, ''), product: (product ?? '').replace(/^0x/, ''), path: pci },
+      name,
       dev_path: `/dev/dri/${node}`,
+      gpu: info,
     });
   }
   return out;

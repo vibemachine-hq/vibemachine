@@ -1,5 +1,6 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
-import type { ApiToken, DevicePatch, Node } from '@vibem/shared';
+import type { ApiToken, DevicePatch, Node, NodeSystemInfo } from '@vibem/shared';
+import { reserveExplanation } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -14,6 +15,35 @@ function age(at: string | undefined, now = Date.now()): string {
 }
 
 /** `cpus 3, memory 5120 MB, disk 437 GB, pids 8192` (unknown amounts left out). */
+/** `vibem node show` lines from the heartbeat's system facts (task VM-133); none from older nodes. */
+function systemLines(sys: NodeSystemInfo | undefined): [string, string | undefined][] {
+  if (!sys) return [];
+  const mb = (n: number) => (n >= 1024 ? `${Math.round(n / 102.4) / 10} GB` : `${Math.round(n)} MB`);
+  const d = sys.docker;
+  return [
+    [
+      'system',
+      `${sys.hostname} · ${sys.os.name ?? 'unknown OS'} · kernel ${sys.os.kernel} · up ${Math.round(sys.uptime_s / 3600)} h`,
+    ],
+    ['cpu model', `${sys.cpu.model ?? 'unknown'} · ${sys.cpu.cores} cores · ${sys.os.arch}`],
+    ['swap', sys.swap && sys.swap.total_mb > 0 ? `${mb(sys.swap.free_mb)} of ${mb(sys.swap.total_mb)} free` : 'none'],
+    ['mounts', sys.mounts.map((m) => `${m.path} ${m.fs} ${mb(m.free_mb)}/${mb(m.total_mb)} free`).join('; ') || 'none'],
+    [
+      'docker',
+      d
+        ? `${d.version ?? '?'} · ${d.storage_driver ?? '?'} · ${d.root_dir ?? '?'} · cgroup v${d.cgroup_version ?? '?'} ${d.cgroup_driver ?? ''}${d.rootless ? ' · rootless' : ''} · runtimes ${d.runtimes.join(',') || '-'}`
+        : 'not reachable',
+    ],
+    [
+      'host',
+      `systemd ${sys.host.systemd ?? 'none'} · host runtime ${sys.host.host_runtime ?? '?'} · ${sys.host.in_container ? 'in a container' : 'on the host'}`,
+    ],
+    ['network', sys.network.addresses.map((a) => `${a.address} (${a.iface})`).join(', ') || 'none'],
+    ['master', sys.network.master_url ?? undefined],
+    ['data dir', sys.vibem.data_dir ?? undefined],
+  ];
+}
+
 function amounts(a: { cpus: number | null; memory_mb: number | null; disk_gb: number | null; pids?: number | null }) {
   const parts = [
     a.cpus !== null ? `cpus ${a.cpus}` : '',
@@ -124,10 +154,11 @@ export const nodeCommands: Command[] = [
           ['disk', hb?.disk ? `${hb.disk.free_mb} of ${hb.disk.total_mb} MB free` : undefined],
           ['temperature', hb?.temperature ?? undefined],
           ['running runs', hb?.running_runs],
+          ...systemLines(hb?.system as NodeSystemInfo | undefined),
           ['totals', amounts(n.effective_resources.totals)],
-          ['reserve', amounts(n.effective_resources.reserve)],
+          ['reserve', `${amounts(n.effective_resources.reserve)} (${reserveExplanation(n.resources)})`],
           ['allocatable', amounts(n.effective_resources.allocatable)],
-          ['per-run max', amounts(n.effective_resources.limits_per_run_max)],
+          ['per-run max', `${amounts(n.effective_resources.limits_per_run_max)} (runs without a set limit get it)`],
           ['requested', requestedLine(n)],
           ['runs', runLines(n)],
           ['vibem disk', diskLine(n)],

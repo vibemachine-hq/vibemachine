@@ -70,11 +70,17 @@ export class DeviceService {
           dev_path: found.dev_path,
           last_seen_at: at,
           connected: true,
+          gpu: found.gpu ?? null,
         });
         this.publish('device.connected', d, node.name, `${d.kind} device "${d.name}" appeared on ${node.name}`);
         continue;
       }
-      const changed = !old.connected || old.dev_path !== found.dev_path || old.name !== found.name;
+      const gpu = found.gpu ?? null;
+      const changed =
+        !old.connected ||
+        old.dev_path !== found.dev_path ||
+        old.name !== found.name ||
+        JSON.stringify(old.gpu ?? null) !== JSON.stringify(gpu);
       // last_seen_at is written with a change only (or once a minute), not on every heartbeat.
       const stale = !old.last_seen_at || this.now() - Date.parse(old.last_seen_at) >= 60_000;
       if (!changed && !stale) continue;
@@ -83,6 +89,7 @@ export class DeviceService {
           connected: true,
           dev_path: found.dev_path,
           name: found.name,
+          gpu,
           last_seen_at: at,
         }) ?? old;
       if (!old.connected) {
