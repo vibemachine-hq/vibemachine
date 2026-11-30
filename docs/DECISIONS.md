@@ -1486,4 +1486,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   plan — run newest first, rather than a second agent session; steps without a rollback are left as they are, and the
   result lists each rollback so the owner sees what remains. Done sessions are kept by `clear`: they document how a
   node was set up and its recipe.
-
+- **2026-11-30 — Node settings are one catalog; existing node fields stay (task VM-134).** The owner wanted every
+  resource, placement, runtime and maintenance knob editable per node with description, default and effective value.
+  One zod-free catalog in `shared` drives the UI, CLI help and API validation, so a new knob is one entry. Knobs that
+  already had node fields (resources, capacity, labels, taints, work windows, status) keep them — no data migration,
+  older clients keep working — and `PATCH /nodes/:id` routes catalog keys to them; the new knobs live in one flat
+  `settings` map. Node settings are ceilings: a wider project value is capped for that node's runs with a note on the
+  run (`resources.notes`, `stamps.node_caps`), never a wait. Placement-level knobs (allowed runtimes/modes, per-mode
+  limits) refuse with the setting's name instead. `runs.memory_high_pct` 95 reproduces the VM-130 formula. The
+  auto-update channel is stored but not applied yet (VM-199): there is no node self-update mechanism to drive.

@@ -417,6 +417,42 @@ transcript_ref, session_ref (provider session id, for resume), context_tokens / 
 min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
 
+#### 4.7.0 Node settings (task VM-134, owner 2026-11-29)
+Every resource, runtime, scheduling and maintenance knob of a node is one entry of the shared catalog
+`NODE_SETTINGS` (`packages/shared/src/schemas/node-settings-meta.ts`): key, group, type, bounds/options, default,
+description and when it applies. The catalog drives the node page's **Settings** card (groups Resources, Runtime,
+Scheduling, Maintenance; per knob description, effective value, default, a `set` marker and an edit dialog with
+"Reset to default"), `vibem node set <node> --set key=value` (its `--help` lists every key with its default),
+`vibem node settings <node>` and `PATCH /nodes/:id {settings: {key: value|null}}`. Keys with a node field of their own
+keep it (`reserve.*`, `allocatable.*`, `per_run_max.*` → `resources`; `max_runs`, `min_free_ram_mb`, `max_temp_c` →
+`capacity`; `labels`, `taints`, `work_windows`; `status` changes only with cordon/uncordon/drain); every other key
+lives in the node's flat `settings` map (absent = default). `Node.effective_settings` holds the effective value of
+every key. Values are checked against the catalog, the detected totals and the node's own ceilings (per-run default
+≤ per-run max, Docker-in-run cap ≤ allocatable memory, image/cache budgets ≤ the disk budget, GC target < threshold;
+400 otherwise). Every change is audited as `node.updated {node_id, fields[], changes {key: {from, to}}}`.
+
+**Node settings are a ceiling**: project/config values above them are capped for the node's runs with a note —
+never a silent wait. Resources at placement (`Run.resources.notes`); everything else when the master builds
+`run.start` (`stamps.node_caps` and a `warn` line in the run log):
+
+| Key | Effect |
+| --- | --- |
+| `per_run_default.cpus/memory_mb` | limit of a run whose project sets none (null = per-run max), never above the per-run max |
+| `runs.swap_mb` (0) | swap on top of the memory limit (Docker `MemorySwap`, systemd `MemorySwapMax`) |
+| `runs.cpu_shares` (256), `runs.memory_high_pct` (95, 100 = off), `runs.oom_score_adj` (800) | run pressure settings of §4.7.1 |
+| `max_runs_per_mode.<dev\|test\|merge\|controller\|chat\|terminal>` | active runs (open workspace terminals) of a mode; null = none of its own |
+| `thermal_policy` (throttle) | `throttle` = no new runs + half CPU (task VM-3); `refuse` = no new runs; `off` = ignore temperature and throttling |
+| `disk.gc_threshold_pct` (90), `disk.gc_target_pct` (80), `disk.host_floor_pct` (10), `disk.images_budget_gb`, `disk.caches_budget_gb` | disk pressure (`pressure_reasons`), GC target, host floor |
+| `runtime.allowed_runtimes`, `runtime.allowed_modes` | placement refuses other runs (and workspace terminals) naming the setting |
+| `runtime.run_image` | image of agent runs on the node (`run.start.image`) |
+| `runtime.docker_in_run` (true), `runtime.docker_in_run_max_mb` | drop / cap Docker-in-run |
+| `runtime.network_ceiling` (full) | a wider network policy is narrowed (full > allowlist > none); such a node takes no host runs |
+| `runtime.dns`, `runtime.extra_hosts` | Docker `Dns`, `ExtraHosts` of run containers |
+| `runtime.devices`, `runtime.gpus` (true) | host devices / GPUs are not passed into runs |
+| `preferred_projects` | +8 in placement for runs of those projects |
+| `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
+| `maintenance.auto_update` (off) | stored; applied by node auto-update (VM-199) |
+
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what
 VibeMachine may use on that machine; the rest is reserved for the host (OS and the owner's other services).
