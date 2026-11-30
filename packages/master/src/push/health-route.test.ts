@@ -4,7 +4,7 @@ import type { EventEnvelope, InboxItem } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../db/index.js';
 import { memoryDb } from '../../test/db.js';
-import { PushService } from './service.js';
+import { eventOf, PushService } from './service.js';
 
 let db: MasterDatabase;
 beforeEach(() => (db = memoryDb()));
@@ -23,7 +23,7 @@ describe('push routes of health items (VM-166)', () => {
       repos: db.repos,
       vault: { get: () => ({}), reveal: () => '', put: () => ({}) },
     } as never);
-    const kind = (item: Partial<InboxItem>) => push.payloadFor(created(item))?.kind ?? null;
+    const kind = (item: Partial<InboxItem>) => push.payloadFor(eventOf(created(item)))?.kind ?? null;
     expect(kind({ type: 'health', urgency: 'normal', dedup_key: 'disk-full:n1' })).toBe('inbox_blocking');
     expect(kind({ type: 'health', urgency: 'urgent', dedup_key: 'account:a1' })).toBe('inbox_blocking');
     expect(kind({ type: 'health', urgency: 'low', dedup_key: 'tool-update:claude@2.0.0@n1' })).toBe('inbox_question');

@@ -387,7 +387,7 @@ describe('format-drift conformance after tool updates (task 217)', () => {
     expect((await check()).tools.codex).toMatchObject({ outcome: 'updated', conformance: 'drift' });
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
     expect(drift().map((i) => [i.title, i.type, i.urgency])).toEqual([
-      ['Format drift: codex 0.175.0 on pi no longer matches the mock', 'node', 'normal'],
+      ['Format drift: codex 0.175.0 on pi no longer matches the mock', 'health', 'normal'],
     ]);
     expect(drift()[0]!.context).toContain('missing usage.input_tokens (number) in turn.completed (line 6)');
     await call('POST', '/nodes/pi/tools/codex/rollback', {});

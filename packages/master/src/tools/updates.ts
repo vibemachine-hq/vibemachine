@@ -23,6 +23,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { HealthItems } from '../inbox/health.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
@@ -73,7 +74,7 @@ export function conformanceEnabled(repos: Pick<Repositories, 'config'>): boolean
 }
 
 /**
- * Opens one `node` inbox item when the update's format-drift check found drift (task 217, SPEC §17.31): the real CLI's
+ * Opens one `health` inbox item (key `tool-drift:<tool>@<version>@<node>`, task VM-166) when the update's format-drift check found drift (task 217, SPEC §17.31): the real CLI's
  * output no longer matches the mock's output schema, so the mocks (and the adapters) must follow. Returns whether it
  * created one; `ok`, `skipped` and `failed` checks create none.
  */
@@ -88,9 +89,9 @@ export function reportConformance(
   const title = `Format drift: ${change.name} ${change.current} on ${node.name} no longer matches the mock`;
   if (repos.inbox.list({ status: 'open' }).some((i) => i.title === title)) return false;
   const drift = (check.drift ?? []).slice(0, 20);
-  const item = repos.inbox.create({
-    project_id: null,
-    type: 'node',
+  const { created } = new HealthItems({ repos, events }).raise({
+    key: `tool-drift:${change.name}@${change.current}@${node.id}`,
+    node_id: node.id,
     title,
     context:
       `After the update to ${change.name} ${change.current}, one cheap real call` +
@@ -102,17 +103,8 @@ export function reportConformance(
       `fixtures in packages/agent-adapters/test/fixtures/${change.name} (the conformance test fails on drift), ` +
       `then update the adapter and the mock (testkit/${change.name}.mjs) to the new format. ` +
       `\`vibem tool rollback ${change.name} --node ${node.name}\` returns to the previous version meanwhile.`,
-    urgency: 'normal',
-    created_by: 'system',
   });
-  events?.publish({
-    type: 'inbox.created',
-    actor: 'system',
-    node_id: node.id,
-    summary: title,
-    data: item as unknown as JsonObject,
-  });
-  return true;
+  return created;
 }
 
 export interface ToolUpdateDeps {
@@ -254,23 +246,15 @@ function openItem(repos: Repos, title: string): boolean {
 function notify(deps: ToolUpdateDeps, node: Node, name: string, current: string, latest: string): boolean {
   const title = `Tool update: ${name} ${latest} is available on ${node.name} (running ${current})`;
   if (openItem(deps.repos, title)) return false;
-  const item = deps.repos.inbox.create({
-    project_id: null,
-    type: 'node',
+  new HealthItems({ repos: deps.repos, events: deps.events }).raise({
+    key: `tool-update:${name}@${latest}@${node.id}`,
+    node_id: node.id,
     title,
     context:
       `The tool policy for ${name} is \`notify\`. Install it with \`vibem tool update ${name} --node ${node.name} ` +
       `--version ${latest}\` (smoke-tested; running sessions keep their version), or set ` +
       `\`tools.policy.${name}: auto\` (\`vibem config set --global\`) to update automatically.`,
     urgency: 'low',
-    created_by: 'system',
-  });
-  deps.events?.publish({
-    type: 'inbox.created',
-    actor: 'system',
-    node_id: node.id,
-    summary: title,
-    data: item as unknown as JsonObject,
   });
   return true;
 }
@@ -278,23 +262,14 @@ function notify(deps: ToolUpdateDeps, node: Node, name: string, current: string,
 function failed(deps: ToolUpdateDeps, node: Node, name: string, current: string, latest: string, why: string): void {
   const title = `Tool update failed: ${name} ${latest} on ${node.name} (kept ${current})`;
   if (openItem(deps.repos, title)) return;
-  const item = deps.repos.inbox.create({
-    project_id: null,
-    type: 'node',
+  new HealthItems({ repos: deps.repos, events: deps.events }).raise({
+    key: `tool-update-failed:${name}@${latest}@${node.id}`,
+    node_id: node.id,
     title,
     context:
       `The automatic update of ${name} to ${latest} failed and the node keeps ${current}: ${why.slice(0, 1500)}. ` +
       `Retry with \`vibem tool update ${name} --node ${node.name} --version ${latest}\`, or set ` +
       `\`tools.policy.${name}: manual\` to stop automatic updates.`,
-    urgency: 'normal',
-    created_by: 'system',
-  });
-  deps.events?.publish({
-    type: 'inbox.created',
-    actor: 'system',
-    node_id: node.id,
-    summary: title,
-    data: item as unknown as JsonObject,
   });
 }
 

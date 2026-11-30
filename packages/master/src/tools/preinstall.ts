@@ -24,6 +24,7 @@ import type { EventBus } from '../events/index.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
+import { HealthItems, toolInstallKey } from '../inbox/health.js';
 import { conformanceEnabled, pinnedVersions, reportConformance } from './updates.js';
 
 export const TOOL_PREINSTALL_JOB = 'tool_preinstall';
@@ -212,8 +213,18 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
 
 const failedTitle = (name: string, node: Node) => `Tool preinstall failed: ${name} on ${node.name}`;
 
-/** A later pass installed (or found) the tool: its open failure item is resolved (task 465). */
+/** Key of a node's "tool preinstall failed" health item (task VM-166). */
+export const preinstallKey = (name: string, nodeId: string) => `tool-preinstall:${name}@${nodeId}`;
+
+/**
+ * A later pass installed (or found) the tool: its open failure item is resolved (task 465), and so is a failed
+ * install on first use of a run (task 259) — the tool is there now.
+ */
 function resolveFailed(deps: ToolPreinstallDeps, node: Node, name: string): void {
+  const health = new HealthItems({ repos: deps.repos, events: deps.events });
+  health.resolve(toolInstallKey(name, node.id), `the preinstall installed ${name}`);
+  if (health.resolve(preinstallKey(name, node.id), 'a later preinstall succeeded')) return;
+  // Items from before VM-166 (type node, no key).
   const title = failedTitle(name, node);
   for (const item of deps.repos.inbox.list({ status: 'open' }).filter((i) => i.title === title)) {
     const updated = deps.repos.inbox.update(item.id, { status: 'resolved' }) ?? item;
@@ -230,23 +241,15 @@ function resolveFailed(deps: ToolPreinstallDeps, node: Node, name: string): void
 function failed(deps: ToolPreinstallDeps, node: Node, name: string, why: string): void {
   const title = failedTitle(name, node);
   if (deps.repos.inbox.list({ status: 'open' }).some((i) => i.title === title)) return;
-  const item = deps.repos.inbox.create({
-    project_id: null,
-    type: 'node',
+  new HealthItems({ repos: deps.repos, events: deps.events }).raise({
+    key: preinstallKey(name, node.id),
+    node_id: node.id,
     title,
     context:
       `Installing ${name} from the master's preinstall list (config \`tools.preinstall\`) on ${node.name} failed: ` +
       `${why.slice(0, 1500)}. Retry with \`vibem tool update ${name} --node ${node.name}\`, or exclude it for this ` +
-      `node with \`tools.exclude.${node.name}\` (\`vibem config set --global\`). Runs still install it on first use.`,
-    urgency: 'normal',
-    created_by: 'system',
-  });
-  deps.events?.publish({
-    type: 'inbox.created',
-    actor: 'system',
-    node_id: node.id,
-    summary: title,
-    data: item as unknown as JsonObject,
+      `node with \`tools.exclude.${node.name}\` (\`vibem config set --global\`). Runs still install it on first use.` +
+      '\n\nThis item resolves itself when a later preinstall pass installs it.',
   });
 }
 

@@ -24,6 +24,7 @@ import { HttpError } from '../errors.js';
 import type { TokenService } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { HealthItems, toolInstallKey } from '../inbox/health.js';
 import type { NodeService } from '../nodes/index.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
@@ -396,23 +397,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     const node = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
     const title = `Installing ${failure.tool} failed on ${node}`;
     if (inbox.list({ status: 'open' }).some((i) => i.title === title)) return;
-    const item = inbox.create({
-      project_id: null,
-      type: 'node',
+    // A health item (task VM-166): resolved when a preinstall pass installs the tool there.
+    new HealthItems({ repos: { inbox }, events: this.opts.events }).raise({
+      key: toolInstallKey(failure.tool, nodeId),
+      node_id: nodeId,
       title,
       context:
         `Run ${run.id} needed ${failure.tool}, which no image carries; the node installs it from the official ` +
         `source on first use and that failed: ${failure.error.slice(0, 1500)}. Check the node's network ` +
         `(npm registry), then retry the run or install it with \`vibem tool update ${failure.tool} --node ${node}\`.`,
-      urgency: 'normal',
-      created_by: 'system',
-    });
-    this.opts.events?.publish({
-      type: 'inbox.created',
-      actor: 'system',
-      node_id: nodeId,
-      summary: title,
-      data: item as unknown as JsonObject,
     });
   }
 

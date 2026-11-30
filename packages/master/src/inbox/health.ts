@@ -8,6 +8,9 @@ import type { InboxItem, JsonObject, Urgency } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 
+/** Key of a node's "installing <tool> on first use failed" item (runs/dispatch.ts; resolved by tools/preinstall.ts). */
+export const toolInstallKey = (tool: string, nodeId: string) => `tool-install:${tool}@${nodeId}`;
+
 export interface HealthRaise {
   /** What the item is about: `doctor:<check>@<node>`, `placement:<project id>`, … */
   key: string;

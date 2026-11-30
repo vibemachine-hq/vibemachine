@@ -198,7 +198,7 @@ describe('loop scenarios (task 218)', () => {
       expect(Date.now() - started).toBeLessThan(15_000);
       const titles = world.db.repos.tasks.list(world.project.id).map((t) => t.title);
       expect(titles.filter((t) => t.startsWith('Follow-up'))).toEqual(['Follow-up 1', 'Follow-up 2', 'Follow-up 3']);
-      const [item] = world.inbox('blocked');
+      const [item] = world.inbox('health');
       expect(item?.title).toMatch(/guard/i);
     },
   );

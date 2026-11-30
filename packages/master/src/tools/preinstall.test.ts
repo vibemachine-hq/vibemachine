@@ -104,9 +104,16 @@ describe('seed catalog in the preinstall job (task 296)', () => {
       'mcp-context7': 'installed',
       'mcp-gitea': 'failed',
     });
-    expect(db.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toEqual([
-      'Tool preinstall failed: mcp-gitea on pi',
+    expect(db.repos.inbox.list({ status: 'open' }).map((i) => [i.title, i.type, i.dedup_key])).toEqual([
+      ['Tool preinstall failed: mcp-gitea on pi', 'health', `tool-preinstall:mcp-gitea@${node.id}`],
     ]);
+    // A failed install on first use of a run (VM-166, runs/dispatch.ts) is resolved by the pass that installs it too.
+    const firstUse = db.repos.inbox.create({
+      type: 'health',
+      title: 'Installing mcp-gitea failed on pi',
+      dedup_key: `tool-install:mcp-gitea@${node.id}`,
+      created_by: 'system',
+    });
     // A later pass that installs it resolves the failure item (task 465).
     gitea = true;
     await runner({
@@ -116,9 +123,13 @@ describe('seed catalog in the preinstall job (task 296)', () => {
       signal: new AbortController().signal,
     } as never);
     expect(db.repos.inbox.list({ status: 'open' })).toEqual([]);
-    expect(db.repos.inbox.list({ status: 'resolved' }).map((i) => i.title)).toEqual([
-      'Tool preinstall failed: mcp-gitea on pi',
-    ]);
+    expect(
+      db.repos.inbox
+        .list({ status: 'resolved' })
+        .map((i) => i.title)
+        .sort(),
+    ).toEqual(['Installing mcp-gitea failed on pi', 'Tool preinstall failed: mcp-gitea on pi']);
+    expect(db.repos.inbox.get(firstUse.id)?.context).toMatch(/Recovered after .*: the preinstall installed mcp-gitea/);
     db.close();
   });
 });

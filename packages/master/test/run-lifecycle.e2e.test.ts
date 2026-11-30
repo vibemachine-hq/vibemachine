@@ -450,6 +450,7 @@ describe('provider CLI on first use (task 259)', () => {
       t.db.repos.inbox.list({ status: 'open' }).filter((i) => i.title === 'Installing codex failed on pi');
     expect(items()).toHaveLength(1);
     expect(items()[0]!.context).toContain('vibem tool update codex --node pi');
+    expect(items()[0]).toMatchObject({ type: 'health', dedup_key: `tool-install:codex@${t.node.id}` });
     await runOnce();
     expect(items()).toHaveLength(1);
   });
