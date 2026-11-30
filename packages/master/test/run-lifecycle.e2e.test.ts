@@ -904,7 +904,7 @@ describe('interactive sessions (task 360)', () => {
       .map((x) => x.scope);
     expect(scopes).toEqual(['controller:global']);
     expect(env.VIBEM_PROJECT).toBeUndefined();
-    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts,projects,nodes');
+    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts,projects,nodes,doctor');
     // The global harness: proposal → owner OK → setup.
     expect(JSON.stringify([spec.stdin, spec.argv, spec.files])).toContain('# Global controller');
     // With its token it creates projects (after the owner's OK) and works in any of them.
