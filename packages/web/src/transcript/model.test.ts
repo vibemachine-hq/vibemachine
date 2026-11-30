@@ -12,6 +12,7 @@ import {
   emptyFacts,
   foldRaw,
   resultSummary,
+  sessionCommandsOf,
   statsOf,
   toolArgs,
   toolLabel,
@@ -461,5 +462,20 @@ describe('context compaction (task VM-77)', () => {
       postTokens: null,
     } as Block;
     expect(withCompactionState([owner, done], true).map((b) => b.type)).toEqual(['owner', 'compaction']);
+  });
+});
+
+describe('session commands (task VM-80)', () => {
+  it("keeps the session event's slash commands; the latest listing wins", () => {
+    const items: TranscriptItem[] = [
+      { seq: 1, at: AT, events: [{ kind: 'session', sessionId: 's1', commands: ['review', 'design'] }] },
+      { seq: 2, at: AT, events: [{ kind: 'text', text: 'hi' }] },
+      { seq: 3, at: AT, events: [{ kind: 'session', sessionId: 's1', commands: ['review', 7, ''] }] },
+      { seq: 4, at: AT, events: [{ kind: 'session', sessionId: 's1' }] },
+    ] as TranscriptItem[];
+    const blocks = buildBlocks(items);
+    expect(sessionCommandsOf(blocks)).toEqual(['review']);
+    expect(sessionCommandsOf(buildBlocks(items.slice(0, 2)))).toEqual(['review', 'design']);
+    expect(sessionCommandsOf([])).toEqual([]);
   });
 });

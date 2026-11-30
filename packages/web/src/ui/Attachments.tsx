@@ -6,7 +6,7 @@
  */
 import type { MessageAttachment } from '@vibem/shared';
 import { FileText, ImagePlus, Paperclip, X } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
 import {
   DEFAULT_ATTACHMENT_LIMITS,
   draftsProblem,
@@ -34,6 +34,10 @@ export interface ComposerAttachments {
   payload(): MessageAttachment[];
   /** For the composer's textarea/input: pasted files become attachments, pasted text stays text. */
   onPaste(e: ClipboardEvent): void;
+  /** Opens the file picker (the paperclip) of the composer's buttons; false when none is shown (`/attach`, VM-80). */
+  pickFiles(): boolean;
+  /** The composer's `AttachButtons` register their picker here. */
+  setPicker(open: (() => void) | null): void;
   /** A file is dragged over the composer. */
   dragging: boolean;
   /** Spread on the composer's container. */
@@ -56,6 +60,10 @@ export function useComposerAttachments(): ComposerAttachments {
   const [pending, setPending] = useState(0);
   const [dragging, setDragging] = useState(false);
   const depth = useRef(0);
+  const picker = useRef<(() => void) | null>(null);
+  const setPicker = useCallback((open: (() => void) | null) => {
+    picker.current = open;
+  }, []);
 
   const add = useCallback(
     async (files: readonly File[], pasted = false) => {
@@ -97,6 +105,12 @@ export function useComposerAttachments(): ComposerAttachments {
       e.preventDefault();
       void add(files, true);
     },
+    pickFiles: () => {
+      if (!picker.current) return false;
+      picker.current();
+      return true;
+    },
+    setPicker,
     dragging,
     dropProps: {
       onDragEnter: (e) => {
@@ -142,6 +156,13 @@ export function AttachButtons({
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
   const pick = (input: HTMLInputElement | null) => input?.click();
+  // `/attach` in the composer opens the same picker (task VM-80).
+  const { setPicker } = att;
+  useEffect(() => {
+    if (disabled) return;
+    setPicker(() => files.current?.click());
+    return () => setPicker(null);
+  }, [setPicker, disabled]);
   const onChange = (e: { currentTarget: HTMLInputElement }) => {
     const list = [...(e.currentTarget.files ?? [])];
     e.currentTarget.value = '';

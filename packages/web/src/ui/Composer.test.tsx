@@ -4,7 +4,8 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ComposerAttachments } from './Attachments.js';
-import { Composer, ComposerChip, composerHint, composerReady } from './Composer.js';
+import { Composer, ComposerChip, composerHint, composerReady, slashKey } from './Composer.js';
+import type { SlashCommand } from './slash.js';
 
 const att = (over: Partial<ComposerAttachments> = {}): ComposerAttachments =>
   ({
@@ -100,5 +101,58 @@ describe('Composer (task VM-70)', () => {
     expect(accent).toContain('aria-label="Steer"');
     expect(accent.replace(/<!-- -->/g, '')).toContain('Delivered at the next turn · Enter sends');
     expect(accent).not.toContain('paste or drop');
+  });
+});
+
+describe('Composer slash commands (task VM-80)', () => {
+  const k = (key: string, mods: Partial<Record<'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey', boolean>> = {}) => ({
+    key,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    ...mods,
+  });
+
+  it('arrows move (wrapping), Enter/Tab pick, Esc closes, other keys stay with the composer', () => {
+    expect(slashKey(k('ArrowDown'), 3, 2)).toEqual({ move: 0 });
+    expect(slashKey(k('ArrowUp'), 3, 0)).toEqual({ move: 2 });
+    expect(slashKey(k('Enter'), 3, 1)).toBe('pick');
+    expect(slashKey(k('Tab'), 3, 1)).toBe('pick');
+    expect(slashKey(k('Escape'), 3, 1)).toBe('close');
+    expect(slashKey(k('Enter', { shiftKey: true }), 3, 1)).toBeNull();
+    expect(slashKey(k('a'), 3, 1)).toBeNull();
+    expect(slashKey({ ...k('Enter'), isComposing: true }, 3, 1)).toBeNull();
+    expect(slashKey(k('Enter'), 0, 0)).toBeNull();
+  });
+
+  const commands: SlashCommand[] = [
+    { name: 'help', description: 'List the commands', source: 'builtin' },
+    { name: 'model', args: '[model]', description: 'Change the model', source: 'builtin' },
+    { name: 'fresh', description: 'Fresh context', source: 'builtin', unavailable: 'no session yet' },
+    { name: 'review', description: 'Sent to the agent', source: 'agent' },
+  ];
+
+  it("'/' opens the list above the box: name, hint, description, agent tag, unavailable dimmed", () => {
+    const out = html(<Composer value="/" onChange={() => {}} onSend={() => {}} commands={commands} />);
+    expect(out).toContain('role="listbox"');
+    expect(out).toContain('aria-expanded="true"');
+    expect(out.match(/role="option"/g)).toHaveLength(4);
+    expect(out).toContain('/model');
+    expect(out).toContain('[model]');
+    expect(out).toContain('Fresh context — no session yet');
+    expect(out).toContain('aria-disabled="true"');
+    expect(out).toContain('>agent<');
+  });
+
+  it('filters as you type; closes after a space, without matches and without commands', () => {
+    const typed = html(<Composer value="/mo" onChange={() => {}} onSend={() => {}} commands={commands} />);
+    expect(typed.match(/role="option"/g)).toHaveLength(1);
+    for (const value of ['/model ', '/zzz', 'hello']) {
+      expect(html(<Composer value={value} onChange={() => {}} onSend={() => {}} commands={commands} />)).not.toContain(
+        'role="listbox"',
+      );
+    }
+    expect(html(<Composer value="/" onChange={() => {}} onSend={() => {}} />)).not.toContain('role="listbox"');
   });
 });

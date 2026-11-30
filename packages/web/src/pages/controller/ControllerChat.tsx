@@ -3,7 +3,9 @@
  * state, its transcript as a chat (the owner's messages from `run.input` events merged in by time, tool calls
  * collapsed — the run transcript components) and a message box. A message starts a session, goes into the running
  * one or resumes an idle one (`POST …/controller`). Refresh (task 78) ends the session after a summary; the next message
- * starts a fresh one that gets the summary.
+ * starts a fresh one that gets the summary. Slash commands (task VM-80): `/help`, `/status`, `/fresh`, `/compact`,
+ * `/stop`, `/model`, `/effort`, `/attach` call the view's actions; their results are local system lines at the end of
+ * the chat, never messages to the agent. Any other `/something` goes to the agent as text.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshThreshold, type ActivityEvent, type MessageAttachment, type Node, type Run } from '@vibem/shared';
@@ -11,7 +13,13 @@ import { FoldVertical, Loader2, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
-import { buildBlocks, compactionsOf, withCompactionState, type Compaction } from '../../transcript/model.js';
+import {
+  buildBlocks,
+  compactionsOf,
+  sessionCommandsOf,
+  withCompactionState,
+  type Compaction,
+} from '../../transcript/model.js';
 import { inputsKey, mergeByTime, ownerBlocks } from '../../transcript/owner.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
 import { Note, Pill, StatusPill } from '../../ui/kit.js';
@@ -22,6 +30,8 @@ import { EarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
 import { useComposerAttachments } from '../../ui/Attachments.js';
+import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
+import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 
 export interface ControllerChatProps {
   /** Query key of the session (`GET …/controller`). */
@@ -230,13 +240,117 @@ export function ControllerChat({
   });
   // Claude compacts in place; other providers cannot (task VM-79), Fresh context is their way.
   const canCompact = Boolean(compact) && open && run?.provider === 'claude';
-  // The composer checks text, attachments and busy state before it calls this (task VM-70). `/compact [what to keep]`
-  // is the Compact action (task VM-79), not a message.
+
+  // Slash commands (task VM-80): the registry of this view, the session's own commands and the system lines.
+  const [agentCommands, setAgentCommands] = useState<string[]>([]);
+  const onCommands = useCallback(
+    (c: string[]) => setAgentCommands((p) => (p.length === c.length && p.every((x, i) => x === c[i]) ? p : c)),
+    [],
+  );
+  const [lines, setLines] = useState<SystemLine[]>([]);
+  const say_ = (command: string, body: string[], tone: SystemLine['tone'] = 'info') => {
+    setLines((p) => [...p.slice(-19), { id: `${Date.now()}-${p.length}`, command, body, tone }]);
+    scroll.jump();
+  };
+  const [confirmStop, setConfirmStop] = useState(false);
+  const doStop = useMutation({
+    mutationFn: () => api.ops.stopRun({ params: { id: run!.id }, body: {} }) as Promise<Run>,
+    onSuccess: (r) => {
+      setConfirmStop(false);
+      qc.setQueryData(queryKey, r);
+      void qc.invalidateQueries({ queryKey });
+      say_('/stop', ['Stopping the session — your next message starts a new one.']);
+    },
+  });
+  const chat = Boolean(end);
+  const configProject = run?.project_id ?? projectId ?? null;
+  const builtins = useMemo<SlashCommand[]>(
+    () =>
+      builtinCommands({
+        open,
+        chat,
+        hasRun: Boolean(run),
+        refresh: Boolean(refresh),
+        compact: Boolean(compact),
+        canCompact,
+        provider: run?.provider ?? null,
+        configProject,
+        attach: !closed,
+      }),
+    [open, chat, run, refresh, compact, canCompact, configProject, closed],
+  );
+  const commands = useMemo(() => slashRegistry(builtins, agentCommands), [builtins, agentCommands]);
+  const setConfig = async (key: 'model' | 'effort', value: string | null) => {
+    await api.ops.patchProjectConfig({
+      params: { id: configProject! },
+      body: { controller: { [key]: value } } as never,
+    });
+    void qc.invalidateQueries({ queryKey: ['projects', configProject, 'config'] });
+    void qc.invalidateQueries({ queryKey: ['config'] });
+  };
+  const runCommand = (c: SlashCommand, args: string) => {
+    const name = `/${c.name}`;
+    if (c.unavailable) {
+      say_(name, [`Not available: ${c.unavailable}.`], 'error');
+      return;
+    }
+    switch (c.name) {
+      case 'help':
+        say_(name, [
+          ...helpLines(commands),
+          'Any other /command goes to the agent as text (provider commands and skills).',
+        ]);
+        return;
+      case 'status':
+        void statusLines(run, {
+          used,
+          window: meter.window,
+          threshold: meter.threshold,
+          compacted: compaction?.count ?? 0,
+        }).then((body) => say_(name, body));
+        return;
+      case 'fresh':
+        setConfirmRefresh(true);
+        say_(name, ['Fresh context: confirm in the dialog.']);
+        return;
+      case 'compact':
+        doCompact.mutate(args, {
+          onSuccess: () =>
+            say_(name, [`Compacting in place${args ? ` — keeping: ${args}` : ''}. The session goes on afterwards.`]),
+          onError: (err) => say_(name, [errorMessage(err)], 'error'),
+        });
+        return;
+      case 'stop':
+        if (chat) setConfirmEnd(true);
+        else setConfirmStop(true);
+        say_(name, ['Confirm in the dialog.']);
+        return;
+      case 'model':
+      case 'effort': {
+        const r = settingCommand(c.name, args, { run, chat });
+        if (r.kind === 'show' || r.kind === 'error') {
+          say_(name, r.body, r.kind === 'error' ? 'error' : 'info');
+          return;
+        }
+        setConfig(c.name, r.value).then(
+          () => say_(name, r.body),
+          (err) => say_(name, [errorMessage(err)], 'error'),
+        );
+        return;
+      }
+      case 'attach':
+        if (!att.pickFiles()) say_(name, ['No file picker here right now.'], 'error');
+        return;
+    }
+  };
+  // The composer checks text, attachments and busy state before it calls this (task VM-70). A built-in command runs
+  // here (task VM-80); anything else — also an unknown `/something` — goes to the agent unchanged.
   const submit = () => {
     const t = text.trim();
-    const slash = /^\/compact(?:\s+([\s\S]*))?$/.exec(t);
-    if (slash && compact && run && open && att.payload().length === 0) {
-      doCompact.mutate(slash[1]?.trim() ?? '');
+    const builtin = builtinOf(commands, t);
+    if (builtin) {
+      setText('');
+      runCommand(builtin.command, builtin.args);
       return;
     }
     say.mutate({ text: t, attachments: att.payload() });
@@ -369,6 +483,24 @@ export function ControllerChat({
           {doEnd.error ? <p className="mt-2 text-red">{errorMessage(doEnd.error)}</p> : null}
         </Dialog>
       ) : null}
+      {confirmStop ? (
+        <Dialog
+          title="Stop this session?"
+          onClose={() => setConfirmStop(false)}
+          actions={
+            <>
+              <Button onClick={() => setConfirmStop(false)}>Keep session</Button>
+              <Button kind="primary" disabled={doStop.isPending} onClick={() => doStop.mutate()}>
+                Stop session
+              </Button>
+            </>
+          }
+        >
+          The session stops now, without a summary. Your next message starts a new session (Fresh context instead writes
+          a summary first).
+          {doStop.error ? <p className="mt-2 text-red">{errorMessage(doStop.error)}</p> : null}
+        </Dialog>
+      ) : null}
       {confirmRefresh ? (
         <Dialog
           title="Start with fresh context?"
@@ -403,7 +535,13 @@ export function ControllerChat({
             />
           ) : null}
           {run ? (
-            <ChatTranscript run={run} onCount={setCount} onCompaction={setCompaction} toolbarIn={toolbarIn} />
+            <ChatTranscript
+              run={run}
+              onCount={setCount}
+              onCompaction={setCompaction}
+              onCommands={onCommands}
+              toolbarIn={toolbarIn}
+            />
           ) : refreshedFrom && history ? null : (
             <div className="px-4 py-6 text-[13px] text-tx2">{intro}</div>
           )}
@@ -413,6 +551,7 @@ export function ControllerChat({
               <PendingDivider label="Writing summary… then a fresh session starts" since={refreshStarted} />
             </div>
           ) : null}
+          <SystemLines lines={lines} />
         </div>
       )}
       {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
@@ -434,6 +573,8 @@ export function ControllerChat({
           onChange={setText}
           onSend={submit}
           att={att}
+          commands={commands}
+          onCommand={(c) => runCommand(c, '')}
           busy={say.isPending || starting}
           closed={closed}
           placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
@@ -602,11 +743,14 @@ function ChatTranscript({
   run,
   onCount,
   onCompaction,
+  onCommands,
   toolbarIn,
 }: {
   run: Run;
   onCount?: (n: number) => void;
   onCompaction?: (c: Compaction) => void;
+  /** The session's own slash commands (task VM-80). */
+  onCommands?: (commands: string[]) => void;
   /** The chat's status bar slot for filters and stats (task VM-76); earlier sessions keep theirs inline. */
   toolbarIn?: HTMLElement | null;
 }) {
@@ -625,6 +769,8 @@ function ChatTranscript({
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);
   useEffect(() => onCompaction?.(compaction), [compaction, onCompaction]);
+  const commands = useMemo(() => sessionCommandsOf(blocks), [blocks]);
+  useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
     <div className="px-2 py-2">
       {blocks.length === 0 && !snap.loading ? (

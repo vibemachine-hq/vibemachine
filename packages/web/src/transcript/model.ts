@@ -112,7 +112,15 @@ export type Block =
       /** Images and files sent with the message (task 537). */
       attachments?: OwnerAttachment[];
     }
-  | { type: 'session'; key: string; seq: number; at: string; sessionId: string }
+  | {
+      type: 'session';
+      key: string;
+      seq: number;
+      at: string;
+      sessionId: string;
+      /** The session's slash commands and skills (Claude `init.slash_commands`, task VM-80). */
+      commands?: string[];
+    }
   /**
    * Context compaction (task VM-77): `compacting` while the CLI summarises the context (`failed` when the turn ended
    * without a boundary), replaced by `compaction` once done: trigger, size before, and the next turn's prompt size
@@ -454,7 +462,14 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           });
           return;
         case 'session':
-          out.push({ type: 'session', ...base, sessionId: str(ev.sessionId) });
+          out.push({
+            type: 'session',
+            ...base,
+            sessionId: str(ev.sessionId),
+            ...(Array.isArray(ev.commands)
+              ? { commands: ev.commands.filter((c): c is string => typeof c === 'string' && c.length > 0) }
+              : {}),
+          });
           return;
         case 'compacting':
           if (pending < 0) {
@@ -553,6 +568,15 @@ export function compactionsOf(blocks: readonly Block[]): Compaction {
     } else if (b.type === 'compacting') pendingSince = b.failed ? null : b.at;
   }
   return { count, pendingSince };
+}
+
+/** The provider's own slash commands of a session (task VM-80): the latest session event that lists them. */
+export function sessionCommandsOf(blocks: readonly Block[]): string[] {
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i]!;
+    if (b.type === 'session' && b.commands?.length) return b.commands;
+  }
+  return [];
 }
 
 export interface TranscriptStats {

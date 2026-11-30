@@ -3,12 +3,23 @@
  * steer and takeover. One rounded box: the text on top, a toolbar inside the box under it — attach file / add image and
  * context chips on the left, the model chip and a square send icon button on the right — and the key hint centered
  * under the box. The focus ring belongs to the box, not the textarea. Keys (task 529) and paste/drop/pickers (task 537)
- * behave as before: `useComposerKeys` and `ComposerAttachments`.
+ * behave as before: `useComposerKeys` and `ComposerAttachments`. Slash commands (task VM-80): with `commands`, a `/` at
+ * the start of the message opens an autocomplete list above the box (`SlashMenu`).
  */
 import { Send } from 'lucide-react';
-import { useRef, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { AttachButtons, AttachmentTray, DropOverlay, type ComposerAttachments } from './Attachments.js';
 import { useComposerKeys } from './composer.js';
+import { filterSlash, pickAction, slashQuery, type SlashCommand } from './slash.js';
 
 export interface ComposerProps {
   value: string;
@@ -39,6 +50,33 @@ export interface ComposerProps {
   /** A failed send, in red under the box. */
   error?: ReactNode;
   className?: string;
+  /** Slash commands of the view (task VM-80): typing `/` at the start lists them. */
+  commands?: readonly SlashCommand[] | undefined;
+  /** A built-in without arguments picked in the list: run it (the text is cleared first). */
+  onCommand?: ((command: SlashCommand) => void) | undefined;
+}
+
+/** What a key does while the slash list is open (task VM-80); null = the composer's own handling. */
+export function slashKey(
+  e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'> & { isComposing?: boolean },
+  count: number,
+  active: number,
+): { move: number } | 'pick' | 'close' | null {
+  if (e.isComposing || count === 0) return null;
+  switch (e.key) {
+    case 'ArrowDown':
+      return { move: (active + 1) % count };
+    case 'ArrowUp':
+      return { move: (active - 1 + count) % count };
+    case 'Tab':
+      return e.shiftKey || e.ctrlKey || e.metaKey || e.altKey ? null : 'pick';
+    case 'Enter':
+      return e.shiftKey || e.ctrlKey || e.metaKey || e.altKey ? null : 'pick';
+    case 'Escape':
+      return 'close';
+    default:
+      return null;
+  }
 }
 
 /** Whether a composer may send now: some text or an attachment, nothing being prepared or over the limits. */
@@ -77,6 +115,8 @@ export function Composer({
   note,
   error,
   className = '',
+  commands,
+  onCommand,
 }: ComposerProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const ready = composerReady({ text: value, att, busy, closed });
@@ -84,6 +124,35 @@ export function Composer({
     if (ready) onSend();
   };
   const keys = useComposerKeys(send, onChange);
+  // Slash commands (task VM-80): the list is open while the text is `/` plus a name, until Esc for this text.
+  const listId = useId();
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const query = commands && !closed ? slashQuery(value) : null;
+  const matches = query === null || dismissed === value ? [] : filterSlash(commands ?? [], query);
+  const menuOpen = matches.length > 0;
+  useEffect(() => setActive(0), [query]);
+  const pick = (c: SlashCommand) => {
+    const action = pickAction(c);
+    if (action.run) {
+      onChange('');
+      onCommand?.(c);
+    } else onChange(action.text);
+    area.current?.focus();
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (menuOpen) {
+      const action = slashKey({ ...e, isComposing: e.nativeEvent.isComposing }, matches.length, active);
+      if (action) {
+        e.preventDefault();
+        if (action === 'pick') pick(matches[Math.min(active, matches.length - 1)]!);
+        else if (action === 'close') setDismissed(value);
+        else setActive(action.move);
+        return;
+      }
+    }
+    keys.onKeyDown(e);
+  };
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     send();
@@ -103,6 +172,7 @@ export function Composer({
       {...(pickers ? att.dropProps : {})}
     >
       {pickers ? <DropOverlay att={att} /> : null}
+      {menuOpen ? <SlashMenu id={listId} commands={matches} active={active} onHover={setActive} onPick={pick} /> : null}
       <div
         data-testid="composer-box"
         onMouseDown={focusText}
@@ -123,7 +193,16 @@ export function Composer({
           value={value}
           placeholder={placeholder}
           onChange={(e) => onChange(e.target.value)}
-          onKeyDown={keys.onKeyDown}
+          onKeyDown={onKeyDown}
+          {...(commands
+            ? {
+                role: 'combobox',
+                'aria-autocomplete': 'list' as const,
+                'aria-expanded': menuOpen,
+                'aria-controls': listId,
+                ...(menuOpen ? { 'aria-activedescendant': `${listId}-${active}` } : {}),
+              }
+            : {})}
           onPaste={pickers ? att.onPaste : undefined}
         />
         <div className="flex min-w-0 items-center gap-1 px-1.5 pb-1.5" onMouseDown={focusText}>
@@ -176,5 +255,64 @@ export function ComposerChip({
     >
       <span className="truncate">{children}</span>
     </span>
+  );
+}
+
+/**
+ * The slash command list (task VM-80) above the composer box: name, argument hint, one-line description; agent commands
+ * carry an `agent` tag, unavailable ones are dimmed with the reason. Mouse: hover marks, click picks (the textarea
+ * keeps the focus).
+ */
+export function SlashMenu({
+  id,
+  commands,
+  active,
+  onHover,
+  onPick,
+}: {
+  id: string;
+  commands: readonly SlashCommand[];
+  active: number;
+  onHover: (i: number) => void;
+  onPick: (c: SlashCommand) => void;
+}) {
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [active]);
+  return (
+    <ul
+      ref={list}
+      id={id}
+      role="listbox"
+      aria-label="Commands"
+      data-testid="slash-menu"
+      className="absolute right-4 bottom-full left-4 z-30 mb-1 max-h-[min(320px,45dvh)] overflow-y-auto rounded-lg border border-bd bg-s1 py-1 shadow-xl max-md:right-2 max-md:left-2"
+    >
+      {commands.map((c, i) => (
+        <li
+          key={`${c.source}:${c.name}`}
+          id={`${id}-${i}`}
+          data-index={i}
+          role="option"
+          aria-selected={i === active}
+          aria-disabled={c.unavailable ? true : undefined}
+          title={c.unavailable ? `Unavailable: ${c.unavailable}` : c.description}
+          onMouseDown={(e) => e.preventDefault()}
+          onMouseEnter={() => onHover(i)}
+          onClick={() => onPick(c)}
+          className={`flex min-w-0 cursor-pointer items-baseline gap-2 px-3 py-1.5 text-[12px] max-md:py-2.5 ${i === active ? 'bg-s3' : ''} ${c.unavailable ? 'opacity-55' : ''}`}
+        >
+          <span className="shrink-0 font-mono text-[12px] text-tx">{`/${c.name}`}</span>
+          {c.args ? <span className="shrink-0 font-mono text-[11px] text-tx3 max-md:hidden">{c.args}</span> : null}
+          <span className="min-w-0 flex-1 truncate text-tx2">
+            {c.unavailable ? `${c.description} — ${c.unavailable}` : c.description}
+          </span>
+          {c.source === 'agent' ? (
+            <span className="shrink-0 rounded border border-bd px-1 font-mono text-[10px] text-tx3">agent</span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }
