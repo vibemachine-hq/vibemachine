@@ -1408,3 +1408,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   archive. Muting resolves the item — the owner has seen it and does not want it back for that period — and the
   helper raises nothing for the key meanwhile (no item, no push); when the mute ends a still-failing check opens a new
   episode. The master-down watchdog on nodes ignores routes and mutes (it alerts when the master cannot).
+- **2026-11-30 — Pause points instead of gate tasks; a paused project gives runs no new task (task VM-95).** The
+  owner's opt-in pause after chosen tasks or a milestone is a stored pause point checked on task and milestone events,
+  not a gate task every new task must depend on. Firing reuses the existing project pause (no new status) and asks
+  with a plain question whose "Resume now" answer resumes; `focus` narrows `task next` while the point is pending.
+  Runs of a paused project now get 409 `project_paused` for tasks they have not claimed (before, a running run kept
+  taking tasks after a pause). Tasks that are cancelled count as reached; a milestone without tasks never fires.
