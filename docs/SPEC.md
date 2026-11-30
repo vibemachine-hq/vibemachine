@@ -183,6 +183,13 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
+  Implemented (task VM-4): the node sweep (every 10 s) hands nodes whose last heartbeat is older than
+  `NODE_LOST_AFTER_MS` (10 min) to the dispatcher, which ends their queued/starting/running runs `lost` ("node <name>
+  unreachable for N min; the session is gone"), controller/chat sessions included (an idle resume would need the
+  missing node). Ending releases their tasks (§4.3 released tasks), so the scheduler continues them on another node,
+  which clones the workspace from the git remote (work the lost session did not push stays on the dead node). A node
+  that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
+  runs never work one task.
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
   cordoned, UI offers "update node".
 - **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an

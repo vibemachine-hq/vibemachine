@@ -37,6 +37,7 @@ import {
   ScriptRunResult,
   NODE_HELLO_TIMEOUT_MS,
   NODE_JOIN_TOKEN_TTL_S,
+  NODE_LOST_AFTER_MS,
   NODE_UNREACHABLE_AFTER_MS,
   NODE_WS_CLOSE,
   NodeResourceSettings,
@@ -107,6 +108,8 @@ export interface NodeServiceOptions {
   unreachableAfterMs?: number;
   helloTimeoutMs?: number;
   heartbeatIntervalMs?: number;
+  /** Grace before an unreachable node's runs are lost (default {@link NODE_LOST_AFTER_MS}, task VM-4). */
+  lostAfterMs?: number;
   /**
    * Session secrets for `secrets.request` (protocol 5, task 214): the env of a run of this node, or a thrown
    * `HttpError` whose code is sent back (`not_found`, `forbidden`, `insecure`). Without it requests are refused.
@@ -247,6 +250,8 @@ export class NodeService {
         step?(nodeId: string, msg: NodeRunStepMessage): void;
         /** The node's live sessions at (re)connect: its other active runs are lost (task 269). */
         lost(nodeId: string, activeRuns: readonly string[]): void;
+        /** The node has been unreachable past {@link NODE_LOST_AFTER_MS}: its active runs are lost (task VM-4). */
+        unreachable?(node: Node, minutes: number): void;
       }
     | undefined;
 
@@ -1570,7 +1575,30 @@ export class NodeService {
         this.publish('node.status', updated, `node ${node.name} is unreachable (no heartbeat)`);
       }
     }
+    this.sweepLost();
     return changed;
+  }
+
+  /**
+   * Nodes unreachable for longer than the grace (default {@link NODE_LOST_AFTER_MS}, task VM-4): their active runs
+   * are given up (the dispatcher ends them `lost`, which releases their tasks). Called every sweep; the dispatcher
+   * only acts on runs still active, so repeats are free.
+   */
+  private sweepLost(): void {
+    const report = this.runReports?.unreachable;
+    if (!report) return;
+    const grace = this.opts.lostAfterMs ?? NODE_LOST_AFTER_MS;
+    for (const node of this.repos.nodes.list()) {
+      if (node.status !== 'unreachable' || this.connected(node.id)) continue;
+      // Without any heartbeat it never ran anything (runs are placed on connected nodes only).
+      const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : NaN;
+      if (!Number.isFinite(at) || this.now() - at <= grace) continue;
+      try {
+        report(node, Math.round((this.now() - at) / 60_000));
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    }
   }
 
   start(): void {

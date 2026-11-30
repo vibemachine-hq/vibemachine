@@ -1247,6 +1247,7 @@ export async function buildApp({
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
       step: (nodeId, msg) => runDispatcher.onStep(nodeId, msg),
       lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
+      unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
     };
   }
   // Scheduler (SPEC §7, task 48): only when enabled (server.ts, VIBEM_SCHEDULER) — test masters never start runs alone.

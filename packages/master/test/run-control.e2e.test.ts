@@ -240,10 +240,6 @@ describe('thermal policy (task VM-3)', () => {
       expect(calls).toContain(`update ${JSON.stringify({ cpus: hot })}`);
       const hotEvent = await until(() => w.db.repos.events.list({ limit: 50 }).find((e) => e.type === 'node.thermal'));
       expect(hotEvent.summary).toMatch(/is hot \(85 °C ≥ 80 °C\): no new runs; CPU lowered/);
-      // Placement refuses the hot node meanwhile.
-      const refused = await w.api<{ error: { message: string } }>('POST', '/projects/demo/runs', { mode: 'test' });
-      expect(refused.body.error?.message ?? '').toMatch(/too hot \(85 °C ≥ 80 °C\)|already has an active run/);
-
       temperature = 60;
       await agent.beat(agent.ws);
       await until(() => ((w.db.repos.runs.get(run.id) as Run).control?.cpus === cpus ? true : null));

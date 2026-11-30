@@ -1018,3 +1018,60 @@ describe('interactive sessions (task 360)', () => {
     expect((await t.call('POST', `/runs/${started.body.id}/stop`)).status).toBe(200);
   }, 30_000);
 });
+
+describe('node failure recovery (task VM-4)', () => {
+  it(
+    'pulling the plug: after the grace the run is lost and its task ready with the handoff; a node that comes back stops the session',
+    { timeout: 30_000 },
+    async () => {
+      const t = await setup();
+      const task = t.db.repos.tasks.create({
+        project_id: t.project.id,
+        key: 'DEMO-1',
+        title: 'Add a greeting',
+      } as never);
+      t.db.repos.tasks.update(task.id, { handoff: 'half way: greeting added, test missing' } as never);
+      t.runtime.script({ hang: true });
+      const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev', task: task.id });
+      expect(started.status).toBe(201);
+      await until(() => t.db.repos.runs.get(started.body.id)?.status === 'running');
+      // The agent took the task (`vibem task start`).
+      t.db.repos.tasks.update(task.id, { status: 'in_progress' } as never);
+
+      // Unplug: no more heartbeats; the sweep marks the node unreachable, but its run waits out the grace.
+      t.agent.stop();
+      const beat = (minutesAgo: number) => {
+        const hb = t.db.repos.nodes.get(t.node.id)!.last_heartbeat!;
+        t.db.repos.nodes.recordHeartbeat(t.node.id, {
+          ...hb,
+          at: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+        });
+      };
+      beat(2);
+      await until(() => (t.app.nodes!.sweep(), t.db.repos.nodes.get(t.node.id)!.status === 'unreachable'));
+      expect(t.db.repos.runs.get(started.body.id)!.status).toBe('running');
+
+      beat(11);
+      // (The master notices the closed socket a moment after the agent stopped.)
+      await until(() => (t.app.nodes!.sweep(), t.db.repos.runs.get(started.body.id)!.status === 'lost'));
+      const lost = t.db.repos.runs.get(started.body.id)!;
+      expect(lost.status).toBe('lost');
+      expect(lost.reason).toMatch(/^node pi unreachable for 11 min; the session is gone/);
+      // The task goes back to ready with its handoff, so the scheduler continues it on a node that is up.
+      const released = t.db.repos.tasks.get(task.id)!;
+      expect(released.status).toBe('ready');
+      expect(released.handoff).toContain('half way: greeting added, test missing');
+      // Repeated sweeps change nothing.
+      t.app.nodes!.sweep();
+      expect(t.db.repos.runs.get(started.body.id)!.status).toBe('lost');
+
+      // The node comes back with the session still alive: the master stops it there.
+      const live = async () => (await t.runtime.list()).filter((i) => i.state !== 'exited').length;
+      expect(await live()).toBe(1); // still running on the node while it was away
+      t.agent.start();
+      const deadline = Date.now() + 8000;
+      while ((await live()) > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
+      expect(await live()).toBe(0);
+    },
+  );
+});
