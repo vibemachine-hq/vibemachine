@@ -17,6 +17,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { restrictFile } from '../fs-private.js';
+import { HealthItems } from '../inbox/health.js';
 import { runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 
 export interface DoctorServiceOptions {
@@ -118,29 +119,34 @@ export class DoctorService {
     return report;
   }
 
-  /** One inbox item per check that fails now and did not fail in the previous report. */
-  private raiseNewFailures(previous: DoctorReport | null, report: DoctorReport): void {
-    const repos = this.opts.repos;
-    if (!repos) return;
-    const failedBefore = new Set(previous?.checks.filter((c) => c.status === 'fail').map(checkKey) ?? []);
+  /**
+   * Health items (task VM-125): one `health` item per failing check and episode (urgent), kept open while the check
+   * fails; a check that passes again (or is gone from the report) resolves it with "recovered after <duration>".
+   */
+  private raiseNewFailures(_previous: DoctorReport | null, report: DoctorReport): void {
+    if (!this.opts.repos) return;
+    const health = new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: this.opts.deps.now });
+    const failing = new Set<string>();
     for (const c of report.checks) {
-      if (c.status !== 'fail' || failedBefore.has(checkKey(c))) continue;
+      if (c.status !== 'fail') continue;
+      const key = `doctor:${checkKey(c)}`;
+      failing.add(key);
       try {
-        const item = repos.inbox.create({
-          project_id: null,
-          type: 'node',
+        health.raise({
+          key,
           title: `Self-test: ${c.title}${c.node_name && !c.title.includes(c.node_name) ? ` (${c.node_name})` : ''} failed`,
-          context: `${c.detail}\n\nFix: ${c.fix ?? '—'}\n\nRe-run the self-test after fixing it: \`vibem doctor\`.`,
-          urgency: 'normal',
-          created_by: 'system',
-        });
-        this.opts.events?.publish({
-          type: 'inbox.created',
-          actor: 'system',
+          context: `${c.detail}\n\nFix: ${c.fix ?? '—'}\n\nRe-run the self-test after fixing it: \`vibem doctor\` (or Diagnose with controller). This item resolves itself when the check passes.`,
+          urgency: 'urgent',
           ...(c.node_id ? { node_id: c.node_id } : {}),
-          summary: item.title,
-          data: item as unknown as JsonObject,
         });
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    }
+    for (const item of health.openWith('doctor:')) {
+      if (failing.has(item.dedup_key!)) continue;
+      try {
+        health.resolve(item.dedup_key!, 'the self-test passes again');
       } catch (err) {
         this.opts.onError?.(err);
       }

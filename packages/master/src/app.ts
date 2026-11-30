@@ -239,6 +239,7 @@ import { registerVibemMcp } from './api/vibem-mcp.js';
 import { noNodeFits, runResources } from './runs/resources.js';
 import { RunLogService, runLogText } from './runs/run-log.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
+import { HealthItems } from './inbox/health.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
@@ -1247,13 +1248,13 @@ export async function buildApp({
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
-      // Runs that cannot start for a reason the owner must fix (task VM-117): one `blocked` inbox item per episode.
+      // Runs that cannot start for a reason the owner must fix (task VM-117): one `health` item per episode (VM-125).
       stuck: {
         raise: (project, reason, since) => {
-          const item = db.repos.inbox.create({
+          new HealthItems({ repos: db.repos, events: bus, now }).raise({
+            key: `placement:${project.id}`,
             project_id: project.id,
-            type: 'blocked',
-            title: `Runs cannot start in ${project.name}`.slice(0, 200),
+            title: `Runs cannot start in ${project.name}`,
             context: [
               `Since ${new Date(since).toISOString()} no run of ${project.name} could start:`,
               '',
@@ -1268,22 +1269,10 @@ export async function buildApp({
               'This item resolves itself when a run of the project starts.',
             ].join('\n'),
             urgency: 'urgent',
-            created_by: 'system',
-          });
-          bus?.publish({
-            type: 'inbox.created',
-            project_id: project.id,
-            actor: 'system',
-            summary: item.title,
-            data: item as unknown as JsonObject,
           });
         },
         resolve: (project) => {
-          for (const i of db.repos.inbox.list({ project_id: project.id, status: 'open' })) {
-            if (i.type === 'blocked' && i.created_by === 'system' && i.title.startsWith('Runs cannot start in ')) {
-              db.repos.inbox.update(i.id, { status: 'resolved' });
-            }
-          }
+          new HealthItems({ repos: db.repos, events: bus, now }).resolve(`placement:${project.id}`, 'a run started');
         },
       },
     });

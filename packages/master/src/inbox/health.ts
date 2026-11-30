@@ -1,0 +1,102 @@
+/**
+ * System health items (SPEC §17.37, task VM-125, owner decision 2026-11-29): when something becomes unavailable, code
+ * — never an LLM — raises an inbox item of type `health`; when it recovers, code resolves it with "recovered after
+ * <duration>". One open item per `dedup_key` (the episode), kept in the database so restarts neither duplicate nor
+ * forget it. Sessions may raise or enrich items through the same helper (same key → no duplicate).
+ */
+import type { InboxItem, JsonObject, Urgency } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+
+export interface HealthRaise {
+  /** What the item is about: `doctor:<check>@<node>`, `placement:<project id>`, … */
+  key: string;
+  title: string;
+  context: string;
+  urgency?: Urgency;
+  project_id?: string | null;
+  node_id?: string | null;
+  /** Who raises it (default `system`). */
+  by?: string;
+}
+
+export interface HealthItemsOptions {
+  repos: Pick<Repositories, 'inbox'>;
+  events?: Pick<EventBus, 'publish'> | undefined;
+  now?: () => number;
+}
+
+/** `4 min`, `3 h 12 min`, `2 days`. */
+export function durationText(ms: number): string {
+  const min = Math.max(1, Math.round(ms / 60_000));
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h} h${min % 60 ? ` ${min % 60} min` : ''}`;
+  return `${Math.round(h / 24)} days`;
+}
+
+export class HealthItems {
+  constructor(private readonly opts: HealthItemsOptions) {}
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  /** The open item of a key (the current episode), if any. */
+  open(key: string): InboxItem | undefined {
+    return this.opts.repos.inbox.list({ status: 'open', type: 'health' }).find((i) => i.dedup_key === key);
+  }
+
+  /** Open items whose key starts with `prefix`. */
+  openWith(prefix: string): InboxItem[] {
+    return this.opts.repos.inbox
+      .list({ status: 'open', type: 'health' })
+      .filter((i) => i.dedup_key?.startsWith(prefix));
+  }
+
+  /** Opens the episode's item, or returns the one already open (no duplicate, no new notification). */
+  raise(input: HealthRaise): { item: InboxItem; created: boolean } {
+    const existing = this.open(input.key);
+    if (existing) return { item: existing, created: false };
+    const item = this.opts.repos.inbox.create({
+      project_id: input.project_id ?? null,
+      type: 'health',
+      title: input.title.slice(0, 200),
+      context: input.context,
+      urgency: input.urgency ?? 'normal',
+      ...(input.node_id ? { node_id: input.node_id } : {}),
+      dedup_key: input.key,
+      created_by: input.by ?? 'system',
+    });
+    this.opts.events?.publish({
+      type: 'inbox.created',
+      actor: input.by ?? 'system',
+      ...(item.project_id ? { project_id: item.project_id } : {}),
+      ...(input.node_id ? { node_id: input.node_id } : {}),
+      summary: item.title,
+      data: item as unknown as JsonObject,
+    });
+    return { item, created: true };
+  }
+
+  /** Ends the episode: the open item is resolved with "recovered after <duration>" (null when none was open). */
+  resolve(key: string, note?: string): InboxItem | null {
+    const item = this.open(key);
+    if (!item) return null;
+    const after = durationText(this.now() - Date.parse(item.created_at));
+    const line = `Recovered after ${after}${note ? `: ${note}` : ''}.`;
+    const resolved =
+      this.opts.repos.inbox.update(item.id, {
+        status: 'resolved',
+        context: `${item.context}\n\n${line}`.slice(0, 65_536),
+      }) ?? item;
+    this.opts.events?.publish({
+      type: 'inbox.resolved',
+      actor: 'system',
+      ...(item.project_id ? { project_id: item.project_id } : {}),
+      summary: `${item.title} (recovered after ${after})`,
+      data: resolved as unknown as JsonObject,
+    });
+    return resolved;
+  }
+}

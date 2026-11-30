@@ -21,6 +21,8 @@ export const INBOX_TYPES = [
   'approval',
   'blocked',
   'owner_task',
+  /** System health (task VM-125): raised by code when something becomes unavailable, resolved on recovery. */
+  'health',
   'proposal',
   'limit',
   'node',
@@ -106,6 +108,11 @@ export const InboxItem = named(
      */
     account_id: Ulid.nullable().optional(),
     node_id: Ulid.nullable().optional(),
+    /**
+     * Health items (type `health`, task VM-125): what the item is about, e.g. `doctor:node.runtime@<node id>` or
+     * `placement:<project id>`; one open item per key (the episode), raised and resolved by code.
+     */
+    dedup_key: z.string().nullable().optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the

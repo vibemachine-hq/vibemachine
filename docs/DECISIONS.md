@@ -1327,3 +1327,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   never given out again. The release happens in the run's end transaction (no extra component to fail), plus a
   reconciliation for restarts/lost runs. It is a `task.updated` event (`action: released`) rather than a new event
   type; attempts count only for failed runs (a lost run or one the owner stopped is not the task's fault).
+- **2026-11-30 — Health items are code-owned episodes keyed in the database (task VM-125, part A).** The owner's
+  decision (inbox for everything, scripts first, no LLM needed) is implemented as an inbox type `health` and a
+  `dedup_key` column: an episode is "the open health item with this key", so a master restart neither duplicates nor
+  forgets it, and a session raising the same key gets the existing item. Self-test failures moved from type `node` to
+  `health` and now resolve themselves on recovery; `node` stays for join/provisioning results.

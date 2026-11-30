@@ -19,6 +19,8 @@ export interface InboxInput {
   /** Re-login items (task 555): the account and, for a node login, the node. */
   account_id?: string | null;
   node_id?: string | null;
+  /** Health items (task VM-125): one open item per key. */
+  dedup_key?: string | null;
   auto_resolve_after?: number | null;
   auto_resolve_at?: string | null;
   /** Default `owner`. */
@@ -56,6 +58,7 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           gate: input.gate ?? null,
           account_id: input.account_id ?? null,
           node_id: input.node_id ?? null,
+          dedup_key: input.dedup_key ?? null,
           status: 'open',
           auto_resolve_after: input.auto_resolve_after ?? null,
           auto_resolve_at: input.auto_resolve_at ?? null,

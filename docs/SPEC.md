@@ -327,7 +327,7 @@ done|reopened`.
 
 ### 4.5 Inbox item
 ```
-id, project_id (null = global), type (question|decision|approval|blocked|owner_task|proposal|limit|node),
+id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|limit|node),
 title, context (markdown), options [{key,label,description}], default_option, urgency (low|normal|urgent),
 blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired), answer {option,text,by,at},
 thread (messages), created_by, created_at
@@ -836,7 +836,7 @@ the run page's message box, `vibem run say`) resume the same provider session in
   limits no online node's per-run max fits is refused (422 `no_node_fits`) unless forced (`?force=1`, warning in the
   answer). When the scheduler is refused for 10 minutes for a reason the owner must fix (run limits above a node's
   per-run max, missing labels or runtime, no usable account — not busy nodes or full slots), it raises one urgent
-  `blocked` inbox item "Runs cannot start in <project>" with the reason and a fix, resolved when a run of the project
+  `health` inbox item "Runs cannot start in <project>" with the reason and a fix, resolved when a run of the project
   starts; `GET /scheduler` marks the project with `cannot_start {reason, since}` and the project header shows a banner.
 
 ## 8. Placement
@@ -2303,6 +2303,14 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`).
   \`vibem-master doctor --fix\` makes the data dir private again (go-rwx), lists the remaining problems with their hints
   and re-runs the checks.
+
+- **Health items** (task VM-125, part A): inbox type `health` ("System health"), raised and resolved by code — never by
+  an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,
+  stored on the item), `raise` returns the open one instead of a duplicate, `resolve` closes it with "Recovered after
+  <duration>". The self-test raises one urgent item per failing check (`doctor:<check>[@<node>]`) and resolves it when
+  the check passes again; "Runs cannot start" (VM-117) uses `placement:<project id>`. Parts B–E (tick with flapping
+  damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
+  notification route) are VM-142..VM-145.
 
 ### 17.38 Schedules (task 104)
 Cron-like recurring actions, per project or global: "every night at 3 start a test run", "every Monday create a task to

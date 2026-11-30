@@ -38,6 +38,7 @@ export const INBOX_TYPE_CHIPS = [
   'proposal',
   'blocked',
   'owner_task',
+  'health',
   'limit',
   'node',
 ] as const satisfies readonly InboxType[];
@@ -84,6 +85,7 @@ export function typeTone(type: InboxType): Tone {
     case 'proposal':
       return 'yellow';
     case 'limit':
+    case 'health':
       return 'red';
     default:
       return 'gray';
@@ -96,6 +98,8 @@ export function edgeTone(type: InboxType, urgency: Urgency): Tone {
 }
 
 export function typeLabel(type: InboxType): string {
+  // Health items (task VM-125) read as "System health".
+  if (type === 'health') return 'system health';
   return type.replace(/_/g, ' ');
 }
 

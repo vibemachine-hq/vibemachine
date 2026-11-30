@@ -318,7 +318,8 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 | POST | /inbox/:id/discuss → `InboxDiscussResult {ok, run_id}` — notes the request in the item's thread (`inbox.discuss`); from the **owner** it also sends the item (type, title, context, options with the default, the recent thread, how to answer) as a message to the project controller — global items: the global controller — starting, resuming or reaching its session (`run_id`; errors of starting it, e.g. 409 no node, are returned). The controller answers it only on the owner's instruction (task 79) | O C | `vibem inbox discuss <id>` |
 
 - Create: runs may create `question|decision|approval|proposal|blocked`, owner/controllers also `owner_task`;
-  `limit`/`node` items come from the runtime (403). Run/controller items belong to their project; `task_ids` (ULIDs
+  `limit`/`node`/`health` items come from the runtime (403; `health` = system health, one open item per `dedup_key`,
+  resolved by code on recovery, task VM-125). Run/controller items belong to their project; `task_ids` (ULIDs
   or keys) must be tasks of the item's project (400); option keys unique. `blocked` items are blocking by default.
 - Blocking items set their linked tasks to `blocked` (the item is the reason: no second `blocked` item). Answering
   or resolving moves a task back to `ready` once no other open blocking item holds it; answered items linked to a

@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
 import type { DoctorCheckDef, DoctorDeps } from './checks.js';
 import { DoctorService } from './service.js';
 
@@ -18,22 +20,19 @@ function setup(opts: { dataDir?: string | null; version?: string } = {}) {
       { id, title: id, status: statuses[id]!, detail: `${id} detail`, fix: statuses[id] === 'ok' ? null : `fix ${id}` },
     ],
   }));
-  const items: { title: string; context: string; type: string }[] = [];
+  const db = memoryDb();
+  dbs.push(db);
+  const items = () =>
+    db.repos.inbox
+      .list({ type: 'health' })
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   const events: { type: string; summary?: string }[] = [];
   const deps: DoctorDeps = { now: () => now, version: opts.version ?? '2.0.0', dataDir: opts.dataDir ?? null };
   const make = () =>
     new DoctorService({
       deps,
       checks,
-      repos: {
-        inbox: {
-          create: (input: { title: string; context?: string; type: string }) => {
-            const item = { id: `I${items.length}`, title: input.title, context: input.context ?? '', type: input.type };
-            items.push(item);
-            return item;
-          },
-        } as never,
-      },
+      repos: db.repos,
       events: { publish: (e: { type: string; summary?: string }) => events.push(e) } as never,
       tickMs: 3_600_000,
       startDelayMs: 0,
@@ -51,8 +50,10 @@ function setup(opts: { dataDir?: string | null; version?: string } = {}) {
 }
 
 const dirs: string[] = [];
+const dbs: MasterDatabase[] = [];
 afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dbs.splice(0)) d.close();
 });
 
 describe('DoctorService', () => {
@@ -73,28 +74,38 @@ describe('DoctorService', () => {
       ['tls', 'warn', 'master'],
     ]);
     expect(t.events.at(-1)).toMatchObject({ type: 'doctor.completed', summary: expect.stringContaining('1 warnings') });
-    expect(t.items).toEqual([]); // warnings raise no inbox items
+    expect(t.items()).toEqual([]); // warnings raise no inbox items
   });
 
-  it('a failing check raises one inbox item per episode', async () => {
+  it('a failing check raises one urgent health item per episode; recovery resolves it (VM-125)', async () => {
     const t = setup();
     const svc = t.make();
     t.statuses.disk = 'fail';
     await svc.run('manual');
-    expect(t.items).toEqual([
-      { id: 'I0', title: 'Self-test: disk failed', context: expect.stringContaining('fix disk'), type: 'node' },
+    expect(t.items()).toEqual([
+      expect.objectContaining({
+        type: 'health',
+        title: 'Self-test: disk failed',
+        context: expect.stringContaining('fix disk'),
+        urgency: 'urgent',
+        status: 'open',
+        dedup_key: 'doctor:disk',
+      }),
     ]);
     await svc.run('daily'); // still failing: no second item
-    expect(t.items).toHaveLength(1);
+    expect(t.items()).toHaveLength(1);
+    t.advance(25 * 60_000);
     t.statuses.disk = 'ok';
     await svc.run('daily');
+    expect(t.items()[0]).toMatchObject({ status: 'resolved' });
+    expect(t.items()[0]!.context).toMatch(/Recovered after .+: the self-test passes again\.$/);
     t.statuses.disk = 'fail';
     t.statuses.tls = 'fail';
     await svc.run('daily'); // a new episode of disk, a first one of tls
-    expect(t.items.map((i) => i.title)).toEqual([
-      'Self-test: disk failed',
-      'Self-test: disk failed',
-      'Self-test: tls failed',
+    expect(t.items().map((i) => [i.title, i.status])).toEqual([
+      ['Self-test: disk failed', 'resolved'],
+      ['Self-test: disk failed', 'open'],
+      ['Self-test: tls failed', 'open'],
     ]);
   });
 
@@ -108,7 +119,7 @@ describe('DoctorService', () => {
     const again = t.make();
     expect(again.state().report).toMatchObject({ status: 'fail', trigger: 'manual' });
     await again.run('daily');
-    expect(t.items).toHaveLength(1);
+    expect(t.items()).toHaveLength(1);
   });
 
   it('the first scheduled look waits startDelayMs; a run still in flight at stop records nothing', async () => {
