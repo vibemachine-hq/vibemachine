@@ -72,7 +72,7 @@ export const Device = named(
     all_projects: z.boolean(),
     lock_run_id: Ulid.nullable(),
     /** GPU facts from discovery (kind `gpu`, task VM-189); null for other devices and before the first report. */
-    gpu: GpuInfo.nullable(),
+    gpu: GpuInfo.nullable().optional(),
   }),
   'A hardware device of a node (SPEC §4.8)',
 );
