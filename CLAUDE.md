@@ -24,8 +24,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   Chromium 1248, no download) over every M4 screen at 1280/390 px against a seeded throwaway master on a 3101–3119 port;
   screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate, but the gate runs only the tests the change affects (VM-212: `scripts/e2e-select.mjs`,
   map `e2e/affected.json`, diff vs the merge base + uncommitted; no web/shared change → none; shared UI/infra, shared
-  types, an unmapped web file or an unknown merge base → full). The summary line of the e2e step says what ran and why.
-  `VIBEM_GATE_E2E=all` forces the full suite — test/merge runs and pre-deploy gates use it — `VIBEM_GATE_E2E=0` skips. Without the
+  types, an unmapped web file, no diff at all (a gate on `main` itself, e.g. before a deploy), an unknown merge base or a
+  selection that lists no test → full). The summary line of the e2e step says what ran, how many tests and why.
+  `VIBEM_GATE_E2E=all` forces the full suite — test runs and merge runs use it — `VIBEM_GATE_E2E=0` skips. Without the
   pinned Chromium (run containers) it uses the newest cached one from the node's Playwright tools; `VIBEM_E2E_CHROMIUM`
   overrides (task VM-92).
 - Single steps: `pnpm build` · `pnpm test` (vitest, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·

@@ -29,6 +29,9 @@ const matches = (file, p) => (p.endsWith('/') ? file.startsWith(p) : file === p)
 /** @returns {{mode:'none'|'full'|'subset', reason:string, grep?:string, specs?:string[]}} */
 export function selectE2e(changed, map, env = {}) {
   if (env.VIBEM_GATE_E2E === 'all') return { mode: 'full', reason: 'VIBEM_GATE_E2E=all' };
+  // Nothing to diff = the merge target itself (pre-deploy gate on main, test runs): fail safe, full suite.
+  if (!changed.filter(Boolean).length)
+    return { mode: 'full', reason: 'no changes against the merge base (merge target itself)' };
   const files = changed.filter((f) => f && !TEST_FILE.test(f) && !f.endsWith('.md'));
   const greps = new Set();
   const specs = new Set();
@@ -53,7 +56,7 @@ export function selectE2e(changed, map, env = {}) {
   if (!greps.size && !specs.size) {
     return {
       mode: 'none',
-      reason: files.length ? 'no web, e2e or shared change (master/node/cli/docs only)' : 'no changes',
+      reason: 'no web, e2e or shared change (master/node/cli/docs only)',
     };
   }
   return {
@@ -87,27 +90,49 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const map = JSON.parse(readFileSync(new URL('../e2e/affected.json', import.meta.url), 'utf8'));
   const changed = changedFiles(process.env);
   const sel = changed ? selectE2e(changed, map, process.env) : { mode: 'full', reason: 'merge base unknown' };
-  const note = {
-    none: `e2e skipped: ${sel.reason}`,
-    full: `e2e full suite: ${sel.reason}`,
-    subset: `e2e subset [${[sel.grep && `grep ${sel.grep}`, ...(sel.specs ?? [])].filter(Boolean).join('; ')}]: ${sel.reason}`,
-  }[sel.mode];
-  console.log(`e2e-select: ${note}`);
-  if (process.env.VIBEM_GATE_NOTE_FILE) appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `${note}\n`);
   if (!process.argv.includes('--run')) {
+    console.log(`e2e-select: ${describe(sel)}`);
     console.log(JSON.stringify(sel));
     process.exit(0);
   }
-  if (sel.mode === 'none') process.exit(0);
-  const runs = sel.mode === 'full' ? [[]] : [];
+  const runs = [];
   if (sel.mode === 'subset') {
     if (sel.specs.length) runs.push(sel.specs.map((s) => s.replace(/^e2e\//, '')));
     if (sel.grep) runs.push(['screens.spec.ts', '--grep', sel.grep]);
+    // List what will run; a selection that matches no test falls back to the full suite (never a silent skip).
+    let total = 0;
+    for (const extra of runs) {
+      const r = spawnSync('pnpm', ['-s', 'e2e', '--list', ...extra], { encoding: 'utf8' });
+      const n = Number(/Total: (\d+) tests?/.exec(r.stdout)?.[1] ?? 0);
+      if (r.status !== 0 || n === 0) {
+        Object.assign(sel, { mode: 'full', reason: `selection [${extra.join(' ')}] matched no test` });
+        break;
+      }
+      total += n;
+      process.stdout.write(
+        r.stdout
+          .split('\n')
+          .filter((l) => l.includes(' › '))
+          .join('\n') + '\n',
+      );
+    }
+    if (sel.mode === 'subset') sel.tests = total;
   }
+  if (sel.mode === 'full') runs.splice(0, runs.length, []);
+  const note = describe(sel);
+  console.log(`e2e-select: ${note}`);
+  if (process.env.VIBEM_GATE_NOTE_FILE) appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `${note}\n`);
   let status = 0;
   for (const extra of runs) {
     const r = spawnSync('pnpm', ['-s', 'e2e', ...extra], { stdio: 'inherit' });
     if (r.status !== 0) status = r.status ?? 1;
   }
   process.exit(status);
+}
+
+function describe(sel) {
+  if (sel.mode === 'none') return `e2e skipped: ${sel.reason}`;
+  if (sel.mode === 'full') return `e2e full suite: ${sel.reason}`;
+  const what = [sel.grep && `grep ${sel.grep}`, ...(sel.specs ?? [])].filter(Boolean).join('; ');
+  return `e2e subset${sel.tests ? ` (${sel.tests} tests)` : ''} [${what}]: ${sel.reason}`;
 }

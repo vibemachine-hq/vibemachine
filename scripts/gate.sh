@@ -38,7 +38,7 @@ steps=(
 [[ $fast -eq 0 && "${VIBEM_GATE_E2E:-1}" != "0" ]] && steps+=("e2e|node scripts/e2e-select.mjs --run")
 
 declare -a results=()
-note_file=$(mktemp); export VIBEM_GATE_NOTE_FILE="$note_file"
+note_file=$(mktemp); export VIBEM_GATE_NOTE_FILE="$note_file"; trap 'rm -f "$note_file"' EXIT
 failed=0
 for step in "${steps[@]}"; do
   name="${step%%|*}"

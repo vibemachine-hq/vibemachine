@@ -15,7 +15,10 @@ describe('selectE2e', () => {
   it('runs nothing for node/master/cli/docs-only changes', () => {
     const s = sel(['packages/node/src/x.ts', 'packages/master/src/y.ts', 'docs/SPEC.md', 'packages/cli/src/z.ts']);
     expect(s.mode).toBe('none');
-    expect(sel([]).mode).toBe('none');
+  });
+  it('runs the full suite when there is nothing to diff (the merge target itself)', () => {
+    expect(sel([]).mode).toBe('full');
+    expect(sel(['']).reason).toMatch(/merge target/);
   });
   it.each([
     'packages/web/src/ui/Button.tsx',
@@ -44,6 +47,20 @@ describe('selectE2e', () => {
   it('overrides: =all forces full; screens.spec.ts edits are full', () => {
     expect(sel(['packages/node/a.ts'], { VIBEM_GATE_E2E: 'all' }).mode).toBe('full');
     expect(sel(['e2e/screens.spec.ts']).mode).toBe('full');
+  });
+  // Titles are partly generated (`screen ${name}`), so match against every string literal of the spec; at run time a
+  // selection that lists no test falls back to the full suite anyway.
+  it('every rule grep matches some string of screens.spec.ts', () => {
+    const spec = readFileSync(new URL('../e2e/screens.spec.ts', import.meta.url), 'utf8');
+    const titles = [...spec.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
+    expect(titles.length).toBeGreaterThan(100);
+    for (const r of map.rules) {
+      const re = new RegExp(r.grep, 'i');
+      expect(
+        titles.some((t) => re.test(t)),
+        r.grep,
+      ).toBe(true);
+    }
   });
   it('every rule path exists', async () => {
     const { existsSync } = await import('node:fs');
