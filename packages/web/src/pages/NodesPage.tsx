@@ -976,20 +976,20 @@ function DevicesCard({ node }: { node: Node }) {
   );
 }
 
-/** The owner's label, else what discovery called it. */
-export function deviceTitle(d: Pick<Device, 'label' | 'name' | 'match' | 'id'>): string {
-  return d.label || d.name || d.match.product || d.id;
+/** The owner's label, else the GPU model (task VM-189), else what discovery called it. */
+export function deviceTitle(d: Pick<Device, 'label' | 'name' | 'match' | 'id'> & Partial<Pick<Device, 'gpu'>>): string {
+  return d.label || d.gpu?.model || d.name || d.match.product || d.id;
 }
 
 /**
  * `0781:5567:4C530001` or `0403:6001 @1-2` (vendor:product:serial, else the USB port); empty when it is just the
  * device path shown next to it (`/dev/kvm`, task 522).
  */
-/** One line of GPU facts (task VM-189): `NVIDIA GeForce RTX 4060 Ti · 16 GB · nvidia 550.54.14 · #0`. */
+/** One line of GPU facts (task VM-189; the model is the device title): `16 GB VRAM · nvidia 550.54.14 · #0`. */
 export function gpuFacts(g: NonNullable<Device['gpu']>): string {
   const vram =
     g.vram_mb === null ? null : g.vram_mb >= 1024 ? `${Math.round(g.vram_mb / 102.4) / 10} GB` : `${g.vram_mb} MB`;
-  return [g.model, vram, g.driver, g.index !== null ? `#${g.index}` : null].filter(Boolean).join(' · ');
+  return [vram ? `${vram} VRAM` : null, g.driver, g.index !== null ? `#${g.index}` : null].filter(Boolean).join(' · ');
 }
 
 export function deviceIdentity(d: Pick<Device, 'match'> & Partial<Pick<Device, 'dev_path'>>): string {

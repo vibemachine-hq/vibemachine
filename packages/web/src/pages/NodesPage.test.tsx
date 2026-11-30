@@ -248,7 +248,8 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('Workspaces');
     expect(html).toContain('FTDI serial');
     // GPU facts and why runs cannot use it (task VM-189).
-    expect(html).toContain('NVIDIA GeForce RTX 4060 Ti · 16 GB · nvidia 550.54.14 · #0');
+    expect(html).toContain('NVIDIA GeForce RTX 4060 Ti');
+    expect(html).toContain('16 GB VRAM · nvidia 550.54.14 · #0');
     expect(html).toContain('Docker has no nvidia runtime: install nvidia-container-toolkit');
     expect(html).toContain('>exposed<');
     expect(html).toContain('0403:6001:A1');
