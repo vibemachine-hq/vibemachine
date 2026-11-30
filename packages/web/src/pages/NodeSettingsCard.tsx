@@ -245,7 +245,10 @@ function SettingRow({
         {def}
       </div>
       <div className="flex shrink-0 items-center gap-2 max-md:w-full max-md:justify-between">
-        <span className="max-w-[260px] truncate font-mono text-[13px] text-tx" title={formatNodeSetting(m, value)}>
+        <span
+          className="max-w-[260px] truncate font-mono text-[13px] text-tx max-md:max-w-none max-md:break-words max-md:whitespace-normal"
+          title={formatNodeSetting(m, value)}
+        >
           {m.type === 'status' ? String(value ?? n.status) : formatNodeSetting(m, value)}
         </span>
         {m.type === 'status' ? (

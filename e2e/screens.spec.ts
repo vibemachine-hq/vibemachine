@@ -1132,6 +1132,55 @@ test('node detail: devices — discovered list and the settings dialog (tasks 51
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: Settings — every group, a knob dialog with an error, save and reset (VM-134)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.getByTestId('node-settings').locator('..');
+  const groups = card.getByRole('radiogroup', { name: 'Settings group' });
+  await card.scrollIntoViewIfNeeded();
+  await expect(card.locator('[data-key="runs.oom_score_adj"]')).toBeVisible();
+  await check(page, w, info, 'node-settings-resources');
+  for (const g of ['Runtime', 'Scheduling', 'Maintenance']) {
+    await groups.getByRole('radio', { name: g }).click();
+    await card.scrollIntoViewIfNeeded();
+    await check(page, w, info, `node-settings-${g.toLowerCase()}`);
+  }
+  // A number knob: an out-of-range value is refused in the dialog, a valid one saves and shows "set".
+  await groups.getByRole('radio', { name: 'Resources' }).click();
+  const swap = card.locator('[data-key="runs.swap_mb"]');
+  await swap.getByRole('button', { name: 'Edit Swap per run' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('textbox').fill('-5');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByText('runs.swap_mb must be at least 0')).toBeVisible();
+  await check(page, w, info, 'node-settings-dialog-error');
+  await dialog.getByRole('textbox').fill('512');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(swap.getByText('512 MB', { exact: true })).toBeVisible();
+  await expect(swap.getByText('set', { exact: true })).toBeVisible();
+  // A list knob with checkboxes.
+  await groups.getByRole('radio', { name: 'Runtime' }).click();
+  await card.locator('[data-key="runtime.allowed_modes"]').getByRole('button', { name: 'Edit Allowed modes' }).click();
+  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(6);
+  await check(page, w, info, 'node-settings-dialog-modes');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  // Reset to default from the dialog.
+  await groups.getByRole('radio', { name: 'Resources' }).click();
+  await swap.getByRole('button', { name: 'Edit Swap per run' }).click();
+  await dialog.getByRole('button', { name: 'Reset to default' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(swap.getByText('0 MB', { exact: true })).toBeVisible();
+  const after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
+  expect(after.settings['runs.swap_mb']).toBeUndefined();
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Docker table with long names (tasks 365, 390)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: (Item & { name?: string })[] }>(page, '/nodes');
