@@ -410,11 +410,12 @@ allocatable:                 # node settings; defaults = totals minus a host res
   pids: 8192
   gpus: [ { id: gpu0, share: exclusive } ]   # only exposed GPUs, see 4.8
 limits_per_run_max: { cpus: 2, memory_mb: 3072, disk_gb: 30 }   # hard ceiling for any single run on the node
-reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compute default allocatable
+reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compute default allocatable (VM-130)
 ```
 - Implemented (task 131): owner overrides live in the node's `resources`; `effective_resources` fills the rest
-  (totals from the heartbeat: `cpus`, `ram.total_mb`, `disk.total_mb`; reserve default 1 CPU / 2048 MB / 20 GB;
-  pids default 8192; per-run max default = allocatable). The Docker runtime reports OOM kills (`exit.oom`).
+  (totals from the heartbeat: `cpus`, `ram.total_mb`, `disk.total_mb`; reserve default — task VM-130, superseding 1
+  CPU / 2048 MB — **0 CPU**, memory **max(768 MB, 10 % of RAM) capped at 4 GB** (Pi 5 8 GB → 806 MB; 768 MB before
+  the first heartbeat), 20 GB disk; pids default 8192; per-run max default = allocatable). The Docker runtime reports OOM kills (`exit.oom`).
   Validation (task 224): with known totals, `PATCH /nodes/:id` refuses an allocatable amount above the node total
   and a reserve not below it (400, e.g. `allocatable.cpus (16) exceeds the node total (4)`); the per-run max must fit
   the allocatable. A default allocatable never drops below the floor 0.5 CPU / 256 MB / 1 GB. Without a heartbeat
@@ -423,11 +424,23 @@ reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 }               # used to compu
 - Every run/controller/chat has **requests** (what the scheduler reserves) and **limits** (what Docker enforces),
   from config `resources` (global → project → mode → task). Missing `requests` = `limits`.
   Implemented (task 212): config `resources {limits {cpus, memory_mb, pids, disk_gb}, requests {… | null}}` (defaults
-  2 CPUs / 3072 MB / 1024 PIDs / 20 GB, requests 1 CPU / 2048 MB); a request above its limit is capped at the limit;
-  the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer. A run
-  records both at creation (`Run.resources`). Placement refuses a node whose `limits_per_run_max` is below the run's
-  limits or whose allocatable minus the requests of its queued/starting/running runs cannot hold the run's requests
-  (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are not checked). Docker gets the
+  1024 PIDs / 20 GB, requests 1 CPU / 2048 MB); a request above its limit is capped at the limit;
+  the pre-212 keys `resources.mem_limit_mb|cpus|pids` are still read as `resources.limits.*` in every layer.
+  **Automatic limits** (task VM-130): `limits.cpus` and `limits.memory_mb` are `null` by default = the node's per-run
+  max; a number in any layer caps the run. A null request under an automatic limit is 1 CPU / 2048 MB. Limits are
+  resolved for the chosen node at placement and recorded on the run (`Run.resources.limits`, `auto` = the keys that
+  were automatic, `notes`): a limit above the node's `limits_per_run_max` is **capped** at it with a note (run log
+  `placement` step, `warn`) — never a refusal or a silent wait; automatic CPU = the whole per-run max (CPU limits
+  only throttle); automatic memory = min(per-run max, allocatable − the memory limits of the node's other
+  queued/starting/running runs), never below the run's request; before a node's first heartbeat automatic limits are 2
+  CPUs / 3072 MB. Placement refuses a node whose allocatable minus the requests of its queued/starting/running runs
+  cannot hold the run's requests (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are
+  not checked). **Host first under pressure** (VM-130): every run container still gets a hard memory limit (= its
+  resolved limit, never unlimited) plus `OomScoreAdj` 800 (master, node and host services stay at 0, so the kernel
+  kills run processes first), `CpuShares` 256 (≈ cgroup v2 `cpu.weight` 10 against the default 100 of the master and
+  node) and `memory.high` 5 % (≥ 64 MB) below the limit (the Engine API cannot set it: the node writes it into the
+  container's cgroup after start when it runs as root on the host, else logs once; label `vibem.memory_high_mb`).
+  Host runs get the same as `MemoryHigh=`, `CPUWeight=10`, `OOMScoreAdjust=800`. Docker gets the
   limits; the disk monitor uses the run's `disk_gb`. OOM: `State.OOMKilled` (main process), an `oom` event of the
   container (any process, e.g. a build the agent started), or — because Docker does not always publish that event when
   the container exits right after the kill — the run image entrypoint's own report (it runs the command as a child,
@@ -566,7 +579,7 @@ placement:
   test:  { require: {}, prefer: {} }
   merge: { require: {}, prefer: {} }
 resources:                       # per run; see 4.7.1 (requests reserve, limits enforce)
-  limits:   { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20, gpu: null }   # gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
+  limits:   { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048 }
 gpu: { enforce_vram: warn }
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
@@ -883,9 +896,10 @@ the run page's message box, `vibem run say`) resume the same provider session in
   on the Dashboard and project pages, and the project's reason. Test masters never schedule.
 
 - **Runs that cannot start** (task VM-117): run limits are checked on save — a config patch changing `resources.*` whose
-  limits no online node's per-run max fits is refused (422 `no_node_fits`) unless forced (`?force=1`, warning in the
-  answer). When the scheduler is refused for 10 minutes for a reason the owner must fix (run limits above a node's
-  per-run max, missing labels or runtime, no usable account — not busy nodes or full slots), it raises one urgent
+  explicit limits no online node's per-run max fits is refused (422 `no_node_fits`) unless forced (`?force=1`, warning
+  in the answer; automatic null limits are never refused). Since task VM-130 such runs still start, capped at their
+  node's per-run max. When the scheduler is refused for 10 minutes for a reason the owner must fix (missing labels or
+  runtime, no usable account — not busy nodes or full slots), it raises one urgent
   `health` inbox item "Runs cannot start in <project>" with the reason and a fix, resolved when a run of the project
   starts; `GET /scheduler` marks the project with `cannot_start {reason, since}` and the project header shows a banner.
 

@@ -1,5 +1,6 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
 import type { DevicePatch, Node } from '@vibem/shared';
+import { reserveExplanation } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -125,9 +126,9 @@ export const nodeCommands: Command[] = [
           ['temperature', hb?.temperature ?? undefined],
           ['running runs', hb?.running_runs],
           ['totals', amounts(n.effective_resources.totals)],
-          ['reserve', amounts(n.effective_resources.reserve)],
+          ['reserve', `${amounts(n.effective_resources.reserve)} (${reserveExplanation(n.resources)})`],
           ['allocatable', amounts(n.effective_resources.allocatable)],
-          ['per-run max', amounts(n.effective_resources.limits_per_run_max)],
+          ['per-run max', `${amounts(n.effective_resources.limits_per_run_max)} (runs without a set limit get it)`],
           ['requested', requestedLine(n)],
           ['runs', runLines(n)],
           ['vibem disk', diskLine(n)],

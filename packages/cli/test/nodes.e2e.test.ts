@@ -67,7 +67,12 @@ describe('vibem node', () => {
       // Task 132: VibeMachine disk usage (no disk totals in this heartbeat, so no budget).
       expect(show.out).toContain('vibem disk: 1234 of ? MB');
       // Task 131: resources (heartbeat has no cpus/disk here: only memory is known) and node set.
-      expect(show.out).toContain('allocatable: memory 5952 MB, pids 8192');
+      // Adaptive reserve (task VM-130): max(768 MB, 10 % of 8000) = 800 MB, explained next to the amounts.
+      expect(show.out).toContain('allocatable: memory 7200 MB, pids 8192');
+      expect(show.out.find((l) => l.startsWith('reserve: '))).toMatch(
+        /^reserve: cpus 0, memory 800 MB, disk 20 GB \(memory adaptive: max\(768 MB, 10 % of RAM\), at most 4 GB; CPU 0/,
+      );
+      expect(show.out).toContain('per-run max: memory 7200 MB (runs without a set limit get it)');
       const set = await vibem([
         'node',
         'set',
@@ -87,7 +92,7 @@ describe('vibem node', () => {
       expect(tooBig.code).toBe(1);
       expect(tooBig.err.join('\n')).toMatch(/exceeds allocatable/);
       expect((await vibem(['node', 'set', 'pi-5', '--allocatable', 'memory_mb=default'])).out[0]).toMatch(
-        /memory 5952 MB/,
+        /memory 7200 MB/,
       );
       expect((await vibem(['node', 'set', 'pi-5', '--allocatable', 'gpus=1'])).code).toBe(2);
       // pids is allocatable-only (task 230): a client-side usage error listing the valid keys.

@@ -41,7 +41,7 @@ import type { ModeChoice } from './mode.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import type { RunLogService } from './run-log.js';
-import { resourceRefusal, runResources } from './resources.js';
+import { resolveRunResources, resourceRefusal, runResources, type WantedResources } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 import {
   attachmentsSuffix,
@@ -367,7 +367,7 @@ export class RunService {
         { reason: 'repo_unresolved_ref', repos: unresolved.map((x) => x.name) },
       );
     }
-    const resources = runResources(config);
+    const wantedResources = runResources(config);
     // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
     const placementLabels = {
       require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
@@ -410,18 +410,18 @@ export class RunService {
           : {}),
         usable: (provider) => {
           try {
-            this.place(project, provider, body.node, resources, nodeCaps, runtime, placementLabels);
+            this.place(project, provider, body.node, wantedResources, nodeCaps, runtime, placementLabels);
             return true;
           } catch {
             return false;
           }
         },
       });
-    const { node, account, explain } = this.place(
+    const { node, account, explain, resources } = this.place(
       project,
       profile.provider,
       body.node,
-      resources,
+      wantedResources,
       nodeCaps,
       runtime,
       placementLabels,
@@ -483,6 +483,16 @@ export class RunService {
       detail:
         `node ${node.name}; ${profile.provider} ${profile.model} (${profile.effort})` +
         `${account ? `; account ${account.name}` : ''}${asRoot ? '; as root' : ''}${profile.reason ? ` — ${profile.reason}` : ''}`,
+    });
+    // The limits it got on that node (task VM-130): automatic ones, and limits capped at the node's per-run max.
+    this.opts.runLog?.record(run.id, {
+      step: 'placement',
+      state: resources.notes?.length ? 'warn' : 'info',
+      detail:
+        `limits ${resources.limits.cpus} CPUs, ${resources.limits.memory_mb} MB` +
+        `${resources.auto?.length ? ` (${resources.auto.map((k) => (k === 'cpus' ? 'CPU' : 'memory')).join(' and ')} auto: node max)` : ''}` +
+        `; requests ${resources.requests.cpus} CPUs, ${resources.requests.memory_mb} MB` +
+        `${resources.notes?.length ? ` — ${resources.notes.join('; ')}` : ''}`,
     });
     // The message that opens an interactive session, like later ones (task 406: the chat shows the owner's side),
     // with its attachments stored as artifacts of the new run (task 537).
@@ -1107,11 +1117,11 @@ export class RunService {
     project: Project,
     provider: Provider,
     nodeRef: string | undefined,
-    resources: RunResources,
+    wanted: WantedResources,
     nodeCaps = false,
     runtime: RunRuntime = 'docker',
     labels: { require: Record<string, string>; prefer: Record<string, string> } = { require: {}, prefer: {} },
-  ): { node: Node; account: ReturnType<AccountService['select']>; explain: string[] } {
+  ): { node: Node; account: ReturnType<AccountService['select']>; explain: string[]; resources: RunResources } {
     const { repos } = this.opts;
     const connected = new Set(
       (this.opts.connectedNodes?.() ?? repos.nodes.list().filter((n) => n.status === 'ready')).map((n) => n.id),
@@ -1152,7 +1162,7 @@ export class RunService {
       prefer: labels.prefer,
       active,
       ...(nodeCaps ? { countsTowardLimit: (r: Run) => WORK_RUN_MODES.has(r.mode) } : {}),
-      resourceRefusal: (node, list) => resourceRefusal(node, resources, list),
+      resourceRefusal: (node, list) => resourceRefusal(node, wanted, list),
       ...(accounts
         ? { account: (node: Node) => accounts.select({ provider, projectId: project.id, nodeId: node.id }) ?? null }
         : {}),
@@ -1160,7 +1170,10 @@ export class RunService {
       provider,
     });
     const explain = explainPlacement(result);
-    if (result.chosen) return { node: result.chosen.node, account: result.chosen.account, explain };
+    if (result.chosen) {
+      const { node, account } = result.chosen;
+      return { node, account, explain, resources: resolveRunResources(node, wanted, active(node.id)) };
+    }
     throw new HttpError(
       409,
       'conflict',

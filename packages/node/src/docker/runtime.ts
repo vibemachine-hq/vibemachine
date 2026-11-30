@@ -7,6 +7,7 @@
  * is no longer active (node restart).
  */
 import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { createInterface } from 'node:readline';
 import { PassThrough } from 'node:stream';
@@ -67,8 +68,31 @@ export interface DockerRuntimeOptions {
    * child's cgroup `oom` event after `wait` returned. Default 300 ms and 1 s more.
    */
   oomRetryMs?: readonly number[];
+  /** Writes cgroup files of run containers (`memory.high`, task VM-130; fake in tests). Default: the host's cgroupfs. */
+  cgroup?: CgroupWriter;
   log?: (msg: string) => void;
 }
+
+/** Container label carrying the run's `memory.high` in MB (task VM-130), written into its cgroup after start. */
+export const MEMORY_HIGH_LABEL = 'vibem.memory_high_mb';
+
+/** Sets cgroup v2 values of a process's cgroup. */
+export interface CgroupWriter {
+  setMemoryHigh(pid: number, bytes: number): Promise<void>;
+}
+
+/** The host's cgroup v2 hierarchy: `/proc/<pid>/cgroup` (`0::/system.slice/docker-<id>.scope`) → `memory.high`. */
+export const hostCgroup: CgroupWriter = {
+  async setMemoryHigh(pid, bytes) {
+    const rel = (await readFile(`/proc/${pid}/cgroup`, 'utf8'))
+      .split('\n')
+      .find((l) => l.startsWith('0::'))
+      ?.slice(3)
+      .trim();
+    if (!rel) throw new Error('no cgroup v2 path for the container (cgroup v1, or the node cannot see its process)');
+    await writeFile(`/sys/fs/cgroup${rel}/memory.high`, String(bytes));
+  },
+};
 
 /** Docker's refusal of `StorageOpt size` on storage drivers without project quotas (overlay2 not on xfs + pquota). */
 const STORAGE_OPT_UNSUPPORTED = /storage-?opt|pquota|storage option/i;
@@ -141,6 +165,10 @@ export class DockerRuntime implements Runtime {
         [RUN_LABELS.kind]: spec.labels?.[RUN_LABELS.kind] ?? 'run',
         [RUN_LABELS.run]: spec.runId,
         [RUN_LABELS.createdBy]: spec.labels?.[RUN_LABELS.createdBy] ?? 'system',
+        // The Engine API has no memory.high: the runtime writes it into the container's cgroup after start.
+        ...(spec.limits?.memoryHighMb !== undefined
+          ? { [MEMORY_HIGH_LABEL]: String(Math.round(spec.limits.memoryHighMb)) }
+          : {}),
       },
       Tty: false,
       OpenStdin: stdin,
@@ -153,6 +181,9 @@ export class DockerRuntime implements Runtime {
         MemorySwap: memory,
         NanoCpus: Math.round((spec.limits?.cpus ?? d.cpus) * 1e9),
         PidsLimit: spec.limits?.pids ?? d.pids,
+        // Runs yield to the host under pressure (task VM-130): killed first by the OOM killer, lower CPU weight.
+        ...(spec.limits?.oomScoreAdj !== undefined ? { OomScoreAdj: spec.limits.oomScoreAdj } : {}),
+        ...(spec.limits?.cpuShares !== undefined ? { CpuShares: spec.limits.cpuShares } : {}),
         NetworkMode: network,
         Init: true,
         // No capabilities for the image's non-root user; an explicit root run keeps only what package managers need.
@@ -503,6 +534,28 @@ export class DockerRuntime implements Runtime {
     await this.engine.json('DELETE', `/networks/${runNetworkName(runId)}`).catch(() => undefined);
   }
 
+  /**
+   * Writes `memory.high` into a started container's cgroup (task VM-130), best effort: Docker cannot set it, so the
+   * node writes `<cgroup root>/<path of the container's init>/memory.high` — possible when the node runs as root on
+   * the host (cgroup v2). Elsewhere it logs once and the run keeps only its hard limit and high OOM score.
+   */
+  private memoryHighWarned = false;
+  private async applyMemoryHigh(runId: string, id: string, mb: number): Promise<void> {
+    try {
+      const info = await this.engine.json<{ State?: { Pid?: number } }>('GET', `/containers/${id}/json`);
+      const pid = info.State?.Pid;
+      if (!pid) throw new Error('the container has no init process');
+      await (this.opts.cgroup ?? hostCgroup).setMemoryHigh(pid, Math.round(mb) * MB);
+    } catch (err) {
+      if (this.memoryHighWarned) return;
+      this.memoryHighWarned = true;
+      this.opts.log?.(
+        `run ${runId}: memory.high not set (${err instanceof Error ? err.message : String(err)}); runs keep their ` +
+          'hard memory limit and high OOM score',
+      );
+    }
+  }
+
   private async startCreated(spec: RuntimeSpec, id: string): Promise<RuntimeHandle> {
     try {
       if (spec.files && Object.keys(spec.files).length > 0) {
@@ -524,6 +577,7 @@ export class DockerRuntime implements Runtime {
       stream.on('close', () => lines.end());
       stream.on('error', () => lines.end());
       await this.engine.json('POST', `/containers/${id}/start`);
+      if (spec.limits?.memoryHighMb !== undefined) await this.applyMemoryHigh(spec.runId, id, spec.limits.memoryHighMb);
       if (secrets) stream.write(secretsLine(spec.secretEnv!));
       // A session with live input (steer, task 316) keeps stdin open until `endInput`.
       if (spec.stdinOpen) {

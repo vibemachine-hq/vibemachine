@@ -9,6 +9,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodePatch } from '@vibem/shared';
+import { reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useParams } from 'react-router';
@@ -690,6 +691,9 @@ function ResourcesCard({ node }: { node: Node }) {
           </li>
         ))}
       </ul>
+      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="reserve-explanation">
+        Reserve: {reserveExplanation(node.resources)}
+      </p>
     </Card>
   );
 }

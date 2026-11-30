@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { NonEmptyString, StringMap, TEXT_LIMITS, Timestamp, Ulid, Version } from './common.js';
 import { Device, DiscoveredDevice } from './device.js';
 import { named } from './registry.js';
+import { nodeReserveMemoryMb, NODE_RESERVE_DEFAULT } from './node-reserve.js';
+
+export * from './node-reserve.js';
 
 /** SPEC §4.7 */
 export const NODE_STATUSES = ['ready', 'cordoned', 'draining', 'unreachable'] as const;
@@ -90,7 +93,10 @@ export const NodeResourceSettings = named(
       .object({ cpus: cpusAmount, memory_mb: mbAmount, disk_gb: gbAmount, pids: z.int().min(64).max(4_194_304) })
       .partial()
       .optional(),
-    /** Kept for the host (default 1 CPU, 2048 MB, 20 GB). */
+    /**
+     * Kept for the host (default 0 CPU, memory {@link nodeReserveMemoryMb} = max(768 MB, 10 % of RAM) up to 4 GB,
+     * 20 GB disk; task VM-130).
+     */
     reserve: z
       .object({ cpus: z.number().min(0).max(1024), memory_mb: z.int().min(0), disk_gb: z.number().min(0) })
       .partial()
@@ -148,7 +154,6 @@ export const HOST_DISK_FLOOR_PCT = 10;
 /** A run gets a warning at this share of its `disk_gb` limit and is stopped (`disk_quota`) at 100 %. */
 export const RUN_DISK_WARN = 0.9;
 
-export const NODE_RESERVE_DEFAULT = { cpus: 1, memory_mb: 2048, disk_gb: 20 } as const;
 export const NODE_PIDS_DEFAULT = 8192;
 
 /** Effective resources of a node from its settings and last heartbeat (`cpus`, `ram`, `disk` totals). */
@@ -169,7 +174,7 @@ export function effectiveNodeResources(
   };
   const reserve = {
     cpus: settings.reserve?.cpus ?? NODE_RESERVE_DEFAULT.cpus,
-    memory_mb: settings.reserve?.memory_mb ?? NODE_RESERVE_DEFAULT.memory_mb,
+    memory_mb: settings.reserve?.memory_mb ?? nodeReserveMemoryMb(totals.memory_mb),
     disk_gb: settings.reserve?.disk_gb ?? NODE_RESERVE_DEFAULT.disk_gb,
   };
   const minus = (total: number | null, r: number, min: number) =>

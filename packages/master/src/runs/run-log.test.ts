@@ -119,12 +119,13 @@ describe('RunLogService (task VM-54)', () => {
     expect(entries.map((e) => `${e.step}:${e.state}`)).toEqual([
       'queued:info',
       'placement:ok',
+      'placement:warn', // the node reports no per-run max yet: automatic limits use the fixed fallback (VM-130)
       'dispatch:started',
       'dispatch:failed',
       'end:failed',
     ]);
     expect(entries[1]!.detail).toMatch(/^node pi; claude .*; account claude-main/);
-    expect(entries[3]).toMatchObject({ output: 'node pi is not connected', hint: expect.stringMatching(/node/) });
-    expect(entries[4]!.detail).toMatch(/^failed: dispatch failed: node pi is not connected \(by system\)/);
+    expect(entries[4]).toMatchObject({ output: 'node pi is not connected', hint: expect.stringMatching(/node/) });
+    expect(entries[5]!.detail).toMatch(/^failed: dispatch failed: node pi is not connected \(by system\)/);
   });
 });

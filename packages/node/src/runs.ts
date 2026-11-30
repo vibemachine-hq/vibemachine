@@ -29,6 +29,7 @@ import {
   type Runtime,
   type RuntimeHandle,
   type ScriptRunResult,
+  runPressureLimits,
 } from '@vibem/shared';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -1564,6 +1565,8 @@ export class RunExecutor {
           cpus: run.resources.cpus,
           pids: run.resources.pids,
           ...(run.resources.disk_gb ? { diskGb: run.resources.disk_gb } : {}),
+          // Runs die first under host pressure and yield CPU to the host, master and node (task VM-130).
+          ...runPressureLimits(run.resources.mem_limit_mb),
         },
         labels: {
           'vibem.run': run.id,

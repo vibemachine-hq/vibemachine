@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DockerApiError, FrameDecoder, tarFiles } from './engine.js';
-import { DockerRuntime, OOM_MARKER, runContainerName, secretsLine } from './runtime.js';
+import { DockerRuntime, MEMORY_HIGH_LABEL, OOM_MARKER, runContainerName, secretsLine } from './runtime.js';
 
 /** The parts of the create body the tests read. */
 interface CreateBody {
@@ -85,6 +85,18 @@ describe('DockerRuntime.createBody (task 36)', () => {
     expect(body.HostConfig).toMatchObject({ Init: true, NetworkMode: 'bridge', RestartPolicy: { Name: 'no' } });
     const root = rt.createBody({ ...spec, user: '0:0' }) as unknown as CreateBody;
     expect(root.HostConfig).toMatchObject({ CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges'] });
+  });
+
+  it('run pressure settings (task VM-130): OOM score, CPU shares, memory.high label; absent without them', () => {
+    const body = rt.createBody({
+      ...spec,
+      limits: { ...spec.limits, memoryHighMb: 960, oomScoreAdj: 800, cpuShares: 256 },
+    }) as unknown as CreateBody & { Labels: Record<string, string> };
+    expect(body.HostConfig).toMatchObject({ Memory: 1024 * 1024 * 1024, OomScoreAdj: 800, CpuShares: 256 });
+    expect(body.Labels[MEMORY_HIGH_LABEL]).toBe('960');
+    const plain = rt.createBody(spec) as unknown as CreateBody;
+    expect(plain.HostConfig).not.toHaveProperty('OomScoreAdj');
+    expect(plain.HostConfig).not.toHaveProperty('CpuShares');
   });
 
   it('sets limits, labels, mounts and keeps the run off the host network', () => {
@@ -561,5 +573,44 @@ describe('DockerRuntime device groups (task 519)', () => {
   it('parses only the asked paths', async () => {
     const { parseDeviceGids } = await import('./runtime.js');
     expect([...parseDeviceGids('/dev/kvm 993\n/etc/passwd 0\ngarbage\n', ['/dev/kvm'])]).toEqual([['/dev/kvm', 993]]);
+  });
+});
+
+describe('DockerRuntime memory.high (task VM-130)', () => {
+  const spec = {
+    runId: 'R1',
+    image: 'img',
+    argv: ['x'],
+    env: {},
+    cwd: '/w',
+    limits: { memoryMb: 2048, memoryHighMb: 1946 },
+  };
+  const engine = (pid: number | undefined) => ({
+    json: (method: string, path: string) => {
+      if (method === 'POST' && path.startsWith('/containers/create')) return Promise.resolve({ Id: 'C1' });
+      if (method === 'GET' && path === '/containers/C1/json') return Promise.resolve({ State: { Pid: pid } });
+      return Promise.resolve({});
+    },
+    attach: async () => new (await import('node:stream')).PassThrough(),
+  });
+
+  it("writes memory.high into the started container's cgroup; a failure only logs once", async () => {
+    const written: [number, number][] = [];
+    const rt = new DockerRuntime({
+      engine: engine(4242) as never,
+      cgroup: { setMemoryHigh: async (pid, bytes) => void written.push([pid, bytes]) },
+    });
+    await rt.start(spec);
+    expect(written).toEqual([[4242, 1946 * 1024 * 1024]]);
+
+    const logs: string[] = [];
+    const failing = new DockerRuntime({
+      engine: engine(4242) as never,
+      cgroup: { setMemoryHigh: () => Promise.reject(new Error('EACCES')) },
+      log: (m) => logs.push(m),
+    });
+    await failing.start(spec);
+    await failing.start(spec);
+    expect(logs).toEqual([expect.stringMatching(/memory\.high not set \(EACCES\)/)]);
   });
 });

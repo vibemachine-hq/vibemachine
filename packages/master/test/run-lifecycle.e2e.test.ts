@@ -363,7 +363,7 @@ describe('version stamping (task 156)', () => {
 });
 
 describe('run resources (task 212)', () => {
-  it('runs record requests/limits; placement checks the per-run max and the allocatable left; Docker gets the limits', async () => {
+  it('runs record requests/limits; limits are capped at the per-run max, requests checked against the allocatable left; Docker gets the limits', async () => {
     const t = await setup();
     t.db.repos.nodes.update(t.node.id, {
       resources: { allocatable: { cpus: 3, memory_mb: 4096 }, limits_per_run_max: { memory_mb: 3072 } },
@@ -373,13 +373,6 @@ describe('run resources (task 212)', () => {
         config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } }, resources },
       } as never);
     type Refusal = { error: { message: string; details: { reason: string } } };
-
-    // Limits above the node's per-run max.
-    configure({ limits: { memory_mb: 4096 }, requests: { memory_mb: 1024 } });
-    const tooBig = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(tooBig.status).toBe(409);
-    expect(tooBig.body.error.details.reason).toBe('no_placement');
-    expect(tooBig.body.error.message).toContain("run limits above the node's per-run max (memory 4096 MB > 3072 MB)");
 
     // Requests above what the active runs left of the allocatable memory.
     configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
@@ -412,8 +405,21 @@ describe('run resources (task 212)', () => {
       requests: { cpus: 1, memory_mb: 1536, pids: 1024, disk_gb: 20 },
     });
     await until(() => t.runtime.started.length > 0);
-    expect(t.runtime.started[0]!.limits).toEqual({ memoryMb: 2048, cpus: 1, pids: 1024, diskGb: 20 });
+    expect(t.runtime.started[0]!.limits).toMatchObject({ memoryMb: 2048, cpus: 1, pids: 1024, diskGb: 20 });
     await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
+
+    // A limit above the node's per-run max is capped with a note, never refused or left waiting (task VM-130).
+    configure({ limits: { memory_mb: 4096 }, requests: { memory_mb: 1024 } });
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const capped = await t.call<{ id: string; resources: object }>('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(capped.status).toBe(201);
+    expect(capped.body.resources).toEqual({
+      limits: { cpus: 3, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+      requests: { cpus: 1, memory_mb: 1024, pids: 1024, disk_gb: 20 },
+      auto: ['cpus'],
+      notes: ["memory limit 4096 MB capped at pi's per-run max 3072 MB"],
+    });
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(capped.body.id)!.status));
   });
 });
 

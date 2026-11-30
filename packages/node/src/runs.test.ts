@@ -483,7 +483,26 @@ describe('RunExecutor', () => {
     runtime.script({ output: [], exitCode: 0 });
     await executor.start(run({ resources: { mem_limit_mb: 1024, cpus: 1, pids: 256, disk_gb: 20 } }));
     await until(() => exitReport() !== undefined);
-    expect(runtime.started[0]!.limits).toEqual({ memoryMb: 1024, cpus: 1, pids: 256, diskGb: 20 });
+    expect(runtime.started[0]!.limits).toMatchObject({ memoryMb: 1024, cpus: 1, pids: 256, diskGb: 20 });
+  });
+
+  it('run containers die first and yield CPU under host pressure (task VM-130)', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.start(run({ resources: { mem_limit_mb: 7256, cpus: 4, pids: 1024 } }));
+    await until(() => exitReport() !== undefined);
+    const limits = runtime.started[0]!.limits!;
+    expect(limits).toEqual({
+      memoryMb: 7256,
+      cpus: 4,
+      pids: 1024,
+      memoryHighMb: 6893,
+      oomScoreAdj: 800,
+      cpuShares: 256,
+    });
+    // memory.high a little below the hard limit; high OOM score (master/node: 0); weight below Docker's 1024.
+    expect(limits.memoryHighMb!).toBeLessThan(limits.memoryMb!);
+    expect(limits.oomScoreAdj!).toBeGreaterThan(0);
+    expect(limits.cpuShares!).toBeLessThan(1024);
   });
 
   it('without MCP servers: claude gets only --strict-mcp-config and no file', async () => {

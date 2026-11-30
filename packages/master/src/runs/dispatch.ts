@@ -26,6 +26,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems, toolInstallKey } from '../inbox/health.js';
 import type { NodeService } from '../nodes/index.js';
+import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
@@ -677,9 +678,14 @@ export class NodeRunDispatcher implements RunDispatcher {
       branch,
       // Controller and chat sessions never time out (owner decision, task VM-87): they go idle and resume instead.
       max_run_minutes: INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode].max_run_minutes,
-      // Docker limits of the run (task 212); runs from before carry none and use the current config.
+      // Docker limits of the run (task 212), resolved for its node at placement (VM-130); runs from before carry none
+      // and use the current config (automatic limits as the fixed defaults of that time).
       resources: (({ memory_mb, cpus, pids, disk_gb }) => ({ mem_limit_mb: memory_mb, cpus, pids, disk_gb }))(
-        run.resources?.limits ?? config.resources.limits,
+        run.resources?.limits ?? {
+          ...config.resources.limits,
+          cpus: config.resources.limits.cpus ?? AUTO_LIMIT_UNKNOWN_NODE.cpus,
+          memory_mb: config.resources.limits.memory_mb ?? AUTO_LIMIT_UNKNOWN_NODE.memory_mb,
+        },
       ),
       network: { policy: network.policy, allow: [...network.allow] },
       // A filtered Docker socket for test stacks (task 97; owner-only config). Host runs have none.

@@ -1,6 +1,6 @@
 // Node resources (task 131): effective allocatable = totals − reserve, owner overrides via PATCH /nodes/:id,
 // per-run ceiling ≤ allocatable, null resets to the default, If-Match.
-import { effectiveNodeResources, type Node } from '@vibem/shared';
+import { effectiveNodeResources, nodeReserveMemoryMb, reserveExplanation, type Node } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -38,12 +38,12 @@ const patch = async (id: string, body: object, headers: Record<string, string> =
 };
 
 describe('effectiveNodeResources', () => {
-  it('defaults: allocatable = totals − reserve (1 CPU, 2048 MB, 20 GB), per-run max = allocatable', () => {
+  it('defaults: allocatable = totals − reserve (0 CPU, adaptive memory, 20 GB), per-run max = allocatable', () => {
     expect(effectiveNodeResources({}, PI)).toEqual({
       totals: { cpus: 4, memory_mb: 8064, disk_gb: 457, pids: null },
-      reserve: { cpus: 1, memory_mb: 2048, disk_gb: 20 },
-      allocatable: { cpus: 3, memory_mb: 6016, disk_gb: 437, pids: 8192 },
-      limits_per_run_max: { cpus: 3, memory_mb: 6016, disk_gb: 437 },
+      reserve: { cpus: 0, memory_mb: 806, disk_gb: 20 },
+      allocatable: { cpus: 4, memory_mb: 7258, disk_gb: 437, pids: 8192 },
+      limits_per_run_max: { cpus: 4, memory_mb: 7258, disk_gb: 437 },
       warnings: [],
       disk: {
         used_mb: null,
@@ -63,6 +63,20 @@ describe('effectiveNodeResources', () => {
       pids: 8192,
     });
     expect(effectiveNodeResources({ reserve: { cpus: 3.8 } }, PI).allocatable.cpus).toBe(0.5);
+  });
+
+  it('adaptive memory reserve (task VM-130): max(768 MB, 10 % of RAM), at most 4 GB', () => {
+    expect(nodeReserveMemoryMb(4096)).toBe(768);
+    expect(nodeReserveMemoryMb(8062)).toBe(806);
+    expect(nodeReserveMemoryMb(32768)).toBe(3277);
+    expect(nodeReserveMemoryMb(131072)).toBe(4096);
+    expect(nodeReserveMemoryMb(null)).toBe(768);
+    // An owner value wins.
+    expect(effectiveNodeResources({ reserve: { memory_mb: 2048 } }, PI).allocatable.memory_mb).toBe(6016);
+    expect(reserveExplanation({})).toMatch(/^memory adaptive: max\(768 MB, 10 % of RAM\), at most 4 GB; CPU 0/);
+    expect(reserveExplanation({ reserve: { cpus: 1, memory_mb: 1024 } })).toMatch(
+      /^set by the owner: cpus, memory_mb\./,
+    );
   });
 
   it('disk: pressure above 90 % of the budget, host floor below 10 % free (task 132)', () => {
@@ -160,7 +174,7 @@ describe('PATCH /nodes/:id (task 131)', () => {
     });
     expect(reset.status, JSON.stringify(reset.body)).toBe(200);
     expect(reset.body.resources).toEqual({ allocatable: { cpus: 3 } });
-    expect(reset.body.effective_resources.allocatable.memory_mb).toBe(6016);
+    expect(reset.body.effective_resources.allocatable.memory_mb).toBe(7258);
 
     const stale = await patch(node.id, { labels: {} }, { 'if-match': '"1"' });
     expect(stale.status).toBe(409);

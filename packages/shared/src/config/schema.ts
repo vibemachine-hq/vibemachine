@@ -206,13 +206,16 @@ function build() {
     placement: byMode(obj({ require: labels, prefer: labels })),
     /**
      * Per-run resources (SPEC §4.7.1, task 212): `limits` are enforced by Docker, `requests` are what placement
-     * reserves on a node (null = the limit; a request above the limit is capped at it). The pre-212 keys `resources.mem_limit_mb|cpus|pids` are still accepted
-     * in every layer and read as `resources.limits.memory_mb|cpus|pids` ({@link normalizeConfigLayer}).
+     * reserves on a node (null = the limit, or {@link RUN_REQUEST_FALLBACK} under an automatic limit; a request above
+     * the limit is capped at it). CPU and memory limits are null by default = the node's per-run max (task VM-130).
+     * The pre-212 keys `resources.mem_limit_mb|cpus|pids` are still accepted in every layer and read as `resources.limits.memory_mb|cpus|pids` ({@link normalizeConfigLayer}).
      */
     resources: obj({
       limits: obj({
-        cpus: z.number().positive().max(512),
-        memory_mb: z.number().int().min(256),
+        /** null (default) = the node's per-run max (task VM-130); a number caps the run. */
+        cpus: z.number().positive().max(512).nullable(),
+        /** null (default) = the node's per-run max, shared with the other active runs (task VM-130). */
+        memory_mb: z.number().int().min(256).nullable(),
         pids: z.number().int().positive(),
         disk_gb: z.number().positive(),
       }),
@@ -671,6 +674,12 @@ export const DEFAULT_EGRESS_ALLOW: string[] = [
   'deb.debian.org',
 ];
 
+/**
+ * What placement reserves for a run whose CPU/memory limit is automatic (null) and whose request is null too
+ * (task VM-130): an automatic limit is not known before placement, so it cannot serve as the request.
+ */
+export const RUN_REQUEST_FALLBACK = { cpus: 1, memory_mb: 2048 } as const;
+
 export const DEFAULT_CONFIG: Config = {
   modes: {
     dev: {
@@ -757,7 +766,7 @@ export const DEFAULT_CONFIG: Config = {
     merge: { require: {}, prefer: {} },
   },
   resources: {
-    limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+    limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20 },
     requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
   },
   run_as: { dev: 'user', test: 'user', merge: 'user' },

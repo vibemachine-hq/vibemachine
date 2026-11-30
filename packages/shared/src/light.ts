@@ -15,6 +15,7 @@ export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.j
 export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';
 export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
+export { reserveExplanation } from './schemas/node-reserve.js';
 export {
   ATTACHMENT_IMAGE_TYPES,
   ATTACHMENT_MAX_FILES,
