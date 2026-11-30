@@ -71,10 +71,11 @@ describe('controller chat (task 406)', () => {
     expect(empty).toContain('controller:global');
     const idle = render(run({ status: 'idle' }));
     expect(idle).toContain('resumes on your next message');
-    expect(idle).toContain('claude claude-haiku-5-5');
+    // The model sits in the composer's toolbar (task VM-70), the provider in its title.
+    expect(idle).toMatch(/title="claude claude-haiku-5-5"[^>]*>.*claude-haiku-5-5/);
     expect(idle).not.toContain('Describe a project');
     // While a session starts the box waits (409 controller_starting otherwise).
-    expect(render(run({ status: 'starting' }))).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
+    expect(render(run({ status: 'starting' }))).toMatch(/<button[^>]*type="submit"[^>]*disabled=""/);
     // Refresh (task 78) is offered for a running or idle session only, and only where the page can refresh.
     const refresh = () => Promise.reject(new Error('unused'));
     expect(render(run({ status: 'idle' }), refresh)).toContain('aria-label="Fresh context"');

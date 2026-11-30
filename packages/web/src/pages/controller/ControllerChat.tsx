@@ -7,8 +7,8 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, MessageAttachment, Node, Run } from '@vibem/shared';
-import { RotateCcw, Send, Square } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { RotateCcw, Square } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { buildBlocks } from '../../transcript/model.js';
@@ -19,9 +19,9 @@ import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { EarlierSessions } from './EarlierSessions.js';
-import { useComposerKeys } from '../../ui/composer.js';
+import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
-import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
+import { useComposerAttachments } from '../../ui/Attachments.js';
 
 export interface ControllerChatProps {
   /** Query key of the session (`GET …/controller`). */
@@ -172,15 +172,8 @@ export function ControllerChat({
   // A chat that ended is closed: a new chat is a new session (the controller's next message starts one instead).
   const closed = Boolean(end) && run !== null && !open && !starting;
   const used = run ? contextTokens(run) : 0;
-  const submit = (e?: FormEvent) => {
-    e?.preventDefault();
-    const t = text.trim();
-    if (!t && att.drafts.length === 0) return;
-    if (att.busy || att.problem || say.isPending || starting) return;
-    say.mutate({ text: t, attachments: att.payload() });
-  };
-  // Task 529: Enter sends by default (Settings › General › Send messages with).
-  const keys = useComposerKeys(() => submit(), setText);
+  // The composer checks text, attachments and busy state before it calls this (task VM-70).
+  const submit = () => say.mutate({ text: text.trim(), attachments: att.payload() });
 
   const fill = useFillMain<HTMLElement>();
 
@@ -199,16 +192,7 @@ export function ControllerChat({
             <>
               <StatusPill status={run.status} />
               {nodeDown ? <Pill tone="red">node offline</Pill> : null}
-              <span className="font-mono text-tx3">{`${run.provider} ${run.model}`}</span>
               {headerExtra?.(run)}
-              {contextLimit && open ? (
-                <span
-                  className={`font-mono ${used >= contextLimit * 0.8 ? 'text-yellow' : 'text-tx3'}`}
-                  title="Approximate context of this session; a fresh session starts past the limit"
-                >
-                  {`context ${kTokens(used)} / ${kTokens(contextLimit)}`}
-                </span>
-              ) : null}
             </>
           ) : null}
           <span className="ml-auto" />
@@ -303,45 +287,34 @@ export function ControllerChat({
             {`↓ New messages (${scroll.unseen})`}
           </button>
         ) : null}
-        <form className="relative flex flex-col gap-2 px-4 py-3" onSubmit={submit} {...(closed ? {} : att.dropProps)}>
-          <DropOverlay att={att} />
-          <AttachmentTray att={att} />
-          <div className="flex items-end gap-2">
-            {closed ? null : <AttachButtons att={att} disabled={starting} />}
-            <textarea
-              aria-label="Message"
-              className="max-h-[40dvh] min-h-[44px] flex-1 resize-none overflow-y-auto rounded-md border border-bd bg-s2 px-3 py-2 text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 max-md:text-[16px]"
-              rows={2}
-              maxLength={20_000}
-              disabled={closed}
-              value={text}
-              placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={keys.onKeyDown}
-              onPaste={closed ? undefined : att.onPaste}
-            />
-            <Button
-              type="submit"
-              kind="primary"
-              disabled={
-                (!text.trim() && att.drafts.length === 0) ||
-                att.busy ||
-                Boolean(att.problem) ||
-                say.isPending ||
-                starting ||
-                closed
-              }
-              label="Send"
-            >
-              <Send size={14} aria-hidden="true" />
-              <span className="max-md:sr-only">Send</span>
-            </Button>
-          </div>
-        </form>
-        {closed ? null : (
-          <p className="-mt-2 px-4 pb-2 text-[11px] text-tx3">{`${keys.hint} · paste or drop images and files`}</p>
-        )}
-        {say.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(say.error)}</p> : null}
+        <Composer
+          className="px-4 pt-3 pb-2"
+          value={text}
+          onChange={setText}
+          onSend={submit}
+          att={att}
+          busy={say.isPending || starting}
+          closed={closed}
+          placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
+          left={
+            run && open && (used > 0 || contextLimit) ? (
+              <ComposerChip
+                tone={contextLimit && used >= contextLimit * 0.8 ? 'warn' : 'muted'}
+                title="Approximate context of this session; a fresh session starts past the limit"
+              >
+                {contextLimit ? `context ${kTokens(used)} / ${kTokens(contextLimit)}` : `context ${kTokens(used)}`}
+              </ComposerChip>
+            ) : null
+          }
+          right={
+            run ? (
+              <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
+                {run.effort ? `${run.model} · ${run.effort}` : run.model}
+              </ComposerChip>
+            ) : null
+          }
+          error={say.error ? errorMessage(say.error) : null}
+        />
       </div>
     </section>
   );

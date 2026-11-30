@@ -211,7 +211,7 @@ test('screen long chat opens at its newest message above the pinned composer (ta
     .poll(() => page.locator('#main').evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: 5000 })
     .toBeLessThan(2);
   const lastRow = await page.locator('[data-vkey]').last().boundingBox();
-  const box = await composer.boundingBox();
+  const box = await page.getByTestId('composer-box').boundingBox();
   expect(lastRow && box && lastRow.y + lastRow.height <= box.y, 'newest row above the composer').toBe(true);
   mkdirSync(join(SHOTS, info.project.name), { recursive: true });
   await page.screenshot({ path: join(SHOTS, info.project.name, 'chat-long-open.png') });
@@ -231,7 +231,7 @@ test('screen global controller: composer at the bottom with a short transcript (
   // The chat fills the visible height: the composer ends near the viewport bottom (phone: above the bottom tabs).
   await expect
     .poll(async () => {
-      const box = await composer.boundingBox();
+      const box = await page.getByTestId('composer-box').boundingBox();
       return box ? view.height - (box.y + box.height) : 9999;
     })
     .toBeLessThan(info.project.name === 'phone' ? 160 : 90);
@@ -264,7 +264,7 @@ test('screen global controller with a long transcript opens at the end above the
     .poll(() => main.evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: 5000 })
     .toBeLessThan(2);
   const lastRow = await page.locator('[data-vkey]').last().boundingBox();
-  const box = await composer.boundingBox();
+  const box = await page.getByTestId('composer-box').boundingBox();
   expect(lastRow && box && lastRow.y + lastRow.height <= box.y, 'newest row above the composer').toBe(true);
   const view = page.viewportSize()!;
   expect(box && view.height - (box.y + box.height), 'composer at the bottom').toBeLessThan(

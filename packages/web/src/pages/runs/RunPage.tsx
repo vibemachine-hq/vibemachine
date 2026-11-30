@@ -7,8 +7,9 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { MessageAttachment, Project, Run, Task } from '@vibem/shared';
-import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
-import { ChevronLeft, Lock, Send, SquareTerminal } from 'lucide-react';
+import { useComposerAttachments } from '../../ui/Attachments.js';
+import { Composer } from '../../ui/Composer.js';
+import { ChevronLeft, Lock, SquareTerminal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -16,7 +17,7 @@ import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
-import { Button, Segmented } from '../controls.js';
+import { Segmented } from '../controls.js';
 import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useModeTimeLimit } from './RunLive.js';
@@ -171,11 +172,9 @@ function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
     api.ops.steerRun({ params: { id: run.id }, body }),
   );
   const send = () => {
-    const t = text.trim();
-    if ((!t && att.drafts.length === 0) || att.busy || att.problem) return;
     const attachments = att.payload();
     steer.mutate(
-      { text: t, ...(attachments.length ? { attachments } : {}) },
+      { text: text.trim(), ...(attachments.length ? { attachments } : {}) },
       {
         onSuccess: () => {
           setText('');
@@ -185,48 +184,27 @@ function SteerBox({ run, inline = false }: { run: Run; inline?: boolean }) {
     );
   };
   return (
-    <form
-      // Phone: the shell's main keeps 76 px for the bottom nav below the sticky box; a page-coloured shadow fills that
-      // strip so transcript text never shows between the box and the nav (task 355).
+    // Phone: the shell's main keeps 76 px for the bottom nav below the sticky box; a page-coloured shadow fills that
+    // strip so transcript text never shows between the box and the nav (task 355).
+    <Composer
       className={
         inline
-          ? 'relative flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1'
-          : 'sticky bottom-0 z-10 flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]'
+          ? 'border-t border-bd bg-bg pt-2 pb-1'
+          : 'sticky bottom-0 z-10 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]'
       }
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-      {...att.dropProps}
-    >
-      <DropOverlay att={att} />
-      <AttachmentTray att={att} />
-      <div className="flex gap-2">
-        <AttachButtons att={att} />
-        <input
-          aria-label="Steer"
-          value={text}
-          maxLength={4000}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={att.onPaste}
-          placeholder="Send a note to the running agent"
-          className="h-9 min-w-0 flex-1 rounded-md border border-ac bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
-        />
-        <Button
-          type="submit"
-          kind="primary"
-          disabled={(!text.trim() && att.drafts.length === 0) || att.busy || Boolean(att.problem) || steer.isPending}
-          label="Send"
-        >
-          <Send size={14} aria-hidden="true" />
-        </Button>
-      </div>
-      {steer.error ? (
-        <p className="text-[12px] text-red">{errorMessage(steer.error)}</p>
-      ) : (
-        <p className="text-[11px] text-tx3">Delivered at the agent&apos;s next turn as an owner note — no takeover.</p>
-      )}
-    </form>
+      label="Steer"
+      value={text}
+      onChange={setText}
+      onSend={send}
+      att={att}
+      busy={steer.isPending}
+      accent
+      rows={1}
+      maxLength={4000}
+      placeholder="Send a note to the running agent"
+      note="Delivered at the agent's next turn as an owner note — no takeover"
+      error={steer.error ? errorMessage(steer.error) : null}
+    />
   );
 }
 

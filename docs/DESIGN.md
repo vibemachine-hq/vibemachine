@@ -139,7 +139,8 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ImageLineage` | "base → image" in mono with an accent arrow, `current` pill, digest, node, size, last used, rebuild/delete |
 | `PrunePreview` | dialog: checklist of containers/images/volumes with reason pill or size, "frees ≈ X GB", Prune n items (runs as a Job) |
 | `RunControlBar` | toolbar on s1: Pause/Resume, Stop gracefully, Kill (danger), time used/limit with −30/+30, CPU and RAM range sliders (accent) with "value / max", "all actions audited" |
-| `SteerInput` | composer with accent border, label "Steer · send a note to the running agent", hint "delivered at the next turn — no takeover", Send note |
+| `Composer` | every chat-style message box (controllers, chats, steer, takeover; task VM-70): one rounded box on s2 (1 px `--bd`, radius 8). Top: auto-growing textarea without its own border (max 40 % of the viewport). Toolbar inside the box under the text: left — borderless icon buttons attach file (paperclip) and add image, then context chips (mono 11 px on s1, e.g. `context 118k / 150k`, yellow past 80 %); right — the model · effort chip, then a 32 px square send icon button (paper plane, accent fill, disabled at 40 % while empty, sending or the session starts; 44 px on phones). Focus ring on the box (accent border + 1 px accent ring), not on the textarea. Hint centered under the box, 11 px tx3: optional note · send keys · "paste or drop images and files". Attachment thumbnails sit inside the box above the text; a dragged file shows the "Drop to attach" overlay over the whole composer |
+| `SteerInput` | `Composer` with accent border also without focus, label "Steer · send a note to the running agent", hint "delivered at the next turn — no takeover", Send note |
 | `SteerEvent` | transcript item: accent 1 px border + 3 px left edge, 8 % accent tint, mono header "owner · steer · time", note text |
 | `ProcessTree` | mono table: pid (tx3), indented command (14 px per level, ellipsis), CPU % (yellow when hot), RSS, runtime, kill (small danger button); root process has no kill |
 | `PortRow` | `:port process (purpose)` + Open preview button (tunnel link) or `internal` tag |
@@ -245,7 +246,8 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 - **Chats** (`Chats`): left `ChatList` with "New chat" popover (provider Claude/Codex, model, effort, node; note
   that with an active run the chat gets its own worktree `vibem/chat-<n>`); right: chat header (title, provider ·
   model pill, branch pill, node · tokens, Open in Workbench, Merge changes), transcript with collapsed tool calls,
-  composer with per-message model select.
+  `Composer` with the session's model · effort chip in its toolbar (the model is chosen in New chat; no per-message
+  model select yet).
 - **Memory** (`Memory`): left full-text search + kind chips (State, Decisions, Facts, Run summaries, Notes) and
   `MemoryItem` list (superseded entries greyed with pill); right `MarkdownViewer` for the ADR with History /
   Supersede / Edit, tags + linked tasks, export path and "Export now".

@@ -126,8 +126,19 @@ export function useComposerAttachments(): ComposerAttachments {
   };
 }
 
-/** Paperclip (any file) and photo (camera or gallery on a phone) pickers. */
-export function AttachButtons({ att, disabled = false }: { att: ComposerAttachments; disabled?: boolean }) {
+/**
+ * Paperclip (any file) and photo (camera or gallery on a phone) pickers. `bare`: borderless icon buttons for the
+ * toolbar inside a `Composer` box (task VM-70); otherwise outlined buttons next to a field.
+ */
+export function AttachButtons({
+  att,
+  disabled = false,
+  bare = false,
+}: {
+  att: ComposerAttachments;
+  disabled?: boolean;
+  bare?: boolean;
+}) {
   const files = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
   const pick = (input: HTMLInputElement | null) => input?.click();
@@ -136,8 +147,7 @@ export function AttachButtons({ att, disabled = false }: { att: ComposerAttachme
     e.currentTarget.value = '';
     void att.add(list);
   };
-  const btn =
-    'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx2 hover:bg-s3 hover:text-tx disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 max-md:w-11';
+  const btn = `inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s3 hover:text-tx disabled:cursor-not-allowed disabled:opacity-50 max-md:h-11 max-md:w-11 ${bare ? '' : 'border border-bd bg-s2'}`;
   return (
     <>
       <button

@@ -4,8 +4,9 @@
  * (the session ends, its commits merge, the loop resumes).
  */
 import type { MessageAttachment, Run } from '@vibem/shared';
-import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
-import { Hand, LogOut, Send } from 'lucide-react';
+import { useComposerAttachments } from '../../ui/Attachments.js';
+import { Composer } from '../../ui/Composer.js';
+import { Hand, LogOut } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Button, Dialog } from '../controls.js';
@@ -104,11 +105,9 @@ export function TakeoverBox({ run }: { run: Run }) {
   );
   const starting = run.status === 'starting';
   const send = () => {
-    const t = text.trim();
-    if ((!t && att.drafts.length === 0) || starting || att.busy || att.problem) return;
     const attachments = att.payload();
     say.mutate(
-      { text: t, ...(attachments.length ? { attachments } : {}) },
+      { text: text.trim(), ...(attachments.length ? { attachments } : {}) },
       {
         onSuccess: () => {
           setText('');
@@ -118,50 +117,24 @@ export function TakeoverBox({ run }: { run: Run }) {
     );
   };
   return (
-    <form
-      className="sticky bottom-0 z-10 flex flex-col gap-1 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-      {...att.dropProps}
-    >
-      <DropOverlay att={att} />
-      <AttachmentTray att={att} />
-      <div className="flex gap-2">
-        <AttachButtons att={att} disabled={starting} />
-        <input
-          aria-label="Message"
-          value={text}
-          maxLength={20_000}
-          onChange={(e) => setText(e.target.value)}
-          onPaste={att.onPaste}
-          placeholder="Continue the session — you have taken over"
-          className="h-9 min-w-0 flex-1 rounded-md border border-ac bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
-        />
-        <Button
-          type="submit"
-          kind="primary"
-          disabled={
-            (!text.trim() && att.drafts.length === 0) || att.busy || Boolean(att.problem) || say.isPending || starting
-          }
-          label="Send"
-        >
-          <Send size={14} aria-hidden="true" />
-        </Button>
-      </div>
-      {say.error ? (
-        <p className="text-[12px] text-red">{errorMessage(say.error)}</p>
-      ) : (
-        <p className="text-[11px] text-tx3">
-          {run.status === 'idle'
-            ? 'The session waits for you; your message resumes it.'
-            : starting
-              ? 'Resuming the session…'
-              : 'Your message goes straight into the session.'}{' '}
-          The project loop is paused until you release the run.
-        </p>
-      )}
-    </form>
+    <Composer
+      className="sticky bottom-0 z-10 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]"
+      value={text}
+      onChange={setText}
+      onSend={send}
+      att={att}
+      busy={say.isPending || starting}
+      accent
+      rows={1}
+      placeholder="Continue the session — you have taken over"
+      note={`${
+        run.status === 'idle'
+          ? 'The session waits for you; your message resumes it.'
+          : starting
+            ? 'Resuming the session…'
+            : 'Your message goes straight into the session.'
+      } The project loop is paused until you release the run.`}
+      error={say.error ? errorMessage(say.error) : null}
+    />
   );
 }
