@@ -1358,6 +1358,34 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
+test('automations: a webhook signing secret is pasted into the vault, never echoed (VM-82)', async ({ page }, info) => {
+  const w = watch(page);
+  const bodies: unknown[] = [];
+  await page.route('**/api/v1/automations', async (r) => {
+    if (r.request().method() !== 'POST') return r.continue();
+    bodies.push(r.request().postDataJSON());
+    return r.fulfill({ status: 400, json: { error: { code: 'validation_failed', message: 'stopped by the test' } } });
+  });
+  await page.goto(`${base()}/settings?section=automations`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Add rule' }).click();
+  const dialog = page.getByRole('dialog', { name: 'New rule' });
+  await dialog.getByLabel('Name').fill('notify ci');
+  await dialog.getByPlaceholder('run.ended, task.updated').fill('run.ended');
+  await dialog.locator('label:has-text("Then") select').selectOption('webhook');
+  await dialog.getByPlaceholder('https://example.com/hooks/vibemachine').fill('https://hooks.example.test/in');
+  await dialog.getByLabel('Signing secret (optional) value').fill('pasted-hmac-0123456789');
+  await expect(dialog.getByText('Stored encrypted in the vault for you')).toBeVisible();
+  await check(page, w, info, 'automation-webhook-secret');
+  await dialog.getByRole('button', { name: 'Add rule' }).click();
+  await expect.poll(() => bodies.length).toBe(1);
+  expect((bodies[0] as { then: unknown }).then).toEqual({
+    kind: 'webhook',
+    url: 'https://hooks.example.test/in',
+    secret: { value: 'pasted-hmac-0123456789' },
+  });
+});
+
 test('interaction: clicking empty space in a Projects row opens the project (task 534)', async ({ page }) => {
   await page.goto(`${base()}/projects`);
   await settle(page);
