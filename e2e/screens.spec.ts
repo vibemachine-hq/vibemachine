@@ -443,15 +443,65 @@ test('context meter shows the window with the refresh tick; past the threshold i
   });
   await page.goto(`${base()}/projects/shop/controller`);
   await settle(page);
-  await expect(bar).toContainText('170k / 200k');
+  // Phones show the size only (the window is in the tooltip).
+  await expect(bar).toContainText(info.project.name === 'phone' ? '170k' : '170k / 200k');
   await expect(bar.locator('[title*="refresh at 160k"]')).toHaveCount(1);
   const note = page.getByRole('note').filter({ hasText: 'Context past the refresh threshold (160k)' });
   await expect(note).toBeVisible();
   await expect(note).toContainText(/next message/);
   await note.getByRole('button', { name: 'Fresh context now' }).click();
   await expect(page.getByRole('dialog', { name: 'Start with fresh context?' })).toBeVisible();
+  // The dialog's scrim covers the whole page, not just the chat card (the bar's query container must not contain it).
+  const scrim = await page.locator('div.fixed.inset-0.z-50').boundingBox();
+  const view = page.viewportSize()!;
+  expect(scrim && scrim.x <= 0 && scrim.y <= 0 && scrim.width >= view.width && scrim.height >= view.height).toBe(true);
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'chat-fresh-dialog.png') });
   await page.getByRole('button', { name: 'Keep session' }).click();
   await check(page, w, info, 'chat-context-meter');
+});
+
+test('Compact in the status bar and /compact in the composer compact in place; Codex sessions get the reason (VM-79)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const bar = page.getByTestId('chat-status-bar');
+  const session = await api<Item>(page, '/projects/shop/controller');
+  const bodies: unknown[] = [];
+  await page.route('**/api/v1/projects/*/controller/compact', async (r) => {
+    bodies.push(r.request().postDataJSON());
+    await r.fulfill({ json: session });
+  });
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  await bar.getByRole('button', { name: 'Compact', exact: true }).click();
+  const pop = page.getByRole('dialog', { name: 'Compact context' });
+  await expect(pop).toBeVisible();
+  await pop.getByLabel('What to keep (optional)').fill('the open checkout tasks');
+  await check(page, w, info, 'chat-compact-popover');
+  await pop.getByRole('button', { name: 'Compact' }).click();
+  await expect(pop).toBeHidden();
+  expect(bodies).toEqual([{ instructions: 'the open checkout tasks' }]);
+  // Typing /compact sends the same action, not a message.
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await composer.fill('/compact keep the decisions');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect.poll(() => bodies.length).toBe(2);
+  expect(bodies[1]).toEqual({ instructions: 'keep the decisions' });
+  await expect(composer).toHaveValue('');
+
+  // A Codex session cannot compact in place: the button is disabled and says why.
+  await page.route('**/api/v1/projects/*/controller', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const response = await r.fetch();
+    const run = (await response.json()) as Record<string, unknown>;
+    await r.fulfill({ response, json: { ...run, provider: 'codex', model: 'gpt-5.5-codex' } });
+  });
+  await page.reload();
+  await settle(page);
+  const disabled = bar.getByRole('button', { name: 'Compact', exact: true });
+  await expect(disabled).toBeDisabled();
+  await expect(disabled).toHaveAttribute('title', /codex sessions cannot compact in place — use Fresh context/);
+  expect(w.problems).toEqual([]);
 });
 
 test('screen global controller: composer at the bottom with a short transcript (task 559)', async ({ page }, info) => {

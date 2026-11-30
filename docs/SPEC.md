@@ -926,6 +926,14 @@ event's `data.placement`.
   past it, red from 95 % of the window; without a window the threshold is the limit, marked "(refresh)"), its tooltip
   names model, window and where the threshold comes from; past the threshold a note under the bar says when the
   refresh happens (next message, once idle) and offers **Fresh context now**. Manual chats show the window only.
+- **Compact** (task VM-79): compacts a controller or chat session **in place** — Claude's `/compact [what to keep]`
+  sent as input (`POST /runs/:id/compact`, `/projects/:id/controller/compact`, `/controller/compact`; CLI
+  `vibem run compact`, `vibem controller compact`; MCP tools from the same routes, a controller may compact its own
+  session). The same session goes on with a shorter context; **Fresh context** instead ends the session and starts
+  a new one from a written summary. The chat status bar has a Compact button (popover with an optional "what to
+  keep" field) next to Fresh context; `/compact …` typed in the composer does the same. A running session compacts
+  after its current turn; an idle one is resumed with it. Codex cannot compact in place (its `exec` JSON mode has no
+  such command): the button is disabled with that reason and the API answers 409 `not_supported`.
 - **Session lifecycle** (tasks 359, 360): controller and chat runs are interactive — the node keeps the CLI's input
   open across messages (`POST /runs/:id/input` → `run.input`) and lets the session go after
   `INTERACTIVE_IDLE_MINUTES` (30) without input: the run becomes **`idle`** (not ended, no merge, run tokens revoked)

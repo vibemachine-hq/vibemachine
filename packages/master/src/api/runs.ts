@@ -175,6 +175,12 @@ export function registerRunRoutes(
     registerRoute(api, routes.refreshProjectController, deps, ({ params, principal }) =>
       runs.controllerRefresh(loadProject(params.id), actorOf(principal)),
     );
+    registerRoute(api, routes.compactProjectController, deps, ({ params, body, principal }) =>
+      runs.controllerCompact(loadProject(params.id), actorOf(principal), body.instructions),
+    );
+    registerRoute(api, routes.compactRun, deps, ({ params, body, principal }) =>
+      runs.compact(runs.load(params.id), actorOf(principal), body.instructions),
+    );
     if (globalController) {
       registerRoute(api, routes.refreshGlobalController, deps, ({ principal }) =>
         globalController.refresh(actorOf(principal)),
@@ -184,6 +190,9 @@ export function registerRunRoutes(
         if (!run) throw HttpError.notFound('the global controller has no session');
         return run;
       });
+      registerRoute(api, routes.compactGlobalController, deps, ({ body, principal }) =>
+        globalController.compact(actorOf(principal), body.instructions),
+      );
       registerRoute(api, routes.sayGlobalController, deps, ({ body, principal }) =>
         globalController.say(body.text, actorOf(principal), body.attachments ?? []),
       );

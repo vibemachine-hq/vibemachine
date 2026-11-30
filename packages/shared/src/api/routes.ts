@@ -170,6 +170,7 @@ import {
   RunStatsQuery,
   RunControlAction,
   RunMonitor,
+  RunCompactRequest,
   RunInputRequest,
   ChatStart,
   RunSteerRequest,
@@ -1770,6 +1771,41 @@ export const routes = defineRoutes({
       'a fresh session with it',
     tags: ['runs'],
     scopes: [O],
+    response: Run,
+  },
+  compactRun: {
+    method: 'POST',
+    path: '/runs/:id/compact',
+    summary:
+      "Compact a controller/chat session's context in place (task VM-79): the provider's /compact goes in like a " +
+      'message (a running turn finishes first; an idle session is resumed with it), the session and its run stay. ' +
+      '409 not_supported for providers without compaction (Codex)',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
+    body: RunCompactRequest,
+    response: Run,
+  },
+  compactProjectController: {
+    method: 'POST',
+    path: '/projects/:id/controller/compact',
+    summary:
+      "Compact the project's controller session in place (task VM-79; unlike refresh, the same session goes on). " +
+      'A controller may compact its own session',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: RunCompactRequest,
+    response: Run,
+  },
+  compactGlobalController: {
+    method: 'POST',
+    path: '/controller/compact',
+    summary:
+      'Compact the global controller session in place (task VM-79); the global controller may compact its own session',
+    tags: ['runs'],
+    scopes: [O, CG],
+    body: RunCompactRequest,
     response: Run,
   },
   inputRun: {

@@ -639,6 +639,12 @@ function ProjectControllerChat({ project }: { project: Project }) {
         })) as Run
       }
       refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
+      compact={async (instructions) =>
+        (await api.ops.compactProjectController({
+          params: { id: project.id },
+          body: instructions ? { instructions } : {},
+        })) as Run
+      }
       refreshConfig={refreshAfter(config.data)}
       scope={`controller:${project.slug}`}
       confirmActor={`controller:${project.id}`}

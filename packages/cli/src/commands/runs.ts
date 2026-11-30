@@ -10,6 +10,12 @@ import { detail, line, oneLine } from '../output.js';
 import { taskKeys } from './slugs.js';
 
 const globalControllerOpt = { type: 'boolean', description: 'the global controller' } as const;
+/** `--instructions <text>` of the compact commands (task VM-79). */
+const instructionsOpt = {
+  type: 'string',
+  value: '<text>',
+  description: 'what the summary should keep (sent as /compact <text>)',
+} as const;
 
 /** `--attach <file>` (repeatable) on the commands that send a message. */
 export const attachOpt = {
@@ -481,6 +487,36 @@ export const runCommands: Command[] = [
     },
   },
   {
+    path: ['controller', 'compact'],
+    options: { project: projectOpt, global: globalControllerOpt, instructions: instructionsOpt },
+    summary:
+      "compact the controller's session in place (same session, shorter context); unlike refresh it does not start a new one",
+    write: true,
+    async run(ctx) {
+      const instructions = ctx.str('instructions');
+      const body = instructions ? { instructions } : {};
+      const r = ctx.flag('global')
+        ? await ctx.call('compactGlobalController', { body })
+        : await ctx.call('compactProjectController', { params: { id: ctx.project() }, body });
+      ctx.print(r, () => [compactedLine(r)]);
+    },
+  },
+  {
+    path: ['run', 'compact'],
+    summary: 'compact a controller/chat session in place (Claude /compact); an idle session is resumed with it',
+    options: { instructions: instructionsOpt },
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const instructions = ctx.str('instructions');
+      const r = await ctx.call('compactRun', {
+        params: { id: ctx.arg('id') as string },
+        body: instructions ? { instructions } : {},
+      });
+      ctx.print(r, () => [compactedLine(r)]);
+    },
+  },
+  {
     path: ['run', 'say'],
     summary: 'send a message to a controller/chat session; an idle session is resumed with it',
     options: { attach: attachOpt },
@@ -707,4 +743,11 @@ function signalOf(ctx: Context): 'TERM' | 'KILL' | 'INT' {
   const sig = (ctx.str('signal') ?? '').toUpperCase().replace(/^SIG/, '');
   if (sig === 'TERM' || sig === 'KILL' || sig === 'INT') return sig;
   throw new UsageError('--signal must be TERM, KILL or INT', ctx.command);
+}
+
+/** What `compact` did (task VM-79): delivered to a running session, or resuming an idle one with it. */
+function compactedLine(r: { id: string; status: string }): string {
+  return r.status === 'starting'
+    ? `${r.id} resuming the session to compact it — vibem run log ${r.id}`
+    : `${r.id} compacting in place (after the current turn, if one is running) — vibem run log ${r.id}`;
 }

@@ -237,6 +237,45 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     expect(ofKind(r.events, 'text').at(-1)!.text).toBe('Understood, changing course: steer: use tabs');
   });
 
+  it('/compact over stream-json input compacts in place: status, manual boundary, then the session goes on (VM-79)', async () => {
+    const cwd = workdir();
+    const cmd = claude.command({ runId: 'R', prompt: 'Do the task.', model: 'haiku', effort: 'low', cwd });
+    const compact = claude.userMessage!('/compact keep the open tasks');
+    const steer = JSON.stringify({ type: 'user', message: { role: 'user', content: 'steer: use tabs' } });
+    const r = await new Promise<RunResult>((resolve) => {
+      const child = spawn(cmd.argv[0]!, cmd.argv.slice(1), {
+        cwd,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          VIBEM_MOCK_STATE_DIR: join(root, 'state'),
+          VIBEM_MOCK_SCENARIO: 'steer',
+        },
+      });
+      let out = '';
+      child.stdout.setEncoding('utf8').on('data', (c: string) => (out += c));
+      child.on('close', (code, signal) => {
+        const lines = out.split('\n').filter(Boolean);
+        resolve({ lines, events: lines.flatMap((l) => claude.parse(l)), code, signal, stderr: '' });
+      });
+      child.stdin.write(cmd.stdin!);
+      setTimeout(() => child.stdin.write(compact), 50);
+      setTimeout(() => child.stdin.end(`${steer}\n`), 100);
+    });
+    expect(r.code).toBe(0);
+    const order = kinds(r.events).filter((k) => ['compacting', 'compaction', 'result', 'text'].includes(k));
+    // After the first turn's result: compacting, the boundary and its own result.
+    const at = order.indexOf('compacting');
+    expect(at).toBeGreaterThan(order.indexOf('result'));
+    expect(order.slice(at, at + 3)).toEqual(['compacting', 'compaction', 'result']);
+    const [boundary] = ofKind(r.events, 'compaction');
+    expect(boundary).toMatchObject({ kind: 'compaction', trigger: 'manual' });
+    expect(boundary!.preTokens).toBeGreaterThan(0);
+    // The same session continues after it.
+    expect(ofKind(r.events, 'session')).toHaveLength(1);
+    expect(ofKind(r.events, 'text').at(-1)!.text).toBe('Understood, changing course: steer: use tabs');
+  });
+
   it('flags: unknown options and stream-json without --verbose fail like the CLI; --version', () => {
     const exec = (args: string[]) => {
       try {

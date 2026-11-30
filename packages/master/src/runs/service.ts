@@ -175,6 +175,12 @@ export function runLabel(run: Pick<Run, 'id' | 'mode'>): string {
 }
 
 /** Providers whose CLI reads more messages on stdin while it runs (Claude stream-json); Codex exec does not. */
+/**
+ * Providers whose sessions compact in place on `/compact` sent as input (task VM-79): Claude Code runs slash commands
+ * from stream-json input. Codex `exec` has no compaction command over its JSON mode.
+ */
+const COMPACT_PROVIDERS: ReadonlySet<string> = new Set(['claude']);
+
 const LIVE_INPUT_PROVIDERS = new Set(
   ([new ClaudeCodeAdapter(), new CodexAdapter()] as ProviderAdapter[]).filter((a) => a.userMessage).map((a) => a.name),
 );
@@ -635,6 +641,30 @@ export class RunService {
    * `POST /runs/:id/input` (task 360): a user message to a controller/chat session — delivered to a running one,
    * or resuming an idle one on its node (`starting` again until the node reports it running). Audited as `run.input`.
    */
+  /**
+   * `POST /runs/:id/compact` (task VM-79): compacts the session's context in place — the provider's `/compact
+   * [instructions]` goes in like a message ({@link input}: delivered to a running session, whose CLI runs it after the
+   * current turn, or resuming an idle one), so the session, its run and its transcript go on. The transcript shows
+   * the compaction (VM-77) and the master resets the session's current context on its boundary (VM-78).
+   */
+  async compact(run: Run, actor: string, instructions?: string): Promise<Run> {
+    if (!COMPACT_PROVIDERS.has(run.provider)) {
+      throw HttpError.conflict(
+        `${run.provider} sessions cannot be compacted in place; use Fresh context (a new session from a summary)`,
+        { reason: 'not_supported' },
+      );
+    }
+    const extra = instructions?.trim();
+    return this.input(run, extra ? `/compact ${extra}` : '/compact', actor);
+  }
+
+  /** `POST /projects/:id/controller/compact` · `/controller/compact` (task VM-79): the controller's own session. */
+  async controllerCompact(project: Project, actor: string, instructions?: string): Promise<Run> {
+    const current = this.controllerOf(project);
+    if (!current || refreshPending(current)) throw HttpError.notFound('the controller has no session to compact');
+    return this.compact(current, actor, instructions);
+  }
+
   async input(
     run: Run,
     text: string,

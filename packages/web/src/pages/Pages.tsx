@@ -38,6 +38,9 @@ export function ControllerPage() {
           (await api.ops.sayGlobalController({ body: { text, ...(attachments.length ? { attachments } : {}) } })) as Run
         }
         refresh={async () => (await api.ops.refreshGlobalController({})) as Run}
+        compact={async (instructions) =>
+          (await api.ops.compactGlobalController({ body: instructions ? { instructions } : {} })) as Run
+        }
         refreshConfig={refreshAfter(config.data)}
         scope="controller:global"
         confirmActor="controller:global"

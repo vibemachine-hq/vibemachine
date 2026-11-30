@@ -564,6 +564,61 @@ describe('interactive sessions (task 360)', () => {
     result(`echo ${(JSON.parse(line) as { message: { content: string } }).message.content}`),
   ];
 
+  it('compact (VM-79): /compact goes into the live session, the manual compaction shows, the context resets; Codex is refused', async () => {
+    const t = await setup();
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+    } as never);
+    const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
+    await until(() => t.agent.state === 'connected');
+    // Claude Code's answer to `/compact` over stream-json input (as the mock CLI plays it): status, boundary, result.
+    const status = (value: string | null) =>
+      JSON.stringify({ type: 'system', subtype: 'status', status: value, session_id: 'S1' });
+    const respond = (line: string) => {
+      const text = (JSON.parse(line) as { message: { content: string } }).message.content;
+      if (!text.startsWith('/compact')) return [result(`echo ${text}`)];
+      return [
+        status('compacting'),
+        JSON.stringify({
+          type: 'system',
+          subtype: 'compact_boundary',
+          session_id: 'S1',
+          compact_metadata: { trigger: 'manual', pre_tokens: 120_000 },
+        }),
+        status(null),
+        result(''),
+      ];
+    };
+    t.runtime.script({ hang: true, output: [init('S1'), result('hello')], echo: respond });
+    const project = t.db.repos.projects.get(t.project.id)!;
+    const run = await t.app.runs!.start(project, {}, 'owner', { interactive: { mode: 'chat', message: 'hi there' } });
+    const events = () =>
+      t.app
+        .transcripts!.read(run.id, { limit: 1000 })
+        .items.flatMap((i) => (i as { events: { kind: string }[] }).events);
+    await until(() => t.db.repos.runs.get(run.id)!.session_ref === 'S1' && events().some((e) => e.kind === 'result'));
+    t.db.repos.runs.update(run.id, { context_tokens: 120_000 } as never);
+
+    const compacted = await t.call('POST', `/runs/${run.id}/compact`, { instructions: 'keep the open tasks' });
+    expect(compacted.status, JSON.stringify(compacted.body)).toBe(200);
+    await until(() => events().some((e) => e.kind === 'compaction'));
+    expect(events().find((e) => e.kind === 'compaction')).toMatchObject({ trigger: 'manual', preTokens: 120_000 });
+    // The same run goes on; its current context is unknown until the next call reports it (VM-78).
+    expect(t.db.repos.runs.get(run.id)).toMatchObject({ status: 'running', context_tokens: null });
+    const input = t.db.repos.events
+      .list({ order: 'asc' })
+      .findLast((e) => e.type === 'run.input' && e.run_id === run.id);
+    expect((input?.data as { text?: string }).text).toBe('/compact keep the open tasks');
+
+    // A provider without in-place compaction is refused with a hint; other modes are not interactive.
+    t.db.repos.runs.update(run.id, { provider: 'codex' } as never);
+    const codex = await t.call<{ error: { reason?: string; message: string } }>('POST', `/runs/${run.id}/compact`, {});
+    expect(codex.status).toBe(409);
+    expect(JSON.stringify(codex.body)).toMatch(/not_supported/);
+    expect(JSON.stringify(codex.body)).toMatch(/Fresh context/);
+  }, 30_000);
+
   it('a chat answers messages, goes idle, and the next message resumes it in the same run', async () => {
     const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
     t.db.repos.projects.update(t.project.id, {

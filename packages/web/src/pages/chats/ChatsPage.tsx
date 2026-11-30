@@ -166,6 +166,9 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
             body: { text, ...(attachments.length ? { attachments } : {}) },
           })) as Run
         }
+        compact={async (instructions) =>
+          (await api.ops.compactRun({ params: { id: chatId }, body: instructions ? { instructions } : {} })) as Run
+        }
         end={async () => {
           const r = (await api.ops.stopRun({ params: { id: chatId }, body: {} })) as Run;
           void qc.invalidateQueries({ queryKey: chatsKey(project.id) });

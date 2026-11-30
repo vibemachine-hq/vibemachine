@@ -207,6 +207,8 @@ class ClaudeStream {
   /** Plays one turn; returns the exit code (0 = keep reading input). */
   async turn(prompt) {
     const cwd = process.cwd();
+    // `/compact [instructions]` (task VM-79): Claude Code compacts the session in place — no scenario turn is played.
+    if (/^\/compact(\s|$)/.test(prompt.trim())) return this.compact();
     const turn = this.session.take(prompt, cwd);
     // Like Claude Code, which writes its session file as the turn goes: an interrupted session (takeover, task 81)
     // stays resumable.
@@ -241,6 +243,32 @@ class ClaudeStream {
       }
     }
     return this.finish(turn, started);
+  }
+
+  /**
+   * A manual compaction as Claude Code reports it over stream-json (task VM-79): status `compacting`, the
+   * `compact_boundary` with the context size before it, status `null`, then a plain success result.
+   */
+  async compact() {
+    const started = Date.now();
+    this.turnUsage = {};
+    this.lastText = '';
+    const before = Object.values(this.session.state.usage).reduce(
+      (n, u) => n + (u.inputTokens ?? 0) + (u.cacheReadInputTokens ?? 0) + (u.cacheCreationInputTokens ?? 0),
+      0,
+    );
+    const status = (value) =>
+      this.emit({ type: 'system', subtype: 'status', status: value, session_id: this.session.id, uuid: randomUUID() });
+    await status('compacting');
+    await this.emit({
+      type: 'system',
+      subtype: 'compact_boundary',
+      session_id: this.session.id,
+      uuid: randomUUID(),
+      compact_metadata: { trigger: 'manual', pre_tokens: before },
+    });
+    await status(null);
+    return this.finish({ steps: [], result: '' }, started);
   }
 
   /** @returns {Promise<number | undefined>} an exit code when the step ends the process */

@@ -219,6 +219,16 @@ export const RunInputRequest = named(
 export type RunInputRequest = z.infer<typeof RunInputRequest>;
 
 /**
+ * `POST /runs/:id/compact` · `/projects/:id/controller/compact` · `/controller/compact` (task VM-79): compact the
+ * session's context in place; `instructions` = what the summary should keep (`/compact <instructions>`).
+ */
+export const RunCompactRequest = named(
+  'RunCompactRequest',
+  z.object({ instructions: z.string().trim().max(2_000).optional() }),
+);
+export type RunCompactRequest = z.infer<typeof RunCompactRequest>;
+
+/**
  * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — a free interactive session in the project, opened
  * with its first message. Without `provider`/`model`/`effort` the project's dev profile decides (model policy); a
  * provider other than the dev profile's takes `model_policy.providers.<provider>` unless `model` is given.

@@ -74,7 +74,7 @@ run or job; it carries the facts the master has. Find the cause before proposing
 export interface GlobalControllerOptions {
   repos: Pick<Repositories, 'projects' | 'repos'>;
   projects: Pick<ProjectService, 'create'>;
-  runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh'>;
+  runs: Pick<RunService, 'controllerOf' | 'controllerSay' | 'controllerRefresh' | 'controllerCompact'>;
 }
 
 export class GlobalController {
@@ -123,6 +123,13 @@ export class GlobalController {
     const project = this.project();
     if (!project) throw HttpError.notFound('the global controller has no session to refresh');
     return this.opts.runs.controllerRefresh(project, actor);
+  }
+
+  /** `POST /controller/compact` (task VM-79): compacts the global controller's session in place. */
+  async compact(actor: string, instructions?: string): Promise<Run> {
+    const project = this.project();
+    if (!project) throw HttpError.notFound('the global controller has no session to compact');
+    return this.opts.runs.controllerCompact(project, actor, instructions);
   }
 
   /** `POST /controller`: a message to the global controller — delivered, resuming an idle session or starting one. */

@@ -7,7 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { refreshThreshold, type ActivityEvent, type MessageAttachment, type Node, type Run } from '@vibem/shared';
-import { Loader2, RotateCcw, Square } from 'lucide-react';
+import { FoldVertical, Loader2, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
@@ -37,6 +37,11 @@ export interface ControllerChatProps {
    * Manual chats have none (they are never refreshed automatically).
    */
   refreshConfig?: RefreshConfig | undefined;
+  /**
+   * Compact in place (task VM-79, `POST …/compact`): the provider's `/compact [instructions]` goes into the same
+   * session; `/compact` typed in the composer goes here too.
+   */
+  compact?: (instructions?: string) => Promise<Run>;
   /** Ends a manual chat (task 80, `POST /runs/:id/stop`); an ended chat takes no more messages. */
   end?: () => Promise<Run>;
   /** Extra header items for the session (a chat's branch pill). */
@@ -85,6 +90,7 @@ export function ControllerChat({
   send,
   refresh,
   refreshConfig,
+  compact,
   end,
   headerExtra,
   scope,
@@ -212,8 +218,29 @@ export function ControllerChat({
         : sessionHint(run, nodeDown);
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
-  // The composer checks text, attachments and busy state before it calls this (task VM-70).
-  const submit = () => say.mutate({ text: text.trim(), attachments: att.payload() });
+  const [compactOpen, setCompactOpen] = useState(false);
+  const doCompact = useMutation({
+    mutationFn: (instructions: string) => compact!(instructions || undefined),
+    onSuccess: (r) => {
+      setText('');
+      setCompactOpen(false);
+      qc.setQueryData(queryKey, r);
+      void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
+    },
+  });
+  // Claude compacts in place; other providers cannot (task VM-79), Fresh context is their way.
+  const canCompact = Boolean(compact) && open && run?.provider === 'claude';
+  // The composer checks text, attachments and busy state before it calls this (task VM-70). `/compact [what to keep]`
+  // is the Compact action (task VM-79), not a message.
+  const submit = () => {
+    const t = text.trim();
+    const slash = /^\/compact(?:\s+([\s\S]*))?$/.exec(t);
+    if (slash && compact && run && open && att.payload().length === 0) {
+      doCompact.mutate(slash[1]?.trim() ?? '');
+      return;
+    }
+    say.mutate({ text: t, attachments: att.payload() });
+  };
 
   const fill = useFillMain<HTMLElement>();
 
@@ -222,11 +249,13 @@ export function ControllerChat({
     <section
       ref={fill.ref}
       style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
-      className="@container flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
+      className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
     >
+      {/* The query container is this sticky block, not the card: a container contains its fixed descendants, and the
+          card's dialogs (Fresh context, End chat) must cover the page. */}
       {/* Task VM-76: one slim bar that stays on screen below the project header (VM-71): session, state (what the next
           message does is its tooltip), context, the transcript's filters and stats, and the session actions. */}
-      <div className="sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
+      <div className="@container sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
         <div
           data-testid="chat-status-bar"
           className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-1"
@@ -269,6 +298,18 @@ export function ControllerChat({
             {hint}
           </span>
           <div ref={setToolbarIn} className="flex shrink-0 items-center" />
+          {compact && open ? (
+            <CompactButton
+              enabled={canCompact}
+              running={run?.status === 'running'}
+              provider={run?.provider ?? ''}
+              open={compactOpen}
+              setOpen={setCompactOpen}
+              pending={doCompact.isPending}
+              error={doCompact.error ? errorMessage(doCompact.error) : null}
+              onCompact={(instructions) => doCompact.mutate(instructions)}
+            />
+          ) : null}
           {canRefresh ? (
             <Button
               square
@@ -404,7 +445,7 @@ export function ControllerChat({
               </ComposerChip>
             ) : null
           }
-          error={say.error ? errorMessage(say.error) : null}
+          error={say.error ? errorMessage(say.error) : doCompact.error ? errorMessage(doCompact.error) : null}
         />
       </div>
     </section>
@@ -665,10 +706,98 @@ export function ContextMeter({
         </span>
       ) : null}
       <span className="hidden @xl:inline">context</span>
-      {`${reset ? '—' : kTokens(used)}${max ? ` / ${kTokens(max)}` : ''}`}
+      <span>
+        {reset ? '—' : kTokens(used)}
+        {/* Narrow cards (phones) show the size only; the window is in the tooltip. */}
+        {max ? <span className="hidden @md:inline">{` / ${kTokens(max)}`}</span> : null}
+      </span>
       {!window && threshold ? <span className="hidden text-tx3 @2xl:inline">(refresh)</span> : null}
       {compacted ? <span className="hidden text-[11px] text-tx3 @2xl:inline">{`compacted ×${compacted}`}</span> : null}
     </span>
+  );
+}
+
+/**
+ * Compact in place (task VM-79) in the status bar: an icon button opening a small popover with an optional "what to
+ * keep" field. Disabled with the reason for providers that cannot compact in place (Codex: Fresh context instead).
+ */
+function CompactButton({
+  enabled,
+  running,
+  provider,
+  open,
+  setOpen,
+  pending,
+  error,
+  onCompact,
+}: {
+  enabled: boolean;
+  running: boolean;
+  provider: string;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  pending: boolean;
+  error: string | null;
+  onCompact: (instructions: string) => void;
+}) {
+  const [instructions, setInstructions] = useState('');
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: Event) => {
+      if (e.type === 'keydown' && (e as globalThis.KeyboardEvent).key !== 'Escape') return;
+      if (e.type === 'pointerdown' && root.current?.contains(e.target as globalThis.Node)) return;
+      setOpen(false);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', close);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', close);
+    };
+  }, [open, setOpen]);
+  const title = enabled
+    ? `Compact: summarise this session's context in place and go on in the same session${running ? ' (after the current turn)' : ''}`
+    : `${provider || 'This'} sessions cannot compact in place — use Fresh context (a new session from a summary)`;
+  return (
+    // Not positioned itself: the popover anchors to the status bar block, so it fits the card on a phone.
+    <div ref={root} className="shrink-0">
+      <Button square onClick={() => setOpen(!open)} title={title} label="Compact" disabled={!enabled}>
+        <FoldVertical size={14} aria-hidden="true" />
+      </Button>
+      {open && enabled ? (
+        <form
+          role="dialog"
+          aria-label="Compact context"
+          onSubmit={(e) => {
+            e.preventDefault();
+            onCompact(instructions.trim());
+          }}
+          className="absolute top-full right-2 z-30 mt-1 flex w-80 max-w-[calc(100%-1rem)] flex-col gap-2 rounded-lg border border-bd bg-s1 p-3 shadow-xl"
+        >
+          <p className="text-[12px] text-tx2">
+            {`The session summarises its context and goes on — same session, shorter context.${running ? ' It runs after the current turn.' : ''}`}
+          </p>
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            What to keep (optional)
+            <textarea
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              maxLength={2000}
+              rows={2}
+              placeholder="e.g. the open tasks and the decisions about checkout"
+              className="resize-y rounded-md border border-bd bg-s2 px-2 py-1.5 text-[13px] text-tx"
+            />
+          </label>
+          {error ? <p className="text-[12px] text-red">{error}</p> : null}
+          <div className="flex justify-end">
+            <Button kind="primary" type="submit" disabled={pending}>
+              Compact
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
   );
 }
 
