@@ -356,7 +356,8 @@ function EnvironmentDialog({
   const [health, setHealth] = useState(env?.health?.url ?? '');
   const [gated, setGated] = useState(env?.gate === 'approval');
   const [timeout, setTimeoutMin] = useState(String(env?.deploy.timeout_minutes ?? ''));
-  const problem = formProblem({ name: env ? env.name : name, url, health, timeout });
+  const problem = formProblem({ name, url, health, timeout });
+  const renamed = env !== null && name.trim() !== env.name;
   const save = useMutation({
     mutationFn: async () => {
       const deploy = {
@@ -371,8 +372,12 @@ function EnvironmentDialog({
         deploy,
         health: health.trim() ? { url: health.trim() } : null,
       };
+      // Renaming (task VM-103): the project's automations and schedules that deploy to it follow the new name.
       return env
-        ? api.ops.patchEnvironment({ params: { id: env.id }, body }, { ifVersion: env.version })
+        ? api.ops.patchEnvironment(
+            { params: { id: env.id }, body: renamed ? { ...body, name: name.trim() } : body },
+            { ifVersion: env.version },
+          )
         : api.ops.createEnvironment({ params: { id: project.id }, body: { name: name.trim(), ...body } });
     },
     onSuccess: () => {
@@ -398,18 +403,22 @@ function EnvironmentDialog({
       }
     >
       <div className="flex flex-col gap-3 text-[12px] text-tx2">
-        {env ? null : (
-          <label className="flex flex-col gap-1">
-            Name
-            <input
-              value={name}
-              maxLength={40}
-              onChange={(e) => setName(e.target.value.toLowerCase())}
-              placeholder="dev, staging, prod"
-              className={`${INPUT} font-mono`}
-            />
-          </label>
-        )}
+        <label className="flex flex-col gap-1">
+          Name
+          <input
+            value={name}
+            maxLength={40}
+            onChange={(e) => setName(e.target.value.toLowerCase())}
+            placeholder="dev, staging, prod"
+            className={`${INPUT} font-mono`}
+          />
+          {renamed ? (
+            <span className="text-tx3">
+              Automations and schedules that deploy to {env.name} follow the new name; the old name keeps working in the
+              CLI.
+            </span>
+          ) : null}
+        </label>
         <label className="flex flex-col gap-1">
           Deploy command
           <textarea

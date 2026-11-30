@@ -3148,3 +3148,43 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   await check(page, w, info, 'board-drawer-assumptions');
   expect(w.problems).toEqual([]);
 });
+
+test('rename an environment from its edit dialog; deploy rules follow (VM-103)', async ({ page }, info) => {
+  const w = watch(page);
+  const tag = info.project.name === 'phone' ? 'p' : 'd';
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  const rename = async (from: string, to: string, shot?: string) => {
+    await page
+      .getByRole('button', { name: `Edit ${from}` })
+      .first()
+      .click();
+    const dialog = page.getByRole('dialog', { name: `Edit ${from}` });
+    await expect(dialog).toBeVisible();
+    const input = dialog.getByLabel('Name');
+    await input.fill(to);
+    await expect(
+      dialog.getByText(`Automations and schedules that deploy to ${from} follow the new name`),
+    ).toBeVisible();
+    if (shot) await check(page, w, info, shot);
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole('button', { name: `Edit ${to}` }).first()).toBeVisible();
+  };
+  await rename('dev', `dev-renamed-${tag}`, 'environment-rename');
+  await check(page, w, info, 'environment-renamed');
+  // A taken name is refused with the server's message.
+  await page
+    .getByRole('button', { name: `Edit dev-renamed-${tag}` })
+    .first()
+    .click();
+  const dialog = page.getByRole('dialog', { name: `Edit dev-renamed-${tag}` });
+  await dialog.getByLabel('Name').fill('prod');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByText(/exists|taken|already/i)).toBeVisible();
+  await check(page, w, info, 'environment-rename-taken');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  // Back to the seeded name (other screens use it).
+  await rename(`dev-renamed-${tag}`, 'dev');
+  expect(w.problems).toEqual([]);
+});
