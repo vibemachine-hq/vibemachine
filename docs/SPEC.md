@@ -350,6 +350,9 @@ thread (messages), created_by, created_at
   with the steps, options `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
   (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
   `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
+  In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
+  run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
+  Discuss opens the controller. These items get no one-tap quick options in the list.
 - **Stuck in review** (task VM-138): code, not an LLM, watches the review queue (every 10 minutes with the scheduler).
   A task that waits in `review` longer than `review.stale_after_hours` (default 6, null = off; from its latest move to
   review), or that two test runs held or acted on and ended without verifying or rejecting it, raises one `health`

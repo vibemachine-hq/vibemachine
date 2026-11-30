@@ -20,6 +20,7 @@ import { useComposerKeys } from '../ui/composer.js';
 import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button } from './controls.js';
+import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -111,6 +112,8 @@ export function isPhoneWidth(): boolean {
 
 /** Whether a phone list card shows its option buttons inline (urgent items and approvals). */
 export function showsQuickOptions(item: Pick<InboxItem, 'status' | 'urgency' | 'type' | 'options'>): boolean {
+  // Owner checks are answered in the detail: Failed needs a note (task VM-139).
+  if (item.type === 'owner_task') return false;
   return item.status === 'open' && item.options.length > 0 && (item.urgency === 'urgent' || item.type === 'approval');
 }
 
@@ -752,6 +755,8 @@ function DetailCard({
   const { answer, message, resolve, discuss } = mutations;
   const busy = answer.isPending || resolve.isPending;
   const canAnswer = option !== null || text.trim() !== '';
+  // Owner checks (task VM-139): the steps as a checklist, Done / Failed with a note.
+  const ownerCheck = item.type === 'owner_task' ? ownerCheckParts(item.context) : null;
 
   const submit = (key: string | null) => {
     const t = text.trim();
@@ -811,7 +816,11 @@ function DetailCard({
         </Section>
       ) : null}
 
-      {item.context.trim() ? (
+      {ownerCheck ? (
+        <Section label="Steps">
+          <OwnerChecklist item={item} parts={ownerCheck} />
+        </Section>
+      ) : item.context.trim() ? (
         <Section label="Context">
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words whitespace-pre-wrap max-md:max-h-none max-md:text-[14px]">
             {item.context}
@@ -839,7 +848,33 @@ function DetailCard({
         </Section>
       ) : null}
 
-      {open ? (
+      {open && ownerCheck ? (
+        <Section label="Result">
+          <OwnerCheckAnswer
+            busy={busy}
+            onAnswer={(key, note) => answer.mutate({ id: item.id, option: key, ...(note ? { text: note } : {}) })}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={discuss.isPending}
+              onClick={() => discuss.mutate(item.id, { onSuccess: () => void navigate(controllerPath) })}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 max-md:h-12 max-md:flex-1 max-md:justify-center"
+            >
+              <MessageSquare size={14} aria-hidden /> Discuss
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => resolve.mutate(item.id)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx2 hover:bg-s2 max-md:h-12 max-md:flex-1 max-md:justify-center"
+            >
+              <X size={14} aria-hidden /> Dismiss
+            </button>
+          </div>
+          {actionError ? <ActionError error={actionError} /> : null}
+        </Section>
+      ) : open ? (
         <Section label={item.options.length ? 'Options' : 'Answer'}>
           {item.options.length ? <OptionButtons item={item} onPick={pick} selected={option} disabled={busy} /> : null}
           <label className="flex flex-col gap-1 text-[12px] text-tx2">

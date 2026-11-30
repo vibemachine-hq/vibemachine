@@ -1,0 +1,52 @@
+// Owner checks in the inbox (task VM-139): steps as a checklist, what the run verified, Done / Failed with a note.
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, stepsOf } from './OwnerCheck.js';
+
+// As `TaskService.waitOwner` writes it (packages/master/src/tasks/service.ts).
+const CONTEXT = [
+  '## Steps for the owner\n1. Run `scripts/gitea-it.sh` on the host\n   (needs Docker)\n2. Open http://10.0.1.5:3100 and log in\n- Проверьте, что 日本語 видно',
+  '## Already verified by run:01ABC\nUnit tests and the e2e on fixtures.',
+  'Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.',
+].join('\n\n');
+
+describe('owner checks (task VM-139)', () => {
+  it('parses steps (continuations joined), what was verified, and drops the answer hint', () => {
+    const p = ownerCheckParts(CONTEXT);
+    expect(p.steps).toEqual([
+      'Run `scripts/gitea-it.sh` on the host\n(needs Docker)',
+      'Open http://10.0.1.5:3100 and log in',
+      'Проверьте, что 日本語 видно',
+    ]);
+    expect(p.verified).toEqual({ by: 'run:01ABC', text: 'Unit tests and the e2e on fixtures.' });
+    expect(p.rest).toBe('');
+  });
+
+  it('plain lines are steps; a context without the sections stays as it is', () => {
+    expect(stepsOf('open the app\n\ncheck the header\n')).toEqual(['open the app', 'check the header']);
+    expect(stepsOf('- [ ] one\n- [x] two')).toEqual(['one', 'two']);
+    expect(ownerCheckParts('Please look at the dashboard.')).toEqual({
+      steps: [],
+      verified: null,
+      rest: 'Please look at the dashboard.',
+    });
+  });
+
+  it('renders a checklist while open, read-only once answered', () => {
+    const parts = ownerCheckParts(CONTEXT);
+    const open = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'open' }} parts={parts} />);
+    expect(open.match(/type="checkbox"/g)).toHaveLength(3);
+    expect(open).toContain('0 of 3 checked');
+    expect(open).toContain('Already verified by');
+    const done = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'answered' }} parts={parts} />);
+    expect(done.match(/disabled=""/g)).toHaveLength(3);
+    expect(done).toContain('3 steps');
+  });
+
+  it('Done and Failed buttons with the note field', () => {
+    const out = renderToString(<OwnerCheckAnswer busy={false} onAnswer={() => {}} />);
+    expect(out).toContain('Done — it works');
+    expect(out).toContain('Failed');
+    expect(out).toContain('What you saw (needed for Failed)');
+  });
+});

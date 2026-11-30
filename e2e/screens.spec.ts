@@ -1245,6 +1245,65 @@ test('inbox: a Re-login account item offers Re-login with the credential dialog 
   await check(page, w, info, 'inbox-relogin-dialog');
 });
 
+test('inbox: an owner check shows its steps as a checklist; Failed needs a note, Done answers (VM-139)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = await api<{ items: { id: string }[] }>(page, '/inbox?status=open');
+  const target = items.items[0]!.id;
+  const steps = [
+    '1. Run `scripts/gitea-it.sh` on the host — it starts a throwaway Gitea, runs the integration test and removes it again; a very long line that has to wrap on a phone without scrolling sideways',
+    '2. Відкрийте http://10.0.1.20:3100 і перевірте, що 日本語 і кирилиця читаються',
+    '3. Check that the dashboard shows the new node',
+  ].join('\n');
+  const answers: unknown[] = [];
+  // Seeded items have no owner check: present one as `wait-owner` writes it (only the API shape is mocked).
+  await page.route(`**/api/v1/inbox/${target}`, async (r) => {
+    const res = await r.fetch();
+    const item = await res.json();
+    return r.fulfill({
+      response: res,
+      json: {
+        ...item,
+        type: 'owner_task',
+        title: 'Owner check needed: SH-14 Gitea integration on the host',
+        context: `## Steps for the owner\n${steps}\n\n## Already verified by run:01JDEMO\nUnit tests and the fixtures e2e.\n\nAnswer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
+        options: [
+          { key: 'done', label: 'Done — it works' },
+          { key: 'failed', label: 'Failed' },
+        ],
+        default_option: null,
+        status: 'open',
+        answer: null,
+      },
+    });
+  });
+  await page.route(`**/api/v1/inbox/${target}/answer`, async (r) => {
+    answers.push(r.request().postDataJSON());
+    await r.fulfill({ json: { ok: true } });
+  });
+  await page.goto(`${base()}/inbox?item=${target}`);
+  await settle(page);
+  const list = page.getByRole('list', { name: 'Steps' });
+  await expect(list.getByRole('checkbox')).toHaveCount(3);
+  await list.getByRole('checkbox').first().check();
+  await expect(page.getByText('1 of 3 checked')).toBeVisible();
+  await expect(page.getByText('Already verified by')).toBeVisible();
+  await expect(page.getByText('Answer **Done**')).toHaveCount(0);
+  await check(page, w, info, 'inbox-owner-check');
+  // Failed without a note asks for one; with a note it answers.
+  await page.getByRole('button', { name: 'Failed', exact: true }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'Say what failed' })).toBeVisible();
+  expect(answers).toEqual([]);
+  await page.getByLabel('What you saw (needed for Failed)').fill('step 1: port 3118 busy');
+  await page.getByRole('button', { name: 'Failed', exact: true }).click();
+  await expect.poll(() => answers).toEqual([{ option: 'failed', text: 'step 1: port 3118 busy' }]);
+  await page.getByRole('button', { name: 'Done — it works' }).click();
+  await expect.poll(() => answers.length).toBe(2);
+  expect(answers[1]).toEqual({ option: 'done', text: 'step 1: port 3118 busy' });
+  await expect(page.getByRole('button', { name: 'Discuss' })).toBeVisible();
+});
+
 test('interaction: clicking empty space in a Projects row opens the project (task 534)', async ({ page }) => {
   await page.goto(`${base()}/projects`);
   await settle(page);
