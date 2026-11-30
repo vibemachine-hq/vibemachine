@@ -1,6 +1,15 @@
 // Task, next, handoff/assume, milestone, request and history commands (task 195, API.md "Tasks and milestones",
 // "Global" → history).
-import type { Artifact, HistoryEntity, HistoryEntry, InboxItem, MilestoneView, Task, TaskAction } from '@vibem/shared';
+import type {
+  Artifact,
+  HistoryEntity,
+  HistoryEntry,
+  InboxItem,
+  MilestoneView,
+  PausePoint,
+  Task,
+  TaskAction,
+} from '@vibem/shared';
 import { formatTaskNext, TASK_ACTIONS } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
@@ -851,4 +860,71 @@ export const taskCommands: Command[] = [
       });
     },
   },
+  // Pause points (task VM-95): opt-in — the project pauses after given tasks or a milestone and asks to resume.
+  {
+    path: ['pause-point', 'add'],
+    summary:
+      'pause the project after tasks (--after-task K,… [--on review]) or a milestone (--after-milestone M5); ' +
+      '--focus gives out only those tasks (+ --allow) until then',
+    options: {
+      project: projectOpt,
+      'after-task': { type: 'string', multiple: true, value: '<KEY,…>', description: 'pause after these tasks' },
+      on: { type: 'string', value: '<review|done>', description: 'when the tasks reach review or done (default done)' },
+      'after-milestone': { type: 'string', value: '<M5>', description: 'pause after this milestone is done' },
+      focus: { type: 'boolean', description: 'until then, give out only the trigger tasks (and --allow)' },
+      allow: { type: 'string', multiple: true, value: '<KEY,…>', description: 'more tasks allowed while focused' },
+      recurring: { type: 'boolean', description: 'keep the point after it fires' },
+    },
+    async run(ctx) {
+      const tasks = ctx.strs('after-task').length ? listOpt(ctx, 'after-task') : undefined;
+      const milestone = ctx.str('after-milestone');
+      if ((tasks === undefined) === (milestone === undefined)) {
+        throw new UsageError('give --after-task <KEY,…> or --after-milestone <M>', ctx.command);
+      }
+      const on = ctx.str('on');
+      if (on !== undefined && on !== 'review' && on !== 'done') throw new UsageError('--on review|done', ctx.command);
+      const p = await ctx.call('createPausePoint', {
+        params: { id: ctx.project() },
+        body: {
+          ...(tasks ? { after_tasks: tasks } : { after_milestone: milestone! }),
+          ...(on ? { on } : {}),
+          ...(ctx.flag('focus') ? { focus: true } : {}),
+          ...(ctx.strs('allow').length ? { allow: listOpt(ctx, 'allow') } : {}),
+          ...(ctx.flag('recurring') ? { recurring: true } : {}),
+        },
+      });
+      ctx.print(p, () => [`added ${pausePointLine(p)}`]);
+    },
+  },
+  {
+    path: ['pause-point', 'ls'],
+    summary: "the project's pause points, pending first",
+    list: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const id = ctx.project();
+      await ctx.list((query) => ctx.call('listPausePoints', { params: { id }, query: query as never }), pausePointLine);
+    },
+  },
+  {
+    path: ['pause-point', 'rm'],
+    summary: 'remove a pause point',
+    args: [{ name: 'id', required: true }],
+    options: { project: projectOpt },
+    async run(ctx) {
+      const pid = ctx.arg('id') as string;
+      const r = await ctx.call('deletePausePoint', { params: { id: ctx.project(), pid } });
+      ctx.print(r, () => [`removed pause point ${pid}`]);
+    },
+  },
 ];
+
+const pausePointLine = (p: PausePoint) =>
+  line(
+    p.id,
+    p.recurring || p.fired_at === null ? 'pending' : `fired ${p.fired_at}`,
+    p.label,
+    p.focus && 'focus',
+    p.allow.length > 0 && `+${p.allow.length} allowed`,
+    p.recurring && 'recurring',
+  );

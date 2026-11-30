@@ -660,6 +660,13 @@ of all settings plus the settings sections, and jump to the platform or project 
    `GET /runs/:id/log` serves them (`format=text` adds the plain text).
 
 ### 6.2 Mode choice (per project, at run start)
+**Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
+word — sets a point per project: after given tasks reach review or done, or after a milestone's tasks are all done;
+one-shot unless recurring. When it fires the project pauses (the scheduler starts no runs), a running run finishes its
+own tasks but gets 409 `project_paused` for new ones, and a question "Paused: … — check and resume" asks the owner
+(Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
+tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
+on. API.md "pause-points"; UI and MCP: task VM-175.
 `merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
 since task 532), or `test_max_hours` since
 last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →
