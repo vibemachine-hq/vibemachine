@@ -15,6 +15,7 @@ import {
   OutputTail,
   outcomeOf,
   RunExecutor,
+  runDockerSocketPath,
   type RunChannel,
   type RunExecutorOptions,
   type RunStart,
@@ -1410,6 +1411,18 @@ describe('RunExecutor docker-in-run (task 97)', () => {
     await until(() => exitReport() !== undefined);
     expect(runtime.started[1]!.mounts?.some((m) => m.target === '/var/run/docker.sock')).toBe(false);
     expect(runtime.started[1]!.env.DOCKER_HOST).toBeUndefined();
+  });
+
+  it('a session dir too deep for a unix socket uses <data dir>/sock/<run>.sock instead of skipping (VM-109)', () => {
+    const runId = '01M8Q5W7YTDX8S36AZC951VYXJ';
+    const deep = `/home/agent/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/${runId}/docker.sock`;
+    expect(Buffer.byteLength(deep)).toBeGreaterThan(107);
+    const sockDir = '/home/agent/.local/share/vibemachine/node-prod/sock';
+    expect(runDockerSocketPath(deep, sockDir, runId)).toBe(`${sockDir}/${runId}.sock`);
+    // A short session dir keeps its own socket; nothing fits → undefined (logged and skipped by the executor).
+    expect(runDockerSocketPath('/data/sessions/x/docker.sock', sockDir, runId)).toBe('/data/sessions/x/docker.sock');
+    expect(runDockerSocketPath(deep, undefined, runId)).toBeUndefined();
+    expect(runDockerSocketPath(deep, `/${'x'.repeat(100)}`, runId)).toBeUndefined();
   });
 });
 

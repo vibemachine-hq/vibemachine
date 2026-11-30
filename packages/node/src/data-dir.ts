@@ -64,6 +64,8 @@ export const NODE_DATA_SUBDIRS = [
   'terminals',
   /** Master-down watchdog: push credentials, queued outages, alert log (task VM-144; node-only, private). */
   'watchdog',
+  /** Docker-in-run sockets when the session dir is too deep for a unix socket path (task VM-109; private). */
+  'sock',
 ] as const;
 
 /** Where a session sees the parts of the data directory. */
@@ -192,7 +194,8 @@ export class NodeDataDir {
         d === 'browser-profiles' ||
         d === 'runtime' ||
         d === 'terminals' ||
-        d === 'watchdog';
+        d === 'watchdog' ||
+        d === 'sock';
       await mkdir(p, { recursive: true, mode: private_ ? 0o700 : 0o755 });
       if (private_) await chmod(p, 0o700);
     }

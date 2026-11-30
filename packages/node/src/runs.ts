@@ -144,7 +144,7 @@ export interface RunExecutorOptions {
     /** Removes session dirs of sessions not in `active` (node start, task 274). */
     reapSessions?(active: ReadonlySet<string>): Promise<string[]>;
   };
-  dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir' | 'currentTool'>>;
+  dataDir: Pick<NodeDataDir, 'sessionData'> & Partial<Pick<NodeDataDir, 'accountDir' | 'currentTool' | 'path'>>;
   /**
    * Id/digest and labels of the run image (version stamping, task 156): the provider CLI version comes from the
    * image's `io.vibemachine.versions` label when the data dir has no `tools/<provider>/current`.
@@ -1503,14 +1503,14 @@ export class RunExecutor {
       // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
       const dockerMounts: PreparedWorkspace['mounts'] = [];
       const dockerEnv: Record<string, string> = {};
-      // Unix socket paths are limited to 107 bytes.
-      const dockerSocket = join(dirname(ws.dir), 'docker.sock');
+      const sessionSocket = join(dirname(ws.dir), 'docker.sock');
+      const dockerSocket = runDockerSocketPath(sessionSocket, this.opts.dataDir.path?.('sock'), run.id);
       if (run.docker_in_run && !entry.host) {
         if (!this.opts.dockerInRun) {
           this.opts.log?.(`run ${run.id}: docker_in_run is on but this node has no Docker socket to offer; skipped`);
-        } else if (Buffer.byteLength(dockerSocket) > 107) {
+        } else if (!dockerSocket) {
           this.opts.log?.(
-            `run ${run.id}: docker_in_run skipped: the session path is too long for a socket (${dockerSocket})`,
+            `run ${run.id}: docker_in_run skipped: the data dir path is too long for a socket (${sessionSocket})`,
           );
         } else {
           const proxy = new RunDockerProxy({
@@ -2131,4 +2131,22 @@ export class OutputTail {
 export function deviceEnv(devices: NodeRunStartMessage['run']['devices']): Record<string, string> {
   if (!devices?.length) return {};
   return { VIBEM_DEVICES: devices.map((d) => `${d.label || d.kind}=${d.path}:${d.protect}`).join('\n') };
+}
+
+/** Longest unix socket path (`sun_path` is 108 bytes with the terminating NUL). */
+const UNIX_SOCKET_MAX = 107;
+
+/**
+ * Host path of a run's Docker-in-run socket (task VM-109): the session dir when its path fits a unix socket, else
+ * `<data dir>/sock/<run>.sock` — deep data dirs (e.g. `~/.local/share/vibemachine/node-prod/workspaces/<project>/
+ * sessions/<run>`) are past the limit, which used to skip Docker-in-run without the run noticing. Undefined when
+ * neither fits.
+ */
+export function runDockerSocketPath(
+  sessionSocket: string,
+  sockDir: string | undefined,
+  runId: string,
+): string | undefined {
+  const candidates = [sessionSocket, ...(sockDir ? [join(sockDir, `${runId}.sock`)] : [])];
+  return candidates.find((p) => Buffer.byteLength(p) <= UNIX_SOCKET_MAX);
 }
