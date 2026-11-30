@@ -7,11 +7,22 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, InboxItem, InboxStatus, InboxType, Node, Urgency } from '@vibem/shared';
-import { ArrowLeft, Check, KeyRound, MessageSquare, Send, SlidersHorizontal, X } from 'lucide-react';
+import {
+  ArrowLeft,
+  BellOff,
+  BellRing,
+  Check,
+  HeartPulse,
+  KeyRound,
+  MessageSquare,
+  Send,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { ago, clock, messageFullTime, messageTime, sameDay } from '../ui/format.js';
+import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
@@ -104,6 +115,43 @@ export function typeLabel(type: InboxType): string {
   if (type === 'health') return 'system health';
   return type.replace(/_/g, ' ');
 }
+
+/**
+ * How a system health item's episode ended (task VM-145): the "Recovered after <duration>" line the health helper
+ * appends when the check passes again, or the owner's mute while it lasts. Null for other items and open episodes.
+ */
+export type HealthOutcome = { kind: 'recovered'; after: string } | { kind: 'muted'; until: string };
+export function healthOutcome(
+  item: Pick<InboxItem, 'type' | 'status' | 'context' | 'muted_until'>,
+  now = Date.now(),
+): HealthOutcome | null {
+  if (item.type !== 'health') return null;
+  if (item.muted_until && Date.parse(item.muted_until) > now) return { kind: 'muted', until: item.muted_until };
+  if (item.status === 'open') return null;
+  const all = [...item.context.matchAll(/(?:^|\n)Recovered after ([^:.\n]+)/g)];
+  const after = all.at(-1)?.[1]?.trim();
+  return after ? { kind: 'recovered', after } : null;
+}
+
+/** When a mute ends: the time today, else `3 Dec, 14:05`. */
+export function untilText(iso: string, now = Date.now()): string {
+  if (sameDay(iso, new Date(now).toISOString())) return clock(iso);
+  return new Date(iso).toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
+}
+
+/** Mute periods offered on a health item (task VM-145), in minutes. */
+export const MUTE_CHOICES = [
+  { minutes: 60, label: '1 hour' },
+  { minutes: 240, label: '4 hours' },
+  { minutes: 1440, label: '1 day' },
+  { minutes: 10_080, label: '7 days' },
+] as const;
 
 /** True below the 768 px breakpoint (one tap on an option answers there). */
 export function isPhoneWidth(): boolean {
@@ -211,7 +259,12 @@ function useInboxMutations() {
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'projects' && q.queryKey[2] === 'controller' });
     },
   });
-  return { answer, message, resolve, discuss };
+  const mute = useMutation({
+    mutationFn: (v: { id: string; minutes: number }) =>
+      api.ops.muteInboxItem({ params: { id: v.id }, body: { minutes: v.minutes } }) as Promise<InboxItem>,
+    onSuccess: done,
+  });
+  return { answer, message, resolve, discuss, mute };
 }
 type Mutations = ReturnType<typeof useInboxMutations>;
 
@@ -375,6 +428,7 @@ export function InboxPage() {
         ) : null}
         {INBOX_TYPE_CHIPS.map((t) => (
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
+            {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
             {typeLabel(t)}
           </Chip>
         ))}
@@ -461,13 +515,28 @@ export function InboxPage() {
 // ── List card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 function Pills({ item, project }: { item: InboxItem; project: string }) {
+  const outcome = healthOutcome(item);
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
-      <Pill tone={typeTone(item.type)}>{typeLabel(item.type)}</Pill>
+      <Pill tone={typeTone(item.type)}>
+        {item.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
+        {typeLabel(item.type)}
+      </Pill>
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
       {item.urgency === 'low' ? <Pill tone="gray">low</Pill> : null}
       {item.blocking ? <Pill tone="ac">blocking</Pill> : null}
-      {item.status !== 'open' ? <Pill tone="tx2">{item.status}</Pill> : null}
+      {outcome?.kind === 'recovered' ? (
+        <Pill tone="green" title="The check passed again and the item resolved itself">
+          {`recovered after ${outcome.after}`}
+        </Pill>
+      ) : outcome?.kind === 'muted' ? (
+        <Pill tone="gray" title={`Muted until ${fullTime(outcome.until)}`}>
+          <BellOff size={12} aria-hidden="true" />
+          {`muted until ${untilText(outcome.until)}`}
+        </Pill>
+      ) : item.status !== 'open' ? (
+        <Pill tone="tx2">{item.status}</Pill>
+      ) : null}
       <span className="flex min-w-0 flex-1 basis-32 items-center gap-1">
         <span className="min-w-0 truncate" title={project}>
           {project}
@@ -946,6 +1015,8 @@ function DetailCard({
         </p>
       ) : null}
 
+      {item.type === 'health' && item.dedup_key ? <MuteSection item={item} mutations={mutations} /> : null}
+
       <Section label={`Thread (${item.thread.length})`}>
         {item.thread.length === 0 ? <p className="text-[12px] text-tx3">No messages yet.</p> : null}
         <ol className="flex flex-col gap-2">
@@ -995,6 +1066,73 @@ function DetailCard({
         </form>
       </Section>
     </Card>
+  );
+}
+
+/**
+ * Mute the item's check (task VM-145): resolves the item, and code raises no new item for the same check until the
+ * mute ends; while muted, Unmute lifts it.
+ */
+function MuteSection({ item, mutations }: { item: InboxItem; mutations: Mutations }) {
+  const [minutes, setMinutes] = useState<number>(MUTE_CHOICES[2].minutes);
+  const { mute } = mutations;
+  const outcome = healthOutcome(item);
+  const muted = outcome?.kind === 'muted' ? outcome.until : null;
+  const pending = mute.isPending && mute.variables?.id === item.id;
+  const btn =
+    'inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] hover:bg-s3 disabled:opacity-50 max-md:h-12 max-md:flex-1 max-md:justify-center';
+  return (
+    <Section label="Mute this check">
+      {muted ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 basis-60 text-[13px] break-words text-tx2">
+            <BellOff size={14} aria-hidden="true" className="mr-1 inline align-[-2px]" />
+            Muted until <time title={fullTime(muted)}>{untilText(muted)}</time>: no new item for this check before then.
+          </p>
+          <button
+            type="button"
+            className={btn}
+            disabled={pending}
+            onClick={() => mute.mutate({ id: item.id, minutes: 0 })}
+          >
+            <BellRing size={14} aria-hidden="true" /> {pending ? 'Unmuting…' : 'Unmute'}
+          </button>
+        </div>
+      ) : (
+        <>
+          <p className="text-[12px] text-tx3">
+            {item.status === 'open' ? 'Resolves this item; the' : 'The'} check{' '}
+            <span className="font-mono break-all text-tx2">{item.dedup_key}</span> raises no new item (and no push)
+            until the mute ends.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-1.5 text-[12px] text-tx2 max-md:w-full">
+              <span>For</span>
+              <select
+                value={minutes}
+                onChange={(e) => setMinutes(Number(e.target.value))}
+                className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-12 max-md:flex-1"
+              >
+                {MUTE_CHOICES.map((c) => (
+                  <option key={c.minutes} value={c.minutes}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              className={btn}
+              disabled={pending}
+              onClick={() => mute.mutate({ id: item.id, minutes })}
+            >
+              <BellOff size={14} aria-hidden="true" /> {pending ? 'Muting…' : 'Mute'}
+            </button>
+          </div>
+        </>
+      )}
+      {mute.isError && mute.variables?.id === item.id ? <ActionError error={mute.error} /> : null}
+    </Section>
   );
 }
 

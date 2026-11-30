@@ -10,6 +10,7 @@ import {
   answerDestination,
   controllersMayApprove,
   edgeTone,
+  healthOutcome,
   inboxItemKey,
   inboxListKey,
   isPrimaryOption,
@@ -19,6 +20,7 @@ import {
   reloginKind,
   showsQuickOptions,
   typeTone,
+  untilText,
 } from './InboxPage.js';
 
 const P1 = '01JPROJ0000000000000000001';
@@ -258,5 +260,66 @@ describe('re-login items (task 555)', () => {
     expect(reloginKind({ provider: 'codex', secret: null }, '01JNODE0000000000000000001')).toBe('device');
     expect(reloginKind({ provider: 'claude', secret: 'X' }, null)).toBe('credential');
     expect(reloginKind({ provider: 'claude', secret: null }, '01JNODE0000000000000000001')).toBe('credential');
+  });
+});
+
+describe('system health items (VM-145)', () => {
+  const t0 = Date.parse('2026-11-30T10:00:00Z');
+  const recovered = item({
+    id: '01JITEM0000000000000000009',
+    type: 'health',
+    status: 'resolved',
+    urgency: 'urgent',
+    dedup_key: 'doctor:disk@N1',
+    title: 'Disk almost full: failing',
+    context: '93 % used\n\nRecovered after 3 h 12 min: 61 % used.',
+  });
+
+  it('healthOutcome: the last recovered line, a running mute, nothing for open episodes or other types', () => {
+    expect(healthOutcome(recovered, t0)).toEqual({ kind: 'recovered', after: '3 h 12 min' });
+    const twice = { ...recovered, context: 'x\n\nRecovered after 4 min.\n\nRecovered after 2 days.' };
+    expect(healthOutcome(twice, t0)).toEqual({ kind: 'recovered', after: '2 days' });
+    expect(healthOutcome({ ...recovered, status: 'open', context: 'x' }, t0)).toBeNull();
+    expect(healthOutcome({ ...recovered, context: 'dismissed by hand' }, t0)).toBeNull();
+    expect(healthOutcome({ ...recovered, type: 'node' }, t0)).toBeNull();
+    const until = '2026-11-30T14:00:00Z';
+    expect(healthOutcome({ ...recovered, muted_until: until }, t0)).toEqual({ kind: 'muted', until });
+    // An ended mute shows the recovery again.
+    expect(healthOutcome({ ...recovered, muted_until: '2026-11-30T09:00:00Z' }, t0)?.kind).toBe('recovered');
+    expect(untilText('2026-12-03T14:05:00Z', t0)).toMatch(/^3 Dec/);
+  });
+
+  it('archive cards say "recovered after …"; the health chip and pill carry the icon', () => {
+    const client = new QueryClient();
+    client.setQueryData(PROJECTS_KEY, []);
+    client.setQueryData(inboxListKey('archive', 'health', null), [recovered]);
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <StaticRouter location="/inbox?view=archive&type=health">
+          <InboxPage />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('recovered after 3 h 12 min');
+    expect(html).toContain('system health');
+    expect(html).toContain('lucide-heart-pulse');
+  });
+
+  it('the detail offers Mute with periods; a muted item shows until when and Unmute', () => {
+    const open = { ...recovered, status: 'open' as const, context: '93 % used' };
+    const html = render(`/inbox?item=${open.id}`, [open], (c) => c.setQueryData(inboxItemKey(open.id), open));
+    expect(html).toContain('Mute this check');
+    expect(html).toContain('doctor:disk@N1');
+    expect(html).toContain('7 days');
+    expect(html).toContain('Resolves this item');
+    const muted = { ...recovered, muted_until: new Date(Date.now() + 3_600_000).toISOString() };
+    const html2 = render(`/inbox?item=${muted.id}`, [muted], (c) => c.setQueryData(inboxItemKey(muted.id), muted));
+    expect(html2).toContain('Unmute');
+    expect(html2).toContain('muted until');
+    // Other items have no mute.
+    const html3 = render(`/inbox?item=${question.id}`, [question], (c) =>
+      c.setQueryData(inboxItemKey(question.id), question),
+    );
+    expect(html3).not.toContain('Mute this check');
   });
 });

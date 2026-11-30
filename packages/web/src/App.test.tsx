@@ -9,7 +9,7 @@ import { LoginPage, SetupPage, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
-import { defaultRail, remaining, sidebarLimit, sidebarProjects } from './shell/Shell.js';
+import { defaultRail, healthBadgeLabel, remaining, sidebarLimit, sidebarProjects } from './shell/Shell.js';
 
 const render = (path: string, client = new QueryClient()) =>
   renderToString(
@@ -19,6 +19,21 @@ const render = (path: string, client = new QueryClient()) =>
       </StaticRouter>
     </QueryClientProvider>,
   );
+
+describe('health badge (VM-145)', () => {
+  it('shows open system health items in the top bar on every page, linking to the filtered inbox', () => {
+    const client = new QueryClient();
+    client.setQueryData(['inbox', 'open-health-count'], 2);
+    const html = render('/projects', client);
+    expect(html).toContain('href="/inbox?type=health"');
+    expect(html).toContain('aria-label="2 open system health items"');
+    const none = new QueryClient();
+    none.setQueryData(['inbox', 'open-health-count'], 0);
+    expect(render('/projects', none)).not.toContain('open system health item');
+    expect(healthBadgeLabel(1)).toBe('1 open system health item');
+    expect(healthBadgeLabel(250)).toBe('200+ open system health items');
+  });
+});
 
 describe('shell (task 60)', () => {
   it('renders every nav section with the current one marked; the open-inbox badge shows the count', () => {

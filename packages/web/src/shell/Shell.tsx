@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Download,
+  HeartPulse,
   Info,
   LogOut,
   Moon,
@@ -61,6 +62,30 @@ export function useOpenInboxCount(enabled = true): number | undefined {
     staleTime: 30_000,
   });
   return q.data;
+}
+
+/**
+ * Open system health items (task VM-145): the red health badge of the shell, counted on its own so it shows whatever
+ * the inbox filters are.
+ */
+export function useOpenHealthCount(enabled = true): number | undefined {
+  const q = useQuery({
+    queryKey: ['inbox', 'open-health-count'],
+    queryFn: async () => {
+      const res = (await api.ops.listInbox({
+        query: { status: 'open', type: 'health', limit: 200, fields: 'id' },
+      })) as { items: unknown[] };
+      return res.items.length;
+    },
+    enabled,
+    staleTime: 30_000,
+  });
+  return q.data;
+}
+
+/** Accessible name of the health badge (it shows `3 health` on desktops, the number alone on phones). */
+export function healthBadgeLabel(n: number): string {
+  return `${n >= 200 ? '200+' : n} open system health item${n === 1 ? '' : 's'}`;
 }
 
 /** Without a stored choice: the rail on narrow desktops, the full sidebar otherwise (task 369). */
@@ -383,9 +408,30 @@ function TopBar({ title, live }: { title: string; live: LiveState }) {
       >
         <Search size={18} strokeWidth={1.8} />
       </Link>
+      <HealthBadge />
       <LivePill state={live} />
       <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={q} />
     </header>
+  );
+}
+
+/** Red badge while system health items are open (task VM-145); opens the inbox filtered to them. */
+function HealthBadge() {
+  const n = useOpenHealthCount();
+  if (!n) return null;
+  const label = healthBadgeLabel(n);
+  return (
+    <Link
+      to="/inbox?type=health"
+      aria-label={label}
+      title={label}
+      className="inline-flex h-[24px] shrink-0 items-center gap-1 rounded-full px-2 font-mono text-[11px] font-bold text-red max-md:h-11 max-md:px-2.5"
+      style={{ background: 'color-mix(in srgb, var(--red) 14%, transparent)' }}
+    >
+      <HeartPulse size={14} strokeWidth={2} aria-hidden="true" />
+      {n >= 200 ? '200+' : n}
+      <span className="font-sans font-semibold max-md:hidden">health</span>
+    </Link>
   );
 }
 
