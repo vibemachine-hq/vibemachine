@@ -1228,6 +1228,9 @@ event's `data.placement`.
   *Inline secrets (task VM-43/VM-65):* every field that takes a secret accepts the value directly; the master stores it
   as an auto-named vault secret scoped to what uses it (`created_for`), keeps only the reference, rotates it on a new
   value and offers to delete it once unused (API.md "Inline secrets"). The secrets list shows `used_by` for each.
+  *Renames (task VM-105):* a secret is renamed with all its `used_by` references in one transaction (value
+  re-encrypted under the new name), or refused with the users that cannot follow; the old name resolves through the
+  newest `secret.renamed` event. API tokens rename their display name only.
   Master key: `VIBEM_MASTER_KEY` (32 bytes, hex or base64), else `VIBEM_MASTER_KEY_FILE` (docker secret), else
   `<data dir>/master.key` (generated with mode 0600 on first start — back it up with the database). Secret names are
   env var names (`[A-Za-z_][A-Za-z0-9_]{0,127}`); the name is bound into the ciphertext (AAD). With a wrong key the

@@ -1324,6 +1324,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   are now unique per project / among global schedules (409 on create and rename) because the CLI addresses them by
   name; existing duplicates stay until renamed. Automations are addressed by id only, so their names stay non-unique.
   The CLI resolves old names via `GET /activity` (owner and controller tokens, the only ones these commands accept).
+- **2026-11-30 — Secret and API token renames (task VM-105).** A secret rename moves the vault row (value decrypted and
+  encrypted again: the name is the AEAD's additional data) and rewrites every registered user of the name in one transaction
+  — settings, accounts, git providers, repo/mirror credentials, automations, MCP env/headers. Each `used_by` source registers
+  a rename target; a source without one, or a reference marked fixed (the env-seeded `gitea` provider, whose secret name comes
+  from `VIBEM_GITEA_TOKEN_SECRET` on every start), refuses the rename with the list of those users instead of leaving a
+  dangling name. Project-scoped secrets are run env under their name, so runs see the new variable name; that is stated in
+  the UI, not refused. Old names resolve through the newest `secret.renamed` event for named inputs and `PATCH`, but `DELETE`
+  never deletes by a former name (404 says where it went). API tokens are addressed by id: a rename is the display name only.
 - **2026-11-30 — Diagnose with controller through the probe and the existing confirmations (task VM-30).** The
   diagnostic session is the global controller's own session: `POST /diagnose` (owner) sends it a brief (subject,
   related self-test results, node state, recent events, log tail); no separate node-scoped session kind. Root access to
