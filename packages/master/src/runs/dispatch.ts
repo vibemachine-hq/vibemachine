@@ -804,7 +804,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       state: memory.find((m) => m.kind === 'state') ?? null,
       task,
       answers,
-      ...(queue.length ? { queue } : {}),
+      ...(queue.length ? { queue, queueAnswers: answersByTask(repos, project.id, queue) } : {}),
       memory,
       lastSummary:
         memory.find((m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id))) ??
@@ -821,6 +821,22 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     return { ...assembled, task };
   }
+}
+
+/** Answered inbox items of the project linked to each of `tasks` (task VM-140: the test run's whole queue). */
+function answersByTask(
+  repos: { inbox?: { list(f: { project_id: string; status: 'answered' }): InboxItem[] } | undefined },
+  projectId: string,
+  tasks: readonly Task[],
+): Map<string, InboxItem[]> {
+  const ids = new Set(tasks.map((t) => t.id));
+  const out = new Map<string, InboxItem[]>();
+  for (const item of repos.inbox?.list({ project_id: projectId, status: 'answered' }) ?? []) {
+    for (const id of item.task_ids) {
+      if (ids.has(id)) out.set(id, [...(out.get(id) ?? []), item]);
+    }
+  }
+  return out;
 }
 
 /** Earlier chat summaries a workshop chat's prompt carries (task 440). */

@@ -203,7 +203,9 @@ export class InboxService {
       ...(query.type ? { type: query.type } : {}),
       ...(query.urgency ? { urgency: query.urgency } : {}),
     });
-    if (grant?.kind === 'run') items = items.filter((i) => i.run_id === grant.run);
+    // Runs see their own items, and (task VM-140) items linked to tasks of their project — the owner's answers on the
+    // backlog (`vibem task show`); answering stays limited to their own items (`load`).
+    if (grant?.kind === 'run') items = items.filter((i) => i.run_id === grant.run || i.task_ids.length > 0);
     if (query.mine) items = items.filter((i) => i.created_by === actor);
     return items;
   }

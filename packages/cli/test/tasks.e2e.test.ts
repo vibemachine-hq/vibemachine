@@ -48,6 +48,42 @@ function runToken(p: Project, mode: 'dev' | 'test' = 'dev'): string {
 }
 const keyOf = (out: string[]) => out[0]!.replace(/^created /, '').split('  ')[0]!;
 
+describe('vibem task show: owner answers (task VM-140)', () => {
+  it('prints the answered inbox items linked to the task, also for a run token', async () => {
+    const p = await project('Answer Proj');
+    const env = { VIBEM_PROJECT: 'answer-proj' };
+    const key = keyOf((await vibem(['task', 'add', 'Gitea on the host'], { env })).out);
+    const task = m.db.repos.tasks.list(p.id).find((t) => t.key === key)!;
+    const item = m.db.repos.inbox.create({
+      project_id: p.id,
+      type: 'question',
+      title: 'Which port for the throwaway Gitea?',
+      options: [
+        { key: 'a', label: 'Port 3118' },
+        { key: 'b', label: 'Port 3117' },
+      ],
+      task_ids: [task.id],
+      created_by: 'run:other',
+    });
+    m.db.repos.inbox.update(item.id, {
+      status: 'answered',
+      answer: { option: 'a', text: 'it is free on the host', by: 'owner', at: '2026-11-30T09:15:00.000Z' },
+    } as never);
+    m.db.repos.inbox.create({ project_id: p.id, type: 'question', title: 'Unanswered', task_ids: [task.id] });
+    for (const extra of [{}, { VIBEM_TOKEN: runToken(p, 'test') }]) {
+      const show = await vibem(['task', 'show', key], { env: { ...env, ...extra } });
+      expect(show.code, show.err.join('\n')).toBe(0);
+      expect(show.out, show.err.join('\n')).toContain('owner answers:');
+      expect(show.out).toContain(
+        '- Which port for the throwaway Gitea? → Port 3118 — it is free on the host (owner, 2026-11-30 09:15; answered)',
+      );
+      expect(show.out.join('\n')).not.toContain('Unanswered');
+    }
+    const json = parse<Task & { answers: { id: string }[] }>((await vibem(['task', 'show', key, '--json'])).out);
+    expect(json.answers.map((a) => a.id)).toEqual([item.id]);
+  });
+});
+
 describe('vibem task', () => {
   it('add, ls with filters and list flags, show, set, rm, --json, --if-version conflict, usage errors', async () => {
     const p = await project('Task Proj');

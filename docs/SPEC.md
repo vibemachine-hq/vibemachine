@@ -662,7 +662,8 @@ the choice and its inputs; the reason is recorded in the `run.queued` event (dec
 **Batching (task 532, owner M5.5 feedback):** fewer, fuller runs. A dev run keeps taking tasks (`vibem next`, a task
 whose dependencies are in review is ready) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
 done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
-`prompt_builder.test.max_tasks` (default 10) — instead of only the task the run started for. With the count trigger
+`prompt_builder.test.max_tasks` (default 10), each with its latest handoff (≤ 800 chars) and the owner's answered
+inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. With the count trigger
 off, a test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
 `test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
 list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`). **Review-queue gate (task

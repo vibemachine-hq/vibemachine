@@ -308,7 +308,7 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 ## Inbox, activity
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine` + list conventions (newest first) | O C, R(own items) | `vibem inbox ls` / `vibem inbox mine` |
+| GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine` + list conventions (newest first; `filter[task_ids]=<task id>` lists a task's items) | O C, R(own items and items linked to tasks of its project, task VM-140) | `vibem inbox ls` / `vibem inbox mine`; `vibem task show` prints a task's answered items |
 | GET | /inbox/:id | O C, R(own items) | `vibem inbox show <id>` |
 | POST | /inbox/:id/messages `{text}` — append to the thread | O C, R(own items) | `vibem inbox say <id> "…"` |
 | POST | /inbox `{type, title, context, options, default, urgency, blocking, task_ids, auto_resolve_after}` | O C R | `vibem ask "<q>" --opt a="…" --opt b="…" --default a [--blocking] [--urgent\|--low] [--task K]… [--auto-resolve 30m\|2h\|1d\|never] [-c ctx]` |

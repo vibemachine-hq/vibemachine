@@ -1,6 +1,6 @@
 // Task, next, handoff/assume, milestone, request and history commands (task 195, API.md "Tasks and milestones",
 // "Global" → history).
-import type { Artifact, HistoryEntity, HistoryEntry, MilestoneView, Task, TaskAction } from '@vibem/shared';
+import type { Artifact, HistoryEntity, HistoryEntry, InboxItem, MilestoneView, Task, TaskAction } from '@vibem/shared';
 import { formatTaskNext, TASK_ACTIONS } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
@@ -106,6 +106,15 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['handoff', t.handoff],
     ['assumptions', t.assumptions?.length ? t.assumptions.map((a) => `- ${a}`).join('\n') : undefined],
   ]);
+};
+
+/** An answered inbox item under `task show` (task VM-140): the item, what was answered, by whom and when. */
+export const answerDetail = (i: InboxItem): string => {
+  const a = i.answer!;
+  const said = [a.option ? (i.options.find((o) => o.key === a.option)?.label ?? a.option) : null, a.text]
+    .filter(Boolean)
+    .join(' — ');
+  return `- ${oneLine(i.title, 100)} → ${said || '(no text)'} (${a.by}, ${a.at.slice(0, 16).replace('T', ' ')}; ${i.status})`;
 };
 
 const milestoneLine = (m: MilestoneView) =>
@@ -415,7 +424,17 @@ export const taskCommands: Command[] = [
     async run(ctx) {
       const t = await ctx.call('getTask', { params: { id: ctx.arg('key') as string } });
       const keys = ctx.json ? new Map<string, string>() : await refKeys(ctx, t);
-      ctx.print(t, () => taskDetail(t, keys));
+      // The owner's answers on the task (task VM-140): answered or resolved inbox items linked to it.
+      const answers = (
+        await ctx
+          .call('listInbox', { query: { filter: { task_ids: t.id }, limit: 50 } as never })
+          .then((r) => r.items)
+          .catch(() => [])
+      ).filter((i) => i.answer);
+      ctx.print(answers.length ? { ...t, answers } : t, () => [
+        ...taskDetail(t, keys),
+        ...(answers.length ? ['', 'owner answers:', ...answers.map(answerDetail)] : []),
+      ]);
     },
   },
   {

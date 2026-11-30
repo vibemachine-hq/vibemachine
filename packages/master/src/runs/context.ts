@@ -55,6 +55,8 @@ export interface ContextInput {
   answers: readonly InboxItem[];
   /** Test runs (task 532): the other tasks in review to verify in this run, oldest first (already capped). */
   queue?: readonly Task[];
+  /** Answered inbox items linked to each queued task, by task id (task VM-140). */
+  queueAnswers?: ReadonlyMap<string, readonly InboxItem[]>;
   /** Candidate memory (decisions, facts, notes), any order; relevance and order are decided here. */
   memory: readonly Memory[];
   lastSummary: Memory | null;
@@ -98,11 +100,36 @@ function taskBlock(task: Task): string {
   return lines.join('\n');
 }
 
-/** One review task of a test run's queue: key, title and its acceptance criteria in short. */
-function queueLine(t: Task): string {
-  const acc = t.acceptance.map((a) => `  - ${a.length > 200 ? `${a.slice(0, 200)}…` : a}`);
-  return [`- ${t.key} — ${t.title}`, ...acc.slice(0, 5)].join('\n');
+/** Most characters of a queued task's handoff and of each owner answer in the queue (task VM-140). */
+const QUEUE_HANDOFF_CHARS = 800;
+const QUEUE_ANSWER_CHARS = 300;
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max).trimEnd()}…` : text);
+
+/**
+ * One review task of a test run's queue: key, title, its acceptance criteria in short, and (task VM-140) its latest
+ * handoff and the owner's answers on it — clipped, so a long queue still fits the budget.
+ */
+function queueLine(t: Task, answers: readonly InboxItem[] = []): string {
+  const acc = t.acceptance.map((a) => `  - ${clip(a, 200)}`);
+  const lines = [`- ${t.key} — ${t.title}`, ...acc.slice(0, 5)];
+  const handoff = t.handoff?.trim();
+  if (handoff) {
+    lines.push(
+      '  Handoff:',
+      ...clip(handoff, QUEUE_HANDOFF_CHARS)
+        .split('\n')
+        .map((l) => `    ${l}`),
+    );
+  }
+  if (answers.length) {
+    lines.push('  Owner answers:', ...sortAnswers(answers).map((i) => `  ${clip(answerLine(i), QUEUE_ANSWER_CHARS)}`));
+  }
+  return lines.join('\n');
 }
+
+const sortAnswers = (items: readonly InboxItem[]) =>
+  [...items].sort((a, b) => (a.answer?.at ?? '').localeCompare(b.answer?.at ?? '') || a.id.localeCompare(b.id));
 
 function answerLine(i: InboxItem): string {
   const a = i.answer;
@@ -189,15 +216,13 @@ export function assembleContext(input: ContextInput): AssembledContext {
     group(
       'queue',
       `## Also in review — verify these in this run too (${input.queue.length}, oldest first)`,
-      input.queue.map((t) => ({ id: t.key, line: queueLine(t) })),
+      input.queue.map((t) => ({ id: t.key, line: queueLine(t, input.queueAnswers?.get(t.id)) })),
     );
   }
   group(
     'answers',
     '## Owner answers on this task',
-    [...input.answers]
-      .sort((a, b) => (a.answer?.at ?? '').localeCompare(b.answer?.at ?? '') || a.id.localeCompare(b.id))
-      .map((i) => ({ id: i.id, line: answerLine(i) })),
+    sortAnswers(input.answers).map((i) => ({ id: i.id, line: answerLine(i) })),
   );
   const recent = (input.recentSummaries ?? []).filter((m) => m.body.trim());
   if (recent.length) {

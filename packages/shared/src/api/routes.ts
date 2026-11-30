@@ -1115,7 +1115,7 @@ export const routes = defineRoutes({
   listInbox: {
     method: 'GET',
     path: '/inbox',
-    summary: 'List inbox items (runs see their own items)',
+    summary: "List inbox items (runs see their own items and those linked to their project's tasks)",
     tags: ['inbox'],
     scopes: [O, C, R],
     query: InboxListQuery,

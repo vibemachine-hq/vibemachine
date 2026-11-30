@@ -1,23 +1,89 @@
-// Session context for the controller's automatic refresh (task VM-78): the current context wins over cumulative usage,
-// the window comes from the provider, else the adapters' fallback table.
-import type { Run } from '@vibem/shared';
+// A test run's review queue in the prompt (task VM-140): every queued task carries its latest handoff and the owner's
+// answers on it, clipped so the queue fits the budget.
+import type { InboxItem, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { sessionContextTokens, sessionContextWindow } from './service.js';
+import { assembleContext } from './context.js';
 
-const usage = { input: 200_000, output: 300_000, cache_read: 900_000, cache_write: 400_000, cost_usd: 0 };
+const task = (key: string, over: Partial<Task> = {}): Task =>
+  ({
+    id: `id-${key}`,
+    key,
+    title: `Title ${key}`,
+    status: 'review',
+    priority: 1,
+    description: '',
+    acceptance: ['works'],
+    handoff: null,
+    assumptions: [],
+    labels: [],
+    ...over,
+  }) as Task;
 
-describe('session context (task VM-78)', () => {
-  it('uses the reported current context; older sessions fall back to the estimate of task 78', () => {
-    expect(sessionContextTokens({ usage, context_tokens: 41_000 } as Run)).toBe(41_000);
-    expect(sessionContextTokens({ usage, context_tokens: 0 } as Run)).toBe(0);
-    expect(sessionContextTokens({ usage, context_tokens: null } as Run)).toBe(900_000);
+const answered = (id: string, taskId: string, text: string, at: string): InboxItem =>
+  ({
+    id,
+    title: `Question ${id}`,
+    task_ids: [taskId],
+    answer: { option: null, text, by: 'owner', at },
+  }) as unknown as InboxItem;
+
+const base = {
+  run: { id: 'R1', mode: 'test' },
+  project: { name: 'Shop', slug: 'shop' },
+  harness: 'harness',
+  state: null,
+  answers: [],
+  memory: [],
+  lastSummary: null,
+};
+
+describe('test run queue (task VM-140)', () => {
+  it('each queued task shows its handoff and the owner answers on it, oldest answer first', () => {
+    const a = task('SH-1', { handoff: 'Done: API.\nVerify: pnpm test packages/api' });
+    const b = task('SH-2');
+    const ctx = assembleContext({
+      ...base,
+      task: task('SH-0'),
+      queue: [a, b],
+      queueAnswers: new Map([
+        [
+          a.id,
+          [
+            answered('I2', a.id, 'second', '2026-11-30T10:00:00Z'),
+            answered('I1', a.id, 'use port 3118', '2026-11-30T09:00:00Z'),
+          ],
+        ],
+      ]),
+      budgetTokens: 10_000,
+    });
+    expect(ctx.prompt).toContain(
+      [
+        '- SH-1 — Title SH-1',
+        '  - works',
+        '  Handoff:',
+        '    Done: API.',
+        '    Verify: pnpm test packages/api',
+        '  Owner answers:',
+        '  - Question I1 → use port 3118',
+        '  - Question I2 → second',
+        '- SH-2 — Title SH-2',
+      ].join('\n'),
+    );
   });
 
-  it('takes the reported window, else the fallback per provider', () => {
-    expect(sessionContextWindow({ provider: 'claude', model: 'claude-haiku-5-5', context_window: 1_000_000 })).toBe(
-      1_000_000,
-    );
-    expect(sessionContextWindow({ provider: 'claude', model: 'claude-haiku-5-5', context_window: null })).toBe(200_000);
-    expect(sessionContextWindow({ provider: 'codex', model: 'gpt-5.5-codex', context_window: null })).toBe(272_000);
+  it('clips long handoffs and answers', () => {
+    const a = task('SH-1', { handoff: 'x'.repeat(5000) });
+    const ctx = assembleContext({
+      ...base,
+      task: null,
+      queue: [a],
+      queueAnswers: new Map([[a.id, [answered('I1', a.id, 'y'.repeat(5000), '2026-11-30T09:00:00Z')]]]),
+      budgetTokens: 10_000,
+    });
+    const line = ctx.prompt.split('\n').find((l) => l.startsWith('    x'))!;
+    expect(line.length).toBeLessThan(820);
+    expect(line.endsWith('…')).toBe(true);
+    const answer = ctx.prompt.split('\n').find((l) => l.includes('→ yyy'))!;
+    expect(answer.length).toBeLessThan(320);
   });
 });
