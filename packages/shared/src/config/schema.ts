@@ -774,6 +774,7 @@ export const DEFAULT_CONFIG: Config = {
         'prompts',
         'projects',
         'nodes',
+        'doctor',
       ],
     },
   },

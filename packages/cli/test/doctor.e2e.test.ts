@@ -46,3 +46,36 @@ describe('vibem doctor', () => {
     expect(node.code).toBe(0);
   });
 });
+
+describe('vibem diagnose / diag (task VM-30)', () => {
+  it('validates usage and passes the plan to the master (no probe here: the master says how to get one)', async () => {
+    const node = m.db.repos.nodes.create({ name: 'pi-diag', arch: 'arm64' });
+    expect((await vibem(['diagnose', 'thing', 'x'])).code).toBe(2);
+    const missing = await vibem(['diagnose', 'check', 'no.such.check']);
+    expect(missing.code).not.toBe(0);
+    expect(missing.err.join('\n')).toMatch(/no self-test result no\.such\.check/);
+
+    expect((await vibem(['diag', 'inspect', '--', 'id'])).code).toBe(2);
+    const inspect = await vibem(['diag', 'inspect', '--node', node.name, '--', 'journalctl', '-u', 'docker']);
+    expect(inspect.code).not.toBe(0);
+    expect(inspect.err.join('\n')).toMatch(/no connected probe on pi-diag's machine/);
+    const change = await vibem(['diag', 'inspect', '--node', node.name, '--', 'systemctl restart docker']);
+    expect(change.err.join('\n')).toMatch(/only reading commands run without approval/);
+
+    expect((await vibem(['diag', 'fix', '--node', node.name, '--step', 'a=true'])).code).toBe(2);
+    expect((await vibem(['diag', 'fix', '--node', node.name, '--reason', 'r', '--step', 'no-equals'])).code).toBe(2);
+    const bundled = await vibem([
+      'diag',
+      'fix',
+      '--node',
+      node.name,
+      '--reason',
+      'r',
+      '--step',
+      'Restart=systemctl restart docker',
+      '--step',
+      'SSH=sed -i s/yes/no/ /etc/ssh/sshd_config',
+    ]);
+    expect(bundled.err.join('\n')).toMatch(/step 2 \("SSH"\) changes network/);
+  });
+});

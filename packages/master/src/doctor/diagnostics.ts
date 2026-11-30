@@ -1,0 +1,359 @@
+/**
+ * Diagnose with controller (SPEC §17.37, task VM-30): the owner's "Diagnose with controller" on a failing check, a
+ * node, a run or a job sends the **global controller** a brief — the subject, the related self-test results, the node's
+ * state, recent events and the log tail — so its session starts from the facts instead of a blank question. The
+ * controller reads more through the existing log routes and {@link DiagnosticsService.inspect} (read-only commands as
+ * root on the machine through its probe), explains the cause and proposes a fix plan. Applying the plan is
+ * {@link DiagnosticsService.fix}: a destructive route, so a controller needs the owner's approval of that exact plan
+ * (409 `confirmation_required`), and a step that changes remote access (SSH/VPN/network), disks or the kernel/bootloader
+ * must be a plan of its own — the owner approves each such step separately. Every command is audited (`probe.exec`)
+ * and runs in a diagnostic probe session that exists only for the call. Afterwards the self-test re-runs and its
+ * result is returned (to the controller's transcript) or, when the owner applied the plan, posted to the session.
+ */
+import { randomBytes } from 'node:crypto';
+import {
+  DiagnosticsInspectRequest,
+  FixPlanRequest,
+  type ActivityEvent,
+  type DiagnoseRequest,
+  type DiagnoseResult,
+  type DiagnosticsInspectResult,
+  type DoctorCheck,
+  type DoctorReport,
+  type DoctorState,
+  type DoctorTrigger,
+  type FixPlanResult,
+  type FixStepResult,
+  type Job,
+  type Node,
+  type Probe,
+  type ProbeCommand,
+  type ProbeExecResult,
+  type ProvisionDanger,
+  type Run,
+} from '@vibem/shared';
+import { HttpError } from '../errors.js';
+import { commandDangers, commandText, mutatesMachine } from '../nodes/provision-guard.js';
+import { nodeNameOf } from '../nodes/provision-sessions.js';
+import { describeCommand } from '../nodes/probes.js';
+import { checkKey } from './service.js';
+
+/** The probe operations diagnostics use (`ProbeService`). */
+export interface DiagnosticsProbes {
+  list(): Probe[];
+  openSession(probeId: string, sessionId: string, actor: string): void;
+  closeSession(probeId: string, sessionId: string, actor: string): void;
+  exec(
+    probeId: string,
+    sessionId: string,
+    command: ProbeCommand,
+    opts: { timeout_s: number; actor: string },
+  ): Promise<ProbeExecResult>;
+}
+
+export interface DiagnosticsServiceOptions {
+  doctor: { state(): DoctorState; run(trigger: DoctorTrigger, actor?: string): Promise<DoctorState> };
+  nodes: { list(): Node[] };
+  runs?: { get(id: string): Run | undefined };
+  jobs?: { get(id: string): Job | undefined; logs(id: string): { line: string }[] };
+  /** Recent events, newest first (the activity repository). */
+  events?: { list(filter: { run_id?: string; types?: readonly string[]; limit?: number }): ActivityEvent[] };
+  /** The run's system log as text (`RunLogService` + `runLogText`). */
+  runLog?: (runId: string) => string;
+  /** Undefined when this master has no provisioning (no probes): inspect/fix answer 503. */
+  probes?: DiagnosticsProbes;
+  /** Sends a message to the global controller (starting or resuming its session); returns the session. */
+  say?: (text: string, actor: string) => Promise<Run>;
+}
+
+/** Lines of logs and events a brief carries (the controller reads more on its own). */
+const BRIEF_LOG_LINES = 40;
+const BRIEF_EVENTS = 15;
+const BRIEF_MAX = 12_000;
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const tail = (lines: string[], n: number) => lines.slice(-n).map((l) => cut(l, 400));
+
+function checkLine(c: DoctorCheck): string {
+  const where = c.node_name ? ` [${c.node_name}]` : '';
+  return `- ${c.status.toUpperCase()} \`${c.id}\`${where}: ${c.detail}${c.fix ? `\n  Fix hint: ${c.fix}` : ''}`;
+}
+
+export class DiagnosticsService {
+  constructor(private readonly opts: DiagnosticsServiceOptions) {}
+
+  private node(ref: string): Node {
+    const all = this.opts.nodes.list();
+    const n = all.find((x) => x.id === ref) ?? all.find((x) => x.name === ref);
+    if (!n) throw HttpError.notFound(`node ${cut(ref, 80)} not found`);
+    return n;
+  }
+
+  private report(): DoctorReport | null {
+    return this.opts.doctor.state().report;
+  }
+
+  // ── Brief ─────────────────────────────────────────────────────────────
+
+  /** The diagnostic brief for a subject (throws 404 when the subject does not exist). */
+  brief(req: DiagnoseRequest): string {
+    const report = this.report();
+    const checks = report?.checks ?? [];
+    const out: string[] = [];
+    let node: Node | undefined;
+    switch (req.kind) {
+      case 'check': {
+        const matching = checks.filter(
+          (c) => c.id === req.id && (!req.node_id || c.node_id === req.node_id || c.node_name === req.node_id),
+        );
+        if (!matching.length) throw HttpError.notFound(`no self-test result ${cut(req.id, 80)} in the last report`);
+        const first = matching[0]!;
+        out.push(`# Diagnose: self-test check \`${checkKey(first)}\` (${first.title})`, '', ...matching.map(checkLine));
+        if (first.node_id) node = this.opts.nodes.list().find((n) => n.id === first.node_id);
+        break;
+      }
+      case 'node':
+        node = this.node(req.id);
+        out.push(`# Diagnose: node ${node.name}`);
+        break;
+      case 'run': {
+        const run = this.opts.runs?.get(req.id);
+        if (!run) throw HttpError.notFound('run not found');
+        out.push(
+          `# Diagnose: run ${run.id}`,
+          '',
+          `- Mode ${run.mode}, status ${run.status}, model ${run.model}${run.node_id ? `, node ${this.nodeName(run.node_id)}` : ''}`,
+          `- Read more: \`vibem run log ${run.id}\`, \`vibem run show ${run.id}\`, its transcript (\`getRunTranscript\`).`,
+        );
+        const log = this.opts.runLog?.(run.id).trim();
+        if (log) out.push('', '## Run system log (tail)', '```', ...tail(log.split('\n'), BRIEF_LOG_LINES), '```');
+        const events = this.opts.events?.list({ run_id: run.id, limit: BRIEF_EVENTS }) ?? [];
+        if (events.length) out.push('', '## Recent events of the run', ...events.reverse().map(eventLine));
+        if (run.node_id) node = this.opts.nodes.list().find((n) => n.id === run.node_id);
+        break;
+      }
+      case 'job': {
+        const job = this.opts.jobs?.get(req.id);
+        if (!job) throw HttpError.notFound('job not found');
+        out.push(
+          `# Diagnose: job ${job.id} (${job.kind})`,
+          '',
+          `- Status ${job.status}, attempts ${job.attempts}/${job.max_attempts}, runs on ${job.runs_on}${job.node_id ? ` (${this.nodeName(job.node_id)})` : ''}`,
+          ...(job.error ? [`- Error: ${cut(job.error, 1000)}`] : []),
+        );
+        const lines = this.opts.jobs?.logs(job.id).map((l) => l.line) ?? [];
+        if (lines.length) out.push('', '## Job log (tail)', '```', ...tail(lines, BRIEF_LOG_LINES), '```');
+        if (job.node_id) node = this.opts.nodes.list().find((n) => n.id === job.node_id);
+        break;
+      }
+    }
+    if (node) out.push('', ...this.nodeSection(node, checks, req.kind === 'check' ? req.id : null));
+    if (req.kind !== 'check' && !node && report) {
+      const failing = checks.filter((c) => c.status !== 'ok');
+      if (failing.length) out.push('', '## Self-test problems', ...failing.map(checkLine));
+    }
+    if (report) out.push('', `Last self-test: ${report.finished_at} (${report.trigger}), status ${report.status}.`);
+    else out.push('', 'No self-test report yet: run `vibem doctor`.');
+    if (req.note?.trim()) out.push('', '## The owner notes', req.note.trim());
+    out.push('', DIAGNOSE_STEPS);
+    return cut(out.join('\n'), BRIEF_MAX);
+  }
+
+  private nodeName(id: string): string {
+    return this.opts.nodes.list().find((n) => n.id === id)?.name ?? id;
+  }
+
+  private nodeSection(node: Node, checks: DoctorCheck[], skip: string | null): string[] {
+    const hb = node.last_heartbeat;
+    const out = [
+      `## Node ${node.name}`,
+      `- Status ${node.status}${node.vibem_version ? `, version ${node.vibem_version}` : ''}, last heartbeat ${hb?.at ?? 'never'}`,
+    ];
+    if (hb) {
+      const facts = [
+        hb.docker_ok === false ? 'Docker NOT running' : hb.docker_ok ? 'Docker ok' : null,
+        hb.disk ? `disk ${hb.disk.free_mb} of ${hb.disk.total_mb} MB free` : null,
+        hb.ram ? `RAM ${hb.ram.free_mb} of ${hb.ram.total_mb} MB free` : null,
+        hb.temperature != null ? `${hb.temperature} °C` : null,
+        hb.throttling ? `throttling ${hb.throttling}` : null,
+      ].filter(Boolean);
+      if (facts.length) out.push(`- ${facts.join(', ')}`);
+    }
+    const probe = this.probeOf(node);
+    out.push(
+      probe
+        ? `- Probe on the machine: "${probe.name}" (${probe.status}) — inspect and fix through it.`
+        : '- No connected probe on the machine: inspect/fix need one (Nodes → Add machine runs the bootstrap line on it).',
+    );
+    const others = checks.filter((c) => c.node_id === node.id && c.status !== 'ok' && c.id !== skip);
+    if (others.length) out.push('', `### Other self-test problems of ${node.name}`, ...others.map(checkLine));
+    const events = (this.opts.events?.list({ types: ['node', 'probe', 'run.failed'], limit: 200 }) ?? [])
+      .filter((e) => e.node_id === node.id || (e.data as { node_id?: unknown }).node_id === node.id)
+      .slice(0, BRIEF_EVENTS);
+    if (events.length) out.push('', `### Recent events of ${node.name}`, ...events.reverse().map(eventLine));
+    return out;
+  }
+
+  /** `POST /diagnose`: the brief goes to the global controller as a message (its session starts or resumes). */
+  async diagnose(req: DiagnoseRequest, actor: string): Promise<DiagnoseResult> {
+    if (!this.opts.say) throw new HttpError(503, 'unavailable', 'this master has no global controller');
+    const brief = this.brief(req);
+    const run = await this.opts.say(brief, actor);
+    return { run_id: run.id, brief };
+  }
+
+  // ── Probe access ──────────────────────────────────────────────────────
+
+  /** The connected probe on a node's machine: same name, node name derived from it, or same hostname. */
+  private probeOf(node: Node): Probe | undefined {
+    const probes = this.opts.probes?.list().filter((p) => p.status === 'connected') ?? [];
+    return (
+      probes.find((p) => p.name === node.name) ??
+      probes.find((p) => nodeNameOf(p.name) === node.name) ??
+      probes.find((p) => p.hostname === node.name || p.inventory?.hostname === node.name)
+    );
+  }
+
+  private target(t: { node?: string | undefined; probe?: string | undefined }): Probe {
+    const probes = this.opts.probes;
+    if (!probes) throw new HttpError(503, 'unavailable', 'this master has no probes (provisioning is off)');
+    if (t.probe) {
+      const p = probes.list().find((x) => x.id === t.probe || x.name === t.probe);
+      if (!p) throw HttpError.notFound(`probe ${cut(t.probe, 80)} not found`);
+      if (p.status !== 'connected') throw new HttpError(503, 'unavailable', `probe "${p.name}" is not connected`);
+      return p;
+    }
+    const node = this.node(t.node!);
+    const p = this.probeOf(node);
+    if (!p) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `no connected probe on ${node.name}'s machine: ask the owner to run the bootstrap line there (Nodes → Add machine), or give --probe`,
+        { reason: 'no_probe', node: node.name },
+      );
+    }
+    return p;
+  }
+
+  /** Runs `fn` inside a fresh diagnostic probe session, closed afterwards whatever happens. */
+  private async inSession<T>(probe: Probe, actor: string, fn: (session: string) => Promise<T>): Promise<T> {
+    const probes = this.opts.probes!;
+    const session = `diag-${randomBytes(6).toString('hex')}`;
+    probes.openSession(probe.id, session, actor);
+    try {
+      return await fn(session);
+    } finally {
+      probes.closeSession(probe.id, session, actor);
+    }
+  }
+
+  /** `POST /diagnostics/inspect`: a read-only command (the inspection allowlist of the provisioning guard). */
+  async inspect(input: DiagnosticsInspectRequest, actor: string): Promise<DiagnosticsInspectResult> {
+    const req = DiagnosticsInspectRequest.parse(input);
+    if (mutatesMachine(req.command)) {
+      throw new HttpError(
+        422,
+        'validation_failed',
+        `only reading commands run without approval: \`${cut(commandText(req.command), 200)}\` changes the machine — propose it as a fix plan (applyFix)`,
+        { reason: 'not_inspection' },
+      );
+    }
+    const probe = this.target(req);
+    const result = await this.inSession(probe, actor, (s) =>
+      this.opts.probes!.exec(probe.id, s, req.command, { timeout_s: req.timeout_s, actor }),
+    );
+    return { probe_id: probe.id, probe_name: probe.name, result };
+  }
+
+  /**
+   * The dangers of each step; throws 422 when a dangerous step shares its plan with others (checked before the owner
+   * is asked to approve, so no approval is raised for a plan that would be refused).
+   */
+  checkPlan(input: FixPlanRequest): ProvisionDanger[][] {
+    const req = FixPlanRequest.parse(input);
+    const dangers = req.steps.map((s) => commandDangers(s.command));
+    const dangerous = dangers.findIndex((d) => d.length > 0);
+    if (dangerous >= 0 && req.steps.length > 1) {
+      throw new HttpError(
+        422,
+        'validation_failed',
+        `step ${dangerous + 1} ("${cut(req.steps[dangerous]!.title, 80)}") changes ${dangers[dangerous]!.join('/')} (remote access, disks or kernel/bootloader): it needs its own approval — send it as a plan with only that step`,
+        { reason: 'danger_needs_own_plan', step: dangerous + 1, dangers: dangers[dangerous]! },
+      );
+    }
+    return dangers;
+  }
+
+  /**
+   * `POST /diagnostics/fix` (the owner's approval of a controller's call is checked by the route's confirmation):
+   * runs the steps in order, stops at the first failure, then re-runs the self-test.
+   */
+  async fix(input: FixPlanRequest, actor: string): Promise<FixPlanResult> {
+    const req = FixPlanRequest.parse(input);
+    const dangers = this.checkPlan(req);
+    const probe = this.target(req);
+    const steps: FixStepResult[] = [];
+    await this.inSession(probe, actor, async (session) => {
+      let failed = false;
+      for (const [i, step] of req.steps.entries()) {
+        const base = { title: step.title, command: describeCommand(step.command), dangers: dangers[i]! };
+        if (failed) {
+          steps.push({ ...base, status: 'skipped', result: null });
+          continue;
+        }
+        const result = await this.opts.probes!.exec(probe.id, session, step.command, {
+          timeout_s: step.timeout_s,
+          actor,
+        });
+        failed = !result.ok;
+        steps.push({ ...base, status: result.ok ? 'ok' : 'failed', result });
+      }
+    });
+    const ok = steps.every((s) => s.status === 'ok');
+    const doctor = req.rerun_doctor ? (await this.opts.doctor.run('fix', actor)).report : null;
+    const result: FixPlanResult = { probe_id: probe.id, probe_name: probe.name, ok, steps, doctor };
+    // A controller gets the result as the call's answer (in its transcript); the owner's fix is posted to the session.
+    if (!actor.startsWith('controller') && this.opts.say) {
+      await this.opts.say(fixSummary(req.reason, result), actor).catch(() => undefined);
+    }
+    return result;
+  }
+}
+
+function eventLine(e: ActivityEvent): string {
+  return `- ${e.ts} \`${e.type}\` ${cut(e.summary, 300)}`;
+}
+
+/** What the session hears after the owner applied a fix plan. */
+export function fixSummary(reason: string, r: FixPlanResult): string {
+  const lines = [
+    `# Fix applied on ${r.probe_name}: ${r.ok ? 'all steps ok' : 'a step failed'}`,
+    '',
+    `Reason: ${cut(reason, 500)}`,
+    '',
+    ...r.steps.map(
+      (s) =>
+        `- ${s.status.toUpperCase()} ${s.title} — \`${s.command}\`${s.result && !s.result.ok ? ` (${s.result.error ?? `exit ${s.result.exit_code ?? s.result.signal}`}: ${cut(s.result.stderr.trim(), 300)})` : ''}`,
+    ),
+  ];
+  if (r.doctor) {
+    const bad = r.doctor.checks.filter((c) => c.status !== 'ok');
+    lines.push(
+      '',
+      `Self-test after the fix: ${r.doctor.status} (${r.doctor.counts.fail} failing, ${r.doctor.counts.warn} warnings, ${r.doctor.counts.ok} ok)`,
+      ...bad.map(checkLine),
+    );
+  }
+  return lines.join('\n');
+}
+
+/** How the controller should proceed (closes every brief). */
+export const DIAGNOSE_STEPS = `## What to do
+1. Find the cause: \`vibem doctor --last\`, the logs above, \`vibem diag inspect --node <name> -- <command>\` for the
+   machine (journalctl, systemctl status, docker ps/logs — reading commands only, as root through the probe).
+2. Explain the cause to the owner in a few lines and propose a fix plan (steps with commands).
+3. Apply it with \`vibem diag fix --node <name> --reason "<cause>" --step "<title>=<command>" …\`: it needs the owner's
+   approval (inbox card); repeat the same call with \`--confirm <id>\` once approved. A step that changes SSH, VPN,
+   network, disks, the kernel or the bootloader must be a plan of its own (one approval per such step).
+4. The self-test re-runs after the fix: report its result; if the check still fails, continue from step 1.`;

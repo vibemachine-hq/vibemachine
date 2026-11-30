@@ -115,6 +115,7 @@ export function registerRoute<R extends RouteDef>(
   route: R,
   deps: RegisterDeps,
   handler: RouteHandler<R>,
+  options: { validate?: (call: RouteCall<R>) => void } = {},
 ): void {
   api.route({
     method: route.method,
@@ -154,14 +155,6 @@ export function registerRoute<R extends RouteDef>(
             throw HttpError.conflict('the project is in the trash; restore it first', { reason: 'project_deleted' });
           }
         }
-        // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
-        const confirmation = request.server.confirmations?.check(
-          request.principal?.grant,
-          route,
-          raw,
-          request.headers[CONFIRM_HEADER],
-          t.kind === 'project' ? t.id : null,
-        );
         const ifMatch = parseIfMatch(request.headers['if-match']);
         // Parsing runs inside the try: a validation error must release the idempotency slot (bug 187).
         const call = {
@@ -176,6 +169,16 @@ export function registerRoute<R extends RouteDef>(
           expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
         } as RouteCall<R>;
         fields = (call.query as { fields?: string[] } | undefined)?.fields;
+        // A request the handler would refuse anyway must not ask the owner first (task VM-30).
+        options.validate?.(call);
+        // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
+        const confirmation = request.server.confirmations?.check(
+          request.principal?.grant,
+          route,
+          raw,
+          request.headers[CONFIRM_HEADER],
+          t.kind === 'project' ? t.id : null,
+        );
         result = await handler(call);
         confirmation?.commit();
         // Only successes are stored: a failed request may be retried with the same key and run again.

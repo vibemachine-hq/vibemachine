@@ -1,0 +1,294 @@
+// Diagnose with controller end to end (SPEC §17.37, task VM-30): a real master and the real probe client. The node's
+// container runtime stops → the self-test fails → the diagnostic brief names it → the global controller reads the
+// journal through the probe (read-only), proposes a restart → the owner approves the plan → the probe restarts Docker,
+// the node recovers and the self-test re-run passes. A proposed SSH change cannot ride along: it needs a plan (and an
+// approval) of its own.
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { defaultWebSocketFactory, ProbeClient, type ProbeRunFn } from '@vibem/node';
+import type {
+  DiagnosticsInspectResult,
+  DoctorState,
+  FixPlanResult,
+  InboxItem,
+  Node,
+  Probe,
+  ProbeExecResult,
+} from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { NodeTls } from '../src/tls/node-tls.js';
+import { memoryDb } from './db.js';
+import { listenOnTestPort } from './ports.js';
+
+let dir: string;
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let port: number;
+let owner: string;
+let ctl: string;
+let node: Node;
+let probeClient: ProbeClient | undefined;
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'vibem-diag-'));
+  mdb = memoryDb();
+  const tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  ctl = tokens.create({ scope: 'controller:global' }).secret;
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
+  });
+  port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
+  node = mdb.repos.nodes.create({ name: 'gpu-box', arch: 'amd64' });
+  heartbeat(false);
+});
+afterEach(async () => {
+  probeClient?.stop();
+  probeClient = undefined;
+  await app.close();
+  mdb.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+/** The node's heartbeat as the master stores it (the node service reports `docker_ok`). */
+function heartbeat(dockerOk: boolean): void {
+  mdb.repos.nodes.update(node.id, {
+    status: 'ready',
+    last_heartbeat: { at: new Date().toISOString(), docker_ok: dockerOk },
+  });
+}
+
+type Res<T> = {
+  status: number;
+  body: T & { error?: { code: string; message: string; details?: Record<string, unknown> } };
+};
+async function api<T = unknown>(method: string, path: string, body?: unknown, token = owner, confirm?: string) {
+  const res = await fetch(`http://127.0.0.1:${port}/api/v1${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+      ...(confirm ? { 'x-vibem-confirm': confirm } : {}),
+      connection: 'close',
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+  });
+  return { status: res.status, body: (await res.json().catch(() => null)) as Res<T>['body'] };
+}
+
+async function until(cond: () => boolean | Promise<boolean>, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await cond())) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
+const result = (stdout: string, code = 0): ProbeExecResult => ({
+  ok: code === 0,
+  exit_code: code,
+  signal: null,
+  timed_out: false,
+  stdout,
+  stderr: code === 0 ? '' : 'failed\n',
+  truncated: false,
+  error: null,
+});
+
+/** A probe on the node's machine (named like the machine: `gpu box` → node `gpu-box`). */
+async function connectProbe(run: ProbeRunFn): Promise<Probe> {
+  const created = (await api<{ token: string }>('POST', '/nodes/provision-tokens', { name: 'gpu box' })).body;
+  const base = `http://127.0.0.1:${port}`;
+  probeClient = new ProbeClient({
+    master: base,
+    token: created.token,
+    statePath: join(dir, 'probe-state'),
+    hello: () => ({ proto: 1, version: '0.4.0', hostname: 'gpu-box', arch: 'amd64', os: 'Debian GNU/Linux 12' }),
+    host: {
+      readFile: () => Promise.resolve(null),
+      exists: () => Promise.resolve(false),
+      run: () => Promise.resolve({ code: null, stdout: '' }),
+      hostname: () => 'gpu-box',
+      arch: () => 'x64',
+      kernel: () => '6.1',
+      cpus: () => [],
+      networkInterfaces: () => ({}),
+      now: () => Date.now(),
+    },
+    connect: defaultWebSocketFactory,
+    register: async (master, body) => {
+      const res = await fetch(`${master}/api/v1/probes/register`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', connection: 'close' },
+        body: JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() };
+    },
+    run,
+    initialBackoffMs: 20,
+  });
+  expect(await probeClient.ensureRegistered()).toBe(true);
+  probeClient.start();
+  const probes = async () => (await api<{ items: Probe[] }>('GET', '/probes')).body.items;
+  await until(async () => (await probes())[0]?.status === 'connected');
+  return (await probes())[0]!;
+}
+
+const runtimeCheck = (s: DoctorState) => s.report?.checks.find((c) => c.id === 'node.runtime' && c.node_id === node.id);
+
+describe('diagnose with controller (task VM-30)', () => {
+  it('runtime stopped → doctor fails → brief → journal read → approved restart → node recovers, doctor passes', async () => {
+    let dockerRunning = false;
+    const ran: string[] = [];
+    const probe = await connectProbe((command) => {
+      const text = 'argv' in command ? command.argv.join(' ') : command.script;
+      ran.push(text);
+      if (text.startsWith('journalctl')) {
+        return Promise.resolve(result('docker.service: Main process exited, code=killed, status=9/KILL\n'));
+      }
+      if (text === 'systemctl restart docker') {
+        dockerRunning = true;
+        heartbeat(true); // the node service reports Docker back with its next heartbeat
+        return Promise.resolve(result(''));
+      }
+      return Promise.resolve(result(dockerRunning ? 'active\n' : 'inactive\n', dockerRunning ? 0 : 3));
+    });
+
+    // The self-test sees the stopped runtime.
+    const failing = await api<DoctorState>('POST', '/doctor/run', {});
+    expect(runtimeCheck(failing.body)).toMatchObject({ status: 'fail', node_name: 'gpu-box' });
+    expect(runtimeCheck(failing.body)!.detail).toMatch(/Docker on gpu-box is not running/);
+
+    // The owner's "Diagnose with controller" hands the brief to the global controller, whose session needs a connected
+    // node; this master has none (the brief and the hand-off are unit-tested in diagnostics.test.ts next to the code).
+    const diag = await api('POST', '/diagnose', { kind: 'check', id: 'node.runtime', node_id: node.id });
+    expect([diag.status, diag.body.error?.details?.reason]).toEqual([409, 'no_placement']);
+    expect((await api('POST', '/diagnose', { kind: 'check', id: 'no.such.check' })).status).toBe(404);
+    // Controllers cannot start diagnoses (owner button); they diagnose inside their session.
+    expect((await api('POST', '/diagnose', { kind: 'node', id: 'gpu-box' }, ctl)).status).toBe(403);
+
+    // The controller reads the journal (read-only, no approval) …
+    const journal = await api<DiagnosticsInspectResult>(
+      'POST',
+      '/diagnostics/inspect',
+      { node: 'gpu-box', command: { argv: ['journalctl', '-u', 'docker', '-n', '50', '--no-pager'] } },
+      ctl,
+    );
+    expect(journal.status, JSON.stringify(journal.body)).toBe(200);
+    expect(journal.body).toMatchObject({ probe_id: probe.id, probe_name: 'gpu box' });
+    expect(journal.body.result.stdout).toMatch(/Main process exited/);
+    // … but cannot change anything through inspect.
+    const sneaky = await api(
+      'POST',
+      '/diagnostics/inspect',
+      { node: 'gpu-box', command: { argv: ['systemctl', 'restart', 'docker'] } },
+      ctl,
+    );
+    expect([sneaky.status, sneaky.body.error?.details?.reason]).toEqual([422, 'not_inspection']);
+    expect(ran).not.toContain('systemctl restart docker');
+
+    // The fix plan needs the owner's approval of exactly this plan.
+    const plan = {
+      node: 'gpu-box',
+      reason: 'dockerd was killed (journal: status=9/KILL); restarting it brings the runtime back.',
+      steps: [
+        { title: 'Restart Docker', command: { argv: ['systemctl', 'restart', 'docker'] } },
+        { title: 'Check Docker', command: { argv: ['systemctl', 'is-active', 'docker'] } },
+      ],
+    };
+    const asked = await api<FixPlanResult>('POST', '/diagnostics/fix', plan, ctl);
+    expect([asked.status, asked.body.error?.code]).toEqual([409, 'confirmation_required']);
+    const itemId = asked.body.error!.details!.inbox_item_id as string;
+    const item = mdb.repos.inbox.get(itemId) as InboxItem;
+    expect(item).toMatchObject({ type: 'approval', gate: 'confirm', status: 'open', created_by: 'controller:global' });
+    expect(item.context).toContain('systemctl');
+    expect(item.context).toContain('status=9/KILL');
+    expect(ran).not.toContain('systemctl restart docker');
+
+    const pending = await api('POST', '/diagnostics/fix', plan, ctl, itemId);
+    expect(pending.body.error?.code).toBe('confirmation_pending');
+    expect((await api('POST', `/inbox/${itemId}/answer`, { option: 'approve' })).status).toBe(200);
+
+    const applied = await api<FixPlanResult>('POST', '/diagnostics/fix', plan, ctl, itemId);
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+    expect(applied.body.ok).toBe(true);
+    expect(applied.body.steps.map((s) => [s.title, s.status])).toEqual([
+      ['Restart Docker', 'ok'],
+      ['Check Docker', 'ok'],
+    ]);
+    expect(ran).toEqual(expect.arrayContaining(['systemctl restart docker', 'systemctl is-active docker']));
+    // The self-test re-ran after the fix and passes for the node's runtime.
+    expect(applied.body.doctor).toMatchObject({ trigger: 'fix' });
+    expect(applied.body.doctor!.checks.find((c) => c.id === 'node.runtime')).toMatchObject({ status: 'ok' });
+    expect(runtimeCheck((await api<DoctorState>('GET', '/doctor')).body)).toMatchObject({ status: 'ok' });
+    // One use of the approval.
+    expect((await api('POST', '/diagnostics/fix', plan, ctl, itemId)).body.error?.code).toBe('confirmation_invalid');
+
+    // Every command is audited, in a diagnostic probe session that is closed again.
+    const audit = mdb.repos.events.list({ type: 'probe.exec', limit: 20 }).map((e) => e.summary);
+    expect(audit.some((s) => s.includes('systemctl restart docker') && s.includes('exit 0'))).toBe(true);
+    expect(audit.some((s) => s.includes('journalctl'))).toBe(true);
+    expect((await api<{ items: Probe[] }>('GET', '/probes')).body.items[0]!.sessions).toEqual([]);
+  });
+
+  it('a proposed SSH change needs a plan and an approval of its own', async () => {
+    const ran: string[] = [];
+    await connectProbe((command) => {
+      ran.push('argv' in command ? command.argv.join(' ') : command.script);
+      return Promise.resolve(result(''));
+    });
+    const ssh = {
+      title: 'Disable SSH password logins',
+      command: { script: "sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication no/' /etc/ssh/sshd_config" },
+    };
+    const restart = { title: 'Restart Docker', command: { argv: ['systemctl', 'restart', 'docker'] } };
+
+    // Bundled with another step: refused, even for the owner, and nothing runs.
+    for (const token of [ctl, owner]) {
+      const bundled = await api(
+        'POST',
+        '/diagnostics/fix',
+        { node: 'gpu-box', reason: 'harden ssh', steps: [restart, ssh], rerun_doctor: false },
+        token,
+      );
+      expect([bundled.status, bundled.body.error?.details?.reason]).toEqual([422, 'danger_needs_own_plan']);
+      expect(bundled.body.error!.details!.dangers).toEqual(['network']);
+    }
+    expect(ran).toEqual([]);
+
+    // On its own: the controller still needs the owner's explicit approval of this step.
+    const alone = { node: 'gpu-box', reason: 'harden ssh', steps: [ssh], rerun_doctor: false };
+    const asked = await api('POST', '/diagnostics/fix', alone, ctl);
+    expect(asked.body.error?.code).toBe('confirmation_required');
+    const itemId = asked.body.error!.details!.inbox_item_id as string;
+    expect(mdb.repos.inbox.get(itemId)!.context).toContain('sshd_config');
+    expect(ran).toEqual([]);
+    await api('POST', `/inbox/${itemId}/answer`, { option: 'reject' });
+    const rejected = await api('POST', '/diagnostics/fix', alone, ctl, itemId);
+    expect([rejected.status, rejected.body.error?.code]).toEqual([403, 'confirmation_rejected']);
+    expect(ran).toEqual([]);
+  });
+
+  it('without a probe on the machine inspect and fix say how to get one', async () => {
+    const res = await api(
+      'POST',
+      '/diagnostics/inspect',
+      { node: 'gpu-box', command: { argv: ['systemctl', 'status', 'docker'] } },
+      ctl,
+    );
+    expect([res.status, res.body.error?.details?.reason]).toEqual([409, 'no_probe']);
+    expect(res.body.error!.message).toMatch(/bootstrap line/);
+    expect((await api('POST', '/diagnostics/inspect', { command: { argv: ['id'] } }, ctl)).status).toBe(400);
+  });
+});

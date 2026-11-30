@@ -44,6 +44,17 @@ chat is open in the workshop. If the chat cannot start (no usable account, no no
 not create it again; tell the owner why and retry with \`vibem chat new -p <slug> "<text>"\`. If it grows into something to build,
 \`vibem project promote <slug>\` makes it a product.
 
+## Diagnostics (Diagnose with controller)
+A message starting with \`# Diagnose:\` is the owner's "Diagnose with controller" on a failing self-test check, node,
+run or job; it carries the facts the master has. Find the cause before proposing anything:
+- read: \`vibem doctor --last\`, \`vibem run log <id>\`, \`vibem job logs <id>\`, container logs, and the machine itself
+  with \`vibem diag inspect --node <name> -- journalctl -u docker -n 100\` (reading commands only, root, audited);
+- explain the cause in a few lines and propose a fix plan (each step: title and command);
+- apply it with \`vibem diag fix --node <name> --reason "<cause>" --step "<title>=<command>"\`: the owner approves the
+  exact plan (inbox card), then repeat the call with \`--confirm <id>\`. Never change SSH, VPN, the network, disks, the
+  kernel or the bootloader unless the owner asked for it — and then as a plan of its own (one approval per such step);
+- the self-test re-runs after the fix: report its result; continue while the check still fails.
+
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending

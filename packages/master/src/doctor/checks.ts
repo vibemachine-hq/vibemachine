@@ -274,6 +274,22 @@ const nodes: DoctorCheckDef = {
       } else if (n.vibem_version) {
         out.push(ok('node.version', 'Node version', `${n.name} runs ${n.vibem_version}`, at));
       }
+      // The container runtime (SPEC §17.37 "container runtime", task VM-30): the node reports `docker_ok` per heartbeat.
+      const dockerOk = n.status === 'unreachable' ? undefined : n.last_heartbeat?.docker_ok;
+      if (dockerOk === false) {
+        out.push(
+          bad(
+            'fail',
+            'node.runtime',
+            'Container runtime',
+            `Docker on ${n.name} is not running (runs cannot start there)`,
+            `Start Docker on the machine: \`systemctl restart docker\` (logs: \`journalctl -u docker -n 100\`), or Diagnose with controller.`,
+            at,
+          ),
+        );
+      } else if (dockerOk) {
+        out.push(ok('node.runtime', 'Container runtime', `Docker on ${n.name} is running`, at));
+      }
       const skew = n.status === 'unreachable' ? null : (clockSkew?.(n) ?? null);
       if (skew !== null) {
         const detail = `${n.name}'s clock is ${(Math.abs(skew) / 1000).toFixed(1)} s ${skew > 0 ? 'ahead of' : 'behind'} the master`;

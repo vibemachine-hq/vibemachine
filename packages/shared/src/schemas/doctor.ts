@@ -1,13 +1,15 @@
 /** SPEC §17.37 self-test (`vibem doctor`): checks of the master and every node, each ok/warn/fail with a fix hint. */
 import { z } from 'zod';
-import { Timestamp } from './common.js';
+import { Timestamp, Ulid } from './common.js';
+import { ProbeCommand, ProbeExecResult } from './probe.js';
+import { ProvisionDanger } from './provision-session.js';
 import { named } from './registry.js';
 
 export const DOCTOR_STATUSES = ['ok', 'warn', 'fail'] as const;
 export const DoctorStatus = named('DoctorStatus', z.enum(DOCTOR_STATUSES));
 export type DoctorStatus = z.infer<typeof DoctorStatus>;
 
-export const DOCTOR_TRIGGERS = ['manual', 'daily', 'upgrade'] as const;
+export const DOCTOR_TRIGGERS = ['manual', 'daily', 'upgrade', 'fix'] as const;
 export const DoctorTrigger = named('DoctorTrigger', z.enum(DOCTOR_TRIGGERS));
 export type DoctorTrigger = z.infer<typeof DoctorTrigger>;
 
@@ -59,3 +61,120 @@ export type DoctorState = z.infer<typeof DoctorState>;
 
 export const DoctorRunBody = named('DoctorRunBody', z.object({}).strict(), 'Run the self-test now (no options yet)');
 export type DoctorRunBody = z.infer<typeof DoctorRunBody>;
+
+// ── Diagnose with controller (SPEC §17.37, task VM-30) ─────────────────────
+
+export const DIAGNOSE_KINDS = ['check', 'node', 'run', 'job'] as const;
+
+/** `POST /diagnose`: what the global controller should look at. */
+export const DiagnoseRequest = named(
+  'DiagnoseRequest',
+  z
+    .object({
+      kind: z.enum(DIAGNOSE_KINDS),
+      /** Check id (`node.runtime`), node id or name, run id or job id. */
+      id: z.string().min(1).max(200),
+      /** The node a node-scoped check result belongs to. */
+      node_id: z.string().max(100).nullable().optional(),
+      /** What the owner noticed (optional). */
+      note: z.string().max(4000).optional(),
+    })
+    .strict(),
+  'Start a diagnostic session of the global controller about a failing check, a node, a run or a job',
+);
+export type DiagnoseRequest = z.infer<typeof DiagnoseRequest>;
+
+export const DiagnoseResult = named(
+  'DiagnoseResult',
+  z.object({
+    /** The global controller session that got the brief. */
+    run_id: Ulid,
+    /** The brief sent to it (subject, self-test results, node state, recent events, log tail). */
+    brief: z.string(),
+  }),
+);
+export type DiagnoseResult = z.infer<typeof DiagnoseResult>;
+
+/** Where diagnostic commands run: a node (its machine's connected probe) or a probe directly. */
+const DiagnosticsTarget = {
+  /** Node id or name; the master uses the connected probe on that machine. */
+  node: z.string().min(1).max(100).optional(),
+  /** Probe id (a machine without a node, or to pick the probe explicitly). */
+  probe: z.string().min(1).max(100).optional(),
+};
+
+const targetGiven = (v: { node?: string | undefined; probe?: string | undefined }) => Boolean(v.node ?? v.probe);
+
+/** `POST /diagnostics/inspect`: one read-only command as root on the machine (no approval; audited). */
+export const DiagnosticsInspectRequest = named(
+  'DiagnosticsInspectRequest',
+  z
+    .object({
+      ...DiagnosticsTarget,
+      command: ProbeCommand,
+      timeout_s: z.int().min(1).max(300).default(60),
+    })
+    .strict()
+    .refine(targetGiven, { message: 'node or probe is required' }),
+);
+export type DiagnosticsInspectRequest = z.input<typeof DiagnosticsInspectRequest>;
+
+export const DiagnosticsInspectResult = named(
+  'DiagnosticsInspectResult',
+  z.object({ probe_id: Ulid, probe_name: z.string(), result: ProbeExecResult }),
+);
+export type DiagnosticsInspectResult = z.infer<typeof DiagnosticsInspectResult>;
+
+/** Most steps in one fix plan. */
+export const FIX_PLAN_MAX_STEPS = 20;
+
+export const FixStep = z.object({
+  title: z.string().min(1).max(200),
+  command: ProbeCommand,
+  timeout_s: z.int().min(1).max(1800).default(300),
+});
+export type FixStep = z.input<typeof FixStep>;
+
+/**
+ * `POST /diagnostics/fix`: a fix plan applied as root through the machine's probe. Destructive for controllers: the
+ * owner approves the exact plan (409 `confirmation_required`). A step that changes remote access, disks or the
+ * kernel/bootloader must be the plan's only step, so the owner approves each such step on its own.
+ */
+export const FixPlanRequest = named(
+  'FixPlanRequest',
+  z
+    .object({
+      ...DiagnosticsTarget,
+      /** The cause found and why these steps fix it (shown to the owner in the approval). */
+      reason: z.string().min(1).max(4000),
+      steps: z.array(FixStep).min(1).max(FIX_PLAN_MAX_STEPS),
+      /** Re-run the self-test afterwards (default true). */
+      rerun_doctor: z.boolean().default(true),
+    })
+    .strict()
+    .refine(targetGiven, { message: 'node or probe is required' }),
+);
+export type FixPlanRequest = z.input<typeof FixPlanRequest>;
+
+export const FixStepResult = z.object({
+  title: z.string(),
+  command: z.string(),
+  dangers: z.array(ProvisionDanger),
+  /** `skipped`: an earlier step failed. */
+  status: z.enum(['ok', 'failed', 'skipped']),
+  result: ProbeExecResult.nullable(),
+});
+export type FixStepResult = z.infer<typeof FixStepResult>;
+
+export const FixPlanResult = named(
+  'FixPlanResult',
+  z.object({
+    probe_id: Ulid,
+    probe_name: z.string(),
+    ok: z.boolean(),
+    steps: z.array(FixStepResult),
+    /** The self-test after the fix (null when not re-run). */
+    doctor: DoctorReport.nullable(),
+  }),
+);
+export type FixPlanResult = z.infer<typeof FixPlanResult>;

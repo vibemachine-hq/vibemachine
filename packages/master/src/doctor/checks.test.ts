@@ -116,6 +116,22 @@ describe('runChecks', () => {
     expect(cordoned.get('node.connection')?.status).toBe('warn');
   });
 
+  it('container runtime (VM-30): docker_ok false → fail with a restart hint, true → ok, offline or unknown → no check', async () => {
+    const hb = (docker_ok: boolean) => ({ at: '2026-11-30T10:00:00.000Z', docker_ok });
+    const down = await byId(deps({ nodes: () => [node({ last_heartbeat: hb(false) })] }));
+    expect(down.get('node.runtime')).toMatchObject({
+      status: 'fail',
+      node_id: 'N1',
+      fix: expect.stringContaining('systemctl restart docker'),
+    });
+    expect((await byId(deps({ nodes: () => [node({ last_heartbeat: hb(true) })] }))).get('node.runtime')?.status).toBe(
+      'ok',
+    );
+    const offline = await byId(deps({ nodes: () => [node({ status: 'unreachable', last_heartbeat: hb(false) })] }));
+    expect(offline.has('node.runtime')).toBe(false);
+    expect((await byId(deps({ nodes: () => [node({ last_heartbeat: null })] }))).has('node.runtime')).toBe(false);
+  });
+
   it('clock skew: 10 s → warn, 2 min → fail, unknown → no check', async () => {
     expect((await byId(deps({ clockSkew: () => -10_000 }))).get('node.clock')).toMatchObject({
       status: 'warn',

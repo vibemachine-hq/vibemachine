@@ -73,7 +73,16 @@ import {
   HistoryUndo,
   HistoryUndoResult,
 } from '../schemas/history.js';
-import { DoctorRunBody, DoctorState } from '../schemas/doctor.js';
+import {
+  DiagnoseRequest,
+  DiagnoseResult,
+  DiagnosticsInspectRequest,
+  DiagnosticsInspectResult,
+  DoctorRunBody,
+  DoctorState,
+  FixPlanRequest,
+  FixPlanResult,
+} from '../schemas/doctor.js';
 import {
   InboxAnswerRequest,
   InboxCreate,
@@ -1222,6 +1231,37 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     body: DoctorRunBody,
     response: DoctorState,
+  },
+  diagnose: {
+    method: 'POST',
+    path: '/diagnose',
+    summary:
+      'Diagnose with controller: send the global controller a brief about a failing check, node, run or job (SPEC §17.37, task VM-30)',
+    tags: ['doctor'],
+    scopes: [O],
+    body: DiagnoseRequest,
+    response: DiagnoseResult,
+  },
+  inspectMachine: {
+    method: 'POST',
+    path: '/diagnostics/inspect',
+    summary:
+      "Run a read-only command as root on a node's machine through its probe (journal, service status, container state; audited, inspection commands only)",
+    tags: ['doctor'],
+    scopes: [O, CG],
+    body: DiagnosticsInspectRequest,
+    response: DiagnosticsInspectResult,
+  },
+  applyFix: {
+    method: 'POST',
+    path: '/diagnostics/fix',
+    summary:
+      "Apply a fix plan as root on a node's machine through its probe, then re-run the self-test (a remote-access, disk or bootloader step must be a plan of its own)",
+    tags: ['doctor'],
+    scopes: [O, CG],
+    destructive: true,
+    body: FixPlanRequest,
+    response: FixPlanResult,
   },
 
   // ── Memory ────────────────────────────────────────────────────────────────

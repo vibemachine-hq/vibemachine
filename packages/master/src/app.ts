@@ -36,10 +36,11 @@ import Fastify, {
 import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
-import { registerDoctorRoutes } from './api/doctor.js';
+import { registerDiagnosticsRoutes, registerDoctorRoutes } from './api/doctor.js';
 import {
   automationFailures,
   checkGitProvider,
+  DiagnosticsService,
   DoctorService,
   lastToolPreinstall,
   previewDnsFacts,
@@ -233,7 +234,7 @@ import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
 import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
-import { RunLogService } from './runs/run-log.js';
+import { RunLogService, runLogText } from './runs/run-log.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
@@ -2108,6 +2109,24 @@ export async function buildApp({
           globalController,
           runLog,
         );
+      // Diagnose with controller (SPEC §17.37, task VM-30): briefs for the global controller, probe inspection and fixes.
+      if (db && doctor) {
+        const probes = probeService;
+        registerDiagnosticsRoutes(
+          api,
+          { repos: db.repos },
+          new DiagnosticsService({
+            doctor,
+            nodes: db.repos.nodes,
+            runs: db.repos.runs,
+            jobs: { get: (id) => db.repos.jobs.get(id), logs: (id) => db.repos.jobs.logs(id) },
+            events: db.repos.events,
+            ...(runLog ? { runLog: (id: string) => runLogText(runLog.list(id)) } : {}),
+            ...(probes ? { probes } : {}),
+            ...(globalController ? { say: (text: string, actor: string) => globalController.say(text, actor) } : {}),
+          }),
+        );
+      }
       if (db) {
         // Task 530: the Settings switch's effective state and why each project runs or waits.
         registerRoute(

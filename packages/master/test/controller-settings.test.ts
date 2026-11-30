@@ -113,6 +113,7 @@ describe('controller settings coverage (task 147)', () => {
     const destructive = routeList.filter((r) => r.destructive);
     expect(destructive.map((r) => r.operationId).sort()).toEqual(
       [
+        'applyFix',
         'archiveProject',
         'createMcp',
         'deleteMcp',

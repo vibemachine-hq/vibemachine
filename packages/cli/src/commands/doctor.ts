@@ -1,8 +1,17 @@
 // `vibem doctor` (SPEC §17.37, API.md "/doctor"; task VM-122): run the self-test of the master and every node and
 // print each check with its fix. When the master itself is down, `vibem-master doctor` runs the local checks.
-import type { DoctorCheck, DoctorState } from '@vibem/shared';
+import type {
+  DiagnoseRequest,
+  DiagnoseResult,
+  DiagnosticsInspectResult,
+  DoctorCheck,
+  DoctorState,
+  FixPlanResult,
+  ProbeExecResult,
+} from '@vibem/shared';
 import { doctorCheckLines, doctorSummary } from '@vibem/shared/light';
-import type { Command } from '../command.js';
+import { UsageError, type Command } from '../command.js';
+import type { Context } from '../context.js';
 
 /** The checks `--node` keeps: that node's own (by name or id). */
 export function nodeChecks(checks: DoctorCheck[], node: string | undefined): DoctorCheck[] {
@@ -37,3 +46,123 @@ export const doctorCommands: Command[] = [
     },
   },
 ];
+
+/** `title=command` of `--step` (the command runs as a shell script). */
+export function parseStep(raw: string): { title: string; command: { script: string } } {
+  const eq = raw.indexOf('=');
+  const title = eq > 0 ? raw.slice(0, eq).trim() : '';
+  const script = eq > 0 ? raw.slice(eq + 1).trim() : '';
+  if (!title || !script) throw new UsageError(`--step needs "<title>=<command>", got ${JSON.stringify(raw)}`);
+  return { title, command: { script } };
+}
+
+/** Words after `--`: one word is a shell script (`"journalctl -u docker | tail"`), several are an argv. */
+export function commandOf(words: string[]): { script: string } | { argv: string[] } {
+  return words.length === 1 ? { script: words[0]! } : { argv: words };
+}
+
+/** `DIAGNOSE_KINDS` of the shared schemas (that module loads zod; the CLI stays light). */
+const DIAGNOSE_KINDS: readonly DiagnoseRequest['kind'][] = ['check', 'node', 'run', 'job'];
+
+const target = {
+  node: { type: 'string', value: '<name>', description: 'the node whose machine to use (through its probe)' },
+  probe: { type: 'string', value: '<id|name>', description: 'a probe directly (a machine without a node)' },
+} as const;
+
+function targetOf(ctx: Context): { node?: string; probe?: string } {
+  const node = ctx.str('node');
+  const probe = ctx.str('probe');
+  if (!node && !probe) throw new UsageError('give --node <name> or --probe <id>');
+  return { ...(node ? { node } : {}), ...(probe ? { probe } : {}) };
+}
+
+function execLines(r: ProbeExecResult): string[] {
+  const out = [r.stdout.trimEnd(), r.stderr.trimEnd() ? `stderr:\n${r.stderr.trimEnd()}` : ''].filter(Boolean);
+  const status = r.error ?? (r.timed_out ? 'timed out' : `exit ${r.exit_code ?? r.signal}`);
+  return [...out, `(${status}${r.truncated ? ', output truncated' : ''})`];
+}
+
+doctorCommands.push(
+  {
+    path: ['diagnose'],
+    summary:
+      'Diagnose with controller: send the global controller a brief about a failing check, node, run or job (owner)',
+    args: [
+      { name: 'kind', required: true },
+      { name: 'id', required: true },
+    ],
+    options: {
+      node: { type: 'string', value: '<name|id>', description: 'the node of a node check (e.g. node.runtime)' },
+      note: { type: 'string', value: '<text>', description: 'what you noticed' },
+    },
+    async run(ctx) {
+      const kind = ctx.arg('kind') as DiagnoseRequest['kind'];
+      if (!DIAGNOSE_KINDS.includes(kind)) {
+        throw new UsageError(`kind is one of ${DIAGNOSE_KINDS.join(', ')}`);
+      }
+      const node = ctx.str('node');
+      const note = ctx.str('note');
+      const res: DiagnoseResult = await ctx.call('diagnose', {
+        body: { kind, id: ctx.arg('id')!, ...(node ? { node_id: node } : {}), ...(note ? { note } : {}) },
+      });
+      ctx.print(res, () => [`sent to the global controller (session ${res.run_id}): vibem chat / Controller page`]);
+    },
+  },
+  {
+    path: ['diag', 'inspect'],
+    summary:
+      "run a reading command as root on a node's machine through its probe: vibem diag inspect --node pi -- journalctl -u docker -n 100",
+    args: [{ name: 'command', required: true, rest: true }],
+    options: {
+      ...target,
+      timeout: { type: 'string', value: '<s>', description: 'seconds (default 60, max 300)' },
+    },
+    async run(ctx) {
+      const timeout = ctx.int('timeout', { min: 1, max: 300 });
+      const res: DiagnosticsInspectResult = await ctx.call('inspectMachine', {
+        body: {
+          ...targetOf(ctx),
+          command: commandOf(ctx.args.command as string[]),
+          ...(timeout ? { timeout_s: timeout } : {}),
+        },
+      });
+      ctx.print(res, () => execLines(res.result));
+      return res.result.ok ? 0 : 1;
+    },
+  },
+  {
+    path: ['diag', 'fix'],
+    summary:
+      "apply a fix plan as root on a node's machine (controllers: the owner approves it), then re-run the self-test",
+    options: {
+      ...target,
+      reason: { type: 'string', value: '<text>', description: 'the cause and why the steps fix it (required)' },
+      step: {
+        type: 'string',
+        multiple: true,
+        value: '<title=command>',
+        description: 'a step, in order (repeat); SSH/VPN/network/disk/bootloader steps go in a plan of their own',
+      },
+      'no-doctor': { type: 'boolean', description: 'do not re-run the self-test afterwards' },
+    },
+    async run(ctx) {
+      const reason = ctx.str('reason');
+      if (!reason) throw new UsageError('--reason is required');
+      const steps = ctx.strs('step').map(parseStep);
+      if (!steps.length) throw new UsageError('give at least one --step "<title>=<command>"');
+      const res: FixPlanResult = await ctx.call('applyFix', {
+        body: { ...targetOf(ctx), reason, steps, ...(ctx.flag('no-doctor') ? { rerun_doctor: false } : {}) },
+      });
+      ctx.print(res, () => [
+        ...res.steps.map(
+          (s) =>
+            `${s.status === 'ok' ? '✓' : s.status === 'failed' ? '✗' : '-'} ${s.title}  ${s.command}${s.result && !s.result.ok ? `\n  ${execLines(s.result).join('\n  ')}` : ''}`,
+        ),
+        ...(res.doctor
+          ? [doctorSummary(res.doctor), ...doctorCheckLines(res.doctor.checks, { onlyProblems: true })]
+          : []),
+      ]);
+      return res.ok && res.doctor?.status !== 'fail' ? 0 : 1;
+    },
+  },
+);

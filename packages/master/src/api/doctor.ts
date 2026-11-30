@@ -1,6 +1,6 @@
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import type { DoctorService } from '../doctor/index.js';
+import type { DiagnosticsService, DoctorService } from '../doctor/index.js';
 import { actorOf } from './actor.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -8,4 +8,19 @@ import { registerRoute, type RegisterDeps } from './register.js';
 export function registerDoctorRoutes(api: FastifyInstance, deps: RegisterDeps, doctor: DoctorService): void {
   registerRoute(api, routes.getDoctor, deps, () => doctor.state());
   registerRoute(api, routes.runDoctor, deps, ({ principal }) => doctor.run('manual', actorOf(principal)));
+}
+
+/** Diagnose with controller (SPEC §17.37, task VM-30): the brief, read-only inspection, approved fix plans. */
+export function registerDiagnosticsRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  diagnostics: DiagnosticsService,
+): void {
+  registerRoute(api, routes.diagnose, deps, ({ body, principal }) => diagnostics.diagnose(body, actorOf(principal)));
+  registerRoute(api, routes.inspectMachine, deps, ({ body, principal }) =>
+    diagnostics.inspect(body, actorOf(principal)),
+  );
+  registerRoute(api, routes.applyFix, deps, ({ body, principal }) => diagnostics.fix(body, actorOf(principal)), {
+    validate: ({ body }) => void diagnostics.checkPlan(body),
+  });
 }

@@ -88,11 +88,12 @@ describe('defaults', () => {
       'prompts',
       'lanes',
     ]);
-    // Lanes are per project (task 474): the global controller keeps decision 61's set.
+    // Lanes are per project (task 474): the global controller keeps decision 61's set, plus the self-test (VM-30).
     expect(c.vibem_mcp.tools.global_controller).toEqual([
       ...c.vibem_mcp.tools.controller.filter((g) => g !== 'lanes'),
       'projects',
       'nodes',
+      'doctor',
     ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
