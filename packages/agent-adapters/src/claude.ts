@@ -110,8 +110,16 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
    */
   private system(ev: Json): AgentEvent[] {
     switch (ev.subtype) {
-      case 'init':
-        return typeof ev.session_id === 'string' ? [{ kind: 'session', sessionId: ev.session_id }] : [];
+      case 'init': {
+        if (typeof ev.session_id !== 'string') return [];
+        // The session's slash commands and skills (task VM-80: listed as agent commands in the composer).
+        const commands = Array.isArray(ev.slash_commands)
+          ? ev.slash_commands
+              .filter((c): c is string => typeof c === 'string' && /^[\w:.-]{1,80}$/.test(c))
+              .slice(0, 200)
+          : [];
+        return [{ kind: 'session', sessionId: ev.session_id, ...(commands.length ? { commands } : {}) }];
+      }
       case 'status':
         return ev.status === 'compacting' ? [{ kind: 'compacting' }] : [];
       case 'compact_boundary': {

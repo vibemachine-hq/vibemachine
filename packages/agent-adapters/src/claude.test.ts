@@ -163,7 +163,11 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
         },
       ],
     });
-    expect(events[0]).toEqual({ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' });
+    expect(events[0]).toEqual({
+      kind: 'session',
+      sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5',
+      commands: ['deep-research', 'design', 'design-sync'],
+    });
     expect(events[1]).toEqual({ kind: 'tool', name: 'Read', input: { file_path: '/workspace/note.txt' } });
     expect(ofKind(events, 'text')[0]).toEqual({ kind: 'text', text: 'pineapple' });
     expect(ofKind(events, 'usage')[0]).toEqual({
@@ -185,7 +189,13 @@ describe('ClaudeCodeAdapter.parse (recorded runs)', () => {
 
   it('resume: same session id, usage of this turn only (not the cumulative session cost)', () => {
     const events = parseAll(fixture('resume'));
-    expect(ofKind(events, 'session')).toEqual([{ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' }]);
+    expect(ofKind(events, 'session')).toEqual([
+      {
+        kind: 'session',
+        sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5',
+        commands: ['deep-research', 'design', 'design-sync'],
+      },
+    ]);
     expect(ofKind(events, 'text')).toEqual([{ kind: 'text', text: 'PINEAPPLE' }]);
     const [usage] = ofKind(events, 'usage');
     expect(usage!.usage).toMatchObject({ input: 2, output: 10, requests: 1, cost_usd: 0.00026876 });

@@ -83,7 +83,8 @@ export interface AgentUsage {
 
 /** One normalised event from the CLI output. */
 export type AgentEvent =
-  | { kind: 'session'; sessionId: string }
+  /** `commands` = the session's own slash commands and skills when the provider lists them (task VM-80). */
+  | { kind: 'session'; sessionId: string; commands?: string[] }
   | { kind: 'text'; text: string }
   | { kind: 'tool'; name: string; input?: unknown }
   | { kind: 'usage'; model: string; usage: AgentUsage }
