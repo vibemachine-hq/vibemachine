@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { generatedRules } from '@vibem/shared';
 import { listenOnTestPort } from '../../master/test/ports.js';
+import { hostGitPath } from '../test/git-path.js';
 import { startHttpGit, type HttpGitServer } from '../test/http-git.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -70,7 +71,7 @@ function runGit(cwd: string, env: Record<string, string>, ...args: string[]) {
     execFile(
       'git',
       args,
-      { cwd, env: { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...env } },
+      { cwd, env: { PATH: hostGitPath(), HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...env } },
       (err, stdout, stderr) => resolve({ code: err ? 1 : 0, out: `${stdout}${stderr}` }),
     );
   });

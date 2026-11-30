@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { openSshPrivateKey } from '@vibem/node';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -40,10 +41,11 @@ describe('SSH remotes and deploy keys (task 323)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'vibem-key-'));
     try {
       const file = join(dir, 'k');
-      writeFileSync(file, pem, { mode: 0o600 });
+      // The node hands ssh the key in OpenSSH format (OpenSSH 9.2 cannot load the stored PKCS#8 PEM, VM-129).
+      writeFileSync(file, openSshPrivateKey(pem), { mode: 0o600 });
       const { public_key, fingerprint } = publicKeyOf(pem, 'vibemachine-p');
       expect(public_key.split(' ').slice(0, 2).join(' ')).toBe(
-        execFileSync('ssh-keygen', ['-y', '-f', file], { encoding: 'utf8' }).trim(),
+        execFileSync('ssh-keygen', ['-y', '-f', file], { encoding: 'utf8' }).trim().split(' ').slice(0, 2).join(' '),
       );
       expect(public_key.endsWith(' vibemachine-p')).toBe(true);
       expect(execFileSync('ssh-keygen', ['-lf', file], { encoding: 'utf8' })).toContain(fingerprint);

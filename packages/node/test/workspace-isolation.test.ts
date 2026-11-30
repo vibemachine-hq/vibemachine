@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WorkspaceManager, type WorkspaceRepo } from '../src/workspace.js';
+import { hostGitPath } from './git-path.js';
 
 let tmp: string;
 
@@ -32,7 +33,7 @@ function runGit(cwd: string, env: Record<string, string>, ...args: string[]) {
     execFile(
       'git',
       args,
-      { cwd, env: { PATH: process.env.PATH, HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...env } },
+      { cwd, env: { PATH: hostGitPath(), HOME: tmp, GIT_CONFIG_NOSYSTEM: '1', ...env } },
       (err, stdout, stderr) => resolve({ code: err ? 1 : 0, out: `${stdout}${stderr}` }),
     );
   });

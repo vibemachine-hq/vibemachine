@@ -38,6 +38,7 @@ import {
   type MergeBranchResult,
   type RuntimeMount,
 } from '@vibem/shared';
+import { openSshPrivateKey } from './ssh-key.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
 export interface GitRunner {
@@ -298,7 +299,9 @@ export class WorkspaceManager {
     await chmod(dir, 0o700);
     const key = join(dir, 'id_deploy');
     const known = join(dir, 'known_hosts');
-    await writeFile(key, ssh.key.endsWith('\n') ? ssh.key : `${ssh.key}\n`, { mode: 0o600 });
+    // OpenSSH's own key format: older OpenSSH (9.2, Debian 12) cannot load the stored PKCS#8 PEM (task VM-129).
+    const material = openSshPrivateKey(ssh.key);
+    await writeFile(key, material.endsWith('\n') ? material : `${material}\n`, { mode: 0o600 });
     await chmod(key, 0o600);
     await writeFile(known, ssh.knownHosts, { mode: 0o600 });
     return {

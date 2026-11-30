@@ -206,3 +206,4 @@ export {
 export { ProbeClient, runAsProbe, pinnedRegister, PROBE_EXIT_UNREGISTERED, type ProbeRunFn } from './probe/client.js';
 export { collectInventory as collectProbeInventory, realProbeHost, type ProbeHost } from './probe/inventory.js';
 export { discoverDevices, realDeviceFs, type DeviceFs } from './devices.js';
+export { openSshPrivateKey } from './ssh-key.js';
