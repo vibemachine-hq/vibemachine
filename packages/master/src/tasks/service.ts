@@ -18,11 +18,12 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
+import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import type { EventBus } from '../events/bus.js';
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
-  Partial<Pick<Repositories, 'history'>>;
+  Partial<Pick<Repositories, 'history' | 'pausePoints'>>;
 
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -239,7 +240,10 @@ export class TaskService {
     // Lanes split dev work (task 475): a lane run picks from its lane, a main-stream dev run skips the lanes' tasks.
     const lane = context.lane !== undefined ? context.lane : run && run.mode === 'dev' ? run.lane_id : undefined;
     const scope = mode === 'dev' && lane !== undefined ? this.opts.laneScope?.(projectId, lane) : undefined;
-    const inScope = (id: string) => !scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id));
+    // A focused pause point (task VM-95) gives out only its tasks (and its allowlist) while it is pending.
+    const focus = pauseFocus(repos, projectId);
+    const inScope = (id: string) =>
+      (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
     // Candidates come ranked from the database (task 295); only those looked at are loaded.
     for (const id of found ? [] : repos.tasks.nextCandidateIds(projectId, mode)) {
       if (!inScope(id)) continue;

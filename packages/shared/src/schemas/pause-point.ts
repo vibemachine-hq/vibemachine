@@ -1,0 +1,75 @@
+/**
+ * Pause points (task VM-95, opt-in): a project pauses itself at a chosen point — after given tasks reach review or
+ * done, or after a milestone's tasks are all done. One-shot unless recurring; with `focus` the scheduler gives out only
+ * the trigger's tasks (plus `allow`) while the point is pending. No pause point = the project never pauses by itself.
+ */
+import { z } from 'zod';
+import { NonEmptyString, TaskRef, Timestamp, Ulid } from './common.js';
+import { MILESTONE_KEY_PATTERN } from './milestone.js';
+import { named } from './registry.js';
+
+export const PAUSE_POINT_ON = ['review', 'done'] as const;
+
+export const PausePointTrigger = named(
+  'PausePointTrigger',
+  z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('tasks'),
+      /** Fires when every one of these tasks reached `on` (done also satisfies review). */
+      task_ids: z.array(Ulid).min(1).max(50),
+      on: z.enum(PAUSE_POINT_ON),
+    }),
+    z.object({
+      kind: z.literal('milestone'),
+      /** Fires when every non-cancelled task of the milestone is done. */
+      milestone_id: Ulid,
+    }),
+  ]),
+);
+export type PausePointTrigger = z.infer<typeof PausePointTrigger>;
+
+export const PausePoint = named(
+  'PausePoint',
+  z.object({
+    id: Ulid,
+    project_id: Ulid,
+    trigger: PausePointTrigger,
+    /** Human description of the trigger, e.g. `after VM-12, VM-13 done` or `after milestone M5`. */
+    label: NonEmptyString,
+    /** While pending, `task next` offers only the trigger's tasks and `allow`. */
+    focus: z.boolean(),
+    allow: z.array(Ulid),
+    /** Stays pending after firing (fires again the next time the condition becomes true). */
+    recurring: z.boolean(),
+    created_by: z.string(),
+    created_at: Timestamp,
+    /** Last time it fired; one-shot points are pending while null. */
+    fired_at: Timestamp.nullable(),
+  }),
+  'A pause point of a project (task VM-95)',
+);
+export type PausePoint = z.infer<typeof PausePoint>;
+
+/** `POST /projects/:id/pause-points`: exactly one of `after_tasks` / `after_milestone`. */
+export const PausePointCreate = named(
+  'PausePointCreate',
+  z
+    .object({
+      after_tasks: z.array(TaskRef).min(1).max(50).optional(),
+      /** For `after_tasks`: when they reach review or done (default done). */
+      on: z.enum(PAUSE_POINT_ON).optional(),
+      /** Milestone key (`M5`) or ULID. */
+      after_milestone: z.union([z.string().regex(MILESTONE_KEY_PATTERN), Ulid]).optional(),
+      focus: z.boolean().optional(),
+      allow: z.array(TaskRef).max(50).optional(),
+      recurring: z.boolean().optional(),
+    })
+    .refine((v) => (v.after_tasks === undefined) !== (v.after_milestone === undefined), {
+      message: 'give exactly one of after_tasks or after_milestone',
+    })
+    .refine((v) => v.on === undefined || v.after_tasks !== undefined, {
+      message: '`on` belongs to after_tasks',
+      path: ['on'],
+    }),
+);
+export type PausePointCreate = z.input<typeof PausePointCreate>;

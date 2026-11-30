@@ -38,6 +38,8 @@ export const ERROR_CODES = [
    * task VM-84): `details {minutes_left, threshold}`; finish and hand over the tasks it has, then end the run.
    */
   'too_late_in_run',
+  /** A run of a paused project asked for a task it has not claimed (409, task VM-95): finish and end the run. */
+  'project_paused',
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
 ] as const;

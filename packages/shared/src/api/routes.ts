@@ -117,6 +117,7 @@ import {
   MilestonePatch,
   MilestoneView,
 } from '../schemas/milestone.js';
+import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
 import {
   Node,
@@ -997,6 +998,40 @@ export const routes = defineRoutes({
     body: CrossProjectRequest,
     response: CrossProjectRequestResult,
     status: 201,
+  },
+
+  // ── Pause points (task VM-95) ─────────────────────────────────────────────
+  listPausePoints: {
+    method: 'GET',
+    path: '/projects/:id/pause-points',
+    summary: "The project's pause points, pending first",
+    tags: ['projects'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: listQuery({}),
+    response: listOf(PausePoint),
+  },
+  createPausePoint: {
+    method: 'POST',
+    path: '/projects/:id/pause-points',
+    summary:
+      'Pause the project after given tasks reach review/done or after a milestone (one-shot unless recurring; ' +
+      "`focus` gives out only those tasks while pending). Controllers set it on the owner's word",
+    tags: ['projects'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: PausePointCreate,
+    response: PausePoint,
+    status: 201,
+  },
+  deletePausePoint: {
+    method: 'DELETE',
+    path: '/projects/:id/pause-points/:pid',
+    summary: 'Remove a pause point',
+    tags: ['projects'],
+    scopes: [O, C],
+    params: ProjectParams.extend({ pid: Ulid }),
+    response: OkResponse,
   },
 
   // ── Milestones ────────────────────────────────────────────────────────────

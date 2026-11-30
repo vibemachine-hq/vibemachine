@@ -2,6 +2,7 @@ import { filterKinds, routes, TASK_FILTERS, type TaskAction } from '@vibem/share
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { TaskService } from '../tasks/index.js';
+import { checkProjectPaused } from '../projects/pause-points.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
 import { checkReviewGate } from '../tasks/review-gate.js';
 import { actorOf } from './actor.js';
@@ -81,6 +82,7 @@ export function registerTaskRoutes(
     }
     // Near its deadline a run takes no new task (task VM-84); its own ones it finishes.
     if (runId && next.task) {
+      checkProjectPaused(p, deps.repos.runs.get(runId) ?? undefined, next.task.id);
       checkRunDeadline(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task.id, now());
     }
     return next;
@@ -112,6 +114,7 @@ export function registerTaskRoutes(
         const project = deps.repos.projects.get(task.project_id);
         if (project) {
           checkReviewGate(deps.repos, project, run ?? undefined, task.id);
+          checkProjectPaused(project, run ?? undefined, task.id);
           checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
         }
       }

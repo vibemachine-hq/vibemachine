@@ -63,6 +63,8 @@ import { registerRepoRoutes } from './api/repos.js';
 import { registerGitRoutes } from './api/git.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
+import { registerPausePointRoutes } from './api/pause-points.js';
+import { PausePointService } from './projects/pause-points.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
 import { AccountProbes, AccountService, SetupTokens } from './accounts/index.js';
@@ -119,7 +121,7 @@ import {
 import { registerScheduleRoutes } from './api/schedules.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
-import { PushService, VAPID_SUBJECT } from './push/service.js';
+import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
 import { TelegramChannel, type TelegramApi } from './push/telegram.js';
 import { AnswerLinks } from './push/answer-links.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
@@ -1773,6 +1775,26 @@ export async function buildApp({
           },
         });
         registerMilestoneRoutes(api, { repos: db.repos }, milestones);
+        // Pause points (task VM-95): checked on task/milestone events, pause the project and ask to resume.
+        if (projectService) {
+          const pausePoints = new PausePointService({
+            repos: db.repos,
+            ...(bus ? { events: bus } : {}),
+            act: (p, action, actor) => projectService.act(p, action, actor),
+            now,
+          });
+          registerPausePointRoutes(api, { repos: db.repos }, pausePoints);
+          if (bus) {
+            const off = bus.subscribe((event) => {
+              try {
+                pausePoints.onEvent(eventOf(event));
+              } catch (err) {
+                app.log.error({ err }, 'pause point check failed');
+              }
+            });
+            app.addHook('onClose', async () => off());
+          }
+        }
         registerLaneRoutes(api, { repos: db.repos }, lanes);
         const inbox = new InboxService({
           db,

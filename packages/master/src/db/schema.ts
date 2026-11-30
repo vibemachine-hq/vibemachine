@@ -23,6 +23,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   AutomationAction,
+  PausePointTrigger,
   DeployAction,
   DeploymentStatus,
   HealthCheck,
@@ -689,6 +690,26 @@ export const schedules = sqliteTable('schedules', {
   created_by: text('created_by').notNull().default('owner'),
   created_at: text('created_at').notNull().default(''),
 });
+
+/** Pause points of a project (task VM-95): opt-in, one-shot unless recurring. */
+export const pausePoints = sqliteTable(
+  'pause_points',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    trigger: json<PausePointTrigger>('trigger').notNull(),
+    label: text('label').notNull(),
+    focus: bool('focus').notNull().default(false),
+    allow: json<string[]>('allow').notNull(),
+    recurring: bool('recurring').notNull().default(false),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    fired_at: text('fired_at'),
+  },
+  (t) => [index('pause_points_project_idx').on(t.project_id)],
+);
 
 export const mcpCatalog = sqliteTable('mcp_catalog', {
   name: text('name').primaryKey(),
