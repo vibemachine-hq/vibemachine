@@ -319,7 +319,10 @@ function MountDialog({
             value={source}
             autoFocus
             placeholder="/srv/models"
-            onChange={(e) => setSource(e.target.value)}
+            onChange={(e) => {
+              setSource(e.target.value);
+              setProblem(null);
+            }}
           />
         </label>
         <label className="flex flex-col gap-1">
@@ -328,7 +331,10 @@ function MountDialog({
             className={INPUT}
             value={target}
             placeholder={source.trim() || '/data/models'}
-            onChange={(e) => setTarget(e.target.value)}
+            onChange={(e) => {
+              setTarget(e.target.value);
+              setProblem(null);
+            }}
           />
         </label>
         <div className="flex flex-wrap items-center gap-3">
@@ -427,7 +433,10 @@ function EnvDialog({
             value={name}
             autoFocus
             placeholder="HF_HOME"
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value);
+              setProblem(null);
+            }}
           />
         </label>
         <Segmented

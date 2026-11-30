@@ -19,6 +19,7 @@
       "paths": [
         "packages/web/src/pages/NodesPage.tsx",
         "packages/web/src/pages/NodeSettingsCard.tsx",
+        "packages/web/src/pages/NodeMountsPanel.tsx",
         "packages/web/src/pages/NodeSystemCard.tsx"
       ],
       "grep": "node"

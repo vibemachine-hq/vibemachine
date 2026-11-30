@@ -1181,6 +1181,71 @@ test('node detail: Settings — every group, a knob dialog with an error, save a
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: Settings → Mounts & env — empty, add dialogs with errors, filled, remove (VM-135)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.getByTestId('node-settings').locator('..');
+  await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
+  const panel = page.getByTestId('node-mounts');
+  await panel.scrollIntoViewIfNeeded();
+  await expect(panel.getByText('No mounts of your own yet.')).toBeVisible();
+  await expect(panel.getByText('/vibem/cache')).toBeVisible();
+  await check(page, w, info, 'node-mounts-empty');
+  // A forbidden source is refused in the dialog (shared rules), then a valid rw mount with a long path and scope.
+  await panel.getByRole('button', { name: 'Add mount' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByPlaceholder('/srv/models').fill('/home/pi/.claude');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  await expect(dialog.getByText(/hard rule 5/)).toBeVisible();
+  await check(page, w, info, 'node-mounts-dialog-error');
+  const long = '/mnt/nas/very-long-shared-directory-name-for-datasets/計算結果/2026-11-30/models-and-checkpoints';
+  await dialog.getByPlaceholder('/srv/models').fill(long);
+  await dialog.getByRole('radio', { name: 'Read-write' }).click();
+  await dialog.getByRole('checkbox', { name: 'Required' }).check();
+  await dialog.getByRole('checkbox', { name: 'dev' }).check();
+  await dialog.getByRole('checkbox', { name: 'test' }).check();
+  await expect(dialog.getByText(/Runs can change and delete files there/)).toBeVisible();
+  await check(page, w, info, 'node-mounts-dialog-rw');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel.locator('[data-mount="m1"]')).toContainText('modes dev, test');
+  // Env: a reserved name is refused, a value and a secret ref are added.
+  await panel.getByRole('button', { name: 'Add env var' }).click();
+  await dialog.getByPlaceholder('HF_HOME').fill('PATH');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  await expect(dialog.getByText(/env name PATH is reserved/)).toBeVisible();
+  await dialog.getByPlaceholder('HF_HOME').fill('HF_HOME');
+  await dialog.getByPlaceholder('/srv/models').fill('/data/models');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  await expect(dialog).toHaveCount(0);
+  await panel.getByRole('button', { name: 'Add env var' }).click();
+  await dialog.getByPlaceholder('HF_HOME').fill('HF_TOKEN');
+  await dialog.getByRole('radio', { name: 'Vault secret' }).click();
+  await dialog.getByPlaceholder('HF_TOKEN').fill('HUB_TOKEN');
+  await dialog.getByPlaceholder('all').fill('demo');
+  await dialog.getByRole('button', { name: 'Add' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel.locator('[data-env="HF_TOKEN"]')).toContainText('secret HUB_TOKEN');
+  await panel.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-mounts-filled');
+  // Remove asks first.
+  await panel.getByRole('button', { name: 'Remove env var HF_HOME' }).click();
+  await check(page, w, info, 'node-mounts-remove');
+  await dialog.getByRole('button', { name: 'Remove' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(panel.locator('[data-env="HF_HOME"]')).toHaveCount(0);
+  // Clean up for the other screens.
+  for (const path of [`/nodes/${id}/mounts/m1`, `/nodes/${id}/env/HF_TOKEN`]) {
+    expect((await page.request.delete(`${base()}/api/v1${path}`)).ok(), `DELETE ${path}`).toBe(true);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Docker table with long names (tasks 365, 390)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: (Item & { name?: string })[] }>(page, '/nodes');

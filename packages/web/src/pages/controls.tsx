@@ -64,7 +64,7 @@ export function Segmented<T extends string>({
           aria-checked={o === value}
           disabled={disabled}
           onClick={() => o !== value && onChange(o)}
-          className={`h-8 min-w-16 rounded px-3 text-[12px] disabled:opacity-60 max-md:h-11 ${
+          className={`h-8 min-w-16 rounded px-3 text-[12px] whitespace-nowrap disabled:opacity-60 max-md:h-11 ${
             o === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
           }`}
         >
