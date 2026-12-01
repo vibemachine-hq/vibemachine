@@ -197,6 +197,13 @@ export interface RunExecutorOptions {
   browsers?: { attach(projectId: string): Promise<BrowserAttachment | null> };
   /** Live-input sessions: close stdin this long after a result while a steer message is unanswered (default 30 s). */
   inputQuietMs?: number;
+  /**
+   * A session that ended its turn with a background job pending (VM-213) keeps stdin open this long for the job's
+   * notification turn (default 60 min); a scheduled wake-up holds until its time plus {@link WAKE_SLACK_MS}.
+   */
+  backgroundHoldMs?: number;
+  /** A graceful stop of a waiting session waits this long for its wrap-up turn before the interrupt (default 3 min). */
+  wrapUpMs?: number;
   /** Idle time of interactive sessions in ms instead of `run.interactive.idle_minutes` (tests). */
   interactiveIdleMs?: number;
   now?: () => number;
@@ -223,7 +230,20 @@ interface ActiveRun {
    * Live input of a session started with `stdinOpen` (task 316): messages written (the prompt counts) and results
    * seen; stdin is closed once every message got its result.
    */
-  input?: { written: number; results: number; open: boolean; quiet?: NodeJS.Timeout };
+  input?: {
+    written: number;
+    results: number;
+    open: boolean;
+    quiet?: NodeJS.Timeout;
+    /** A wake-up the agent scheduled in this turn (VM-213; ms, Claude ScheduleWakeup). */
+    wakeAt?: number;
+    /** The turn started a background job whose notification starts another turn (Bash run_in_background, Monitor). */
+    background?: boolean;
+    /** Between turns with a wake-up or job pending: stdin stays open so steer and stop reach the session. */
+    holding?: { until: number; timer: NodeJS.Timeout };
+    /** A graceful stop's wrap-up turn: resolved by its result. */
+    wrapUp?: () => void;
+  };
   /**
    * Interactive session (task 359): stdin stays open across turns; `idle` fires `idleMs` after the last answered
    * message and lets the CLI go (outcome `idle`, the session dir is kept).
@@ -1031,6 +1051,22 @@ export class RunExecutor {
       entry.control.paused_at = null;
     }
     const handle = entry.handle;
+    // A session waiting for a wake-up (VM-213): a graceful stop first gives it one turn to commit and hand off.
+    const input = entry.input;
+    const steer = entry.adapter?.steer?.bind(entry.adapter);
+    if (handle?.write && !kill && !keep && input?.open && input.holding && steer) {
+      this.endHold(input, false);
+      const turn = new Promise<void>((resolve) => {
+        input.wrapUp = resolve;
+        setTimeout(resolve, this.opts.wrapUpMs ?? 3 * 60_000).unref?.();
+      });
+      if (handle.write(steer(wrapUpMessage(reason), []))) {
+        input.written++;
+        void turn.finally(() => handle.stop(this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+        return true;
+      }
+      input.wrapUp = undefined;
+    }
     if (handle) {
       // A stopped chat keeps its work (task 501): leftovers become a WIP commit before the interrupt; a kill or a
       // takeover (which resumes the same worktree) skip it.
@@ -1109,9 +1145,11 @@ export class RunExecutor {
     if (!steer || !entry.input || !entry.handle.write) {
       throw new Error(`${entry.adapter?.name ?? 'this'} sessions take no live input; steer needs a Claude run`);
     }
-    if (!entry.input.open) throw new Error('the session already finished its last turn');
+    if (!entry.input.open) throw new Error(FINISHED);
     const { message, images } = await this.withAttachments(entry, text, attachments);
-    if (!entry.input.open) throw new Error('the session already finished its last turn');
+    if (!entry.input.open) throw new Error(FINISHED);
+    // A waiting session (VM-213): the message starts its next turn now instead of at the wake-up.
+    if (entry.input.holding) this.endHold(entry.input, false);
     if (!entry.handle.write(steer(message, images))) throw new Error('the session no longer reads its input');
     entry.input.written++;
     await this.ownerEvent(runId, {
@@ -1202,7 +1240,27 @@ export class RunExecutor {
       interactive.idle.unref?.();
       return;
     }
+    if (input.wrapUp) {
+      input.wrapUp();
+      input.wrapUp = undefined;
+    }
     if (input.results >= input.written) {
+      // VM-213: a wake-up or background job is pending — the session is alive and starts another turn by itself, so
+      // stdin stays open for steer and a graceful stop until then (bounded).
+      const now = this.now();
+      const until = Math.max(
+        input.wakeAt !== undefined && input.wakeAt > now ? input.wakeAt + WAKE_SLACK_MS : 0,
+        input.background ? now + (this.opts.backgroundHoldMs ?? 60 * 60_000) : 0,
+      );
+      input.background = false;
+      if (until > now) {
+        const timer = setTimeout(() => {
+          if (input.holding) this.endHold(input, true, entry);
+        }, until - now);
+        timer.unref?.();
+        input.holding = { until, timer };
+        return;
+      }
       input.open = false;
       entry.handle?.endInput?.();
       return;
@@ -1214,6 +1272,17 @@ export class RunExecutor {
       entry.handle?.endInput?.();
     }, this.opts.inputQuietMs ?? 30_000);
     input.quiet.unref?.();
+  }
+
+  /** Ends a hold between turns (VM-213); `close` = nothing came: let the CLI go as before. */
+  private endHold(input: NonNullable<ActiveRun['input']>, close: boolean, entry?: ActiveRun): void {
+    if (input.holding) clearTimeout(input.holding.timer);
+    input.holding = undefined;
+    input.wakeAt = undefined;
+    if (close && input.open) {
+      input.open = false;
+      entry?.handle?.endInput?.();
+    }
   }
 
   /**
@@ -1628,6 +1697,9 @@ export class RunExecutor {
         for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
         for (const ev of events) tallyEvent(tally, ev);
         if (entry.input?.open) {
+          // VM-213: output while holding = the wake-up (or job notification) started the next turn.
+          if (entry.input.holding && events.length > 0) this.endHold(entry.input, false);
+          for (const ev of events) if (ev.kind === 'tool') noteWake(entry.input, ev, this.now());
           const results = events.filter((e) => e.kind === 'result').length;
           if (results > 0) {
             entry.input.results += results;
@@ -2157,4 +2229,27 @@ export function runDockerSocketPath(
 ): string | undefined {
   const candidates = [sessionSocket, ...(sockDir ? [join(sockDir, `${runId}.sock`)] : [])];
   return candidates.find((p) => Buffer.byteLength(p) <= UNIX_SOCKET_MAX);
+}
+
+/** Steer refusal when the session's stdin is closed (VM-213: says what the run does now). */
+const FINISHED =
+  'the session finished its last turn and the run is ending (post-run: commit, push, merge); add a task or steer the next run';
+
+/** Slack after a scheduled wake-up before a holding session's stdin closes (VM-213). */
+export const WAKE_SLACK_MS = 5 * 60_000;
+
+/** Notes a pending wake-up or background job from a tool call of the current turn (VM-213; Claude tool names). */
+function noteWake(input: NonNullable<ActiveRun['input']>, ev: { name: string; input?: unknown }, now: number): void {
+  const args = (ev.input ?? {}) as Record<string, unknown>;
+  if (ev.name === 'ScheduleWakeup') {
+    if (args['stop'] === true) input.wakeAt = undefined;
+    else if (typeof args['delaySeconds'] === 'number') input.wakeAt = now + Math.max(0, args['delaySeconds']) * 1000;
+  } else if ((ev.name === 'Bash' && args['run_in_background'] === true) || ev.name === 'Monitor') {
+    input.background = true;
+  }
+}
+
+/** The message a graceful stop sends to a waiting session (VM-213). */
+function wrapUpMessage(reason: string): string {
+  return `The run is being stopped (${reason}). Do not wait for scheduled wake-ups or background jobs: commit your work, write the handoffs of your tasks and the run summary now, then end.`;
 }

@@ -1989,7 +1989,13 @@ The owner can see **everything a run has started right now** and control it by h
   entrypoint still reads the secrets line first): the node writes the message as one more stream-json `user` message
   at once (the CLI takes it at its next turn) and closes stdin once every message written got its `result` — or 30 s
   after a result when a message stays unanswered (folded into the running turn), so sessions never hang on open
-  input. Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
+  input. **Waiting sessions (VM-213):** a turn that scheduled a wake-up (Claude `ScheduleWakeup`) or started a
+  background job (`Bash` with `run_in_background`, `Monitor`) leaves the session alive; stdin then stays open until
+  the next turn starts (bounded: the wake-up time + 5 min, a background job 60 min), so a steer starts the next turn at
+  once and steer works in the woken turn too. A graceful stop of a waiting session first writes a wrap-up message
+  ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
+  interrupt. A session whose stdin is closed answers 409 "the session finished its last turn and the run is ending
+  (post-run: commit, push, merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
   action are **owner events** in the run's transcript (`{kind: owner, action, text, by?}`, written by the node in seq
   order) and audit events `run.steer {text}` / `run.control`. CLI `vibem run steer <id> <text|->`. Not yet: close a
   browser session / attached terminal (M4/M5).

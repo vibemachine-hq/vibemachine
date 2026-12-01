@@ -1045,6 +1045,84 @@ describe('RunExecutor steer (task 316)', () => {
     await expect(executor.steer(RUN, 'late', 'owner')).rejects.toThrow(/not running/);
   });
 
+  describe('waiting sessions (VM-213)', () => {
+    const tool = (name: string, input: object) =>
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name, input }] } });
+    const text = (t: string) =>
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
+    const result = (t: string) =>
+      JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: t, session_id: 'S' });
+    const wake = tool('ScheduleWakeup', { delaySeconds: 1500, prompt: 'check the gate', reason: 'gate running' });
+    const inputOf = () => [...runtime.input.values()].at(-1)!;
+    const claude = () => run({ provider: 'claude', model: 'claude-haiku-5-5' });
+
+    it('a session that ended its turn with a pending wake-up keeps stdin: a steer starts the next turn at once', async () => {
+      runtime.script({
+        hang: true,
+        output: [wake, result('waiting for the gate')],
+        echo: () => [text('wrapping up'), result('done')],
+      });
+      await executor.start(claude());
+      await until(() => events.some((e) => e.events.some((x) => x.kind === 'result')));
+      expect(inputOf().closed).toBe(false);
+      await executor.steer(RUN, 'wrap up, prod update coming', 'owner');
+      expect(inputOf().data.at(-1)).toContain('wrap up, prod update coming');
+      // The steered turn's result: nothing pending any more, stdin closes and the CLI ends.
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().closed).toBe(true);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('steer reaches a turn that began with the wake-up; a background job holds the same way', async () => {
+      runtime.script({
+        hang: true,
+        output: [
+          tool('Bash', { command: 'scripts/gate.sh', run_in_background: true }),
+          result('gate started'),
+          text('woke up: gate green'),
+        ],
+        echo: () => [result('handed over')],
+      });
+      await executor.start(claude());
+      await until(() =>
+        events.some((e) => e.events.some((x) => x.kind === 'text' && x.text === 'woke up: gate green')),
+      );
+      await executor.steer(RUN, 'also update the handoff', 'owner');
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().data).toHaveLength(1);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('a session that really finished answers a conflict saying what the run does', async () => {
+      runtime.script({ output: [result('all done')], hang: true });
+      await executor.start(claude());
+      await until(() => inputOf()?.closed === true);
+      await expect(executor.steer(RUN, 'late', 'owner')).rejects.toThrow(
+        /finished its last turn and the run is ending \(post-run: commit, push, merge\)/,
+      );
+      await executor.stop(RUN, 'done', true);
+      await until(() => exitReport() !== undefined);
+    });
+
+    it('a graceful stop of a waiting session first gives it a turn to commit and hand off', async () => {
+      runtime.script({
+        hang: true,
+        output: [wake, result('waiting')],
+        echo: (d) => (d.includes('commit your work') ? [text('committed, handoff written'), result('ended')] : []),
+      });
+      await executor.start(claude());
+      await until(() => events.some((e) => e.events.some((x) => x.kind === 'result')));
+      expect(await executor.stop(RUN, 'stopped by owner')).toBe(true);
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().data).toHaveLength(1);
+      expect(inputOf().data[0]).toContain('The run is being stopped (stopped by owner)');
+      expect(
+        events.some((e) => e.events.some((x) => x.kind === 'text' && x.text === 'committed, handoff written')),
+      ).toBe(true);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped', reason: 'stopped by owner' });
+    });
+  });
+
   it('codex sessions take no live input', async () => {
     runtime.script({ hang: true });
     await executor.start(run());
