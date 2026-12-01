@@ -208,6 +208,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     placement. **Concurrent runs**: a run with an automatic memory limit that starts next to others gets
     min(per-run max, allocatable − the memory limits of the node's other active runs), with its request as the
     floor; automatic CPU is not shared (all of the per-run max: throttling plus CPU weight keep runs fair).
+    **Superseded 2026-12-01 (owner, task VM-303):** placement blocks only the minimum — a run reserves its requests,
+    and its automatic memory limit is the node's per-run max like automatic CPU, never shared with other runs' limits;
+    limits may overcommit the node's RAM (the hard per-run limit and OOM score 800 keep the host safe). The concurrent
+    rule gave the first run on a node most of the memory and later ones the 2048 MB floor (a run was OOM-killed).
 
 ## Agent decisions
 
@@ -1745,3 +1749,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   that none of them will be resumed. `session_ref` is cleared once the node confirmed, so a node that was offline is
   asked again without a pending table. The `gc` job, until now on demand only, is queued daily so retention (and the
   artifact and history retention) actually runs.
+
+- **2026-12-01 — Full machine access as built (decision 67, task VM-36).** The project key `full_access` is owner-only
+  like `host_root_setup` (not even `controllers.allow_all` opens it) and so is the node setting
+  `runtime.allow_full_access` (the only node setting a global controller may not change). Full access keeps the
+  configured runtime: host runs keep `run_as` and get passwordless sudo through a sudoers drop-in per systemd unit
+  (`vibem-full-<unit>`, visudo-checked) that lives exactly as long as the unit — so "turning the mode off removes the
+  drop-in" holds as soon as the runs started under the mode have ended (running ones are not killed); Docker runs are
+  container root with Docker's default capabilities. The mode is stamped on the run at creation (`runs.full_access`)
+  and the dispatch refuses a node that no longer allows it rather than downgrading. Network `full` and an empty
+  `prompt_builder.<mode>.forbid` are applied on top of the config for these runs only (the settings pages keep showing
+  the configured values). Controller and chat sessions of the project get the mode too ("every run").
+

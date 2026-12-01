@@ -99,7 +99,17 @@ export interface HarnessInput {
   writePaths?: readonly string[];
   /** A research run's `modes.research.max_tasks` (VM-112; default: the built-in value). */
   maxTasks?: number;
+  /** The project has full machine access (decision 67, task VM-36): every action allowed, a block says so. */
+  fullAccess?: boolean;
 }
+
+/** The prompt block of a full-access project (task VM-36). */
+export const FULL_ACCESS_BLOCK = `## Full machine access
+The owner gave this project full machine access: every action is allowed — install system packages, use \`sudo\`
+(host runs; Docker runs are root already), start services, use Docker where the node offers it.
+- Host runs change the node itself and stay changed: keep what the project needs, undo experiments, and never stop,
+  reconfigure or remove services, containers or files that VibeMachine or this project did not create.
+- Docker runs: system changes vanish with the container; make lasting ones in \`.vibemachine/Dockerfile\`.`;
 
 /** Wraps a numbered step at 116 columns with the list's 3-space continuation indent. */
 function step(n: number, text: string): string {
@@ -258,7 +268,8 @@ const TITLES: Record<BuilderMode, string> = {
 function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   const o = input.options;
   const out: HarnessBlock[] = [];
-  const forbid = o[mode].forbid;
+  const forbid = input.fullAccess ? [] : o[mode].forbid;
+  if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
   if (forbid.length > 0) {
     out.push({
       id: 'forbid',

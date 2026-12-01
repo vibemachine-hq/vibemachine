@@ -224,6 +224,9 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  // Full machine access (decision 67, task VM-36): the project mode turned on/off, a node allowed it or not.
+  .define(v1('project.full_access', loose({ on: z.boolean(), layer: z.enum(['global', 'project']) })))
+  .define(v1('node.full_access', loose({ allowed: z.boolean() })))
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
   .define(v1('secret.renamed', loose({ from: z.string(), name: z.string(), used_by: z.array(z.string()) })))
@@ -273,6 +276,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.pushed', loose({ repos: z.array(RunPushRepoResult) })))
   // The owner's host root setup ran as root on the run's node (task VM-35): its version and how it ended.
   .define(v1('run.root_setup', loose({ sha256: z.string(), ok: z.boolean(), exit_code: z.number().int().nullable() })))
+  // A run with full machine access was sent to its node (task VM-36): runtime, root or sudo.
+  .define(v1('run.full_access', loose({ runtime: z.string(), as_root: z.boolean(), sudo: z.boolean() })))
   // A steer message into the running session (task 316).
   .define(v1('run.steer', loose({ text: z.string() })))
   // Delivery of a message to an interactive session (task VM-172): reached the session, never will, or was edited.

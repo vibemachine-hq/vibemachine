@@ -3275,6 +3275,62 @@ test('provisioning: the owner answers the agent from the session page (VM-202)',
   expect(w.problems).toEqual([]);
 });
 
+test('provisioning: Retry a failed step and Reopen a done one, with their dialogs (VM-294)', async ({ page }, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  // The seeded plan waits for approval: show it executing, s1 done, s2 failed with a long note.
+  await page.route(`**/api/v1/provisions/${gpu.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { plan: { steps: Record<string, unknown>[] } & Record<string, unknown> };
+      const at = new Date().toISOString();
+      const steps = body.plan.steps.map((st, i) =>
+        i === 0
+          ? { ...st, status: 'done', note: 'node container started', finished_at: at }
+          : i === 1
+            ? {
+                ...st,
+                status: 'failed',
+                approved_at: at,
+                note: 'EACCES: permission denied, mkdir /data/runtime — the node container restarts every 10 s (журнал узла)',
+                finished_at: at,
+              }
+            : st,
+      );
+      await r.fulfill({
+        response: res,
+        json: { ...body, status: 'executing', plan: { ...body.plan, approved_at: at, approved_by: 'owner', steps } },
+      });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  const retried: string[] = [];
+  await page.route(`**/api/v1/provisions/${gpu.id}/steps/*/retry`, async (r) => {
+    retried.push(r.request().url().split('/steps/')[1]!.split('/')[0]!);
+    await r.fulfill({ status: 200, json: {} });
+  });
+  await page.goto(`${base()}/nodes/provisions/${gpu.id}`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Retry step s2' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reopen step s1' })).toBeVisible();
+  await check(page, w, info, 'provision-retry');
+  await page.getByRole('button', { name: 'Retry step s2' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('EACCES');
+  await check(page, w, info, 'provision-retry-dialog');
+  await dialog.getByRole('button', { name: 'Retry step' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reopen step s1' }).click();
+  await expect(page.getByRole('dialog')).toContainText('goes back to approved');
+  await check(page, w, info, 'provision-reopen-dialog');
+  await page.getByRole('dialog').getByRole('button', { name: 'Reopen step' }).click();
+  await expect.poll(() => retried).toEqual(['s2', 's1']);
+  expect(w.problems).toEqual([]);
+});
+
 test('add node: bootstrap line, the machine shows up, manual join command (task 422)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/nodes`);
@@ -4631,4 +4687,60 @@ test('search transcripts: a run hit after the gc backfill opens the run (VM-9)',
   await check(page, w, info, 'search-transcripts');
   await hit.click();
   await expect(page).toHaveURL(/\/runs\/[0-9A-Z]{26}/);
+});
+
+test('settings: full machine access — Danger zone card, confirm, project and node badges, refusal hint (VM-36)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string }[] }>(page, '/nodes');
+  const nodeId = nodes.items[0]!.id;
+  const reset = async () => {
+    await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { full_access: null } });
+    await page.request.patch(`${base()}/api/v1/nodes/${nodeId}`, {
+      data: { settings: { 'runtime.allow_full_access': null } },
+    });
+  };
+  try {
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    const card = page
+      .locator('div')
+      .filter({ has: page.getByRole('heading', { name: 'Full machine access' }) })
+      .last();
+    await expect(card).toContainText('prompt-injected');
+    await expect(card).toContainText('unless you move them into .vibemachine/Dockerfile');
+    await expect(card).toContainText('No node allows it yet');
+    await check(page, w, info, 'full-access-off');
+    await card.getByRole('switch', { name: 'Full machine access' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Full machine access for Shop?');
+    await check(page, w, info, 'full-access-dialog');
+    await dialog.getByRole('button', { name: 'Turn on' }).click();
+    await expect(dialog).toHaveCount(0);
+    // The project's badge: in the header's pills (on phones the pills row sits right under the sticky header).
+    const head = info.project.name === 'phone' ? page.locator('#main') : page.getByTestId('project-head');
+    await expect(head.getByText('full access', { exact: true }).first()).toBeVisible();
+    await check(page, w, info, 'full-access-on');
+
+    // The owner allows it on the node: the badge on the node list and page, and the card names the node.
+    const r = await page.request.patch(`${base()}/api/v1/nodes/${nodeId}`, {
+      data: { settings: { 'runtime.allow_full_access': true } },
+    });
+    expect(r.ok(), 'PATCH /nodes').toBe(true);
+    await page.goto(`${base()}/nodes`);
+    await settle(page);
+    await expect(page.getByText('full access', { exact: true }).locator('visible=true').first()).toBeVisible();
+    await check(page, w, info, 'full-access-nodes');
+    await page.goto(`${base()}/nodes/pi5-master`);
+    await settle(page);
+    await expect(page.getByText('full access', { exact: true }).locator('visible=true').first()).toBeVisible();
+    await check(page, w, info, 'full-access-node');
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    await expect(page.getByText('Runs go only there.')).toBeVisible();
+  } finally {
+    await reset();
+  }
+  expect(w.problems).toEqual([]);
 });

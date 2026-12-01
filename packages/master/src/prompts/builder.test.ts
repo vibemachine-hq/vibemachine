@@ -191,6 +191,22 @@ describe('effectiveHarness (task 142)', () => {
     expect(edited.text).toMatch(/^# Our test run\n\n## Additional instructions \(global\)/);
   });
 
+  it('full machine access (VM-36): every action allowed, its own block, for every work mode', () => {
+    const project = mdb.repos.projects.create({ slug: 'root', name: 'Root' });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { full_access: true, prompt_builder: { dev: { forbid: ['sudo', 'network'] } } },
+    } as never);
+    const dev = effectiveHarness(mdb.repos, mdb.repos.projects.get(project.id)!, 'dev');
+    expect(dev.text).toContain('## Full machine access');
+    expect(dev.text).not.toContain('## Not allowed in this run');
+    // research forbids some actions by default; full access lifts them too.
+    const research = effectiveHarness(mdb.repos, mdb.repos.projects.get(project.id)!, 'research');
+    expect(research.text).toContain('## Full machine access');
+    expect(research.text).not.toContain('## Not allowed in this run');
+    // Without the mode nothing changes.
+    expect(effectiveHarness(mdb.repos, null, 'dev').text).not.toContain('Full machine access');
+  });
+
   it('a draft replaces the edited layer only; block texts make up the harness (task 143)', () => {
     const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
     mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.' } } as never);

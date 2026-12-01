@@ -175,6 +175,22 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   Each execution is reported with the run's `tools` step (`run.step.root_setup {sha256, ok, exit_code}`) and audited
   by the master as event `run.root_setup`. Order before the session: root setup, `host_setup`, the repo script; the
   first failure fails the run (`host root setup script failed (exit N): …`, `.vibemachine/setup.sh failed (exit N): …`).
+- **Full machine access** (decision 67, task VM-36): owner-only project config `full_access` (default false; never
+  writable by controllers or runs, not even under `controllers.allow_all`) and node setting `runtime.allow_full_access`
+  (default false, owner-only: a controller's `PATCH /nodes/:id` touching it → 403). A full-access project's runs are
+  placed only on nodes that allow it (others: `full machine access not allowed (node setting
+  runtime.allow_full_access)`; none → 409), and a node that stopped allowing it between queueing and dispatch makes the
+  start fail, never a silent downgrade. Its runs see network policy `full` and no `prompt_builder.<mode>.forbid` (every
+  action allowed; a "Full machine access" prompt block says so). Host runtime: the run keeps its user (`run_as`), the
+  unit drops `NoNewPrivileges`, and the node installs a sudoers drop-in `/etc/sudoers.d/vibem-full-<unit>`
+  (`#<uid> ALL=(ALL:ALL) NOPASSWD: ALL`, checked with `visudo -cf`, root 0440) for the unit's life — removed when the
+  unit ends and by orphan reaping after a node restart, so turning the mode off leaves no drop-in once its runs ended;
+  the config/repo setup scripts inherit it (`setup.sh` may use sudo). Docker runtime: container root (`as_root`) with
+  Docker's default capabilities and no `no-new-privileges` (apt works; changes vanish with the container unless moved
+  into `.vibemachine/Dockerfile`). `runs.full_access` records it; `run.start.full_access: true`. Audit: events
+  `project.full_access {on, layer}`, `node.full_access {allowed}`, `run.full_access {runtime, as_root, sudo}`. UI: a
+  red `full access` badge on the project header, the node (list, card, page) and every run; a Full machine access card
+  in the project's Danger zone (warning, confirm on turn-on, the nodes that allow it).
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:
@@ -208,7 +224,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
   Implemented (task VM-4): the node sweep (every 10 s) hands nodes whose last heartbeat is older than
-  `NODE_LOST_AFTER_MS` (10 min) to the dispatcher, which ends their queued/starting/running runs `lost` ("node <name>
+  `NODE_LOST_AFTER_MS` (10 min; the master env `VIBEM_NODE_LOST_AFTER_S` changes it, at least 30 s — task VM-267,
+  test clusters use 30) to the dispatcher, which ends their queued/starting/running runs `lost` ("node <name>
   unreachable for N min; the session is gone"), controller/chat sessions included (an idle resume would need the
   missing node). Ending releases their tasks (§4.3 released tasks), so the scheduler continues them on another node,
   which clones the workspace from the git remote (work the lost session did not push stays on the dead node). A node
@@ -516,6 +533,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.network_ceiling` (full) | a wider network policy is narrowed (full > allowlist > none); such a node takes no host runs |
 | `runtime.dns`, `runtime.extra_hosts` | Docker `Dns`, `ExtraHosts` of run containers |
 | `runtime.devices`, `runtime.gpus` (true) | host devices / GPUs are not passed into runs |
+| `runtime.allow_full_access` (false) | owner-only: full-access projects' runs may come here (§3.4, task VM-36) |
 | `preferred_projects` | +8 in placement for runs of those projects |
 | `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
 | `maintenance.auto_update` (off) | stored; applied by node auto-update (VM-199) |
@@ -552,9 +570,10 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   resolved for the chosen node at placement and recorded on the run (`Run.resources.limits`, `auto` = the keys that
   were automatic, `notes`): a limit above the node's `limits_per_run_max` is **capped** at it with a note (run log
   `placement` step, `warn`) — never a refusal or a silent wait; automatic CPU = the whole per-run max (CPU limits
-  only throttle); automatic memory = min(per-run max, allocatable − the memory limits of the node's other
-  queued/starting/running runs), never below the run's request; before a node's first heartbeat automatic limits are 2
-  CPUs / 3072 MB. Placement refuses a node whose allocatable minus the requests of its queued/starting/running runs
+  only throttle); automatic memory = the per-run max too (or the node's `per_run_default.memory_mb`), whatever the
+  node's other runs hold (task VM-303, owner 2026-12-01: only requests reserve; limits may sum above the node's RAM —
+  the hard per-run limit and the runs' OOM score protect the host); before a node's first heartbeat automatic limits
+  are 2 CPUs / 3072 MB. Placement refuses a node whose allocatable minus the requests of its queued/starting/running runs
   cannot hold the run's requests (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are
   not checked). **Host first under pressure** (VM-130): every run container still gets a hard memory limit (= its
   resolved limit, never unlimited) plus `OomScoreAdj` 800 (master, node and host services stay at 0, so the kernel
@@ -765,6 +784,7 @@ run_as: { dev: user, test: user, merge: user }      # container user per mode: u
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
 host_setup: null                                     # host runs: script run once per node + script hash (§3.4, VM-33)
 host_root_setup: null                                # host runs: owner-only system steps run as root once per node + hash (§3.4, VM-35)
+full_access: false                                  # owner-only full machine access: sudo/root for every run, nodes with runtime.allow_full_access only (§3.4, VM-36)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR

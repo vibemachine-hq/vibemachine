@@ -42,6 +42,7 @@ import type { EventBus } from '../events/index.js';
 import type { InboxService } from '../inbox/service.js';
 import { nodeServiceScript, NODE_SERVICE_MARK, PROBE_REMOVE_SCRIPT, recipePrompt } from './provision-agent.js';
 import { commandDangers, commandText, mutatesMachine } from './provision-guard.js';
+import { commandsSection, EVIDENCE_MAX_CHARS, unverifiedNote, unverifiedRefs } from './provision-evidence.js';
 import type { ProbeService } from './probes.js';
 
 export interface ProvisionSessionServiceOptions {
@@ -80,6 +81,11 @@ export interface ProvisionSessionServiceOptions {
   /** Known secrets replaced in text the master keeps (recipe scripts, task 511). */
   redactText?: (text: string) => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * Whether a node is connected now (task VM-294): the step that starts the node service is `done` only once the node
+   * it starts connected. Absent = not checked.
+   */
+  nodeConnected?: (nodeId: string) => boolean;
 }
 
 /** A node name from a probe name: lower-case slug (the name a provisioned node joins with by default). */
@@ -125,6 +131,11 @@ export class ProvisionSessionService {
   private readonly now: () => number;
   /** The after-join work (smoke test, recipe, probe removal) of sessions that ended `done` (task 511). */
   private readonly followUps = new Map<string, Promise<void>>();
+  /**
+   * What the session's successful commands showed (command text + output, task VM-295), newest last, capped. In
+   * memory: after a master restart a session has none, and its claims are not checked (no false alarms).
+   */
+  private readonly evidence = new Map<string, string>();
 
   constructor(private readonly opts: ProvisionSessionServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -248,6 +259,8 @@ export class ProvisionSessionService {
       });
     }
     const r = this.opts.repos.provisionSessions.create({ probe_id: probeId, created_by: actor });
+    // Its claims are checked against what its commands show (task VM-295).
+    this.evidence.set(r.id, '');
     this.opts.probes.openSession(probeId, r.id, actor);
     this.publish('created', r, actor, `provisioning of "${probe.name}" started`);
     return this.shown(r);
@@ -421,8 +434,13 @@ export class ProvisionSessionService {
       };
     });
     const steps = [...kept, ...fresh];
+    // Claims about images the session never saw are marked for the owner (task VM-295).
+    const claimed = this.unverified(
+      r,
+      [body.summary, ...fresh.map((s) => `${s.title}\n${s.why}\n${s.changes}`)].join('\n'),
+    );
     const plan: ProvisionPlan = {
-      summary: body.summary.trim(),
+      summary: `${body.summary.trim()}${claimed.length ? unverifiedNote(claimed) : ''}`,
       steps,
       proposed_at: this.iso(),
       approved_at: null,
@@ -523,35 +541,49 @@ export class ProvisionSessionService {
   }
 
   /**
-   * The owner approves running a failed step again (VM-204): it goes back to `approved` (a dangerous step's approval
-   * is this call) and the agent is told to run it again.
+   * The owner approves running a failed step again (VM-204) or reopens a done one (VM-294: it turned out not to work,
+   * e.g. the node container crash-looped after the step was marked done): it goes back to `approved` (a dangerous
+   * step's approval is this call) and the agent is told to run it again.
    */
   retryStep(id: string, stepId: string, actor: string): ProvisionSession {
     const r = this.active(id);
     const plan = this.executing(r);
     const at = this.iso();
+    let was: string = 'failed';
     const next = this.withStep(plan, stepId, (s) => {
-      if (s.status !== 'failed') {
-        throw new HttpError(409, 'conflict', `step ${s.id} is ${s.status}; only a failed step can be retried`, {
+      if (s.status !== 'failed' && s.status !== 'done') {
+        throw new HttpError(409, 'conflict', `step ${s.id} is ${s.status}; only a failed or done step can be retried`, {
           reason: s.status,
         });
       }
+      was = s.status;
       return { ...s, status: 'approved', approved_at: s.danger.length ? at : s.approved_at, finished_at: null };
     });
     const saved = this.update(r, { plan: next });
     const step = next.steps.find((s) => s.id === stepId)!;
-    this.publish('step', saved, actor, `step ${step.id} "${step.title}": retry approved`, {
+    const reopened = was === 'done';
+    this.publish('step', saved, actor, `step ${step.id} "${step.title}": ${reopened ? 'reopened' : 'retry approved'}`, {
       step: step.id,
       step_status: 'approved',
       retry: true,
+      ...(reopened ? { reopened: true } : {}),
     });
     this.wakeAgent(
       saved,
-      `The owner approved retrying step ${step.id} ("${step.title}") of provisioning session ${r.id}` +
-        `${step.note ? ` (it failed: ${step.note.slice(0, 300)})` : ''}. Fix what made it fail, then run it again ` +
-        `(\`vibem provision step ${r.id} ${step.id} running\` → the commands → \`done\`/\`failed\`), and go on with the plan.`,
+      (reopened
+        ? `The owner reopened step ${step.id} ("${step.title}") of provisioning session ${r.id}: it was done, but ` +
+          'it does not work yet. Find out why'
+        : `The owner approved retrying step ${step.id} ("${step.title}") of provisioning session ${r.id}` +
+          `${step.note ? ` (it failed: ${step.note.slice(0, 300)})` : ''}. Fix what made it fail`) +
+        `, then run it again (\`vibem provision step ${r.id} ${step.id} running\` → the commands → \`done\`/\`failed\`), ` +
+        'and go on with the plan.',
     );
     return this.shown(saved);
+  }
+
+  /** Whether a step started the node service (its scripts hold the node service script, task VM-294). */
+  private startsNodeService(step: ProvisionStep): boolean {
+    return (step.scripts ?? []).some((x) => x.startsWith(NODE_SERVICE_MARK));
   }
 
   /** The owner rejects the proposed plan; the agent revises it from the note. */
@@ -622,10 +654,12 @@ export class ProvisionSessionService {
     const plan = this.executing(r);
     const at = this.iso();
     const next = this.withStep(plan, stepId, (s) => {
+      // A done step may still be reported failed (task VM-294: it stopped working afterwards); the owner then
+      // retries it. Running it again needs the owner's retry/reopen.
       const allowed: Record<ProvisionStepUpdate['status'], readonly string[]> = {
         running: ['approved', 'running'],
         done: ['approved', 'running'],
-        failed: ['approved', 'running'],
+        failed: ['approved', 'running', 'done'],
         skipped: ['pending', 'approved'],
       };
       if (!allowed[body.status].includes(s.status)) {
@@ -634,9 +668,26 @@ export class ProvisionSessionService {
           'conflict',
           s.status === 'pending' && s.danger.length
             ? `step ${s.id} needs the owner's approval (${s.danger.join(', ')})`
-            : `step ${s.id} is ${s.status}`,
+            : s.status === 'done'
+              ? `step ${s.id} is done; if it does not work after all, report it failed with a note ` +
+                `(\`vibem provision step ${r.id} ${s.id} failed -m "<why>"\`) — the owner retries or reopens it`
+              : `step ${s.id} is ${s.status}`,
           { reason: s.status },
         );
+      }
+      // The node service step is done when the node connected, not when its container started (task VM-294).
+      if (body.status === 'done' && this.opts.nodeConnected && this.startsNodeService(s)) {
+        const nodeId = r.node_id ?? this.joinedNode(r);
+        if (!nodeId || !this.opts.nodeConnected(nodeId)) {
+          throw new HttpError(
+            409,
+            'conflict',
+            `step ${s.id} started the node service, but node ${r.node_name ?? '?'} has not connected ` +
+              `${nodeId ? 'now' : 'yet'}: check the node's log (\`docker logs vibem-node\` or the service's journal), fix ` +
+              'it and mark the step done once the node shows up — or report it failed',
+            { reason: 'node_not_connected' },
+          );
+        }
       }
       return {
         ...s,
@@ -708,6 +759,7 @@ export class ProvisionSessionService {
       timeout_s: body.timeout_s ?? 300,
       actor: body.step ? `${actor} [${r.id}/${body.step}]` : actor,
     });
+    if (result.ok && result.exit_code === 0) this.recordEvidence(r.id, command, result);
     // What a step ran successfully becomes the node recipe (task 511).
     const fresh = body.step ? this.opts.repos.provisionSessions.get(r.id) : undefined;
     if (fresh?.plan && result.ok && result.exit_code === 0) {
@@ -722,15 +774,41 @@ export class ProvisionSessionService {
     return result;
   }
 
+  private recordEvidence(id: string, command: ProbeCommand, result: ProbeExecResult): void {
+    const text = `${this.evidence.get(id) ?? ''}\n${commandText(command)}\n${result.stdout}\n${result.stderr}`;
+    this.evidence.set(id, text.length > EVIDENCE_MAX_CHARS ? text.slice(-EVIDENCE_MAX_CHARS) : text);
+  }
+
+  /**
+   * Image references of an agent's text that no successful command of the session showed (task VM-295); empty when
+   * the session has no evidence in this process (a restarted master does not know what ran before).
+   */
+  private unverified(r: ProvisionSessionRecord, text: string): string[] {
+    const seen = this.evidence.get(r.id);
+    if (seen === undefined) return [];
+    const inventory = JSON.stringify(this.probe(r.probe_id)?.inventory ?? {});
+    // The master's own node image name is known without a command (the join script names it).
+    return unverifiedRefs(text, `${seen}\n${inventory}\n${this.opts.nodeImage ?? 'vibemachine:dev'}`);
+  }
+
   /** The agent marks the machine joining, or ends the session (done/failed) with its report. */
   finish(id: string, body: ProvisionFinish, actor: string, grant?: Grant | null): ProvisionSession {
     const r = this.active(id, grant);
     if (body.status !== 'failed') this.executing(r);
     const at = this.iso();
     const final = body.status !== 'joining';
+    // A final report gets what each step really ran and a mark on claims no command showed (task VM-295).
+    const report =
+      body.report !== undefined && final
+        ? ((refs) =>
+            `${body.report!.trimEnd()}${refs.length ? unverifiedNote(refs) : ''}${commandsSection(r.plan?.steps ?? [])}`)(
+            this.unverified(r, body.report),
+          )
+        : body.report;
+    if (final) this.evidence.delete(r.id);
     const next = this.update(r, {
       status: body.status,
-      ...(body.report !== undefined ? { report: body.report } : {}),
+      ...(report !== undefined ? { report } : {}),
       ...(body.node_id || this.joinedNode(r) ? { node_id: body.node_id ?? this.joinedNode(r) } : {}),
       ...(body.status === 'failed' ? { error: body.report?.split('\n')[0]?.slice(0, 500) ?? 'failed' } : {}),
       ...(final ? { ended_at: at } : {}),

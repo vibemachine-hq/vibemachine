@@ -11,7 +11,9 @@
  * - `HOME` is a private tmpfs `/home/vibem` owned by the run user, like the run image's writable home;
  * - secrets go through a 0600 `EnvironmentFile=` that is deleted once the unit runs (never in the unit's properties);
  * - limits: `MemoryMax` + `MemorySwapMax=0`, `CPUQuota`, `TasksMax`, `IOWeight` (disk quotas are not enforced);
- * - user: `User=`/`Group=` from `spec.user` (`uid:gid`), `NoNewPrivileges` for non-root runs (no sudo/setuid);
+ * - user: `User=`/`Group=` from `spec.user` (`uid:gid`), `NoNewPrivileges` for non-root runs (no sudo/setuid) —
+ *   except with full machine access (task VM-36): then a sudoers drop-in `vibem-full-<unit>` gives the run user
+ *   passwordless sudo while the unit runs; it is removed when the unit ends and by {@link HostRuntime.reapOrphans};
  * - network: `none` → `PrivateNetwork=yes`; restricted egress (allowlists) needs Docker and is refused;
  * - OOM: `OOMPolicy=continue` (a killed build child does not end the agent's session, as in Docker) and a small `sh`
  *   wrapper reports kills of the unit's cgroup with {@link OOM_MARKER}; a kill of the main process shows as
@@ -95,7 +97,24 @@ export interface HostRuntimeOptions {
   startTimeoutMs?: number;
   /** Tells whether a host path exists (tests). */
   exists?: (path: string) => boolean;
+  /** Where full-access sudoers drop-ins go (default `/etc/sudoers.d`; tests). */
+  sudoersDir?: string;
   log?: (msg: string) => void;
+}
+
+/** Name prefix of the sudoers drop-ins of full-access runs (task VM-36). */
+export const SUDOERS_PREFIX = 'vibem-full-';
+
+/** Sudoers drop-in of a full-access run's user (`#uid` or a user name; validated before it is installed). */
+export function sudoersDropIn(runId: string, user: string): string {
+  let who: string;
+  if (/^\d+$/.test(user)) who = `#${user}`;
+  else if (/^[a-z_][a-z0-9_-]{0,31}$/.test(user)) who = user;
+  else throw new Error(`invalid run user ${user} for a sudoers drop-in`);
+  return (
+    `# VibeMachine: full machine access of run ${runId.replace(/[^A-Za-z0-9_-]/g, '_')} (task VM-36); ` +
+    `removed when the run ends.\n${who} ALL=(ALL:ALL) NOPASSWD: ALL\n`
+  );
 }
 
 /** Wrapper that runs the command as a foreground child and reports OOM kills of the unit's cgroup (see the header). */
@@ -160,7 +179,8 @@ export function hostUnitArgs(
     prop(`User=${user.uid}`);
     prop(`Group=${user.gid}`);
   }
-  if (!isRoot(user)) prop('NoNewPrivileges=yes');
+  // Full machine access (task VM-36) lets sudo gain privileges; every other non-root run cannot.
+  if (!isRoot(user) && !spec.fullAccess) prop('NoNewPrivileges=yes');
   // Limits (SPEC §4.7.1).
   const l = spec.limits ?? {};
   if (l.memoryMb) {
@@ -266,6 +286,49 @@ export class HostRuntime implements Runtime {
     return this.cmd.run(['systemctl', ...args]);
   }
 
+  private sudoersFile(unit: string): string {
+    return join(this.opts.sudoersDir ?? '/etc/sudoers.d', `${SUDOERS_PREFIX}${unit}`);
+  }
+
+  /**
+   * Passwordless sudo for a full-access run's user (task VM-36): the drop-in is staged in the run dir, checked with
+   * `visudo -cf` (where installed) and installed root-owned 0440 — a broken file would lock sudo for the whole host.
+   */
+  private async grantSudo(unit: string, dir: string, spec: RuntimeSpec): Promise<void> {
+    const user = userOf(spec.user);
+    if (!user || isRoot(user)) return;
+    const staged = join(dir, 'sudoers');
+    await writeFile(staged, sudoersDropIn(spec.runId, user.uid), { mode: 0o440 });
+    const check = await this.cmd.run(['visudo', '-cf', staged]);
+    if (check.code !== 0 && check.code !== 127) {
+      throw new Error(`sudoers drop-in rejected by visudo: ${(check.stderr || check.stdout).trim().slice(0, 300)}`);
+    }
+    const r = await this.cmd.run(['install', '-o', 'root', '-g', 'root', '-m', '0440', staged, this.sudoersFile(unit)]);
+    if (r.code !== 0) throw new Error(`cannot install the sudoers drop-in: ${r.stderr.trim().slice(0, 300)}`);
+    this.opts.log?.(`host runtime: passwordless sudo for ${spec.user} while ${unit} runs (full machine access)`);
+  }
+
+  /** Removes a unit's sudoers drop-in (no-op without one). */
+  private async revokeSudo(unit: string): Promise<void> {
+    await this.cmd.run(['rm', '-f', this.sudoersFile(unit)]);
+  }
+
+  /** Drop-ins of units that no longer run (crashed node, task VM-36): removed. Returns the removed unit names. */
+  private async sweepSudoers(running: ReadonlySet<string>): Promise<string[]> {
+    const dir = this.opts.sudoersDir ?? '/etc/sudoers.d';
+    const ls = await this.cmd.run(['ls', '-1', dir]);
+    if (ls.code !== 0) return [];
+    const stale = ls.stdout
+      .split('\n')
+      .map((f) => f.trim())
+      .filter((f) => f.startsWith(SUDOERS_PREFIX) && !running.has(f.slice(SUDOERS_PREFIX.length)));
+    for (const f of stale) {
+      await this.cmd.run(['rm', '-f', join(dir, f)]);
+      this.opts.log?.(`host runtime: removed stale sudoers drop-in ${f}`);
+    }
+    return stale.map((f) => f.slice(SUDOERS_PREFIX.length));
+  }
+
   /** Stops and forgets a leftover unit of the same name (crashed node). */
   private async clearUnit(unit: string): Promise<void> {
     await this.systemctl('stop', `${unit}.service`);
@@ -311,6 +374,7 @@ export class HostRuntime implements Runtime {
         volumeDir: (name) => this.volumeDir(name),
       },
     );
+    if (spec.fullAccess) await this.grantSudo(unit, dir, spec);
     await mkdir(this.unitsDir(), { recursive: true });
     const state: UnitState = {
       runId: spec.runId,
@@ -403,6 +467,7 @@ export class HostRuntime implements Runtime {
       );
       await this.systemctl('reset-failed', `${unit}.service`);
       await dropSecrets();
+      if (spec.fullAccess) await this.revokeSudo(unit);
       await rm(dir, { recursive: true, force: true }).catch(() => undefined);
       await rm(join(this.unitsDir(), `${unit}.json`), { force: true }).catch(() => undefined);
       // Unloaded (success, collected) → systemd-run's exit code is the command's; failed units keep their result.
@@ -541,10 +606,15 @@ export class HostRuntime implements Runtime {
     });
     for (const u of orphans) {
       await this.clearUnit(u.id);
+      await this.revokeSudo(u.id);
       await rm(this.runDir(u.id), { recursive: true, force: true }).catch(() => undefined);
       await rm(join(this.unitsDir(), `${u.id}.json`), { force: true }).catch(() => undefined);
       this.opts.log?.(`host runtime: removed orphan unit ${u.id}`);
     }
+    // Drop-ins whose unit is gone without a state file (task VM-36).
+    const gone = new Set(orphans.map((u) => u.id));
+    const live = new Set((await this.list()).filter((u) => !gone.has(u.id)).map((u) => u.id));
+    await this.sweepSudoers(live);
     return orphans;
   }
 }

@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
-import { EmptyState, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import { EmptyState, FullAccessPill, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
@@ -312,6 +312,7 @@ function ProjectHeader({
     <>
       <KindPill kind={project.kind} />
       <DormantPill project={project} />
+      <ProjectFullAccess projectId={project.id} />
       <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
         {[
           project.slug,
@@ -694,4 +695,22 @@ function ProjectControllerChat({ project }: { project: Project }) {
 function TabDraftDot({ project, path }: { project: Project; path: 'controller' | 'chats' }) {
   const has = useHasDraft(path === 'controller' ? `controller:${project.id}` : `chat:${project.id}:`);
   return has ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null;
+}
+
+/**
+ * The project's persistent "full access" badge (decision 67, task VM-36) while its effective `full_access` is on. Shares
+ * the effective project config query of the other project views.
+ */
+function ProjectFullAccess({ projectId }: { projectId: string }) {
+  const config = useQuery({
+    queryKey: ['config', 'project', projectId, 'effective'],
+    queryFn: async () =>
+      (
+        (await api.ops.getProjectConfig({ params: { id: projectId }, query: { effective: true } as never })) as {
+          effective?: { full_access?: boolean };
+        }
+      ).effective ?? null,
+    staleTime: 60_000,
+  });
+  return (config.data as { full_access?: boolean } | null)?.full_access ? <FullAccessPill what="project" /> : null;
 }

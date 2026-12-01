@@ -192,7 +192,8 @@ export class DockerRuntime implements Runtime {
         Init: true,
         // No capabilities for the image's non-root user; an explicit root run keeps only what package managers need.
         // An owner's root terminal (task 533) keeps Docker's default set so apt/dpkg/su work in its root shell.
-        ...(spec.rootShell
+        // Full machine access (task VM-36) is the same for agent runs the owner gave the machine to.
+        ...(spec.rootShell || spec.fullAccess
           ? {}
           : {
               SecurityOpt: ['no-new-privileges'],

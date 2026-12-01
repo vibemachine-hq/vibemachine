@@ -7,3 +7,4 @@ export * from './cron.js';
 export * from './meta.js';
 export * from './controls.js';
 export * from './refs.js';
+export * from './full-access.js';

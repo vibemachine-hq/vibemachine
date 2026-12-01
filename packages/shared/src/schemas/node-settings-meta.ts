@@ -426,6 +426,18 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     storage: 'settings',
     applies: 'new runs',
   },
+  {
+    key: 'runtime.allow_full_access',
+    group: 'runtime',
+    label: 'Allow full machine access',
+    description:
+      'Projects with Full machine access may run here: host runs get passwordless sudo (or root), Docker runs are ' +
+      'container root with default capabilities. Gives this machine away to their agents; only you can change it.',
+    type: 'boolean',
+    default: false,
+    storage: 'settings',
+    applies: 'placement',
+  },
   // ── Scheduling ──────────────────────────────────────────────────────────
   {
     key: 'labels',

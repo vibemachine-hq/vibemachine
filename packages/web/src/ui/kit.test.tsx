@@ -1,6 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { RunPlacePills } from './kit.js';
+import { allowsFullAccess, RunPlacePills } from './kit.js';
 
 describe('RunPlacePills (task 467)', () => {
   it('host and root badges; nothing for a container run as a user', () => {
@@ -8,5 +8,19 @@ describe('RunPlacePills (task 467)', () => {
     const html = renderToString(<RunPlacePills run={{ runtime: 'host', as_root: true }} />);
     expect(html).toContain('>host<');
     expect(html).toContain('>root<');
+  });
+});
+
+describe('full machine access badges (task VM-36)', () => {
+  it('every full-access run shows the red badge; nodes allow it by their setting', () => {
+    const html = renderToString(<RunPlacePills run={{ runtime: 'host', as_root: false, full_access: true }} />);
+    expect(html).toContain('>full access<');
+    expect(html).toContain('>host<');
+    expect(
+      renderToString(<RunPlacePills run={{ runtime: 'docker', as_root: true, full_access: false }} />),
+    ).not.toContain('full access');
+    expect(allowsFullAccess({ effective_settings: { 'runtime.allow_full_access': true } })).toBe(true);
+    expect(allowsFullAccess({ effective_settings: { 'runtime.allow_full_access': false } })).toBe(false);
+    expect(allowsFullAccess({})).toBe(false);
   });
 });

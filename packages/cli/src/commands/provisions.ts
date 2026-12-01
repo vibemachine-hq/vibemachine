@@ -165,7 +165,7 @@ export const provisionCommands: Command[] = [
   },
   {
     path: ['provision', 'retry'],
-    summary: 'approve running a failed step again (the agent retries it)',
+    summary: 'approve running a failed step again, or reopen a done one that does not work (the agent runs it again)',
     args: [
       { name: 'id', required: true },
       { name: 'step', required: true },

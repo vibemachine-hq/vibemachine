@@ -2072,6 +2072,8 @@ export class RunExecutor {
           ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
         },
         user: entry.host && !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : ws.user,
+        // Full machine access (task VM-36): sudo on the host, Docker's default capabilities in a container.
+        ...(run.full_access ? { fullAccess: true } : {}),
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       };
       // Host setup scripts (tasks VM-33, VM-35), once per node and script hash before the session: the owner's root

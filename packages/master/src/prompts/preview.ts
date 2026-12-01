@@ -3,7 +3,7 @@
  * additional instructions per layer, and the mode prompt from the store when the owner edited it (task 142). Used
  * by the run dispatcher (task 46) and `GET …/prompts/preview`.
  */
-import { resolveConfig, type ConfigOverrides, type Project, type PromptPreview } from '@vibem/shared';
+import { resolveConfig, withFullAccess, type ConfigOverrides, type Project, type PromptPreview } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { renderHarness, type BuilderMode } from './builder.js';
 import { estimateTokens, HARNESS_PREVIOUS, harnessHash } from './harness.js';
@@ -46,7 +46,8 @@ export function effectiveHarness(
   const previous: readonly string[] = mode === 'research' ? [] : HARNESS_PREVIOUS[mode];
   const edited = stored && !previous.includes(harnessHash(stored.body)) ? stored : undefined;
   const { text, blocks } = renderHarness(mode, {
-    options: resolved.config.prompt_builder,
+    options: withFullAccess(resolved.config).prompt_builder,
+    fullAccess: resolved.config.full_access,
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
     writePaths: resolved.config.modes.research.write_paths,

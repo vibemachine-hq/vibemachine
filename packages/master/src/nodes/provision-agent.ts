@@ -47,10 +47,24 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    (an image for that architecture has to be built on a node of it or pushed to the registry); the owner retries the
    step once it is there. Plan ≈ 2 GB free disk. Then \`vibem provision finish <id> joining\` and wait until the
    node shows up (\`vibem provision show <id>\` names it once it joined; give it up to a few minutes, check \`docker logs vibem-node\` on the machine).
+   The node-service step is \`done\` only once the node connected (the master refuses \`done\` before); a container
+   that started but restarts or never connects is not done. A step you marked done that stops working: report it
+   \`failed\` with the reason — the owner retries or reopens it (you cannot run a done step again yourself).
 6. **Report.** \`vibem provision finish <id> done --report -\` with what was installed, versions, what the owner
    still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason. After \`done\` the
    master runs the node smoke test, saves your executed step scripts as the node recipe (keep them idempotent) and
    removes the probe — the session's commands stop working then.
+
+## Evidence
+- Every statement about the machine's state in a plan, a step note or the report comes from a command output of
+  this session: cite it (the command and the relevant output line), e.g. \`docker image ls\` → \`vibemachine:dev
+  24f4e04e6af2\`. What you did not check, call "not checked". Never describe an action you did not run, and never
+  report a command as successful without its output (a pull, an install, a join).
+- Images and registries especially: say where an image came from only after a command showed it (\`docker image
+  ls\`, \`docker pull\` output, the registry's catalog). VibeMachine marks image names in your plan and report that no
+  successful command of the session showed, and appends what each step really ran to your report.
+- The report lists per step what ran and what it showed, then what the owner still has to do — no narrative beyond
+  that.
 
 ## Hard rules
 - Never cut remote access: no change to SSH, the firewall, the network or VPNs unless it is an approved
@@ -213,7 +227,8 @@ export function nodeServiceScript(input: {
     `  -e VIBEM_ROLE=node -e VIBEM_MASTER_URL="$VIBEM_MASTER" -e VIBEM_NODE_NAME=${q(input.name)} \\`,
     '  -e VIBEM_JOIN_TOKEN="$VIBEM_JOIN" \\',
     ...(input.caFingerprint ? [`  -e VIBEM_JOIN_CA_SHA256=${q(input.caFingerprint)} \\`] : []),
-    `  -e VIBEM_NODE_DATA=${data} -v ${NODE_VOLUME}:/data:nocopy -v /var/run/docker.sock:/var/run/docker.sock \\`,
+    // The machine's vibem uid has no passwd entry in the image: HOME on the data volume (task VM-297).
+    `  -e HOME=/data -e VIBEM_NODE_DATA=${data} -v ${NODE_VOLUME}:/data:nocopy -v /var/run/docker.sock:/var/run/docker.sock \\`,
     `  -v ${data}:${data} ${q(input.image)}`,
     'echo "node service started: docker logs vibem-node"',
   ].join('\n');

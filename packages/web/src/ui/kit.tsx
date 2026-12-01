@@ -92,9 +92,14 @@ export function statusTone(status: string): Tone {
  * Where and as whom a run executes (SPEC §3.4, task 467): `host` for a systemd unit on the node (weaker isolation),
  * `root` for root runs. Nothing for the usual container run as a user.
  */
-export function RunPlacePills({ run }: { run: { runtime?: string; as_root: boolean } }) {
+export function RunPlacePills({
+  run,
+}: {
+  run: { runtime?: string; as_root: boolean; full_access?: boolean | undefined };
+}) {
   return (
     <>
+      {run.full_access ? <FullAccessPill /> : null}
       {run.runtime === 'host' ? (
         <Pill tone="blue" mono title="Runs directly on the node (systemd unit), not in a container">
           host
@@ -107,6 +112,28 @@ export function RunPlacePills({ run }: { run: { runtime?: string; as_root: boole
       ) : null}
     </>
   );
+}
+
+/**
+ * Full machine access (decision 67, task VM-36): the loud badge on the project, the node and every run. `what` says
+ * where it shows (title text).
+ */
+export function FullAccessPill({ what = 'run' }: { what?: 'run' | 'project' | 'node' }) {
+  const title = {
+    run: 'Full machine access: sudo on the host, or container root with default capabilities',
+    project: 'Full machine access: every run of this project gets sudo/root and every action is allowed',
+    node: 'Full machine access allowed: projects with the mode may run here with sudo/root',
+  }[what];
+  return (
+    <Pill tone="red" mono title={title}>
+      full access
+    </Pill>
+  );
+}
+
+/** The owner allowed full machine access on the node (setting `runtime.allow_full_access`, task VM-36). */
+export function allowsFullAccess(n: { effective_settings?: Record<string, unknown> | undefined }): boolean {
+  return n.effective_settings?.['runtime.allow_full_access'] === true;
 }
 
 export function StatusPill({ status }: { status: string }) {

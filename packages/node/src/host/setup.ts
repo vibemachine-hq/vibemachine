@@ -145,6 +145,7 @@ export function setupSpec(kind: HostSetupKind, setup: HostSetupScript, base: Run
     spec.cwd = '/';
     spec.mounts = [];
     delete spec.secretEnv;
+    delete spec.fullAccess;
   }
   return spec;
 }

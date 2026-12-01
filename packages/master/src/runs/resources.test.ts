@@ -16,12 +16,6 @@ const withLimits = (
     requests: { ...DEFAULT_CONFIG.resources.requests, ...requests },
   },
 });
-const activeRun = (limitMb: number, requestMb = 2048): Pick<Run, 'resources'> => ({
-  resources: {
-    limits: { cpus: 4, memory_mb: limitMb, pids: 1024, disk_gb: 20 },
-    requests: { cpus: 1, memory_mb: requestMb, pids: 1024, disk_gb: 20 },
-  },
-});
 
 describe('run resources (task VM-130)', () => {
   it('defaults: CPU and memory limits are automatic (null)', () => {
@@ -63,23 +57,24 @@ describe('run resources (task VM-130)', () => {
     expect(resourceRefusal(pi, wanted, [])).toBeNull();
   });
 
-  it('automatic memory next to active runs: allocatable minus their limits, the request as a floor', () => {
+  it('automatic memory is the per-run max next to any active runs; only requests reserve (VM-303)', () => {
     const wanted = runResources(DEFAULT_CONFIG);
-    const one = resolveRunResources(pi, wanted, [activeRun(3000)]);
-    expect(one.limits.memory_mb).toBe(4256);
-    expect(one.limits.cpus).toBe(4); // CPU only throttles: no sharing
-    expect(one.notes).toEqual(["memory 4256 MB: pi's allocatable 7256 MB minus 3000 MB held by 1 active run"]);
-    const floor = resolveRunResources(pi, wanted, [activeRun(4000, 1024), activeRun(3000, 1024)]);
-    expect(floor.limits.memory_mb).toBe(2048);
-    expect(floor.notes![0]).toMatch(/the request as a floor/);
-    // An explicit limit is not shared.
-    expect(
-      resolveRunResources(pi, runResources(withLimits({ memory_mb: 5000 })), [activeRun(4000)]).limits.memory_mb,
-    ).toBe(5000);
-    // Placement still packs by requests.
-    expect(resourceRefusal(pi, wanted, [activeRun(3000, 3000), activeRun(1000, 3000)])).toMatch(
-      /not enough allocatable resources \(memory: 6000 MB requested by 2 active runs \+ 2048 MB > 7256 MB\)/,
+    // Three runs one after another on the same node: each gets the per-run max (limits may overcommit).
+    const held: Pick<Run, 'resources'>[] = [];
+    for (let i = 0; i < 3; i++) {
+      expect(resourceRefusal(pi, wanted, held)).toBeNull();
+      const r = resolveRunResources(pi, wanted);
+      expect(r.limits).toMatchObject({ memory_mb: 7256, cpus: 4 });
+      expect(r.requests.memory_mb).toBe(2048);
+      expect(r.notes).toBeUndefined();
+      held.push({ resources: r });
+    }
+    // Placement refuses only when the requests do not fit: 3 × 2048 MB + 2048 MB > 7256 MB.
+    expect(resourceRefusal(pi, wanted, held)).toMatch(
+      /not enough allocatable resources \(memory: 6144 MB requested by 3 active runs \+ 2048 MB > 7256 MB\)/,
     );
+    // An explicit limit stays as configured.
+    expect(resolveRunResources(pi, runResources(withLimits({ memory_mb: 5000 }))).limits.memory_mb).toBe(5000);
   });
 
   it('a node without a heartbeat gets the old fixed limits for automatic ones', () => {

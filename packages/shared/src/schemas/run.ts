@@ -404,6 +404,11 @@ export const Run = named(
     lane_id: Ulid.nullable(),
     /** The run's container runs as root (config `run_as`; task 139). */
     as_root: z.boolean(),
+    /**
+     * The project had full machine access when the run was created (decision 67, task VM-36): host runs get passwordless
+     * sudo, Docker runs are container root with default capabilities. Shown as a badge on every run.
+     */
+    full_access: z.boolean(),
     /** Where it runs (config `runtime`, SPEC §3.4, task 467): a container, or a systemd unit on the node. */
     runtime: z.enum(['docker', 'host']),
     stamps: RunStamps,

@@ -106,6 +106,11 @@ export function pendingDangerous(steps: readonly ProvisionStep[]): ProvisionStep
 }
 
 /** `3/5 steps done` style progress (skipped steps count as finished). */
+/** Steps the owner can send back to the agent (tasks VM-204, VM-294): a failed one (Retry) or a done one (Reopen). */
+export function retryable(step: Pick<ProvisionStep, 'status'>): boolean {
+  return step.status === 'failed' || step.status === 'done';
+}
+
 export function stepProgress(steps: readonly ProvisionStep[]): string {
   const finished = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   return `${finished}/${steps.length} steps`;
@@ -615,6 +620,15 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
   const [approving, setApproving] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [confirmStep, setConfirmStep] = useState<ProvisionStep | null>(null);
+  // Retry a failed step / reopen a done one (tasks VM-204, VM-294): the owner's call, the agent runs it again.
+  const [retrying, setRetrying] = useState<ProvisionStep | null>(null);
+  const retryStep = useMutation({
+    mutationFn: (stepId: string) => api.ops.retryProvisionStep({ params: { id: s.id, step: stepId } }),
+    onSuccess: () => {
+      invalidate();
+      setRetrying(null);
+    },
+  });
   const approveStep = useMutation({
     mutationFn: (stepId: string) => api.ops.approveProvision({ params: { id: s.id }, body: { steps: [stepId] } }),
     onSuccess: () => {
@@ -717,6 +731,26 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
                 </Button>
               </div>
             ) : null}
+            {executing && retryable(step) ? (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span className="min-w-0 flex-1 text-[12px] text-tx2">
+                  {step.status === 'failed'
+                    ? 'The agent cannot run a failed step again without you.'
+                    : 'Done, but not working? Reopen it and the agent runs it again.'}
+                </span>
+                <Button
+                  kind={step.status === 'failed' ? 'primary' : 'secondary'}
+                  disabled={retryStep.isPending}
+                  onClick={() => {
+                    retryStep.reset();
+                    setRetrying(step);
+                  }}
+                  label={`${step.status === 'failed' ? 'Retry' : 'Reopen'} step ${step.id}`}
+                >
+                  {step.status === 'failed' ? 'Retry…' : 'Reopen…'}
+                </Button>
+              </div>
+            ) : null}
           </li>
         ))}
       </ol>
@@ -751,6 +785,45 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
             </dd>
           </dl>
           {approveStep.error ? <Note tone="red">{errorMessage(approveStep.error)}</Note> : null}
+        </Dialog>
+      ) : null}
+      {retrying ? (
+        <Dialog
+          title={`${retrying.status === 'failed' ? 'Retry' : 'Reopen'} step ${retrying.id}`}
+          onClose={() => setRetrying(null)}
+          actions={
+            <>
+              <Button onClick={() => setRetrying(null)}>Back</Button>
+              <Button
+                kind={retrying.danger.length ? 'danger' : 'primary'}
+                disabled={retryStep.isPending}
+                onClick={() => retryStep.mutate(retrying.id)}
+              >
+                {retrying.status === 'failed' ? 'Retry step' : 'Reopen step'}
+              </Button>
+            </>
+          }
+        >
+          <p className="break-words text-[13px] font-[600]">{retrying.title}</p>
+          <p className="mt-2 text-[13px] text-tx2">
+            {retrying.status === 'failed'
+              ? 'The agent is told to fix what made it fail and run it again, then go on with the plan.'
+              : 'The step goes back to approved: the agent finds out why it does not work and runs it again.'}
+            {retrying.danger.length ? (
+              <>
+                {' '}
+                It touches <span className="text-red">{retrying.danger.map((d) => DANGER_LABEL[d]).join(', ')}</span>:
+                this approves running it again.
+              </>
+            ) : null}
+          </p>
+          {retrying.note ? (
+            <dl className="mt-2 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+              <dt className="text-tx3">Note</dt>
+              <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{retrying.note}</dd>
+            </dl>
+          ) : null}
+          {retryStep.error ? <Note tone="red">{errorMessage(retryStep.error)}</Note> : null}
         </Dialog>
       ) : null}
       {approving ? <ApproveDialog session={s} onClose={() => setApproving(false)} /> : null}

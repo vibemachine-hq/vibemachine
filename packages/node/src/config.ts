@@ -18,9 +18,16 @@ export function nodeConfigPath(env: Readonly<Record<string, string | undefined>>
   return env.VIBEM_NODE_CONFIG || join(env.HOME || homedir(), '.config', 'vibemachine', 'node.json');
 }
 
-/** Transcript spool of the node (task 39): `$VIBEM_NODE_SPOOL_DIR`, else `~/.local/state/vibemachine/spool`. */
+/**
+ * Transcript spool of the node (task 39): `$VIBEM_NODE_SPOOL_DIR`, else `~/.local/state/vibemachine/spool`. A uid
+ * without a home (HOME `/`, task VM-297: a node container started as a machine's `vibem` uid that has no passwd entry in
+ * the image) keeps it next to the node config instead (`/data/spool` in the node container).
+ */
 export function nodeSpoolDir(env: Readonly<Record<string, string | undefined>> = process.env): string {
-  return env.VIBEM_NODE_SPOOL_DIR || join(env.HOME || homedir(), '.local', 'state', 'vibemachine', 'spool');
+  if (env.VIBEM_NODE_SPOOL_DIR) return env.VIBEM_NODE_SPOOL_DIR;
+  const home = env.HOME || homedir();
+  if ((!home || home === '/') && env.VIBEM_NODE_CONFIG) return join(dirname(env.VIBEM_NODE_CONFIG), 'spool');
+  return join(home || '/', '.local', 'state', 'vibemachine', 'spool');
 }
 
 export async function loadNodeConfig(path: string): Promise<NodeConfig | undefined> {

@@ -46,6 +46,18 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `VIBEM_IT_DOCKER=1` also enables `packages/master/test/bootstrap.it.test.ts` (the script in a plain container).
 - ntfy channel (task 289): `scripts/ntfy-it.sh` starts a throwaway `vibem-test-ntfy` (64 MB, port 3116), runs
   `packages/master/test/ntfy.it.test.ts` against it and removes it.
+- Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
+  3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
+  tree's build copied in (no image build, no bind mounts), joins them with the CA pin and removes everything on exit;
+  it runs in runs with `docker_in_run` too (network of its own, containers by name). The nodes have no Docker: their
+  runs use the node's test-only replay mode (`VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_RUNTIME=<transcript.jsonl>`, task
+  VM-266; refused without the first) — a recorded Codex transcript in an empty workspace, no provider calls.
+  Scenarios: join with the CA pin (a wrong pin → `ca_mismatch`), join tokens ls/rm, placement on a chosen and on a
+  free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node).
+  **Node tasks are verified with it, and it runs only for node work** (owner decision 2026-11-30): tasks labelled
+  `nodes` or in a nodes lane, or changes under `packages/node/**`, `packages/master/src/nodes/**`,
+  `packages/master/src/runs/placement*`, `packages/master/src/runs/resources*`, `packages/cli/src/commands/nodes.ts`
+  or the Nodes pages — never in the default gate or unrelated test runs.
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
   itself (`scripts/it-docker.sh`: the service gets a network of its own, listens on the test port and is reached by
   container name `vibem-test-<suite>-<run id suffix>`; published ports would bind to the host only). They need the
