@@ -126,6 +126,27 @@ export function RegistrySettings({
               Nodes get it only for a login, never inside a run.
             </p>
           </div>
+          {layer === 'global' ? (
+            <div className="border-t border-bd px-4 py-2.5 text-[13px]">
+              <div className="mb-1.5 flex flex-wrap items-baseline gap-x-2">
+                <span className="text-tx">Pull token for joining machines</span>
+                <span className="font-mono text-[11px] text-tx3">registry.pull_secret</span>
+              </div>
+              <div className="max-w-[370px] text-[12px] text-tx2">
+                <SecretSetting
+                  rows={rows}
+                  editing={editing}
+                  path="registry.pull_secret"
+                  label="Read-only token"
+                  placeholder="Paste a read-only token (optional)"
+                />
+              </div>
+              <p className="mt-1.5 max-w-[62ch] text-[12px] text-tx3">
+                Machines that join pull the node image of their architecture with it; empty = an anonymous pull (public
+                packages). The token above never leaves the master for a join.
+              </p>
+            </div>
+          ) : null}
           <RegistryTest project={project} dirty={dirty} />
         </>
       )}

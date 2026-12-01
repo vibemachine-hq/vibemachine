@@ -499,6 +499,7 @@ export async function buildApp({
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
+  let registryServiceRef: RegistryService | undefined;
   if (provision) {
     // The node image for provisioned machines without a registry (task 514).
     registerBootstrapRoutes(app, provision, {
@@ -506,6 +507,8 @@ export async function buildApp({
       source: nodeImageSource ?? dockerNodeImageSource(),
       joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
       sourceTarball: () => nodeSourceTarball(process.env),
+      // The registry service is built further down (it needs the git providers); read when a machine asks.
+      registryPull: (arch) => registryServiceRef?.nodeImagePull(arch) ?? null,
       ...(bus ? { events: bus } : {}),
     });
   }
@@ -2401,6 +2404,7 @@ export async function buildApp({
           allowInsecure: env.nodeSecretsInsecure === true,
           now,
         });
+        registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
       }
       if (db && nodeService) {

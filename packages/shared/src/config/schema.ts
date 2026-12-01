@@ -491,6 +491,14 @@ function build() {
         .string()
         .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
         .nullable(),
+      /**
+       * A read-only token (vault secret) machines that join use to pull the node image (task VM-268); null = they pull
+       * anonymously (public packages).
+       */
+      pull_secret: z
+        .string()
+        .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+        .nullable(),
     }),
     /** Owner UI preferences (task 529). */
     ui: obj({
@@ -971,7 +979,15 @@ export const DEFAULT_CONFIG: Config = {
     merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
     research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
-  registry: { kind: 'none', provider: null, url: null, namespace: null, username: null, secret: null },
+  registry: {
+    kind: 'none',
+    provider: null,
+    url: null,
+    namespace: null,
+    username: null,
+    secret: null,
+    pull_secret: null,
+  },
   ui: { send_with: 'enter' },
   attachments: {
     max_files: 10,

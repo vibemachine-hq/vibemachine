@@ -827,6 +827,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       nullLabel: 'not set',
     },
+    'registry.pull_secret': {
+      label: 'Registry pull token',
+      description:
+        'Vault secret with a read-only token that machines joining as nodes use to pull the node image. Empty = they ' +
+        'pull anonymously (public packages); the write token never leaves the master for a join.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'anonymous pull',
+    },
     'resources.limits.cpus': {
       label: 'CPU limit per run',
       description:

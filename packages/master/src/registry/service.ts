@@ -14,6 +14,7 @@ import {
   type Project,
   type RegistryTestRequest,
   type RegistryTestResult,
+  VERSION,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -40,6 +41,11 @@ export interface RegistryServiceDeps {
   /** `VIBEM_NODE_SECRETS_INSECURE=1`: credentials may travel over plain ws:// (trusted network). */
   allowInsecure?: boolean;
   now?: () => number;
+}
+
+/** The node image of one architecture in the registry (task VM-268): `<registry>/<ns>/vibemachine:<version>-<arch>`. */
+export function nodeImageRef(registry: string, namespace: string, version: string, arch: string): string {
+  return `${registry}/${namespace}/vibemachine:${version}-${arch}`;
 }
 
 /** Name of the image the test pushes (one fixed tag, so tests never pile up versions). */
@@ -74,8 +80,8 @@ export class RegistryService {
     return { registry, source: project && has(own) ? 'project' : has(global) ? 'global' : 'default' };
   }
 
-  /** Login target of the effective setting; 409 with a reason when it cannot be tested. */
-  target(project?: Project): RegistryTarget {
+  /** Host, namespace and username of the effective setting (no credentials); 409 with a reason when incomplete. */
+  location(project?: Project): Omit<RegistryTarget, 'secret'> & { secret: string | null; pullSecret: string | null } {
     const { registry: r, source } = this.effective(project);
     if (r.kind === 'none') {
       throw conflict(
@@ -113,11 +119,42 @@ export class RegistryService {
     }
     if (!namespace) throw conflict('registry.namespace is not set', 'incomplete');
     if (!username) throw conflict('registry.username is not set', 'incomplete');
+    return { kind: r.kind, source, registry: host, namespace, username, secret, pullSecret: r.pull_secret };
+  }
+
+  /** Login target of the effective setting; 409 with a reason when it cannot be tested. */
+  target(project?: Project): RegistryTarget {
+    const { pullSecret: _p, secret, ...where } = this.location(project);
     if (!secret) throw conflict('no registry token: set registry.secret', 'credentials_missing');
     if (this.deps.vault && !this.deps.vault.get(secret)) {
       throw conflict(`the vault has no secret ${secret} (registry.secret)`, 'credentials_missing');
     }
-    return { kind: r.kind, source, registry: host, namespace, username, secret };
+    return { ...where, secret };
+  }
+
+  /**
+   * Where a machine joining as a node pulls the node image of its architecture (task VM-268):
+   * `<registry>/<namespace>/vibemachine:<version>-<arch>`, with the read-only `registry.pull_secret` (null = an
+   * anonymous pull). Null when no registry is configured or the setting is incomplete; the write token is never
+   * handed out.
+   */
+  nodeImagePull(
+    arch: string,
+    version: string = VERSION,
+  ): { image: string; registry: string; username: string | null; password: string | null } | null {
+    let where: ReturnType<RegistryService['location']>;
+    try {
+      where = this.location();
+    } catch {
+      return null;
+    }
+    const pull = where.pullSecret && this.deps.vault?.get(where.pullSecret) ? where.pullSecret : null;
+    return {
+      image: nodeImageRef(where.registry, where.namespace, version, arch),
+      registry: where.registry,
+      username: pull ? where.username : null,
+      password: pull ? this.deps.vault!.reveal(pull) : null,
+    };
   }
 
   /** `POST /registry/test`: login, push and pull of a tiny image through a node. */

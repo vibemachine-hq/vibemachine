@@ -17,6 +17,7 @@ function rows(kind: string, source = 'default', secret: string | null = null): C
     row('registry.namespace', null),
     row('registry.username', null),
     row('registry.secret', secret, secret ? source : 'default'),
+    row('registry.pull_secret', null),
   ];
 }
 
@@ -62,6 +63,7 @@ describe('Settings › Registry (task VM-206)', () => {
     }
     expect(html).not.toContain('data-setting="registry.url"');
     expect(html).toContain('REGISTRY_TOKEN');
+    expect(html).toContain('registry.pull_secret');
     expect(html).toContain('data-testid="registry-test"');
     expect(html).not.toContain('What a registry adds');
   });

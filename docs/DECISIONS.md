@@ -1641,3 +1641,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   over TLS/loopback, like session secrets. The test pushes one fixed tag (`vibem-registry-test:latest`) and leaves it
   in the registry: deleting a package needs the registry's own API, and VM-209 brings the Gitea packages API. A
   pasted token is stored as `REGISTRY_TOKEN`, not as a bare `SECRET`.
+- **2026-12-01 — Joining machines pull the node image from the registry with a read-only token (task VM-268).** The
+  write token (`registry.secret`) never goes to a machine being provisioned. A separate `registry.pull_secret` holds
+  a read-only token; without one the pull is anonymous (public packages). The script fetches the location and login
+  at run time from `GET /bootstrap/node-registry/<arch>`, authenticated by the join token it already holds, so
+  nothing is baked into the script that the audit and the probe keep. The answer is four plain text lines rather than
+  JSON: the script runs under plain `sh` on fresh machines that may lack `jq`/`python3`. Image names are per
+  architecture (`vibemachine:<version>-<arch>`); a multi-arch manifest tag may come with VM-269 but is not needed to
+  select by architecture.

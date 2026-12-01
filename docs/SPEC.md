@@ -2875,7 +2875,8 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   `provider` (gitea: the git provider whose Packages are used, null = the default provider, else the first Gitea);
   `url` (external: the registry's http(s) address, e.g. `https://ghcr.io`); `namespace` (owner/org the images go under;
   gitea: null = the provider's owner); `username` (registry login; gitea: null = the provider's owner); `secret` (the
-  vault secret with the token or password, packages read/write; gitea: null = the provider's token). Credentials
+  vault secret with the token or password, packages read/write; gitea: null = the provider's token); `pull_secret` (a read-only token machines that join use to pull the node image;
+  null = anonymous, VM-268). Credentials
   are only ever a vault secret name in config. A pasted value is stored as `REGISTRY_TOKEN` (inline secrets,
   VM-65), and the setting is listed in that secret's `used_by`. They never appear in config dumps, logs, events, run
   stamps or image layers.
@@ -2892,5 +2893,14 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   verdict: `ok`, `login_failed`, `push_denied`, `unreachable` or `failed`. The API result adds kind, registry, image,
   username, the setting's source (`default | global | project`), the node and the time; it never carries a
   credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
+- **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
+  script of a provisioned machine first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used
+  up; pinned TLS) for four lines: image `<registry>/<namespace>/vibemachine:<version>-<arch>`, registry host, username
+  and password — the last two empty for an anonymous pull (no pull token); 404 when no registry is configured. It logs
+  in with a throwaway Docker config (`--password-stdin`), pulls the image, tags it as `VIBEM_NODE_IMAGE` and removes
+  the config. The credential is fetched at run time and never baked into the script; the write token never leaves the
+  master for a join. When the registry has no image for the architecture, the script falls back to the master's own
+  image (task 514), a native build from source (VM-181) and `docker pull`. Pushing the per-architecture images is
+  VM-269.
 - Images going through the registry (VM-208), the node image per architecture (VM-207) and the cleanup job and usage
   (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
