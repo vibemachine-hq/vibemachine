@@ -116,7 +116,12 @@ export function registerNodeRoutes(
     const active = (['queued', 'starting', 'running'] as const).flatMap((status) =>
       deps.repos.runs.list({ node_id: node.id, status }),
     );
-    return { ...node, runs_resources: nodeRunResources(node, active) };
+    return {
+      ...node,
+      runs_resources: nodeRunResources(node, active),
+      // Live from the node's hello (VM-257): the master stores no deploy targets.
+      deploy_targets: nodes.deployTargetsInfo(node.id),
+    };
   };
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>
     pageList(nodes.list().map(withRuns), query, principal, {

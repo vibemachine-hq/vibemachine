@@ -92,6 +92,44 @@ describe('MergeService (task 52)', () => {
     expect(mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge')).toEqual([]);
   });
 
+  it('run.integrated: once per run after its merges when new commits landed; terminals say so; nothing new → none (VM-27)', async () => {
+    const run = endedRun('succeeded', ['workspace', 'lib']);
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: 'f1' });
+    await merges.afterRun(run);
+    const evs = mdb.repos.events.list({ type: 'run.integrated' });
+    expect(evs).toHaveLength(1);
+    expect(evs[0]).toMatchObject({
+      run_id: run.id,
+      summary: 'dev run merged: workspace → main, lib → develop',
+      data: {
+        mode: 'dev',
+        repos: [
+          { repo: 'workspace', base: 'main', status: 'merged' },
+          { repo: 'lib', base: 'develop', status: 'fast_forward', sha: 'f1' },
+        ],
+      },
+    });
+    // Already merged (up to date) or conflicting only: nothing landed, no event.
+    const again = endedRun('succeeded', ['lib']);
+    git.mergeOutcomes.set(`p-lib:vibem/run-${again.id}`, { status: 'up_to_date' });
+    await merges.afterRun(again);
+    const conflict = endedRun('succeeded', ['lib']);
+    git.mergeOutcomes.set(`p-lib:vibem/run-${conflict.id}`, { status: 'conflict', files: ['a'] });
+    await merges.afterRun(conflict);
+    expect(mdb.repos.events.list({ type: 'run.integrated' })).toHaveLength(1);
+    // A terminal: mode terminal, no run link.
+    const T = '01M8T0000000000000000000T6';
+    await merges.afterTerminal({
+      id: T,
+      project_id: projectId,
+      node_id: 'N1',
+      pushed: [{ repo: 'workspace', branch: `vibem/term-${T.toLowerCase()}`, commits: 1 }],
+    });
+    const term = mdb.repos.events.list({ type: 'run.integrated' })[0]!;
+    expect(term.run_id ?? null).toBeNull();
+    expect(term.data).toMatchObject({ mode: 'terminal', terminal_id: T });
+  });
+
   it('a workspace terminal branch merges like a chat; no run link on its events; a conflict files a merge task (task 495)', async () => {
     const T = '01M8T0000000000000000000T5';
     const branch = `vibem/term-${T.toLowerCase()}`;

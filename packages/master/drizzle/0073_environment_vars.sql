@@ -1,0 +1,1 @@
+ALTER TABLE `environments` ADD `vars` text DEFAULT '{}' NOT NULL;

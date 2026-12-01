@@ -21,6 +21,9 @@ export function registerAutomationRoutes(
   registerRoute(api, routes.createAutomation, deps, ({ body, principal }) =>
     automations.create(body, actorOf(principal)),
   );
+  registerRoute(api, routes.createAutomationFromTemplate, deps, ({ body, principal }) =>
+    automations.createFromTemplate(body, actorOf(principal)),
+  );
   registerRoute(api, routes.patchAutomation, deps, ({ params, body, ifMatch, principal }) =>
     automations.patch(params.id, body, ifMatch, actorOf(principal)),
   );

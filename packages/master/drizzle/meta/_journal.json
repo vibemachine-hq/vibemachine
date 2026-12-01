@@ -484,6 +484,41 @@
       "when": 1796153537535,
       "tag": "0068_run_full_access",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "6",
+      "when": 1796155549365,
+      "tag": "0069_deployment_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "6",
+      "when": 1796156741318,
+      "tag": "0070_deployment_rollback",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "6",
+      "when": 1796158882954,
+      "tag": "0071_deployment_health",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "6",
+      "when": 1796159428619,
+      "tag": "0072_secret_environments",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "6",
+      "when": 1796159530559,
+      "tag": "0073_environment_vars",
+      "breakpoints": true
     }
   ]
 }

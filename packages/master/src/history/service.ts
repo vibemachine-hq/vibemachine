@@ -39,7 +39,7 @@ function taskStatusAction(from: string, to: unknown): TaskAction | undefined {
   }
 }
 
-type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' | 'config' | 'skills'>;
+type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' | 'config' | 'skills' | 'environments'>;
 
 export interface HistoryServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -76,6 +76,8 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   milestone: ['title', 'acceptance', 'order'],
   config: ['data'],
   skill: ['description', 'content', 'files'],
+  // Never the name: a rename moves the project's automations and schedules along (VM-103), a revert would not.
+  environment: ['url', 'gate', 'deploy', 'health', 'vars'],
 };
 const BOOKKEEPING = new Set(['version', 'updated_at']);
 
@@ -123,6 +125,11 @@ export class HistoryService {
       case 'skill': {
         const s = this.repos.skills.get(ref);
         found = s ? { id: s.id, project_id: s.project_id } : undefined;
+        break;
+      }
+      case 'environment': {
+        const e = this.repos.environments.get(ref);
+        found = e ? { id: e.id, project_id: e.project_id } : undefined;
         break;
       }
     }
@@ -189,6 +196,8 @@ export class HistoryService {
         return this.repos.config.get();
       case 'skill':
         return this.repos.skills.get(id);
+      case 'environment':
+        return this.repos.environments.get(id);
     }
   }
 
@@ -279,6 +288,20 @@ export class HistoryService {
           data: { id, name: skill.name, reverted: true },
         });
         if (ev) this.repos.history.linkEvent('skill', id, ev.seq);
+        return;
+      }
+      case 'environment': {
+        const env = this.repos.environments.get(id);
+        if (!env) throw new HttpError(409, 'conflict', 'the environment was deleted; it cannot be reverted');
+        const updated = this.repos.environments.update(id, values)!;
+        const ev = events?.publish({
+          type: 'environment.updated',
+          project_id: env.project_id,
+          actor: who.actor,
+          summary: `environment ${env.name} ${why}`,
+          data: { environment: updated, reverted: true } as unknown as JsonObject,
+        });
+        if (ev) this.repos.history.linkEvent('environment', id, ev.seq);
         return;
       }
     }

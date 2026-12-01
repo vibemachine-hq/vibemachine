@@ -1,5 +1,13 @@
 // Environments and deployments (SPEC §17.12, API.md "Environments"; task 160).
-import type { DeployAction, Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '@vibem/shared';
+import type {
+  DeployAction,
+  Deployment,
+  DeploySource,
+  DeploymentSource,
+  Environment,
+  EnvironmentCreate,
+  EnvironmentPatch,
+} from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
@@ -12,6 +20,26 @@ const ENV_OPTIONS: Record<string, OptionSpec> = {
   url: { type: 'string', value: '<url>', description: 'where the deployed app is reached ("" clears it)' },
   health: { type: 'string', value: '<url>', description: 'health check URL, polled after the deploy ("" clears it)' },
   'expect-status': { type: 'string', value: '<code>', description: 'health check: expected HTTP status (200)' },
+  'check-http': {
+    type: 'string',
+    multiple: true,
+    value: '<url>',
+    description: 'health check the deploying node runs: GET <url> (e.g. http://127.0.0.1:3100/…; repeatable)',
+  },
+  'check-command': {
+    type: 'string',
+    multiple: true,
+    value: '<cmd>',
+    description: 'health check the node runs in a container like the deploy (exit 0 passes; repeatable)',
+  },
+  'no-checks': { type: 'boolean', description: 'remove the node health checks' },
+  var: {
+    type: 'string',
+    multiple: true,
+    value: '<NAME=value>',
+    description: 'a variable of the deploy container (repeatable; set: adds or changes)',
+  },
+  'unset-var': { type: 'string', multiple: true, value: '<NAME>', description: 'remove a variable (set)' },
   gate: { type: 'string', value: '<gate>', description: 'none | approval (each deploy waits for your approval)' },
   timeout: { type: 'string', value: '<min>', description: 'deploy command timeout in minutes (default 15)' },
   memory: { type: 'string', value: '<MB>', description: 'deploy container memory limit (default 1024)' },
@@ -32,6 +60,20 @@ const envLine = (e: Environment): string =>
     e.deploy.command,
   );
 
+/**
+ * A deployment's source in one word (VM-255): `heads`, `branch:x`, `tag:x`, `commit`, `redeploy:<id>`; a rollback
+ * (VM-256) `rollback:<id>`.
+ */
+export function sourceLabel(source: DeploymentSource | null, rollbackOf?: string | null): string {
+  if (!source) return 'heads';
+  if ('external' in source) return `external${source.external.artifact ? `:${source.external.artifact}` : ''}`;
+  if ('deployment' in source && rollbackOf) return `rollback:${source.deployment}`;
+  if ('branch' in source) return `branch:${source.branch}`;
+  if ('tag' in source) return `tag:${source.tag}`;
+  if ('commit' in source) return 'commit';
+  return `redeploy:${source.deployment}`;
+}
+
 const deploymentLine = (d: Deployment): string =>
   line(
     d.id,
@@ -39,6 +81,11 @@ const deploymentLine = (d: Deployment): string =>
     d.status,
     d.created_at.replace('T', ' ').slice(0, 19),
     d.triggered_by,
+    sourceLabel(d.source ?? null, d.rollback_of),
+    // Health results (VM-258): `health 2/2` or `health 1/2 ✗`.
+    d.health?.length
+      ? `health ${d.health.filter((h) => h.ok).length}/${d.health.length}${d.health.every((h) => h.ok) ? '' : ' ✗'}`
+      : '',
     Object.entries(d.commits)
       .map(([repo, sha]) => `${repo}@${sha.slice(0, 8)}`)
       .join(' ') ||
@@ -60,7 +107,44 @@ async function envByName(ctx: Context, name: string): Promise<Environment> {
   return env;
 }
 
-function fields(ctx: Context, create: boolean, current?: DeployAction): EnvironmentPatch {
+/** `vibem deploy` source options (VM-255): at most one kind; `--commit <sha>` alone = the workspace repo. */
+async function deploySource(ctx: Context): Promise<DeploySource | undefined> {
+  const branch = ctx.str('branch');
+  const tag = ctx.str('tag');
+  const commits = ctx.strs('commit');
+  const deployment = ctx.str('deployment');
+  const given = [branch, tag, commits.length ? 'x' : undefined, deployment].filter((v) => v !== undefined);
+  if (given.length > 1) throw new UsageError('use one of --branch, --tag, --commit, --deployment', ctx.command);
+  if (branch !== undefined) return { branch };
+  if (tag !== undefined) return { tag };
+  if (deployment !== undefined) return { deployment };
+  if (!commits.length) return undefined;
+  const commit: Record<string, string> = {};
+  let workspace: string | undefined;
+  for (const raw of commits) {
+    const eq = raw.indexOf('=');
+    let repo = eq > 0 ? raw.slice(0, eq) : undefined;
+    const sha = eq > 0 ? raw.slice(eq + 1) : raw;
+    if (!/^[0-9a-f]{7,64}$/.test(sha)) throw new UsageError(`--commit ${raw}: expected [<repo>=]<sha>`, ctx.command);
+    if (!repo) {
+      workspace ??= (await ctx.call('listRepos', { params: { id: ctx.project() } })).items.find(
+        (r) => r.role === 'workspace',
+      )?.name;
+      if (!workspace) throw new UsageError('the project has no workspace repo: use --commit <repo>=<sha>', ctx.command);
+      repo = workspace;
+    }
+    commit[repo] = sha;
+  }
+  return { commit };
+}
+
+function fields(
+  ctx: Context,
+  create: boolean,
+  current?: DeployAction,
+  currentHealth?: Environment['health'],
+  currentVars?: Environment['vars'],
+): EnvironmentPatch {
   const out: EnvironmentPatch = {};
   const rename = create ? undefined : ctx.str('name');
   if (rename !== undefined) out.name = rename;
@@ -72,16 +156,47 @@ function fields(ctx: Context, create: boolean, current?: DeployAction): Environm
     out.gate = gate;
   }
   const health = ctx.str('health');
-  if (health !== undefined) {
+  // Node checks (VM-258): `--check-http <url>` / `--check-command <cmd>` replace the node checks; `--no-checks` drops them.
+  const checkHttp = ctx.strs('check-http');
+  const checkCommand = ctx.strs('check-command');
+  const noChecks = ctx.flag('no-checks');
+  if (health !== undefined || checkHttp.length || checkCommand.length || noChecks) {
+    const checks = noChecks
+      ? []
+      : checkHttp.length || checkCommand.length
+        ? [
+            ...checkHttp.map((url) => ({ kind: 'http' as const, url })),
+            ...checkCommand.map((command) => ({ kind: 'command' as const, command })),
+          ]
+        : (currentHealth?.checks ?? []);
+    const url = health === undefined ? currentHealth?.url : health || undefined;
+    const keep = health === undefined && currentHealth ? currentHealth : {};
     out.health =
-      health === ''
+      url === undefined && checks.length === 0
         ? null
         : {
-            url: health,
-            ...(ctx.str('expect-status') !== undefined
+            ...keep,
+            ...(url !== undefined ? { url } : {}),
+            ...(health !== undefined && ctx.str('expect-status') !== undefined
               ? { expect_status: ctx.int('expect-status', { min: 100, max: 599 }) }
               : {}),
+            checks,
           };
+    if (out.health && url === undefined) delete out.health.url;
+    if (out.health && !checks.length) delete out.health.checks;
+  }
+  // Variables (VM-259): `--var` adds or changes, `--unset-var` removes; the rest stays.
+  const setVars = ctx.strs('var');
+  const unset = ctx.strs('unset-var');
+  if (setVars.length || unset.length) {
+    const vars: Record<string, string> = { ...(currentVars ?? {}) };
+    for (const raw of setVars) {
+      const eq = raw.indexOf('=');
+      if (eq < 1) throw new UsageError(`--var ${raw}: expected NAME=value`, ctx.command);
+      vars[raw.slice(0, eq)] = raw.slice(eq + 1);
+    }
+    for (const name of unset) delete vars[name];
+    out.vars = vars;
   }
   // Deploy fields (`set` keeps what is not given: VM-231 lets `--target` change alone).
   const command = ctx.str('command');
@@ -132,6 +247,11 @@ export const environmentCommands: Command[] = [
         query: { limit: 50 } as never,
       })) as { items: Deployment[] };
       const last = page.items.find((d) => d.environment_id === e.id);
+      // Its vault secrets by name (VM-259); listing secrets is the owner's, others just do not see the line.
+      const scoped = await ctx
+        .call('listSecrets', { query: { limit: 500 } as never })
+        .then((p) => p.items.filter((x) => x.environment_ids?.includes(e.id)).map((x) => x.name))
+        .catch(() => null);
       ctx.print(e, () =>
         detail([
           ['id', e.id],
@@ -140,8 +260,25 @@ export const environmentCommands: Command[] = [
           ['gate', e.gate],
           ['deploy', `${e.deploy.command} (timeout ${e.deploy.timeout_minutes ?? 15} min)`],
           ['target', e.deploy.target ?? '— (any node, no Docker)'],
-          ['health', e.health ? `${e.health.url} → ${e.health.expect_status ?? 200}` : '—'],
-          ['last deployment', last ? `${last.status} ${last.created_at.slice(0, 19).replace('T', ' ')}` : '—'],
+          ['vars', Object.entries(e.vars ?? {}).map(([k, v]) => `${k}=${v}`)],
+          ['secrets', scoped ?? undefined],
+          [
+            'health',
+            e.health
+              ? [
+                  ...(e.health.url ? [`${e.health.url} → ${e.health.expect_status ?? 200}`] : []),
+                  ...(e.health.checks ?? []).map((c) =>
+                    c.kind === 'http' ? `on the node: GET ${c.url}` : `on the node: \`${c.command}\``,
+                  ),
+                ]
+              : '—',
+          ],
+          [
+            'last deployment',
+            last
+              ? `${last.status} ${last.created_at.slice(0, 19).replace('T', ' ')} (${sourceLabel(last.source ?? null, last.rollback_of)})`
+              : '—',
+          ],
           ['version', String(e.version)],
         ]),
       );
@@ -170,7 +307,7 @@ export const environmentCommands: Command[] = [
     },
     async run(ctx) {
       const env = await envByName(ctx, ctx.arg('name') as string);
-      const body = fields(ctx, false, env.deploy);
+      const body = fields(ctx, false, env.deploy, env.health, env.vars);
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const e = await ctx.call('patchEnvironment', { params: { id: env.id }, body });
       ctx.print(e, () => [`${e.name}: version ${e.version}`]);
@@ -190,18 +327,119 @@ export const environmentCommands: Command[] = [
   },
   {
     path: ['deploy'],
-    options: { project: projectOpt },
-    summary: 'deploy the project to an environment (a gated one waits for your approval in the inbox)',
+    options: {
+      project: projectOpt,
+      branch: {
+        type: 'string',
+        value: '<branch>',
+        description: "deploy a branch's head (repos without it: merge branch)",
+      },
+      tag: { type: 'string', value: '<tag>', description: 'deploy a tag (repos without it: merge branch)' },
+      commit: {
+        type: 'string',
+        multiple: true,
+        value: '[<repo>=]<sha>',
+        description: 'deploy a commit; without <repo>= the workspace repo (repeatable, other repos: merge branch)',
+      },
+      deployment: {
+        type: 'string',
+        value: '<id>',
+        description: 'deploy exactly the commits a previous deployment recorded (rollback, promotion)',
+      },
+    },
+    summary:
+      'deploy the project to an environment: merge branch heads, or --branch/--tag/--commit/--deployment (a gated one waits for your approval in the inbox)',
     args: [{ name: 'env', required: true }],
     write: true,
     async run(ctx) {
+      const source = await deploySource(ctx);
       const env = await envByName(ctx, ctx.arg('env') as string);
-      const d = await ctx.call('deployEnvironment', { params: { id: env.id } });
+      const d = await ctx.call('deployEnvironment', {
+        params: { id: env.id },
+        body: source ? { source } : {},
+      });
       ctx.print(d, () => [
         d.status === 'pending_approval'
           ? `deployment ${d.id} waits for approval (inbox item ${d.inbox_item_id ?? '?'})`
           : `deployment ${d.id} queued (job ${d.job_id ?? '?'}; \`vibem job logs ${d.job_id ?? '<id>'}\`)`,
       ]);
+    },
+  },
+  {
+    path: ['rollback'],
+    options: {
+      project: projectOpt,
+      to: {
+        type: 'string',
+        value: '<deployment id>',
+        description: 'the succeeded deployment to restore (default: the one before the newest succeeded)',
+      },
+    },
+    summary:
+      "roll an environment back: re-deploy a succeeded deployment's commits with the environment version it ran with",
+    args: [{ name: 'env', required: true }],
+    write: true,
+    async run(ctx) {
+      const env = await envByName(ctx, ctx.arg('env') as string);
+      const to = ctx.str('to');
+      const d = await ctx.call('rollbackEnvironment', { params: { id: env.id }, body: to ? { to } : {} });
+      ctx.print(d, () => [
+        d.status === 'pending_approval'
+          ? `rollback ${d.id} to ${d.rollback_of ?? '?'} waits for approval (inbox item ${d.inbox_item_id ?? '?'})`
+          : `rollback ${d.id} to ${d.rollback_of ?? '?'} queued (job ${d.job_id ?? '?'}; \`vibem job logs ${d.job_id ?? '<id>'}\`)`,
+      ]);
+    },
+  },
+  {
+    path: ['deployment', 'record'],
+    options: {
+      project: projectOpt,
+      commit: {
+        type: 'string',
+        multiple: true,
+        value: '[<repo>=]<sha>',
+        description: 'what was deployed; without <repo>= the workspace repo (repeatable)',
+      },
+      status: { type: 'string', value: '<status>', description: 'succeeded (default) | failed' },
+      artifact: { type: 'string', value: '<ref>', description: 'what was deployed, e.g. an image tag' },
+      started: { type: 'string', value: '<iso time>', description: 'when it started (default: when it ended)' },
+      ended: { type: 'string', value: '<iso time>', description: 'when it ended (default: now)' },
+      error: { type: 'string', value: '<text>', description: 'why it failed' },
+    },
+    summary: 'record a deployment run outside VibeMachine (a prod script, CI): nothing is executed',
+    args: [{ name: 'env', required: true }],
+    write: true,
+    async run(ctx) {
+      const source = await deploySource(ctx);
+      if (!source || !('commit' in source)) throw new UsageError('--commit is required', ctx.command);
+      const status = ctx.str('status') ?? 'succeeded';
+      if (status !== 'succeeded' && status !== 'failed') {
+        throw new UsageError('--status must be succeeded or failed', ctx.command);
+      }
+      const iso = (name: string) => {
+        const v = ctx.str(name);
+        if (v === undefined) return undefined;
+        const t = new Date(v);
+        if (Number.isNaN(t.getTime())) throw new UsageError(`--${name} takes an ISO time`, ctx.command);
+        return t.toISOString();
+      };
+      const started = iso('started');
+      const ended = iso('ended');
+      const artifact = ctx.str('artifact');
+      const error = ctx.str('error');
+      const env = await envByName(ctx, ctx.arg('env') as string);
+      const d = await ctx.call('recordDeployment', {
+        params: { id: env.id },
+        body: {
+          commits: source.commit,
+          status,
+          ...(artifact ? { artifact } : {}),
+          ...(started ? { started_at: started } : {}),
+          ...(ended ? { ended_at: ended } : {}),
+          ...(error ? { error } : {}),
+        },
+      });
+      ctx.print(d, () => [`recorded ${d.id} (${d.environment}, ${d.status})`]);
     },
   },
   {

@@ -102,3 +102,62 @@ describe('SessionSecrets.forRun (task 214)', () => {
     expect(t.publish).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('environment-scoped secrets (VM-259)', () => {
+  function envFixture() {
+    const t = fixture();
+    const vault = new SecretVault({ repos: t.db.repos, key: randomBytes(32) });
+    const dev = t.db.repos.environments.create({
+      project_id: t.project.id,
+      name: 'dev',
+      deploy: { kind: 'script', command: 'x' },
+    });
+    const prod = t.db.repos.environments.create({
+      project_id: t.project.id,
+      name: 'prod',
+      gate: 'approval',
+      deploy: { kind: 'script', command: 'x' },
+    });
+    vault.put({ name: 'API_KEY', value: 'project-api-key', project_ids: [t.project.id] });
+    vault.put({ name: 'DEV_DB', value: 'dev-db-password', project_ids: [t.project.id], environment_ids: [dev.id] });
+    vault.put({ name: 'PROD_DB', value: 'prod-db-password', environment_ids: [prod.id] });
+    const targets: Record<string, { environment?: { id: string; gated: boolean } }> = {
+      S_DEV: { environment: { id: dev.id, gated: false } },
+      S_PROD: { environment: { id: prod.id, gated: true } },
+      S_PLAIN: {},
+    };
+    const sessions = new SessionSecrets({
+      repos: t.db.repos,
+      vault,
+      scripts: () => ({
+        sessionTarget: (id) =>
+          targets[id] ? { id, project_id: t.project.id, node_id: t.node.id, ...targets[id] } : null,
+      }),
+    });
+    return { ...t, vault, sessions, dev, prod };
+  }
+
+  it('gated: only its own scope; ungated: the project and its own; scripts and runs never environment secrets', () => {
+    const t = envFixture();
+    expect(t.sessions.forRun(t.node.id, 'S_PROD', { secure: true })).toEqual({ PROD_DB: 'prod-db-password' });
+    expect(t.sessions.forRun(t.node.id, 'S_DEV', { secure: true })).toEqual({
+      API_KEY: 'project-api-key',
+      DEV_DB: 'dev-db-password',
+    });
+    // An automation script (no environment) and a run: the project's secrets only, even DEV_DB (also project-scoped).
+    expect(t.sessions.forRun(t.node.id, 'S_PLAIN', { secure: true })).toEqual({ API_KEY: 'project-api-key' });
+    expect(t.sessions.forRun(t.node.id, t.run.id, { secure: true })).toEqual({ API_KEY: 'project-api-key' });
+    // Node env vars resolve secrets for a project's runs: an environment-scoped one is refused.
+    expect(code(() => t.vault.reveal('DEV_DB', { projectId: t.project.id }))).toBe('403 forbidden');
+  });
+
+  it('values are redacted; a secret rename keeps the scope; an environment rename needs nothing (ids)', () => {
+    const t = envFixture();
+    t.sessions.forRun(t.node.id, 'S_PROD', { secure: true });
+    expect(t.vault.redactor.redact('connect with prod-db-password')).not.toContain('prod-db-password');
+    const moved = t.vault.rename('PROD_DB', 'PROD_DATABASE');
+    expect(moved.environment_ids).toEqual([t.prod.id]);
+    t.db.repos.environments.update(t.prod.id, { name: 'production' });
+    expect(t.sessions.forRun(t.node.id, 'S_PROD', { secure: true })).toEqual({ PROD_DATABASE: 'prod-db-password' });
+  });
+});

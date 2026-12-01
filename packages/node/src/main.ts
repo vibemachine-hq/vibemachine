@@ -276,7 +276,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,
-      hello: () => nodeHello({ active_runs: caps.runs.activeRuns() }, caps.deployTargets.names()),
+      hello: () =>
+        nodeHello({ active_runs: caps.runs.activeRuns() }, caps.deployTargets.names(), caps.deployTargets.refused()),
       heartbeat: () => metrics.collect(),
       onAccountsChanged: () => metrics.invalidateAccounts(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),

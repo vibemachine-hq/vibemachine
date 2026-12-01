@@ -33,7 +33,13 @@ export interface SessionSecretsOptions {
    * Automation scripts (task 356) and workspace terminals (task 481): an id the node may ask for while it prepares. Its env is built
    * like a run's (project vault secrets + sources); sources tell scripts from runs by the missing run row.
    */
-  scripts?: () => { sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null } | undefined;
+  scripts?: () =>
+    | {
+        sessionTarget(
+          id: string,
+        ): { id: string; project_id: string; node_id: string; environment?: { id: string; gated: boolean } } | null;
+      }
+    | undefined;
   /**
    * Lost runs a restarted node salvages (task VM-155): for such a run (not active any more) the env is only what
    * {@link salvageSources} add — git credentials — never vault secrets, the run token or account credentials.
@@ -64,7 +70,14 @@ export class SessionSecrets {
     if (!DELIVERABLE.has(run.status)) {
       throw new HttpError(403, 'forbidden', `run ${runId} is ${run.status}; secrets are only delivered to active runs`);
     }
-    const { values, unreadable } = this.opts.vault.valuesForProject(run.project_id);
+    // A deployment (VM-259): a gated environment gets only its own secrets; an ungated one the project's and its own
+    // (its own win). Runs never get environment-scoped secrets (valuesForProject leaves them out).
+    const environment = script && 'environment' in script ? script.environment : undefined;
+    const project =
+      environment?.gated === true ? { values: {}, unreadable: [] } : this.opts.vault.valuesForProject(run.project_id);
+    const own = environment ? this.opts.vault.valuesForEnvironment(environment.id) : { values: {}, unreadable: [] };
+    const values = { ...project.values, ...own.values };
+    const unreadable = [...project.unreadable, ...own.unreadable];
     const env: Record<string, string> = { ...values };
     for (const source of this.opts.sources ?? []) {
       const add = source({ id: run.id, project_id: run.project_id, node_id: nodeId });
@@ -80,7 +93,13 @@ export class SessionSecrets {
       ...(script ? {} : { run_id: run.id }),
       node_id: nodeId,
       summary: `${Object.keys(env).length} secrets delivered to ${script ? 'session' : 'run'} ${run.id}`,
-      data: { run_id: run.id, names: Object.keys(env).sort(), unreadable, ...(script ? { script: true } : {}) },
+      data: {
+        run_id: run.id,
+        names: Object.keys(env).sort(),
+        unreadable,
+        ...(script ? { script: true } : {}),
+        ...(environment ? { environment_id: environment.id, gated: environment.gated } : {}),
+      },
     });
     return env;
   }

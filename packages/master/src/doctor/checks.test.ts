@@ -48,6 +48,11 @@ function deps(over: Partial<DoctorDeps> = {}): DoctorDeps {
     gitProviders: () => Promise.resolve([{ name: 'gitea', ok: true }]),
     outboxLag: () => ({ push: 0, automations: 3 }),
     automationFailures: () => [],
+    environmentHealth: () =>
+      Promise.resolve([
+        { id: 'E1', project: 'shop', name: 'dev', url: 'http://h/health', state: 'ok', detail: 'HTTP 200' },
+      ]),
+    jobQueue: () => ({ queued: [], running: 1 }),
     ...over,
   };
 }
@@ -71,10 +76,51 @@ describe('runChecks', () => {
       'git.gitea',
       'outbox',
       'automations',
+      'environment.E1',
+      'jobs',
     ]);
     expect(checks.filter((c) => c.status !== 'ok')).toEqual([]);
     expect(checks.every((c) => c.fix === null)).toBe(true);
     expect(checks.find((c) => c.id === 'node.clock')).toMatchObject({ scope: 'node', node_id: 'N1', node_name: 'pi' });
+  });
+
+  it('environment health (VM-164): a bad answer warns with a rollback hint; a deployment in progress is ok', async () => {
+    const env = (state: 'ok' | 'bad' | 'deploying', detail: string) => ({
+      id: 'E1',
+      project: 'shop',
+      name: 'dev',
+      url: 'http://10.0.1.5:3100/api/v1/health',
+      state,
+      detail,
+    });
+    let c = (
+      await byId(deps({ environmentHealth: () => Promise.resolve([env('bad', 'HTTP 502 (expected 200)')]) }))
+    ).get('environment.E1')!;
+    expect(c).toMatchObject({
+      status: 'warn',
+      title: 'Environment shop/dev',
+      detail: 'http://10.0.1.5:3100/api/v1/health: HTTP 502 (expected 200)',
+    });
+    expect(c.fix).toContain('vibem rollback dev -p shop');
+    c = (
+      await byId(deps({ environmentHealth: () => Promise.resolve([env('deploying', 'deployment in progress')]) }))
+    ).get('environment.E1')!;
+    expect(c).toMatchObject({ status: 'ok', detail: expect.stringContaining('a deployment is in progress') });
+  });
+
+  it('job queue (VM-164): queued > 10 min with none running fails; > 60 min with some running warns', async () => {
+    const q = (age_min: number, running: number) =>
+      deps({ jobQueue: () => ({ queued: [{ id: 'J1', kind: 'gc', age_ms: age_min * 60_000 }], running }) });
+    expect((await byId(q(3, 0))).get('jobs')!.status).toBe('ok');
+    const stuck = (await byId(q(12, 0))).get('jobs')!;
+    expect(stuck).toMatchObject({ status: 'fail', detail: '1 queued, the oldest (gc J1) for 12 min; 0 running' });
+    expect(stuck.fix).toContain('job runner is stuck');
+    expect((await byId(q(12, 1))).get('jobs')!.status).toBe('ok');
+    expect((await byId(q(61, 1))).get('jobs')!.status).toBe('warn');
+    expect((await byId(deps({ jobQueue: () => ({ queued: [], running: 0 }) }))).get('jobs')).toMatchObject({
+      status: 'ok',
+      detail: 'nothing waiting, 0 running',
+    });
   });
 
   it('skips checks whose facts are not available (local doctor without DB or nodes)', async () => {

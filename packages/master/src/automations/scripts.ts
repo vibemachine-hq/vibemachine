@@ -18,8 +18,10 @@ import {
   REGISTRY_IMAGES_PROTOCOL,
   type JsonObject,
   type Node,
+  type NodeHealthCheck,
   type Project,
   type RegistryAccess,
+  type ScriptCheckout,
   type ScriptRunResult,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -62,7 +64,7 @@ export interface ScriptGit {
 export interface AutomationScriptsDeps {
   repos: Pick<Repositories, 'projects' | 'repos' | 'jobs'>;
   nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'> &
-    Partial<Pick<NodeService, 'deployTargetsOf'>>;
+    Partial<Pick<NodeService, 'deployTargetsOf' | 'deployTargetsInfo'>>;
   git?: ScriptGit;
   /** Whether the execution still waits for its script (a requeued attempt after it ended must not run again). */
   pending?: (params: ScriptJobParams) => boolean;
@@ -87,6 +89,8 @@ interface ActiveScript {
   project_id: string;
   node_id: string;
   env: Record<string, string>;
+  /** A deployment's environment (VM-259): which vault scope its container gets. */
+  environment?: { id: string; gated: boolean };
 }
 
 export class AutomationScripts {
@@ -95,9 +99,18 @@ export class AutomationScripts {
   constructor(private readonly deps: AutomationScriptsDeps) {}
 
   /** The script a node may fetch the session env for (`secrets.request`), or null. */
-  sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null {
+  sessionTarget(
+    id: string,
+  ): { id: string; project_id: string; node_id: string; environment?: { id: string; gated: boolean } } | null {
     const s = this.active.get(id);
-    return s ? { id: s.id, project_id: s.project_id, node_id: s.node_id } : null;
+    return s
+      ? {
+          id: s.id,
+          project_id: s.project_id,
+          node_id: s.node_id,
+          ...(s.environment ? { environment: s.environment } : {}),
+        }
+      : null;
   }
 
   /** Git credentials of an active script (node-side clone; the read token also reaches the container). */
@@ -110,14 +123,14 @@ export class AutomationScripts {
    * (task VM-231) only a node that declares that target in its hello; none → an error that names the target and the
    * nodes it looked at.
    */
-  pickNode(what = 'automation scripts', target?: string): Node {
+  pickNode(what = 'automation scripts', target?: string, minProtocol = 17): Node {
     const ready = this.deps.nodes
       .connectedNodes()
-      .filter((n) => n.status === 'ready' && (this.deps.nodes.protocolOf(n.id) ?? 0) >= 17)
+      .filter((n) => n.status === 'ready' && (this.deps.nodes.protocolOf(n.id) ?? 0) >= minProtocol)
       .sort((a, b) => a.name.localeCompare(b.name));
     if (target === undefined) {
       const node = ready[0];
-      if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol 17)`);
+      if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol ${minProtocol})`);
       return node;
     }
     const node = ready.find((n) => this.deps.nodes.deployTargetsOf?.(n.id).includes(target));
@@ -126,7 +139,12 @@ export class AutomationScripts {
       ? ` (ready nodes: ${ready
           .map((n) => {
             const targets = this.deps.nodes.deployTargetsOf?.(n.id) ?? [];
-            return `${n.name}: ${targets.length ? targets.join(', ') : 'no targets'}`;
+            // A node that refused this very target says why (VM-257), e.g. it names the node's own instance.
+            const refused = this.deps.nodes.deployTargetsInfo?.(n.id)?.refused.find((r) => r.name === target);
+            return (
+              `${n.name}: ${targets.length ? targets.join(', ') : 'no targets'}` +
+              `${refused ? ` (refused ${target}: ${refused.reason})` : ''}`
+            );
           })
           .join('; ')})`
       : ' (no ready node is connected)';
@@ -205,6 +223,15 @@ export class AutomationScripts {
     params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'> & {
       /** A deployment's node deploy target (task VM-231): only a node that has it runs the command. */
       deploy_target?: string;
+      /**
+       * What to check out instead of the merge branch heads (VM-255): needs a node of protocol 32 — an older one would
+       * ignore it and run on the heads.
+       */
+      checkout?: ScriptCheckout;
+      /** Health checks the node runs after the command (VM-258; protocol 32). */
+      health_checks?: NodeHealthCheck[];
+      /** A deployment's environment (VM-259): its secrets scope (gated = only its own) and vars. */
+      environment?: { id: string; gated: boolean; vars?: Record<string, string> };
     },
     /** What runs, for messages (`deployments` for deploy actions, task 431). */
     what = 'automation scripts',
@@ -213,7 +240,7 @@ export class AutomationScripts {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
-    const node = this.pickNode(what, params.deploy_target);
+    const node = this.pickNode(what, params.deploy_target, params.checkout || params.health_checks ? 32 : 17);
     const id = ctx.job.id;
     const tokenName = scriptGitToken(id);
     ctx.log(`$ ${params.command}`);
@@ -233,7 +260,13 @@ export class AutomationScripts {
       });
     }
     if (opts.registry) Object.assign(env, this.registryEnv(ctx, project, node));
-    this.active.set(id, { id, project_id: project.id, node_id: node.id, env });
+    this.active.set(id, {
+      id,
+      project_id: project.id,
+      node_id: node.id,
+      env,
+      ...(params.environment ? { environment: { id: params.environment.id, gated: params.environment.gated } } : {}),
+    });
     let res: ScriptRunResult;
     try {
       res = await abortable(
@@ -247,6 +280,11 @@ export class AutomationScripts {
           resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
           repos,
           ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
+          ...(params.checkout ? { checkout: params.checkout } : {}),
+          ...(params.health_checks ? { health_checks: params.health_checks } : {}),
+          ...(params.environment?.vars && Object.keys(params.environment.vars).length
+            ? { env: params.environment.vars }
+            : {}),
         }),
         ctx.signal,
       );
@@ -275,6 +313,7 @@ export class AutomationScripts {
       timed_out: res.timed_out,
       oom: res.oom,
       commits: res.commits ?? {},
+      ...(res.health ? { health: res.health } : {}),
     };
     if (res.exit_code === 0 && !res.timed_out && !res.oom) return result;
     const why = res.timed_out

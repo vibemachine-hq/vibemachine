@@ -9,13 +9,13 @@
  *     "ports": [3100],
  *     "binds": ["/var/run/docker.sock", "/home/user/.local/share/vibemachine/node"],
  *     "volumes": ["vibem-dev-data"],
- *     "image_repos": ["vibemachine"],
- *     "env": { "VIBEM_DEV_HEALTH_URL": "http://10.0.1.5:3100/api/v1/health" } } } }
+ *     "image_repos": ["vibemachine:deploy-*", "vibemachine-run:dev-*"],
+ *     "env": { "VIBEM_DEV_URL": "http://10.0.1.5:3100", "VIBEM_DEV_NODE_DATA": "/home/user/.local/share/vibemachine/node" } } } }
  * ```
  *
  * A deploy container of target `dev` gets a Docker socket (`deploy-proxy.ts`) that reaches only containers, networks
  * and volumes of compose project `vibem-dev`, publishes only the listed host ports, binds only the listed host paths
- * and removes only images of the listed repositories. A target naming the compose project the node itself runs in
+ * and builds, tags and removes only the listed image tags (`repo` = every tag, `repo:prefix*` = tags with that prefix). A target naming the compose project the node itself runs in
  * (the instance hosting it, e.g. prod) is refused: an instance never deploys itself (DOGFOODING).
  */
 import { readFile } from 'node:fs/promises';
@@ -33,7 +33,10 @@ export interface DeployTarget {
   binds: string[];
   /** Named volumes outside the `<project>_` prefix it may use (e.g. an explicit `name:` in the compose file). */
   volumes: string[];
-  /** Image repositories it may remove tags of (`docker rmi`); builds, pulls and tags are always allowed. */
+  /**
+   * Image tags it may write (build `-t`, `docker tag`) and remove (`docker rmi`): a repository (every tag) or
+   * `<repository>:<tag prefix>*` (VM-232). Builds without a tag, pulls and inspects are always allowed.
+   */
   imageRepos: string[];
   /** Extra environment of the deploy container (host-specific values for the deploy command). */
   env: Record<string, string>;
@@ -49,7 +52,8 @@ const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** Compose project names: lowercase letters, digits, `-` and `_`, starting with a letter or digit. */
 const COMPOSE_PROJECT = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 const VOLUME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
-const IMAGE_REPO = /^[a-z0-9][a-z0-9._/:-]{0,254}$/;
+/** A repository (`vibemachine`, `registry:5000/app`) or `<repository>:<tag prefix>*` (`vibemachine:deploy-*`). */
+const IMAGE_REPO = /^[a-z0-9][a-z0-9._/:-]{0,254}$|^[a-z0-9][a-z0-9._/:-]{0,254}:[A-Za-z0-9_.-]{0,127}\*$/;
 const ENV_NAME = /^[A-Z_][A-Z0-9_]{0,63}$/;
 
 const strings = (v: unknown): string[] | null =>
@@ -170,6 +174,11 @@ export class DeployTargetSource {
   /** Names of the targets of the last load (for the hello). */
   names(): string[] {
     return [...this.last.targets.keys()].sort();
+  }
+
+  /** Entries the last load refused, with why (for the hello, VM-257). */
+  refused(): { name: string; reason: string }[] {
+    return [...this.last.refused];
   }
 
   /** A target, read fresh from the file. */

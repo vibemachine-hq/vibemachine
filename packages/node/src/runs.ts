@@ -222,6 +222,10 @@ export interface RunExecutorOptions {
   accountWaitMs?: number;
   /** Grace between SIGINT and kill on stop/timeout (default 10 s). */
   stopGraceMs?: number;
+  /** HTTP of deployment health checks (VM-258; tests). */
+  fetch?: typeof fetch;
+  /** Between tries of an http health check (default 2 s; tests). */
+  healthIntervalMs?: number;
   /** Manual control of running runs (task 184: pause, limits, kill, child containers); without it only time limits. */
   control?: RunControl;
   /** Worktree context providers (task 164): repo map + code search added to the prompt after checkout. */
@@ -890,6 +894,8 @@ export class RunExecutor {
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
+        // A deployment's source (VM-255): exact commits, or a branch/tag in the repos that have it.
+        ...(spec.checkout ? { start: spec.checkout } : {}),
       });
       // A deployment to a node deploy target (task VM-231): the target's scoped Docker socket as the container's
       // docker.sock, its env, and the project's tools (Nix profiles: docker CLI and compose from `docker-client`).
@@ -915,6 +921,8 @@ export class RunExecutor {
         ];
         deploy.env = {
           ...session.env,
+          // The environment's variables (VM-259) sit below the owner's target env and the fixed values.
+          ...(spec.env ?? {}),
           ...target.env,
           // BuildKit sessions are not proxied: builds use the classic builder.
           DOCKER_HOST: 'unix:///var/run/docker.sock',
@@ -923,12 +931,13 @@ export class RunExecutor {
           VIBEM_DEPLOY_TARGET: target.name,
         };
       }
-      handle = await this.opts.runtime.start({
+      const startSpec = {
         runId: spec.id,
         image: this.opts.image,
         argv: ['sh', '-c', spec.command],
         // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
         ...splitSecretEnv(ws.env, containerSecrets(secrets), {
+          ...(target ? {} : (spec.env ?? {})),
           ...deploy.env,
           VIBEM_SCRIPT_ID: spec.id,
           ...registryContainerEnv(secrets),
@@ -944,7 +953,8 @@ export class RunExecutor {
           ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
         }),
         user: ws.user,
-      });
+      };
+      handle = await this.opts.runtime.start(startSpec);
       let timedOut = false;
       const running = handle;
       timer = setTimeout(() => {
@@ -952,10 +962,17 @@ export class RunExecutor {
         void running.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       }, spec.timeout_s * 1000);
       const tail = new OutputTail(SCRIPT_OUTPUT_MAX_BYTES);
+      // What the checkout could not honour (a repo without the deployed branch/tag, VM-255) leads the output.
+      for (const w of ws.warnings ?? []) tail.push(`vibem: ${w}`);
       for await (const line of handle.output()) tail.push(line);
       const exit = await handle.wait();
       ended = true;
+      // Health checks beside the deploy (VM-258): only after a command that succeeded, while the deploy socket is up.
+      const healthy = exit.exitCode === 0 && !timedOut && exit.oom !== true;
+      const health =
+        healthy && spec.health_checks?.length ? await this.healthChecks(spec.health_checks, startSpec) : undefined;
       return {
+        ...(health ? { health } : {}),
         exit_code: exit.exitCode,
         output: tail.text(),
         truncated: tail.truncated,
@@ -979,6 +996,82 @@ export class RunExecutor {
           .catch((err: Error) => this.opts.log?.(`script ${spec.id}: releasing the workspace failed: ${err.message}`));
       }
     }
+  }
+
+  /**
+   * A deployment's node health checks (VM-258), in order: `http` GETs the URL from this process until it answers the
+   * expected status (every `healthIntervalMs`), `command` runs `sh -c` in a container started like the deploy's (same
+   * checkout, env, mounts and deploy socket); each within its timeout (default 60 s). Never throws.
+   */
+  private async healthChecks(
+    checks: NonNullable<ScriptStart['health_checks']>,
+    startSpec: Parameters<RunExecutorOptions['runtime']['start']>[0],
+  ): Promise<NonNullable<ScriptRunResult['health']>> {
+    const out: NonNullable<ScriptRunResult['health']> = [];
+    for (const check of checks) {
+      const started = this.now();
+      const timeoutMs = (check.timeout_seconds ?? 60) * 1000;
+      const done = (ok: boolean, detail: string) =>
+        out.push({
+          by: 'node',
+          kind: check.kind,
+          target: check.kind === 'http' ? check.url : check.command,
+          ok,
+          detail: detail.slice(0, 500),
+          duration_ms: Math.max(0, this.now() - started),
+        });
+      if (check.kind === 'http') {
+        const want = check.expect_status ?? 200;
+        let last: string;
+        for (;;) {
+          try {
+            const left = Math.max(1, started + timeoutMs - this.now());
+            const res = await (this.opts.fetch ?? fetch)(check.url, {
+              signal: AbortSignal.timeout(Math.min(5000, left)),
+              redirect: 'manual',
+            });
+            await res.body?.cancel().catch(() => undefined);
+            if (res.status === want) {
+              done(true, `HTTP ${res.status}`);
+              break;
+            }
+            last = `HTTP ${res.status} (expected ${want})`;
+          } catch (err) {
+            last = err instanceof Error ? (err.name === 'TimeoutError' ? 'no answer' : err.message) : String(err);
+          }
+          if (this.now() - started >= timeoutMs) {
+            done(false, `${last} after ${Math.round(timeoutMs / 1000)} s`);
+            break;
+          }
+          await new Promise((r) => setTimeout(r, this.opts.healthIntervalMs ?? 2000));
+        }
+        continue;
+      }
+      let handle: RuntimeHandle | undefined;
+      let timedOut = false;
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        handle = await this.opts.runtime.start({ ...startSpec, argv: ['sh', '-c', check.command] });
+        const running = handle;
+        timer = setTimeout(() => {
+          timedOut = true;
+          void running.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+        }, timeoutMs);
+        const tail = new OutputTail(4096);
+        for await (const line of handle.output()) tail.push(line);
+        const exit = await handle.wait();
+        handle = undefined;
+        const lastLine = tail.text().trim().split('\n').at(-1) ?? '';
+        if (timedOut) done(false, `no result within ${Math.round(timeoutMs / 1000)} s`);
+        else done(exit.exitCode === 0, `exit ${exit.exitCode ?? '?'}${lastLine ? `: ${lastLine}` : ''}`);
+      } catch (err) {
+        done(false, `could not run: ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        if (timer) clearTimeout(timer);
+        if (handle) await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      }
+    }
+    return out;
   }
 
   /** A deploy target this node declares (task VM-231), or a clear error. */

@@ -1,0 +1,1 @@
+ALTER TABLE `deployments` ADD `health` text DEFAULT '[]' NOT NULL;

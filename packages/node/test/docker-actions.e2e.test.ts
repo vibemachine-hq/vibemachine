@@ -298,15 +298,10 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 31 (task VM-208) only keeps `VIBEM_REGISTRY_AUTH` node-only; a 30 node keeps every message.
-    expect(PROTOCOL_VERSION - 1).toBe(30);
+    // Protocol 32 (task VM-255) only adds `script.run.checkout`; a 31 node keeps every other message.
+    expect(PROTOCOL_VERSION - 1).toBe(31);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
     expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(PROTOCOL_VERSION - 1);
-    expect(
-      await t.app.nodes!.pruneSessions(t.nodeId, [
-        { run_id: '01KAAAAAAAAAAAAAAAAAAAAAA1', account_id: null, provider: 'claude', session_id: 's1' },
-      ]),
-    ).toEqual([]);
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
     await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({ statusCode: 502 });
   });

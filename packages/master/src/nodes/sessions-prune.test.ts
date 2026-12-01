@@ -74,8 +74,8 @@ async function connect(proto: number, name = 'pi') {
 
 describe('NodeService.pruneSessions (task VM-7)', () => {
   it('sends the sessions in batches of 200 and returns the runs the node pruned', async () => {
-    expect(SESSIONS_PRUNE_PROTOCOL).toBe(PROTOCOL_VERSION);
-    const { node, sock } = await connect(PROTOCOL_VERSION);
+    expect(SESSIONS_PRUNE_PROTOCOL).toBe(31);
+    const { node, sock } = await connect(SESSIONS_PRUNE_PROTOCOL);
     const all = Array.from({ length: 250 }, (_, i) => session(i));
     const pruned = await svc.pruneSessions(node.id, all);
     expect(pruned).toHaveLength(250);
@@ -87,7 +87,7 @@ describe('NodeService.pruneSessions (task VM-7)', () => {
   it('answers nothing for an offline or older node and throws on a node error', async () => {
     const offline = mdb.repos.nodes.create({ name: 'off', arch: 'arm64' });
     expect(await svc.pruneSessions(offline.id, [session(1)])).toEqual([]);
-    const { node, sock } = await connect(PROTOCOL_VERSION - 1);
+    const { node, sock } = await connect(SESSIONS_PRUNE_PROTOCOL - 1);
     expect(await svc.pruneSessions(node.id, [session(1)])).toEqual([]);
     expect(sock.sent.some((m) => m.type === 'sessions.prune')).toBe(false);
     const current = await connect(PROTOCOL_VERSION, 'deck');

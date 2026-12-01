@@ -818,3 +818,80 @@ describe('git failure messages (task 327)', () => {
     );
   });
 });
+
+describe('session start: a deployment source (VM-255)', () => {
+  const commit = (work: string, file: string, text: string) => {
+    writeFileSync(join(work, file), text);
+    git(work, 'add', '-A');
+    git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', text.trim());
+    return git(work, 'rev-parse', 'HEAD');
+  };
+
+  /** ws: main (A), branch release (B on A); code: main only. */
+  function setup() {
+    const ws = remote('ws', { 'v.txt': 'A\n' });
+    const code = remote('code', { 'c.txt': 'main\n' });
+    const work = join(remotes, 'ws-seed');
+    const a = git(work, 'rev-parse', 'HEAD');
+    git(work, 'checkout', '--quiet', '-b', 'release');
+    const b = commit(work, 'v.txt', 'B\n');
+    git(work, 'push', '--quiet', ws, 'release');
+    git(work, 'checkout', '--quiet', 'main');
+    const repos = [
+      repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws }),
+      repo({ name: 'code', remote: code, path: 'code' }),
+    ];
+    return { ws, work, a, b, repos, codeHead: git(join(remotes, 'code-seed'), 'rev-parse', 'HEAD') };
+  }
+  const prepare = (id: string, repos: WorkspaceRepo[], start?: Parameters<WorkspaceManager['prepare']>[0]['start']) =>
+    wm.prepare({ projectSlug: 'shop', sessionId: id, branch: `vibem/script-${id.toLowerCase()}`, repos, start });
+
+  it('a branch: repos that have it start at its head, the others at their merge branch with a warning', async () => {
+    const s = setup();
+    const p = await prepare('S1', s.repos, { branch: 'release' });
+    expect(p.repos.map((r) => [r.name, r.base])).toEqual([
+      ['workspace', s.b],
+      ['code', s.codeHead],
+    ]);
+    expect(readFileSync(join(p.dir, 'v.txt'), 'utf8')).toBe('B\n');
+    expect(git(p.dir, 'branch', '--show-current')).toBe('vibem/script-s1');
+    expect(p.warnings).toEqual(['code: no branch release; it starts at main']);
+  });
+
+  it('a tag, also one pushed after the mirror was cloned and on no branch', async () => {
+    const s = setup();
+    await prepare('S0', s.repos);
+    git(s.work, 'checkout', '--quiet', '--detach');
+    const c = commit(s.work, 'v.txt', 'C\n');
+    git(s.work, 'tag', 'v1');
+    git(s.work, 'push', '--quiet', s.ws, 'v1');
+    const p = await prepare('S2', s.repos, { tag: 'v1' });
+    expect(p.repos[0]!.base).toBe(c);
+    expect(readFileSync(join(p.dir, 'v.txt'), 'utf8')).toBe('C\n');
+    expect(p.warnings).toEqual(['code: no tag v1; it starts at main']);
+  });
+
+  it('commits: the named repos at their commit (abbreviated works), the others at their merge branch', async () => {
+    const s = setup();
+    const p = await prepare('S3', s.repos, { commits: { workspace: s.b.slice(0, 10) } });
+    expect(p.repos.map((r) => r.base)).toEqual([s.b, s.codeHead]);
+    expect(p.warnings).toEqual([]);
+    const back = await prepare('S4', s.repos, { commits: { workspace: s.a, code: s.codeHead } });
+    expect(back.repos.map((r) => r.base)).toEqual([s.a, s.codeHead]);
+    expect(readFileSync(join(back.dir, 'v.txt'), 'utf8')).toBe('A\n');
+  });
+
+  it('refuses what cannot be checked out, naming it', async () => {
+    const s = setup();
+    await expect(prepare('S5', s.repos, { branch: 'nope' })).rejects.toThrow(
+      "branch nope was not found in any of the project's repos (workspace, code)",
+    );
+    await expect(prepare('S6', s.repos, { tag: 'v9' })).rejects.toThrow(/tag v9 was not found in any/);
+    const sha = 'f'.repeat(40);
+    await expect(prepare('S7', s.repos, { commits: { code: sha } })).rejects.toThrow(
+      `code: commit ${sha} was not found (fetched ${s.repos[1]!.remote})`,
+    );
+    await expect(prepare('S8', s.repos, { commits: { other: sha } })).rejects.toThrow('commit for unknown repo other');
+    await expect(prepare('S9', s.repos, { branch: '--upload-pack=x' })).rejects.toThrow('invalid ref');
+  });
+});

@@ -1,0 +1,1 @@
+ALTER TABLE `secrets` ADD `environment_ids` text DEFAULT '[]' NOT NULL;

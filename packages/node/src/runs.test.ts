@@ -2353,6 +2353,91 @@ describe('automation scripts (task 356)', () => {
     expect(runtime.started[1]!.env?.VIBEM_IMAGE_PREFIX).toBeUndefined();
   });
 
+  it('a deployment source (VM-255): the checkout reaches the workspace; what it could not honour leads the output', async () => {
+    runtime.script({ output: ['deployed'], exitCode: 0 });
+    wsWarnings = ['code: no tag v1; it starts at main'];
+    const res = await executor.script(spec({ checkout: { tag: 'v1' } }));
+    expect(prepared[0]).toMatchObject({ start: { tag: 'v1' } });
+    expect(res.output).toBe('vibem: code: no tag v1; it starts at main\ndeployed');
+    runtime.script({ output: ['ok'], exitCode: 0 });
+    wsWarnings = undefined;
+    await executor.script(spec());
+    expect(prepared[1]).not.toHaveProperty('start');
+  });
+
+  it('deployment health checks on the node (VM-258): http polled until it answers, command in a container like the deploy', async () => {
+    const answers = [502, 200];
+    const asked: string[] = [];
+    const checking = new RunExecutor({
+      ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+      healthIntervalMs: 5,
+      fetch: ((url: string) => {
+        asked.push(url);
+        return Promise.resolve(new Response('', { status: answers.shift() ?? 200 }));
+      }) as typeof fetch,
+    });
+    checking.attach(channel);
+    runtime.script({ output: ['deployed'], exitCode: 0 });
+    runtime.script({ output: ['checking', 'ready'], exitCode: 0 });
+    const res = await checking.script(
+      spec({
+        health_checks: [
+          { kind: 'http', url: 'http://127.0.0.1:3100/api/v1/health' },
+          { kind: 'command', command: 'docker compose ps --status running | grep -q master' },
+        ],
+      }),
+    );
+    expect(asked).toEqual(['http://127.0.0.1:3100/api/v1/health', 'http://127.0.0.1:3100/api/v1/health']);
+    expect(res.health).toEqual([
+      expect.objectContaining({ by: 'node', kind: 'http', ok: true, detail: 'HTTP 200' }),
+      expect.objectContaining({
+        by: 'node',
+        kind: 'command',
+        target: 'docker compose ps --status running | grep -q master',
+        ok: true,
+        detail: 'exit 0: ready',
+      }),
+    ]);
+    // The command check ran in a container started like the deploy's (same image, cwd, mounts, user).
+    const [deploy, check] = runtime.started.slice(-2);
+    expect(check).toMatchObject({ image: deploy!.image, cwd: deploy!.cwd, user: deploy!.user, mounts: deploy!.mounts });
+    expect(check!.argv).toEqual(['sh', '-c', 'docker compose ps --status running | grep -q master']);
+  });
+
+  it('health checks: a failing command, an http timeout; none after a failed deploy command (VM-258)', async () => {
+    const checking = new RunExecutor({
+      ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+      healthIntervalMs: 5,
+      fetch: (() => Promise.reject(new Error('connect ECONNREFUSED'))) as typeof fetch,
+    });
+    checking.attach(channel);
+    runtime.script({ output: ['deployed'], exitCode: 0 });
+    runtime.script({ output: ['master is not running'], exitCode: 1 });
+    const res = await checking.script(
+      spec({
+        health_checks: [
+          { kind: 'command', command: 'false' },
+          { kind: 'http', url: 'http://127.0.0.1:9/h', timeout_seconds: 1 },
+        ],
+      }),
+    );
+    expect(res.exit_code).toBe(0);
+    expect(res.health?.map((h) => [h.kind, h.ok, h.detail])).toEqual([
+      ['command', false, 'exit 1: master is not running'],
+      ['http', false, 'connect ECONNREFUSED after 1 s'],
+    ]);
+    expect(res.health![1]!.duration_ms).toBeGreaterThanOrEqual(1000);
+    runtime.script({ output: ['boom'], exitCode: 2 });
+    const failed = await checking.script(spec({ health_checks: [{ kind: 'command', command: 'true' }] }));
+    expect(failed).not.toHaveProperty('health');
+  });
+
+  it("a deployment's environment variables reach the container, never over the script id (VM-259)", async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.script(spec({ env: { APP_MODE: 'staging' } }));
+    expect(runtime.started.at(-1)!.env).toMatchObject({ APP_MODE: 'staging', VIBEM_SCRIPT_ID: SCRIPT });
+  });
+
   it('reports a failing exit and stops the container after its timeout', async () => {
     runtime.script({ output: ['boom'], exitCode: 3 });
     expect(await executor.script(spec())).toMatchObject({ exit_code: 3, output: 'boom', timed_out: false });

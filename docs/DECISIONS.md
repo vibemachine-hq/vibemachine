@@ -1774,3 +1774,43 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   chosen merge keeps today's serialization (alone without lanes; on the main stream beside lanes, never beside a test
   session). Like `parallel.max_lanes` the key is opened to controllers only by `controllers.allow_all` (VM-264, decided
   after the task was filed), not by `allow_security_changes`.
+- **2026-12-01 — The dev instance deploys from a job with classic builds and tag-scoped images (task VM-232).**
+  Forwarding BuildKit through the deploy proxy would mean proxying its gRPC session API, where build options such as
+  the host network cannot be checked without parsing protobuf; instead deploy containers keep the classic builder and
+  build from generated classic copies of the Dockerfiles (`scripts/lib/classic-dockerfile.sh`). The BuildKit files
+  stay the source (hand deploys keep their pnpm cache mount); the copy drops only what is a speed-up (cache mounts) or
+  has an exact equivalent (`COPY --chmod` → `RUN chmod`) and fails on anything else rather than build something
+  different. Images were "shared" in VM-230: any deploy could tag or build onto any name, so a dev deploy could
+  overwrite `vibemachine:prod-<sha>`, the image prod rolls back to. Builds, tags and removals now stay within the
+  target's `image_repos`, which takes `repo:prefix*` (dev: `vibemachine:deploy-*`, `vibemachine-run:dev-*`). The proxy
+  still protects against mistakes, not against the deployed build: dev's master gets the host Docker socket by design,
+  so the trust boundary for dev deploys stays the owner's target file plus the deploy gate (`--gate approval`).
+- **2026-12-01 — A deploy source is per project, resolved by the node (task VM-255).** Projects have several repos
+  (VibeMachine: the code repo and the internal one), but tags and release branches usually live in one of them. A
+  branch or tag source therefore applies to every repo that has it and leaves the others at their merge branch (said
+  at the top of the job output); only when no repo has it does the deployment fail. Commits are pinned per repo, and
+  a previous deployment is re-deployed by its recorded commits, so rollback and promotion (VM-256, phase 3) build on
+  the same path. The node resolves refs because it already holds the mirrors and the credentials; the master checks
+  only what it knows (repo names, the referenced deployment). `script.run.checkout` raised the protocol to 32 and a
+  deployment with a source refuses older nodes: they would ignore the field and deploy the heads.
+- **2026-12-01 — Rollback re-deploys a succeeded deployment with the environment version it ran with (task VM-256).**
+  "Roll back" has to mean the code *and* how it was deployed (a changed deploy command or health check is often the
+  very thing being undone), so environments joined the entity history and deployments record their version when the
+  job starts (after a possible approval wait, i.e. what really ran). A rollback is a normal new deployment
+  (`source {deployment}`, `rollback_of`), so the gate, one-at-a-time and the history apply unchanged; the
+  environment itself is not reverted (that stays the history revert, which never restores the name because a rename
+  moves automations along). The default target is the succeeded deployment before the newest succeeded one (taken as
+  what runs now); after a failed deploy that left the old build running, `--to` names the last good one.
+- **2026-12-01 — "Redeploy dev after every session" is an environment deploy on `run.integrated` (task VM-27).**
+  The template from task 159 was a script rule on `run.ended`; by now the dev deploy needs a node deploy target
+  (VM-231/232), which only environments give (with their gate and history), and `run.ended` fires before the run's
+  branches are merged, so the deploy would build the old merge branch. A new event `run.integrated` (once per run or
+  terminal, after its merges, only when something landed) is the trigger; per-repo `run.merged` would deploy a
+  two-repo run twice and the second would hit "deployment active". No mode filter: whatever lands in the merge branch
+  is what the dev instance should run.
+- **2026-12-01 — Environment secrets are a scope on vault secrets; gated environments get only their own (task
+  VM-259).** Owner answer 2026-12-01: staging/prod must not receive every project secret. Instead of a second store,
+  a secret carries `environment_ids` next to `project_ids` (ids, so an environment rename needs nothing and a secret
+  rename keeps the scope); an environment-scoped secret is left out of everything a project's runs can reach (the run
+  env and node env vars), so a run cannot read prod credentials even when the same secret also names the project.
+  Variables are plain environment data (versioned with it, part of a rollback); anything secret belongs in the vault.

@@ -8,7 +8,8 @@
 #   run_image_ensure <instance> <sha> <inputs> [<build context>]
 #                                                 prints vibemachine-run:<instance>-<sha> after making sure it exists:
 #                                                 an image built from the same inputs is retagged (no rebuild),
-#                                                 otherwise it is built (native arch, classic builder friendly)
+#                                                 otherwise it is built (native arch; RUN_IMAGE_DOCKERFILE overrides
+#                                                 the Dockerfile, e.g. a classic-builder copy, VM-232)
 #   run_image_of <container>                      the VIBEM_RUN_IMAGE a (master) container was started with, if any
 #   run_image_prune <instance> <keep tag>...      removes the instance's other run image tags (images still used by a
 #                                                 running session stay: Docker refuses to remove them)
@@ -54,8 +55,8 @@ run_image_ensure() {
       return 1
     fi
     echo "run image: building ${tag} (inputs ${inputs})" >&2
-    docker build -f "${context}/images/vibemachine-run/Dockerfile" --label "${RUN_IMAGE_INPUTS_LABEL}=${inputs}" \
-      -t "$tag" "$context" >&2 || return 1
+    docker build -f "${RUN_IMAGE_DOCKERFILE:-${context}/images/vibemachine-run/Dockerfile}" \
+      --label "${RUN_IMAGE_INPUTS_LABEL}=${inputs}" -t "$tag" "$context" >&2 || return 1
   fi
   echo "$tag"
 }
