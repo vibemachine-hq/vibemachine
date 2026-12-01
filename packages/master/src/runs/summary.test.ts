@@ -284,3 +284,74 @@ describe('controller sessions that end without a refresh (task VM-87)', () => {
     expect(refreshed.title).toMatch(/refreshed \(tokens 150000\)$/);
   });
 });
+
+describe('post-run "Needs you" check (task VM-245)', () => {
+  it('finds the section: headings, bold labels, list items; "nothing" is none', async () => {
+    const { needsYouSection } = await import('./summary.js');
+    expect(needsYouSection('Done: X.\n\nNeeds you: Cancel VM-152. VM-78 fully covers it.')).toBe(
+      'Needs you: Cancel VM-152. VM-78 fully covers it.',
+    );
+    expect(
+      needsYouSection('## Done\n- a\n\n## Needs the owner\n- approve the deploy\n- rotate the key\n\n## Next\n- b'),
+    ).toBe('## Needs the owner\n- approve the deploy\n- rotate the key');
+    expect(needsYouSection('**Needs owner action:** check the Pi\n**Next:**\nmore')).toBe(
+      '**Needs owner action:** check the Pi',
+    );
+    expect(needsYouSection('- needs the controller: merge VM-9 first')).toBe(
+      '- needs the controller: merge VM-9 first',
+    );
+    expect(needsYouSection('Needs you: nothing.')).toBeNull();
+    expect(needsYouSection('## Needs you\nNone\n')).toBeNull();
+    expect(needsYouSection('The parser needs your input files.')).toBeNull();
+  });
+
+  it('files one owner_task item from the summary or the run’s own handoff when the run asked nothing; else none', () => {
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const s = new RunSummaries({ repos: mdb.repos, memory: new MemoryService({ db: mdb, events }), tasks, events });
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'T', status: 'ready' } as never);
+    // 1. In the summary, nothing filed → one item, linked to the run and its tasks; a second check adds none.
+    const run = mkRun({ task_ids: [task.id], started_at: at, status: 'running' });
+    s.write(run, 'Moved VM-1 to review.\n\nNeeds you: Cancel VM-152. VM-78 fully covers it.', as(run));
+    const ended = mdb.repos.runs.update(run.id, { status: 'succeeded' } as never) as Run;
+    s.afterRun(ended);
+    s.afterRun(ended);
+    const items = mdb.repos.inbox.list({ project_id: projectId });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ type: 'owner_task', run_id: run.id, task_ids: [task.id], created_by: 'system' });
+    expect(items[0]!.title).toMatch(/^Needs you \(from dev run \w{6}\): Cancel VM-152\. VM-78 fully covers it\.$/);
+    expect(items[0]!.context).toContain('From the run summary:');
+    expect(mdb.repos.events.list({ type: 'inbox.created' })).toHaveLength(1);
+    // 2. In a handoff the run wrote (no summary section) → filed from the handoff.
+    const t2 = mdb.repos.tasks.create({ project_id: projectId, title: 'T2', status: 'ready' } as never);
+    const run2 = mkRun({ task_ids: [t2.id], started_at: at, status: 'running' });
+    tasks.handoff(t2, 'Half done.\n\n## Needs the owner\n- give the bot write access to repo lib', as(run2));
+    s.write(run2, 'Half of T2 done.', as(run2));
+    s.afterRun(mdb.repos.runs.update(run2.id, { status: 'succeeded' } as never) as Run);
+    const second = mdb.repos.inbox.list({ project_id: projectId }).find((i) => i.run_id === run2.id);
+    expect(second?.context).toContain(`From the handoff of ${t2.key}:`);
+    // 3. The run asked properly (a question item of its own) → nothing more.
+    const run3 = mkRun({ task_ids: [], started_at: at, status: 'running' });
+    mdb.repos.inbox.create({
+      project_id: projectId,
+      type: 'question',
+      title: 'Q?',
+      run_id: run3.id,
+      created_by: `run:${run3.id}`,
+    });
+    s.write(run3, 'Needs you: answer the question in the inbox.', as(run3));
+    s.afterRun(mdb.repos.runs.update(run3.id, { status: 'succeeded' } as never) as Run);
+    expect(mdb.repos.inbox.list({ project_id: projectId }).filter((i) => i.run_id === run3.id)).toHaveLength(1);
+    // 4. A handoff another run wrote does not count for this run; chats are not checked.
+    const t4 = mdb.repos.tasks.create({ project_id: projectId, title: 'T4', status: 'ready' } as never);
+    const other = mkRun({ started_at: at, status: 'running' });
+    tasks.handoff(t4, 'Needs you: old request', as(other));
+    const run4 = mkRun({ task_ids: [t4.id], started_at: at, status: 'running' });
+    s.afterRun(mdb.repos.runs.update(run4.id, { status: 'succeeded' } as never) as Run);
+    const chat = mkRun({ mode: 'chat', started_at: at, status: 'running' } as never);
+    s.write(chat, 'Needs you: reply in the chat', as(chat));
+    s.afterRun(mdb.repos.runs.update(chat.id, { status: 'idle' } as never) as Run);
+    expect(
+      mdb.repos.inbox.list({ project_id: projectId }).filter((i) => i.run_id === run4.id || i.run_id === chat.id),
+    ).toEqual([]);
+  });
+});

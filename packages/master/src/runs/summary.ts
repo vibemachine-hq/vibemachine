@@ -4,8 +4,9 @@
  * fills the gaps after the run from the transcript tail — no model call: the final result text or the last assistant
  * messages, plus outcome, commits and tasks — so every run that started has a summary and no task loses its context.
  */
-import type { Memory, Project, Run, Task, TranscriptEntry } from '@vibem/shared';
+import type { InboxItem, Memory, Project, Run, Task, TranscriptEntry } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
 import { HttpError } from '../errors.js';
 import type { MemoryService } from '../memory/service.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
@@ -24,9 +25,60 @@ export interface RunSummaryOptions {
   transcriptTail?: (runId: string, entries: number) => TranscriptEntry[];
   /** More tags for a run's summary (a runbook run: `runbook`, `runbook:<name>`; task 456). */
   extraTags?: (run: Run) => string[];
+  /** `inbox.created` of the "needs you" items (task VM-245). */
+  events?: Pick<EventBus, 'publish'>;
+}
+
+/** Modes whose "Needs you" sections the master files when the run did not (task VM-245); chats talk to the owner. */
+const NEEDS_YOU_MODES = new Set<Run['mode']>(['dev', 'test', 'merge', 'research']);
+/** Inbox types that count as the run having asked (assumptions are its own decisions, not requests). */
+const ASKING_TYPES = new Set(['question', 'decision', 'approval', 'blocked', 'owner_task']);
+/**
+ * A "Needs you" / "Needs the owner" / "Needs the controller" / "Needs owner action" line: a heading, a bold label or a
+ * list item; the section runs to the next heading, bold label or blank line before one.
+ */
+const NEEDS_YOU =
+  /^[ \t]*(?:#{1,6}[ \t]*|[-*][ \t]+)?(?:\*\*|__)?needs?[ \t]+(?:you|the[ \t]+owner|owner(?:[ \t]+action)?|the[ \t]+controller)\b/im;
+
+/**
+ * The "Needs you" section of a text (task VM-245): from its line to the next heading (or bold label at a line start)
+ * or the end, at most 2000 characters; null when there is none or it is empty ("Needs you: nothing").
+ */
+export function needsYouSection(text: string): string | null {
+  const m = NEEDS_YOU.exec(text);
+  if (!m) return null;
+  const rest = text.slice(m.index);
+  const lines = rest.split('\n');
+  const out = [lines[0]!];
+  for (const l of lines.slice(1)) {
+    if (/^[ \t]*#{1,6}[ \t]/.test(l) || /^[ \t]*(?:\*\*|__)[^*_]+(?:\*\*|__)[ \t]*:?[ \t]*$/.test(l)) break;
+    out.push(l);
+  }
+  const section = out.join('\n').trim().slice(0, 2000);
+  const body = section
+    .replace(NEEDS_YOU, '')
+    .replace(/^[\s:*_—–-]+/, '')
+    .trim();
+  if (
+    !body ||
+    /^(?:nothing|none|n\/a|no(?:thing)?\.?)$/i.test(
+      body
+        .split('\n')[0]!
+        .replace(/[.*_]+$/g, '')
+        .trim(),
+    )
+  )
+    return null;
+  return section;
 }
 
 export const runTag = (runId: string) => `run:${runId.toLowerCase()}`;
+
+/** Title prefix of the inbox items the post-run "Needs you" check files (task VM-245). */
+export const NEEDS_YOU_TITLE = 'Needs you (from';
+
+/** `dev run 4F2K9Q)` — the end of the title prefix. */
+const runLabelOf = (run: Pick<Run, 'id' | 'mode'>) => `${run.mode} run ${run.id.slice(-6).toUpperCase()})`;
 
 export class RunSummaries {
   constructor(private readonly opts: RunSummaryOptions) {}
@@ -66,6 +118,73 @@ export class RunSummaries {
     return event ? `**Warning:** ${event.summary}.` : null;
   }
 
+  /**
+   * Post-run check (task VM-245): a "Needs you" section in the run's own summary or in a handoff it wrote, while the
+   * run filed no inbox item or request, becomes one `owner_task` inbox item (scripted, no LLM) linked to the run and
+   * its tasks — a request never lives only in prose. Once per run.
+   */
+  fileNeedsYou(run: Run): InboxItem | null {
+    const inbox = this.opts.repos.inbox;
+    if (!inbox || !NEEDS_YOU_MODES.has(run.mode)) return null;
+    const texts: { where: string; text: string }[] = [];
+    const own = this.find(run);
+    if (own) texts.push({ where: 'run summary', text: own.body });
+    const actor = `run:${run.id}`;
+    for (const id of run.task_ids) {
+      const task = this.opts.repos.tasks.get(id);
+      if (!task?.handoff) continue;
+      const wrote = this.opts.repos.events
+        .list({ project_id: run.project_id, type: 'task.updated', task_id: id, limit: 200 })
+        .some((e) => e.actor === actor && ((e.data as { fields?: string[] }).fields ?? []).includes('handoff'));
+      if (wrote) texts.push({ where: `handoff of ${task.key}`, text: task.handoff });
+    }
+    const found = texts
+      .map((t) => ({ ...t, section: needsYouSection(t.text) }))
+      .filter((t): t is { where: string; text: string; section: string } => t.section !== null);
+    if (found.length === 0) return null;
+    const items = inbox.list({ project_id: run.project_id });
+    const asked = items.some(
+      (i) =>
+        (i.run_id === run.id || i.created_by === actor) &&
+        (ASKING_TYPES.has(i.type) || (i.created_by === 'system' && i.title.startsWith(NEEDS_YOU_TITLE))),
+    );
+    const requested = this.opts.repos.tasks
+      .list(run.project_id)
+      .some((t) => t.created_by === actor && t.type === 'request');
+    if (asked || requested) return null;
+    const first =
+      found[0]!.section
+        .replace(NEEDS_YOU, '')
+        .replace(/^[\s:*_—–-]+/, '')
+        .split('\n')
+        .find((l) => l.trim())
+        ?.trim() ?? '';
+    const title = `${NEEDS_YOU_TITLE} ${runLabelOf(run)}: ${first}`.slice(0, 200);
+    const context = [
+      `The run wrote this but filed no inbox item or request for it, so VibeMachine filed it (task VM-245):`,
+      ...found.map((f) => `\nFrom the ${f.where}:\n\n${f.section}`),
+    ].join('\n');
+    const item = inbox.create({
+      project_id: run.project_id,
+      type: 'owner_task',
+      title,
+      context: context.slice(0, 20_000),
+      urgency: 'normal',
+      task_ids: run.task_ids,
+      run_id: run.id,
+      created_by: 'system',
+    });
+    this.opts.events?.publish({
+      type: 'inbox.created',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      summary: title,
+      data: item as unknown as Record<string, unknown>,
+    } as never);
+    return item;
+  }
+
   /** The run's current summary, if any. */
   find(run: Run): Memory | undefined {
     return this.opts.repos.memory
@@ -80,6 +199,8 @@ export class RunSummaries {
   afterRun(ended: Run): { summary: Memory | null; handoffs: string[] } {
     const run = (this.opts.repos.runs.get(ended.id) as Run | undefined) ?? ended;
     if (!run.started_at) return { summary: null, handoffs: [] };
+    // Before the generated handoffs: only what the run wrote itself counts (task VM-245).
+    this.fileNeedsYou(run);
     const output = this.lastOutput(run.id);
     const handoffs = this.enforceHandoffs(run, output);
     const laneWarning = this.laneWarning(run);

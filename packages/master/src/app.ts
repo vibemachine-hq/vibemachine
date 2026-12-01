@@ -1164,6 +1164,7 @@ export async function buildApp({
         memory: new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
+        ...(bus ? { events: bus } : {}),
       })
     : undefined;
   // Usage-limit policy (task 50): wait past max_hours / ask / owner-chosen fallback.

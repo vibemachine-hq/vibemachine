@@ -1707,6 +1707,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - Keep only the newest N transcripts per mode; delete provider session files the platform created.
 - Every run ends with a summary (`vibem summary`) and handoffs on the tasks it leaves unfinished; when it does not,
   the master writes both from the run's transcript tail after the run, without a model call (task 54).
+- A request never lives only in prose (task VM-158, owner 2026-11-30): runs cancel only duplicates a run of the project
+  filed (`vibem task cancel <KEY> -m <why> --duplicate-of <KEY>`, VM-243); after a dev/test/merge/research run the
+  master looks for a "Needs you" / "Needs the owner" / "Needs the controller" section in the run's own summary and in
+  handoffs it wrote, and when the run filed no inbox item (question, decision, approval, blocked, owner task) and no
+  request task, it files that section as one `owner_task` inbox item linked to the run and its tasks (scripted, no
+  model call; VM-245). Chats and controllers talk to the owner directly and are not checked.
 
 ## 17. Architecture foundations (owner 2026-11-25)
 Cross-cutting rules every package follows. They are cheap now and expensive to retrofit; new code must comply and
