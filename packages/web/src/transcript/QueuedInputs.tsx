@@ -1,0 +1,104 @@
+/**
+ * The Queued block of a controller or chat session (task VM-173, VM-85): messages sent while the agent is busy wait
+ * on the master (VM-172) and show here, pinned above the composer — dimmed, with a `queued` badge and the time sent,
+ * editable and removable until the turn ends. Then they go into the session together and move into the message list
+ * where the agent got them.
+ */
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { RunInputRecord } from '@vibem/shared';
+import { Pencil, X } from 'lucide-react';
+import { useState } from 'react';
+import { api, errorMessage } from '../lib/api.js';
+import { ago, fullTime } from '../ui/format.js';
+import { Button } from '../pages/controls.js';
+import { deliveryKey, useRunDelivery } from './owner.js';
+
+/** The queued messages of a run (oldest first). */
+export function queuedOf(items: readonly RunInputRecord[] | undefined): RunInputRecord[] {
+  return (items ?? []).filter((i) => i.state === 'queued');
+}
+
+function QueuedItem({ item }: { item: RunInputRecord }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState<string | null>(null);
+  const done = () => void qc.invalidateQueries({ queryKey: deliveryKey(item.run_id) });
+  const save = useMutation({
+    mutationFn: (text: string) =>
+      api.ops.editRunInput({ params: { id: item.run_id, input_id: item.id }, body: { text } }),
+    onSuccess: () => {
+      setEditing(null);
+      done();
+    },
+    onError: done,
+  });
+  const remove = useMutation({
+    mutationFn: () => api.ops.removeRunInput({ params: { id: item.run_id, input_id: item.id } }),
+    onSettled: done,
+  });
+  const error = save.error ?? remove.error;
+  return (
+    <li className="flex flex-col gap-1 rounded-md border border-dashed border-bd bg-s2 px-3 py-2">
+      <div className="flex items-center gap-2 text-[11px] text-tx3">
+        <span className="rounded-sm bg-s3 px-1.5 py-px font-semibold tracking-wide text-tx2 uppercase">queued</span>
+        <time className="shrink-0 whitespace-nowrap" dateTime={item.created_at} title={fullTime(item.created_at)}>
+          {ago(item.created_at)}
+        </time>
+        {item.actor !== 'owner' ? <span className="min-w-0 truncate font-mono">{item.actor}</span> : null}
+        {editing === null ? (
+          <span className="ml-auto flex shrink-0 gap-1">
+            <Button square label="Edit queued message" onClick={() => setEditing(item.text)}>
+              <Pencil size={13} aria-hidden="true" />
+            </Button>
+            <Button square label="Remove queued message" disabled={remove.isPending} onClick={() => remove.mutate()}>
+              <X size={14} aria-hidden="true" />
+            </Button>
+          </span>
+        ) : null}
+      </div>
+      {editing === null ? (
+        <p className="text-[13px] break-words whitespace-pre-wrap text-tx2 opacity-80">{item.text}</p>
+      ) : (
+        <div className="flex flex-col gap-1.5">
+          <textarea
+            value={editing}
+            onChange={(e) => setEditing(e.target.value)}
+            aria-label="Queued message"
+            rows={Math.min(6, Math.max(2, editing.split('\n').length))}
+            className="w-full resize-y rounded-md border border-bd bg-bg px-2.5 py-1.5 text-[13px]"
+          />
+          <div className="flex justify-end gap-2">
+            <Button onClick={() => setEditing(null)}>Cancel</Button>
+            <Button
+              kind="primary"
+              disabled={save.isPending || !editing.trim()}
+              onClick={() => save.mutate(editing.trim())}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+      )}
+      {error ? <p className="text-[12px] text-red">{errorMessage(error)}</p> : null}
+    </li>
+  );
+}
+
+/** The block itself; nothing when no message waits. */
+export function QueuedInputs({ runId, live }: { runId: string; live: boolean }) {
+  const delivery = useRunDelivery(runId, live);
+  const queued = queuedOf(delivery.data?.items);
+  if (!live || queued.length === 0) return null;
+  return (
+    <section aria-label="Queued messages" className="flex flex-col gap-1.5 px-4 pt-3">
+      <p className="text-[12px] text-tx3">
+        <b className="font-semibold text-tx2">Queued</b> — the agent is busy;{' '}
+        {queued.length === 1 ? 'it goes in when its turn ends.' : 'they go in together, in order, when its turn ends.'}
+      </p>
+      <ul className="flex max-h-[40vh] flex-col gap-1.5 overflow-y-auto">
+        {queued.map((i) => (
+          <QueuedItem key={i.id} item={i} />
+        ))}
+      </ul>
+    </section>
+  );
+}

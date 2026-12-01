@@ -30,7 +30,7 @@ import { CodeLine, langOf } from './highlight.js';
 import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
 import { CodeBlock, Markdown } from './markdown.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
-import { mergeByTime, ownerBlocks, useOwnerInputs } from './owner.js';
+import { mergeByTime, ownerBlocks, useOwnerInputs, useRunDelivery } from './owner.js';
 import {
   buildBlocks,
   estimateHeight,
@@ -103,10 +103,15 @@ export function RunTranscript({ runId, live, boxed = false }: { runId: string; l
   const snap = useRunTranscript(runId, live);
   // The owner's messages (takeover, task 552) between the provider's blocks.
   const inputs = useOwnerInputs(runId);
+  const delivery = useRunDelivery(runId, live);
   // `facts` is mutated in place; the snapshot object changes with every update (`factsVersion`).
   const blocks = useMemo(
-    () => withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])), live),
-    [snap, inputs.data, live],
+    () =>
+      withCompactionState(
+        mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [], delivery.data?.items)),
+        live,
+      ),
+    [snap, inputs.data, delivery.data, live],
   );
   return (
     <TranscriptView
@@ -642,7 +647,7 @@ function BlockRow({
     case 'owner':
       return (
         <div
-          className="rounded-md border border-l-[3px] border-ac px-3 py-2"
+          className={`rounded-md border border-l-[3px] border-ac px-3 py-2 ${block.dropped ? 'opacity-60' : ''}`}
           style={{ background: 'color-mix(in srgb, var(--ac) 8%, transparent)' }}
         >
           <p className="font-mono text-[11px] text-ac">
@@ -652,6 +657,12 @@ function BlockRow({
             <time dateTime={block.at} title={messageFullTime(block.at)}>
               {messageTime(block.at)}
             </time>
+            {/* A message the agent never got (task VM-173). */}
+            {block.dropped ? (
+              <span className="ml-1.5 rounded-sm bg-s3 px-1 font-sans text-[11px] text-tx2">
+                not delivered · {block.dropped}
+              </span>
+            ) : null}
           </p>
           {block.text ? (
             <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">

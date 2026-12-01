@@ -828,6 +828,74 @@ test('screen global controller: composer at the bottom with a short transcript (
   expect(w.problems, 'controller-global: errors').toEqual([]);
 });
 
+test('controller chat: messages sent mid-turn wait in the Queued block, editable and removable (task VM-173)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const global = await api<Item>(page, '/controller');
+  // The session is mid-turn (running) and two messages wait on the master (fixture of GET /runs/:id/inputs).
+  await page.route('**/api/v1/controller', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...((await res.json()) as object), status: 'running' } });
+  });
+  const at = new Date(Date.now() - 40_000).toISOString();
+  const rec = (id: string, text: string, actor = 'owner') => ({
+    id,
+    run_id: global.id,
+    text,
+    actor,
+    state: 'queued',
+    created_at: at,
+    delivered_at: null,
+    dropped_at: null,
+    drop_reason: null,
+  });
+  let items = [
+    rec('01JQUEUED00000000000000001', 'Also check the README and the release notes.'),
+    rec(
+      '01JQUEUED00000000000000002',
+      'І ще: перевір, будь ласка, довгі назви проєктів у списку — ' + 'дуже-довге-слово-без-пробілів-'.repeat(3),
+      'controller:01KCTRL',
+    ),
+  ];
+  const edits: string[] = [];
+  await page.route(`**/api/v1/runs/${global.id}/inputs**`, async (r) => {
+    const method = r.request().method();
+    const id = r.request().url().split('/inputs/')[1];
+    if (method === 'PATCH') {
+      const text = (r.request().postDataJSON() as { text: string }).text;
+      edits.push(text);
+      items = items.map((i) => (i.id === id ? { ...i, text } : i));
+      return r.fulfill({ json: items.find((i) => i.id === id) });
+    }
+    if (method === 'DELETE') {
+      items = items.filter((i) => i.id !== id);
+      return r.fulfill({ json: { ...rec(id!, 'x'), state: 'dropped', drop_reason: 'cancelled' } });
+    }
+    return r.fulfill({ json: { busy: true, items } });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const block = page.getByRole('region', { name: 'Queued messages' });
+  await expect(block).toBeVisible();
+  await expect(block.getByText('queued', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('2 queued', { exact: true })).toBeVisible();
+  await check(page, w, info, 'controller-queued');
+  await block.screenshot({ path: join(SHOTS, info.project.name, 'controller-queued-block.png') });
+  // Edit the first, remove the second.
+  await block.getByRole('button', { name: 'Edit queued message' }).first().click();
+  await block.getByRole('textbox', { name: 'Queued message' }).fill('Also check the README.');
+  await block.getByRole('button', { name: 'Save' }).click();
+  await expect(block.getByText('Also check the README.', { exact: true })).toBeVisible();
+  expect(edits).toEqual(['Also check the README.']);
+  await block.getByRole('button', { name: 'Remove queued message' }).nth(1).click();
+  await expect(block.getByText('queued', { exact: true })).toHaveCount(1);
+  await expect(page.getByText('1 queued', { exact: true })).toBeVisible();
+  await block.screenshot({ path: join(SHOTS, info.project.name, 'controller-queued-edited.png') });
+  expect(w.problems, 'controller-queued: errors').toEqual([]);
+});
+
 test('screen global controller with a long transcript opens at the end above the pinned composer (VM-41)', async ({
   page,
 }, info) => {

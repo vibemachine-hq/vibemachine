@@ -20,7 +20,8 @@ import {
   withCompactionState,
   type Compaction,
 } from '../../transcript/model.js';
-import { inputsKey, mergeByTime, ownerBlocks } from '../../transcript/owner.js';
+import { deliveryKey, inputsKey, mergeByTime, ownerBlocks, useRunDelivery } from '../../transcript/owner.js';
+import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
 import { Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -161,6 +162,10 @@ export function ControllerChat({
   });
   const [text, setText] = useDraft(draftKey ?? null);
   const att = useComposerAttachments(draftKey ?? null);
+  // Messages waiting for the agent's turn (task VM-173): the composer says how many.
+  const queuedCount = queuedOf(
+    useRunDelivery(run?.id ?? '', !!run && LIVE_STATUSES.has(run.status)).data?.items,
+  ).length;
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
@@ -171,6 +176,7 @@ export function ControllerChat({
       att.clear();
       qc.setQueryData(queryKey, r);
       void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
+      void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
     },
   });
   const [confirmRefresh, setConfirmRefresh] = useState(false);
@@ -582,6 +588,7 @@ export function ControllerChat({
             {`↓ New messages (${scroll.unseen})`}
           </button>
         ) : null}
+        {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
         <Composer
           className="px-4 pt-3 pb-2"
           value={text}
@@ -595,10 +602,15 @@ export function ControllerChat({
           placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
           right={
             run ? (
-              <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
-                {run.model}
-                {run.effort ? <span className="max-md:hidden">{` · ${run.effort}`}</span> : null}
-              </ComposerChip>
+              <>
+                {queuedCount > 0 ? (
+                  <ComposerChip title="Messages waiting for the agent's turn to end">{`${queuedCount} queued`}</ComposerChip>
+                ) : null}
+                <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
+                  {run.model}
+                  {run.effort ? <span className="max-md:hidden">{` · ${run.effort}`}</span> : null}
+                </ComposerChip>
+              </>
             ) : null
           }
           error={say.error ? errorMessage(say.error) : doCompact.error ? errorMessage(doCompact.error) : null}
@@ -776,9 +788,15 @@ function ChatTranscript({
     queryFn: async () =>
       (await api.ops.listActivity({ query: { run: run.id, type: 'run.input', limit: 200 } })).items as ActivityEvent[],
   });
+  // Delivery state (task VM-173): queued messages wait in the Queued block, delivered ones sit where the agent got them.
+  const delivery = useRunDelivery(run.id, live);
   const blocks = useMemo(
-    () => withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [])), live),
-    [snap, inputs.data, live],
+    () =>
+      withCompactionState(
+        mergeByTime(buildBlocks(snap.items, snap.facts), ownerBlocks(inputs.data ?? [], delivery.data?.items)),
+        live,
+      ),
+    [snap, inputs.data, delivery.data, live],
   );
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).

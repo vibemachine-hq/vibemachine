@@ -111,6 +111,8 @@ export type Block =
       by: string | null;
       /** Images and files sent with the message (task 537). */
       attachments?: OwnerAttachment[];
+      /** A message the session never got (task VM-173): why (`cancelled`, `session ended`). */
+      dropped?: string;
     }
   | {
       type: 'session';

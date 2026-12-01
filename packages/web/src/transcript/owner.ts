@@ -4,27 +4,60 @@
  * Live tabs, e.g. after a takeover).
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent } from '@vibem/shared';
+import type { ActivityEvent, RunInputList, RunInputRecord } from '@vibem/shared';
 import { api } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
 import { attachmentsOf, type Block } from './model.js';
 
 export const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
 
-/** The owner's messages of a session (`run.input` activity, oldest first) as transcript blocks. */
-export function ownerBlocks(events: readonly Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'>[]): Block[] {
-  return [...events]
-    .sort((a, b) => a.ts.localeCompare(b.ts))
-    .map((e) => ({
+/**
+ * The owner's messages of a session (`run.input` activity) as transcript blocks, oldest first. With the delivery
+ * records (task VM-173): a message still queued is left out (the Queued block shows it), a delivered one sits where the
+ * agent got it (delivery time) with its final text, a dropped one keeps its place and is marked.
+ */
+export function ownerBlocks(
+  events: readonly Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'>[],
+  delivery?: readonly RunInputRecord[],
+): Block[] {
+  const byId = new Map((delivery ?? []).map((r) => [r.id, r]));
+  const out: Block[] = [];
+  for (const e of events) {
+    const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
+    const r = id ? byId.get(id) : undefined;
+    if (r?.state === 'queued') continue;
+    out.push({
       type: 'owner' as const,
       key: `input-${e.id}`,
       seq: 0,
-      at: e.ts,
+      at: r?.state === 'delivered' && r.delivered_at ? r.delivered_at : e.ts,
       action: 'message',
-      text: typeof e.data.text === 'string' ? e.data.text : '',
+      text: r ? r.text : typeof e.data.text === 'string' ? e.data.text : '',
       by: e.actor,
+      ...(r?.state === 'dropped' ? { dropped: r.drop_reason ?? 'not delivered' } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
-    }));
+    });
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+export const deliveryKey = (runId: string) => ['runs', runId, 'delivery'] as const;
+
+/**
+ * Delivery state of a session's messages (`GET /runs/:id/inputs`, task VM-172/173): refreshed by every `run.input*`
+ * event, and every few seconds while some are queued.
+ */
+export function useRunDelivery(runId: string, enabled = true) {
+  const qc = useQueryClient();
+  useEventListener((e) => {
+    if (e.type.startsWith('run.input')) void qc.invalidateQueries({ queryKey: deliveryKey(runId) });
+  });
+  return useQuery({
+    queryKey: deliveryKey(runId),
+    queryFn: () => api.ops.listRunInputs({ params: { id: runId } }) as Promise<RunInputList>,
+    enabled,
+    refetchInterval: (q) => (q.state.data?.items.some((i) => i.state === 'queued') ? 4000 : false),
+  });
 }
 
 /** Transcript blocks with the owner's messages placed before the first block that came after them. */
