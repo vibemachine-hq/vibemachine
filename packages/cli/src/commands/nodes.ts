@@ -1,5 +1,5 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
-import type { ApiToken, DevicePatch, Node, NodeSystemInfo } from '@vibem/shared';
+import type { ApiToken, DevicePatch, Node, NodeImagesStatus, NodeSystemInfo } from '@vibem/shared';
 import {
   formatNodeSetting,
   NODE_BUILTIN_MOUNTS,
@@ -17,6 +17,38 @@ import { follow } from './ops.js';
 
 /** Default `--wait` limit of `vibem node image build`: a cold build on a small board takes tens of minutes. */
 const IMAGE_BUILD_WAIT_S = 3600;
+
+/** `vibem node image ls` lines (task VM-279). */
+export function nodeImageLines(res: NodeImagesStatus): string[] {
+  const mb = (b: number | null) => (b === null ? '' : `${Math.round(b / 1_000_000)} MB`);
+  const out = res.configured
+    ? [
+        `${res.repository}:${res.version}  manifest ${res.manifest.state}${res.manifest.error ? `: ${oneLine(res.manifest.error, 160)}` : ''}`,
+      ]
+    : [`no usable registry (${res.reason}): ${oneLine(res.message ?? '', 200)} — vibemachine ${res.version}`];
+  for (const a of res.arches) {
+    const job = a.job;
+    out.push(
+      line(
+        a.arch,
+        a.state,
+        a.digest ? `${a.digest.slice(0, 19)}…` : '',
+        mb(a.size_bytes),
+        a.built_on ? `built on ${a.built_on}` : '',
+        a.error ? oneLine(a.error, 160) : '',
+        job && (a.state === 'building' || a.state === 'failed')
+          ? `job ${job.id}${job.node_name ? ` on ${job.node_name}` : ''}`
+          : '',
+        a.state === 'missing' || a.state === 'failed'
+          ? a.nodes.length
+            ? `build: vibem node image build ${a.nodes[0]!.name}`
+            : 'no node of this arch'
+          : '',
+      ),
+    );
+  }
+  return out;
+}
 
 /** The result lines of a finished `node.image_build` job (result shape: `NodeImageBuildResult` + node, registry). */
 export function imageBuildLines(result: Record<string, unknown> | null): string[] {
@@ -339,6 +371,15 @@ export const nodeCommands: Command[] = [
         for (const l of imageBuildLines(job.result)) ctx.out(l);
       }
       return code;
+    },
+  },
+  {
+    path: ['node', 'image', 'ls'],
+    summary:
+      'the node image of every architecture in the platform registry for this version: current, missing, building or failed (task VM-279)',
+    async run(ctx) {
+      const res = await ctx.call('getNodeImages', {});
+      ctx.print(res, () => nodeImageLines(res));
     },
   },
   {

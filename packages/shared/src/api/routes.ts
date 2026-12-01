@@ -119,7 +119,12 @@ import {
   MilestoneView,
 } from '../schemas/milestone.js';
 import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
-import { NodeImageBuildRequest, RegistryTestRequest, RegistryTestResult } from '../schemas/container-registry.js';
+import {
+  NodeImageBuildRequest,
+  NodeImagesStatus,
+  RegistryTestRequest,
+  RegistryTestResult,
+} from '../schemas/container-registry.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
 import {
   Node,
@@ -2777,6 +2782,17 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     body: RegistryTestRequest,
     response: RegistryTestResult,
+  },
+  getNodeImages: {
+    method: 'GET',
+    path: '/registry/node-images',
+    summary:
+      'The node image of every architecture (amd64, arm64 and those of joined nodes) for this version in the platform ' +
+      'registry: current, missing, building or failed, with the latest build job and the nodes that can build it ' +
+      '(task VM-279)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: NodeImagesStatus,
   },
   nodeDiskGc: {
     method: 'POST',

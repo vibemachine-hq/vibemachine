@@ -1,0 +1,178 @@
+// Node images in the registry (task VM-279): `GET /registry/node-images` combines a (fake) registry tag lookup with
+// the latest node.image_build job per architecture; credentials stay on the master.
+import { VERSION } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/fake.js';
+import { createLogger } from '../src/logger.js';
+import { Redactor } from '../src/redact.js';
+import { NODE_IMAGE_BUILD_JOB } from '../src/registry/node-image-build.js';
+import { TagLookupError, type RegistryTagLookup, type TagLookupInput } from '../src/registry/tags.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
+
+const WRITE = 'ghp_registryWriteToken-0123456789';
+const PULL = 'ghp_registryPullToken-0123456789';
+const REPO = 'registry.example.com/vibemachine-hq/vibemachine';
+
+describe('GET /registry/node-images (task VM-279)', () => {
+  let db: MasterDatabase;
+  let app: FastifyInstance;
+  let owner: string;
+  let tags: Map<string, { digest: string; size_bytes: number }>;
+  let calls: TagLookupInput[];
+  let fail: Error | null;
+
+  beforeEach(async () => {
+    db = memoryDb();
+    const tokens = new TokenService({ repos: db.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    const redactor = new Redactor();
+    tags = new Map();
+    calls = [];
+    fail = null;
+    const lookup: RegistryTagLookup = {
+      manifest: (input) => {
+        calls.push(input);
+        if (fail) return Promise.reject(fail);
+        return Promise.resolve(tags.get(input.tag) ?? null);
+      },
+    };
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: createLogger({ level: 'silent', redactor }),
+      redactor,
+      vault: new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 9), redactor }),
+      db,
+      tokens,
+      git: new FakeGitProvider(),
+      registryTags: lookup,
+    });
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    db.close();
+  });
+
+  const api = (method: string, url: string, payload?: unknown) =>
+    app.inject({
+      method: method as never,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${owner}` },
+      ...(payload !== undefined ? { payload: payload as never } : {}),
+    });
+  const configure = async (registry: Record<string, unknown> = {}) => {
+    const res = await api('PATCH', '/config', {
+      registry: {
+        kind: 'external',
+        url: 'https://registry.example.com',
+        namespace: 'vibemachine-hq',
+        username: 'vibem-bot',
+        secret: { value: WRITE },
+        ...registry,
+      },
+    });
+    expect(res.statusCode, res.body).toBe(200);
+  };
+  const job = (nodeId: string, status: string, result: Record<string, unknown> | null = null, error?: string) => {
+    const j = db.repos.jobs!.create({
+      kind: NODE_IMAGE_BUILD_JOB,
+      scope: 'node',
+      node_id: nodeId,
+      created_by: 'owner',
+    });
+    db.repos.jobs!.update(j.id, {
+      status: status as never,
+      result: result as never,
+      ...(error ? { error } : {}),
+      ...(status === 'succeeded' || status === 'failed' ? { ended_at: new Date().toISOString() } : {}),
+    });
+    return j.id;
+  };
+
+  it('not configured: the reason, both default architectures and no lookup', async () => {
+    const res = await api('GET', '/registry/node-images');
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({
+      configured: false,
+      reason: 'not_configured',
+      version: VERSION,
+      repository: null,
+      arches: [
+        { arch: 'amd64', state: 'unknown', image: null, job: null, nodes: [] },
+        { arch: 'arm64', state: 'unknown', image: null, job: null, nodes: [] },
+      ],
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it('current, missing, building and failed per architecture; joined nodes add their arch; the manifest tag', async () => {
+    await configure();
+    const pi = db.repos.nodes.create({ name: 'pi', arch: 'aarch64', vibem_version: VERSION });
+    const deck = db.repos.nodes.create({ name: 'deck', arch: 'x86_64', vibem_version: VERSION });
+    const rv = db.repos.nodes.create({ name: 'board', arch: 'riscv64', vibem_version: VERSION });
+    tags.set(`${VERSION}-arm64`, { digest: `sha256:${'b'.repeat(64)}`, size_bytes: 431_000_000 });
+    job(pi.id, 'succeeded', { image: `${REPO}:${VERSION}-arm64`, arch: 'arm64', node_name: 'pi' });
+    const failed = job(deck.id, 'failed', null, 'build_failed: RUN pnpm build exited 1');
+    const building = job(rv.id, 'running');
+
+    const body = (await api('GET', '/registry/node-images')).json();
+    expect(body).toMatchObject({
+      configured: true,
+      repository: REPO,
+      manifest: { image: `${REPO}:${VERSION}`, state: 'missing', error: null },
+    });
+    expect(body.arches.map((a: { arch: string }) => a.arch)).toEqual(['amd64', 'arm64', 'riscv64']);
+    const [amd, arm, risc] = body.arches;
+    expect(arm).toMatchObject({
+      state: 'current',
+      image: `${REPO}:${VERSION}-arm64`,
+      digest: `sha256:${'b'.repeat(64)}`,
+      size_bytes: 431_000_000,
+      built_on: 'pi',
+      nodes: [{ id: pi.id, name: 'pi' }],
+    });
+    expect(amd).toMatchObject({
+      state: 'failed',
+      digest: null,
+      job: { id: failed, status: 'failed', node_name: 'deck', error: 'build_failed: RUN pnpm build exited 1' },
+      nodes: [{ id: deck.id, name: 'deck' }],
+    });
+    expect(risc).toMatchObject({ state: 'building', job: { id: building, status: 'running', node_name: 'board' } });
+
+    // Reads with the pull secret when there is one (else the write token), host from the URL.
+    expect(calls[0]).toMatchObject({
+      origin: 'https://registry.example.com',
+      name: 'vibemachine-hq/vibemachine',
+      tag: VERSION,
+      username: 'vibem-bot',
+      password: WRITE,
+    });
+    await configure({ pull_secret: { value: PULL } });
+    calls = [];
+    await api('GET', '/registry/node-images');
+    expect(calls.every((c) => c.password === PULL)).toBe(true);
+    // Once amd64 is there too, and the manifest: all current.
+    tags.set(`${VERSION}-amd64`, { digest: `sha256:${'c'.repeat(64)}`, size_bytes: 1 });
+    tags.set(VERSION, { digest: `sha256:${'d'.repeat(64)}`, size_bytes: 0 });
+    const after = (await api('GET', '/registry/node-images')).json();
+    expect(after.manifest.state).toBe('current');
+    expect(after.arches[0]).toMatchObject({ arch: 'amd64', state: 'current', built_on: null });
+  });
+
+  it('a failing lookup: unknown with the error, never the token', async () => {
+    await configure();
+    fail = new TagLookupError('unauthorized', `the registry refused ${WRITE}`);
+    const res = await api('GET', '/registry/node-images');
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.manifest).toMatchObject({ state: 'unknown', error: 'the registry refused ***' });
+    expect(body.arches[1]).toMatchObject({ arch: 'arm64', state: 'unknown', error: 'the registry refused ***' });
+    expect(res.body).not.toContain(WRITE);
+  });
+});

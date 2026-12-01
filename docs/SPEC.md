@@ -2945,5 +2945,14 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   disabled with the reason in text when the node is offline, has not reported protocol 30+, has no reachable Docker or
   a Docker before 18.09 (no BuildKit), or a build of it is running. Other refusals are the route's 409, shown in the
   dialog.
+- **Node images status** (task VM-279, part 3 of VM-269): `GET /registry/node-images` — the master looks up
+  `<registry>/<ns>/vibemachine:<version>-<arch>` for amd64, arm64 and the architectures of joined nodes (aarch64 → arm64,
+  x86_64 → amd64) and the multi-arch `<version>` itself, over the registry's distribution API (`GET
+  /v2/<ns>/vibemachine/manifests/<tag>`, bearer-token or Basic auth with `registry.pull_secret`, else the write token,
+  else anonymous; credentials stay on the master and are masked in errors). Per architecture: `building` (a
+  `node.image_build` of a node of that architecture is queued or running) › `current` (digest, compressed size, the
+  node that built it) › `failed` (missing and the latest build failed; job link) › `missing` (with the nodes of that
+  architecture as build candidates); `unknown` with the error when the lookup failed. Settings › Registry shows it as
+  the **Node images** card (Build on <node> starts the VM-277 job); `vibem node image ls` prints it.
 - Images going through the registry (VM-208), the node image per architecture (VM-207) and the cleanup job and usage
   (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).

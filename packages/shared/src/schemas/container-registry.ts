@@ -110,3 +110,67 @@ export const NodeImageBuildResult = z.object({
   push_ms: z.int().min(0).nullable(),
 });
 export type NodeImageBuildResult = z.infer<typeof NodeImageBuildResult>;
+
+/** State of one node image tag in the registry (task VM-279). */
+export const NODE_IMAGE_STATES = ['current', 'missing', 'building', 'failed', 'unknown'] as const;
+export type NodeImageState = (typeof NODE_IMAGE_STATES)[number];
+
+/** The latest `node.image_build` job of an architecture (task VM-279). */
+export const NodeImageJobRef = z.object({
+  id: z.string(),
+  status: z.string(),
+  node_id: z.string().nullable(),
+  node_name: z.string().nullable(),
+  created_at: z.string(),
+  ended_at: z.string().nullable(),
+  error: z.string().nullable(),
+});
+export type NodeImageJobRef = z.infer<typeof NodeImageJobRef>;
+
+/**
+ * `GET /registry/node-images` (task VM-279, part 3 of VM-269): the node image of every architecture (amd64, arm64 and
+ * those of joined nodes) for this master's version, looked up in the platform registry, with the latest build job.
+ * `configured: false` (with the 409 reason of the setting) when there is no usable registry setting.
+ */
+export const NodeImagesStatus = named(
+  'NodeImagesStatus',
+  z.object({
+    configured: z.boolean(),
+    /** Why the setting is not usable (`not_configured`, `incomplete`, `no_gitea_provider`), null when configured. */
+    reason: z.string().nullable(),
+    message: z.string().nullable(),
+    version: z.string(),
+    /** `<registry>/<ns>/vibemachine`, null when not configured. */
+    repository: z.string().nullable(),
+    /** The multi-arch tag `<version>`: current, missing or unknown (lookup failed). */
+    manifest: z.object({
+      image: z.string().nullable(),
+      state: z.enum(NODE_IMAGE_STATES),
+      error: z.string().nullable(),
+    }),
+    arches: z.array(
+      z.object({
+        arch: z.string(),
+        /** `<repository>:<version>-<arch>`, null when not configured. */
+        image: z.string().nullable(),
+        /**
+         * current (the tag is in the registry) · building (a build job of a node of this arch is queued or running) ·
+         * failed (missing and the latest build failed) · missing · unknown (the lookup failed: `error`).
+         */
+        state: z.enum(NODE_IMAGE_STATES),
+        digest: z.string().nullable(),
+        /** Compressed size (config + layers) from the manifest; null when unknown. */
+        size_bytes: z.number().nullable(),
+        error: z.string().nullable(),
+        /** Node name of the latest successful build of this tag, null when unknown. */
+        built_on: z.string().nullable(),
+        built_at: z.string().nullable(),
+        /** The latest build job of a node of this architecture (any version), null without one. */
+        job: NodeImageJobRef.nullable(),
+        /** Joined nodes of this architecture (normalised: aarch64 → arm64, x86_64 → amd64): build candidates. */
+        nodes: z.array(z.object({ id: z.string(), name: z.string() })),
+      }),
+    ),
+  }),
+);
+export type NodeImagesStatus = z.infer<typeof NodeImagesStatus>;

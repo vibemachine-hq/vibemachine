@@ -17,7 +17,7 @@ import { freeTestPort } from '../../master/test/ports.js';
 import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
 import { runImageBuild, type ImageBuildDocker } from '../../node/src/image-build.js';
 import { main } from '../src/index.js';
-import { imageBuildLines } from '../src/commands/nodes.js';
+import { imageBuildLines, nodeImageLines } from '../src/commands/nodes.js';
 import { fakeIO } from './io.js';
 
 const TOKEN = 'ghp_registryWriteToken0123456789abcdef';
@@ -183,5 +183,60 @@ describe('imageBuildLines', () => {
     ).toEqual(['built  r/ns/vibemachine:1.0.0-amd64  build 61 s']);
     expect(imageBuildLines(null)).toEqual([]);
     expect(imageBuildLines({})).toEqual([]);
+  });
+});
+
+describe('nodeImageLines (task VM-279)', () => {
+  it('per architecture: state, digest, size, builder, the build hint; not configured', () => {
+    const base = {
+      configured: true,
+      reason: null,
+      message: null,
+      version: '0.5.0',
+      repository: 'r.example.com/ns/vibemachine',
+      manifest: { image: 'r.example.com/ns/vibemachine:0.5.0', state: 'missing' as const, error: null },
+    };
+    const arch = {
+      digest: null,
+      size_bytes: null,
+      error: null,
+      built_on: null,
+      built_at: null,
+      job: null,
+      nodes: [] as { id: string; name: string }[],
+    };
+    expect(
+      nodeImageLines({
+        ...base,
+        arches: [
+          { ...arch, arch: 'amd64', image: 'x', state: 'missing', nodes: [{ id: 'N2', name: 'deck' }] },
+          {
+            ...arch,
+            arch: 'arm64',
+            image: 'y',
+            state: 'current',
+            digest: `sha256:${'b'.repeat(64)}`,
+            size_bytes: 431_000_000,
+            built_on: 'pi',
+          },
+          { ...arch, arch: 'riscv64', image: 'z', state: 'missing' },
+        ],
+      }),
+    ).toEqual([
+      'r.example.com/ns/vibemachine:0.5.0  manifest missing',
+      'amd64  missing  build: vibem node image build deck',
+      'arm64  current  sha256:bbbbbbbbbbbb…  431 MB  built on pi',
+      'riscv64  missing  no node of this arch',
+    ]);
+    expect(
+      nodeImageLines({
+        ...base,
+        configured: false,
+        reason: 'not_configured',
+        message: 'no container registry is configured',
+        repository: null,
+        arches: [],
+      }),
+    ).toEqual(['no usable registry (not_configured): no container registry is configured — vibemachine 0.5.0']);
   });
 });

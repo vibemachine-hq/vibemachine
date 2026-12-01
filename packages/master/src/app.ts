@@ -29,6 +29,8 @@ import {
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-build.js';
+import { NodeImageStatus } from './registry/node-images.js';
+import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo } from './build-info.js';
@@ -306,6 +308,8 @@ export interface AppDeps {
   nixpkgsSource?: NixpkgsSource;
   /** DNS lookups of the preview Check DNS action (tests: a fake; task 271). */
   previewResolver?: DnsResolver;
+  /** Tag lookups in the container registry (tests: a fake; task VM-279); HTTP when omitted. */
+  registryTags?: RegistryTagLookup;
   /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
   scheduler?: boolean;
   /** Directory of the built web UI served outside `/api/` (task 60); `server.ts` finds it, none in tests. */
@@ -387,6 +391,7 @@ export async function buildApp({
   nixpkgsSource,
   nodeImageSource,
   previewResolver,
+  registryTags,
   scheduler: schedulerEnabled = false,
   webRoot = null,
   lsRemote,
@@ -2413,6 +2418,16 @@ export async function buildApp({
         });
         registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
+        // Node images per architecture in the registry (task VM-279).
+        const nodeImages = new NodeImageStatus({
+          registry: registryService,
+          lookup: registryTags ?? httpTagLookup(),
+          ...(secretVault ? { vault: secretVault } : {}),
+          nodes: { list: () => db.repos.nodes.list() },
+          jobs: db.repos.jobs ?? { list: () => [] },
+          version: () => loadBuildInfo().version ?? VERSION,
+        });
+        registerRoute(api, routes.getNodeImages, { repos: db.repos }, () => nodeImages.status());
         if (nodeService) {
           // Node image build job (task VM-277): build on a node, push to the registry.
           const sourceTarball = () => nodeSourceTarball(process.env);

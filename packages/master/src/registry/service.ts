@@ -82,6 +82,14 @@ export class RegistryService {
 
   /** Host, namespace and username of the effective setting (no credentials); 409 with a reason when incomplete. */
   location(project?: Project): Omit<RegistryTarget, 'secret'> & { secret: string | null; pullSecret: string | null } {
+    const { origin: _o, ...where } = this.locate(project);
+    return where;
+  }
+
+  /** {@link location} plus the registry's origin (`https://host[:port]`) for the master's own tag lookups (VM-279). */
+  locate(
+    project?: Project,
+  ): Omit<RegistryTarget, 'secret'> & { secret: string | null; pullSecret: string | null; origin: string } {
     const { registry: r, source } = this.effective(project);
     if (r.kind === 'none') {
       throw conflict(
@@ -90,6 +98,7 @@ export class RegistryService {
       );
     }
     let host: string;
+    let origin: string;
     let namespace: string | null;
     let username: string | null;
     let secret: string | null;
@@ -107,19 +116,21 @@ export class RegistryService {
         );
       }
       host = new URL(entry.url).host;
+      origin = new URL(entry.url).origin;
       namespace = r.namespace ?? entry.owner;
       username = r.username ?? entry.owner;
       secret = r.secret ?? entry.token_secret;
     } else {
       if (!r.url) throw conflict('registry.url is not set', 'incomplete');
       host = new URL(r.url).host;
+      origin = new URL(r.url).origin;
       namespace = r.namespace;
       username = r.username;
       secret = r.secret;
     }
     if (!namespace) throw conflict('registry.namespace is not set', 'incomplete');
     if (!username) throw conflict('registry.username is not set', 'incomplete');
-    return { kind: r.kind, source, registry: host, namespace, username, secret, pullSecret: r.pull_secret };
+    return { kind: r.kind, source, registry: host, namespace, username, secret, pullSecret: r.pull_secret, origin };
   }
 
   /** Login target of the effective setting; 409 with a reason when it cannot be tested. */
