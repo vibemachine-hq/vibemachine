@@ -1267,8 +1267,8 @@ event's `data.placement`.
   after every commit and before every long step (gate, builds, e2e, image builds): done with SHAs, left, how to
   verify, gate status. With less than `modes.<mode>.min_minutes_for_new_task` left (capped at a quarter of the limit;
   the owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
-  `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. Parts C–D (richer automatic
-  handoff, limit and config drift in the run view) are tasks VM-170–VM-171.
+  `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. The richer automatic handoff
+  is task VM-170 (above, §16 rules); limit and config drift in the run view is task VM-171.
   **Time-left warning** (task VM-169, part B): `run.start` carries `warn_before_minutes` (`modes.<mode>
   .warn_before_minutes`, at most a quarter of the limit; none for controller/chat or 0). The node arms it with the
   time-limit timer (an owner `time_limit` change re-arms both; a limit already closer warns at once; once per run) and
@@ -1740,7 +1740,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - Usage-limit text detection must not match the agent's own summary text.
 - Keep only the newest N transcripts per mode; delete provider session files the platform created.
 - Every run ends with a summary (`vibem summary`) and handoffs on the tasks it leaves unfinished; when it does not,
-  the master writes both from the run's transcript tail after the run, without a model call (task 54).
+  the master writes both from the run's transcript tail after the run, without a model call (task 54). The
+  automatic handoff (task VM-170) has the end reason, the run branch per repo, the run's commits that name the task
+  (SHA + subject; else the run's last 10), the files changed (the node's `run.exit` changed paths, else the files the
+  transcript shows edited), the gate state as far as the transcript tells (the last command running a `gate` script:
+  still running in the background, its completion status and exit code, or run in the foreground), the previous
+  handoff and the agent's last 5 messages.
 - A request never lives only in prose (task VM-158, owner 2026-11-30): runs cancel only duplicates a run of the project
   filed (`vibem task cancel <KEY> -m <why> --duplicate-of <KEY>`, VM-243); after a dev/test/merge/research run the
   master looks for a "Needs you" / "Needs the owner" / "Needs the controller" section in the run's own summary and in

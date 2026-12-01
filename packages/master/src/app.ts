@@ -1181,6 +1181,8 @@ export async function buildApp({
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
         ...(bus ? { events: bus } : {}),
+        // The node's changed paths of the run (task VM-170; the dispatcher exists further down).
+        changedPaths: (id: string) => runDispatcher?.takeChangedPaths(id),
       })
     : undefined;
   // Usage-limit policy (task 50): wait past max_hours / ask / owner-chosen fallback.

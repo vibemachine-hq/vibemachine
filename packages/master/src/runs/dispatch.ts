@@ -118,6 +118,16 @@ export const runGitTokenNames = (runId: string) => {
  * env (run token, account credential, vault secrets) is delivered by `secrets.request` (see {@link sessionEnv}).
  */
 export class NodeRunDispatcher implements RunDispatcher {
+  /** The changed paths of the last `run.exit` per run (task VM-170), taken by {@link takeChangedPaths}. */
+  private readonly exitPaths = new Map<string, Record<string, string[]>>();
+
+  /** The paths a run changed per repo (its node's `run.exit`), once; undefined when unknown. */
+  takeChangedPaths(runId: string): Record<string, string[]> | undefined {
+    const paths = this.exitPaths.get(runId);
+    this.exitPaths.delete(runId);
+    return paths;
+  }
+
   private readonly now: () => number;
   /** Git credentials per active run, handed out with the session env (memory only; dropped at the run's end). */
   private readonly gitEnv = new Map<string, Record<string, string>>();
@@ -420,6 +430,11 @@ export class NodeRunDispatcher implements RunDispatcher {
       return;
     }
     // Side runs (VM-112) may only change their mode's write_paths: anything else is refused — no merge, run failed.
+    // For the automatic handoff written when the run ends (task VM-170); read once, right after; bounded.
+    if (msg.changed_paths) {
+      this.exitPaths.set(run.id, msg.changed_paths);
+      if (this.exitPaths.size > 100) this.exitPaths.delete(this.exitPaths.keys().next().value!);
+    }
     const refused = this.pathGuard(run, msg);
     if (refused) {
       this.opts.runs.end(run, 'failed', refused, `node:${nodeId}`);

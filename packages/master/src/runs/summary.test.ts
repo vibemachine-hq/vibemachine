@@ -355,3 +355,101 @@ describe('post-run "Needs you" check (task VM-245)', () => {
     ).toEqual([]);
   });
 });
+
+describe('automatic handoff (task VM-170)', () => {
+  it('after a timeout: reason, branch, the commits naming the task, files, the gate state and the last 5 messages', () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Paging', status: 'in_progress' } as never);
+    const other = mdb.repos.tasks.create({ project_id: projectId, title: 'Other', status: 'in_progress' } as never);
+    const run = mkRun({
+      task_ids: [task.id, other.id],
+      started_at: at,
+      status: 'completed',
+      reason: 'timed out after 120 min',
+      branches: { workspace: 'vibem/run-01RUN' },
+      commits: [
+        { repo: 'workspace', sha: 'aaaaaaaaaaaa1', message: `feat(api): paging (${task.key})` },
+        { repo: 'workspace', sha: 'bbbbbbbbbbbb2', message: 'chore: format' },
+        { repo: 'workspace', sha: 'cccccccccccc3', message: `test(api): cursor edge cases (${task.key})` },
+      ],
+    });
+    transcript = [
+      {
+        seq: 1,
+        at,
+        line: '{}',
+        events: [
+          { kind: 'text', text: 'Message 1' },
+          { kind: 'tool', name: 'Edit', input: { file_path: 'packages/api/paging.ts' } },
+          { kind: 'tool', name: 'Write', input: { file_path: 'packages/api/paging.test.ts' } },
+          { kind: 'tool', name: 'Edit', input: { file_path: 'packages/api/paging.ts' } },
+          { kind: 'text', text: 'Message 2' },
+          { kind: 'text', text: 'Message 3' },
+          {
+            kind: 'tool',
+            name: 'Bash',
+            input: { command: 'scripts/gate.sh --fast > /tmp/gate.log 2>&1', run_in_background: true },
+          },
+          {
+            kind: 'background_task',
+            id: 'toolu_1',
+            status: 'running',
+            tool: 'Bash',
+            command: 'scripts/gate.sh --fast > /tmp/gate.log 2>&1',
+          },
+          { kind: 'text', text: 'Message 4' },
+          { kind: 'text', text: 'Message 5' },
+          { kind: 'text', text: 'Message 6: the gate is running in the background.' },
+        ],
+      },
+    ] as never;
+    const res = summaries.afterRun(run);
+    expect(res.handoffs.sort()).toEqual([task.key, other.key].sort());
+    const h = mdb.repos.tasks.get(task.id)!.handoff!;
+    expect(h).toContain(`Run ${run.id} (dev) ended completed (timed out after 120 min) without a handoff`);
+    expect(h).toContain('Branch: vibem/run-01RUN (workspace)');
+    expect(h).toContain(`Commits for ${task.key} (2 of 3 in the run):`);
+    expect(h).toContain(`- aaaaaaaa feat(api): paging (${task.key})`);
+    expect(h).toContain(`- cccccccc test(api): cursor edge cases (${task.key})`);
+    expect(h).not.toContain('chore: format');
+    expect(h).toContain('Files edited (transcript) (2): packages/api/paging.ts, packages/api/paging.test.ts');
+    expect(h).toContain(
+      'Gate: still running in the background when the run ended (`scripts/gate.sh --fast > /tmp/gate.log 2>&1`)',
+    );
+    expect(h).toContain('Last messages of the agent (oldest first):\n1. Message 2\n2. Message 3');
+    expect(h).toContain('5. Message 6: the gate is running in the background.');
+    expect(h).not.toContain('Message 1');
+    // A task no commit names: the run's commits.
+    expect(mdb.repos.tasks.get(other.id)!.handoff).toContain(`Commits: none names ${other.key}; the run's 3:`);
+  });
+
+  it("the node's changed paths win over the transcript; a finished gate with its exit code; no commits", () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'T', status: 'in_progress' } as never);
+    const run = mkRun({ task_ids: [task.id], started_at: at, status: 'failed', reason: 'crashed' });
+    const withPaths = new RunSummaries({
+      repos: mdb.repos,
+      memory: new MemoryService({ db: mdb }),
+      tasks,
+      transcriptTail: () =>
+        [
+          {
+            seq: 1,
+            at,
+            line: '{}',
+            events: [
+              { kind: 'tool', name: 'Edit', input: { file_path: 'x.ts' } },
+              { kind: 'background_task', id: 'g', status: 'running', command: 'bash scripts/gate.sh' },
+              { kind: 'background_task', id: 'g', status: 'failed', exitCode: 1 },
+            ],
+          },
+        ] as never,
+      changedPaths: () => ({ workspace: ['a.ts', 'b.ts'], internal: ['docs/c.md'] }),
+    });
+    withPaths.afterRun(run);
+    const h = mdb.repos.tasks.get(task.id)!.handoff!;
+    expect(h).toContain('Branch: vibem/run-');
+    expect(h).toContain('Commits: none.');
+    expect(h).toContain('Files changed (3): workspace: a.ts, workspace: b.ts, internal: docs/c.md');
+    expect(h).toContain('Gate: failed, exit 1 (`bash scripts/gate.sh`)');
+    expect(h).not.toContain('x.ts');
+  });
+});

@@ -1218,3 +1218,22 @@ describe('warnBefore (task VM-169)', () => {
     expect(warnBefore({ max_run_minutes: 2, warn_before_minutes: 15 })).toBe(0);
   });
 });
+
+describe('changed paths for the automatic handoff (task VM-170)', () => {
+  it('keeps the run.exit changed paths of an ending run for one read', () => {
+    const run = mkRun({ status: 'running', started_at: '2026-11-25T18:00:00.000Z' } as never);
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      exit_code: null,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T20:00:00.000Z',
+      outcome: 'stopped',
+      reason: 'timed out after 120 min',
+      changed_paths: { workspace: ['src/a.ts'] },
+    });
+    expect(dispatcher.takeChangedPaths(run.id)).toEqual({ workspace: ['src/a.ts'] });
+    expect(dispatcher.takeChangedPaths(run.id)).toBeUndefined();
+  });
+});

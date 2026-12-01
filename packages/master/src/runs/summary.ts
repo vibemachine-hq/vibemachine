@@ -28,6 +28,8 @@ export interface RunSummaryOptions {
   extraTags?: (run: Run) => string[];
   /** `inbox.created` of the "needs you" items (task VM-245). */
   events?: Pick<EventBus, 'publish'>;
+  /** The paths the run changed per repo, from the node's `run.exit` (task VM-170); unknown when absent. */
+  changedPaths?: (runId: string) => Record<string, string[]> | undefined;
 }
 
 /** Modes whose "Needs you" sections the master files when the run did not (task VM-245); chats talk to the owner. */
@@ -512,18 +514,27 @@ export class RunSummaries {
       if (e.actor === actor) touched.add(data.task.id);
     }
     const written: string[] = [];
+    let facts: RunFacts | undefined;
     for (const id of touched) {
       const task = this.opts.repos.tasks.get(id);
       if (!task || wroteHandoff.has(id) || !UNFINISHED.has(task.status)) continue;
-      const note =
-        `Run ${run.id} (${run.mode}) ended ${run.status}${run.reason ? ` (${run.reason})` : ''} without a handoff for ` +
-        `this task (written by VibeMachine).` +
-        (task.handoff ? `\n\nPrevious handoff:\n${task.handoff}` : '') +
-        (output ? `\n\nLast output of the run:\n${output}` : '');
-      this.opts.tasks.handoff(task, note, SYSTEM);
+      facts ??= this.runFacts(run);
+      this.opts.tasks.handoff(task, automaticHandoff(run, task, facts, output), SYSTEM);
       written.push(task.key);
     }
     return written;
+  }
+
+  /** What an automatic handoff reports beyond the run itself (task VM-170): files, gate, the agent's last messages. */
+  private runFacts(run: Run): RunFacts {
+    const events = (this.opts.transcriptTail?.(run.id, 1000) ?? []).flatMap((e) => e.events);
+    const changed = this.opts.changedPaths?.(run.id);
+    return {
+      changed: changed ?? null,
+      edited: editedFiles(events),
+      gate: gateState(events),
+      messages: lastMessages(events, HANDOFF_MESSAGES),
+    };
   }
 
   /** The final result text of the run, else its last assistant messages (≤ OUTPUT_MAX characters). */
@@ -545,6 +556,143 @@ export class RunSummaries {
     if (!project) throw HttpError.notFound('project not found');
     return project;
   }
+}
+
+/** Agent messages an automatic handoff quotes (task VM-170). */
+const HANDOFF_MESSAGES = 5;
+/** Characters of each quoted message, and the most files listed. */
+const HANDOFF_MESSAGE_MAX = 600;
+const HANDOFF_FILES = 30;
+
+export interface RunFacts {
+  /** repo → paths the run changed (the node's `run.exit`); null when unknown. */
+  changed: Record<string, string[]> | null;
+  /** Files the agent edited per the transcript (Edit/Write tool calls), newest last. */
+  edited: string[];
+  gate: string | null;
+  messages: string[];
+}
+
+/** Files of edit tool calls (`file_path`/`path`/`notebook_path` of Edit, MultiEdit, Write, NotebookEdit), unique. */
+export function editedFiles(events: readonly { kind: string; name?: unknown; input?: unknown }[]): string[] {
+  const out: string[] = [];
+  for (const ev of events) {
+    if (ev.kind !== 'tool' || typeof ev.name !== 'string' || !/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(ev.name))
+      continue;
+    const i = (ev.input ?? {}) as Record<string, unknown>;
+    const path = [i.file_path, i.notebook_path, i.path].find((p): p is string => typeof p === 'string' && !!p);
+    if (path && !out.includes(path)) out.push(path);
+  }
+  return out;
+}
+
+const GATE = /\bgate(?:\.sh)?\b/;
+
+/**
+ * The state of the project's quality gate as far as the transcript tells (task VM-170): the last command that ran a
+ * `gate` script — in the background with its status and exit code, or in the foreground (result not in the
+ * transcript). Null when the run never ran one.
+ */
+export function gateState(
+  events: readonly { kind: string; name?: unknown; input?: unknown; [k: string]: unknown }[],
+): string | null {
+  let state: string | null = null;
+  /** Background gate commands by task id (their completion events carry no command). */
+  const gates = new Map<string, string>();
+  for (const ev of events) {
+    if (ev.kind === 'tool' && ev.name === 'Bash') {
+      const input = (ev.input ?? {}) as { command?: unknown; run_in_background?: unknown };
+      const cmd = typeof input.command === 'string' ? input.command : '';
+      if (!GATE.test(cmd)) continue;
+      const shown = oneLine(cmd, 120);
+      state = input.run_in_background
+        ? `started in the background (\`${shown}\`), no result reported`
+        : `last run in the foreground (\`${shown}\`); its result is in the transcript, not summarised here`;
+    }
+    if (ev.kind === 'background_task' && typeof ev.id === 'string') {
+      const cmd = [ev.command, ev.description].find((c): c is string => typeof c === 'string' && GATE.test(c));
+      if (cmd) gates.set(ev.id, cmd);
+      const known = gates.get(ev.id);
+      if (!known) continue;
+      const shown = oneLine(known, 120);
+      const exit = typeof ev.exitCode === 'number' ? `, exit ${ev.exitCode}` : '';
+      state =
+        ev.status === 'started' || ev.status === 'running'
+          ? `still running in the background when the run ended (\`${shown}\`)`
+          : `${String(ev.status)}${exit} (\`${shown}\`)`;
+    }
+  }
+  return state;
+}
+
+/** The agent's last `n` text messages (oldest first), each clipped. */
+export function lastMessages(events: readonly { kind: string; text?: unknown }[], n: number): string[] {
+  return events
+    .filter((ev) => ev.kind === 'text' && typeof ev.text === 'string' && ev.text.trim())
+    .slice(-n)
+    .map((ev) => {
+      const t = (ev.text as string).trim();
+      return t.length > HANDOFF_MESSAGE_MAX ? `${t.slice(0, HANDOFF_MESSAGE_MAX - 1)}…` : t;
+    });
+}
+
+/**
+ * The automatic handoff of a task its run left without one (tasks 54, VM-170): end reason, the run branch, the
+ * run's commits that name the task, the files changed, the gate state and the agent's last messages.
+ */
+export function automaticHandoff(
+  run: Run,
+  task: Pick<Task, 'key' | 'handoff'>,
+  f: RunFacts,
+  output: string | null,
+): string {
+  const lines = [
+    `Run ${run.id} (${run.mode}) ended ${run.status}${run.reason ? ` (${run.reason})` : ''} without a handoff for ` +
+      `this task (written by VibeMachine).`,
+    '',
+  ];
+  const branches = Object.entries(run.branches ?? {});
+  lines.push(
+    `Branch: ${branches.length ? branches.map(([repo, b]) => `${b} (${repo})`).join(', ') : `vibem/run-${run.id} (not pushed)`}`,
+  );
+  const commits = run.commits ?? [];
+  const key = new RegExp(`(^|[^A-Za-z0-9-])${task.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9])`);
+  const mine = commits.filter((c) => c.message && key.test(c.message));
+  const shown = mine.length ? mine : commits;
+  lines.push(
+    commits.length === 0
+      ? 'Commits: none.'
+      : mine.length
+        ? `Commits for ${task.key} (${mine.length} of ${commits.length} in the run):`
+        : `Commits: none names ${task.key}; the run's ${commits.length}:`,
+    ...shown
+      .slice(-10)
+      .map(
+        (c) => `- ${c.sha.slice(0, 8)} ${oneLine(c.message ?? '', 140)}${branches.length > 1 ? ` (${c.repo})` : ''}`,
+      ),
+  );
+  const files = f.changed
+    ? Object.entries(f.changed).flatMap(([repo, paths]) =>
+        paths.map((p) => (Object.keys(f.changed!).length > 1 ? `${repo}: ${p}` : p)),
+      )
+    : f.edited;
+  if (files.length) {
+    lines.push(
+      `${f.changed ? 'Files changed' : 'Files edited (transcript)'} (${files.length}): ` +
+        files.slice(0, HANDOFF_FILES).join(', ') +
+        (files.length > HANDOFF_FILES ? `, … ${files.length - HANDOFF_FILES} more` : ''),
+    );
+  } else {
+    lines.push(f.changed ? 'Files changed: none.' : 'Files changed: unknown.');
+  }
+  lines.push(`Gate: ${f.gate ?? 'not run in this run (as far as the transcript shows).'}`);
+  if (task.handoff) lines.push('', `Previous handoff:\n${task.handoff}`);
+  if (f.messages.length) {
+    lines.push('', `Last messages of the agent (oldest first):`, ...f.messages.map((m, i) => `${i + 1}. ${m}`));
+  } else if (output) {
+    lines.push('', `Last output of the run:\n${output}`);
+  }
+  return lines.join('\n');
 }
 
 /** Owner messages, answers and items a controller refresh summary lists. */
