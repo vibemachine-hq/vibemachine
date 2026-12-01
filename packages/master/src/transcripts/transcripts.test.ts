@@ -215,3 +215,99 @@ describe('GET /runs/:id/transcript', () => {
     }
   });
 });
+
+describe('TranscriptService.activity: background tasks and wake-ups (task VM-240)', () => {
+  it('from the Claude fixture: running task + wake-up → waiting; the notification and the next turn clear it', async () => {
+    const { ClaudeCodeAdapter } = await import('@vibem/agent-adapters');
+    const { readFileSync } = await import('node:fs');
+    const lines = readFileSync(
+      join(import.meta.dirname, '..', '..', '..', 'agent-adapters', 'test', 'fixtures', 'claude', 'background.jsonl'),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean);
+    const adapter = new ClaudeCodeAdapter();
+    const { node, run } = fixture();
+    const store = new MemoryTranscriptStore();
+    const svc = new TranscriptService({ repos: db.repos, store });
+    const t0 = Date.parse('2026-12-01T10:00:00.000Z');
+    const entries: TranscriptEntry[] = lines.map((line, i) => ({
+      seq: i + 1,
+      at: new Date(t0 + i * 60_000).toISOString(),
+      line,
+      events: adapter.parse(line) as TranscriptEntry['events'],
+    }));
+    // Up to the first turn's result (line 7): the gate runs in the background, the wake-up is set, the session waits.
+    svc.ingest(node.id, run.id, entries.slice(0, 7));
+    const waiting = svc.activity(run.id);
+    expect(waiting.waiting).toBe(true);
+    expect(waiting.wake).toEqual({
+      at: new Date(t0 + 3 * 60_000 + 1500_000).toISOString(),
+      reason: 'waiting for the full gate',
+    });
+    expect(waiting.background).toEqual([
+      {
+        id: 'toolu_01Gate',
+        task_id: 'bzr7ncchj',
+        tool: 'Bash',
+        description: 'Run the full quality gate',
+        command: 'scripts/gate.sh > /tmp/gate.log 2>&1',
+        status: 'running',
+        started_at: new Date(t0 + 60_000).toISOString(),
+        ended_at: null,
+        exit_code: null,
+        output_path: expect.stringMatching(/bzr7ncchj\.output$/),
+        summary: null,
+      },
+    ]);
+    // The notification arrives (still between turns: the wake-up stands, nothing open is left).
+    svc.ingest(node.id, run.id, entries.slice(7, 8));
+    const notified = svc.activity(run.id);
+    expect(notified.background[0]).toMatchObject({
+      status: 'failed',
+      exit_code: 1,
+      ended_at: new Date(t0 + 7 * 60_000).toISOString(),
+    });
+    expect(notified.waiting).toBe(true);
+    // The next turn starts: the wake-up is spent, the session no longer waits; the finished task stays listed.
+    svc.ingest(node.id, run.id, entries.slice(8));
+    const next = svc.activity(run.id);
+    expect(next.wake).toBeNull();
+    expect(next.waiting).toBe(false);
+    expect(next.background.map((b) => b.status)).toEqual(['failed']);
+    // A fresh service (master restart) rebuilds the same from the store.
+    const again = new TranscriptService({ repos: db.repos, store }).activity(run.id);
+    expect(again).toEqual(next);
+  });
+
+  it('GET /runs/:id/activity: owner and the run itself; another run token is refused', async () => {
+    const app = await buildApp({ env: loadEnv({ VIBEM_DATA_DIR: tmp }), logger: pino({ level: 'silent' }), db });
+    try {
+      const { node, run } = fixture();
+      const owner = new TokenService({ repos: db.repos }).create({ scope: 'owner' }).secret;
+      const own = new TokenService({ repos: db.repos }).create({ scope: `run:${run.id}` }).secret;
+      const other = db.repos.runs.create({
+        project_id: run.project_id,
+        mode: 'dev',
+        node_id: node.id,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      });
+      const foreign = new TokenService({ repos: db.repos }).create({ scope: `run:${other.id}` }).secret;
+      const get = (token: string) =>
+        app.inject({
+          method: 'GET',
+          url: `/api/v1/runs/${run.id}/activity`,
+          headers: { authorization: `Bearer ${token}` },
+        });
+      const res = await get(owner);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({ run_id: run.id, background: [], wake: null, waiting: false });
+      expect((await get(own)).statusCode).toBe(200);
+      expect((await get(foreign)).statusCode).toBe(403);
+    } finally {
+      await app.close();
+    }
+  });
+});

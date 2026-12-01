@@ -5,7 +5,14 @@
  * its spool. Entries are redacted before they are stored. The first `session` event sets the run's `session_ref`
  * (provider session id for resume); every stored batch is published as an ephemeral `run.event` for live views.
  */
-import type { AgentEvent, Run, RunTranscript, TranscriptEntry } from '@vibem/shared';
+import type {
+  AgentEvent,
+  Run,
+  RunAgentActivity,
+  RunBackgroundTask,
+  RunTranscript,
+  TranscriptEntry,
+} from '@vibem/shared';
 import type { EventBus } from '../events/bus.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -30,19 +37,32 @@ export type TranscriptFormat = 'normalized' | 'raw';
 
 export type TranscriptPage = RunTranscript;
 
-/** What the transcript says the agent is doing (run monitor, task 183). */
-export interface RunActivity {
-  last_tool: { name: string; at: string } | null;
+/** What the transcript says the agent is doing (run monitor, task 183; background tasks and wake-ups, task VM-240). */
+export type RunActivity = RunAgentActivity;
+
+/** Finished background tasks kept in the activity (the most recent ones). */
+const FINISHED_KEPT = 10;
+
+/** The activity plus what tracking needs (the store position, the turn state, every background task by id). */
+interface Tracked {
+  seq: number;
+  last_tool: RunActivity['last_tool'];
   subagent_calls: number;
   last_event_at: string | null;
+  tasks: Map<string, RunBackgroundTask>;
+  wake: RunActivity['wake'];
+  /** The session's last turn ended (a `result`) and no later turn started yet. */
+  turnEnded: boolean;
 }
+
+const OPEN_TASK = new Set(['started', 'running']);
 
 /** Tool names that start a subagent (Claude `Task`/`Agent`). */
 const SUBAGENT_TOOLS = new Set(['Task', 'Agent']);
 
 export class TranscriptService {
   /** Per run, the activity up to `seq` (built lazily from the store, then kept current by `ingest`). */
-  private readonly activities = new Map<string, RunActivity & { seq: number }>();
+  private readonly activities = new Map<string, Tracked>();
 
   constructor(private readonly opts: TranscriptServiceOptions) {}
 
@@ -51,7 +71,15 @@ export class TranscriptService {
     const last = this.opts.store.lastSeq(runId);
     let a = this.activities.get(runId);
     if (!a) {
-      a = { last_tool: null, subagent_calls: 0, last_event_at: null, seq: 0 };
+      a = {
+        last_tool: null,
+        subagent_calls: 0,
+        last_event_at: null,
+        seq: 0,
+        tasks: new Map(),
+        wake: null,
+        turnEnded: false,
+      };
       this.activities.set(runId, a);
     }
     // Catch up from the store (first call after a master start, or entries this process did not see).
@@ -60,18 +88,76 @@ export class TranscriptService {
       if (batch.length === 0) break;
       for (const e of batch) this.track(a, e);
     }
-    const { seq: _seq, ...activity } = a;
-    return activity;
+    const all = [...a.tasks.values()];
+    const open = all.filter((t) => OPEN_TASK.has(t.status));
+    const finished = all
+      .filter((t) => !OPEN_TASK.has(t.status))
+      .sort((x, y) => (y.ended_at ?? '').localeCompare(x.ended_at ?? ''))
+      .slice(0, FINISHED_KEPT);
+    return {
+      last_tool: a.last_tool,
+      subagent_calls: a.subagent_calls,
+      last_event_at: a.last_event_at,
+      background: [...open, ...finished],
+      wake: a.wake,
+      waiting: a.turnEnded && (a.wake !== null || open.length > 0),
+    };
   }
 
-  private track(a: RunActivity & { seq: number }, e: TranscriptEntry): void {
+  private track(a: Tracked, e: TranscriptEntry): void {
     a.seq = e.seq;
     if (e.events.length > 0) a.last_event_at = e.at;
-    for (const ev of e.events) {
-      if (ev.kind !== 'tool') continue;
-      const name = typeof ev.name === 'string' ? ev.name : '?';
-      a.last_tool = { name, at: e.at };
-      if (SUBAGENT_TOOLS.has(name)) a.subagent_calls++;
+    for (const raw of e.events) {
+      const ev = raw as { kind: string; [k: string]: unknown };
+      const str = (k: string) => (typeof ev[k] === 'string' ? (ev[k] as string) : null);
+      // The next turn started (its first text or tool call after a result): the wake-up it waited for is spent.
+      if ((ev.kind === 'text' || ev.kind === 'tool') && a.turnEnded) {
+        a.turnEnded = false;
+        a.wake = null;
+      }
+      if (ev.kind === 'result') a.turnEnded = true;
+      else if (ev.kind === 'tool') {
+        const name = str('name') ?? '?';
+        a.last_tool = { name, at: e.at };
+        if (SUBAGENT_TOOLS.has(name)) a.subagent_calls++;
+      } else if (ev.kind === 'wakeup_scheduled') {
+        const delay = typeof ev.delaySeconds === 'number' ? ev.delaySeconds : null;
+        a.wake =
+          delay === null
+            ? null
+            : { at: new Date(Date.parse(e.at) + delay * 1000).toISOString(), reason: str('reason') };
+      } else if (ev.kind === 'background_task') {
+        const id = str('id');
+        if (!id) continue;
+        const status = str('status') as RunBackgroundTask['status'] | null;
+        const prev = a.tasks.get(id);
+        const task: RunBackgroundTask = prev ?? {
+          id,
+          task_id: null,
+          tool: null,
+          description: null,
+          command: null,
+          status: 'started',
+          started_at: e.at,
+          ended_at: null,
+          exit_code: null,
+          output_path: null,
+          summary: null,
+        };
+        task.task_id = str('taskId') ?? task.task_id;
+        task.tool = str('tool') ?? task.tool;
+        task.description = str('description') ?? task.description;
+        task.command = str('command') ?? task.command;
+        task.output_path = str('outputPath') ?? task.output_path;
+        task.summary = str('summary') ?? task.summary;
+        if (typeof ev.exitCode === 'number') task.exit_code = ev.exitCode;
+        if (status && ['started', 'running', 'completed', 'failed', 'killed'].includes(status)) {
+          // A late `running` (the CLI's answer) never reopens a finished task.
+          if (!(status === 'running' && !OPEN_TASK.has(task.status))) task.status = status;
+          if (!OPEN_TASK.has(status)) task.ended_at = e.at;
+        }
+        a.tasks.set(id, task);
+      }
     }
   }
 

@@ -8,7 +8,15 @@
  * that are errors (an error result or an assistant error message), never in the agent's own prose. A limit may be
  * reported by more than one line of the same turn; consumers treat `limit` events as idempotent.
  */
-import type { AgentCommand, AgentEvent, AgentImage, AgentRunSpec, AgentUsage, ProviderAdapter } from '@vibem/shared';
+import type {
+  AgentCommand,
+  AgentEvent,
+  AgentImage,
+  AgentRunSpec,
+  AgentUsage,
+  BackgroundTaskStatus,
+  ProviderAdapter,
+} from '@vibem/shared';
 import { isAuthFailure, limitFromText } from './limits.js';
 
 export const CLAUDE_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -97,9 +105,14 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         return this.rateLimit(ev);
       case 'result':
         return this.result(ev);
-      default:
-        // user (tool results echoed back), stream_event (partials), control messages: nothing to normalise.
+      case 'user':
+        return [...backgroundResults(ev), ...taskNotifications(ev)];
+      case 'stream_event':
+        // Partial messages: nothing to normalise.
         return [];
+      default:
+        // Other CLI messages (queued commands, control messages): only background-task completions (task VM-240).
+        return taskNotifications(ev);
     }
   }
 
@@ -129,7 +142,8 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         return [{ kind: 'compaction', trigger, ...(pre !== null ? { preTokens: pre } : {}) }];
       }
       default:
-        return [];
+        // A queued background-task notification (task VM-240), whatever system message carries it.
+        return taskNotifications(ev);
     }
   }
 
@@ -155,6 +169,7 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
       if (c?.type === 'text' && typeof c.text === 'string' && c.text.trim()) out.push({ kind: 'text', text: c.text });
       else if (c?.type === 'tool_use' && typeof c.name === 'string') {
         out.push({ kind: 'tool', name: c.name, input: c.input });
+        out.push(...backgroundCall(c.name, typeof c.id === 'string' ? c.id : null, obj(c.input)));
       }
     }
     // The session's current context (task VM-78): this call's prompt (uncached + cache read + cache write) and its
@@ -288,6 +303,129 @@ function windowOf(ev: Json): AgentEvent[] {
     if (!best || out > best.out) best = { model, out, window };
   }
   return best ? [{ kind: 'context', window: best.window, model: best.model }] : [];
+}
+
+/** Tools whose call runs in the background (task VM-240): Monitor always, Bash and Agent/Task with `run_in_background`. */
+function backgroundCall(name: string, id: string | null, input: Json | null): AgentEvent[] {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.slice(0, 2000) : undefined);
+  if (name === 'ScheduleWakeup') {
+    if (input?.stop === true) return [{ kind: 'wakeup_scheduled', delaySeconds: null }];
+    const delay = typeof input?.delaySeconds === 'number' ? input.delaySeconds : null;
+    if (delay === null || !Number.isFinite(delay)) return [];
+    const reason = str(input?.reason);
+    return [{ kind: 'wakeup_scheduled', delaySeconds: Math.max(0, Math.round(delay)), ...(reason ? { reason } : {}) }];
+  }
+  const background =
+    name === 'Monitor' ||
+    ((name === 'Bash' || name === 'Agent' || name === 'Task') && input?.run_in_background === true);
+  if (!background || !id) return [];
+  const description = str(input?.description);
+  const command = str(input?.command) ?? str(input?.prompt);
+  return [
+    {
+      kind: 'background_task',
+      id,
+      status: 'started',
+      tool: name,
+      ...(description ? { description } : {}),
+      ...(command ? { command } : {}),
+    },
+  ];
+}
+
+/** "Command running in background with ID: X. Output is being written to: P." (Claude Code 2.x tool results). */
+const BACKGROUND_ID = /running in (?:the )?background with ID:\s*([\w-]+)/i;
+const BACKGROUND_OUTPUT = /Output is being written to:\s*(\S+?)\.?(?:\s|$)/i;
+
+/** Tool results that say a call went to the background: its task id and output file (task VM-240). */
+function backgroundResults(ev: Json): AgentEvent[] {
+  const content = obj(ev.message)?.content;
+  if (!Array.isArray(content)) return [];
+  const out: AgentEvent[] = [];
+  for (const raw of content) {
+    const c = obj(raw);
+    if (c?.type !== 'tool_result' || typeof c.tool_use_id !== 'string') continue;
+    const text = typeof c.content === 'string' ? c.content : textOf(c.content);
+    const id = BACKGROUND_ID.exec(text)?.[1];
+    if (!id) continue;
+    const path = BACKGROUND_OUTPUT.exec(text)?.[1];
+    out.push({
+      kind: 'background_task',
+      id: c.tool_use_id,
+      status: 'running',
+      taskId: id,
+      ...(path ? { outputPath: path } : {}),
+    });
+  }
+  return out;
+}
+
+function textOf(v: unknown): string {
+  if (!Array.isArray(v)) return '';
+  return v
+    .map(obj)
+    .filter((c) => c?.type === 'text' && typeof c.text === 'string')
+    .map((c) => c!.text as string)
+    .join('\n');
+}
+
+const NOTIFICATION = /<task-notification>([\s\S]*?)<\/task-notification>/g;
+const TAG = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`);
+const XML_ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" };
+const unescapeXml = (s: string) => s.replace(/&(?:amp|lt|gt|quot|#39);/g, (m) => XML_ENTITIES[m] ?? m);
+
+/**
+ * Completion notifications of background tasks (task VM-240): Claude Code delivers `<task-notification>` blocks
+ * (`task-id`, `tool-use-id`, `status`, `summary` ending in `(exit code N)`, `output-file`) to the session as a queued
+ * message; whatever message carries them (user, system, queued command), every string of the line is searched. Never
+ * the agent's own text (assistant messages are not passed here).
+ */
+function taskNotifications(ev: Json): AgentEvent[] {
+  const strings: string[] = [];
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 8) return;
+    if (typeof v === 'string') {
+      if (v.includes('<task-notification>')) strings.push(v);
+    } else if (Array.isArray(v)) for (const x of v) walk(x, depth + 1);
+    else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x, depth + 1);
+  };
+  walk(ev, 0);
+  const out: AgentEvent[] = [];
+  const seen = new Set<string>();
+  for (const s of strings) {
+    for (const m of s.matchAll(NOTIFICATION)) {
+      const body = m[1] ?? '';
+      const get = (tag: string) => {
+        const v = TAG(tag).exec(body)?.[1]?.trim();
+        return v ? unescapeXml(v) : undefined;
+      };
+      const taskId = get('task-id');
+      const id = get('tool-use-id') ?? taskId;
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const summary = get('summary');
+      const code = summary ? /exit code (-?\d+)/i.exec(summary)?.[1] : undefined;
+      const exitCode = code !== undefined ? Number(code) : undefined;
+      const raw = (get('status') ?? 'completed').toLowerCase();
+      const status: BackgroundTaskStatus =
+        raw === 'killed' || raw === 'stopped' || raw === 'cancelled'
+          ? 'killed'
+          : raw === 'failed' || raw === 'error' || (exitCode !== undefined && exitCode !== 0)
+            ? 'failed'
+            : 'completed';
+      const outputPath = get('output-file');
+      out.push({
+        kind: 'background_task',
+        id,
+        status,
+        ...(taskId ? { taskId } : {}),
+        ...(outputPath ? { outputPath } : {}),
+        ...(exitCode !== undefined ? { exitCode } : {}),
+        ...(summary ? { summary: summary.slice(0, 2000) } : {}),
+      });
+    }
+  }
+  return out;
 }
 
 function parseJson(line: string): Json | null {

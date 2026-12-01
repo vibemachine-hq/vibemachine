@@ -175,6 +175,7 @@ import {
   RunStatsQuery,
   RunControlAction,
   RunPushResult,
+  RunActivityView,
   RunMonitor,
   RunCompactRequest,
   RunInputRequest,
@@ -1631,6 +1632,19 @@ export const routes = defineRoutes({
     params: IdParams,
     query: RunLogQuery,
     response: RunLog,
+  },
+  getRunActivity: {
+    method: 'GET',
+    path: '/runs/:id/activity',
+    summary:
+      "What the run's session is doing from its transcript alone (task VM-240): last tool call, subagent calls, " +
+      'background tasks (Claude `run_in_background` Bash/Agent, Monitor; status, exit code, output file), the wake-up it ' +
+      'scheduled (`ScheduleWakeup`, cleared when the next turn starts) and whether it waits between turns. Any run; ' +
+      'run tokens: their own run',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: RunActivityView,
   },
   getRunMonitor: {
     method: 'GET',

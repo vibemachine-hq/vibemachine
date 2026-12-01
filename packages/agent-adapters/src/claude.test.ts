@@ -329,3 +329,101 @@ describe('resetFromText', () => {
     expect(resetFromText(text, now)).toBeUndefined();
   });
 });
+
+describe('ClaudeCodeAdapter.parse (background tasks and wake-ups, task VM-240)', () => {
+  it('a background Bash call: started, running with task id and output file, failed with the exit code', () => {
+    const events = parseAll(fixture('background'));
+    const bg = ofKind(events, 'background_task');
+    expect(bg).toEqual([
+      {
+        kind: 'background_task',
+        id: 'toolu_01Gate',
+        status: 'started',
+        tool: 'Bash',
+        description: 'Run the full quality gate',
+        command: 'scripts/gate.sh > /tmp/gate.log 2>&1',
+      },
+      {
+        kind: 'background_task',
+        id: 'toolu_01Gate',
+        status: 'running',
+        taskId: 'bzr7ncchj',
+        outputPath: expect.stringMatching(/\/tasks\/bzr7ncchj\.output$/),
+      },
+      {
+        kind: 'background_task',
+        id: 'toolu_01Gate',
+        status: 'failed',
+        taskId: 'bzr7ncchj',
+        outputPath: expect.stringMatching(/\/tasks\/bzr7ncchj\.output$/),
+        exitCode: 1,
+        summary: 'Background command "scripts/gate.sh > /tmp/gate.log 2>&1" completed (exit code 1)',
+      },
+    ]);
+    // The wake-up, and the order around the turns: the notification starts the next turn.
+    expect(ofKind(events, 'wakeup_scheduled')).toEqual([
+      { kind: 'wakeup_scheduled', delaySeconds: 1500, reason: 'waiting for the full gate' },
+    ]);
+    expect(events.map((e) => e.kind).filter((k) => !['context', 'usage', 'session'].includes(k))).toEqual([
+      'tool',
+      'background_task',
+      'background_task',
+      'tool',
+      'wakeup_scheduled',
+      'text',
+      'result',
+      'background_task',
+      'text',
+      'result',
+    ]);
+  });
+
+  it('completed with exit 0, killed, a notification in any message type; never from the agent text; cancel and Monitor', () => {
+    const note = (status: string, summary: string) =>
+      `<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>toolu_X</tool-use-id>\n<status>${status}</status>\n<summary>${summary}</summary>\n</task-notification>`;
+    expect(
+      adapter.parse(
+        JSON.stringify({ type: 'system', subtype: 'queued_command', prompt: note('completed', 'done (exit code 0)') }),
+      ),
+    ).toEqual([
+      {
+        kind: 'background_task',
+        id: 'toolu_X',
+        status: 'completed',
+        taskId: 't1',
+        exitCode: 0,
+        summary: 'done (exit code 0)',
+      },
+    ]);
+    expect(
+      adapter.parse(JSON.stringify({ type: 'user', message: { role: 'user', content: note('killed', 'stopped') } })),
+    ).toEqual([{ kind: 'background_task', id: 'toolu_X', status: 'killed', taskId: 't1', summary: 'stopped' }]);
+    const assistant = {
+      type: 'assistant',
+      message: { role: 'assistant', content: [{ type: 'text', text: note('completed', 'quoted by the agent') }] },
+    };
+    expect(ofKind(adapter.parse(JSON.stringify(assistant)), 'background_task')).toEqual([]);
+    const call = (name: string, input: unknown) =>
+      adapter.parse(
+        JSON.stringify({
+          type: 'assistant',
+          message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_Y', name, input }] },
+        }),
+      );
+    expect(ofKind(call('ScheduleWakeup', { stop: true }), 'wakeup_scheduled')).toEqual([
+      { kind: 'wakeup_scheduled', delaySeconds: null },
+    ]);
+    expect(ofKind(call('Monitor', { command: 'tail -f log', description: 'watch' }), 'background_task')).toEqual([
+      {
+        kind: 'background_task',
+        id: 'toolu_Y',
+        status: 'started',
+        tool: 'Monitor',
+        description: 'watch',
+        command: 'tail -f log',
+      },
+    ]);
+    // A foreground Bash call is no background task.
+    expect(ofKind(call('Bash', { command: 'ls' }), 'background_task')).toEqual([]);
+  });
+});

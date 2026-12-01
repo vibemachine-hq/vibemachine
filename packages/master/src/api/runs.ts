@@ -211,6 +211,15 @@ export function registerRunRoutes(
       return runs.push(runs.load(params.id), actorOf(principal));
     });
   }
+  registerRoute(api, routes.getRunActivity, deps, ({ params, principal }) => {
+    // A run token reads only its own run (task VM-240).
+    if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {
+      throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
+    }
+    const run = deps.repos.runs.get(params.id);
+    if (!run) throw HttpError.notFound('run not found');
+    return { run_id: run.id, status: run.status, ...transcripts.activity(run.id) };
+  });
   registerRoute(api, routes.getRunMonitor, deps, ({ params }) => {
     if (!nodes) throw new HttpError(503, 'unavailable', 'this master has no nodes');
     return runMonitor(deps.repos, nodes, transcripts, params.id, previewSuffix);

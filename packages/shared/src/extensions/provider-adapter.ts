@@ -120,7 +120,34 @@ export type AgentEvent =
    * The owner (or a controller) acted on the running session (task 316): a steer message, or a manual control action
    * (pause, kill, limits, …). Written by the node into the run's transcript, not parsed from provider output.
    */
-  | { kind: 'owner'; action: string; text: string; by?: string };
+  | { kind: 'owner'; action: string; text: string; by?: string }
+  /**
+   * Background work the session started (task VM-240; Claude: Bash/Agent with `run_in_background`, Monitor). `id` = the
+   * starting tool call's id (the notification names it too); `started` at the call, `running` once the CLI answered with
+   * its task id and output file, then `completed`/`failed`/`killed` from the completion notification (`exitCode` of a
+   * shell command when known). Providers without background work never emit it.
+   */
+  | {
+      kind: 'background_task';
+      id: string;
+      status: BackgroundTaskStatus;
+      tool?: string;
+      taskId?: string;
+      description?: string;
+      command?: string;
+      outputPath?: string;
+      exitCode?: number;
+      summary?: string;
+    }
+  /**
+   * The session scheduled its own wake-up (task VM-240; Claude `ScheduleWakeup`): it ends the turn and the CLI starts
+   * the next one after `delaySeconds`. `delaySeconds: null` = the wake-up was cancelled.
+   */
+  | { kind: 'wakeup_scheduled'; delaySeconds: number | null; reason?: string };
+
+/** States of a session's background task (task VM-240). */
+export const BACKGROUND_TASK_STATUSES = ['started', 'running', 'completed', 'failed', 'killed'] as const;
+export type BackgroundTaskStatus = (typeof BACKGROUND_TASK_STATUSES)[number];
 
 export interface ProviderAdapter extends Extension<ProviderAdapterCapabilities> {
   /** Provider id (`claude`, `codex`, `fake`). */

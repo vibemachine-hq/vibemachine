@@ -2083,6 +2083,15 @@ The owner can see **everything a run has started right now** and control it by h
   memory/PIDs and the run's child containers from the Engine API. Processes re-parented to the container's init
   (other than the agent CLI) are flagged `background`. The master adds the last tool call and subagent (`Task`/`Agent`)
   calls from the transcript and preview links for ports in `preview.ports`: `GET /runs/:id/monitor`, `vibem run top`.
+  **Background tasks and wake-ups (task VM-240, owner 2026-11-30):** the Claude adapter normalises background work —
+  `Bash`/`Agent` calls with `run_in_background` and `Monitor` (`background_task {id = the call's id, status started →
+  running (the CLI's task id and output file) → completed|failed|killed (from the `<task-notification>` the CLI
+  delivers; exit code from its summary)}`) — and `ScheduleWakeup` (`wakeup_scheduled {delaySeconds, reason}`, null =
+  cancelled); Codex has no such events and gets none. The transcript service derives the session's activity: background
+  tasks (open first, then the 10 most recently finished), the wake-up (`at` = the call's time + delay; cleared when the
+  next turn starts) and `waiting` (the turn ended and a wake-up or an open background task is pending) — in the monitor's
+  `agent` and, without asking the node, `GET /runs/:id/activity` (any run; run tokens: their own). CLI (VM-241) and web
+  UI (VM-242) show them.
   Not yet: pushing snapshots as live events (the UI polls; M4), browser sessions (§14.1), open files and disk written
   per process.
 - Implemented (task 184, manual control): `POST /runs/:id/control` (owner + controllers) → node protocol 12

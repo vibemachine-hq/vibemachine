@@ -731,6 +731,51 @@ export const RunMonitorSnapshot = named(
 );
 export type RunMonitorSnapshot = z.infer<typeof RunMonitorSnapshot>;
 
+/** A background task of the run's session (task VM-240): from the transcript's `background_task` events. */
+export const RunBackgroundTask = named(
+  'RunBackgroundTask',
+  z.object({
+    /** The starting tool call's id. */
+    id: z.string(),
+    /** The CLI's task id once it answered (Claude: the id in "running in background with ID …"). */
+    task_id: z.string().nullable(),
+    /** The starting tool (`Bash`, `Monitor`, `Agent`). */
+    tool: z.string().nullable(),
+    description: z.string().nullable(),
+    command: z.string().nullable(),
+    status: z.enum(['started', 'running', 'completed', 'failed', 'killed']),
+    started_at: Timestamp,
+    ended_at: Timestamp.nullable(),
+    exit_code: z.int().nullable(),
+    output_path: z.string().nullable(),
+    summary: z.string().nullable(),
+  }),
+);
+export type RunBackgroundTask = z.infer<typeof RunBackgroundTask>;
+
+/** What the transcript says the run's session is doing (run monitor task 183; background and wake-ups task VM-240). */
+export const RunAgentActivity = named(
+  'RunAgentActivity',
+  z.object({
+    /** The last tool call in the transcript (the one running, or the last finished one). */
+    last_tool: z.object({ name: z.string(), at: Timestamp }).nullable(),
+    /** Subagent (Task/Agent tool) calls so far. */
+    subagent_calls: z.int(),
+    last_event_at: Timestamp.nullable(),
+    /** Background tasks: open ones first (oldest first), then the 10 most recently finished. */
+    background: z.array(RunBackgroundTask),
+    /** The wake-up the session scheduled (cleared when the next turn starts or it is cancelled). */
+    wake: z.object({ at: Timestamp, reason: z.string().nullable() }).nullable(),
+    /** The session ended its turn and waits for its wake-up or a background task (between turns). */
+    waiting: z.boolean(),
+  }),
+);
+export type RunAgentActivity = z.infer<typeof RunAgentActivity>;
+
+/** `GET /runs/:id/activity` (task VM-240): the session's activity without asking the node. */
+export const RunActivityView = named('RunActivityView', RunAgentActivity.extend({ run_id: Ulid, status: RunStatus }));
+export type RunActivityView = z.infer<typeof RunActivityView>;
+
 /** `GET /runs/:id/monitor`: the node's snapshot plus what the transcript says the agent is doing. */
 export const RunMonitor = named(
   'RunMonitor',
@@ -738,13 +783,7 @@ export const RunMonitor = named(
     node_id: Ulid,
     node_name: z.string(),
     status: RunStatus,
-    agent: z.object({
-      /** The last tool call in the transcript (the one running, or the last finished one). */
-      last_tool: z.object({ name: z.string(), at: Timestamp }).nullable(),
-      /** Subagent (Task/Agent tool) calls so far. */
-      subagent_calls: z.int(),
-      last_event_at: Timestamp.nullable(),
-    }),
+    agent: RunAgentActivity,
     /**
      * Preview links of `ports` allowed by the project's `preview.ports` (§17.10): `origin` = `path` is the
      * `preview-open` link to the run's own origin (task 271/294); `path` = the sandboxed path mode (`preview.host: off`).

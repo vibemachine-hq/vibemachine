@@ -58,7 +58,14 @@ const monitor = {
   node_id: '01JNODE0000000000000000001',
   node_name: 'pi',
   status: 'running',
-  agent: { last_tool: { name: 'Bash', at: now }, subagent_calls: 2, last_event_at: now },
+  agent: {
+    last_tool: { name: 'Bash', at: now },
+    subagent_calls: 2,
+    last_event_at: now,
+    background: [],
+    wake: null,
+    waiting: false,
+  },
   previews: [{ port: 5173, path: '/preview-open/x/5173', mode: 'origin' }],
 } as unknown as RunMonitor;
 

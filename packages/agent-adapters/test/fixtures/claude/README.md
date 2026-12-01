@@ -12,3 +12,10 @@
   demand), built from the recorded `init`/`assistant`/`result` lines plus the Claude Code SDK's documented system
   events: `status` (`status: "compacting"`, then `null`) around a `compact_boundary` with
   `compact_metadata {trigger, pre_tokens}` — once `auto` between two turns, once `manual` (`/compact`).
+- `background.jsonl` — **synthetic** (task VM-240), built from a real Claude Code 2.1.332 session (its local session
+  log, 2026-12-01): a `Bash` call with `run_in_background`, the CLI's real tool result ("Command running in background
+  with ID: … Output is being written to: …"), a `ScheduleWakeup` call, the turn's result, then the real
+  `<task-notification>` block (task id, tool-use id, output file, status, summary with the exit code) delivered as a
+  `user` message and the next turn. The stream-json wrapper of the notification was not recorded; the adapter searches
+  every string of non-assistant lines for the block, so the wrapper does not matter. The agent's own text mentioning
+  `<task-notification>` must not count.
