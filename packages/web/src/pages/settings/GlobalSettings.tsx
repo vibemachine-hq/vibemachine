@@ -6,6 +6,7 @@
  * "All keys": every config key with provenance, Override/Reset and explain. Config changes from any section share
  * one sticky Save bar (one versioned patch).
  */
+import { DanglingProvider } from '../../ui/dangling.js';
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
 import { Plus } from 'lucide-react';
@@ -155,96 +156,98 @@ export function GlobalSettings() {
       <Pill tone="tx3">owner only</Pill>
     ) : null;
   return (
-    <div className="mx-auto flex w-full max-w-[1240px] min-w-0 gap-5 max-md:flex-col max-md:gap-3">
-      <SettingsSubNav<SectionKey>
-        value={section}
-        onChange={go}
-        history="/history?entity=config"
-        items={SETTINGS_NAV.map((n) => ({
-          ...n,
-          badge:
-            n.key === 'general' && overrides ? (
-              <span className="font-mono text-[11px] text-tx2" title="Global overrides">
-                {overrides}
-              </span>
-            ) : LATER[n.key] ? (
-              <span className="text-[11px] text-tx3">soon</span>
-            ) : undefined,
-        }))}
-      />
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
-        <SettingsSearch valueOf={(p) => configValue(rows, editing, p)} />
-        <SettingsHeader section={SETTINGS_NAV.find((n) => n.key === section)!.label} action={action} />
-        {NEEDS_CONFIG.includes(section) && doc.error ? (
-          <Note tone="red">{errorMessage(doc.error)}</Note>
-        ) : NEEDS_CONFIG.includes(section) && !doc.data ? (
-          <Note>Loading…</Note>
-        ) : section === 'general' ? (
-          <GeneralSettings
-            rows={rows}
-            editing={editing}
-            advancedByDefault={!!raw && raw !== 'general' && ALIASES[raw] === 'general'}
-          />
-        ) : section === 'tools' ? (
-          <ToolsSettings rows={rows} editing={editing} />
-        ) : section === 'preview' ? (
-          <PreviewDnsSettings rows={rows} editing={editing} />
-        ) : section === 'git' ? (
-          <>
-            <GitSettings />
-            <ConfigGroup rows={rows} editing={editing} keyName="git" />
-          </>
-        ) : section === 'registry' ? (
-          <>
-            <RegistrySettings rows={rows} editing={editing} layer="global" />
-            <RegistryUsageCard />
-            <NodeImagesCard />
-          </>
-        ) : section === 'notifications' ? (
-          <>
-            <NotificationsSettings rows={rows} editing={editing} />
-            <ConfigGroup
+    <DanglingProvider projectId={null}>
+      <div className="mx-auto flex w-full max-w-[1240px] min-w-0 gap-5 max-md:flex-col max-md:gap-3">
+        <SettingsSubNav<SectionKey>
+          value={section}
+          onChange={go}
+          history="/history?entity=config"
+          items={SETTINGS_NAV.map((n) => ({
+            ...n,
+            badge:
+              n.key === 'general' && overrides ? (
+                <span className="font-mono text-[11px] text-tx2" title="Global overrides">
+                  {overrides}
+                </span>
+              ) : LATER[n.key] ? (
+                <span className="text-[11px] text-tx3">soon</span>
+              ) : undefined,
+          }))}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <SettingsSearch valueOf={(p) => configValue(rows, editing, p)} />
+          <SettingsHeader section={SETTINGS_NAV.find((n) => n.key === section)!.label} action={action} />
+          {NEEDS_CONFIG.includes(section) && doc.error ? (
+            <Note tone="red">{errorMessage(doc.error)}</Note>
+          ) : NEEDS_CONFIG.includes(section) && !doc.data ? (
+            <Note>Loading…</Note>
+          ) : section === 'general' ? (
+            <GeneralSettings
               rows={rows}
               editing={editing}
-              keyName="notifications"
-              title="Other notification keys"
-              exclude={['notifications.routes', 'notifications.allow_approvals_channels']}
+              advancedByDefault={!!raw && raw !== 'general' && ALIASES[raw] === 'general'}
             />
-          </>
-        ) : section === 'mcp' ? (
-          <McpSettings />
-        ) : section === 'automations' ? (
-          <div className="flex min-w-0 flex-col gap-6">
-            <AutomationsPanel project={null} />
-            <SchedulesSection project={null} />
-          </div>
-        ) : section === 'packages' ? (
-          <PackagesPanel project={null} />
-        ) : section === 'skills' ? (
-          <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
-        ) : section === 'prompts' ? (
-          <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
-        ) : section === 'secrets' ? (
-          <Secrets adding={adding} onAdding={setAdding} />
-        ) : section === 'tokens' ? (
-          <Tokens creating={creating} onCreating={setCreating} />
-        ) : section === 'diagnostics' ? (
-          <DiagnosticsSettings />
-        ) : section === 'about' ? (
-          <AboutSettings />
-        ) : later ? (
-          <Card>
-            <CardHeader title={SETTINGS_NAV.find((n) => n.key === section)!.label} />
-            <p className="px-4 py-3 text-[13px] text-tx2">
-              {later.what} <span className="text-tx3">(coming soon)</span>
-            </p>
-          </Card>
-        ) : (
-          <SecuritySettings doc={doc.data} />
-        )}
-        <ConfigSaveBar editing={editing} />
+          ) : section === 'tools' ? (
+            <ToolsSettings rows={rows} editing={editing} />
+          ) : section === 'preview' ? (
+            <PreviewDnsSettings rows={rows} editing={editing} />
+          ) : section === 'git' ? (
+            <>
+              <GitSettings />
+              <ConfigGroup rows={rows} editing={editing} keyName="git" />
+            </>
+          ) : section === 'registry' ? (
+            <>
+              <RegistrySettings rows={rows} editing={editing} layer="global" />
+              <RegistryUsageCard />
+              <NodeImagesCard />
+            </>
+          ) : section === 'notifications' ? (
+            <>
+              <NotificationsSettings rows={rows} editing={editing} />
+              <ConfigGroup
+                rows={rows}
+                editing={editing}
+                keyName="notifications"
+                title="Other notification keys"
+                exclude={['notifications.routes', 'notifications.allow_approvals_channels']}
+              />
+            </>
+          ) : section === 'mcp' ? (
+            <McpSettings />
+          ) : section === 'automations' ? (
+            <div className="flex min-w-0 flex-col gap-6">
+              <AutomationsPanel project={null} />
+              <SchedulesSection project={null} />
+            </div>
+          ) : section === 'packages' ? (
+            <PackagesPanel project={null} />
+          ) : section === 'skills' ? (
+            <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
+          ) : section === 'prompts' ? (
+            <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
+          ) : section === 'secrets' ? (
+            <Secrets adding={adding} onAdding={setAdding} />
+          ) : section === 'tokens' ? (
+            <Tokens creating={creating} onCreating={setCreating} />
+          ) : section === 'diagnostics' ? (
+            <DiagnosticsSettings />
+          ) : section === 'about' ? (
+            <AboutSettings />
+          ) : later ? (
+            <Card>
+              <CardHeader title={SETTINGS_NAV.find((n) => n.key === section)!.label} />
+              <p className="px-4 py-3 text-[13px] text-tx2">
+                {later.what} <span className="text-tx3">(coming soon)</span>
+              </p>
+            </Card>
+          ) : (
+            <SecuritySettings doc={doc.data} />
+          )}
+          <ConfigSaveBar editing={editing} />
+        </div>
       </div>
-    </div>
+    </DanglingProvider>
   );
 }
 

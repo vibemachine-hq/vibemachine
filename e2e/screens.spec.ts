@@ -1507,6 +1507,56 @@ test('settings registry: a plain-HTTP registry URL shows the insecure-registries
   }
 });
 
+test('settings: dangling references show as missing with Remove and a fix link, global and project (VM-235)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const setGlobal = (registry: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { registry } });
+  const setShop = (registry: unknown) =>
+    page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { registry } });
+  // Unknown secret names are saved with a warning (onUnknown: warn); GET /config/check reports them.
+  expect(
+    (
+      await setGlobal({
+        kind: 'external',
+        url: 'https://registry.example.com',
+        namespace: 'vm',
+        username: 'puller',
+        secret: 'REGISTRY_TOKEN_GONE',
+      })
+    ).ok(),
+  ).toBe(true);
+  expect((await setShop({ pull_secret: 'SHOP_PULL_TOKEN_GONE' })).ok()).toBe(true);
+  try {
+    await page.goto(`${base()}/settings?setting=registry.secret`);
+    await settle(page);
+    const row = page.locator('[data-setting="registry.secret"]');
+    const list = row.getByRole('list', { name: 'Missing references' });
+    await expect(list).toContainText('missing secret');
+    await expect(list).toContainText('REGISTRY_TOKEN_GONE');
+    await expect(list.getByRole('link', { name: 'Add secret' })).toHaveAttribute('href', '/settings/secrets');
+    await row.scrollIntoViewIfNeeded();
+    await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-dangling-row.png') });
+    // Remove stages the setting without the name: the row shows as edited and the list goes away.
+    await list.getByRole('button', { name: 'Remove REGISTRY_TOKEN_GONE' }).click();
+    await expect(row.getByRole('list', { name: 'Missing references' })).toHaveCount(0);
+    await expect(row.getByRole('button', { name: 'Undo' })).toBeVisible();
+    await check(page, w, info, 'settings-dangling-global');
+    // The project page shows the project's own dangling names only.
+    await page.goto(`${base()}/projects/shop/settings?setting=registry.pull_secret`);
+    await settle(page);
+    const pull = page.locator('[data-setting="registry.pull_secret"]');
+    await expect(pull.getByRole('list', { name: 'Missing references' })).toContainText('SHOP_PULL_TOKEN_GONE');
+    await expect(
+      page.locator('[data-setting="registry.secret"]').getByRole('list', { name: 'Missing references' }),
+    ).toHaveCount(0);
+    await check(page, w, info, 'settings-dangling-project');
+  } finally {
+    await setShop(null);
+    await setGlobal(null);
+  }
+});
+
 test('settings registry: Node images card — not configured, every state, Build on a node (task VM-279)', async ({
   page,
 }, info) => {

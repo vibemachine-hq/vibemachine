@@ -33,6 +33,7 @@ import { api } from '../lib/api.js';
 import { Button, Segmented, Tag, Toggle } from '../pages/controls.js';
 import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLayer, type ConfigRow } from './config.js';
+import { DanglingRefs, useDangling } from './dangling.js';
 import { Pill } from './kit.js';
 import { useProjects } from './projects.js';
 
@@ -1345,6 +1346,8 @@ export function SettingField({
   const danger = meta.risk === 'dangerous';
   const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
   const shownError = error ?? serverError;
+  // Names no account, secret, MCP server or skill answers to (task VM-235).
+  const dangling = useDangling(row.path);
   return (
     <li
       data-setting={row.path}
@@ -1455,6 +1458,9 @@ export function SettingField({
         </div>
       </div>
       {hint ? <p className="text-[12px] text-tx3">{hint}</p> : null}
+      {dangling.length ? (
+        <DanglingRefs refs={dangling} value={value} onRemove={change} disabled={readOnly || !!row.env_override} />
+      ) : null}
       {row.env_override ? (
         <p className="text-[12px] font-semibold text-yellow">
           {`Overridden by the environment (${row.env_override.name}): ${showValue(row.env_override.value)} — the stored value has no effect.`}

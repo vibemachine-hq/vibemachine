@@ -7,6 +7,7 @@
  * config sections (`?section=models|limits|placement|gates|other`) open General with Advanced on. The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off, archives and deletes the project.
  */
+import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
 import { useState, type ReactNode } from 'react';
@@ -90,57 +91,59 @@ export function ProjectSettings({ project }: { project: Project }) {
   counts.set('prompts', rows.filter((r) => r.path.startsWith('prompt_builder.') && r.source === 'project').length);
 
   return (
-    <div className="flex min-w-0 gap-5 max-md:flex-col max-md:gap-3">
-      <SettingsSubNav<SectionKey>
-        value={section}
-        onChange={go}
-        history={`/history?entity=project&project=${encodeURIComponent(project.slug)}`}
-        items={NAV.map((n) => ({
-          ...n,
-          badge: counts.get(n.key) ? (
-            <span className="font-mono text-[11px] text-blue" title="Project overrides">
-              {counts.get(n.key)}
-            </span>
-          ) : undefined,
-        }))}
-      />
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
-        <SettingsSearch project={project} valueOf={(p) => configValue(rows, editing, p)} />
-        {section === 'general' ? (
-          <>
-            <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />
-            {doc.error ? <Note tone="red">{errorMessage(doc.error)}</Note> : !doc.data ? <Note>Loading…</Note> : null}
-          </>
-        ) : section === 'mcp' ? (
-          <ProjectMcp project={project} doc={doc.data} />
-        ) : section === 'skills' ? (
-          <SkillsPanel project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-        ) : section === 'packages' ? (
-          <PackagesPanel project={project} />
-        ) : section === 'prompts' ? (
-          <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-        ) : section === 'registry' ? (
-          doc.error ? (
-            <Note tone="red">{errorMessage(doc.error)}</Note>
-          ) : !doc.data ? (
-            <Note>Loading…</Note>
-          ) : (
-            <RegistrySettings
-              rows={rows}
-              editing={editing}
-              layer="project"
-              project={project.id}
-              inheritHref={(path) => `/settings/registry?setting=${encodeURIComponent(path)}`}
-            />
-          )
-        ) : section === 'secrets' ? (
-          <Secrets project={project} />
-        ) : section === 'danger' ? (
-          <DangerZone project={project} doc={doc.data} />
-        ) : null}
-        <ConfigSaveBar editing={editing} />
+    <DanglingProvider projectId={project.id}>
+      <div className="flex min-w-0 gap-5 max-md:flex-col max-md:gap-3">
+        <SettingsSubNav<SectionKey>
+          value={section}
+          onChange={go}
+          history={`/history?entity=project&project=${encodeURIComponent(project.slug)}`}
+          items={NAV.map((n) => ({
+            ...n,
+            badge: counts.get(n.key) ? (
+              <span className="font-mono text-[11px] text-blue" title="Project overrides">
+                {counts.get(n.key)}
+              </span>
+            ) : undefined,
+          }))}
+        />
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <SettingsSearch project={project} valueOf={(p) => configValue(rows, editing, p)} />
+          {section === 'general' ? (
+            <>
+              <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />
+              {doc.error ? <Note tone="red">{errorMessage(doc.error)}</Note> : !doc.data ? <Note>Loading…</Note> : null}
+            </>
+          ) : section === 'mcp' ? (
+            <ProjectMcp project={project} doc={doc.data} />
+          ) : section === 'skills' ? (
+            <SkillsPanel project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+          ) : section === 'packages' ? (
+            <PackagesPanel project={project} />
+          ) : section === 'prompts' ? (
+            <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+          ) : section === 'registry' ? (
+            doc.error ? (
+              <Note tone="red">{errorMessage(doc.error)}</Note>
+            ) : !doc.data ? (
+              <Note>Loading…</Note>
+            ) : (
+              <RegistrySettings
+                rows={rows}
+                editing={editing}
+                layer="project"
+                project={project.id}
+                inheritHref={(path) => `/settings/registry?setting=${encodeURIComponent(path)}`}
+              />
+            )
+          ) : section === 'secrets' ? (
+            <Secrets project={project} />
+          ) : section === 'danger' ? (
+            <DangerZone project={project} doc={doc.data} />
+          ) : null}
+          <ConfigSaveBar editing={editing} />
+        </div>
       </div>
-    </div>
+    </DanglingProvider>
   );
 }
 
