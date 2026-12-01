@@ -44,11 +44,17 @@ let steps: NodeRunStepMessage[];
 let closed: string[];
 let secretsAsked: string[];
 let executor: RunExecutor;
+/** Added to every session env (a test sets and clears it). */
+let extraSecrets: Record<string, string> = {};
 
 const channel: RunChannel = {
   requestSecrets: (runId) => {
     secretsAsked.push(runId);
-    return Promise.resolve({ VIBEM_TOKEN: 'vbm_run_token', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
+    return Promise.resolve({
+      VIBEM_TOKEN: 'vbm_run_token',
+      CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x',
+      ...extraSecrets,
+    });
   },
   runEvent: (_runId, line, evs) => {
     events.push({ line, events: evs });
@@ -2223,6 +2229,35 @@ describe('automation scripts (task 356)', () => {
     expect(started.env).toMatchObject({ GIT_CONFIG_GLOBAL: '/meta/gitconfig', VIBEM_SCRIPT_ID: SCRIPT });
     expect(JSON.stringify(started.env)).not.toContain('vbm_run_token');
     expect(res).toMatchObject({ exit_code: 0, output: 'building…\ndeployed', truncated: false, timed_out: false });
+  });
+
+  it('a deployment learns the registry image prefix, never the registry credential (VM-208)', async () => {
+    extraSecrets = {
+      VIBEM_REGISTRY_AUTH: JSON.stringify({
+        registry: 'registry.example.com',
+        prefix: 'registry.example.com/team/alpha-',
+        base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+        username: 'ci',
+        password: 'reg-s3cret',
+      }),
+    };
+    try {
+      runtime.script({ output: ['ok'], exitCode: 0 });
+      await executor.script(spec());
+      const started = runtime.started[0]!;
+      expect(started.env).toMatchObject({
+        VIBEM_REGISTRY: 'registry.example.com',
+        VIBEM_IMAGE_PREFIX: 'registry.example.com/team/alpha-',
+      });
+      expect(JSON.stringify({ env: started.env, secrets: started.secretEnv })).not.toContain('reg-s3cret');
+      expect(started.secretEnv?.VIBEM_REGISTRY_AUTH).toBeUndefined();
+    } finally {
+      extraSecrets = {};
+    }
+    // Without registry access nothing is added.
+    runtime.script({ output: ['ok'], exitCode: 0 });
+    await executor.script(spec());
+    expect(runtime.started[1]!.env?.VIBEM_IMAGE_PREFIX).toBeUndefined();
   });
 
   it('reports a failing exit and stops the container after its timeout', async () => {

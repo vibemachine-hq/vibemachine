@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { COMPOSE_PROJECT_LABEL as P } from './deploy-policy.js';
-import { DeployDockerProxy } from './deploy-proxy.js';
+import { DeployDockerProxy, registryAuthHeader } from './deploy-proxy.js';
 import type { DeployTarget } from './deploy-targets.js';
 
 const target: DeployTarget = {
@@ -53,15 +53,18 @@ describe('DeployDockerProxy (VM-230)', () => {
   let dir: string;
   let daemon: Server;
   let seen: string[];
+  let auths: Map<string, string | undefined>;
   let proxy: DeployDockerProxy;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'vibem-deploy-proxy-'));
     seen = [];
+    auths = new Map();
     daemon = createServer((req, res) => {
       const url = new URL(req.url ?? '/', 'http://d');
       const path = url.pathname.replace(/^\/v\d+\.\d+/, '');
       seen.push(`${req.method} ${path}${url.search}`);
+      auths.set(`${req.method} ${path}${url.search}`, req.headers['x-registry-auth'] as string | undefined);
       const json = (status: number, body: unknown) => {
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(JSON.stringify(body));
@@ -149,5 +152,64 @@ describe('DeployDockerProxy (VM-230)', () => {
       s.on('error', reject);
     });
     expect(reply).toMatch(/^HTTP\/1.1 403/);
+  });
+
+  it('registry images (VM-208): pushes only into the project prefix, the node adds the login to pushes and pulls', async () => {
+    const access = {
+      registry: 'registry.example.com',
+      prefix: 'registry.example.com/team/web-',
+      base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+      username: 'ci',
+      password: 's3cret',
+    };
+    const auth = registryAuthHeader(access);
+    expect(JSON.parse(Buffer.from(auth, 'base64url').toString())).toEqual({
+      username: 'ci',
+      password: 's3cret',
+      serveraddress: 'registry.example.com',
+    });
+    // Without registry access a push is refused.
+    const none = await call(proxy.socketPath, 'POST', '/v1.47/images/registry.example.com/team/web-api/push?tag=1');
+    expect(none.status).toBe(403);
+    expect(none.body).toMatch(/no container registry is configured/);
+
+    const withReg = new DeployDockerProxy({
+      daemonSocket: join(dir, 'daemon.sock'),
+      socketPath: join(dir, 'r.sock'),
+      target,
+      registry: access,
+    });
+    await withReg.start();
+    try {
+      const push = await call(
+        withReg.socketPath,
+        'POST',
+        '/v1.47/images/registry.example.com/team/web-api/push?tag=abc',
+      );
+      expect(push.status).toBe(200);
+      expect(auths.get('POST /images/registry.example.com/team/web-api/push?tag=abc')).toBe(auth);
+      // Another project's prefix or another registry: refused before the daemon.
+      for (const name of [
+        'registry.example.com/team/other-api',
+        'docker.io/library/nginx',
+        'registry.example.com/team/web-a/b',
+      ]) {
+        const r = await call(withReg.socketPath, 'POST', `/v1.47/images/${name}/push?tag=1`);
+        expect(r.status).toBe(403);
+        expect(r.body).toMatch(/not one of the project's registry images/);
+      }
+      expect(seen.filter((x) => x.includes('/push'))).toHaveLength(1);
+      // Pulls of the project's images carry the login; other pulls stay anonymous (the caller's own header).
+      await call(
+        withReg.socketPath,
+        'POST',
+        '/v1.47/images/create?fromImage=registry.example.com%2Fteam%2Fweb-api&tag=abc',
+      );
+      expect(auths.get('POST /images/create?fromImage=registry.example.com%2Fteam%2Fweb-api&tag=abc')).toBe(auth);
+      await call(withReg.socketPath, 'POST', '/v1.47/images/create?fromImage=nginx&tag=1');
+      expect(auths.get('POST /images/create?fromImage=nginx&tag=1')).toBeUndefined();
+    } finally {
+      await withReg.close();
+    }
   });
 });

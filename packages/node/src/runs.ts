@@ -36,6 +36,8 @@ import {
   type RuntimeHandle,
   type ScriptRunResult,
   runPressureLimits,
+  REGISTRY_AUTH_ENV,
+  registryAccessOf,
 } from '@vibem/shared';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -855,7 +857,12 @@ export class RunExecutor {
         image: this.opts.image,
         argv: ['sh', '-c', spec.command],
         // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
-        ...splitSecretEnv(ws.env, containerSecrets(secrets), { VIBEM_SCRIPT_ID: spec.id }),
+        // A deployment also learns the project's registry image prefix (task VM-208; the deploy-target socket takes
+        // `registryAccessOf(secrets)` for the login).
+        ...splitSecretEnv(ws.env, containerSecrets(secrets), {
+          VIBEM_SCRIPT_ID: spec.id,
+          ...registryContainerEnv(secrets),
+        }),
         cwd: ws.dir,
         mounts: ws.mounts,
         limits: { memoryMb: spec.resources.mem_limit_mb, cpus: spec.resources.cpus, pids: spec.resources.pids },
@@ -2620,9 +2627,20 @@ export function containerSecrets(env: Readonly<Record<string, string>>): Record<
     [REMOTE_CREDS_ENV]: _remotes,
     [SSH_KEY_ENV]: _key,
     [KNOWN_HOSTS_ENV]: _known,
+    [REGISTRY_AUTH_ENV]: _registry,
     ...rest
   } = env;
   return rest;
+}
+
+/**
+ * What a deploy container learns about the project's registry (task VM-208): the host and the image prefix
+ * (`<registry>/<namespace>/<project>-`), never the credential — the deploy-target Docker socket logs pushes and pulls
+ * of those images in on the node.
+ */
+export function registryContainerEnv(env: Readonly<Record<string, string>>): Record<string, string> {
+  const access = registryAccessOf(env);
+  return access ? { VIBEM_REGISTRY: access.registry, VIBEM_IMAGE_PREFIX: access.prefix } : {};
 }
 
 /** Session env variables with the SSH deploy key and pinned host keys (task 323): node-only. */

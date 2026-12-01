@@ -6,13 +6,16 @@
  * filtered to that label; creates must belong to the project and stay within the target's ports, bind sources and
  * volumes. Images are shared: build (legacy, never on the host network), pull, inspect and tag; removal only for the
  * target's image repositories. No exec, no prune, no privileged/capabilities/devices/host namespaces.
+ * With the project's registry access (task VM-208) a deploy may also push images named `<prefix><image>:<tag>`
+ * (`<registry>/<namespace>/<project>-…`); the node logs those pushes and pulls in itself.
  */
 import { classify, ProxyDenied, type Route } from './proxy-policy.js';
 import type { DeployTarget } from './deploy-targets.js';
 
 export const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project';
 
-export type DeployRoute = Exclude<Route, { kind: 'exec' }> | { kind: 'image-remove'; name: string };
+export type DeployRoute =
+  Exclude<Route, { kind: 'exec' }> | { kind: 'image-remove'; name: string } | { kind: 'image-push'; name: string };
 
 /** Container sub-resources a deploy may use (compose up/down/logs/ps; no exec, attach or archive). */
 const DEPLOY_CONTAINER_ACTIONS = new Set([
@@ -35,6 +38,8 @@ export function classifyDeploy(method: string, path: string): DeployRoute {
   const seg = (path.replace(/\/+$/, '') || '/').split('/').filter(Boolean).map(decodeURIComponent);
   if (seg[0] === 'images' && m === 'DELETE' && seg.length >= 2)
     return { kind: 'image-remove', name: seg.slice(1).join('/') };
+  if (seg[0] === 'images' && m === 'POST' && seg.length >= 3 && seg.at(-1) === 'push')
+    return { kind: 'image-push', name: seg.slice(1, -1).join('/') };
   const route = classify(m, path);
   if (route.kind === 'exec') throw new ProxyDenied(`${m} ${path}: exec is not allowed for deployments`);
   if (route.kind === 'container' && !DEPLOY_CONTAINER_ACTIONS.has(route.action)) {
@@ -225,5 +230,22 @@ export function checkImageRemove(ref: string, t: DeployTarget): void {
   const repo = ref.replace(/@.*$/, '').replace(/:[^/:]*$/, '');
   if (!t.imageRepos.includes(repo) || !/:[^/:]+$/.test(ref)) {
     throw new ProxyDenied(`image remove: ${ref} is not a tag of deploy target ${t.name}'s image repositories`);
+  }
+}
+
+/** Whether `ref` (with or without tag/digest) is one of the project's registry images `<prefix>…` (task VM-208). */
+export function inRegistryPrefix(ref: string, prefix: string | undefined): boolean {
+  if (!prefix) return false;
+  const name = ref.toLowerCase();
+  return name.startsWith(prefix) && /^[a-z0-9][a-z0-9._-]*([:@].+)?$/.test(name.slice(prefix.length));
+}
+
+/** A push only to the project's registry images (task VM-208); anything else stays the node's. */
+export function checkImagePush(name: string, prefix: string | undefined): void {
+  if (!prefix) {
+    throw new ProxyDenied(`image push: ${name}: no container registry is configured for this project (registry.kind)`);
+  }
+  if (!inRegistryPrefix(name, prefix)) {
+    throw new ProxyDenied(`image push: ${name} is not one of the project's registry images (${prefix}<image>:<tag>)`);
   }
 }

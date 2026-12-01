@@ -5,6 +5,8 @@
  * every object a request names inspected first (another project's object is "not found"), creates checked. Unlike the
  * run proxy it injects no labels and removes nothing at the end: what a deploy starts is meant to keep running.
  * No HTTP upgrades (attach, exec) and no BuildKit sessions (`DOCKER_BUILDKIT=0`).
+ * With the project's registry access (task VM-208) pushes and pulls of `<prefix><image>:<tag>` get the registry login
+ * as `X-Registry-Auth` from the node: the deploy container never holds the credential, and it cannot push elsewhere.
  */
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { Socket } from 'node:net';
@@ -14,17 +16,20 @@ import type { Duplex } from 'node:stream';
 import {
   checkBuildQuery,
   checkContainerCreate,
+  checkImagePush,
   checkImageRemove,
   checkNetworkCreate,
   checkVolumeCreate,
   classifyDeploy,
   deployFilters,
+  inRegistryPrefix,
   ownContainer,
   ownNetwork,
   ownVolume,
 } from './deploy-policy.js';
 import type { DeployTarget } from './deploy-targets.js';
 import { ProxyDenied } from './proxy-policy.js';
+import type { RegistryAccess } from '@vibem/shared';
 
 const BODY_MAX = 1024 * 1024;
 
@@ -32,7 +37,16 @@ export interface DeployDockerProxyOptions {
   daemonSocket: string;
   socketPath: string;
   target: DeployTarget;
+  /** The project's registry access (task VM-208): pushes into its prefix, logged in pushes and pulls. */
+  registry?: RegistryAccess;
   log?: (msg: string) => void;
+}
+
+/** `X-Registry-Auth` of a registry login (base64url JSON, as the Docker Engine API reads it). */
+export function registryAuthHeader(r: Pick<RegistryAccess, 'registry' | 'username' | 'password'>): string {
+  return Buffer.from(
+    JSON.stringify({ username: r.username, password: r.password, serveraddress: r.registry }),
+  ).toString('base64url');
 }
 
 interface DaemonReply {
@@ -151,9 +165,10 @@ export class DeployDockerProxy {
     res: ServerResponse,
     path: string,
     body?: Record<string, unknown>,
+    extraHeaders: Record<string, string> = {},
   ): Promise<void> {
     return new Promise((resolve, reject) => {
-      const headers = { ...req.headers };
+      const headers = { ...req.headers, ...extraHeaders };
       delete headers.host;
       let data: string | undefined;
       if (body !== undefined) {
@@ -185,9 +200,20 @@ export class DeployDockerProxy {
     const t = this.opts.target;
     const q = url.searchParams;
     const target = (query: URLSearchParams = q) => `${version}${path}${query.size ? `?${query}` : ''}`;
+    const registry = this.opts.registry;
     switch (route.kind) {
-      case 'pass':
+      case 'pass': {
+        // A pull of the project's registry images gets the node's login (task VM-208).
+        const from = path === '/images/create' && req.method === 'POST' ? q.get('fromImage') : null;
+        const ref = from && q.get('tag') && !from.includes('@') ? `${from}:${q.get('tag')}` : from;
+        if (registry && ref && inRegistryPrefix(ref, registry.prefix)) {
+          return this.forward(req, res, target(), undefined, { 'x-registry-auth': registryAuthHeader(registry) });
+        }
         return this.forward(req, res, target());
+      }
+      case 'image-push':
+        checkImagePush(route.name, registry?.prefix);
+        return this.forward(req, res, target(), undefined, { 'x-registry-auth': registryAuthHeader(registry!) });
       case 'list':
       case 'events': {
         const scoped = new URLSearchParams(q);
