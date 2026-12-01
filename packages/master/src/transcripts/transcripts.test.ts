@@ -79,6 +79,32 @@ describe('TranscriptService.ingest', () => {
     expect(db.repos.runs.get(run.id)).toMatchObject({ session_ref: 'sess-1', transcript_ref: `memory:${run.id}` });
   });
 
+  it('redacts node join tokens in every shape a provisioning transcript carries them (task VM-181)', () => {
+    const { node, run } = fixture();
+    const secret = new TokenService({ repos: db.repos }).create({ scope: 'join', name: 'deck' }).secret;
+    const redactor = new Redactor();
+    const store = new MemoryTranscriptStore();
+    const svc = new TranscriptService({ repos: db.repos, store, redact: (t) => redactor.redactString(t) });
+    const script = `# vibem node service for deck\nset -eu\nVIBEM_JOIN='${secret}'\ndocker run -e VIBEM_JOIN_TOKEN="$VIBEM_JOIN"`;
+    svc.ingest(node.id, run.id, [
+      // The script as a tool input, a JSON answer of `vibem provision join-token --json` as tool output (JSON-escaped:
+      // `\nVIBEM_JOIN=…`), a URL-encoded value and the raw provider line around it all.
+      entry(
+        1,
+        [
+          { kind: 'tool_use', name: 'Bash', input: { command: `vibem provision exec p1 --step s6 ${script}` } },
+          { kind: 'tool_result', output: JSON.stringify({ script, token: secret }) },
+          { kind: 'text', text: `join=${encodeURIComponent(secret)}&x=1 and plain ${secret}.` },
+        ],
+        JSON.stringify({ type: 'user', content: JSON.stringify({ script }) }),
+      ),
+    ]);
+    const [stored] = store.read(run.id, 0, 10);
+    expect(secret.startsWith('vbm_')).toBe(true);
+    expect(JSON.stringify(stored)).not.toContain(secret.slice(4));
+    expect(JSON.stringify(stored)).toContain('VIBEM_JOIN=');
+  });
+
   it('tracks the current context and window; a compaction resets it; new sessions start with the known window (VM-78)', () => {
     const { node, project } = fixture();
     const account = db.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
