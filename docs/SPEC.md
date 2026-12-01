@@ -1667,7 +1667,10 @@ Settings › About › App explains the state (installed, available, iOS Share �
 7. **Accounts**: pool, states, reset times, usage charts.
 8. **Settings**: global config, MCP catalog, prompts, notifications, trusted networks, Gitea/git provider,
    secrets, backups, API tokens.
-9. **Search** (tasks, inbox, memory, transcripts).
+9. **Search** (tasks, inbox, memory, transcripts). Transcripts (task VM-9): the agent's text and the owner's messages
+   of every run go into an FTS5 index as they are ingested (tool calls stay out); runs from before are indexed by the
+   `gc` job, and a transcript retention deletes leaves the index too. A hit is a run (its best entry, title `<mode>
+   run · <first task>`) and opens the run page; the Search screen filters them with the Transcripts chip.
 Desktop + phone (390 px) layouts; dark/light; English only.
 
 ### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)
@@ -1775,8 +1778,20 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `VIBEM_DB_PATH` (default `<data dir>/vibemachine.db`; `:memory:` for throwaway runs). Pending migrations are applied
   at startup; re-running is a no-op.
 - **Backups**: scheduled SQLite online backup + config + transcripts index to a configured path; retention.
-- **Transcript retention**: keep N per mode per project + all runs linked to open tasks; compress older.
+- **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
+  `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
+  newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,
+  starting, running, idle — idle controllers/chats resume their session) and of every run linked to an open task (not
+  done/cancelled); finished transcripts still plain (the master stopped before finalising) are compressed. Every other
+  run's transcript is deleted (`transcript_ref` → null), and its node deletes the provider session files the platform
+  created for it in the node's account dir (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
+  subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
+  next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
+  The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
+  tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`), a
+  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. Node resource history
+  is VM-310.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

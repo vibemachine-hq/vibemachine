@@ -53,7 +53,11 @@ describe('version stamp helpers (task 156)', () => {
         active: 0,
         input: 20,
         output: 10,
+        cache_read: 0,
+        cache_write: 0,
         cost_usd: 0.2,
+        duration_ms: 0,
+        timed: 0,
       },
       {
         key: { cli_version: '2.0' },
@@ -64,7 +68,11 @@ describe('version stamp helpers (task 156)', () => {
         active: 1,
         input: 10,
         output: 5,
+        cache_read: 0,
+        cache_write: 0,
         cost_usd: 0.1,
+        duration_ms: 0,
+        timed: 0,
       },
       {
         key: { cli_version: null },
@@ -75,12 +83,35 @@ describe('version stamp helpers (task 156)', () => {
         active: 0,
         input: 10,
         output: 5,
+        cache_read: 0,
+        cache_write: 0,
         cost_usd: 0.1,
+        duration_ms: 0,
+        timed: 0,
       },
     ]);
     expect(groupRuns([run({}), run({ model: 'm2' })], ['model', 'status']).groups.map((g) => g.key)).toEqual([
       { model: 'm1', status: 'succeeded' },
       { model: 'm2', status: 'succeeded' },
+    ]);
+  });
+
+  it('sums the duration of ended runs and groups by task, a run of two tasks counting in both (task VM-8)', () => {
+    const at = (min: number) => new Date(Date.UTC(2026, 11, 1, 10, min)).toISOString();
+    const stats = groupRuns(
+      [
+        run({ task_ids: ['T1'], started_at: at(0), ended_at: at(10) }),
+        run({ task_ids: ['T1', 'T2'], status: 'failed', started_at: at(0), ended_at: at(4) }),
+        run({ task_ids: ['T2'], status: 'running', started_at: at(0), ended_at: null }),
+        run({ task_ids: [], started_at: null, ended_at: at(5), status: 'stopped' }),
+      ],
+      ['task_id'],
+    );
+    expect(stats.total).toBe(4);
+    expect(stats.groups.map((g) => [g.key.task_id, g.runs, g.duration_ms / 60_000, g.timed])).toEqual([
+      ['T1', 2, 14, 2],
+      ['T2', 2, 4, 1],
+      [null, 1, 0, 0],
     ]);
   });
 });

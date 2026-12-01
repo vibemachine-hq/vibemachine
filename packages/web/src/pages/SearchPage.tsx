@@ -13,15 +13,20 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, type Tone } from '../ui/kit.js';
-import { useProjects } from '../ui/projects.js';
+import { useProjectMap, useProjects } from '../ui/projects.js';
 import { reposKey } from './repos/ReposPage.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
 /** Searchable types in chip order (SPEC §4.11; kept local so the bundle does not load the zod schemas). */
-export const SEARCH_TYPE_CHIPS = ['task', 'inbox', 'memory'] as const satisfies readonly SearchType[];
+export const SEARCH_TYPE_CHIPS = ['task', 'inbox', 'memory', 'run'] as const satisfies readonly SearchType[];
 
-export const SEARCH_TYPE_LABEL: Record<SearchType, string> = { task: 'Tasks', inbox: 'Inbox', memory: 'Memory' };
+export const SEARCH_TYPE_LABEL: Record<SearchType, string> = {
+  task: 'Tasks',
+  inbox: 'Inbox',
+  memory: 'Memory',
+  run: 'Transcripts',
+};
 
 /** Results per page of the search screen (API maximum is 100). */
 export const SEARCH_PAGE_LIMIT = 50;
@@ -79,7 +84,7 @@ export function toggleType(current: readonly SearchType[], t: SearchType): Searc
 }
 
 export function searchTypeTone(type: SearchType): Tone {
-  return type === 'task' ? 'blue' : type === 'inbox' ? 'ac' : 'teal';
+  return type === 'task' ? 'blue' : type === 'inbox' ? 'ac' : type === 'run' ? 'tx2' : 'teal';
 }
 
 export interface SnippetPart {
@@ -109,14 +114,20 @@ export function splitHighlights(snippet: string): SnippetPart[] {
 
 /**
  * Where a hit opens: task → its project board with the task drawer, inbox → the item's detail, memory → the entry in
- * the project's memory tab. `slugOf` maps project ids to slugs (the id is used while projects load).
+ * the project's memory tab, run → the run's transcript (the global controller's runs: its page). `slugOf` maps project
+ * ids to slugs (the id is used while projects load); `internal` tells the global controller's project.
  */
 export function hitHref(
   hit: Pick<SearchHit, 'type' | 'id' | 'project_id'>,
   slugOf: (id: string) => string | undefined,
+  internal: (id: string) => boolean = () => false,
 ): string {
   const id = encodeURIComponent(hit.id);
   if (hit.type === 'inbox') return `/inbox?item=${id}`;
+  if (hit.type === 'run' && hit.project_id) {
+    if (internal(hit.project_id)) return '/controller';
+    return `/projects/${encodeURIComponent(slugOf(hit.project_id) ?? hit.project_id)}/runs/${id}`;
+  }
   if (!hit.project_id) return hit.type === 'task' ? '/projects' : `/search`;
   const slug = encodeURIComponent(slugOf(hit.project_id) ?? hit.project_id);
   return hit.type === 'task' ? `/projects/${slug}/board?task=${id}` : `/projects/${slug}/memory?entry=${id}`;
@@ -262,9 +273,14 @@ export function SearchPage() {
     staleTime: 15_000,
   });
   const projects = useProjects();
-  const projectMap = new Map((projects.data ?? []).map((p) => [p.id, p]));
-  const projectName = (id: string | null) => (id ? (projectMap.get(id)?.name ?? 'project') : 'Global');
+  // With the internal project: run hits of the global controller (task VM-9).
+  const projectMap = useProjectMap();
+  const projectName = (id: string | null) => {
+    const p = id ? projectMap.get(id) : undefined;
+    return id ? (p?.internal ? 'Global controller' : (p?.name ?? 'project')) : 'Global';
+  };
   const slugOf = (id: string) => projectMap.get(id)?.slug;
+  const internalOf = (id: string) => projectMap.get(id)?.internal === true;
 
   const items = search.data?.items ?? [];
   const filtered = types.length > 0 || project !== null || sinceId !== '';
@@ -405,7 +421,7 @@ export function SearchPage() {
               <SearchResultRow
                 key={`${hit.type}:${hit.id}`}
                 hit={hit}
-                href={hitHref(hit, slugOf)}
+                href={hitHref(hit, slugOf, internalOf)}
                 project={projectName(hit.project_id)}
               />
             ))}

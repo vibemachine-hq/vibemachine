@@ -143,3 +143,80 @@ describe('GET /search', () => {
     expect(await search('q=merge&types=task')).toEqual([]);
   });
 });
+
+describe('transcript search (task VM-9)', () => {
+  const at = '2026-12-01T10:00:00.000Z';
+  function runWith(project: Project, task: Task | null, texts: string[]) {
+    const node = mdb.repos.nodes.getByName('pi') ?? mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      node_id: node.id,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: task ? [task.id] : [],
+    });
+    app.transcripts!.ingest(
+      node.id,
+      run.id,
+      texts.map((text, i) => ({
+        seq: i + 1,
+        at,
+        line: `{"raw":${i}}`,
+        events: i === 0 ? [{ kind: 'tool', name: 'Bash', input: { command: text } }] : [{ kind: 'text', text }],
+      })) as never,
+    );
+    return run;
+  }
+
+  it('finds text from a run: one hit per run, its best entry, titled with its task; tool calls are not indexed', async () => {
+    const task = await seed();
+    const run = runWith(music, task, [
+      'grep quokkaspecial in the tool input only',
+      'I fixed the flaky turnstile reconciliation.',
+      'The turnstile check now waits for the lock.',
+    ]);
+    const hits = await search('q=turnstile');
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      type: 'run',
+      id: run.id,
+      project_id: music.id,
+      status: 'queued',
+      title: `dev run · ${task.key} ${task.title}`,
+    });
+    expect(hits[0]!.seq).toBeGreaterThanOrEqual(2);
+    expect(hits[0]!.snippet).toContain('**turnstile**');
+    expect(await search('q=quokkaspecial')).toEqual([]);
+    expect(await search('q=turnstile&types=task,memory')).toEqual([]);
+    // Project scoping: the other project's controller does not see it, this one's does.
+    expect(await search(`q=turnstile&project=${other.slug}`)).toEqual([]);
+    expect((await search('q=turnstile', ctl)).map((h) => h.id)).toEqual([run.id]);
+  });
+
+  it('backfills runs indexed before (gc) and drops a run from the index when retention removes its transcript', async () => {
+    const run = runWith(other, null, ['', 'walrus migration plan']);
+    // As if the run predates the index: forget it, then let the gc job's retention backfill it.
+    mdb.repos.transcriptIndex.remove(run.id);
+    expect(await search('q=walrus')).toEqual([]);
+    expect(mdb.repos.transcriptIndex.unindexed(10)).toEqual([run.id]);
+    const { job } = app.jobs!.enqueue({ kind: 'gc', scope: 'global', key: null, max_attempts: 1, created_by: 'test' });
+    for (let i = 0; i < 100 && app.jobs!.load(job.id).status !== 'succeeded'; i++) {
+      app.jobs!.tick();
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect((await search('q=walrus')).map((h) => [h.id, h.title])).toEqual([[run.id, 'dev run']]);
+    // Retention: keep 1 per mode; a newer run of the same project and mode pushes this one out.
+    mdb.repos.runs.update(run.id, { status: 'succeeded' });
+    const newer = runWith(other, null, ['', 'newer']);
+    mdb.repos.runs.update(newer.id, { status: 'succeeded' });
+    mdb.repos.config.put({ transcripts: { keep_per_mode: 1 } });
+    const r = await new (await import('../src/transcripts/index.js')).TranscriptRetention({
+      repos: mdb.repos,
+      store: { remove: () => {}, finalize: () => false } as never,
+    }).gc(1);
+    expect(r.removed).toBe(1);
+    expect(await search('q=walrus')).toEqual([]);
+  });
+});

@@ -1264,5 +1264,10 @@ runLog(setupFailed.id, 12, [
   ],
 ]);
 
+// Runs with a transcript point at it, as ingestion would have done (transcript search backfill and retention, VM-9).
+for (const run of r.runs.list()) {
+  if (transcripts.lastSeq(run.id) > 0) r.runs.update(run.id, { transcript_ref: transcripts.ref(run.id) });
+}
+
 db.close();
 console.log(`seeded ${join(resolve(dir), 'vibemachine.db')}`);

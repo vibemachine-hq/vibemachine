@@ -344,6 +344,10 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 - **Jobs** (`Jobs`, `JobsPhone`): status and kind chips; table of `JobRow`s; logs `Drawer` with progress, step
   message, `LogViewer`, Cancel / Download log and the retry/backoff note. Phone: running job card expanded (Logs /
   Cancel), failed job card (Logs / Retry), compact rows for the rest.
+- **Usage** (no mockup, task VM-309): range chips (24 hours · 7 days · 30 days) and a project select in one row; four
+  `Kpi` tiles (2×2 on the phone); one single-series bar chart (`--blue`, 4 px rounded tops, 2 px gaps, hover readout
+  above the plot, start/middle/end labels) switched between Cost and Tokens; a Breakdown card (Projects · Models ·
+  Accounts · Tasks chips, a table — the phone keeps name, runs and cost); "Most expensive runs" rows linking to runs.
 - **Automations + Environments** (`Automations`, project tab): `RuleCard`s (redeploy dev after a session, nightly
   full test, milestone notification), From template / + Rule, execution log table; `EnvironmentCard`s (dev, prod
   with approval gate) and the "deploys are actions, never prompt text" note.

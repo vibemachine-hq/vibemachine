@@ -1,18 +1,22 @@
 import { HISTORY_ENTITIES, resolveConfig, type ConfigOverrides } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import type { TranscriptRetentionResult } from '../transcripts/retention.js';
 import type { JobRunner } from './service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
  * `gc` job (SPEC §17.20): removes expired idempotency keys and entity history older than the configured retention
- * (`history.retention_days`, SPEC §17.18; null = keep all). More collectors join as their data appears.
+ * (`history.retention_days`, SPEC §17.18; null = keep all), expired artifacts (task 155) and transcripts past
+ * `transcripts.keep_per_mode` (task VM-7). More collectors join as their data appears.
  */
 export function gcRunner(
   repos: Pick<Repositories, 'idempotency' | 'history' | 'config'>,
   now: () => number = Date.now,
   /** Artifact retention (task 155). */
   artifacts?: { gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> },
+  /** Transcript retention (task VM-7); a getter, as the transcript service is built after the job registry. */
+  transcripts?: () => { gc(keep: number | null): Promise<TranscriptRetentionResult> } | undefined,
 ): JobRunner {
   return async ({ progress, log, signal }) => {
     signal.throwIfAborted();
@@ -21,12 +25,16 @@ export function gcRunner(
     log(`expired idempotency keys removed: ${purged}`);
     progress(50, 'entity history');
     let retention: Record<string, number | null>;
+    /** Transcripts kept per mode per project; undefined = config invalid, retention skipped. */
+    let keepTranscripts: number | null | undefined;
     try {
       const global = repos.config.get()?.data as ConfigOverrides | undefined;
-      retention = resolveConfig(global ? { global } : {}).config.history.retention_days;
+      const config = resolveConfig(global ? { global } : {}).config;
+      retention = config.history.retention_days;
+      keepTranscripts = config.transcripts.keep_per_mode;
     } catch {
       retention = {};
-      log('global config invalid: history retention skipped');
+      log('global config invalid: history and transcript retention skipped');
     }
     const history: Record<string, number> = {};
     for (const entity of HISTORY_ENTITIES) {
@@ -44,11 +52,23 @@ export function gcRunner(
         `expired artifacts removed: ${artifactsResult.removed} (${artifactsResult.bytes} bytes), kept for open tasks: ${artifactsResult.kept_for_open_tasks}`,
       );
     }
+    let transcriptsResult: TranscriptRetentionResult | undefined;
+    const retainer = transcripts?.();
+    if (retainer && keepTranscripts !== undefined) {
+      signal.throwIfAborted();
+      progress(90, 'transcripts');
+      transcriptsResult = await retainer.gc(keepTranscripts);
+      const r = transcriptsResult;
+      log(
+        `transcripts (keep ${keepTranscripts ?? 'all'} per mode per project): removed ${r.removed}, kept for open tasks ${r.kept_for_open_tasks}, compressed ${r.compressed}; provider sessions deleted ${r.sessions_pruned}, pending ${r.sessions_pending}`,
+      );
+    }
     progress(100, 'done');
     return {
       idempotency_keys_purged: purged,
       history_purged: history,
       ...(artifactsResult ? { artifacts: artifactsResult } : {}),
+      ...(transcriptsResult ? { transcripts: transcriptsResult } : {}),
     };
   };
 }

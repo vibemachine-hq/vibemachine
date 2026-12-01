@@ -87,6 +87,10 @@ describe('search helpers (task 72)', () => {
     // Projects not loaded yet: the id works as the project reference.
     expect(hitHref(task, () => undefined)).toBe(`/projects/${P1}/board?task=${task.id}`);
     expect(hitHref({ ...inbox, project_id: null }, slugOf)).toBe(`/inbox?item=${inbox.id}`);
+    // Run transcripts (task VM-9): the run page; the global controller's runs open its page.
+    const run = { ...task, type: 'run' as const };
+    expect(hitHref(run, slugOf)).toBe(`/projects/shop/runs/${run.id}`);
+    expect(hitHref(run, slugOf, (id) => id === P1)).toBe('/controller');
   });
 
   it('parses and toggles type filters; all types = no filter', () => {
@@ -94,7 +98,8 @@ describe('search helpers (task 72)', () => {
     expect(parseTypes(null)).toEqual([]);
     expect(toggleType([], 'inbox')).toEqual(['inbox']);
     expect(toggleType(['inbox'], 'inbox')).toEqual([]);
-    expect(toggleType(['memory', 'inbox'], 'task')).toEqual([]);
+    expect(toggleType(['memory', 'inbox', 'run'], 'task')).toEqual([]);
+    expect(toggleType(['memory', 'inbox'], 'task')).toEqual(['task', 'inbox', 'memory']);
     expect(toggleType(['memory'], 'task')).toEqual(['task', 'memory']);
   });
 

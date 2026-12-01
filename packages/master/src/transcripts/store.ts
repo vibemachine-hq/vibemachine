@@ -17,8 +17,11 @@ export interface TranscriptStore {
   append(runId: string, entries: readonly TranscriptEntry[]): void;
   /** Entries with `seq > afterSeq`, oldest first, at most `limit`. */
   read(runId: string, afterSeq: number, limit: number): TranscriptEntry[];
-  /** Compresses a finished run's transcript (no more appends expected; a late append reopens it). */
-  finalize(runId: string): void;
+  /**
+   * Compresses a finished run's transcript (no more appends expected; a late append reopens it). True when it
+   * compressed something (false: already compressed or none).
+   */
+  finalize(runId: string): boolean;
   /** Removes a run's transcript (project purge, task 452). */
   remove(runId: string): void;
   /** Reference stored on the run (`transcript_ref`). */
@@ -41,8 +44,10 @@ export class MemoryTranscriptStore implements TranscriptStore {
   read(runId: string, afterSeq: number, limit: number): TranscriptEntry[] {
     return (this.runs.get(runId) ?? []).filter((e) => e.seq > afterSeq).slice(0, limit);
   }
-  finalize(runId: string): void {
+  finalize(runId: string): boolean {
+    if (this.finalized.has(runId) || !this.runs.has(runId)) return false;
     this.finalized.add(runId);
+    return true;
   }
   remove(runId: string): void {
     this.runs.delete(runId);
@@ -98,13 +103,14 @@ export class FileTranscriptStore implements TranscriptStore {
     return out;
   }
 
-  finalize(runId: string): void {
+  finalize(runId: string): boolean {
     const plain = this.plain(runId);
-    if (!existsSync(plain)) return;
+    if (!existsSync(plain)) return false;
     const tmp = `${this.gz(runId)}.tmp`;
     writeFileSync(tmp, gzipSync(readFileSync(plain)), { mode: 0o600 });
     renameSync(tmp, this.gz(runId));
     rmSync(plain);
+    return true;
   }
 
   /** Removes a run's transcript (plain and compressed; project purge, task 452). */

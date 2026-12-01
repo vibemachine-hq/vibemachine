@@ -460,6 +460,8 @@ export const RUN_GROUP_FIELDS = [
   'prompt_hash',
   'options_hash',
   'config_hash',
+  /** Each task of the run (a run of several tasks counts in each; null = no task; task VM-8). */
+  'task_id',
 ] as const;
 export type RunGroupField = (typeof RUN_GROUP_FIELDS)[number];
 
@@ -512,7 +514,13 @@ export const RunGroup = named(
     active: z.int(),
     input: z.number(),
     output: z.number(),
+    cache_read: z.number(),
+    cache_write: z.number(),
     cost_usd: z.number(),
+    /** Summed wall-clock time (started → ended) of the group's ended runs that have both stamps (task VM-8). */
+    duration_ms: z.number(),
+    /** Ended runs counted in `duration_ms` (average = duration_ms / timed). */
+    timed: z.int(),
   }),
 );
 export type RunGroup = z.infer<typeof RunGroup>;

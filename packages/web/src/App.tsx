@@ -17,6 +17,7 @@ import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
 import { SearchPage } from './pages/SearchPage.js';
 import { HistoryPage } from './pages/HistoryPage.js';
+import { UsagePage } from './pages/UsagePage.js';
 import { Shell } from './shell/Shell.js';
 
 export function makeQueryClient(): QueryClient {
@@ -44,6 +45,7 @@ export function AppRoutes() {
         <Route path="/nodes/*" element={<NodesPage />} />
         <Route path="/accounts" element={<AccountsPage />} />
         <Route path="/jobs" element={<JobsPage />} />
+        <Route path="/usage" element={<UsagePage />} />
         <Route path="/settings/*" element={<SettingsPage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/history" element={<HistoryPage />} />

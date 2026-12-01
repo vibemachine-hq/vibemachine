@@ -261,7 +261,13 @@ import {
   seedMcpCatalog,
   usableWithGit,
 } from './mcp/index.js';
-import { MemoryTranscriptStore, TranscriptService, type TranscriptStore } from './transcripts/index.js';
+import {
+  MemoryTranscriptStore,
+  TranscriptRetention,
+  TranscriptService,
+  type ProviderSession,
+  type TranscriptStore,
+} from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
 import { registerWebUi } from './web.js';
 import { registerFileRoutes } from './api/files.js';
@@ -282,6 +288,9 @@ import { GATE_ACTION_JOB, GateHooks, gateActionRunner } from './gates/service.js
 
 /** Workshop sleep sweep interval (task 441). */
 const WORKSHOP_SWEEP_MS = 3600_000;
+/** The daily gc job (task VM-7): first an hour after the start, then every 24 h. */
+const GC_FIRST_MS = 3600_000;
+const GC_INTERVAL_MS = 24 * 3600_000;
 
 export interface AppDeps {
   env: MasterEnv;
@@ -658,7 +667,32 @@ export async function buildApp({
       })
     : undefined;
   if (jobs && db) {
-    jobs.register('gc', gcRunner(db.repos, now, artifactService));
+    jobs.register(
+      'gc',
+      // Transcript retention is built with the transcript service below; gc runs only after the app is ready.
+      gcRunner(db.repos, now, artifactService, () => transcriptRetention),
+    );
+    // Daily gc (retention of history, artifacts and transcripts, task VM-7): an hour after the start, then every day.
+    let gcTimer: NodeJS.Timeout | undefined;
+    const gcTick = () => {
+      try {
+        jobs.enqueue(
+          { kind: 'gc', scope: 'global', key: null, max_attempts: 3, created_by: 'system' },
+          { reuseActive: true },
+        );
+      } catch (err) {
+        app.log.warn({ err }, 'daily gc not queued');
+      }
+    };
+    app.addHook('onReady', async () => {
+      gcTimer = setTimeout(() => {
+        gcTick();
+        gcTimer = setInterval(gcTick, GC_INTERVAL_MS);
+        gcTimer.unref();
+      }, GC_FIRST_MS);
+      gcTimer.unref();
+    });
+    app.addHook('onClose', async () => clearTimeout(gcTimer));
     app.addHook('onReady', async () => jobs.start());
     app.addHook('onClose', async () => jobs.stop());
   }
@@ -865,18 +899,32 @@ export async function buildApp({
         now,
       })
     : undefined;
+  const transcriptStore = transcripts ?? new MemoryTranscriptStore();
   const transcriptService = db
     ? new TranscriptService({
         repos: db.repos,
         ...(usageService ? { usage: usageService } : {}),
         ...(accountService ? { accounts: accountService } : {}),
-        store: transcripts ?? new MemoryTranscriptStore(),
+        store: transcriptStore,
         ...(bus ? { events: bus } : {}),
         redact: (text) => redactor.redactString(text),
         log: (msg, data) => app.log.warn(data ?? {}, msg),
       })
     : undefined;
   app.decorate('transcripts', transcriptService);
+  // Transcript retention (task VM-7), run by the gc job; provider sessions are deleted through the node service.
+  const transcriptRetention = db
+    ? new TranscriptRetention({
+        repos: db.repos,
+        store: transcriptStore,
+        ...(transcriptService ? { backfill: (id: string) => transcriptService.indexRun(id) } : {}),
+        sessions: {
+          prune: (nodeId: string, sessions: readonly ProviderSession[]) =>
+            nodeService ? nodeService.pruneSessions(nodeId, sessions) : Promise.resolve([]),
+        },
+        log: (msg) => app.log.warn(msg),
+      })
+    : undefined;
   // Built-in MCP servers of the run image (SPEC §13): inserted when missing, owner edits kept.
   if (db) seedMcpCatalog(db.repos);
   // Skills library (SPEC §13.2, task 145): stamped on runs, delivered through run.start.

@@ -53,7 +53,13 @@ import type { TerminalManager } from './terminals.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
-import type { NodeImageBuildResult, NodeRegistryTestResult, RunMonitorSnapshot } from '@vibem/shared';
+import type {
+  NodeImageBuildResult,
+  NodeRegistryTestResult,
+  NodeSessionsPruneMessage,
+  NodeSessionsPruneResult,
+  RunMonitorSnapshot,
+} from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
@@ -164,6 +170,8 @@ export interface NodeAgentOptions {
   masterCa?: string;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
+  /** `sessions.prune` (protocol 31, task VM-7): deletes provider session files of runs past transcript retention. */
+  pruneSessions?: (sessions: NodeSessionsPruneMessage['sessions']) => Promise<NodeSessionsPruneResult>;
   /**
    * `account.login` (protocol 8, task 281): starts a device login and resolves with URL + code; the outcome is
    * reported as `account.login_done`. Without it `unsupported`.
@@ -658,6 +666,12 @@ export class NodeAgent {
       const purge = this.opts.purgeProject;
       const input = { project_id: msg.project_id, slug: msg.slug };
       void this.command(ws, msg.request_id, purge && (() => purge(input)), 'this node cannot purge projects');
+      return;
+    }
+    if (msg.type === 'sessions.prune') {
+      const prune = this.opts.pruneSessions;
+      const sessions = msg.sessions;
+      void this.command(ws, msg.request_id, prune && (() => prune(sessions)), 'this node cannot prune sessions');
       return;
     }
     if (msg.type === 'registry.test') {
