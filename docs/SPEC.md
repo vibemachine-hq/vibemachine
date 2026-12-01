@@ -592,7 +592,10 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   container (any process, e.g. a build the agent started), or — because Docker does not always publish that event when
   the container exits right after the kill — the run image entrypoint's own report (it runs the command as a child,
   compares the cgroup's `memory.events` `oom_kill` before/after and prints `vibem: oom-kill: …` on stderr; trusted only
-  for a non-zero exit; task 368) → run `failed`, reason `oom: …`. Still open: the node's
+  for a non-zero exit; task 368) → run `failed`, reason `oom: …` — unless the agent finished anyway: a container that
+  exits 0 with an ok result after an earlier OOM kill (a build or test child killed while the agent went on) ends
+  `succeeded` and is merged, `exit.oom` stays true, the reason says a process was killed for memory and the run log's
+  end step warns (task VM-313). Still open: the node's
   summed requests and live usage per run in the API/heartbeat (task 277).
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,
   `--memory-swap` = limit (no swap), OOM-kill reported as run failure reason `oom`. **PIDs**: `--pids-limit`.
@@ -2939,7 +2942,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   `node_offline` push already announces it). Task VM-167 adds, in the same subscriber (`run.ended`, `job.finished`):
   a **run crash loop** — the last 3 ended work runs (dev/test/merge; stopped ones skipped) of a project all failed
   within 60 min → "Runs of <project> keep failing" (`crash-loop:<project>`); an **OOM kill** — a run failing with
-  reason `oom…` → "<project>: a run was killed for using too much memory" with the `resources.limits.memory_mb` fix
+  reason `oom…` (a succeeded run with only a child killed for memory raises none, VM-313) → "<project>: a run was killed for using too much memory" with the `resources.limits.memory_mb` fix
   (`oom:<project>`), both resolved by the project's next succeeded work run; a **job crash loop** — 3 failed jobs of
   one kind and project (or global) in a row within 60 min (`job-loop:<kind>@<project|global>`, streak kept in memory),
   resolved by the next succeeded job of that kind; a **usage-limit wait** — a work run ending `limited` → low-urgency

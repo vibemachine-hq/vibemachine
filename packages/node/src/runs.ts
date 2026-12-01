@@ -40,6 +40,7 @@ import {
   registryAccessOf,
   registryRunImageRef,
   type RegistryAccess,
+  OOM_CHILD_NOTE,
 } from '@vibem/shared';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { dockerArch } from './image-build.js';
@@ -2680,8 +2681,13 @@ export function outcomeOf(
   const base = { exit_code: exit.exitCode, oom: exit.oom === true, killed: exit.killed };
   if (stopReason) return { ...base, outcome: 'stopped', reason: stopReason };
   if (t.limit) return { ...base, outcome: 'limited', reason: t.limit.slice(0, 2000) };
+  // An OOM kill seen during the run (the `oom` event or the entrypoint's marker count any process of the container)
+  // fails the run only when the agent did not finish: a build or test child killed for memory while the agent went on
+  // and exited 0 with an ok result is a note on a succeeded run, whose work is merged (task VM-313).
+  if (exit.exitCode === 0 && t.result !== false) {
+    return { ...base, outcome: 'succeeded', reason: exit.oom ? OOM_CHILD_NOTE : 'agent finished' };
+  }
   if (exit.oom) return { ...base, outcome: 'failed', reason: 'oom: the run exceeded its memory limit' };
-  if (exit.exitCode === 0 && t.result !== false) return { ...base, outcome: 'succeeded', reason: 'agent finished' };
   const why = t.error ?? (t.result === false ? 'the agent reported a failed result' : `exit code ${exit.exitCode}`);
   return { ...base, outcome: 'failed', reason: `${t.auth ? 'login failed: ' : ''}${why}`.slice(0, 2000) };
 }

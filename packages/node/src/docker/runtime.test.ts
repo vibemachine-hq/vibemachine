@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DockerApiError, FrameDecoder, tarFiles } from './engine.js';
 import { DockerRuntime, MEMORY_HIGH_LABEL, OOM_MARKER, runContainerName, secretsLine } from './runtime.js';
+import { OOM_CHILD_NOTE } from '@vibem/shared';
+import { outcomeOf } from '../runs.js';
 
 /** The parts of the create body the tests read. */
 interface CreateBody {
@@ -362,9 +364,9 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
 });
 
 describe('DockerRuntime exit OOM detection (task 212)', () => {
-  const engineWith = (oomKilled: boolean, events: { Action: string }[]) => ({
+  const engineWith = (oomKilled: boolean, events: { Action: string }[], status = 1) => ({
     json: (method: string, path: string) => {
-      if (path.endsWith('/wait')) return Promise.resolve({ StatusCode: 1 });
+      if (path.endsWith('/wait')) return Promise.resolve({ StatusCode: status });
       if (method === 'GET' && path.endsWith('/json')) return Promise.resolve({ State: { OOMKilled: oomKilled } });
       return Promise.resolve({});
     },
@@ -373,7 +375,12 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
   const exitOf = (engine: object) => {
     const rt = new DockerRuntime({ engine: engine as never });
     const handle = (
-      rt as unknown as { handle(id: string, lines: unknown): { wait(): Promise<{ oom?: boolean }> } }
+      rt as unknown as {
+        handle(
+          id: string,
+          lines: unknown,
+        ): { wait(): Promise<{ oom?: boolean; exitCode: number | null; killed: boolean }> };
+      }
     ).handle('c1', new PassThrough());
     return handle.wait();
   };
@@ -382,6 +389,21 @@ describe('DockerRuntime exit OOM detection (task 212)', () => {
     expect((await exitOf(engineWith(true, []))).oom).toBe(true);
     expect((await exitOf(engineWith(false, [{ Action: 'oom' }]))).oom).toBe(true);
     expect((await exitOf(engineWith(false, []))).oom).toBeUndefined();
+  });
+
+  it('a child OOM-killed earlier with the container exiting 0 ends the run succeeded with a note; 137 fails (VM-313)', async () => {
+    const childOom = await exitOf(engineWith(false, [{ Action: 'oom' }], 0));
+    expect(childOom).toMatchObject({ exitCode: 0, oom: true });
+    expect(outcomeOf(childOom, { result: true }, undefined)).toMatchObject({
+      outcome: 'succeeded',
+      oom: true,
+      reason: OOM_CHILD_NOTE,
+    });
+    const killed = await exitOf(engineWith(false, [{ Action: 'oom' }], 137));
+    expect(outcomeOf(killed, {}, undefined)).toMatchObject({
+      outcome: 'failed',
+      reason: 'oom: the run exceeded its memory limit',
+    });
   });
 
   it('queries again after an unexplained exit 137, when the oom event arrives late (task 368)', async () => {

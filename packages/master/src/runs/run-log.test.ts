@@ -1,7 +1,7 @@
 // Run system log (task VM-54): entries with durations, redaction, fix hints, text form; the master's own steps of a
 // run (queued, placement, dispatch, end) through RunService.
 import { randomBytes } from 'node:crypto';
-import type { EventEnvelope, Node, Project, Run } from '@vibem/shared';
+import { OOM_CHILD_NOTE, type EventEnvelope, type Node, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
@@ -127,5 +127,16 @@ describe('RunLogService (task VM-54)', () => {
     expect(entries[1]!.detail).toMatch(/^node pi; claude .*; account claude-main/);
     expect(entries[4]).toMatchObject({ output: 'node pi is not connected', hint: expect.stringMatching(/node/) });
     expect(entries[5]!.detail).toMatch(/^failed: dispatch failed: node pi is not connected \(by system\)/);
+  });
+
+  it('a succeeded run during which a process was killed for memory ends with a warning (VM-313)', () => {
+    const svc = new RunService({ db: mdb, repos: mdb.repos, events, runLog: log });
+    const oom = mkRun();
+    svc.end(oom, 'succeeded', `${OOM_CHILD_NOTE}; git: none`, 'node:pi');
+    expect(log.list(oom.id).at(-1)).toMatchObject({ step: 'end', state: 'warn' });
+    expect(log.list(oom.id).at(-1)!.detail).toContain('killed for memory');
+    const plain = mkRun();
+    svc.end(plain, 'succeeded', 'agent finished', 'node:pi');
+    expect(log.list(plain.id).at(-1)).toMatchObject({ step: 'end', state: 'ok' });
   });
 });

@@ -40,3 +40,10 @@ export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = ['project-setup', 'no
 
 /** What a run asks the project controller to do (task VM-244); `other` for anything else. */
 export const CONTROLLER_REQUEST_ACTIONS = ['cancel_task', 'reprioritise', 'merge', 'settings', 'other'] as const;
+
+/**
+ * Reason of a succeeded run during which a process was killed for memory (task VM-313): the agent finished with exit
+ * 0 and an ok result, so the run succeeds and is merged; `exit.oom` stays true and the run log's end step warns.
+ */
+export const OOM_CHILD_NOTE =
+  'agent finished; a process was killed for memory during the run (OOM) — consider a higher memory limit';

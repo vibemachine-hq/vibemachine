@@ -5,7 +5,13 @@ import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import type { AgentEvent, NodeRunExitMessage, NodeRunStatusMessage, NodeRunStepMessage } from '@vibem/shared';
+import {
+  OOM_CHILD_NOTE,
+  type AgentEvent,
+  type NodeRunExitMessage,
+  type NodeRunStatusMessage,
+  type NodeRunStepMessage,
+} from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
@@ -637,6 +643,22 @@ describe('RunExecutor', () => {
     });
     expect(outcomeOf(exit(0), { result: false }, undefined)).toMatchObject({ outcome: 'failed' });
     expect(outcomeOf(exit(137, true), {}, undefined)).toMatchObject({ outcome: 'failed', oom: true });
+    // A child killed for memory earlier while the agent finished with exit 0 and an ok result (VM-313): succeeded, the
+    // OOM kept as a flag and a note — the run's work is merged.
+    expect(outcomeOf(exit(0, true), { result: true }, undefined)).toEqual({
+      exit_code: 0,
+      oom: true,
+      killed: false,
+      outcome: 'succeeded',
+      reason: OOM_CHILD_NOTE,
+    });
+    expect(outcomeOf(exit(0, true), {}, undefined)).toMatchObject({ outcome: 'succeeded', oom: true });
+    // A non-zero exit (or a failed result) after an OOM kill still fails with reason oom.
+    expect(outcomeOf(exit(1, true), { result: true }, undefined)).toMatchObject({
+      outcome: 'failed',
+      reason: 'oom: the run exceeded its memory limit',
+    });
+    expect(outcomeOf(exit(0, true), { result: false }, undefined)).toMatchObject({ outcome: 'failed', oom: true });
     expect(outcomeOf(exit(2), {}, undefined).reason).toBe('exit code 2');
     expect(outcomeOf(exit(130), { limit: 'x' }, 'stopped by owner')).toMatchObject({ outcome: 'stopped' });
   });

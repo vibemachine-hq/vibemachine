@@ -1,4 +1,5 @@
 import {
+  OOM_CHILD_NOTE,
   parseProviderRef,
   RUN_GROUP_FIELDS,
   VERSION,
@@ -1447,7 +1448,15 @@ export class RunService {
     // A run that never got past setup keeps the hint on the step that failed (task VM-54).
     this.opts.runLog?.record(run.id, {
       step: 'end',
-      state: status === 'succeeded' ? 'ok' : status === 'failed' ? 'failed' : 'warn',
+      // A succeeded run during which a process was killed for memory warns (task VM-313).
+      state:
+        status === 'succeeded'
+          ? reason?.includes(OOM_CHILD_NOTE)
+            ? 'warn'
+            : 'ok'
+          : status === 'failed'
+            ? 'failed'
+            : 'warn',
       detail: `${status}${reason ? `: ${reason}` : ''} (by ${actor})`,
       ...(status === 'failed' && ended.started_at ? { hint: null } : {}),
     });
