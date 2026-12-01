@@ -243,4 +243,39 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
       false,
     );
   }, 60_000);
+
+  it('full machine access (VM-36): the run user has passwordless sudo and starts a service; the drop-in goes with the unit', async () => {
+    const svc = `vibem-run-it-fa-svc-${process.pid}`;
+    const h = await rt.start({
+      runId: 'it-full-access',
+      argv: [
+        'sh',
+        '-c',
+        `id -u; sudo -n id -u; sudo -n systemd-run --unit ${svc} -p MemoryMax=16M sleep 30 && ` +
+          `sudo -n systemctl is-active ${svc}; sudo -n systemctl stop ${svc}`,
+      ],
+      env: {},
+      cwd: '/tmp',
+      user: `${uid}:${uid}`,
+      limits: { memoryMb: 64, cpus: 0.5, pids: 32 },
+      fullAccess: true,
+    });
+    const file = `/etc/sudoers.d/vibem-full-${h.id}`;
+    const out = await lines(h);
+    expect(await h.wait()).toMatchObject({ exitCode: 0 });
+    expect(out.slice(0, 3)).toEqual([uid, '0', 'active']);
+    // Gone with the unit: the mode leaves nothing behind on the host.
+    expect((await commands.run(['test', '-e', file])).code).not.toBe(0);
+    // Without the mode the same user cannot.
+    const plain = await rt.start({
+      runId: 'it-no-full-access',
+      argv: ['sh', '-c', 'sudo -n id -u 2>/dev/null || echo nosudo'],
+      env: {},
+      cwd: '/tmp',
+      user: `${uid}:${uid}`,
+      limits: { memoryMb: 64, cpus: 0.5, pids: 32 },
+    });
+    expect(await lines(plain)).toEqual(['nosudo']);
+    await plain.wait();
+  }, 60_000);
 });
