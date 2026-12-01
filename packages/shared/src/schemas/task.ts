@@ -15,6 +15,7 @@ import {
   WorkMode,
   Version,
   SCHEDULED_MODES,
+  TASK_TYPES,
 } from './common.js';
 import { listQuery, type FilterSpec } from '../api/list.js';
 import { InboxItem } from './inbox.js';
@@ -22,7 +23,7 @@ import { named } from './registry.js';
 import { TASK_ACTIONS } from './task-actions.js';
 
 /** SPEC §4.3 */
-export const TASK_TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+// TASK_TYPES lives in common.ts (the config schema needs it without an import cycle, VM-112).
 export const TaskType = named('TaskType', z.enum(TASK_TYPES));
 export type TaskType = z.infer<typeof TaskType>;
 

@@ -127,7 +127,7 @@ describe('node settings catalog (task VM-134)', () => {
       max_runs: 2,
       labels: { gpu: 'yes' },
       work_windows: ['Mon-Fri 09:00-18:00'],
-      'runtime.allowed_modes': ['dev', 'test', 'merge', 'controller', 'chat', 'terminal'],
+      'runtime.allowed_modes': ['dev', 'test', 'merge', 'controller', 'chat', 'terminal', 'research'],
       'maintenance.prune_window': null,
     });
     expect(Object.keys(eff).sort()).toEqual(NODE_SETTINGS.map((s) => s.key).sort());

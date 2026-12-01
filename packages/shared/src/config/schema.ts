@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { SCHEDULED_MODES, type RUN_MODES } from '../schemas/common.js';
-import { TASK_TYPES } from '../schemas/task.js';
+import { SCHEDULED_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';

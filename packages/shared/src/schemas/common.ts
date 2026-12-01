@@ -108,6 +108,9 @@ export const QueryFlag = z
   .union([z.boolean(), z.enum(['1', '0', 'true', 'false'])])
   .transform((v) => v === true || v === '1' || v === 'true');
 
+/** Task types (SPEC §4.3). */
+export const TASK_TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+
 /** Modes a run can have (SPEC §4.6). */
 export const RUN_MODES = ['dev', 'test', 'merge', 'controller', 'chat', 'research'] as const;
 /** Modes the scheduler picks for unattended runs (config `modes`). */
