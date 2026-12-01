@@ -11,6 +11,7 @@ import {
   pendingDangerous,
   PROVISION_KEYS,
   provisionTone,
+  retryable,
   stepProgress,
 } from './ProvisionPages.js';
 
@@ -210,6 +211,37 @@ describe('provisioning pages', () => {
     expect(html).toContain('docker 26');
     expect(html).toContain('Start the agent');
     expect(html).not.toContain('Approve plan…');
+  });
+
+  it('a failed step offers Retry, a done one Reopen, while the plan runs; not once the session ended (VM-294)', () => {
+    const plan = (status: 'executing' | 'done') =>
+      session({
+        status,
+        plan: {
+          ...session().plan!,
+          approved_at: NOW,
+          approved_by: 'owner',
+          steps: [
+            step({ status: 'done', note: 'container started' }),
+            step({ id: 's2', title: 'Start the node service', status: 'failed', note: 'EACCES on /data' }),
+            step({ id: 's3', title: 'Open port 3100', danger: ['network'], status: 'approved', approved_at: NOW }),
+          ],
+        },
+      });
+    const html = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(PROVISION_KEYS.detail('01PROV'), plan('executing')),
+    );
+    expect(html).toContain('aria-label="Retry step s2"');
+    expect(html).toContain('aria-label="Reopen step s1"');
+    expect(html).not.toContain('step s3"');
+    expect(html).toContain('The agent cannot run a failed step again without you.');
+    const ended = render('/nodes/provisions/01PROV', (c) =>
+      c.setQueryData(PROVISION_KEYS.detail('01PROV'), plan('done')),
+    );
+    expect(ended).not.toContain('Retry…');
+    expect(ended).not.toContain('Reopen…');
+    expect(retryable({ status: 'failed' })).toBe(true);
+    expect(retryable({ status: 'running' })).toBe(false);
   });
 
   it('the owner can message the agent while the session is open; not once it ended or before it has an agent (VM-202)', () => {

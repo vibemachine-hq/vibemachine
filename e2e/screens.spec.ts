@@ -3147,6 +3147,62 @@ test('provisioning: the owner answers the agent from the session page (VM-202)',
   expect(w.problems).toEqual([]);
 });
 
+test('provisioning: Retry a failed step and Reopen a done one, with their dialogs (VM-294)', async ({ page }, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  // The seeded plan waits for approval: show it executing, s1 done, s2 failed with a long note.
+  await page.route(`**/api/v1/provisions/${gpu.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { plan: { steps: Record<string, unknown>[] } & Record<string, unknown> };
+      const at = new Date().toISOString();
+      const steps = body.plan.steps.map((st, i) =>
+        i === 0
+          ? { ...st, status: 'done', note: 'node container started', finished_at: at }
+          : i === 1
+            ? {
+                ...st,
+                status: 'failed',
+                approved_at: at,
+                note: 'EACCES: permission denied, mkdir /data/runtime — the node container restarts every 10 s (журнал узла)',
+                finished_at: at,
+              }
+            : st,
+      );
+      await r.fulfill({
+        response: res,
+        json: { ...body, status: 'executing', plan: { ...body.plan, approved_at: at, approved_by: 'owner', steps } },
+      });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  const retried: string[] = [];
+  await page.route(`**/api/v1/provisions/${gpu.id}/steps/*/retry`, async (r) => {
+    retried.push(r.request().url().split('/steps/')[1]!.split('/')[0]!);
+    await r.fulfill({ status: 200, json: {} });
+  });
+  await page.goto(`${base()}/nodes/provisions/${gpu.id}`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Retry step s2' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reopen step s1' })).toBeVisible();
+  await check(page, w, info, 'provision-retry');
+  await page.getByRole('button', { name: 'Retry step s2' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('EACCES');
+  await check(page, w, info, 'provision-retry-dialog');
+  await dialog.getByRole('button', { name: 'Retry step' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Reopen step s1' }).click();
+  await expect(page.getByRole('dialog')).toContainText('goes back to approved');
+  await check(page, w, info, 'provision-reopen-dialog');
+  await page.getByRole('dialog').getByRole('button', { name: 'Reopen step' }).click();
+  await expect.poll(() => retried).toEqual(['s2', 's1']);
+  expect(w.problems).toEqual([]);
+});
+
 test('add node: bootstrap line, the machine shows up, manual join command (task 422)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/nodes`);
