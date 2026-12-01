@@ -150,7 +150,16 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   to the run user (`chown -R`) when someone else owns them — a project whose modes mix `docker` and `host` pays a
   re-chown of its cache when the runtime changes. A node that is not root (`sudo`, development) runs them as itself.
   Every host run has `/vibem/bin` first on `PATH` with the `git-remote-vibem-push-denied` helper of the run image.
-  The per-project `setup.sh` is task 469.
+  Host setup script (task VM-33): project config `host_setup` (shell text, ≤ 20 000 chars, default none) — owner-only
+  config text (a security key, §10), never a repo file, because repo content is agent-writable and a root host run
+  would otherwise run what an earlier non-root run wrote. The master sends it with host runs only (`run.start.host_setup
+  {script, sha256}`); before the session the node runs it as `sh -e` in a host unit built like the run's own (same
+  run user — root only for root runs —, mounts, env, limits, cwd), unless that hash already succeeded for the project
+  on this node (state: `<data>/runtime/host-setup/<project>.sha256`). Concurrent host runs of the project share one
+  execution; a changed script runs again; a failure is not remembered, fails the run before the session with
+  `host setup script failed (exit N): <last lines>` and is retried by the next host run. Its output is the run log's
+  `tools` step. HOME is a per-run tmpfs, so user-level installs belong in the project cache (`/vibem/cache`); system
+  installs (apt) need root runs. Docker runs ignore it (their image is the toolchain).
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:
@@ -696,6 +705,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
 gpu: { enforce_vram: warn }
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
+host_setup: null                                     # host runs: script run once per node + script hash (§3.4, VM-33)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR

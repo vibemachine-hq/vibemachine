@@ -17,6 +17,8 @@ export const SECURITY_CONFIG_PATHS = [
   'run_as',
   /** `host` runs have weaker isolation than containers (task 467). */
   'runtime',
+  /** Host setup scripts run code on the node, as root for root runs (task VM-33). */
+  'host_setup',
   'docker_in_run',
   /**
    * Approvals are answerable from notifications (decision 66, task 488): whoever picks the channels, the ntfy topic or

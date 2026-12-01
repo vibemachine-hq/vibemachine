@@ -253,6 +253,70 @@ describe("host runtime on the master's own node (task 472)", () => {
     await until(() => host.started.length === 1);
     expect(t.runtime.started).toHaveLength(0);
   }, 20_000);
+
+  it('the host setup script runs once per node and script before the first host run; a failure fails the run (VM-33)', async () => {
+    const host = new FakeRuntime();
+    const t = await setup({ hostRuntime: host });
+    await until(() => (t.db.repos.nodes.get(t.node.id)?.last_heartbeat?.runtimes ?? []).includes('host'));
+    const configure = (hostSetup: string | null) =>
+      t.db.repos.projects.update(t.project.id, {
+        config_overrides: {
+          modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+          runtime: { dev: 'host' },
+          network: { dev: { policy: 'full' } },
+          host_setup: hostSetup,
+        },
+      } as never);
+    const hostRun = async () => {
+      const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+      expect(started.status, JSON.stringify(started.body)).toBe(201);
+      await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+      return t.db.repos.runs.get(started.body.id)!;
+    };
+    const setups = () => host.started.filter((s) => s.runId.endsWith('-setup'));
+
+    configure('set -e\napt-get install -y jq\n');
+    host.script({ output: ['jq installed'], exitCode: 0 }).script({ output: fixture('recorded-tool-call') });
+    const first = await hostRun();
+    expect(first.status).toBe('succeeded');
+    expect(setups()).toHaveLength(1);
+    expect(setups()[0]!.files).toEqual({ '/tmp/vibem-host-setup.sh': 'set -e\napt-get install -y jq\n' });
+    expect(setups()[0]!.argv).toEqual(['/bin/sh', '-e', '/tmp/vibem-host-setup.sh']);
+    const log = await t.call<{ items: { step: string; state: string; detail?: string; output?: string }[] }>(
+      'GET',
+      `/runs/${first.id}/log`,
+    );
+    expect(log.body.items.find((e) => e.step === 'tools' && e.state === 'ok' && e.detail === 'ran')).toMatchObject({
+      output: 'jq installed',
+    });
+
+    // The same script does not run again on this node.
+    host.script({ output: fixture('recorded-tool-call') });
+    expect((await hostRun()).status).toBe('succeeded');
+    expect(setups()).toHaveLength(1);
+
+    // A changed script runs again; its failure fails the run with the script's tail, before the session.
+    configure('apt-get install -y jqq\n');
+    const before = host.started.length;
+    host.script({ output: ['E: Unable to locate package jqq'], exitCode: 100 });
+    const failed = await hostRun();
+    expect(failed.status).toBe('failed');
+    expect(failed.reason).toBe('host setup script failed (exit 100): E: Unable to locate package jqq');
+    expect(host.started.length).toBe(before + 1);
+
+    // Docker runs never get it.
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        host_setup: 'echo never',
+      },
+    } as never);
+    t.runtime.script({ output: fixture('recorded-tool-call') });
+    const docker = await hostRun();
+    expect(docker.status).toBe('succeeded');
+    expect(t.runtime.started.at(-1)!.files ?? {}).not.toHaveProperty('/tmp/vibem-host-setup.sh');
+    expect(setups()).toHaveLength(2);
+  }, 30_000);
 });
 
 describe('version stamping (task 156)', () => {

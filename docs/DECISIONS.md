@@ -1503,6 +1503,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run (`resources.notes`, `stamps.node_caps`), never a wait. Placement-level knobs (allowed runtimes/modes, per-mode
   limits) refuse with the setting's name instead. `runs.memory_high_pct` 95 reproduces the VM-130 formula. The
   auto-update channel is stored but not applied yet (VM-199): there is no node self-update mechanism to drive.
+- **2026-12-01 — Host setup script is owner-only config text, run once per node and hash (task VM-33).** Not a repo
+  `.vibemachine/setup.sh`: repo content is agent-writable, so a non-root run could plant what a later root host run
+  executes. `host_setup` is a security config key (controllers need the danger switch). The node remembers the last
+  successful hash per project in its runtime state dir; failures are not remembered (retried by the next host run),
+  so a transient apt failure does not need a script change. It runs in a unit built from the run's own spec, so it
+  sees exactly what the run will (user, mounts, env) — and nothing more.
 - **2026-11-30 — Node mounts and env: lists on the node, checked twice, required sources checked by the node (task
   VM-135).** Mounts and env vars are two node fields with their own add/remove routes rather than catalog keys (they
   are lists of records, and rw needs a per-call confirmation): `destructive` on `POST /nodes/:id/mounts` only when

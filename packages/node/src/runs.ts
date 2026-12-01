@@ -6,6 +6,7 @@
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
 import { checkNodeMounts } from './node-mounts.js';
+import type { HostSetups } from './host/setup.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import {
   managedLabels,
@@ -29,6 +30,7 @@ import {
   type RunControlState,
   type Runtime,
   type RuntimeMount,
+  type RuntimeSpec,
   type RuntimeHandle,
   type ScriptRunResult,
   runPressureLimits,
@@ -111,6 +113,8 @@ export interface RunExecutorOptions {
   runtime: Runtime;
   /** The `host` runtime (systemd units, SPEC §3.4, task 467) for runs with `runtime: host`; absent = docker only. */
   hostRuntime?: Runtime;
+  /** Host setup scripts (task VM-33): run once per project and script hash before host runs. */
+  hostSetups?: HostSetups;
   /**
    * `uid:gid` host runs use instead of the session owner (task 468: a root node's dedicated run user); root runs stay
    * `0:0`. Absent: the session owner, as for containers.
@@ -1568,8 +1572,7 @@ export class RunExecutor {
       }
       // A run image of the node's settings (task VM-134) replaces the node's own.
       const image = run.image ?? this.opts.image;
-      begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
-      entry.handle = await runtime.start({
+      const spec: RuntimeSpec = {
         runId: run.id,
         image,
         argv: command.argv,
@@ -1610,7 +1613,28 @@ export class RunExecutor {
         },
         user: entry.host && !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : ws.user,
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
-      });
+      };
+      // The project's host setup script (task VM-33): once per node and script hash, before the first host run.
+      if (entry.host && run.host_setup && this.opts.hostSetups) {
+        begin('tools', `host setup script ${run.host_setup.sha256.slice(0, 12)}`);
+        const setup = await this.opts.hostSetups.ensure(run.project_id, run.host_setup, runtime, spec);
+        if (!setup.ok) {
+          done('failed', { detail: `exit ${setup.exitCode ?? '?'}`, ...(setup.tail ? { output: setup.tail } : {}) });
+          exit = {
+            ...exit,
+            outcome: 'failed',
+            reason: `host setup script failed (exit ${setup.exitCode ?? '?'}): ${(setup.tail ?? '').slice(-1500)}`,
+          };
+          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+          return;
+        }
+        done('ok', {
+          detail: setup.ran ? 'ran' : 'already ran on this node',
+          ...(setup.tail ? { output: setup.tail } : {}),
+        });
+      }
+      begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
+      entry.handle = await runtime.start(spec);
       const handle = entry.handle;
       done('ok');
       if (entry.host) {

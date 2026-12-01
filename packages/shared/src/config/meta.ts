@@ -621,6 +621,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(RUN_RUNTIMES),
       risk: 'dangerous',
     },
+    host_setup: {
+      label: 'Host setup script',
+      description:
+        'Shell script the node runs once (per node and script version) before this project’s first host-runtime run, ' +
+        'as the run user (root only for root runs): install what the agent needs on the host. HOME is a fresh tmpfs ' +
+        'per run, so put user-level installs in the project cache (/vibem/cache). A failure fails the run with the ' +
+        'script’s last lines; a changed script runs again. Docker runs ignore it.',
+      control: { kind: 'text', multiline: true },
+      risk: 'dangerous',
+      example: 'set -e\ncommand -v jq || apt-get install -y jq',
+    },
     'docker_in_run.enabled': {
       label: 'Docker inside runs',
       description:

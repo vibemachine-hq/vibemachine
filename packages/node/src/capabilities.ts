@@ -4,6 +4,7 @@
  * master both build their agent from {@link nodeCapabilities}, so a new capability cannot be wired into one and missed
  * in the other (task 254).
  */
+import { HostSetups } from './host/setup.js';
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
 import { homedir } from 'node:os';
@@ -198,7 +199,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   const hostRunUser = hostMode?.enabled ? hostMode.user : undefined;
   const runs = new RunExecutor({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
-    ...(hostRuntime ? { hostRuntime } : {}),
+    ...(hostRuntime
+      ? { hostRuntime, hostSetups: new HostSetups(join(input.dataDir.path('runtime'), 'host-setup')) }
+      : {}),
     ...(hostRunUser ? { hostRunUser } : {}),
     workspace,
     dataDir: input.dataDir,

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   INTERACTIVE_IDLE_MINUTES,
   pathInGlobs,
@@ -791,6 +792,15 @@ export class NodeRunDispatcher implements RunDispatcher {
       effort: run.effort,
       as_root: run.as_root,
       ...(run.runtime === 'host' ? { runtime: 'host' as const } : {}),
+      // The project's host setup script (task VM-33): host runs only; the node runs it once per script hash.
+      ...(run.runtime === 'host' && config.host_setup?.trim()
+        ? {
+            host_setup: {
+              script: config.host_setup,
+              sha256: createHash('sha256').update(config.host_setup).digest('hex'),
+            },
+          }
+        : {}),
       prompt: context.prompt,
       ...(worktreeContext ? { context: worktreeContext } : {}),
       resume_session: null,

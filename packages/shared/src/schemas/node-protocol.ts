@@ -698,6 +698,11 @@ export const NodeRunStartMessage = z.object({
     as_root: z.boolean(),
     /** `host` = a systemd unit instead of a container (task 467); absent from older masters = `docker`. */
     runtime: z.enum(['docker', 'host']).optional(),
+    /**
+     * The project's host setup script (config `host_setup`, task VM-33): a host run runs it first, once per node and
+     * `sha256` (the node keeps the last good hash per project). Docker runs never get it; older masters send none.
+     */
+    host_setup: z.object({ script: z.string().max(20_000), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
     prompt: z.string().max(200_000),
     resume_session: z.string().max(200).nullable(),
     /**

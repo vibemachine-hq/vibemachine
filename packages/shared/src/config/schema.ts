@@ -243,6 +243,12 @@ function build() {
      * no egress allowlists). Placement only picks nodes that offer it; chats and controllers use the dev value.
      */
     runtime: byMode(z.enum(RUN_RUNTIMES)),
+    /**
+     * Setup script of host runs (task VM-33, SPEC §3.4): shell text the node runs once per node and script hash before
+     * the project's first host run, as the run user (root only for root runs). Owner-only config text, never a repo
+     * file (repo content is agent-writable). null = none.
+     */
+    host_setup: z.string().max(20_000).nullable(),
     docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
     network: byMode(
       obj({
@@ -778,6 +784,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   run_as: { dev: 'user', test: 'user', merge: 'user' },
   runtime: { dev: 'docker', test: 'docker', merge: 'docker' },
+  host_setup: null,
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {
     dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
