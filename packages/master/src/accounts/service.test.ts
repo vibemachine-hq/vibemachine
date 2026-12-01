@@ -165,6 +165,8 @@ describe('AccountService selection (SPEC §9)', () => {
     );
     const nodeAcc = svc.create({ provider: 'claude', name: 'a-node', kind: 'subscription', priority: 1 }, 'owner');
     mdb.repos.accounts.update(nodeAcc.id, { nodes: [n1.id] });
+    // The first account went into limits.account_order (VM-120); this test is about priority.
+    mdb.repos.config.put({ limits: { account_order: [] } });
     const q = { provider: 'claude' as const, projectId: project.id, nodeId: n1.id };
     expect(svc.select(q)?.name).toBe('a-node');
     // The node login is not on x86: the vault account works everywhere.
@@ -464,5 +466,75 @@ describe('AccountService provider limits (task 528)', () => {
       ['five_hour', 0.5],
       ['seven_day', 0.09],
     ]);
+  });
+});
+
+describe('limits.account_order holds existing accounts only (task VM-120)', () => {
+  const order = () => (mdb.repos.config.get()?.data as { limits?: { account_order?: string[] } } | undefined)?.limits;
+  const health = () => mdb.repos.inbox.list({ status: 'open', type: 'health' });
+
+  it('the first account of an empty pool goes into the global order; later ones do not', () => {
+    const first = svc.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' }, 'owner');
+    expect(order()).toEqual({ account_order: ['claude-pi'] });
+    expect(mdb.repos.events.list({ type: 'account.created' })[0]).toMatchObject({
+      summary: expect.stringContaining('added to limits.account_order'),
+      data: { account_order: ['global'] },
+    });
+    svc.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
+    expect(order()).toEqual({ account_order: ['claude-pi'] });
+    // Pool empty again → the next first account is added again.
+    svc.delete(svc.load('codex-pi'), 'owner');
+    svc.delete(first, 'owner');
+    svc.create({ provider: 'claude', name: 'claude-new', kind: 'subscription' }, 'owner');
+    expect(order()).toEqual({ account_order: ['claude-new'] });
+  });
+
+  it('deleting an account removes it from every layer; an emptied order stays empty with one low item', () => {
+    const a = svc.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' }, 'owner');
+    const b = svc.create({ provider: 'claude', name: 'claude-b', kind: 'subscription' }, 'owner');
+    mdb.repos.config.put({ limits: { account_order: ['claude-a'] } });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { limits: { account_order: ['claude-b', 'claude-a'] } },
+    });
+    svc.delete(a, 'owner');
+    expect(order()).toEqual({ account_order: [] });
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({ limits: { account_order: ['claude-b'] } });
+    expect(mdb.repos.events.list({ type: 'account.deleted' })[0]).toMatchObject({
+      summary: 'account claude-a deleted (removed from account_order in global, alpha)',
+      data: { name: 'claude-a', config: ['global', 'alpha'] },
+    });
+    expect(health()).toEqual([
+      expect.objectContaining({
+        title: 'Account order is empty',
+        urgency: 'low',
+        dedup_key: 'account-order-empty:global',
+      }),
+    ]);
+    svc.delete(b, 'owner');
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({ limits: { account_order: [] } });
+    expect(health().map((i) => [i.dedup_key, i.title, i.project_id])).toEqual(
+      expect.arrayContaining([
+        ['account-order-empty:global', 'Account order is empty', null],
+        ['account-order-empty:alpha', 'Account order is empty in alpha', project.id],
+      ]),
+    );
+    expect(health()).toHaveLength(2);
+    // The next first account fills the global order again and ends its item.
+    svc.create({ provider: 'claude', name: 'claude-c', kind: 'subscription' }, 'owner');
+    expect(health().map((i) => i.dedup_key)).toEqual(['account-order-empty:alpha']);
+  });
+
+  it('the start sweep drops unknown names from stored orders, with an event', () => {
+    svc.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' }, 'owner');
+    mdb.repos.config.put({ limits: { account_order: ['claude-main', 'claude-pi', 'codex-main'] } });
+    mdb.repos.projects.update(other.id, { config_overrides: { limits: { account_order: ['gone'] } } });
+    expect(svc.cleanAccountOrder()).toEqual({ global: ['claude-main', 'codex-main'], beta: ['gone'] });
+    expect(order()).toEqual({ account_order: ['claude-pi'] });
+    expect(mdb.repos.projects.get(other.id)?.config_overrides).toEqual({ limits: { account_order: [] } });
+    expect(mdb.repos.events.list({ type: 'config.cleaned' })[0]).toMatchObject({
+      data: { path: 'limits.account_order', removed: { global: ['claude-main', 'codex-main'], beta: ['gone'] } },
+    });
+    expect(svc.cleanAccountOrder()).toEqual({});
+    expect(mdb.repos.events.list({ type: 'config.cleaned' })).toHaveLength(1);
   });
 });

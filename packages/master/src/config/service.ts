@@ -33,6 +33,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { secretNameFrom, secretSettingPaths, type InlineSecrets } from '../secrets/inline.js';
+import { checkRefs, type ConfigRef } from './refs.js';
 
 /** `doc` with `value` set at the dotted `path` (objects created on the way). */
 function setAtPath(doc: JsonObject, path: string, value: string): JsonObject {
@@ -62,6 +63,8 @@ export interface ConfigServiceOptions {
    * node is online to judge). Checked when a patch changes `resources.*`.
    */
   checkRunLimits?: (effective: Config) => string | null;
+  /** Settings that name other entities (task VM-120): a patch writing an unknown name there is refused (400). */
+  refs?: () => readonly ConfigRef[];
 }
 
 /** `?force=1` on a config patch (task VM-117): save run limits no node fits, with a warning. */
@@ -339,6 +342,7 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
+      checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
       const warnings = this.limitsCheck(paths, { global: next as ConfigOverrides }, opts);
       if (paths.length > 0) {
         this.repos.config.put(next);
@@ -405,6 +409,7 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
+      checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
       const warnings = this.limitsCheck(
         paths,
         { global: global as ConfigOverrides, project: next as ConfigOverrides },

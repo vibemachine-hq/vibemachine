@@ -13,6 +13,7 @@ import {
 } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { dropUnknown, removeFromLayers, type ConfigRef } from '../config/refs.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import type { SecretVault } from '../secrets/vault.js';
@@ -57,6 +58,11 @@ export interface AccountQuery {
   projectId: string;
   nodeId: string;
 }
+
+/** The account order setting (SPEC §9): only names of existing accounts (task VM-120). */
+export const ACCOUNT_ORDER_PATH = 'limits.account_order';
+/** Key of the "account order is empty" item of a config layer (`global` or a project slug; task VM-120). */
+export const accountOrderEmptyKey = (layer: string) => `account-order-empty:${layer}`;
 
 /** Key of an account's re-login health item; with a node, of that node's login (task VM-166). */
 export const reloginKey = (accountId: string, nodeId?: string) => `account:${accountId}${nodeId ? `@${nodeId}` : ''}`;
@@ -164,11 +170,16 @@ export class AccountService {
         secret,
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
       });
+      // The first account of an empty pool goes into the global order (task VM-120); later ones follow by priority and
+      // name until the owner orders them.
+      const ordered = this.opts.repos.accounts.list().length === 1 && this.addToGlobalOrder(account.name);
       this.opts.events?.publish({
         type: 'account.created',
         actor,
-        summary: `account ${account.name} created (${account.provider} ${account.kind}${secret ? `, vault ${secret}` : ', node login'})`,
-        data: { account } as unknown as JsonObject,
+        summary:
+          `account ${account.name} created (${account.provider} ${account.kind}${secret ? `, vault ${secret}` : ', node login'})` +
+          `${ordered ? '; added to limits.account_order' : ''}`,
+        data: { account, ...(ordered ? { account_order: ['global'] } : {}) } as unknown as JsonObject,
       });
       return account;
     });
@@ -369,12 +380,85 @@ export class AccountService {
       if (s?.startsWith(ACCOUNT_SECRET_PREFIX) && !this.opts.repos.accounts.list().some((a) => a.secret === s)) {
         this.opts.vault?.delete(s);
       }
+      // Its name leaves `limits.account_order` everywhere (task VM-120); an order it empties stays empty, with a note.
+      const order = this.opts.repos.config
+        ? removeFromLayers(
+            { config: this.opts.repos.config, projects: this.opts.repos.projects },
+            ACCOUNT_ORDER_PATH,
+            account.name,
+          )
+        : { changed: [], emptied: [] };
       this.opts.events?.publish({
         type: 'account.deleted',
         actor,
-        summary: `account ${account.name} deleted`,
-        data: { id: account.id, name: account.name },
+        summary:
+          `account ${account.name} deleted` +
+          `${order.changed.length ? ` (removed from account_order in ${order.changed.join(', ')})` : ''}`,
+        data: { id: account.id, name: account.name, config: order.changed },
       });
+      for (const layer of order.emptied) {
+        const project = layer === 'global' ? undefined : this.opts.repos.projects.list().find((p) => p.slug === layer);
+        this.health.raise({
+          key: accountOrderEmptyKey(layer),
+          title: `Account order is empty${layer === 'global' ? '' : ` in ${layer}`}`,
+          context:
+            `Deleting account ${account.name} left \`limits.account_order\`${layer === 'global' ? '' : ` of project ${layer}`} ` +
+            'empty. Runs now take accounts by priority, then name. Order them in Settings → General → Account order ' +
+            '(/settings), or leave it empty.',
+          urgency: 'low',
+          ...(project ? { project_id: project.id } : {}),
+        });
+      }
+    });
+  }
+
+  /** Appends `name` to the global `limits.account_order`; false when it is listed already (or there is no config). */
+  private addToGlobalOrder(name: string): boolean {
+    const config = this.opts.repos.config;
+    if (!config) return false;
+    const data = (config.get()?.data ?? {}) as JsonObject;
+    const limits = (data.limits ?? {}) as JsonObject;
+    const order = Array.isArray(limits.account_order) ? (limits.account_order as string[]) : [];
+    if (order.includes(name)) return false;
+    config.put({ ...data, limits: { ...limits, account_order: [...order, name] } } as JsonObject);
+    this.health.resolve(accountOrderEmptyKey('global'), `account ${name} was added to it`);
+    return true;
+  }
+
+  /** `limits.account_order` names only existing accounts (task VM-120): the config service refuses unknown names. */
+  accountOrderRef(): ConfigRef {
+    return {
+      path: ACCOUNT_ORDER_PATH,
+      kind: 'account',
+      known: () => new Set(this.opts.repos.accounts.list().map((a) => a.name)),
+    };
+  }
+
+  /**
+   * Master start (task VM-120): drops names of accounts that do not exist from every stored `limits.account_order`
+   * (placeholders of the old default, accounts deleted before deletions cleaned up), with a `config.cleaned` event.
+   * Returns what it removed per layer.
+   */
+  cleanAccountOrder(): Record<string, string[]> {
+    const config = this.opts.repos.config;
+    if (!config) return {};
+    return this.atomic(() => {
+      const removed = dropUnknown({ config, projects: this.opts.repos.projects }, [this.accountOrderRef()]);
+      const perLayer = Object.fromEntries(
+        Object.entries(removed).map(([layer, r]) => [layer, r[ACCOUNT_ORDER_PATH] ?? []]),
+      );
+      const layers = Object.keys(perLayer);
+      if (layers.length) {
+        this.opts.events?.publish({
+          type: 'config.cleaned',
+          actor: 'system',
+          summary: `unknown accounts removed from limits.account_order (${layers
+            .map((l) => `${l}: ${perLayer[l]!.join(', ')}`)
+            .join('; ')})`,
+          data: { path: ACCOUNT_ORDER_PATH, removed: perLayer },
+        });
+      }
+      return perLayer;
     });
   }
 

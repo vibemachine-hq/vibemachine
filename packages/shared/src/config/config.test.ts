@@ -74,7 +74,7 @@ describe('defaults', () => {
     expect(c.limits.fallback.dev).toBe('codex');
     expect(c.limits.fallback.test).toBe('none');
     expect(c.limits.wait).toEqual({ max_hours: 6, then: 'ask' });
-    expect(c.limits.account_order).toEqual(['claude-main', 'codex-main']);
+    expect(c.limits.account_order).toEqual([]);
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({

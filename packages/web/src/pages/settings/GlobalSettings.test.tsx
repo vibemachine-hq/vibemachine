@@ -39,6 +39,8 @@ const doc = {
     { path: 'require_test_verification', value: true, source: 'default', overridden: [] },
     { path: 'stall.cooldown_minutes', value: 60, source: 'default', overridden: [] },
     { path: 'prompt_builder.dev.max_tasks', value: 3, source: 'default', overridden: [] },
+    // A stored name no account answers to (task VM-120).
+    { path: 'limits.account_order', value: ['claude-main', 'ghost-acct'], source: 'global', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 const secrets = [
@@ -384,6 +386,11 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Account order"');
     expect(html).toContain('aria-label="Move claude-main up"');
     expect(html).toContain('manage accounts →');
+    // A stored unknown name is flagged, removable, never listed as an account (task VM-120).
+    expect(html).toContain('aria-label="Unknown accounts in the order"');
+    expect(html).toContain('aria-label="Remove ghost-acct from the order"');
+    expect(html).toContain('unknown account');
+    expect(html).not.toContain('aria-label="Move ghost-acct up"');
     expect(html).toContain('API tokens');
     const adv = render('/settings?advanced=1');
     expect(adv).toContain('stall.cooldown_minutes');

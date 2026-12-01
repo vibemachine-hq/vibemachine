@@ -768,7 +768,7 @@ export const DEFAULT_CONFIG: Config = {
     on_limit: 'wait',
     fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none' },
     wait: { max_hours: 6, then: 'ask' },
-    account_order: ['claude-main', 'codex-main'],
+    account_order: [],
   },
   budget: { daily_usd: null, per_run_usd: null },
   model_policy: {

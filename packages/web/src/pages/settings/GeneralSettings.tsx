@@ -6,7 +6,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
@@ -138,6 +138,8 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
   const order = (configValue(rows, editing, 'limits.account_order') as string[] | undefined) ?? [];
   const accounts = poolOrder(q.data ?? [], order);
   const names = accounts.map((a) => a.name);
+  // Stored names no account answers to (task VM-120): never shown as real accounts, removable.
+  const unknown = q.data ? order.filter((n) => !names.includes(n)) : [];
   return (
     <Card>
       <CardHeader
@@ -151,7 +153,9 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
       {!q.data ? (
         <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
       ) : accounts.length === 0 ? (
-        <p className="px-4 py-3 text-[13px] text-tx3">No accounts yet — add one on the Accounts page.</p>
+        unknown.length === 0 && (
+          <p className="px-4 py-3 text-[13px] text-tx3">No accounts yet — add one on the Accounts page.</p>
+        )
       ) : (
         <ol className="divide-y divide-bd" aria-label="Account order">
           {accounts.map((a, i) => (
@@ -183,6 +187,32 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
             </li>
           ))}
         </ol>
+      )}
+      {unknown.length > 0 && (
+        <ul className="divide-y divide-bd border-t border-bd" aria-label="Unknown accounts in the order">
+          {unknown.map((n) => (
+            <li key={n} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
+              <span className="min-w-[80px] flex-1 truncate font-mono text-[13px] text-tx3 line-through" title={n}>
+                {n}
+              </span>
+              <Pill tone="red">unknown account</Pill>
+              <Button
+                label={`Remove ${n} from the order`}
+                title="No account has this name; remove it from the order"
+                onClick={() =>
+                  stageValue(
+                    rows,
+                    editing,
+                    'limits.account_order',
+                    order.filter((x) => x !== n),
+                  )
+                }
+              >
+                <X size={14} aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
       <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
         Runs take the first available account allowed for the project; on a limit the next one is used per the limit

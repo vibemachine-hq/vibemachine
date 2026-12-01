@@ -148,3 +148,61 @@ describe('/accounts', () => {
     expect((await call('GET', `/accounts/${acc.id}`, undefined, ctl)).status).toBe(403);
   });
 });
+
+describe('limits.account_order names existing accounts only (task VM-120)', () => {
+  const order = async (url = '/config') =>
+    (await call<{ effective: { limits: { account_order: string[] } } }>('GET', `${url}?effective=1`)).body.effective
+      .limits.account_order;
+
+  it('fresh install: empty; the first account is added; unknown names are refused with 400; delete cleans up', async () => {
+    expect(await order()).toEqual([]);
+    expect(
+      (await call('POST', '/accounts', { provider: 'claude', name: 'claude-pi', kind: 'subscription' })).status,
+    ).toBe(201);
+    expect(
+      (await call('POST', '/accounts', { provider: 'codex', name: 'codex-pi', kind: 'subscription' })).status,
+    ).toBe(201);
+    expect(await order()).toEqual(['claude-pi']);
+    const bad = await call<{ error: { code: string; message: string; details?: { unknown?: unknown } } }>(
+      'PATCH',
+      '/config',
+      { limits: { account_order: ['codex-pi', 'claude-main', 'codex-main'] } },
+    );
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain('unknown_reference');
+    expect(JSON.stringify(bad.body)).toContain('claude-main, codex-main');
+    const badProject = await call('PATCH', '/projects/alpha/config', { limits: { account_order: ['ghost'] } });
+    expect(badProject.status).toBe(400);
+    expect((await call('PATCH', '/config', { limits: { account_order: ['codex-pi', 'claude-pi'] } })).status).toBe(200);
+    expect((await call('PATCH', '/projects/alpha/config', { limits: { account_order: ['claude-pi'] } })).status).toBe(
+      200,
+    );
+    // Other settings still save while nothing names an account.
+    expect((await call('PATCH', '/config', { budget: { daily_usd: 5 } })).status).toBe(200);
+    expect((await call('DELETE', '/accounts/claude-pi')).status).toBe(200);
+    expect(await order()).toEqual(['codex-pi']);
+    expect(await order('/projects/alpha/config')).toEqual([]);
+  });
+
+  it('stale names already stored do not block an edit that keeps or removes them; new ones are refused', async () => {
+    await call('POST', '/accounts', { provider: 'claude', name: 'claude-pi', kind: 'subscription' });
+    // Written before VM-120 (or by a history revert): two names no account answers to.
+    mdb.repos.config.put({ limits: { account_order: ['claude-pi', 'old-a', 'old-b'] } });
+    expect((await call('PATCH', '/config', { limits: { account_order: ['claude-pi', 'old-a'] } })).status).toBe(200);
+    expect((await call('PATCH', '/config', { limits: { account_order: ['old-a', 'claude-pi'] } })).status).toBe(200);
+    const added = await call('PATCH', '/config', { limits: { account_order: ['old-a', 'claude-pi', 'new-ghost'] } });
+    expect(added.status).toBe(400);
+    expect(JSON.stringify(added.body)).toContain('new-ghost');
+    expect(JSON.stringify(added.body)).not.toContain('old-a,');
+  });
+
+  it('a master whose start seeds the scheduler setting starts (the reference check is wired after accounts)', async () => {
+    const seeded = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_SCHEDULER: '0' }),
+      logger: pino({ level: 'silent' }),
+      db: memoryDb(),
+      tokens,
+    });
+    await seeded.close();
+  });
+});

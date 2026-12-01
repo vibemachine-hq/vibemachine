@@ -1557,3 +1557,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the previous master **and** run image (read from the old container's `VIBEM_RUN_IMAGE`); old tags of the instance
   are pruned, images a running session still uses stay (Docker refuses to remove them). Projects' images follow on
   their own: their cache key includes the base image id. `--no-run-image` keeps the instance's previous run image.
+
+- 2026-12-01 (VM-120): `limits.account_order` names existing accounts only. Default `[]` (the old default named the
+  placeholders `claude-main`/`codex-main`). The first account of an empty pool joins the global order; later accounts
+  do not (owner: they follow by priority and name until ordered). Deleting an account removes its name from the global
+  order and every project's; an order it empties stays empty and a low-urgency `health` item says so (no `info` inbox
+  type exists; `health` gives one item per episode via its dedup key and is resolved when an account enters the order
+  again). A patch that **adds** an unknown name is refused with 400 `validation_failed` (`reason: unknown_reference`)
+  — an existing error code rather than a new one. Names the layer already held are let through, so removing one of
+  several stale names in Settings still saves; history reverts write stored versions as they were (restores are not
+  patches), and the start sweep drops unknown names from every stored order with a `config.cleaned` event. The check
+  is generic (`config/refs.ts`: a reference = config path + entity kind + the names that exist) for VM-124.

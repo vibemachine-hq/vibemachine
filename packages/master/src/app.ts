@@ -104,6 +104,7 @@ import { registerPreferencesRoutes } from './api/preferences.js';
 import { PreferencesService } from './preferences/service.js';
 import { ConfigService, secretSettingPaths } from './config/index.js';
 import { renameInConfig, swapSecretSettings } from './config/rename-refs.js';
+import type { ConfigRef } from './config/refs.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { WorkshopSleep } from './projects/workshop.js';
@@ -751,6 +752,9 @@ export async function buildApp({
       app.addHook('onClose', async () => void off());
     }
   }
+  // Settings naming accounts take existing names only (task VM-120): set once the account service exists below (a
+  // `let`, so config patches during startup — the scheduler seed — run before it without a reference check).
+  let accountRefs: () => ConfigRef[] = () => [];
   // Config (SPEC §5) with the danger switches of decision 51: password re-entry and an auto-revert sweep (task 319).
   const configService = db
     ? new ConfigService({
@@ -762,6 +766,7 @@ export async function buildApp({
             db.repos.nodes.list().filter((n) => n.status !== 'unreachable'),
             runResources(config),
           ),
+        refs: () => accountRefs(),
         ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(env.schedulerLocked
           ? { envOverrides: { 'cluster.scheduler': { name: 'VIBEM_SCHEDULER_LOCK', value: 'off' } } }
@@ -807,6 +812,7 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  if (accountService) accountRefs = () => [accountService.accountOrderRef()];
   // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
   // Budget limits (task 55): per-run and daily budgets checked after every usage event and before scheduling; the
   // inbox and the run service it needs are created further down.
@@ -1544,6 +1550,16 @@ export async function buildApp({
   if (nodeService && accountService) nodeService.loginReports = (nodeId, msg) => accountService.loginDone(nodeId, msg);
   // Logins a master restart cut off end as failed instead of hanging at "started" (task 290).
   if (accountService) app.addHook('onReady', async () => void accountService.failInterruptedLogins());
+  // Stored account orders name existing accounts only (task VM-120): unknown names are dropped once per start.
+  if (accountService) {
+    app.addHook('onReady', async () => {
+      try {
+        accountService.cleanAccountOrder();
+      } catch (err) {
+        app.log.warn({ err }, 'cleaning limits.account_order failed');
+      }
+    });
+  }
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));

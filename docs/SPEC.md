@@ -693,7 +693,7 @@ limits:
   on_limit: wait                 # wait | fallback | ask
   fallback: { dev: codex, test: none, merge: none }
   wait: { max_hours: 6, then: ask }
-  account_order: [claude-main, codex-main]
+  account_order: []                  # existing account names only; the first account added goes here (VM-120)
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
@@ -962,7 +962,14 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   away, `wait.then` applies (`fallback`: runs may use `limits.fallback.<mode>`; `ask`: as below). `ask` = one open
   `limit` inbox item per project and provider (options `wait`, default, and `fallback` when a fallback provider is
   configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
-  `limits.account_order` (names), then priority, then name. Account `usage_windows` (`five_hour`, `weekly`) add every
+  `limits.account_order` (names), then priority, then name. The order names **existing accounts only** (task VM-120):
+  default `[]`; the first account added to an empty pool goes into the global order (later ones are not added);
+  deleting an account removes its name from the global and every project order — an order it empties stays empty and
+  a low-urgency `health` item (`account-order-empty:<layer>`) says so, resolved when an account enters the order
+  again; a config patch writing an unknown name there is refused with 400 `validation_failed` (`details: {reason:
+  unknown_reference, unknown: {<path>: [names]}}`; `config/refs.ts`, the check other entity references reuse, VM-124);
+  at start the master drops unknown names from stored orders
+  (`config.cleaned` event). History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
   usage event and count ended runs; a window restarts at the first usage after it elapsed. These are **VibeMachine's
   share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
   session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization
