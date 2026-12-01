@@ -12,6 +12,7 @@ import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
 import { NodeRunDispatcher, runGitTokenNames, warnBefore } from './dispatch.js';
+import { RunLogService } from './run-log.js';
 import { RunService } from './service.js';
 
 let mdb: MasterDatabase;
@@ -1235,5 +1236,34 @@ describe('changed paths for the automatic handoff (task VM-170)', () => {
     });
     expect(dispatcher.takeChangedPaths(run.id)).toEqual({ workspace: ['src/a.ts'] });
     expect(dispatcher.takeChangedPaths(run.id)).toBeUndefined();
+  });
+});
+
+describe('the limit at start (task VM-171)', () => {
+  it('stamps the configured limit at dispatch and logs limit and deadline when the session starts', async () => {
+    const log = new RunLogService({ repos: mdb.repos });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (node, run) => (sent.push({ node, run }), Promise.resolve()),
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      runLog: log,
+    });
+    const run = mkRun();
+    await d.start(run);
+    expect(mdb.repos.runs.get(run.id)?.stamps.max_run_minutes).toBe(120);
+    d.onStatus(nodeId, {
+      type: 'run.status',
+      run_id: run.id,
+      status: 'running',
+      at: '2026-11-29T15:33:00.000Z',
+      image: null,
+    });
+    expect(mdb.repos.runLog.list(run.id).map((e) => e.detail)).toContainEqual(
+      expect.stringMatching(/^limit 120 min \(config at start\) · ends (2026-11-29 )?17:33 UTC$/),
+    );
   });
 });

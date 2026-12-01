@@ -47,6 +47,7 @@ import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
 import { REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
 import type { RunLogService } from './run-log.js';
+import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
 
 export interface NodeRunDispatcherOptions {
@@ -160,7 +161,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     // The prompt as sent, with the run's own id masked so runs of one prompt share the hash (SPEC §17.7);
     // prompt-builder blocks and options join with task 142.
     const promptHash = stampHash(payload.prompt.replaceAll(run.id, '{run}'));
-    this.opts.repos.runs.update(run.id, { status: 'starting', stamps: { prompt_hash: promptHash } });
+    // The time limit as configured now is the run's (task VM-171): later config changes apply to the next runs.
+    this.opts.repos.runs.update(run.id, {
+      status: 'starting',
+      stamps: { prompt_hash: promptHash, max_run_minutes: payload.max_run_minutes },
+    });
     // What went into the prompt (task 46): sections with token estimates and the ids of included/dropped items.
     this.opts.events?.publish({
       type: 'run.context',
@@ -336,6 +341,9 @@ export class NodeRunDispatcher implements RunDispatcher {
           ...(msg.vibem_cli !== undefined ? { vibem_cli: msg.vibem_cli } : {}),
         },
       }) as Run;
+      // The run's limit and deadline from its start (task VM-171).
+      const limit = limitLine(updated, this.now());
+      if (limit) this.opts.runLog?.record(run.id, { step: 'session', state: 'info', detail: limit });
       if (msg.context?.length) {
         const tokens = msg.context.reduce((n, c) => n + c.tokens, 0);
         this.opts.events?.publish({

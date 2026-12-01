@@ -19,9 +19,9 @@ import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
-import { canSteer, canStop, LIVE_STATUSES, runDuration, shortRun } from './model.js';
+import { canSteer, canStop, deadlineText, LIVE_STATUSES, runDuration, shortRun } from './model.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
-import { RunLive, useModeTimeLimit } from './RunLive.js';
+import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
@@ -250,13 +250,13 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
 
 /** Minutes used against the run's time limit, for live runs with a limit (task 382). */
 function TimeBar({ run, project }: { run: Run; project: Project }) {
-  const limit = useModeTimeLimit(run, project);
+  const { limit, source } = useRunLimit(run, project);
   if (!LIVE_STATUSES.has(run.status) || !limit || !run.started_at) return null;
   const used = Math.max(0, Math.floor((Date.now() - Date.parse(run.started_at)) / 60_000));
   const pct = Math.min(100, (used / limit) * 100);
   const tone = pct >= 90 ? 'var(--red)' : pct >= 75 ? 'var(--yellow)' : 'var(--teal)';
   return (
-    <div className="flex items-center gap-2 pl-10 max-md:pl-0">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-10 max-md:pl-0">
       <span
         className="h-1.5 w-48 overflow-hidden rounded-full bg-s3 max-md:flex-1"
         role="meter"
@@ -268,6 +268,10 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
         <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: tone }} />
       </span>
       <span className="font-mono text-[12px] text-tx2">{`${used} / ${limit} min`}</span>
+      {/* Task VM-171: the deadline and where the limit comes from (a later config change applies to the next runs). */}
+      <span className="min-w-0 text-[12px] text-tx3" title={`limit ${limit} min (${source})`}>
+        ends <span className="font-mono text-tx2">{deadlineText(run.started_at, limit)}</span> · {source}
+      </span>
     </div>
   );
 }

@@ -14,7 +14,10 @@ const isWork = (mode: string): mode is WorkMode => (WORK_MODES as readonly strin
 export interface RunDeadline {
   /** When the run's time limit ends (ms). */
   at: number;
-  /** The effective limit (min): the owner's live change (`control.max_run_minutes`) or the mode's config. */
+  /**
+   * The effective limit (min): the owner's live change (`control.max_run_minutes`), else the limit at start
+   * (`stamps.max_run_minutes`, task VM-171), else the mode's config.
+   */
   limit_minutes: number;
   /**
    * No new task with fewer minutes left (0 = never): `modes.<mode>.min_minutes_for_new_task`, at most a quarter of the
@@ -27,7 +30,7 @@ export interface RunDeadline {
 export function runDeadline(
   repos: object,
   project: Project,
-  run: Pick<Run, 'mode' | 'started_at' | 'control'>,
+  run: Pick<Run, 'mode' | 'started_at' | 'control'> & { stamps?: Pick<Run['stamps'], 'max_run_minutes'> | null },
 ): RunDeadline | null {
   if (!isWork(run.mode) || !run.started_at) return null;
   let mode;
@@ -39,7 +42,8 @@ export function runDeadline(
   } catch {
     return null; // an invalid config never blocks work
   }
-  const limit = run.control?.max_run_minutes ?? mode.max_run_minutes;
+  // The owner's live change, else the limit the run started with (task VM-171), else today's config (older runs).
+  const limit = run.control?.max_run_minutes ?? run.stamps?.max_run_minutes ?? mode.max_run_minutes;
   return {
     at: Date.parse(run.started_at) + limit * 60_000,
     limit_minutes: limit,
@@ -54,7 +58,11 @@ export function runDeadline(
 export function checkRunDeadline(
   repos: object,
   project: Project,
-  run: Pick<Run, 'mode' | 'started_at' | 'control' | 'task_ids'> | undefined,
+  run:
+    | (Pick<Run, 'mode' | 'started_at' | 'control' | 'task_ids'> & {
+        stamps?: Pick<Run['stamps'], 'max_run_minutes'> | null;
+      })
+    | undefined,
   taskId: string | null,
   now: number = Date.now(),
 ): void {

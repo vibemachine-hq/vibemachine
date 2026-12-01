@@ -126,9 +126,36 @@ export function elapsed(s: number): string {
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
 }
 
-/** The run's time limit in minutes: a manual one (control) first, else the mode's config value. */
-export function timeLimit(run: Pick<Run, 'control'>, configMinutes: number | null | undefined): number | null {
-  return run.control?.max_run_minutes ?? configMinutes ?? null;
+type LimitRun = Pick<Run, 'control'> & { stamps?: Partial<Pick<Run['stamps'], 'max_run_minutes'>> | null };
+
+/**
+ * The run's time limit in minutes: a manual one (control) first, else the limit it started with (task VM-171), else
+ * the mode's config value (runs from before the snapshot).
+ */
+export function timeLimit(run: LimitRun, configMinutes: number | null | undefined): number | null {
+  return run.control?.max_run_minutes ?? run.stamps?.max_run_minutes ?? configMinutes ?? null;
+}
+
+/**
+ * Where the limit comes from and how it relates to today's config (task VM-171): `set by the owner`, `config at
+ * start` (with `config now N min — next runs` when it changed since), or `config` for runs from before the snapshot.
+ */
+export function limitSource(run: LimitRun, configMinutes: number | null | undefined): string {
+  if (run.control?.max_run_minutes != null) return 'set by the owner';
+  const atStart = run.stamps?.max_run_minutes;
+  if (atStart == null) return 'config';
+  return configMinutes != null && configMinutes !== atStart
+    ? `config at start; config now ${configMinutes} min — next runs`
+    : 'config at start';
+}
+
+/** `17:33` local time of the run's deadline (started_at + limit), with the day when it is not today. */
+export function deadlineText(startedAt: string, limitMinutes: number, now = Date.now()): string {
+  const end = new Date(Date.parse(startedAt) + limitMinutes * 60_000);
+  const time = end.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return end.toDateString() === new Date(now).toDateString()
+    ? time
+    : `${end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
 }
 
 /**

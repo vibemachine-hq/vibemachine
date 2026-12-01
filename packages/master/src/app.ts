@@ -30,6 +30,7 @@ import {
 import { RegistryService } from './registry/service.js';
 import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-build.js';
 import { NodeImageStatus } from './registry/node-images.js';
+import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
@@ -1208,6 +1209,12 @@ export async function buildApp({
         now,
       })
     : undefined;
+  // A change of a run limit while runs go (task VM-171): a line in their system log, their deadline unchanged.
+  if (db && runLog && bus) {
+    const drift = new LimitDrift({ repos: db.repos, runLog, now });
+    const off = bus.subscribe((event) => drift.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
   // Repeated identical setup failures hold the project's loop (task VM-49).
   const setupHold = db
     ? new SetupHoldMonitor({

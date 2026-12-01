@@ -5,7 +5,7 @@ import type { Project, Run, RunMonitor } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { elapsed, nextTimeLimit, processTree, runLimits, timeLimit } from './model.js';
+import { deadlineText, elapsed, limitSource, nextTimeLimit, processTree, runLimits, timeLimit } from './model.js';
 import type { Block } from '../../transcript/model.js';
 import { lastSteer, latestTodos, monitorKey, RunLive } from './RunLive.js';
 
@@ -83,6 +83,16 @@ describe('live monitor model (task 185)', () => {
   it('time limit: manual first, then config; ±30 never below what already ran + 5', () => {
     expect(timeLimit(run, 90)).toBe(120);
     expect(timeLimit({ control: null }, 90)).toBe(90);
+    // The limit at start beats today's config (task VM-171).
+    const atStart = { control: null, stamps: { max_run_minutes: 120 } };
+    expect(timeLimit(atStart, 240)).toBe(120);
+    expect(limitSource(atStart, 240)).toBe('config at start; config now 240 min — next runs');
+    expect(limitSource(atStart, 120)).toBe('config at start');
+    expect(limitSource({ control: null }, 90)).toBe('config');
+    expect(limitSource(run, 90)).toBe('set by the owner');
+    const start = new Date(2026, 10, 29, 15, 33).toISOString();
+    expect(deadlineText(start, 120, new Date(2026, 10, 29, 16, 0).getTime())).toBe('17:33');
+    expect(deadlineText(start, 600, new Date(2026, 10, 29, 16, 0).getTime())).toBe('30 Nov 01:33');
     expect(nextTimeLimit(120, 30, 42)).toBe(150);
     expect(nextTimeLimit(60, -30, 42)).toBe(47);
     expect(nextTimeLimit(null, 30, 10)).toBe(70);

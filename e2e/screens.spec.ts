@@ -171,6 +171,34 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('run header: limit fixed at start, deadline and config drift (task VM-171)', async ({ page }, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (
+    await api<{ items: (Item & { status: string; mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
+  ).items;
+  const live =
+    runs.find((r) => r.status === 'running' && r.mode === 'dev') ?? runs.find((r) => r.status === 'running')!;
+  // Started 47 min ago with a 60-min limit; today's config says something else (the seed's: 120 by default).
+  const started = new Date(Date.now() - 47 * 60_000).toISOString();
+  await page.route(`**/api/v1/runs/${live.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const run = (await res.json()) as { started_at: string; control: unknown; stamps: Record<string, unknown> };
+    run.started_at = started;
+    run.control = null;
+    run.stamps = { ...run.stamps, max_run_minutes: 60 };
+    await r.fulfill({ response: res, json: run });
+  });
+  await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+  await settle(page);
+  const header = page.locator('header').filter({ has: page.getByRole('meter', { name: 'Run time used' }) });
+  await expect(header.getByText('47 / 60 min')).toBeVisible();
+  await expect(header.getByText(/config at start; config now \d+ min — next runs/)).toBeVisible();
+  await check(page, w, info, 'run-limit-drift');
+  await header.screenshot({ path: join(SHOTS, info.project.name, 'run-limit-drift-header.png') });
+});
+
 test('tool call groups: collapsed rows with counts, failed group open, expand all remembered (VM-51)', async ({
   page,
 }, info) => {

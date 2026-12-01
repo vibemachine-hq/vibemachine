@@ -1268,7 +1268,16 @@ event's `data.placement`.
   verify, gate status. With less than `modes.<mode>.min_minutes_for_new_task` left (capped at a quarter of the limit;
   the owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
   `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. The richer automatic handoff
-  is task VM-170 (above, §16 rules); limit and config drift in the run view is task VM-171.
+  is task VM-170 (above, §16 rules).
+  **The limit is fixed at start** (task VM-171, part D): dispatch stamps `stamps.max_run_minutes` (the mode's
+  `max_run_minutes` then; null for controller/chat); the effective limit is the owner's live `control.max_run_minutes`,
+  else that snapshot (else today's config for older runs) — for the run view, the 409 above and the node's timer alike.
+  The run's system log gets `limit 120 min (config at start) · ends 17:33 UTC` when the session starts, and a later
+  change of `modes.<mode>.max_run_minutes` (global, or the run's project) adds `Config changed after this run started:
+  modes.dev.max_run_minutes 120 → 240 min — applies to the next runs; this run ends at 17:33 UTC` to each live run of
+  that mode. The run header shows `used / limit min · ends <time> · config at start` (`; config now N min — next runs`
+  when it differs, `set by the owner` after a live change). Extending a running run stays the owner's `time_limit`
+  control (+30 min).
   **Time-left warning** (task VM-169, part B): `run.start` carries `warn_before_minutes` (`modes.<mode>
   .warn_before_minutes`, at most a quarter of the limit; none for controller/chat or 0). The node arms it with the
   time-limit timer (an owner `time_limit` change re-arms both; a limit already closer warns at once; once per run) and

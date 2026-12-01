@@ -27,6 +27,7 @@ import {
   nextTimeLimit,
   processTree,
   runLimits,
+  limitSource,
   timeLimit,
   type MonitorProcess,
 } from './model.js';
@@ -167,6 +168,11 @@ function LiveBody({
 
 /** The run's time limit: its own control override, else the project's effective `modes.<mode>.max_run_minutes`. */
 export function useModeTimeLimit(run: Run, project: Project): number | null {
+  return useRunLimit(run, project).limit;
+}
+
+/** The run's limit, its source (task VM-171) and the mode's limit in today's config. */
+export function useRunLimit(run: Run, project: Project): { limit: number | null; source: string } {
   const config = useQuery({
     queryKey: ['config', 'project', project.id, 'effective'],
     queryFn: async () =>
@@ -177,7 +183,8 @@ export function useModeTimeLimit(run: Run, project: Project): number | null {
       ).effective ?? null,
     staleTime: 60_000,
   });
-  return timeLimit(run, config.data?.modes?.[run.mode]?.max_run_minutes);
+  const now = config.data?.modes?.[run.mode]?.max_run_minutes;
+  return { limit: timeLimit(run, now), source: limitSource(run, now) };
 }
 
 function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: React.ReactNode }) {

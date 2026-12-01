@@ -129,6 +129,12 @@ export const RunStamps = named(
      */
     node_mounts: z.array(z.object({ source: z.string(), target: z.string(), mode: z.enum(['ro', 'rw']) })).optional(),
     node_env: z.array(z.string()).optional(),
+    /**
+     * The run's time limit at start (task VM-171): `modes.<mode>.max_run_minutes` when it was dispatched; null = none
+     * (controller/chat). A later config change applies to the next runs only; the owner's live `control.max_run_minutes`
+     * wins. Absent on runs from before.
+     */
+    max_run_minutes: z.number().int().nullable().optional(),
   }),
   'What shaped a run (SPEC §17.7)',
 );
