@@ -864,6 +864,12 @@ of all settings plus the settings sections, and jump to the platform or project 
    image id and every context file except `rules.md`/`README.md`; the image is `vibem-project-<slug>:<key>` (+
    `:latest`) with labels `vibem.project`, `vibem.cache-key`, `vibem.base-id`; without a Dockerfile the run uses
    `vibemachine-run:latest`. Concurrent runs of a project share one build; build lines stream to the caller.
+   With a registry (task VM-208, §17.40) the node pulls `<registry>/<namespace>/<project>-run:<key>` before building
+   (trusted only with the matching `vibem.cache-key` label) and pushes its build there, so another node pulls instead
+   of rebuilding; a missing base image is pulled as `<registry>/<namespace>/vibemachine-run:<master version>` (a local
+   build stays the offline fallback). Registry failures never fail the image: the node builds. The key covers the base
+   image id, so nodes share a project image only on the same base (one pulled from the registry has the same id
+   everywhere). *Not wired into run start yet (runs use the run image as is): VM-302.*
 4. Node starts the container with: workspace mount, the per-project package cache (`/vibem/cache`, below),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only
@@ -1958,10 +1964,19 @@ to the project's `com.docker.compose.project` label; containers, networks and vo
 found"; creates must carry the project label and a `<project>-` name, a memory limit, host ports from `ports`, bind
 sources from `binds` (or below), volumes named `<project>_*` or listed; no exec/attach, prune, network connect,
 privileged, capabilities, devices or host namespaces; images: legacy build (never on the host network), pull,
-inspect, tag; `rmi` only for tags of `image_repos`. Nothing is labelled or removed at the end (what a deploy starts
-keeps running). Limit: a target that binds the Docker socket (a VibeMachine dev instance needs it) hands the
+inspect, tag; `rmi` only for tags of `image_repos`; push only of the project's registry images (below). Nothing is
+labelled or removed at the end (what a deploy starts keeps running). Limit: a target that binds the Docker socket (a VibeMachine dev instance needs it) hands the
 deployed service host Docker by design; the boundary is the owner's target file and the deploy gate. Wiring into
 environments (`deploy.target`): VM-231; the dev instance end to end: VM-232.
+*Deploy images through the registry (task VM-208, §17.40):* with a registry configured for the project, the deployment
+job puts the project's registry access into the session env as the node-only `VIBEM_REGISTRY_AUTH` (only for nodes of
+protocol 31+, which strip it before any container starts; an older node deploys without it and the job log says so).
+The deploy container gets `VIBEM_REGISTRY` (host) and `VIBEM_IMAGE_PREFIX` (`<registry>/<namespace>/<project>-`), never
+the credential: the target's Docker socket lets it push `<prefix><image>:<tag>` (nothing else) and adds the login as
+`X-Registry-Auth` to those pushes and to pulls of `<prefix>…`. So a deploy builds once
+(`docker build -t "$VIBEM_IMAGE_PREFIX"web:<commit>` + `docker push`) and a deploy on another node pulls the same tag
+instead of rebuilding. Kind `none`: nothing is added (unchanged). The socket takes the access from the session env
+once VM-231 mounts it into deploy containers.
 
 ### 17.13 Integration strategy
 Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) or `pull_request` (open a PR in the git
@@ -3021,5 +3036,11 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   node that built it) › `failed` (missing and the latest build failed; job link) › `missing` (with the nodes of that
   architecture as build candidates); `unknown` with the error when the lookup failed. Settings › Registry shows it as
   the **Node images** card (Build on <node> starts the VM-277 job); `vibem node image ls` prints it.
-- Images going through the registry (VM-208), the node image per architecture (VM-207) and the cleanup job and usage
-  (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
+- **Project images** (task VM-208): a project's images are `<registry>/<namespace>/<project slug>-<image>:<tag>` (lower
+  case) with the `vibem.*` labels of their build: the run image is `<prefix>run:<cache key>` (§6.1 step 3), deploy
+  images are named by the deploy (§17.12). The master hands the project's access (`RegistryService.imageAccess`: host,
+  prefix, the base image `<registry>/<namespace>/vibemachine-run:<version>`, username and the write token) to a node
+  only inside the session env of a deployment, as the node-only `VIBEM_REGISTRY_AUTH` (JSON; protocol 31: such nodes
+  strip it before any container starts and log in themselves with a throwaway Docker config, password on stdin). Kind
+  `none`, an incomplete setting or a missing secret hand nothing over: every node keeps the images it builds.
+- The node image per architecture (VM-207) and the cleanup job and usage (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).

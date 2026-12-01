@@ -1715,3 +1715,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `docker.io` would bring the daemon too. A plain-HTTP registry is the daemon's decision (`insecure-registries`), so
   VibeMachine only names it: verdict `insecure_registry`, a note under an `http://` URL in Settings › Registry and a
   hint in the join script.
+- **2026-12-01 — Registry credentials stay on the node; deploy containers get only the image prefix (task VM-208).**
+  Images go through the registry as `<registry>/<namespace>/<project>-<image>:<tag>`. The write token travels to a
+  node only inside a deployment's session env as the node-only `VIBEM_REGISTRY_AUTH` (protocol 31 nodes strip it
+  before any container starts; older nodes do not get it), never in `script.run`/`run.start` or a container: the
+  node logs in itself (throwaway Docker config) for project run images, and the deploy-target Docker socket adds
+  `X-Registry-Auth` to pushes and pulls of the project's prefix and refuses pushes anywhere else. A `docker login`
+  inside the deploy container was rejected: the token would sit in a file a deploy script can read and push anywhere.
+  The project run image cache key keeps the base image id, so nodes share images only when their base image is the
+  same (pulled from the registry, pinned to the master version); `ProjectImages` is not wired into run start yet
+  (VM-302), so runs get no registry access until then.
