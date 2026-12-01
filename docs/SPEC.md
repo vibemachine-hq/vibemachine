@@ -1767,6 +1767,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
   next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
+  The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
+  tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`), a
+  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. Node resource history
+  is VM-310.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

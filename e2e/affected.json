@@ -29,6 +29,7 @@
     { "paths": ["packages/web/src/pages/ActivityPage.tsx"], "grep": "activity" },
     { "paths": ["packages/web/src/pages/HistoryPage.tsx"], "grep": "history" },
     { "paths": ["packages/web/src/pages/JobsPage.tsx"], "grep": "job" },
+    { "paths": ["packages/web/src/pages/UsagePage.tsx"], "grep": "usage" },
     { "paths": ["packages/web/src/pages/SearchPage.tsx"], "grep": "search" },
     { "paths": ["packages/web/src/pages/board/"], "grep": "board|task|lanes" },
     { "paths": ["packages/web/src/pages/pause-points/"], "grep": "pause point" },

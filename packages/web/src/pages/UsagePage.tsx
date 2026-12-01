@@ -223,7 +223,7 @@ export function UsagePage() {
         <Kpi
           label="Runs"
           value={sum ? sum.runs : '…'}
-          sub={sum ? `${successRate(sum)} succeeded${sum.active ? ` · ${sum.active} active` : ''}` : null}
+          sub={sum ? (sum.runs - sum.active > 0 ? `${successRate(sum)} succeeded` : 'none ended') : null}
         />
         <Kpi
           label="Average run"
@@ -402,7 +402,7 @@ function Breakdown({
         href: k.account_id ? '/accounts' : null,
       };
     }
-    if (!k.task_id) return { text: 'No task', sub: 'controllers, chats, merges', href: null };
+    if (!k.task_id) return { text: 'No task', sub: 'runs without a task', href: null };
     const t = tasks.get(k.task_id);
     const p = t ? projectMap.get(t.project_id) : undefined;
     return {
