@@ -1545,3 +1545,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   attempt counted), its branch is kept, nothing is merged. Default `enabled: true` (the owner asked for the mode).
   Node protocol: `run.start` accepts every run mode, so nodes must be updated together with the master before research
   runs reach them (an older node rejects the start message).
+
+- 2026-12-01 (VM-116): instances no longer share `vibemachine-run:latest`. A deploy builds the run image from the
+  commit it deploys as `vibemachine-run:<instance>-<sha>` and starts the master with `VIBEM_RUN_IMAGE` pointing to it
+  (`scripts/lib/run-image.sh`, sourced by an installation's deploy scripts), so image changes reach runs with the build
+  that carries them, and a dev deploy never changes prod's runs. The image is labelled
+  `org.vibemachine.run-image.inputs=<hash>` — the git trees of what its Dockerfile copies (`images/vibemachine-run`,
+  the root workspace files, `packages/shared`, `packages/cli`; uncommitted changes included when deploying a working
+  tree) — and an image with the same inputs is retagged instead of rebuilt (also across instances: same inputs, same
+  content, separate tags). The label is not `vibem.*` (those mark VibeMachine's managed objects). A rollback restores
+  the previous master **and** run image (read from the old container's `VIBEM_RUN_IMAGE`); old tags of the instance
+  are pruned, images a running session still uses stay (Docker refuses to remove them). Projects' images follow on
+  their own: their cache key includes the base image id. `--no-run-image` keeps the instance's previous run image.

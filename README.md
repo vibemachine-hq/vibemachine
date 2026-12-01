@@ -46,6 +46,11 @@ accounts, git provider, first project). If your user id is not 1000, hand the da
 [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md). Preview URLs for apps under development:
 [`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md).
 
+Runs use the run image `vibemachine-run` (`VIBEM_RUN_IMAGE`, default `vibemachine-run:latest`). A deploy script of your
+own should build it from the commit it deploys and pass it to the master, as `scripts/lib/run-image.sh` does
+(`vibemachine-run:<instance>-<sha>`, retagged instead of rebuilt when its inputs did not change), so changes to the run
+image reach runs and two instances on one host never share one.
+
 ## Documentation
 
 - [`docs/SPEC.md`](docs/SPEC.md) — specification: concepts, architecture, data model, runs, scheduler, security, UI
