@@ -365,6 +365,8 @@ function EnvironmentDialog({
         command: command.trim(),
         ...(timeout.trim() ? { timeout_minutes: Number(timeout) } : {}),
         ...(env?.deploy.memory_mb ? { memory_mb: env.deploy.memory_mb } : {}),
+        // Not edited here yet (VM-231: CLI/API); a save keeps it.
+        ...(env?.deploy.target ? { target: env.deploy.target } : {}),
       };
       const body = {
         url: url.trim() || null,
