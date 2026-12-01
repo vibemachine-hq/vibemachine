@@ -101,6 +101,21 @@ export const HealthCheck = named(
 );
 export type HealthCheck = z.infer<typeof HealthCheck>;
 
+/**
+ * An environment's variables (VM-259): `{NAME: value}`, plain (not secret: secrets go to the vault with the environment
+ * scope), given to the deploy container below the node deploy target's env. Names `VIBEM_*`, `GIT_*` and `DOCKER_*` are
+ * the platform's.
+ */
+export const EnvironmentVars = z
+  .record(
+    z
+      .string()
+      .regex(/^[A-Z_][A-Z0-9_]{0,63}$/, 'expected an UPPER_CASE variable name')
+      .refine((n) => !/^(VIBEM_|GIT_|DOCKER_)/.test(n), { message: 'VIBEM_*, GIT_* and DOCKER_* are reserved' }),
+    z.string().max(4000),
+  )
+  .refine((v) => Object.keys(v).length <= 100, { message: 'at most 100 variables' });
+
 export const Environment = named(
   'Environment',
   z.object({
@@ -114,6 +129,8 @@ export const Environment = named(
     gate: z.enum(['none', 'approval']),
     deploy: DeployAction,
     health: HealthCheck.nullable(),
+    /** Variables of the deploy container (VM-259); versioned with the environment (entity history). */
+    vars: z.record(z.string(), z.string()),
     created_at: Timestamp,
     updated_at: Timestamp,
   }),
@@ -132,6 +149,7 @@ export const EnvironmentCreate = named(
     gate: z.enum(['none', 'approval']).optional(),
     deploy: DeployAction,
     health: HealthCheck.nullable().optional(),
+    vars: EnvironmentVars.optional(),
   }),
 );
 export type EnvironmentCreate = z.infer<typeof EnvironmentCreate>;
@@ -149,6 +167,8 @@ export const EnvironmentPatch = named(
     gate: z.enum(['none', 'approval']).optional(),
     deploy: DeployAction.optional(),
     health: HealthCheck.nullable().optional(),
+    /** Replaces all variables. */
+    vars: EnvironmentVars.optional(),
   }),
 );
 export type EnvironmentPatch = z.infer<typeof EnvironmentPatch>;

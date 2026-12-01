@@ -890,6 +890,8 @@ export class RunExecutor {
         ];
         deploy.env = {
           ...session.env,
+          // The environment's variables (VM-259) sit below the owner's target env and the fixed values.
+          ...(spec.env ?? {}),
           ...target.env,
           // BuildKit sessions are not proxied: builds use the classic builder.
           DOCKER_HOST: 'unix:///var/run/docker.sock',
@@ -903,7 +905,11 @@ export class RunExecutor {
         image: this.opts.image,
         argv: ['sh', '-c', spec.command],
         // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
-        ...splitSecretEnv(ws.env, containerSecrets(secrets), { ...deploy.env, VIBEM_SCRIPT_ID: spec.id }),
+        ...splitSecretEnv(ws.env, containerSecrets(secrets), {
+          ...(target ? {} : (spec.env ?? {})),
+          ...deploy.env,
+          VIBEM_SCRIPT_ID: spec.id,
+        }),
         cwd: ws.dir,
         mounts: [...ws.mounts, ...deploy.mounts],
         limits: { memoryMb: spec.resources.mem_limit_mb, cpus: spec.resources.cpus, pids: spec.resources.pids },

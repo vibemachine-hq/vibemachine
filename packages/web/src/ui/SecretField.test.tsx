@@ -14,12 +14,22 @@ const secrets = [
     name: 'GITEA_TOKEN_GITEA_LAN',
     version: 2,
     project_ids: [],
+    environment_ids: [],
     created_for: 'git_provider:gitea-home',
     used_by: [{ kind: 'git_provider', id: 'gitea-home', label: 'git provider gitea-home' }],
     created_at: now,
     updated_at: now,
   },
-  { name: 'SHARED', version: 1, project_ids: [], created_for: null, used_by: [], created_at: now, updated_at: now },
+  {
+    name: 'SHARED',
+    version: 1,
+    project_ids: [],
+    environment_ids: [],
+    created_for: null,
+    used_by: [],
+    created_at: now,
+    updated_at: now,
+  },
 ] as Secret[];
 
 function render(el: React.ReactElement) {

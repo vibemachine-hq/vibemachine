@@ -61,6 +61,30 @@ export function healthTitle(results: Deployment['health']): string {
     .join('\n');
 }
 
+/** `NAME=value` lines of an environment's variables (VM-259). */
+export function varsText(vars: Record<string, string>): string {
+  return Object.entries(vars)
+    .map(([k, v]) => `${k}=${v}`)
+    .join('\n');
+}
+
+/** The form's variable lines, or the first problem (names as the API takes them). */
+export function parseVars(text: string): { vars: Record<string, string> } | { error: string } {
+  const vars: Record<string, string> = {};
+  for (const [i, raw] of text.split('\n').entries()) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eq = line.indexOf('=');
+    const name = eq > 0 ? line.slice(0, eq).trim() : '';
+    if (!/^[A-Z_][A-Z0-9_]{0,63}$/.test(name)) return { error: `Variables, line ${i + 1}: expected NAME=value` };
+    if (/^(VIBEM_|GIT_|DOCKER_)/.test(name)) {
+      return { error: `Variables, line ${i + 1}: ${name} is reserved (VIBEM_*, GIT_*, DOCKER_*)` };
+    }
+    vars[name] = line.slice(eq + 1);
+  }
+  return Object.keys(vars).length > 100 ? { error: 'Variables: at most 100' } : { vars };
+}
+
 export function commitsLine(commits: Deployment['commits']): string {
   return Object.entries(commits)
     .map(([repo, sha]) => `${repo}@${sha.slice(0, 7)}`)
@@ -384,7 +408,18 @@ function EnvironmentDialog({
   const [health, setHealth] = useState(env?.health?.url ?? '');
   const [gated, setGated] = useState(env?.gate === 'approval');
   const [timeout, setTimeoutMin] = useState(String(env?.deploy.timeout_minutes ?? ''));
-  const problem = formProblem({ name, url, health, timeout });
+  const [vars, setVars] = useState(varsText(env?.vars ?? {}));
+  const parsedVars = parseVars(vars);
+  // The environment's vault secrets by name (VM-259): set with `vibem secret set NAME --env <name>`.
+  const secrets = useQuery({
+    queryKey: ['secrets', 'environment', env?.id ?? 'new'],
+    enabled: env !== null,
+    queryFn: async () =>
+      (await api.ops.listSecrets({ query: { limit: 500 } as never })).items
+        .filter((s) => env && s.environment_ids?.includes(env.id))
+        .map((s) => s.name),
+  });
+  const problem = formProblem({ name, url, health, timeout }) ?? ('error' in parsedVars ? parsedVars.error : null);
   const renamed = env !== null && name.trim() !== env.name;
   const save = useMutation({
     mutationFn: async () => {
@@ -402,6 +437,7 @@ function EnvironmentDialog({
         deploy,
         // Node checks (VM-258) are set by CLI/API for now: a save keeps them.
         health: healthBody(health.trim(), env?.health ?? null),
+        vars: 'vars' in parsedVars ? parsedVars.vars : (env?.vars ?? {}),
       };
       // Renaming (task VM-103): the project's automations and schedules that deploy to it follow the new name.
       return env
@@ -498,7 +534,35 @@ function EnvironmentDialog({
             Ask for approval before each deploy
           </label>
         </div>
-        {problem && (name || url || health || timeout) ? (
+        <label className="flex flex-col gap-1">
+          Variables
+          <textarea
+            value={vars}
+            rows={3}
+            onChange={(e) => setVars(e.target.value)}
+            placeholder={'NAME=value, one per line (not secret)'}
+            className={`${INPUT} h-auto py-2 font-mono`}
+            spellCheck={false}
+          />
+          <span className="text-[12px] text-tx3">
+            Given to the deploy container. Secrets go to the vault for this environment
+            {env ? (
+              <>
+                {' '}
+                (<span className="font-mono">vibem secret set NAME --env {env.name} -p {project.slug}</span>)
+              </>
+            ) : null}
+            {env?.gate === 'approval' || gated
+              ? ': a gated environment gets only its own secrets, not the project’s.'
+              : '; this one also gets the project’s.'}
+          </span>
+          {secrets.data?.length ? (
+            <span className="text-[12px] text-tx2" aria-label="Environment secrets">
+              Secrets: <span className="font-mono break-words">{secrets.data.join(', ')}</span>
+            </span>
+          ) : null}
+        </label>
+        {problem && (name || url || health || timeout || vars) ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
           <p className="text-red">{errorMessage(save.error)}</p>

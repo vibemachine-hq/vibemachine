@@ -50,6 +50,8 @@ export interface DeployExecutor {
       checkout?: ScriptCheckout;
       /** Health checks the node runs after the command (VM-258). */
       health_checks?: NodeHealthCheck[];
+      /** The deployment's environment (VM-259): vault scope and variables. */
+      environment?: { id: string; gated: boolean; vars?: Record<string, string> };
     },
     /** What runs, for error messages (task 431). */
     what?: string,
@@ -141,6 +143,7 @@ export class DeploymentService {
       ...(body.url !== undefined ? { url: body.url } : {}),
       ...(body.gate !== undefined ? { gate: body.gate } : {}),
       ...(body.health !== undefined ? { health: body.health } : {}),
+      ...(body.vars !== undefined ? { vars: body.vars } : {}),
     });
     this.publish('environment.created', env, actor, `environment ${env.name} added`);
     return env;
@@ -368,7 +371,15 @@ export class DeploymentService {
     }
     const then = rec.data as unknown as Environment;
     return {
-      env: { ...current, url: then.url, gate: then.gate, deploy: then.deploy, health: then.health },
+      env: {
+        ...current,
+        url: then.url,
+        gate: then.gate,
+        deploy: then.deploy,
+        health: then.health,
+        // Variables of then (VM-259); versions before it had none.
+        vars: then.vars ?? {},
+      },
     };
   }
 
@@ -483,6 +494,8 @@ export class DeploymentService {
             ...(run.deploy.target ? { deploy_target: run.deploy.target } : {}),
             ...(checkout ? { checkout } : {}),
             ...(run.health?.checks?.length ? { health_checks: run.health.checks } : {}),
+            // Its vault scope and variables (VM-259): a gated environment's container gets only its own secrets.
+            environment: { id: env.id, gated: env.gate === 'approval', vars: run.vars ?? {} },
           },
           'deployments',
         );

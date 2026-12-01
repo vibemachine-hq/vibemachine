@@ -77,7 +77,7 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   config: ['data'],
   skill: ['description', 'content', 'files'],
   // Never the name: a rename moves the project's automations and schedules along (VM-103), a revert would not.
-  environment: ['url', 'gate', 'deploy', 'health'],
+  environment: ['url', 'gate', 'deploy', 'health', 'vars'],
 };
 const BOOKKEEPING = new Set(['version', 'updated_at']);
 

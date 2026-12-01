@@ -1758,3 +1758,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   terminal, after its merges, only when something landed) is the trigger; per-repo `run.merged` would deploy a
   two-repo run twice and the second would hit "deployment active". No mode filter: whatever lands in the merge branch
   is what the dev instance should run.
+- **2026-12-01 — Environment secrets are a scope on vault secrets; gated environments get only their own (task
+  VM-259).** Owner answer 2026-12-01: staging/prod must not receive every project secret. Instead of a second store,
+  a secret carries `environment_ids` next to `project_ids` (ids, so an environment rename needs nothing and a secret
+  rename keeps the scope); an environment-scoped secret is left out of everything a project's runs can reach (the run
+  env and node env vars), so a run cannot read prod credentials even when the same secret also names the project.
+  Variables are plain environment data (versioned with it, part of a rollback); anything secret belongs in the vault.

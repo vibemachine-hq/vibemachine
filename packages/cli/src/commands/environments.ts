@@ -32,6 +32,13 @@ const ENV_OPTIONS: Record<string, OptionSpec> = {
     description: 'health check the node runs in a container like the deploy (exit 0 passes; repeatable)',
   },
   'no-checks': { type: 'boolean', description: 'remove the node health checks' },
+  var: {
+    type: 'string',
+    multiple: true,
+    value: '<NAME=value>',
+    description: 'a variable of the deploy container (repeatable; set: adds or changes)',
+  },
+  'unset-var': { type: 'string', multiple: true, value: '<NAME>', description: 'remove a variable (set)' },
   gate: { type: 'string', value: '<gate>', description: 'none | approval (each deploy waits for your approval)' },
   timeout: { type: 'string', value: '<min>', description: 'deploy command timeout in minutes (default 15)' },
   memory: { type: 'string', value: '<MB>', description: 'deploy container memory limit (default 1024)' },
@@ -134,6 +141,7 @@ function fields(
   create: boolean,
   current?: DeployAction,
   currentHealth?: Environment['health'],
+  currentVars?: Environment['vars'],
 ): EnvironmentPatch {
   const out: EnvironmentPatch = {};
   const rename = create ? undefined : ctx.str('name');
@@ -174,6 +182,19 @@ function fields(
           };
     if (out.health && url === undefined) delete out.health.url;
     if (out.health && !checks.length) delete out.health.checks;
+  }
+  // Variables (VM-259): `--var` adds or changes, `--unset-var` removes; the rest stays.
+  const setVars = ctx.strs('var');
+  const unset = ctx.strs('unset-var');
+  if (setVars.length || unset.length) {
+    const vars: Record<string, string> = { ...(currentVars ?? {}) };
+    for (const raw of setVars) {
+      const eq = raw.indexOf('=');
+      if (eq < 1) throw new UsageError(`--var ${raw}: expected NAME=value`, ctx.command);
+      vars[raw.slice(0, eq)] = raw.slice(eq + 1);
+    }
+    for (const name of unset) delete vars[name];
+    out.vars = vars;
   }
   // Deploy fields (`set` keeps what is not given: VM-231 lets `--target` change alone).
   const command = ctx.str('command');
@@ -224,6 +245,11 @@ export const environmentCommands: Command[] = [
         query: { limit: 50 } as never,
       })) as { items: Deployment[] };
       const last = page.items.find((d) => d.environment_id === e.id);
+      // Its vault secrets by name (VM-259); listing secrets is the owner's, others just do not see the line.
+      const scoped = await ctx
+        .call('listSecrets', { query: { limit: 500 } as never })
+        .then((p) => p.items.filter((x) => x.environment_ids?.includes(e.id)).map((x) => x.name))
+        .catch(() => null);
       ctx.print(e, () =>
         detail([
           ['id', e.id],
@@ -232,6 +258,8 @@ export const environmentCommands: Command[] = [
           ['gate', e.gate],
           ['deploy', `${e.deploy.command} (timeout ${e.deploy.timeout_minutes ?? 15} min)`],
           ['target', e.deploy.target ?? '— (any node, no Docker)'],
+          ['vars', Object.entries(e.vars ?? {}).map(([k, v]) => `${k}=${v}`)],
+          ['secrets', scoped ?? undefined],
           [
             'health',
             e.health
@@ -277,7 +305,7 @@ export const environmentCommands: Command[] = [
     },
     async run(ctx) {
       const env = await envByName(ctx, ctx.arg('name') as string);
-      const body = fields(ctx, false, env.deploy, env.health);
+      const body = fields(ctx, false, env.deploy, env.health, env.vars);
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const e = await ctx.call('patchEnvironment', { params: { id: env.id }, body });
       ctx.print(e, () => [`${e.name}: version ${e.version}`]);

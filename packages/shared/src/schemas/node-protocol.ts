@@ -997,6 +997,8 @@ export const NodeScriptRunMessage = z.object({
      * in a container like the deploy's; results in `ScriptRunResult.health`. A failing check does not change the exit.
      */
     health_checks: z.array(NodeHealthCheck).max(10).optional(),
+    /** A deployment's environment variables (protocol 32, VM-259): container env below the deploy target's. */
+    env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(4000)).optional(),
   }),
 });
 export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;

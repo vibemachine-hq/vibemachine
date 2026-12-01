@@ -2304,6 +2304,12 @@ describe('automation scripts (task 356)', () => {
     expect(failed).not.toHaveProperty('health');
   });
 
+  it("a deployment's environment variables reach the container, never over the script id (VM-259)", async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.script(spec({ env: { APP_MODE: 'staging' } }));
+    expect(runtime.started.at(-1)!.env).toMatchObject({ APP_MODE: 'staging', VIBEM_SCRIPT_ID: SCRIPT });
+  });
+
   it('reports a failing exit and stops the container after its timeout', async () => {
     runtime.script({ output: ['boom'], exitCode: 3 });
     expect(await executor.script(spec())).toMatchObject({ exit_code: 3, output: 'boom', timed_out: false });

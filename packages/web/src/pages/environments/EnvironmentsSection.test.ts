@@ -1,6 +1,14 @@
 // Environments UI (task 405): the card's state from the last deployment, commit lines, form checks before saving.
 import { describe, expect, it } from 'vitest';
-import { commitsLine, envState, formProblem, healthBody, healthTitle } from './EnvironmentsSection.js';
+import {
+  commitsLine,
+  envState,
+  formProblem,
+  healthBody,
+  healthTitle,
+  parseVars,
+  varsText,
+} from './EnvironmentsSection.js';
 
 describe('environments (task 405)', () => {
   it('names the state of an environment after its last deployment', () => {
@@ -50,5 +58,17 @@ describe('health of a save and of a deployment (VM-258)', () => {
         { by: 'master', kind: 'http', target: 'http://dev/h', ok: false, detail: 'HTTP 502', duration_ms: 60000 },
       ]),
     ).toBe('✓ node http http://127.0.0.1:3100/h: HTTP 200 (8 ms)\n✗ master http http://dev/h: HTTP 502 (60000 ms)');
+  });
+});
+
+describe('environment variables in the form (VM-259)', () => {
+  it('round-trips NAME=value lines; refuses malformed and reserved names', () => {
+    expect(varsText({ APP_MODE: 'prod', URL: 'a=b' })).toBe('APP_MODE=prod\nURL=a=b');
+    expect(parseVars('APP_MODE=prod\n\n# note\nURL=a=b\n')).toEqual({ vars: { APP_MODE: 'prod', URL: 'a=b' } });
+    expect(parseVars('')).toEqual({ vars: {} });
+    expect(parseVars('lower=x')).toEqual({ error: 'Variables, line 1: expected NAME=value' });
+    expect(parseVars('A=1\nDOCKER_HOST=x')).toEqual({
+      error: 'Variables, line 2: DOCKER_HOST is reserved (VIBEM_*, GIT_*, DOCKER_*)',
+    });
   });
 });

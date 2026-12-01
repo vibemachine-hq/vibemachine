@@ -570,7 +570,9 @@ Deploy targets of a project. `Environment {id, version, project_id, name ([a-z][
 deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024), target?
 ([a-z][a-z0-9-]{0,31}, a node deploy target, VM-231)}, health
 {url?, expect_status? (200), timeout_seconds? (60), checks? [{kind: http, url, expect_status?, timeout_seconds?} | {kind:
-command, command, timeout_seconds?}] (VM-258: run by the deploying node; at least url or checks)} | null, created_at,
+command, command, timeout_seconds?}] (VM-258: run by the deploying node; at least url or checks)} | null, vars {NAME:
+value} (VM-259: plain variables of the deploy container, below the deploy target's env; `VIBEM_*`, `GIT_*`, `DOCKER_*`
+reserved; versioned with the environment), created_at,
 updated_at}`. `Deployment {id, project_id,
 environment_id, environment, status (pending_approval|queued|running|succeeded|failed|rejected), source (VM-255:
 {branch} | {tag} | {commit {repo: sha}} | {deployment: id} | null = the merge branch heads), commits {repo: sha},
@@ -589,7 +591,12 @@ an older one would deploy the heads): `{branch}` / `{tag}` — every repo that h
 merge branch (a `vibem:` line at the top of the job output says so), none has it → `failed`; `{commit}` pins the named
 repos (abbreviated ids work when the node's mirror has the commit; a full id it lacks is fetched by id once), unknown →
 `failed` naming repo and commit; `{deployment}` re-deploys exactly the commits that deployment recorded. The
-deployment's `commits` are always what was checked out; the approval item says what will be deployed. Node health
+deployment's `commits` are always what was checked out; the approval item says what will be deployed. Secrets
+(VM-259): a vault secret with `environment_ids` (`POST /secrets {…, environment_ids}`, `vibem secret set NAME --env
+<environment> [-p p]`) is environment-scoped: the deployment's `secrets.request` gets, for a gated environment, only
+its environment's secrets, for an ungated one the project's plus its own (its own win); runs, automation scripts and
+node env vars never get environment-scoped secrets (`reveal` for a project 403s). `secrets.delivered` names
+`environment_id` and `gated`. Variables travel as `script.run.env` (protocol 32). Node health
 checks (VM-258) travel as `script.run.health_checks` (protocol 32) and run only after the command exited 0: `http`
 from the node process (polled every 2 s until the expected status or the timeout; a URL on 127.0.0.1 is the node's
 own view), `command` as `sh -c` in a container started like the deploy's (checkout, env, mounts, deploy socket; exit

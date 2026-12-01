@@ -657,6 +657,59 @@ describe('health checks on the node (VM-258)', () => {
   });
 });
 
+describe('environment vars and secret scope (VM-259)', () => {
+  it('the job gets the environment (id, gate) and its vars; a rollback the vars of then', async () => {
+    db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const sent: unknown[] = [];
+    let n = 0;
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: `01JJOB${String(++n).padStart(20, '0')}` } as Job, created: true }) },
+      executor: {
+        execute: (_ctx, params) => {
+          sent.push(params.environment);
+          return Promise.resolve({ commits: { app: `${'a'.repeat(39)}${n}` } });
+        },
+      },
+      askApproval: () => 'item',
+      reportFailure: () => undefined,
+    });
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: d.job_id } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: () => undefined,
+      } as unknown as JobContext);
+    const env = service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'x' }, vars: { APP_MODE: 'one' } },
+      'owner',
+    );
+    expect(env.vars).toEqual({ APP_MODE: 'one' });
+    await run(service.deploy(env.id, 'owner'));
+    service.patch(env.id, { vars: { APP_MODE: 'two' } }, undefined, 'owner');
+    await run(service.deploy(env.id, 'owner'));
+    expect(sent).toEqual([
+      { id: env.id, gated: false, vars: { APP_MODE: 'one' } },
+      { id: env.id, gated: false, vars: { APP_MODE: 'two' } },
+    ]);
+    await run(service.rollback(env.id, 'owner'));
+    expect(sent.at(-1)).toEqual({ id: env.id, gated: false, vars: { APP_MODE: 'one' } });
+  });
+
+  it('reserved and malformed variable names are refused', async () => {
+    const { EnvironmentCreate } = await import('@vibem/shared');
+    const body = (vars: Record<string, string>) => ({ name: 'dev', deploy: { kind: 'script', command: 'x' }, vars });
+    expect(EnvironmentCreate.safeParse(body({ APP_MODE: 'x' })).success).toBe(true);
+    for (const bad of ['DOCKER_HOST', 'VIBEM_API', 'GIT_DIR', 'lower', '1X']) {
+      expect(EnvironmentCreate.safeParse(body({ [bad]: 'x' })).success, bad).toBe(false);
+    }
+  });
+});
+
 describe('renaming an environment (task VM-103)', () => {
   it("moves the project's deploy rules and schedules along; the old name still deploys until it is taken", () => {
     const h = harness();

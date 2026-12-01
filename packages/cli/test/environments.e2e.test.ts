@@ -12,9 +12,10 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[], project: string | null = 'shop') {
+async function vibem(argv: string[], project: string | null = 'shop', stdin?: string) {
   const io = fakeIO({
     env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...(project ? { VIBEM_PROJECT: project } : {}) },
+    ...(stdin !== undefined ? { stdin } : {}),
   });
   const code = await main(argv, io);
   return { code, out: io.stdout, err: io.stderr };
@@ -153,6 +154,23 @@ describe('vibem env / deploy', () => {
     expect((await run(['env', 'set', 'dev', '--no-checks'])).code).toBe(0);
     show = (await run(['env', 'show', 'dev'])).out.join('\n');
     expect(show).toMatch(/health:\s+http:\/\/dev.lan\/h → 200$/m);
+  });
+
+  it('--var/--unset-var and environment-scoped secrets by name (VM-259)', async () => {
+    m.db.repos.projects.create({ slug: 'vars', name: 'Vars' });
+    const run = (argv: string[], stdin?: string) => vibem([...argv, '-p', 'vars'], null, stdin);
+    expect(
+      (await run(['env', 'add', 'prod', '--command', 'x', '--var', 'APP_MODE=prod', '--var', 'REGION=eu'])).code,
+    ).toBe(0);
+    expect((await run(['env', 'set', 'prod', '--var', 'REGION=us', '--unset-var', 'APP_MODE'])).code).toBe(0);
+    expect((await run(['env', 'add', 'bad', '--command', 'x', '--var', 'DOCKER_HOST=x'])).code).not.toBe(0);
+    const secret = await run(['secret', 'set', 'PROD_DB', '--env', 'prod'], 'prod-db-value\n');
+    expect(secret.code, secret.err.join('\n')).toBe(0);
+    const show = (await run(['env', 'show', 'prod'])).out.join('\n');
+    expect(show).toMatch(/vars:\s+REGION=us$/m);
+    expect(show).toMatch(/secrets:\s+PROD_DB$/m);
+    expect(show).not.toContain('prod-db-value');
+    expect((await run(['secret', 'set', 'X', '--env', 'nope'], 'v\n')).err.join('\n')).toMatch(/no environment nope/);
   });
 
   it('--target names a node deploy target; set changes or clears it and keeps the rest (VM-231)', async () => {

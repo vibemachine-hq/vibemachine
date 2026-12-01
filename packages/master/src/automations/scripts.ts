@@ -74,6 +74,8 @@ interface ActiveScript {
   project_id: string;
   node_id: string;
   env: Record<string, string>;
+  /** A deployment's environment (VM-259): which vault scope its container gets. */
+  environment?: { id: string; gated: boolean };
 }
 
 export class AutomationScripts {
@@ -82,9 +84,18 @@ export class AutomationScripts {
   constructor(private readonly deps: AutomationScriptsDeps) {}
 
   /** The script a node may fetch the session env for (`secrets.request`), or null. */
-  sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null {
+  sessionTarget(
+    id: string,
+  ): { id: string; project_id: string; node_id: string; environment?: { id: string; gated: boolean } } | null {
     const s = this.active.get(id);
-    return s ? { id: s.id, project_id: s.project_id, node_id: s.node_id } : null;
+    return s
+      ? {
+          id: s.id,
+          project_id: s.project_id,
+          node_id: s.node_id,
+          ...(s.environment ? { environment: s.environment } : {}),
+        }
+      : null;
   }
 
   /** Git credentials of an active script (node-side clone; the read token also reaches the container). */
@@ -181,6 +192,8 @@ export class AutomationScripts {
       checkout?: ScriptCheckout;
       /** Health checks the node runs after the command (VM-258; protocol 32). */
       health_checks?: NodeHealthCheck[];
+      /** A deployment's environment (VM-259): its secrets scope (gated = only its own) and vars. */
+      environment?: { id: string; gated: boolean; vars?: Record<string, string> };
     },
     /** What runs, for messages (`deployments` for deploy actions, task 431). */
     what = 'automation scripts',
@@ -207,7 +220,13 @@ export class AutomationScripts {
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    this.active.set(id, { id, project_id: project.id, node_id: node.id, env });
+    this.active.set(id, {
+      id,
+      project_id: project.id,
+      node_id: node.id,
+      env,
+      ...(params.environment ? { environment: { id: params.environment.id, gated: params.environment.gated } } : {}),
+    });
     let res: ScriptRunResult;
     try {
       res = await abortable(
@@ -223,6 +242,9 @@ export class AutomationScripts {
           ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
           ...(params.checkout ? { checkout: params.checkout } : {}),
           ...(params.health_checks ? { health_checks: params.health_checks } : {}),
+          ...(params.environment?.vars && Object.keys(params.environment.vars).length
+            ? { env: params.environment.vars }
+            : {}),
         }),
         ctx.signal,
       );

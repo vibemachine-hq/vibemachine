@@ -553,6 +553,11 @@ export const secrets = sqliteTable('secrets', {
   version: ver(),
   value_enc: text('value_enc').notNull(),
   project_ids: json<string[]>('project_ids').notNull(),
+  /**
+   * Environment ids (VM-259): non-empty = an environment-scoped secret, delivered only to deployments of those
+   * environments and never to runs.
+   */
+  environment_ids: json<string[]>('environment_ids').notNull().default([]),
   /** `<kind>:<id>` of the user whose pasted value created it (inline secrets, task VM-65); null = created by hand. */
   created_for: text('created_for'),
   created_at: text('created_at').notNull(),
@@ -944,6 +949,8 @@ export const environments = sqliteTable(
     gate: text('gate').$type<'none' | 'approval'>().notNull().default('none'),
     deploy: json<DeployAction>('deploy').notNull(),
     health: json<HealthCheck | null>('health'),
+    /** Deploy container variables (VM-259). */
+    vars: json<Record<string, string>>('vars').notNull().default({}),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
   },
