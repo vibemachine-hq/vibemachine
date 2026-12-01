@@ -11,7 +11,7 @@ it_setup vibem-test-ntfy "${VIBEM_TEST_NTFY_PORT:-3116}" 80
 trap it_cleanup EXIT
 it_cleanup
 it_network
-docker run -d --name "$it_name" --memory 64m --memory-swap 64m --pids-limit 64 "${it_publish[@]}" \
+it_run --name "$it_name" --memory 64m --memory-swap 64m --pids-limit 64 "${it_publish[@]}" \
   "$image" serve --listen-http ":${it_inner}" >/dev/null
 url="http://${it_host}:${it_port}"
 for _ in $(seq 30); do

@@ -115,10 +115,17 @@ export class RunDockerProxy {
     }
     const networks = await this.daemon('GET', `/networks?filters=${label}`).catch(() => null);
     for (const n of (networks?.body as { Id: string }[] | undefined) ?? []) {
-      await this.daemon('POST', `/networks/${n.Id}/disconnect`, {
-        Container: this.opts.runContainer,
-        Force: true,
-      }).catch(() => undefined);
+      // Whatever is still attached leaves first (the run container, under whatever name; the run's own containers are
+      // gone already) — else the daemon refuses with "active endpoints" and the network outlives the run (VM-109).
+      const inspect = await this.daemon('GET', `/networks/${n.Id}`).catch(() => null);
+      const attached = Object.keys(
+        (inspect?.body as { Containers?: Record<string, unknown> } | null)?.Containers ?? {},
+      );
+      for (const container of new Set([this.opts.runContainer, ...attached])) {
+        await this.daemon('POST', `/networks/${n.Id}/disconnect`, { Container: container, Force: true }).catch(
+          () => undefined,
+        );
+      }
       if (await tryDo(`network ${n.Id.slice(0, 12)}`, () => this.daemon('DELETE', `/networks/${n.Id}`))) out.networks++;
     }
     const volumes = await this.daemon('GET', `/volumes?filters=${label}`).catch(() => null);
@@ -259,6 +266,10 @@ export class RunDockerProxy {
           return;
         }
         res.writeHead(pres.statusCode ?? 500, pres.headers);
+        // Sent now, not with the first body chunk: long polls answer their headers at once and the body only when
+        // something happens — `docker run -d` (CLI 29+) waits for the headers of `POST /containers/{id}/wait` before
+        // it starts the container, so holding them back hung it in `created` forever (VM-109).
+        res.flushHeaders();
         pres.pipe(res);
         pres.on('end', resolve);
         pres.on('error', reject);
@@ -323,6 +334,15 @@ export class RunDockerProxy {
       case 'network': {
         if (!(await this.ownNetwork(route.id)) || (route.action !== 'inspect' && route.id === run.network)) {
           throw new ProxyDenied(`network ${route.id} not found`, 404);
+        }
+        if (route.action === 'remove') {
+          // The run container joined the network when the run created it (above), so the daemon would refuse to remove
+          // it ("active endpoints"): it leaves first. The run itself may not disconnect its own container (VM-109).
+          await this.daemon('POST', `/networks/${encodeURIComponent(route.id)}/disconnect`, {
+            Container: this.opts.runContainer,
+            Force: true,
+          }).catch(() => undefined);
+          return this.forward(req, res, target());
         }
         if (route.action === 'connect' || route.action === 'disconnect') {
           const body = await this.readBody(req);

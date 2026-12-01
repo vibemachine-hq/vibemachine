@@ -52,6 +52,16 @@ it_cleanup() {
   if [ -n "$it_net" ]; then docker network rm "$it_net" >/dev/null 2>&1 || true; fi
 }
 
+# it_run <docker run arguments without -d>: creates and starts a detached container. `docker create` + `docker start`
+# rather than `docker run -d`: since Docker CLI 29 `run -d` waits for the answer headers of
+# `POST /containers/{id}/wait?condition=next-exit` before it starts the container, which hung on nodes whose run
+# socket proxy did not flush streamed headers (VM-109); create + start never sends that wait.
+it_run() {
+  local id
+  id="$(docker create "$@")"
+  docker start "$id" >/dev/null
+}
+
 # Creates the run's network for the service (no-op on the host).
 it_network() {
   if [ -n "$it_net" ]; then docker network create "$it_net" >/dev/null; fi

@@ -31,7 +31,7 @@ fi
 trap it_cleanup EXIT
 it_cleanup
 it_network
-docker run -d --name "$it_name" --memory 64m --memory-swap 64m --pids-limit 64 "${it_publish[@]}" \
+it_run --name "$it_name" --memory 64m --memory-swap 64m --pids-limit 64 "${it_publish[@]}" \
   "$image" /usr/sbin/sshd -D -e -p "$it_inner" >/dev/null
 for _ in $(seq 30); do
   ssh-keyscan -T 2 -p "$it_port" "$it_host" 2>/dev/null | grep -q ssh- && break

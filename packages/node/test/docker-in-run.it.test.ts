@@ -198,8 +198,19 @@ describe.skipIf(!enabled || !existsSync(COMPOSE_PLUGIN))('docker-in-run through 
       const full = await inRun(`docker create ${IMAGE} true 2>&1`);
       expect(full.code).not.toBe(0);
       expect(full.out).toMatch(/used up|above what is left/);
+      // `docker run -d` on a network of the run's own returns at once (VM-109: CLI 29+ waits for the headers of
+      // `POST /containers/{id}/wait` before the start; the proxy held them back and the container stayed `created`),
+      // and the run removes that network again although its own container joined it.
+      const detached = await inRun(
+        `docker rm -f stack-extra >/dev/null && docker network create it-net >/dev/null && ` +
+          `timeout 30 docker run -d --name it-detached -m 32m --network it-net ${IMAGE} sleep 60 2>&1`,
+      );
+      expect(detached.code, detached.out).toBe(0);
+      expect(docker('inspect', '-f', '{{.State.Running}}', 'it-detached')).toBe('true');
+      const netGone = await inRun('docker rm -f it-detached >/dev/null && docker network rm it-net 2>&1');
+      expect(netGone.code, netGone.out).toBe(0);
       const removed = await proxy.cleanup();
-      expect(removed).toMatchObject({ containers: 2, networks: 1, volumes: 1, errors: [] });
+      expect(removed).toMatchObject({ containers: 1, networks: 1, volumes: 1, errors: [] });
       expect(
         docker('ps', '-aq', '--filter', `label=vibem.run=${RUN_ID}`, '--filter', 'label=vibem.kind=test_stack'),
       ).toBe('');

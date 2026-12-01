@@ -1371,12 +1371,14 @@ event's `data.placement`.
   value is refused) and are refused when they reach past the container: privileged, capabilities, devices, host or
   foreign namespaces/networks, host bind mounts, `VolumesFrom`, volume/network driver options, sysctls, security opts
   other than `no-new-privileges`. Siblings default to the run's network (internal under restricted egress; networks the
-  run creates are forced internal then), the run container joins every network the run creates (services by name),
+  run creates are forced internal then), the run container joins every network the run creates (services by name)
+  and leaves it when the run removes it (VM-109), streamed answers (wait, logs, events) send their headers at once
+  (`docker run -d` of CLI 29+ waits for the headers of `POST /containers/{id}/wait` before it starts the container),
   published ports bind to `127.0.0.1` only, and all siblings together get at most `docker_in_run.mem_limit_mb`
   (unspecified memory = what is left). "The run's own" means labelled with its run **and** `vibem.kind=test_stack`:
   the run container itself (and its browsers/terminals) is foreign to the proxy — no exec (as root), inspect, stop —
   and does not count against the budget (tasks 506/507). Foreign objects answer "not found". Everything the run created is removed when
-  its container exits. Image pulls are done by the node's daemon (not subject to the run's egress allowlist).
+  its container exits (every endpoint still attached to the run's networks is disconnected first). Image pulls are done by the node's daemon (not subject to the run's egress allowlist).
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the
   trust boundary.
 

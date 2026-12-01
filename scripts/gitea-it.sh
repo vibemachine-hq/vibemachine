@@ -65,7 +65,7 @@ else
   trap it_cleanup EXIT
   it_cleanup
   it_network
-  docker run -d --name "$name" --memory 512m --memory-swap 512m --pids-limit 256 "${it_publish[@]}" \
+  it_run --name "$name" --memory 512m --memory-swap 512m --pids-limit 256 "${it_publish[@]}" \
     -e GITEA__security__INSTALL_LOCK=true \
     -e GITEA__database__DB_TYPE=sqlite3 \
     -e GITEA__server__HTTP_PORT="$it_inner" \
