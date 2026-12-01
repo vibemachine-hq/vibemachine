@@ -785,3 +785,33 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
     expect(tasks.next(p.id, 'test', { runId: test.id }).task?.id).toBe(late.id);
   });
 });
+
+describe('merge runs and in-flight merges (VM-195)', () => {
+  it('a merge run waits while merges are in flight; once its task is in review no second merge run starts', async () => {
+    node('pi', 4);
+    const p = project('shop', { work: false });
+    setGlobal({ cluster: { max_parallel_runs: 4 }, alternation: { test_review_threshold: 99 } });
+    const task = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'Merge vibem/run-X into main (workspace)',
+      type: 'merge',
+      priority: 0,
+      status: 'ready',
+    } as never);
+    let merging = false;
+    const s = scheduler({ merging: () => merging });
+    const first = await s.tick();
+    expect(first.started.map((x) => x.mode)).toEqual(['merge']);
+    // The merge run ends; its branch is still being merged (the task went back to ready when the run ended).
+    const run = mdb.repos.runs.list({ project_id: p.id })[0]!;
+    runs.end(run, 'succeeded', 'done', 'test');
+    merging = true;
+    expect((await s.tick()).started).toHaveLength(0);
+    // The merge settled the task (its branch is in main): review — no merge run, only the test run verifies it.
+    mdb.repos.tasks.update(task.id, { status: 'review' } as never);
+    merging = false;
+    const after = await s.tick();
+    expect(after.started.map((x) => x.mode)).not.toContain('merge');
+    expect(mdb.repos.runs.list({ project_id: p.id, mode: 'merge' })).toHaveLength(1);
+  });
+});

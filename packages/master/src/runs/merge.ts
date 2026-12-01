@@ -6,7 +6,7 @@
  * agent-editable `merge-rules` prompt. Merges of one project run one after another. Once `merge_to` contains a
  * conflicting branch (the merge run merged it), the branch is deleted on the provider too (task 300).
  */
-import type { GitProvider, JsonObject, MergeBranchInput, MergeBranchResult, Repo, Run } from '@vibem/shared';
+import type { GitProvider, JsonObject, MergeBranchInput, MergeBranchResult, Repo, Run, Task } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -31,6 +31,10 @@ const MERGE_TASK_TITLE = /^Merge (\S+) into (\S+) \(([^()]+)\)$/;
 /** Merge tasks whose conflicting branch is still cleaned up after a successful merge (task 300). */
 const CLEANUP_WINDOW_MS = 14 * 24 * 3600_000;
 
+const SYSTEM = { kind: 'controller', actor: 'system' } as const;
+/** Runs that still hold their tasks (a merge task they hold is theirs to finish). */
+const ACTIVE_RUN_STATUSES = ['queued', 'starting', 'running', 'idle'] as const;
+
 /** Run outcomes whose commits are merged (a failed run's partial work stays on its branch). */
 const MERGED_OUTCOMES = new Set(['succeeded', 'stopped', 'limited']);
 
@@ -50,7 +54,7 @@ export interface MergeServiceOptions {
   git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'>;
   /** Providers per project (task 411); preferred over `git`. */
   gitFor?: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'create'>;
+  tasks: Pick<TaskService, 'create'> & Partial<Pick<TaskService, 'act'>>;
   prompts?: Pick<PromptService, 'list' | 'put'>;
   events?: EventBus;
   log?: (msg: string, data?: Record<string, unknown>) => void;
@@ -227,16 +231,19 @@ export class MergeService {
     const { repos, git } = this.opts;
     if (!git.deleteMergedBranch) return;
     const since = Date.now() - CLEANUP_WINDOW_MS;
-    const branches = new Set<string>();
+    const branches = new Map<string, Task[]>();
     for (const t of repos.tasks.list(run.project_id)) {
       if (t.type !== 'merge' || t.status === 'cancelled' || Date.parse(t.updated_at) < since) continue;
       const m = MERGE_TASK_TITLE.exec(t.title);
-      if (m && m[2] === repo.merge_to && m[3] === repo.name && m[1] !== merged) branches.add(m[1]!);
+      if (m && m[2] === repo.merge_to && m[3] === repo.name && m[1] !== merged) {
+        branches.set(m[1]!, [...(branches.get(m[1]!) ?? []), t]);
+      }
     }
-    for (const branch of branches) {
+    for (const [branch, tasks] of branches) {
       try {
         const r = await git.deleteMergedBranch({ repo: remote, branch, base: repo.merge_to });
         if (r !== 'deleted') continue;
+        this.settleMergeTasks(run, tasks, branch, repo.merge_to);
         this.opts.events?.publish({
           type: 'run.merged',
           actor: 'system',
@@ -249,6 +256,37 @@ export class MergeService {
         this.opts.log?.('merge branch cleanup failed', {
           run_id: run.id,
           branch,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  /**
+   * A merge task whose branch `merge_to` now contains (task VM-195) has nothing left to merge: when it is still `ready`
+   * (the merge run never started it, or it was released when the run ended before this merge) or `in_progress` held
+   * by no active run, it goes to `review` for the test run — never to another merge run.
+   */
+  private settleMergeTasks(run: Run, tasks: readonly Task[], branch: string, base: string): void {
+    const act = this.opts.tasks.act?.bind(this.opts.tasks);
+    if (!act) return;
+    const { repos } = this.opts;
+    const held = new Set(
+      ACTIVE_RUN_STATUSES.flatMap((status) => repos.runs.list({ project_id: run.project_id, status })).flatMap(
+        (r) => r.task_ids,
+      ),
+    );
+    const note = `\`${branch}\` is in \`${base}\` (merged by run ${run.id}); nothing left to merge.`;
+    for (const stale of tasks) {
+      const t = repos.tasks.get(stale.id) ?? stale;
+      if (t.status !== 'ready' && !(t.status === 'in_progress' && !held.has(t.id))) continue;
+      try {
+        const started = t.status === 'ready' ? act(t, 'start', SYSTEM, note) : t;
+        act(started, 'review', SYSTEM, note);
+      } catch (err) {
+        this.opts.log?.('settling a merged merge task failed', {
+          run_id: run.id,
+          task: t.key,
           error: err instanceof Error ? err.message : String(err),
         });
       }

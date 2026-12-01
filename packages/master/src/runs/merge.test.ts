@@ -177,6 +177,47 @@ describe('MergeService (task 52)', () => {
     );
   });
 
+  it('a merge task whose branch is now in merge_to goes to review, never to another merge run (VM-195)', async () => {
+    const run = endedRun('succeeded', ['workspace']);
+    const branch = `vibem/run-${run.id}`;
+    git.mergeOutcomes.set(`p-workspace:${branch}`, { status: 'conflict', files: ['a.ts'] });
+    const [m] = await merges.afterRun(run);
+    const task = mdb.repos.tasks.getByKey(m!.task!)!;
+    expect(task.status).toBe('ready');
+    const tasks = new TaskService({ db: mdb, events });
+    expect(tasks.next(projectId, 'merge').task?.id).toBe(task.id);
+    // The merge run resolved it but ended without `task review` (VM-128 released its task back to ready); its own
+    // branch merges into main, which now contains the conflicting branch.
+    await merges.afterRun(endedRun('succeeded', ['workspace'], 'merge', [task.id]));
+    const settled = mdb.repos.tasks.get(task.id)!;
+    expect(settled.status).toBe('review');
+    expect(tasks.next(projectId, 'merge').task).toBeNull();
+    expect(
+      mdb.repos.events.list({ type: 'task.updated' }).some((e) => /nothing left to merge/.test(JSON.stringify(e))),
+    ).toBe(true);
+  });
+
+  it('a merge task an active run still holds is left to that run (VM-195)', async () => {
+    const run = endedRun('succeeded', ['workspace']);
+    const branch = `vibem/run-${run.id}`;
+    git.mergeOutcomes.set(`p-workspace:${branch}`, { status: 'conflict', files: ['a.ts'] });
+    const [m] = await merges.afterRun(run);
+    const task = mdb.repos.tasks.getByKey(m!.task!)!;
+    mdb.repos.tasks.update(task.id, { status: 'in_progress' } as never);
+    const holder = mdb.repos.runs.create({
+      project_id: projectId,
+      mode: 'merge',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [task.id],
+    } as never);
+    mdb.repos.runs.update(holder.id, { status: 'running' } as never);
+    await merges.afterRun(endedRun('succeeded', ['workspace'], 'merge'));
+    expect(git.deleted).toHaveLength(1);
+    expect(mdb.repos.tasks.get(task.id)!.status).toBe('in_progress');
+  });
+
   it('skips failed runs, repos without commits or remotes, and records provider failures', async () => {
     const failed = endedRun('failed', ['workspace']);
     expect(await merges.afterRun(failed)).toEqual([]);

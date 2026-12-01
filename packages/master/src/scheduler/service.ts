@@ -76,8 +76,9 @@ export interface SchedulerOptions {
   /** The error that holds a project's loop after repeated identical setup failures (task VM-49), else null. */
   setupHold?: (project: Project) => string | null;
   /**
-   * Whether merges of the project's ended runs are still in flight (task VM-183): a test session beside dev
-   * (`parallel.concurrent_test`) waits for them, so it starts on a `merge_to` that holds every run ended before it.
+   * Whether merges of the project's ended runs are still in flight: a test session beside dev
+   * (`parallel.concurrent_test`, task VM-183) waits for them, so it starts on a `merge_to` that holds every run ended
+   * before it; so does a merge run (task VM-195), whose task the in-flight merge may settle.
    */
   merging?: (projectId: string) => boolean;
   /** Pending pause points and the one that paused the project (task VM-175), shown in the status. */
@@ -258,6 +259,9 @@ export class Scheduler {
         starts = planned.starts;
         if (planned.idle) this.refuse(result, project, planned.idle);
       }
+      // A merge run waits while merges of ended runs are in flight (VM-195): the one that just ended may have merged the
+      // branch, which settles its merge task — another merge run would find nothing to do.
+      if (mode === 'merge' && this.opts.merging?.(project.id)) starts = starts.filter((st) => st.body.mode === 'dev');
       if (starts.length === 0) continue;
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({

@@ -65,6 +65,12 @@ export interface NodeRunDispatcherOptions {
     mode: 'dev' | 'test' | 'merge' | 'research',
     runId: string,
   ) => { task: Task | null; answers: InboxItem[] };
+  /**
+   * Starts a merge run's task when the run is dispatched (task VM-195): the merge task the prompt names goes
+   * `ready` → `in_progress`, held by the run, so `vibem task review` at the end works without a `task start` and the
+   * scheduler does not hand the same task to another merge run. Returns the started task.
+   */
+  startTask?: (task: Task, run: Run) => Task;
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'> & Partial<Pick<MergeService, 'afterTerminal'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'> &
@@ -1049,6 +1055,17 @@ export class NodeRunDispatcher implements RunDispatcher {
     let answers: InboxItem[] = [];
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0]) task = repos.tasks.get(run.task_ids[0]) ?? null;
+    if (task && run.mode === 'merge' && task.status === 'ready' && this.opts.startTask) {
+      try {
+        task = this.opts.startTask(task, run);
+      } catch (err) {
+        this.opts.log?.('starting the merge task failed', {
+          run_id: run.id,
+          task: task.key,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     const memory = repos.memory?.list(project.id, { current_only: true }) ?? [];
     // A test run sees the whole review queue (task 532), oldest first, so one session verifies all of it — beside dev
     // (VM-183) only the tasks merged when it started.

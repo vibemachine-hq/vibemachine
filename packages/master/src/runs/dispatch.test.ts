@@ -11,6 +11,7 @@ import { HttpError } from '../errors.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
+import { TaskService } from '../tasks/service.js';
 import { NodeRunDispatcher, runGitTokenNames, warnBefore } from './dispatch.js';
 import { RunLogService } from './run-log.js';
 import { RunService } from './service.js';
@@ -501,6 +502,39 @@ describe('NodeRunDispatcher', () => {
     await d2.start(mergeRun);
     expect(prompt).toContain('# Merge rules\n- keep both');
     expect(prompt).toContain('`vibem next`');
+  });
+
+  it('a merge run starts its merge task when dispatched; the run reviews it without a task start (VM-195)', async () => {
+    const tasks = new TaskService({ db: mdb, events });
+    const merge = tasks.create(
+      project.id,
+      { title: 'Merge vibem/run-X into main (workspace)', type: 'merge', priority: 0 } as never,
+      { kind: 'controller', actor: 'system' },
+    );
+    expect(merge.status).toBe('ready');
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      nextTask: (projectId, mode, runId) => tasks.next(projectId, mode, { runId }),
+      startTask: (task, run) =>
+        tasks.act(task, 'start', { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode }),
+    });
+    const mergeRun = mkRun({ mode: 'merge' } as never);
+    await d.start(mergeRun);
+    expect(mdb.repos.tasks.get(merge.id)!.status).toBe('in_progress');
+    expect(mdb.repos.runs.get(mergeRun.id)!.task_ids).toEqual([merge.id]);
+    // No other merge run gets it; the run's own `vibem next` still does, and its review works.
+    expect(tasks.next(project.id, 'merge').task).toBeNull();
+    expect(tasks.next(project.id, 'merge', { runId: mergeRun.id }).task?.id).toBe(merge.id);
+    const who = { kind: 'run', actor: `run:${mergeRun.id}`, runId: mergeRun.id, mode: 'merge' } as const;
+    expect(tasks.act(mdb.repos.tasks.get(merge.id)!, 'review', who).status).toBe('review');
+    // Dev runs are not touched: their task stays ready until the agent starts it.
+    const devTask = tasks.create(project.id, { title: 'dev work' } as never, { kind: 'controller', actor: 'system' });
+    await d.start(mkRun());
+    expect(mdb.repos.tasks.get(devTask.id)!.status).toBe('ready');
   });
 
   it('keeps the stop reason of the owner when the node reports stopped', async () => {

@@ -1130,7 +1130,11 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The conflicting
   branch is already in the merge run's session repo as `origin/<branch>`; once a later merge moves `merge_to` past
   it (the merge run merged it), the master deletes it on the provider (`GitProvider.deleteMergedBranch`, only when
-  `merge_to` contains its head; merge tasks of the last 14 days; task 300). Results are
+  `merge_to` contains its head; merge tasks of the last 14 days; task 300). A merge task of a branch deleted that way
+  that is still `ready` (or `in_progress` held by no active run) goes to `review` with the note "nothing left to
+  merge" (task VM-195). The master starts the merge task a merge run's prompt names when it dispatches the run
+  (`ready` → `in_progress`, held by the run), so `vibem task review` works without `task start` and no other merge
+  run gets it; the scheduler starts no merge run while merges of the project's ended runs are in flight. Results are
   `run.merged` / `run.merge_conflict` / `run.merge_failed` activity events. Chat branches join with M5 (task 80).
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
 - Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).
