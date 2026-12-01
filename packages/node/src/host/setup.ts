@@ -8,8 +8,8 @@
  *   repo, which agents write, never gains more than the run itself has); remembered per project and run user kind.
  * A failed script is not remembered (the next host run tries again); concurrent runs share one execution.
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import type { Runtime, RuntimeSpec } from '@vibem/shared';
 
 /** Where the `host_setup` script is staged inside the unit (read-only bind). */
@@ -147,4 +147,25 @@ export function setupSpec(kind: HostSetupKind, setup: HostSetupScript, base: Run
     delete spec.secretEnv;
   }
   return spec;
+}
+
+/** Largest repo setup script read (as the config scripts). */
+const REPO_SETUP_MAX = 20_000;
+
+/**
+ * The workspace's `.vibemachine/setup.sh`, or null. The node reads it as itself (often root) while an agent wrote the
+ * repo, so only a regular file that resolves inside the workspace counts: a symlink (to `/etc/shadow`, say) would
+ * otherwise stage a file the run user cannot read and leak it through the script's error output.
+ */
+export async function readRepoSetup(workspaceDir: string): Promise<string | null> {
+  const path = join(workspaceDir, REPO_SETUP_FILE);
+  try {
+    const st = await lstat(path);
+    if (!st.isFile() || st.size > REPO_SETUP_MAX) return null;
+    const [root, real] = await Promise.all([realpath(workspaceDir), realpath(path)]);
+    if (!real.startsWith(root + sep)) return null;
+    return await readFile(real, 'utf8');
+  } catch {
+    return null;
+  }
 }

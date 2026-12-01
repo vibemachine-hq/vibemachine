@@ -6,7 +6,7 @@
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
 import { checkNodeMounts } from './node-mounts.js';
-import { REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
+import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import {
   managedLabels,
@@ -1935,17 +1935,16 @@ export class RunExecutor {
       // setup as root, the owner's host_setup and the repo's .vibemachine/setup.sh as the run user.
       if (entry.host && this.opts.hostSetups) {
         const setups = this.opts.hostSetups;
-        const repoScript = await readFile(join(ws.dir, REPO_SETUP_FILE), 'utf8').catch(() => null);
+        const repoScript = await readRepoSetup(ws.dir);
         const steps: { kind: HostSetupKind; label: string; setup: { script: string; sha256: string } | undefined }[] = [
           { kind: 'root', label: 'host root setup script', setup: run.host_root_setup },
           { kind: 'config', label: 'host setup script', setup: run.host_setup },
           {
             kind: 'repo',
             label: REPO_SETUP_FILE,
-            setup:
-              repoScript?.trim() && repoScript.length <= 20_000
-                ? { script: repoScript, sha256: createHash('sha256').update(repoScript).digest('hex') }
-                : undefined,
+            setup: repoScript?.trim()
+              ? { script: repoScript, sha256: createHash('sha256').update(repoScript).digest('hex') }
+              : undefined,
           },
         ];
         let failed: string | null = null;

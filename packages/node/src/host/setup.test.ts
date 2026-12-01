@@ -1,12 +1,12 @@
 // Host setup scripts (task VM-33): once per project and script hash, re-run on change or after a failure, one
 // execution for concurrent runs, the run's spec with the script staged read-only.
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeSpec } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { HOST_SETUP_PATH, HostSetups, REPO_SETUP_PATH, ROOT_SETUP_PATH } from './setup.js';
+import { HOST_SETUP_PATH, HostSetups, readRepoSetup, REPO_SETUP_PATH, ROOT_SETUP_PATH } from './setup.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -120,5 +120,30 @@ describe('HostSetups kinds', () => {
     expect(await s.done('01Q', 'root', { sha256: A.sha256 })).toBe(A.sha256);
     expect(await s.ensure('01P', B, rt, base, 'root')).toMatchObject({ ran: true });
     expect(rt.started).toHaveLength(2);
+  });
+});
+
+describe('readRepoSetup (VM-35)', () => {
+  it('reads a regular file inside the workspace; ignores symlinks, files outside, oversized ones and none', async () => {
+    const ws = join(dir, 'ws');
+    await mkdir(join(ws, '.vibemachine'), { recursive: true });
+    expect(await readRepoSetup(ws)).toBeNull();
+    await writeFile(join(ws, '.vibemachine', 'setup.sh'), 'echo hi\n');
+    expect(await readRepoSetup(ws)).toBe('echo hi\n');
+    // A symlink to a file the run user cannot read (the node reads as root) is never staged.
+    await writeFile(join(dir, 'secret'), 'root:$6$hash\n');
+    await rm(join(ws, '.vibemachine', 'setup.sh'));
+    await symlink(join(dir, 'secret'), join(ws, '.vibemachine', 'setup.sh'));
+    expect(await readRepoSetup(ws)).toBeNull();
+    // Nor through a symlinked .vibemachine directory.
+    await rm(join(ws, '.vibemachine'), { recursive: true });
+    await mkdir(join(dir, 'outside'));
+    await writeFile(join(dir, 'outside', 'setup.sh'), 'echo outside\n');
+    await symlink(join(dir, 'outside'), join(ws, '.vibemachine'));
+    expect(await readRepoSetup(ws)).toBeNull();
+    await rm(join(ws, '.vibemachine'));
+    await mkdir(join(ws, '.vibemachine'));
+    await writeFile(join(ws, '.vibemachine', 'setup.sh'), 'x'.repeat(20_001));
+    expect(await readRepoSetup(ws)).toBeNull();
   });
 });
