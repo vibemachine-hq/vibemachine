@@ -41,9 +41,23 @@ describe('vibem doctor', () => {
     const state = JSON.parse(json.out.join('\n')) as { report: { status: string; checks: unknown[] } };
     expect(state.report.status).toBe('fail');
     expect(json.code).toBe(1);
-    const node = await vibem(['doctor', '--last', '--node', 'nope']);
-    expect(node.out[0]).toBe('(no checks for node nope)');
-    expect(node.code).toBe(0);
+    // An unknown node is an error (task VM-131), not an empty list with the global summary.
+    const nope = await vibem(['doctor', '--last', '--node', 'nope']);
+    expect(nope.code).toBe(2);
+    expect(nope.err.join('\n')).toContain('unknown node nope');
+    expect(nope.out).toEqual([]);
+    // A known node without failing checks: its own summary and exit 0, although the report as a whole fails.
+    m.db.repos.nodes.create({ name: 'pi-quiet', arch: 'arm64' } as never);
+    const quiet = await vibem(['doctor', '--last', '--node', 'pi-quiet']);
+    expect(quiet.code).toBe(0);
+    expect(quiet.out[0]).toBe('(no checks for node pi-quiet)');
+    expect(quiet.out.at(-1)).toMatch(/^self-test passed: 0 failing, 0 warnings, 0 ok \(.*\) — node pi-quiet$/);
+    const scopedJson = JSON.parse(
+      (await vibem(['doctor', '--last', '--node', 'pi-quiet', '--json'])).out.join('\n'),
+    ) as {
+      report: { status: string; counts: unknown };
+    };
+    expect(scopedJson.report).toMatchObject({ status: 'ok', counts: { ok: 0, warn: 0, fail: 0 } });
   });
 });
 

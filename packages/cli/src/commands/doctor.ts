@@ -5,13 +5,28 @@ import type {
   DiagnoseResult,
   DiagnosticsInspectResult,
   DoctorCheck,
+  DoctorReport,
   DoctorState,
   FixPlanResult,
   ProbeExecResult,
 } from '@vibem/shared';
-import { doctorCheckLines, doctorSummary } from '@vibem/shared/light';
+import { ApiError, doctorCheckLines, doctorSummary } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+
+/** Counts and overall status of a set of checks (`--node`: that node's only; task VM-131). */
+export function scopedCounts(checks: DoctorCheck[]): {
+  counts: DoctorReport['counts'];
+  status: DoctorReport['status'];
+} {
+  const counts = { ok: 0, warn: 0, fail: 0 };
+  for (const c of checks) {
+    if (c.status === 'fail') counts.fail++;
+    else if (c.status === 'warn') counts.warn++;
+    else counts.ok++;
+  }
+  return { counts, status: counts.fail ? 'fail' : counts.warn ? 'warn' : 'ok' };
+}
 
 /** The checks `--node` keeps: that node's own (by name or id). */
 export function nodeChecks(checks: DoctorCheck[], node: string | undefined): DoctorCheck[] {
@@ -28,17 +43,29 @@ export const doctorCommands: Command[] = [
       problems: { type: 'boolean', description: 'only warnings and failures' },
     },
     async run(ctx) {
+      const node = ctx.str('node');
+      // An unknown node is an error, before any self-test runs (task VM-131).
+      if (node) {
+        try {
+          await ctx.call('getNode', { params: { id: node } });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) throw new UsageError(`unknown node ${node}`);
+          throw err;
+        }
+      }
       const state: DoctorState = ctx.flag('last')
         ? await ctx.call('getDoctor', {})
         : await ctx.call('runDoctor', { body: {} });
       const report = state.report;
-      const checks = report ? nodeChecks(report.checks, ctx.str('node')) : [];
-      ctx.print(report ? { ...state, report: { ...report, checks } } : state, () =>
-        report
+      const checks = report ? nodeChecks(report.checks, node) : [];
+      // With --node the summary, the status and the exit are that node's, not the whole report's.
+      const scoped = report && node ? { ...report, checks, ...scopedCounts(checks) } : report;
+      ctx.print(scoped ? { ...state, report: scoped } : state, () =>
+        scoped
           ? [
               ...doctorCheckLines(checks, { onlyProblems: ctx.flag('problems') }),
-              ...(checks.length === 0 ? [`(no checks${ctx.str('node') ? ` for node ${ctx.str('node')}` : ''})`] : []),
-              doctorSummary(report),
+              ...(checks.length === 0 ? [`(no checks${node ? ` for node ${node}` : ''})`] : []),
+              `${doctorSummary(scoped)}${node ? ` — node ${node}` : ''}`,
             ]
           : ['no self-test report yet: run `vibem doctor`'],
       );
