@@ -29,6 +29,7 @@ import { DiagnosticsSettings } from './DiagnosticsSettings.js';
 import { configValue, GeneralSettings } from './GeneralSettings.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { GitSettings } from './GitSettings.js';
+import { RegistrySettings } from './RegistrySettings.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { ToolsSettings } from './ToolsSettings.js';
@@ -46,6 +47,7 @@ type SectionKey =
   | 'general'
   | 'security'
   | 'git'
+  | 'registry'
   | 'tools'
   | 'packages'
   | 'mcp'
@@ -65,6 +67,7 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
   { key: 'security', label: 'Security' },
   { key: 'git', label: 'Git' },
+  { key: 'registry', label: 'Registry' },
   { key: 'tools', label: 'Tools' },
   { key: 'packages', label: 'Packages' },
   { key: 'mcp', label: 'MCP' },
@@ -104,7 +107,7 @@ export function useGlobalConfigExplain() {
 }
 
 /** Sections whose content is built from the config document (they wait for it). */
-const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'git'];
+const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'git', 'registry'];
 
 export function GlobalSettings() {
   const [params] = useSearchParams();
@@ -189,6 +192,8 @@ export function GlobalSettings() {
             <GitSettings />
             <ConfigGroup rows={rows} editing={editing} keyName="git" />
           </>
+        ) : section === 'registry' ? (
+          <RegistrySettings rows={rows} editing={editing} layer="global" />
         ) : section === 'notifications' ? (
           <>
             <NotificationsSettings rows={rows} editing={editing} />

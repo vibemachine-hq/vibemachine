@@ -599,7 +599,7 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
  * A secret-name setting edited with the shared SecretField (inline secrets, task VM-67): a pasted value is staged as
  * `{"value"}` and stored in the vault by the master on Save; a picked secret is staged as its name; Remove clears it.
  */
-function SecretSetting({
+export function SecretSetting({
   rows,
   editing,
   path,

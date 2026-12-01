@@ -1,6 +1,6 @@
 /**
  * Project · Settings (task 70, DESIGN §5; task 550): `SettingsSubNav` (General, MCP, Skills, Prompts, Packages,
- * Secrets, Danger zone) beside the section. General shows the project facts, then the project's effective config
+ * Registry (task VM-206), Secrets, Danger zone) beside the section. General shows the project facts, then the project's effective config
  * (`GET /projects/:id/config?effective=1&explain=1`) in the platform's intent groups with Basic/Advanced
  * (`SettingsGroups`): each key says "overridden here" (Reset to inherited) or "inherited from platform" (a link to the
  * platform value); changes are pending edits sent by the sticky Save as one merge patch with If-Match. The former
@@ -27,13 +27,14 @@ import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { PackagesPanel } from '../packages/PackagesPanel.js';
+import { RegistrySettings } from './RegistrySettings.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
 const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
 
 export const projectConfigKey = (projectId: string) => ['config', 'project', projectId] as const;
 
-type SectionKey = 'general' | 'mcp' | 'skills' | 'prompts' | 'packages' | 'secrets' | 'danger';
+type SectionKey = 'general' | 'mcp' | 'skills' | 'prompts' | 'packages' | 'registry' | 'secrets' | 'danger';
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
@@ -41,6 +42,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompts' },
   { key: 'packages', label: 'Packages' },
+  { key: 'registry', label: 'Registry' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'danger', label: 'Danger zone' },
 ];
@@ -116,6 +118,20 @@ export function ProjectSettings({ project }: { project: Project }) {
           <PackagesPanel project={project} />
         ) : section === 'prompts' ? (
           <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+        ) : section === 'registry' ? (
+          doc.error ? (
+            <Note tone="red">{errorMessage(doc.error)}</Note>
+          ) : !doc.data ? (
+            <Note>Loading…</Note>
+          ) : (
+            <RegistrySettings
+              rows={rows}
+              editing={editing}
+              layer="project"
+              project={project.id}
+              inheritHref={(path) => `/settings/registry?setting=${encodeURIComponent(path)}`}
+            />
+          )
         ) : section === 'secrets' ? (
           <Secrets project={project} />
         ) : section === 'danger' ? (

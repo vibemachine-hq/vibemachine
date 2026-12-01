@@ -36,7 +36,10 @@
     },
     { "paths": ["packages/web/src/pages/provisions/"], "grep": "provision|add node|remove a machine|machine" },
     { "paths": ["packages/web/src/pages/repos/"], "grep": "repos|repo credential" },
-    { "paths": ["packages/web/src/pages/settings/"], "grep": "settings|diagnostics|secret|token|notifications" },
+    {
+      "paths": ["packages/web/src/pages/settings/"],
+      "grep": "settings|diagnostics|secret|token|notifications|registry"
+    },
     { "paths": ["packages/web/src/pages/mcp/"], "grep": "mcp" },
     { "paths": ["packages/web/src/pages/environments/"], "grep": "environment" },
     { "paths": ["packages/web/src/pages/automations/"], "grep": "automation|runbook|schedule" },

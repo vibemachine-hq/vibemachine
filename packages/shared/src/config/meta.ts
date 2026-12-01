@@ -776,7 +776,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('resources', {
     'registry.kind': {
-      label: 'Container registry',
+      label: 'Registry kind',
       description:
         'Where built images live (run images, environment-deploy images, the node image per architecture). none = ' +
         'each node keeps the images it builds (default); gitea = the Packages registry of a Gitea git provider; ' +
