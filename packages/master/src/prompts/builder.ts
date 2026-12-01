@@ -101,7 +101,19 @@ export interface HarnessInput {
   maxTasks?: number;
   /** The project has full machine access (decision 67, task VM-36): every action allowed, a block says so. */
   fullAccess?: boolean;
+  /** Test sessions run beside dev runs (`parallel.concurrent_test`, task VM-183): a test run's block says so. */
+  concurrentTest?: boolean;
 }
+
+/** The block of a test run beside dev runs (task VM-183). */
+export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
+\`parallel.concurrent_test\` is on: development runs keep working and merging into \`merge_to\` while you test.
+- You verify \`merge_to\` as of this run's start: \`vibem next\` and the run context offer only the tasks whose work was
+  merged when it started. Tasks that reach review later wait for the next test run — leave them alone.
+- Before you commit a fix, \`git pull --rebase\` the merge branch so you build on the latest work; your branch is
+  merged like every other run's (a conflict becomes a merge task).
+- A failure in code that changed after this run started may come from a newer merge: check \`git log\` before you
+  reject a task for it.`;
 
 /** The prompt block of a full-access project (task VM-36). */
 export const FULL_ACCESS_BLOCK = `## Full machine access
@@ -270,6 +282,9 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   const out: HarnessBlock[] = [];
   const forbid = input.fullAccess ? [] : o[mode].forbid;
   if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
+  if (mode === 'test' && input.concurrentTest) {
+    out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.concurrent_test'] });
+  }
   if (forbid.length > 0) {
     out.push({
       id: 'forbid',

@@ -26,6 +26,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
+import { testRunScope } from './test-scope.js';
 import type { EventBus } from '../events/bus.js';
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
@@ -276,6 +277,8 @@ export class TaskService {
     const focus = pauseFocus(repos, projectId);
     const inScope = (id: string) =>
       (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
+    // A test session beside dev (VM-183) verifies only what was merged when it started.
+    const testScope = mode === 'test' ? testRunScope(repos, run) : null;
     // Candidates come ranked from the database (task 295); only those looked at are loaded.
     for (const id of found
       ? []
@@ -283,7 +286,13 @@ export class TaskService {
       if (!inScope(id)) continue;
       const t = repos.tasks.get(id);
       // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
-      if (t && depsDone(t) && this.openSubtasks(t).length === 0 && placeable(t, context)) {
+      if (
+        t &&
+        (!testScope || testScope(t)) &&
+        depsDone(t) &&
+        this.openSubtasks(t).length === 0 &&
+        placeable(t, context)
+      ) {
         found = t;
         break;
       }

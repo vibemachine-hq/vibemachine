@@ -615,3 +615,173 @@ describe('side modes (VM-112)', () => {
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
   });
 });
+
+describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
+  let p: Project;
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  const modes = () =>
+    active()
+      .map((r) => r.mode)
+      .sort();
+  const concurrent = (on: boolean, extra: object = {}) =>
+    setGlobal({
+      cluster: { max_parallel_runs: 8 },
+      alternation: { test_review_threshold: 1 },
+      parallel: { concurrent_test: on },
+      ...extra,
+    });
+  const review = (title: string) =>
+    mdb.repos.tasks.create({ project_id: p.id, title, status: 'review' } as never) as { id: string; key: string };
+
+  beforeEach(() => {
+    node('pi', 8);
+    p = project('shop');
+  });
+
+  it('off (default): a running test session blocks dev starts, as before', async () => {
+    concurrent(false);
+    review('to verify');
+    const s = scheduler();
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    // Dev work is ready but the test session runs alone.
+    expect((await s.tick()).started).toHaveLength(0);
+    expect(modes()).toEqual(['test']);
+    expect(s.status().projects[0]!.reason).toBe('test run running');
+  });
+
+  it('on: a dev run starts beside a running test session; the status says why both run', async () => {
+    concurrent(true);
+    review('to verify');
+    const s = scheduler();
+    const first = await s.tick();
+    // The test is due and dev work is ready: both start in one pass.
+    expect(first.started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
+    expect(s.status().projects[0]!.reason).toContain('test running beside dev (concurrent_test)');
+    // The dev run ends; the test session still runs: the next dev run starts beside it, never a second test.
+    runs.end(
+      active().find((r) => r.mode === 'dev')!,
+      'succeeded',
+      'done',
+      'test',
+    );
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['dev']);
+    expect(modes()).toEqual(['dev', 'test']);
+    expect((await s.tick()).started).toHaveLength(0);
+  });
+
+  it('on: a due test session starts beside a running dev run, not while merges are in flight', async () => {
+    concurrent(true);
+    let merging = true;
+    const s = scheduler({ merging: () => merging });
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['dev']);
+    review('reached review');
+    // A merge of an ended run is in flight: the test session waits so it starts on a settled merge_to.
+    expect((await s.tick()).started).toHaveLength(0);
+    merging = false;
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect(modes()).toEqual(['dev', 'test']);
+    // Never two test sessions of one project.
+    expect((await s.tick()).started).toHaveLength(0);
+  });
+
+  it('on: a chosen merge stays serialized — it waits until nothing of the project runs', async () => {
+    concurrent(true);
+    review('to verify');
+    const s = scheduler();
+    expect((await s.tick()).started).toHaveLength(2);
+    mdb.repos.tasks.create({ project_id: p.id, title: 'merge it', type: 'merge', status: 'ready' } as never);
+    expect((await s.tick()).started).toHaveLength(0);
+    for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+    // Nothing starts beside the merge run.
+    expect((await s.tick()).started).toHaveLength(0);
+  });
+
+  it('on, with lanes: lane and main-stream dev runs start beside a running test session', async () => {
+    concurrent(true);
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    p = mdb.repos.projects.get(p.id)!;
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const lanes = new LaneService({
+      db: mdb,
+      events,
+      config: (project) =>
+        resolveConfig({
+          global: (mdb.repos.config.get()?.data ?? {}) as ConfigOverrides,
+          project: (mdb.repos.projects.get(project.id)?.config_overrides ?? {}) as ConfigOverrides,
+        }).config,
+    });
+    const base = runs as unknown as { opts: Record<string, unknown> };
+    base.opts.lanes = {
+      load: (pr: Project, ref: string) => lanes.load(pr, ref),
+      ofTask: (t: never) => lanes.laneOfTask(t),
+    };
+    const web = mdb.repos.tasks.create({ project_id: p.id, title: 'web work', status: 'ready' } as never);
+    lanes.open(
+      p,
+      { name: 'Web', tasks: [web.id], owned_paths: ['packages/web/**'], justification: 'disjoint files' },
+      { actor: 'owner', kind: 'owner' },
+    );
+    const laneScope = (projectId: string, lane: string | null) => lanes.scope(projectId, lane);
+    const s = scheduler({
+      lanes: {
+        open: (id) => lanes.openLanes(id),
+        hasDevWork: (id, lane) => new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane }).task !== null,
+      },
+    });
+    // A test session runs already (started by hand).
+    await runs.start(p, { mode: 'test' }, 'owner');
+    review('to verify');
+    const pass = await s.tick();
+    expect(pass.started.map((x) => x.mode)).toEqual(['dev', 'dev']);
+    expect(
+      active()
+        .map((r) => `${r.mode}:${r.lane_id ? 'lane' : 'main'}`)
+        .sort(),
+    ).toEqual(['dev:lane', 'dev:main', 'test:main']);
+    // Off again: nothing starts beside the test session.
+    for (const r of active().filter((x) => x.mode === 'dev')) runs.end(r, 'succeeded', 'done', 'test');
+    concurrent(false);
+    expect((await s.tick()).started).toHaveLength(0);
+  });
+
+  it('on: the test session takes only tasks in review whose runs ended before it started', async () => {
+    concurrent(true);
+    const tasks = new TaskService({ db: mdb });
+    // Only review tasks here (the project's ready `any` task would be test work too).
+    for (const t of mdb.repos.tasks.list(p.id)) mdb.repos.tasks.update(t.id, { status: 'done' } as never);
+    // Before the test: one task ready to verify, one still held by a working dev run.
+    const merged = review('merged before');
+    const dev = await runs.start(p, { mode: 'dev' }, 'owner');
+    const held = review('dev run still working');
+    mdb.repos.runs.update(dev.id, { task_ids: [held.id] } as never);
+    const test = await runs.start(p, { mode: 'test' }, 'owner');
+    // After the test started (the repositories' clock steps): the dev run ends, and another task reaches review.
+    const after = new Date(Date.parse(test.created_at) + 1).toISOString();
+    mdb.repos.runs.update(dev.id, { status: 'succeeded', ended_at: after } as never);
+    const later = review('reached review later');
+    const picked: string[] = [];
+    for (;;) {
+      const t = tasks.next(p.id, 'test', { runId: test.id }).task;
+      if (!t || picked.includes(t.id)) break;
+      picked.push(t.id);
+      mdb.repos.tasks.update(t.id, { status: 'done' } as never);
+    }
+    expect(picked).toEqual([merged.id]);
+    // They wait for the next test session (not skipped): it takes both.
+    expect(mdb.repos.tasks.get(held.id)!.status).toBe('review');
+    mdb.repos.runs.update(test.id, { status: 'succeeded', ended_at: after } as never);
+    const next = await runs.start(p, { mode: 'test' }, 'owner');
+    const ids = new Set<string>();
+    for (let t = tasks.next(p.id, 'test', { runId: next.id }).task; t && !ids.has(t.id);) {
+      ids.add(t.id);
+      mdb.repos.tasks.update(t.id, { status: 'done' } as never);
+      t = tasks.next(p.id, 'test', { runId: next.id }).task;
+    }
+    expect([...ids].sort()).toEqual([held.id, later.id].sort());
+    // Off: a test run takes every task in review.
+    concurrent(false);
+    const late = review('late');
+    expect(tasks.next(p.id, 'test', { runId: test.id }).task?.id).toBe(late.id);
+  });
+});

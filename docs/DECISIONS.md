@@ -1761,3 +1761,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `prompt_builder.<mode>.forbid` are applied on top of the config for these runs only (the settings pages keep showing
   the configured values). Controller and chat sessions of the project get the mode too ("every run").
 
+- **2026-12-01 — Test sessions beside dev, opt-in (task VM-183, owner request 2026-11-30).** New owner-only key
+  `parallel.concurrent_test` (default false = test sessions stay exclusive, SPEC §17.35). With it on, dev runs keep
+  starting while a test session runs and a due test starts beside dev runs, one test session per project. "Verifies
+  `merge_to` as of its start" is implemented without new storage: a review task is in a concurrent test session's scope
+  when its task history shows it entered review before the session was created and no run holding it was still active
+  or ended after that; the scheduler does not start such a session while the project's post-run merge queue is busy,
+  so every run that ended before it is merged. Tasks outside the scope just stay in `review` for the next session. A
+  chosen merge keeps today's serialization (alone without lanes; on the main stream beside lanes, never beside a test
+  session). Like `parallel.max_lanes` the key is opened to controllers only by `controllers.allow_all` (VM-264, decided
+  after the task was filed), not by `allow_security_changes`.

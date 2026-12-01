@@ -711,6 +711,11 @@ function build() {
     /** Parallel lanes within a project (SPEC §17.35): 1 = one stream; owner-only (decision 57). */
     parallel: obj({
       max_lanes: z.number().int().min(1).max(8),
+      /**
+       * Test sessions run beside dev runs (task VM-183, owner 2026-11-30): false (default) = a test session runs alone;
+       * true = dev runs keep starting while one runs and it starts while dev runs are active. Owner-only.
+       */
+      concurrent_test: z.boolean(),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1098,7 +1103,7 @@ export const DEFAULT_CONFIG: Config = {
   transcripts: { keep_per_mode: 100 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
-  parallel: { max_lanes: 1 },
+  parallel: { max_lanes: 1, concurrent_test: false },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {

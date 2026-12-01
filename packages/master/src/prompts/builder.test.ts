@@ -207,6 +207,17 @@ describe('effectiveHarness (task 142)', () => {
     expect(effectiveHarness(mdb.repos, null, 'dev').text).not.toContain('Full machine access');
   });
 
+  it('a test run beside dev (VM-183) is told others merge meanwhile and to pull before committing; only with the flag', () => {
+    const project = mdb.repos.projects.create({ slug: 'beside', name: 'Beside' });
+    expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('Dev runs work beside this test run');
+    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { concurrent_test: true } } } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    const test = effectiveHarness(mdb.repos, p, 'test').text;
+    expect(test).toContain('## Dev runs work beside this test run');
+    expect(test).toContain('git pull --rebase');
+    expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Dev runs work beside this test run');
+  });
+
   it('a draft replaces the edited layer only; block texts make up the harness (task 143)', () => {
     const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
     mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.' } } as never);

@@ -113,6 +113,11 @@ export class MergeService {
     return next;
   }
 
+  /** Whether merges of the project are queued or running (task VM-183: a concurrent test session waits for them). */
+  busy(projectId: string): boolean {
+    return this.queue.has(projectId);
+  }
+
   /** Waits for queued merges (tests). */
   async settled(): Promise<void> {
     await Promise.all([...this.queue.values()]);

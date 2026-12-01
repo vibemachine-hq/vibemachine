@@ -1005,6 +1005,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       effect: 'immediate',
     },
+    'parallel.concurrent_test': {
+      label: 'Test sessions beside dev',
+      description:
+        'off = a test session runs alone: dev runs wait until it ends. on = dev runs keep starting while a test ' +
+        'session runs and a test session starts while dev runs are active (one test session per project at a ' +
+        'time); it verifies only the tasks merged before it started.',
+      control: sw,
+      risk: 'careful',
+      effect: 'immediate',
+    },
   }),
 
   ...group('tools', {

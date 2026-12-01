@@ -282,6 +282,24 @@ describe('danger switches (task 319)', () => {
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
   });
 
+  it('parallel.concurrent_test defaults to false and is owner-only (VM-183)', async () => {
+    const view = await call<{ effective: { parallel: { concurrent_test: boolean } } }>(
+      'GET',
+      '/projects/shop/config?effective=1',
+    );
+    expect(view.body.effective.parallel.concurrent_test).toBe(false);
+    const on = { parallel: { concurrent_test: true } };
+    expect((await call('PATCH', '/config', on, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', on, runSecret)).status).toBe(403);
+    // The security danger switch does not open it.
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
+    expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
+    // The owner sets it, globally or per project.
+    expect((await call('PATCH', '/projects/shop/config', on)).status).toBe(200);
+    expect((await call('PATCH', '/config', on)).status).toBe(200);
+  });
+
   it('the sweep turns expired switches off and audits the auto-revert', async () => {
     await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, project: 'shop', revert_after_minutes: 1 });
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: 120 });

@@ -281,7 +281,7 @@ describe('merge conflicts and parallel lanes (task 475)', () => {
     const lanes = new LaneService({
       db: mdb,
       events,
-      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3 } }),
+      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, concurrent_test: false } }),
     });
     const project = mdb.repos.projects.get(projectId)!;
     const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);

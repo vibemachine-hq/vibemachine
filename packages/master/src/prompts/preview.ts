@@ -48,6 +48,7 @@ export function effectiveHarness(
   const { text, blocks } = renderHarness(mode, {
     options: withFullAccess(resolved.config).prompt_builder,
     fullAccess: resolved.config.full_access,
+    concurrentTest: resolved.config.parallel.concurrent_test,
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
     writePaths: resolved.config.modes.research.write_paths,

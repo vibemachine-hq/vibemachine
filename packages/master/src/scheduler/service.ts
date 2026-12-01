@@ -75,6 +75,11 @@ export interface SchedulerOptions {
   cooldownUntil?: (project: Project) => number | null;
   /** The error that holds a project's loop after repeated identical setup failures (task VM-49), else null. */
   setupHold?: (project: Project) => string | null;
+  /**
+   * Whether merges of the project's ended runs are still in flight (task VM-183): a test session beside dev
+   * (`parallel.concurrent_test`) waits for them, so it starts on a `merge_to` that holds every run ended before it.
+   */
+  merging?: (projectId: string) => boolean;
   /** Pending pause points and the one that paused the project (task VM-175), shown in the status. */
   pauseState?: (project: Project) => PauseState | null;
   now?: () => number;
@@ -226,11 +231,15 @@ export class Scheduler {
       if (project.status !== 'active' || project.kind === 'workshop' || takenOver.has(project.id)) continue;
       const running = activeOf.get(project.id) ?? [];
       const lanes = this.opts.lanes?.open(project.id) ?? [];
-      // One stream without lanes: any active work run makes the project busy.
-      if (lanes.length === 0 && running.length > 0) continue;
-      // Test sessions run exclusively (SPEC §17.35): nothing else starts beside one.
-      if (running.some((r) => r.mode === 'test')) continue;
       const config = this.projectConfig(project);
+      const concurrent = config.parallel.concurrent_test;
+      const testing = running.some((r) => r.mode === 'test');
+      if (!concurrent) {
+        // One stream without lanes: any active work run makes the project busy.
+        if (lanes.length === 0 && running.length > 0) continue;
+        // Test sessions run exclusively by default (SPEC §17.35): nothing else starts beside one.
+        if (testing) continue;
+      }
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
@@ -240,7 +249,11 @@ export class Scheduler {
       const mode = choice.mode;
       if (mode === null) continue;
       let starts: Candidate['starts'] = [{ body: {} }];
-      if (lanes.length > 0) {
+      if (concurrent) {
+        const planned = this.concurrentStarts(project, config, choice, lanes, running);
+        starts = planned.starts;
+        if (planned.idle) this.refuse(result, project, planned.idle);
+      } else if (lanes.length > 0) {
         const planned = this.laneStarts(project, config, choice, lanes, running);
         starts = planned.starts;
         if (planned.idle) this.refuse(result, project, planned.idle);
@@ -364,7 +377,15 @@ export class Scheduler {
         projects.push({ project_id: project.id, slug: project.slug, state, reason, ...(pause ? { pause } : {}) });
       const running = active.filter((r) => r.project_id === project.id);
       if (running.length > 0) {
-        entry('running', `${running.map((r) => `${r.mode} run`).join(', ')} running`);
+        const beside =
+          running.some((r) => r.mode === 'test') &&
+          running.some((r) => r.mode !== 'test') &&
+          this.projectConfig(project).parallel.concurrent_test;
+        entry(
+          'running',
+          `${running.map((r) => `${r.mode} run`).join(', ')} running` +
+            (beside ? ' — test running beside dev (concurrent_test)' : ''),
+        );
         continue;
       }
       if (project.status === 'paused') {
@@ -504,6 +525,59 @@ export class Scheduler {
     // could be the paused lane's own work.
     const verify = choice.inputs && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
     if (verify) return { starts: [{ body: { mode: 'test' }, lane: null }] };
+    const paused = lanes.filter((l) => l.paused && hasWork(l.id));
+    return {
+      starts,
+      idle: paused.length
+        ? `dev work waits in paused lanes: ${paused.map((l) => `${l.key} (${l.paused!.reason})`).join(', ')}`
+        : 'no stream can start its dev work',
+    };
+  }
+
+  /**
+   * Starts for a project with `parallel.concurrent_test` on (task VM-183, SPEC §17.35): the test session is a stream of
+   * its own. A due test (the mode choice says `test`) starts beside active dev runs — never a second one, never beside
+   * a merge run, and not while a merge of an ended run is in flight, so it starts on a settled `merge_to`. Dev runs
+   * (lanes and the main stream) start beside a running test as beside nothing, at most `parallel.max_lanes` of them.
+   * A chosen merge stays serialized as without the setting: it waits until nothing of the project runs (no lanes),
+   * or starts on the free main stream beside the lanes' dev runs but never beside a test session.
+   */
+  private concurrentStarts(
+    project: Project,
+    config: Config,
+    choice: ModeChoice,
+    lanes: readonly Lane[],
+    running: readonly Run[],
+  ): { starts: Candidate['starts']; idle?: string } {
+    const mode = choice.mode;
+    const testing = running.some((r) => r.mode === 'test');
+    if (mode === 'merge') {
+      if (lanes.length === 0) return { starts: running.length === 0 ? [{ body: {} }] : [] };
+      return testing ? { starts: [] } : this.laneStarts(project, config, choice, lanes, running);
+    }
+    if (running.some((r) => r.mode === 'merge')) return { starts: [] };
+    const starts: Candidate['starts'] = [];
+    const laneOpt = (lane: Lane | null) => (lanes.length > 0 ? { lane } : {});
+    const canTest = !testing && !this.opts.merging?.(project.id);
+    if (mode === 'test' && canTest) starts.push({ body: { mode: 'test' }, ...laneOpt(null) });
+    // Dev streams: open lanes, then the main stream; at most `parallel.max_lanes` dev runs of the project.
+    const devRuns = running.filter((r) => r.mode === 'dev');
+    let room = config.parallel.max_lanes - devRuns.length;
+    const busyLanes = new Set(devRuns.map((r) => r.lane_id).filter((id): id is string => id !== null));
+    const mainBusy = devRuns.some((r) => r.lane_id === null);
+    const hasWork = (lane: string | null) =>
+      this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? mode === 'dev');
+    for (const lane of lanes) {
+      if (room <= 0) break;
+      if (lane.paused || busyLanes.has(lane.id) || !hasWork(lane.id)) continue;
+      starts.push({ body: { mode: 'dev' }, lane });
+      room -= 1;
+    }
+    if (room > 0 && !mainBusy && hasWork(null)) starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
+    if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
+    // Dev chosen but no stream can start it (paused lanes, task 478): verify instead when there is something to verify.
+    const verify = choice.inputs && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+    if (verify && canTest) return { starts: [{ body: { mode: 'test' }, ...laneOpt(null) }] };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
       starts,

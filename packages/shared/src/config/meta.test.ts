@@ -159,6 +159,13 @@ describe('setting metadata (task 546)', () => {
     }
   });
 
+  it('shows parallel.concurrent_test (VM-183): a switch, default off', () => {
+    const entry = settingsIndex().find((e) => e.path === 'parallel.concurrent_test');
+    expect(entry).toMatchObject({ default: false });
+    expect(settingMeta('parallel.concurrent_test')).toMatchObject({ group: 'resources', control: { kind: 'switch' } });
+    expect(DEFAULT_CONFIG.parallel.concurrent_test).toBe(false);
+  });
+
   it('prefers exact patterns and fills placeholders', () => {
     expect(matchSettingPattern('inbox.auto_resolve_minutes.*.*', 'inbox.auto_resolve_minutes.question.low')).toEqual([
       'question',

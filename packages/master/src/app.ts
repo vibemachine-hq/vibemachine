@@ -1402,6 +1402,8 @@ export async function buildApp({
     return { key: deployKeys.privateKey(project.id) ?? '', known_hosts: knownHosts.lines([repo.remote]) };
   };
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
+  // The post-run merge queue (task 52); the scheduler asks it whether merges are in flight (VM-183).
+  let runMerges: MergeService | undefined;
   const runDispatcher: NodeRunDispatcher | undefined =
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
@@ -1445,7 +1447,7 @@ export async function buildApp({
           ...(knownHosts ? { knownHosts } : {}),
           // Post-run merge into merge_to on the git provider (task 52) or, for generic remotes, on the run's node
           // (task 333).
-          merges: new MergeService({
+          merges: (runMerges = new MergeService({
             repos: db.repos,
             ...(runLog ? { runLog } : {}),
             git: gitProvider,
@@ -1471,7 +1473,7 @@ export async function buildApp({
                 credentials: mergeCredentials(repo, run.node_id ?? ''),
                 ssh: mergeSsh(repo, run.node_id ?? ''),
               }),
-          }),
+          })),
         })
       : undefined;
   if (runDispatcher && runService && nodeService) {
@@ -1517,6 +1519,8 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
+      merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
       // Side modes (VM-112): a side run starts only when a task of its types is ready.
       sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
       now,

@@ -811,7 +811,7 @@ workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep 
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
-parallel: { max_lanes: 1 }   # §17.35 parallel lanes per project; 1 = one stream; owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
+parallel: { max_lanes: 1, concurrent_test: false }   # §17.35 parallel lanes per project; 1 = one stream; concurrent_test = test sessions beside dev (VM-183); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
@@ -2728,6 +2728,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   a lane run touching paths outside its lane gets a warning in its summary, a conflict → merge task (priority 0) that
   pauses the lanes involved until resolved.
 - Test sessions stay exclusive by default (no dev lane runs while a test session runs) so tests see merged `main`.
+  `parallel.concurrent_test` (config, global/project, **default false**, owner-only like `parallel.max_lanes`; task
+  VM-183, owner 2026-11-30) lets them run **beside dev**: see "Test sessions beside dev" below.
 - Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
   dashboard shows lane usage); lanes are closed automatically when their task set is done.
 - UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
@@ -2754,6 +2756,20 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node serialize their git operations on the shared repo mirror (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
+- Test sessions beside dev (task VM-183, `parallel.concurrent_test: true`; off = everything above unchanged): a test
+  session is a stream of its own. Dev runs (lanes and the main stream, or the one stream of a project without lanes)
+  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.max_lanes` and resource fit;
+  a due test (the mode choice of §6.2 says `test`, so `dev_runs_since_test` and the review threshold still decide)
+  starts beside active dev runs instead of waiting for an empty project. At most one test session per project; it
+  does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge stays
+  serialized as before (without lanes it waits until nothing of the project runs; with lanes it takes the free main
+  stream beside the lanes, never beside a test session). The test session verifies `merge_to` **as of its start**:
+  `vibem next` and its run context offer only tasks in `review` that entered review before the session was created
+  and whose runs (dev/merge, any run holding the task) had ended by then; tasks reaching review later stay in
+  `review` for the next test session. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
+  before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
+  serialized queue (conflict → merge task). The scheduler status reads "… — test running beside dev
+  (concurrent_test)" while both run.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
 "Add node" offers two ways:
