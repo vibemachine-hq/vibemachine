@@ -414,7 +414,7 @@ thread (messages), created_by, created_at
 
 ### 4.6 Run
 ```
-id, project_id, mode (dev|test|merge|controller|chat), node_id, account_id, provider, model, effort, image_digest,
+id, project_id, mode (dev|test|merge|controller|chat|research), node_id, account_id, provider, model, effort, image_digest,
 status (queued|starting|running|succeeded|failed|stopped|lost|yielded|limited|idle — a resumable controller/chat session, task 360), reason, task_ids[], started_at,
 created_at (queue order), ended_at, usage {input,output,cache_read,cache_write,cost_usd}, branches {repo: branch}, commits[], progress (bool),
 transcript_ref, session_ref (provider session id, for resume), context_tokens / context_window (current context and the model's window, task VM-78), takeover (bool)
@@ -630,6 +630,12 @@ modes:
   dev:   { provider: claude, model: claude-opus-5-5,   effort: medium, max_run_minutes: 120 }
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
+  research: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,   # side mode §6.2.1
+              min_minutes_for_new_task: 20, concurrency: 1, max_tasks: 3, task_types: [research],
+              write_paths: ["docs/proposals/**", "docs/research/**"] }
+# every per-mode key below (placement, run_as, runtime, network, limits.fallback, guards.run, mcp, skills,
+#   vibem_mcp.tools, model_policy `when.modes`) has a `research` entry too (defaults: dev's; mcp [context7],
+#   skills [vibem-protocol]); prompt_builder.research: { forbid, extra } — the steps are built in (§6.2.1)
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
 # min_minutes_for_new_task (task VM-84; defaults dev 30, test 15, merge 0): no new task with less left, at most a
 #   quarter of max_run_minutes
@@ -790,6 +796,34 @@ one — `tasks/next` (unless it returns the run's own unfinished task) and `task
 `review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
 end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
 dev run still works); test runs and the owner are not gated.
+
+#### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
+Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
+change product code, so they must not block or slow down development. `research` is the first; `design` follows
+(VM-217) by adding its config, task type, paths and harness to the same list (`SIDE_MODES`).
+- **Config** `modes.<side>`: provider/model/effort, `max_run_minutes`, `min_minutes_for_new_task`, `enabled`,
+  `concurrency` (side runs of the mode per project at once, default 1), `max_tasks` (per run, default 3),
+  `task_types` (default `[research]`), `write_paths` (globs, default `docs/proposals/**`, `docs/research/**`).
+- **Slot.** After its work pass the scheduler starts, per active project (same pause, takeover, cooldown, setup-hold
+  and work-window rules) and enabled side mode, one side run per pass while fewer than `concurrency` of them are
+  active and a task of its types is `ready` — never an idle side run. Side runs do not count against
+  `cluster.max_parallel_runs`, do not make the project busy for its work run (a dev or test run starts beside one)
+  and do not count for the mode choice or slice fairness. Placement (nodes, accounts, per-node `max_runs`) applies.
+- **Routing.** While the side mode is enabled, `ready` tasks of its types go only to its runs (any task `mode`);
+  dev and test runs never take them, a test run still verifies one in `review`. Disabled: dev runs take them as
+  before. `vibem run start --task <research task>` starts a research run; `--mode research` forces one.
+- **Path guard.** When a side run ends with pushed commits, every changed path must match `write_paths`; otherwise
+  (or when the node could not list a pushed repo's paths) the run ends `failed` with the paths in its reason, a
+  `run.path_guard` event is published, nothing is merged and the branch stays for review. Docs-only branches merge
+  as usual (new files, no conflicts with dev).
+- **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
+  `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
+  `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
+  questions, sources), at most `max_tasks` tasks. `prompt_builder.research` adds forbidden actions (default
+  add_dependencies, db_migrations, docker, real_provider_calls) and extra text; a stored `research` prompt replaces
+  the built-in steps. Network per `network.research` (default full: web search and docs are part of research).
+- Still open: UI/CLI of research runs and the scheduler's side slot (VM-224); filing research tasks linked to the
+  asking task and re-routing open ones (VM-225).
 
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):

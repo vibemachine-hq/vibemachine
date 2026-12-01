@@ -1514,3 +1514,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `0` skips. Trade-off accepted: a master-only change is not UI-checked in the dev run. Where the full suite runs: a
   gate on the merge target itself (`main`, nothing to diff — the gate before a deploy) runs it automatically; test runs
   and merge runs set `VIBEM_GATE_E2E=all` (CLAUDE.md), so nothing stays unchecked for long.
+
+- 2026-12-01 (VM-112/VM-223): side modes. `research` is a run mode beside dev/test/merge (`RUN_MODES`), listed in
+  `SIDE_MODES` with `design` to follow; every per-mode config map (`modes`, placement, run_as, runtime, network,
+  fallback, guards, mcp, skills, vibem_mcp, prompt_builder) got a `research` key rather than a separate `side_modes`
+  tree, so a side run reuses placement, model policy and dispatch unchanged. The scheduler fills side slots after the
+  work pass (a side run never takes the node a work run needed) and only for ready tasks of the side's types; side
+  runs are outside `cluster.max_parallel_runs` (owner: must not block development). Routing is by task **type**
+  (`modes.research.task_types`), not by task `mode`, and only while the side mode is enabled — off restores the old
+  behaviour. Test runs still verify research tasks in review (verification is not working them, and the review
+  threshold would otherwise count tasks nobody verifies). The path guard runs on the node's `changed_paths` at run end;
+  a pushed repo without listed paths is refused too (fail safe). A refused run ends `failed` (its tasks go back with an
+  attempt counted), its branch is kept, nothing is merged. Default `enabled: true` (the owner asked for the mode).
+  Node protocol: `run.start` accepts every run mode, so nodes must be updated together with the master before research
+  runs reach them (an older node rejects the start message).
