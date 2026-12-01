@@ -12,7 +12,6 @@ import {
   TaskRef,
   Timestamp,
   Ulid,
-  WorkMode,
   Version,
   SCHEDULED_MODES,
   TASK_TYPES,
@@ -68,7 +67,10 @@ export const TaskRequirements = named(
 export type TaskRequirements = z.infer<typeof TaskRequirements>;
 
 /** Optional model override per work mode. */
-export const ModelOverride = named('ModelOverride', z.partialRecord(z.enum(SCHEDULED_MODES), lineText(TEXT_LIMITS.name)));
+export const ModelOverride = named(
+  'ModelOverride',
+  z.partialRecord(z.enum(SCHEDULED_MODES), lineText(TEXT_LIMITS.name)),
+);
 export type ModelOverride = z.infer<typeof ModelOverride>;
 
 export const DEFAULT_MAX_ATTEMPTS = 3;

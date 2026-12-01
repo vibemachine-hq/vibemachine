@@ -273,11 +273,9 @@ export class TaskService {
     const inScope = (id: string) =>
       (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
     // Candidates come ranked from the database (task 295); only those looked at are loaded.
-    for (const id of found ? [] : repos.tasks.nextCandidateIds(
-      projectId,
-      mode,
-      side ? { types: side.types } : { exclude },
-    )) {
+    for (const id of found
+      ? []
+      : repos.tasks.nextCandidateIds(projectId, mode, side ? { types: side.types } : { exclude })) {
       if (!inScope(id)) continue;
       const t = repos.tasks.get(id);
       // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.

@@ -40,7 +40,11 @@ describe('SkillService (task 145)', () => {
     expect(shopRun.stamps).toEqual([`vibem-protocol@${override.hash}`]);
     expect(svc.forRun(cafe, 'dev').skills[0]!.content).toContain('Built-in protocol.');
     const listed = svc.forProject('shop').find((s) => s.name === 'vibem-protocol')!;
-    expect(listed).toMatchObject({ scope: 'project', shadows: ['builtin'], modes: ['dev', 'test', 'merge', 'research'] });
+    expect(listed).toMatchObject({
+      scope: 'project',
+      shadows: ['builtin'],
+      modes: ['dev', 'test', 'merge', 'research'],
+    });
     expect(listed.tokens_always).toBeGreaterThan(0);
     // Removing the override brings the built-in back.
     svc.delete(override.id, null, 'owner');
