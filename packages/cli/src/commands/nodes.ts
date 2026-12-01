@@ -13,6 +13,38 @@ import {
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
+import { follow } from './ops.js';
+
+/** Default `--wait` limit of `vibem node image build`: a cold build on a small board takes tens of minutes. */
+const IMAGE_BUILD_WAIT_S = 3600;
+
+/** The result lines of a finished `node.image_build` job (result shape: `NodeImageBuildResult` + node, registry). */
+export function imageBuildLines(result: Record<string, unknown> | null): string[] {
+  if (!result || typeof result.image !== 'string') return [];
+  const r = result as {
+    image: string;
+    pushed?: boolean;
+    digest?: string | null;
+    build_ms?: number;
+    push_ms?: number | null;
+    manifest?: { status: string; image: string | null; reason: string | null };
+  };
+  const s = (ms: number | null | undefined) => (typeof ms === 'number' ? `${Math.round(ms / 1000)} s` : '');
+  const out = [
+    line(
+      r.pushed ? 'pushed' : 'built',
+      r.image,
+      r.digest ?? '',
+      `build ${s(r.build_ms)}`,
+      r.pushed && r.push_ms != null ? `push ${s(r.push_ms)}` : '',
+    ),
+  ];
+  const m = r.manifest;
+  if (m && m.status !== 'not_requested') {
+    out.push(line(`manifest ${m.status}`, m.image ?? '', m.reason ? oneLine(m.reason, 200) : ''));
+  }
+  return out;
+}
 
 /** `5s ago` style age of a heartbeat. */
 function age(at: string | undefined, now = Date.now()): string {
@@ -259,6 +291,54 @@ export const nodeCommands: Command[] = [
           `(target ${res.target_mb} MB${res.over_target ? ', still over' : ''})` +
           (res.dry_run && res.items.length ? ' — run with --apply to remove' : ''),
       ]);
+    },
+  },
+  {
+    path: ['node', 'image', 'build'],
+    summary:
+      'build the node image natively on a node and push <registry>/<ns>/vibemachine:<version>-<arch> to the platform registry, as a job (task VM-278)',
+    args: [{ name: 'node', required: true }],
+    options: {
+      manifest: {
+        type: 'boolean',
+        description: 'then push the multi-arch manifest <version> once every architecture is in the registry',
+      },
+      'no-push': { type: 'boolean', description: 'only build and tag the image on the node' },
+      wait: {
+        type: 'boolean',
+        short: 'w',
+        description: 'follow the job, printing progress until it ends (exit 1 unless it succeeds)',
+      },
+      timeout: {
+        type: 'string',
+        value: '<s>',
+        description: `give up waiting after s seconds (default ${IMAGE_BUILD_WAIT_S})`,
+      },
+    },
+    async run(ctx) {
+      const timeout = ctx.int('timeout', { min: 1 });
+      if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
+      if (ctx.flag('manifest') && ctx.flag('no-push')) {
+        throw new UsageError('--manifest needs a push (drop --no-push)', ctx.command);
+      }
+      const accepted = await ctx.call('buildNodeImage', {
+        params: { id: ctx.arg('node') as string },
+        body: { push: !ctx.flag('no-push'), manifest: ctx.flag('manifest') },
+      });
+      const id = accepted.job_id;
+      if (!ctx.flag('wait')) {
+        ctx.print(accepted, () => [
+          `${id}  queued ${accepted.job.kind} (vibem job show ${id}; vibem job logs ${id}; --wait to follow)`,
+        ]);
+        return;
+      }
+      if (!ctx.json) ctx.out(`${id}  queued ${accepted.job.kind}`);
+      const code = await follow(ctx, accepted.job, { timeoutS: IMAGE_BUILD_WAIT_S });
+      if (code === 0 && !ctx.json) {
+        const job = await ctx.call('getJob', { params: { id } });
+        for (const l of imageBuildLines(job.result)) ctx.out(l);
+      }
+      return code;
     },
   },
   {

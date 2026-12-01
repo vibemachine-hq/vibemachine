@@ -67,10 +67,14 @@ const waitOptions = {
  * line whenever it changes (stderr with --json; none with `quiet`, for commands that print their own result) and
  * finally the job. Exit 0 when it succeeded, else 1.
  */
-export async function follow(ctx: Context, start: Job, opts: { quiet?: boolean } = {}): Promise<number> {
+export async function follow(
+  ctx: Context,
+  start: Job,
+  opts: { quiet?: boolean; timeoutS?: number } = {},
+): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
-  const timeoutS = ctx.int('timeout', { min: 1 }) ?? DEFAULT_WAIT_TIMEOUT_S;
+  const timeoutS = ctx.int('timeout', { min: 1 }) ?? opts.timeoutS ?? DEFAULT_WAIT_TIMEOUT_S;
   const deadline = now() + timeoutS * 1000;
   const maxPolls = Math.ceil((timeoutS * 1000) / WAIT_POLL_MS);
   const progress = (line: string) => (ctx.json ? ctx.io.err(line) : ctx.out(line));
