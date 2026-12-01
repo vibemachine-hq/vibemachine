@@ -263,7 +263,7 @@ const ACTION_SUMMARY: Record<TaskAction, string> = {
   block: 'block the task (the note becomes the inbox context)',
   reopen: 'back to ready',
   unready: 'ready → backlog (not picked until ready again)',
-  cancel: 'cancel the task',
+  cancel: 'cancel the task (runs: only a duplicate a run created, with -m <why> and --duplicate-of <KEY>)',
 };
 
 const taskActions = TASK_ACTIONS.map((action): Command => ({
@@ -271,14 +271,26 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
   summary: ACTION_SUMMARY[action],
   args: [{ name: 'key', required: true }],
   write: true,
-  options: { message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' } },
+  options: {
+    message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note' },
+    ...(action === 'cancel'
+      ? {
+          'duplicate-of': {
+            type: 'string' as const,
+            value: '<KEY>',
+            description: 'the task this one duplicates (required when a run cancels a task, task VM-243)',
+          },
+        }
+      : {}),
+  },
   async run(ctx) {
     const note = await textArg(ctx, ctx.str('message'));
+    const duplicateOf = action === 'cancel' ? ctx.str('duplicate-of') : undefined;
     // Every action op shares params, body and response; one member keeps the generic call cheap to type-check.
     const op = ACTION_OPS[action] as 'startTask';
     const t = await ctx.call(op, {
       params: { id: ctx.arg('key') as string },
-      body: note !== undefined ? { note } : {},
+      body: { ...(note !== undefined ? { note } : {}), ...(duplicateOf ? { duplicate_of: duplicateOf } : {}) },
     });
     ctx.print(t, () => [taskLine(t)]);
   },

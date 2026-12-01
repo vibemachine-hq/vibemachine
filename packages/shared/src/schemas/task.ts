@@ -183,7 +183,17 @@ export const TaskAction = named('TaskAction', z.enum(TASK_ACTIONS));
 export type TaskAction = z.infer<typeof TaskAction>;
 
 /** Body of a status action (`vibem task <action> <key> -m note`). */
-export const TaskActionBody = named('TaskActionBody', z.object({ note: BodyText.optional() }));
+export const TaskActionBody = named(
+  'TaskActionBody',
+  z.object({
+    note: BodyText.optional(),
+    /**
+     * `cancel` by a run (task VM-243): the task (key or id) this one duplicates; runs may cancel only tasks a run of
+     * the project created, with a note saying why.
+     */
+    duplicate_of: z.string().min(1).max(64).optional(),
+  }),
+);
 export type TaskActionBody = z.input<typeof TaskActionBody>;
 
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */

@@ -120,7 +120,9 @@ export function registerTaskRoutes(
           checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
         }
       }
-      return service.act(task, name, who(principal), body.note);
+      return service.act(task, name, who(principal), body.note, {
+        ...(body.duplicate_of ? { duplicateOf: body.duplicate_of } : {}),
+      });
     });
   action(routes.startTask, 'start');
   action(routes.reviewTask, 'review');

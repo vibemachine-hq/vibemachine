@@ -77,6 +77,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'bcb64fff23690ccd1edc27a65b0d9c9dc78274f0d5dbf96a9bbb95182248a690', // task VM-109 (Docker in the run: reach test services by name)
     'bbcffcfcecd0f34604edc4831aa330be2484e3a637ad1c94b083eb63745f3144', // task VM-153 (push URLs are dead by design; the platform merges)
     '70a511408855d9505ac394c8ac01319db3edc75f00a6e7fe91f6ef60755c639d', // task VM-154 (vibem run push saves work early)
+    '46b8ad01119efcac3902ec765995b7fb2e2cbe206e705971f67f8538f4f36675', // task VM-243 (runs cancel run-filed duplicates)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',

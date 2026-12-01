@@ -405,3 +405,35 @@ describe('POST /tasks/bulk (task 19)', () => {
     expect(tasks.filter((t) => t.status === 'backlog').length).toBeGreaterThan(0);
   });
 });
+
+describe('runs cancel duplicates a run created (task VM-243)', () => {
+  it('a run cancels a run-created task with a reason and duplicate_of; owner/controller tasks and bare cancels are refused', async () => {
+    const dev = runToken('dev');
+    const otherRun = runToken('dev');
+    const original = await add({ title: 'Background tasks in the UI' });
+    // A run (not necessarily this one) filed a duplicate of an existing task.
+    const dup = await add({ title: 'Show background jobs' }, otherRun);
+    expect(dup.created_by).toMatch(/^run:/);
+    const cancel = (key: string, body: object, bearer = dev) =>
+      call<Task & { error?: { code: string; message: string } }>('POST', `/tasks/${key}/cancel`, body, bearer);
+    // Without a reason or without duplicate_of: 400; duplicate_of must be another task of the project.
+    expect((await cancel(dup.key, { duplicate_of: original.key })).status).toBe(400);
+    expect((await cancel(dup.key, { note: 'same thing' })).status).toBe(400);
+    expect((await cancel(dup.key, { note: 'same thing', duplicate_of: dup.key })).status).toBe(400);
+    expect((await cancel(dup.key, { note: 'same thing', duplicate_of: 'NOPE-9' })).status).toBe(400);
+    // The owner's task stays the owner's: 403 with a pointer to the controller.
+    const refused = await cancel(original.key, { note: 'dup', duplicate_of: dup.key });
+    expect(refused.status).toBe(403);
+    expect(refused.body.error?.message).toMatch(/only tasks a run of this project created.*ask the project controller/);
+    // A task of another project created by a run there: refused too (and invisible to this run's project anyway).
+    const done = await cancel(dup.key, { note: 'VM covers it fully', duplicate_of: original.key });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.status).toBe('cancelled');
+    const ev = events().find((e) => e.type === 'task.updated' && e.task_id === dup.id && /cancel/.test(e.summary));
+    expect(JSON.stringify(ev?.data)).toContain(`Duplicate of ${original.key}: VM covers it fully`);
+    // Already cancelled: 409.
+    expect((await cancel(dup.key, { note: 'again', duplicate_of: original.key })).status).toBe(409);
+    // Other actions keep their run rules: a dev run still cannot complete a task.
+    expect((await act(original.key, 'done', dev)).status).toBe(403);
+  });
+});

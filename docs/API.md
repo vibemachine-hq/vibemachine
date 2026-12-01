@@ -214,7 +214,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /projects/:id/milestones/:mid/check `{passed, note?}` — acceptance check: passed sets `checked {at, by, note}`, failed clears it | O C, R (test runs) | `vibem milestone check <mid> --passed\|--failed [-m note]` |
 | POST | /projects/:id/requests `{to_project, title, …, ref_task}` | R C O | `vibem request <project> "<title>" [-d] [--acc …] [-p prio] [--task KEY]` (or `--to <project> "<title>"`) |
 
-¹ Dev runs: start, review, block, handoff. Test runs: verify, done, reject. Owner/controller: all.
+¹ Dev runs: start, review, block, handoff. Test runs: verify, done, reject. Runs (any mode, task VM-243): cancel a task a run of the project created, with `note` (why) and `duplicate_of` (the task it duplicates; `vibem task cancel <key> -m <why> --duplicate-of <KEY>`) — the cancel event's note reads `Duplicate of <KEY>: <why>`; other tasks 403, missing reason/duplicate_of 400. Owner/controller: all.
 
 - Cross-project requests (`POST /projects/:id/requests`, `:id` = the calling project; runs and project controllers
   only for their own project): creates a `request` task in `to_project` (slug or ULID; 404 unknown, 400 the same

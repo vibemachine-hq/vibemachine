@@ -529,13 +529,53 @@ export class TaskService {
    * `opts.blockedBy`: the task is blocked by an existing (blocking) inbox item, so `block` creates no `blocked` item
    * of its own (task 23).
    */
-  act(task: Task, action: TaskAction, who: TaskActor, note?: string, opts: { blockedBy?: InboxItem } = {}): Task {
+  act(
+    task: Task,
+    action: TaskAction,
+    who: TaskActor,
+    note?: string,
+    /** `duplicateOf`: a run cancelling a duplicate (task VM-243). */
+    opts: { blockedBy?: InboxItem; duplicateOf?: string } = {},
+  ): Task {
     return this.atomic(() => this.doAct(task, action, who, note, opts));
   }
 
   private claimForRun(runId: string, taskId: string): void {
     const run = this.repos.runs.get(runId);
     if (run && !run.task_ids.includes(taskId)) this.repos.runs.update(runId, { task_ids: [...run.task_ids, taskId] });
+  }
+
+  /**
+   * A run's `cancel` (task VM-243): allowed only for a task created by a run of the same project, with a reason and the
+   * task it duplicates (another task of the project). Returns that task.
+   */
+  private checkRunCancel(task: Task, who: TaskActor, note: string | undefined, duplicateOf: string | undefined): Task {
+    const creator = /^run:([0-9A-HJKMNP-TV-Z]{26})$/i.exec(task.created_by)?.[1];
+    const creatorRun = creator ? this.repos.runs.get(creator.toUpperCase()) : undefined;
+    if (!creatorRun || creatorRun.project_id !== task.project_id) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `a run can cancel only tasks a run of this project created (duplicates); ${task.key} was created by ` +
+          `${task.created_by} — ask the project controller`,
+        { action: 'cancel', mode: who.kind === 'run' ? who.mode : undefined },
+      );
+    }
+    if (!note?.trim()) throw HttpError.badRequest('cancelling a duplicate needs a reason (-m/--message)');
+    if (!duplicateOf) throw HttpError.badRequest('cancelling a duplicate needs duplicate_of (--duplicate-of <KEY>)');
+    const original = this.repos.tasks.resolve(duplicateOf);
+    if (!original || original.project_id !== task.project_id || original.id === task.id) {
+      throw new HttpError(400, 'validation_failed', `duplicate_of ${duplicateOf} is not another task of this project`, {
+        field: 'duplicate_of',
+      });
+    }
+    if (!FROM.cancel.includes(task.status)) {
+      throw new HttpError(409, 'invalid_transition', `cannot cancel a task that is ${task.status}`, {
+        from: task.status,
+        action: 'cancel',
+      });
+    }
+    return original;
   }
 
   private checkAction(task: Task, action: TaskAction, who: TaskActor): void {
@@ -607,9 +647,13 @@ export class TaskService {
     who: TaskActor,
     note?: string,
     /** `force`: the system completing a parent (task VM-108) — no role or source-status check. */
-    opts: { blockedBy?: InboxItem; force?: boolean } = {},
+    opts: { blockedBy?: InboxItem; force?: boolean; duplicateOf?: string } = {},
   ): Task {
-    if (!opts.force) this.checkAction(task, action, who);
+    // A run cancels only a duplicate a run of the project created (task VM-243); the note records what it duplicates.
+    if (!opts.force && who.kind === 'run' && action === 'cancel') {
+      const original = this.checkRunCancel(task, who, note, opts.duplicateOf);
+      note = `Duplicate of ${original.key}: ${note!.trim()}`;
+    } else if (!opts.force) this.checkAction(task, action, who);
     const from = task.status;
 
     const now = new Date().toISOString();

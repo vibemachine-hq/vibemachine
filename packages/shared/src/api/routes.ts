@@ -951,9 +951,11 @@ export const routes = defineRoutes({
   cancelTask: {
     method: 'POST',
     path: '/tasks/:id/cancel',
-    summary: 'Cancel a task',
+    summary:
+      'Cancel a task. Runs (task VM-243): only a task a run of the project created, as a duplicate — `note` (why) and ' +
+      "`duplicate_of` (the task it duplicates) are required; other tasks stay the controller's or the owner's",
     tags: ['tasks'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: TaskParams,
     body: TaskActionBody,
     response: Task,
