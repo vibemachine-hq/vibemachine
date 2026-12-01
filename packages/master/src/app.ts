@@ -15,6 +15,7 @@ import {
   type InboxItem,
   type OpenApiDocument,
   type Project,
+  type ActivityEvent,
   type Task,
   type Provider,
   type Repo,
@@ -75,6 +76,7 @@ import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
 import { PausePointService, pauseState } from './projects/pause-points.js';
 import { ControllerRequests } from './inbox/controller-requests.js';
+import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
 import { AccountProbes, AccountService, SetupTokens } from './accounts/index.js';
@@ -2112,7 +2114,25 @@ export async function buildApp({
           new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
           taskService,
         );
-        registerTaskRoutes(api, { repos: db.repos, now }, taskService, inbox);
+        // Owner checks from a running run push its branch and say how to get the build (task VM-276).
+        const ownerCheckBuilds = runService
+          ? new OwnerCheckBuilds({
+              repos: db.repos,
+              push: (run) => runService.push(run, 'system'),
+              steer: (run, text) => runService.steer(run, text, 'system'),
+              ...(bus ? { events: bus } : {}),
+              now,
+            })
+          : undefined;
+        if (ownerCheckBuilds && bus) {
+          const offMerged = bus.subscribe((event) => {
+            // Not a WebSocket type: it arrives as an `activity` envelope carrying the stored row.
+            const row = event.type === 'activity' ? (event.data as ActivityEvent) : null;
+            if (row?.type === 'run.merged') ownerCheckBuilds.onMerged(row);
+          });
+          app.addHook('onClose', async () => void offMerged());
+        }
+        registerTaskRoutes(api, { repos: db.repos, now }, taskService, inbox, ownerCheckBuilds);
         // Environments and deployments (SPEC §17.12, task 160): deploy actions run like automation scripts.
         const deployments = jobs
           ? new DeploymentService({

@@ -177,8 +177,8 @@ ${step6}`;
  */
 const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
    (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: \`vibem task wait-owner <KEY> -m "<exact steps and what to look for>" --verified "<what you checked>"\` —
-   the owner gets an "Owner check needed" inbox item and their answer verifies or rejects the task. Never leave a
+   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
+   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
    task in review with only "needs the owner/host" in the handoff.`;
 
 function testSteps(o: Builder['test']): HarnessBlock {

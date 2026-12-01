@@ -2230,6 +2230,19 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
     '2. Відкрийте http://10.0.1.20:3100 і перевірте, що 日本語 і кирилиця читаються',
     '3. Check that the dashboard shows the new node',
   ].join('\n');
+  // The build section the master writes for a check from a running run (VM-276).
+  const build = [
+    '## How to get this build',
+    'Not merged yet: the work is on the run branch, pushed 2026-12-01 18:20 UTC.',
+    '- `workspace`: branch `vibem/run-01M8RJ0018YGCE6V72JHRQVAS7` at `0123456789ab` (3 commits)',
+    '',
+    'Test it without touching your checkout — in your clone of each repo:',
+    '```sh',
+    'git fetch origin vibem/run-01M8RJ0018YGCE6V72JHRQVAS7 && git worktree add --detach /tmp/sh-14-workspace FETCH_HEAD',
+    'cd /tmp/sh-14-workspace   # install, then the steps above; afterwards:',
+    'git worktree remove /tmp/sh-14-workspace',
+    '```',
+  ].join('\n');
   const answers: unknown[] = [];
   // Seeded items have no owner check: present one as `wait-owner` writes it (only the API shape is mocked).
   await page.route(`**/api/v1/inbox/${target}`, async (r) => {
@@ -2241,7 +2254,7 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
         ...item,
         type: 'owner_task',
         title: 'Owner check needed: SH-14 Gitea integration on the host',
-        context: `## Steps for the owner\n${steps}\n\n## Already verified by run:01JDEMO\nUnit tests and the fixtures e2e.\n\nAnswer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
+        context: `## Steps for the owner\n${steps}\n\n## Already verified by run:01JDEMO\nUnit tests and the fixtures e2e.\n\n${build}\n\nAnswer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
         options: [
           { key: 'done', label: 'Done — it works' },
           { key: 'failed', label: 'Failed' },
@@ -2264,6 +2277,13 @@ test('inbox: an owner check shows its steps as a checklist; Failed needs a note,
   await expect(page.getByText('1 of 3 checked')).toBeVisible();
   await expect(page.getByText('Already verified by')).toBeVisible();
   await expect(page.getByText('Answer **Done**')).toHaveCount(0);
+  const buildBlock = page.getByTestId('owner-check-build');
+  await expect(buildBlock).toContainText('Not merged yet: the work is on the run branch');
+  await expect(buildBlock.locator('pre')).toContainText('git worktree add --detach /tmp/sh-14-workspace FETCH_HEAD');
+  await expect(buildBlock).not.toContainText('```');
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await buildBlock.getByRole('button', { name: 'Copy' }).click();
+  await expect(buildBlock.getByRole('button', { name: 'Copied' })).toBeVisible();
   await check(page, w, info, 'inbox-owner-check');
   // Failed without a note asks for one; with a note it answers.
   await page.getByRole('button', { name: 'Failed', exact: true }).click();

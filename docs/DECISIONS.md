@@ -1701,3 +1701,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Runs never get it. Every config change a switch allowed names it in the audit (`(controller under allow_all)`,
   `data.under_switch`), so the Activity shows what the controller did with it. Owner-only API routes and actions under
   the switch follow in VM-290.
+- **2026-12-01 — Owner checks carry their build (task VM-276).** Owner request: never ask the controller to push
+  before an owner check. The master, not the agent, pushes at `wait-owner` time because it knows the run is running
+  and owns push on demand; the response waits for that one push so the item is complete when the owner sees it (a
+  rate-limited push is retried once). The commands use a detached worktree from `FETCH_HEAD` in the owner's existing
+  clone, so no URL or credential is printed and the owner's checkout is never switched. The section is plain markdown
+  in the item context (one heading, replaced in place), so CLI, notifications and the UI show the same text; the UI
+  only adds a Copy button.

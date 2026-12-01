@@ -28,6 +28,7 @@ describe('owner checks (task VM-139)', () => {
     expect(ownerCheckParts('Please look at the dashboard.')).toEqual({
       steps: [],
       verified: null,
+      build: null,
       rest: 'Please look at the dashboard.',
     });
   });
@@ -48,5 +49,41 @@ describe('owner checks (task VM-139)', () => {
     expect(out).toContain('Done — it works');
     expect(out).toContain('Failed');
     expect(out).toContain('What you saw (needed for Failed)');
+  });
+
+  it('the build section (VM-276): where the work is and its commands with a Copy button', () => {
+    const build = [
+      '## How to get this build',
+      'Not merged yet: the work is on the run branch, pushed 2026-12-01 18:20 UTC.',
+      '- `workspace`: branch `vibem/run-01ABC` at `0123456789ab` (3 commits)',
+      '',
+      'Test it without touching your checkout — in your clone of each repo:',
+      '```sh',
+      'git fetch origin vibem/run-01ABC && git worktree add --detach /tmp/vm-35-workspace FETCH_HEAD',
+      'cd /tmp/vm-35-workspace   # install, then the steps above; afterwards:',
+      'git worktree remove /tmp/vm-35-workspace',
+      '```',
+    ].join('\n');
+    const ctx = CONTEXT.replace('\n\nAnswer **Done**', `\n\n${build}\n\nAnswer **Done**`);
+    const p = ownerCheckParts(ctx);
+    expect(p.steps).toHaveLength(3);
+    expect(p.rest).toBe('');
+    expect(p.build?.commands).toBe(
+      'git fetch origin vibem/run-01ABC && git worktree add --detach /tmp/vm-35-workspace FETCH_HEAD\n' +
+        'cd /tmp/vm-35-workspace   # install, then the steps above; afterwards:\n' +
+        'git worktree remove /tmp/vm-35-workspace',
+    );
+    expect(p.build?.text).toMatch(/^Not merged yet[\s\S]*in your clone of each repo:$/);
+    const html = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'open' }} parts={p} />);
+    expect(html).toContain('How to get this build');
+    expect(html).toContain('Copy');
+    // Merged: text only, no commands.
+    const merged = ownerCheckParts(
+      CONTEXT.replace(
+        '\n\nAnswer **Done**',
+        '\n\n## How to get this build\nNow in `main` at `fedcba987654`.\n\nAnswer **Done**',
+      ),
+    );
+    expect(merged.build).toEqual({ text: 'Now in `main` at `fedcba987654`.', commands: null });
   });
 });

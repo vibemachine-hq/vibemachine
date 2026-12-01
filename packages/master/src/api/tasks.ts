@@ -3,6 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
 import type { TaskService } from '../tasks/index.js';
+import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkProjectPaused } from '../projects/pause-points.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
@@ -31,6 +32,7 @@ export function registerTaskRoutes(
   deps: RegisterDeps & { now?: () => number },
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
+  builds?: Pick<OwnerCheckBuilds, 'afterWaitOwner'>,
 ): void {
   const now = deps.now ?? Date.now;
   const project = (ref: string) => {
@@ -148,9 +150,15 @@ export function registerTaskRoutes(
   action(routes.reopenTask, 'reopen');
   action(routes.unreadyTask, 'unready');
   action(routes.cancelTask, 'cancel');
-  registerRoute(api, routes.waitOwner, deps, ({ params, body, principal, expectVersion }) =>
-    service.waitOwner(expectVersion(service.load(params.id)), body, who(principal)),
-  );
+  registerRoute(api, routes.waitOwner, deps, async ({ params, body, principal, expectVersion }) => {
+    const actor = who(principal);
+    const task = service.waitOwner(expectVersion(service.load(params.id)), body, actor);
+    // From a running run: push its branch and tell the owner how to get the build (task VM-276).
+    if (builds && actor.kind === 'run' && task.waiting_on) {
+      await builds.afterWaitOwner(task, task.waiting_on, actor.runId).catch(() => null);
+    }
+    return task;
+  });
   registerRoute(api, routes.writeHandoff, deps, ({ params, body, principal, expectVersion }) =>
     service.handoff(expectVersion(service.load(params.id)), body.text, who(principal)),
   );

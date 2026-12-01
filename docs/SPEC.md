@@ -428,6 +428,15 @@ thread (messages), created_by, created_at
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
+  *The build* (task VM-276): `wait-owner` from a running run makes the master push the run branch at once (push on
+  demand, VM-154; one retry after its rate limit) and write a `## How to get this build` section into the item before
+  the answer hint — per repo the branch, commit and commit count, and commands that test it in a throwaway worktree
+  (`git fetch origin <branch> && git worktree add --detach /tmp/<key>-<repo> FETCH_HEAD`, …, `git worktree remove`)
+  without touching the owner's checkout; no commits on the branch → "test `<merge_to>` as it is"; a failed push says
+  so (the item is still created) and the run is steered to commit and `vibem run push`. When the run's branch is
+  merged (`run.merged`), the section becomes "Now in `<base>` at `<sha>`" (event `inbox.updated`). The inbox shows it
+  as its own block with a **Copy** button for the commands. Run prompts: commit before `wait-owner`; steps refer to
+  that build, not to "a main that includes …".
 - **Live answers** (task VM-141): when the owner answers an item, running work runs (dev, test, merge) that hold a
   linked task, asked the item themselves, or — test runs — have a linked task in their review queue are steered with
   the answer (`run.steer`: live input for Claude, queued for Codex; recorded in the transcript), and an item a

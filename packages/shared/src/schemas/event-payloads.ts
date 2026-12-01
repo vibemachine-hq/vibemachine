@@ -125,6 +125,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     v1('inbox.message', loose({ id: Ulid, message: loose({ by: z.string(), text: z.string(), at: z.string() }) })),
   )
   .define(v1('inbox.discuss', loose({ id: Ulid })))
+  /** An item's context changed by the master (task VM-276: an owner check's build section). */
+  .define(v1('inbox.updated', InboxItem))
   .define(v1('memory.created', Memory))
   .define(v1('memory.updated', loose({ memory: Memory, fields: z.array(z.string()) })))
   .define(v1('memory.deleted', loose({ id: Ulid, kind: z.string() })))
@@ -284,6 +286,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.takeover', loose({ taken: z.boolean() })))
   .define(v1('run.released', loose({ taken: z.boolean() })))
   .define(v1('run.refreshed', loose({ reason: z.string(), context_tokens: z.number().int() })))
+  /** A resume found no conversation; the message went to a fresh session, or that start failed (task VM-252). */
+  .define(v1('run.resume_lost', loose({ mode: z.string() })))
   .define(v1('run.merged', RepoMerge))
   .define(v1('run.merge_conflict', RepoMerge))
   // A lane run changed paths outside its lane (SPEC §17.35, task 475).

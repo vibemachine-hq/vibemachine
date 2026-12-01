@@ -6,12 +6,17 @@
  */
 import { TaskKeyText } from '../ui/TaskRef.js';
 import type { InboxItem } from '@vibem/shared';
-import { Check, X } from 'lucide-react';
+import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 export interface OwnerCheckParts {
   steps: string[];
   verified: { by: string; text: string } | null;
+  /**
+   * `## How to get this build` (task VM-276): where the work is (run branch or merged) and, for a branch, the commands
+   * that test it in a throwaway worktree.
+   */
+  build: { text: string; commands: string | null } | null;
   /** Anything else in the context (the answer hint is dropped). */
   rest: string;
 }
@@ -38,16 +43,58 @@ export function ownerCheckParts(context: string): OwnerCheckParts {
   const sections = context.split(/^(?=## )/m);
   let steps: string[] = [];
   let verified: OwnerCheckParts['verified'] = null;
+  let build: OwnerCheckParts['build'] = null;
   const rest: string[] = [];
   for (const s of sections) {
     const head = /^## (.+)\n?/.exec(s);
     const body = (head ? s.slice(head[0].length) : s).replace(HINT, '').trim();
     if (head && /^Steps for the owner/i.test(head[1]!)) steps = stepsOf(body);
+    else if (head && /^How to get this build/i.test(head[1]!)) build = buildOf(body);
     else if (head && /^Already verified by /i.test(head[1]!)) {
       verified = { by: head[1]!.replace(/^Already verified by /i, '').trim(), text: body };
     } else if (body) rest.push(head ? `${head[0].trim()}\n${body}` : body);
   }
-  return { steps, verified, rest: rest.join('\n\n') };
+  return { steps, verified, build, rest: rest.join('\n\n') };
+}
+
+/** The build section's text and its fenced commands (the first ``` block), if any. */
+export function buildOf(body: string): NonNullable<OwnerCheckParts['build']> {
+  const m = /```[a-z]*\n([\s\S]*?)\n```/.exec(body);
+  if (!m) return { text: body.trim(), commands: null };
+  return { text: (body.slice(0, m.index) + body.slice(m.index + m[0].length)).trim(), commands: m[1]!.trim() };
+}
+
+/** The build section with its commands and a Copy button (task VM-276). */
+function BuildBlock({ build }: { build: NonNullable<OwnerCheckParts['build']> }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div data-testid="owner-check-build" className="flex min-w-0 flex-col gap-2 rounded-md border border-bd px-3 py-2">
+      <p className="text-[12px] font-semibold text-tx2">How to get this build</p>
+      <p className="text-[13px] leading-[1.45] break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <TaskKeyText text={build.text} />
+      </p>
+      {build.commands ? (
+        <div className="relative min-w-0">
+          <pre className="overflow-x-auto rounded-md bg-s2 p-2.5 pr-16 font-mono text-[12px] leading-[1.5] text-tx">
+            {build.commands}
+          </pre>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard?.writeText(build.commands!).then(
+                () => setCopied(true),
+                () => setCopied(false),
+              );
+            }}
+            className="absolute top-1.5 right-1.5 inline-flex h-7 items-center gap-1 rounded-md border border-bd bg-s1 px-2 text-[11px] text-tx2 hover:bg-s3 max-md:h-9"
+          >
+            {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 const storeKey = (id: string) => `vm-owner-check-${id}`;
@@ -107,6 +154,7 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
           </ol>
         </div>
       ) : null}
+      {parts.build ? <BuildBlock build={parts.build} /> : null}
       {parts.verified ? (
         <div className="min-w-0 rounded-md border border-bd px-3 py-2 text-[12px] text-tx2">
           <p className="mb-1 font-semibold">

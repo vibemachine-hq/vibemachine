@@ -81,6 +81,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '70a511408855d9505ac394c8ac01319db3edc75f00a6e7fe91f6ef60755c639d', // task VM-154 (vibem run push saves work early)
     '46b8ad01119efcac3902ec765995b7fb2e2cbe206e705971f67f8538f4f36675', // task VM-243 (runs cancel run-filed duplicates)
     '4f19f692fe2ca70f695a9919722c0cf0062b15280c24cc3fa680784749406d92', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
+    '815390b2000cb29c9c9f906121ed371b05e9388d5af93d44e63e5000bb169ba3', // task VM-276 (commit before wait-owner; the item carries the pushed build)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -95,6 +96,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'fa0d148280b730c2d3472297b76d253d1bbc54273eeed0c30c029cce524a415e', // task VM-153 (push URLs are dead by design; the platform merges)
     'fba2afd652862c74609f66e5104a4996b361ba078eca4c35432b9f0d5dba875e', // task VM-154 (vibem run push saves work early)
     'df69337a98fcb91b62a3cfc980df63a8ce91fb38990d24f26a95626a5198b9ba', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
+    'a243de459dfb0ece4174a721d631ff25081cc32b56bf8ce159d95d65d9ff4171', // task VM-276 (commit before wait-owner; the item carries the pushed build)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

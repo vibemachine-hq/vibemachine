@@ -88,6 +88,9 @@ describe('owner checks (task VM-113)', () => {
     expect(item.options.map((o) => o.key)).toEqual(['done', 'failed']);
     expect(item.context).toContain('scripts/gitea-it.sh');
     expect(item.context).toContain('docker is not available in the run');
+    // From a running run the master tried to push its branch (task VM-276): no node here, so the item says so.
+    expect(item.context).toMatch(/## How to get this build\nThe run's work could not be pushed: /);
+    expect(item.context.trimEnd()).toMatch(/Answer \*\*Done\*\*[^\n]*$/);
 
     // Test runs do not pick it up again while it waits.
     const next = (await call<TaskNext>('GET', '/projects/sync-music/tasks/next?mode=test', undefined, test)).body;
