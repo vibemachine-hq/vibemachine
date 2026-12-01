@@ -340,7 +340,8 @@ const accounts: DoctorCheckDef = {
           `Log in again: Settings → Accounts → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
         );
       }
-      if (!a.nodes.length) {
+      // A vault credential (setup token, API key; task 41) works on every node; only node-local logins need one (VM-211).
+      if (!a.secret && !a.nodes.length) {
         return bad(
           'warn',
           id,
