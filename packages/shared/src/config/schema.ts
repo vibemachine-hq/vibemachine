@@ -888,13 +888,13 @@ export const DEFAULT_CONFIG: Config = {
     research: ['vibem-protocol'],
   },
   // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61)
-  // and their project's lanes (task 474).
+  // and their project's lanes (task 474). Runs also get push on demand (`push_run`, task VM-154).
   vibem_mcp: {
     tools: {
-      dev: ['tasks', 'memory', 'inbox'],
-      test: ['tasks', 'memory', 'inbox'],
-      merge: ['tasks', 'memory', 'inbox'],
-      research: ['tasks', 'memory', 'inbox'],
+      dev: ['tasks', 'memory', 'inbox', 'push_run'],
+      test: ['tasks', 'memory', 'inbox', 'push_run'],
+      merge: ['tasks', 'memory', 'inbox', 'push_run'],
+      research: ['tasks', 'memory', 'inbox', 'push_run'],
       controller: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts', 'lanes'],
       chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
       global_controller: [

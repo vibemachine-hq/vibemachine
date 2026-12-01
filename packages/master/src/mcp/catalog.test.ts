@@ -10,7 +10,7 @@ describe('sessionMcpEnv (task 350, decision 61)', () => {
     expect(sessionMcpEnv(vibem, config, 'controller').VIBEM_MCP_TOOLS).toBe(
       'tasks,milestones,inbox,memory,search,config,runs,prompts,lanes',
     );
-    expect(sessionMcpEnv(vibem, config, 'dev').VIBEM_MCP_TOOLS).toBe('tasks,memory,inbox');
+    expect(sessionMcpEnv(vibem, config, 'dev').VIBEM_MCP_TOOLS).toBe('tasks,memory,inbox,push_run');
   });
 
   it('gives the global controller its own allowlist with projects and nodes', () => {

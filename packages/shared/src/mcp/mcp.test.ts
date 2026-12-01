@@ -198,3 +198,16 @@ describe('vibem-mcp error details (task 351)', () => {
     });
   });
 });
+
+describe('push on demand over MCP (VM-154)', () => {
+  it("the run modes' default allowlist gives runs push_run (POST /runs/:id/push) next to their groups", async () => {
+    const { mcpTools, parseToolFilter } = await import('./tools.js');
+    const { DEFAULT_CONFIG } = await import('../config/index.js');
+    const tools = mcpTools(parseToolFilter(DEFAULT_CONFIG.vibem_mcp.tools.dev.join(',')));
+    const push = tools.find((t) => t.name === 'push_run');
+    expect(push).toMatchObject({ operationId: 'pushRun', group: 'runs' });
+    expect(push!.scopes).toContain('run');
+    // Only that one tool of the runs group.
+    expect(tools.filter((t) => t.group === 'runs').map((t) => t.name)).toEqual(['push_run']);
+  });
+});
