@@ -874,6 +874,65 @@ describe('environments API (task 160)', () => {
     expect((await api('GET', `/deployments/${d.id}`)).statusCode).toBe(404);
   });
 
+  it('records an external deployment without a job (VM-261); run and controller tokens are refused', async () => {
+    const project = db.repos.projects.get(db.repos.projects.resolve('shop')!.id)!;
+    db.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name: 'app',
+      role: 'workspace',
+      remote: 'http://git/app.git',
+    } as never);
+    const env = (
+      await api('POST', '/projects/shop/environments', {
+        name: 'prod',
+        gate: 'approval',
+        deploy: { kind: 'script', command: 'exit 1' },
+      })
+    ).json() as Environment;
+    const sha = 'd'.repeat(40);
+    const body = { commits: { app: sha }, status: 'succeeded', artifact: 'vibemachine:prod-dddddddddddd' };
+    const run = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    const tokens = new TokenService({ repos: db.repos });
+    const runToken = tokens.create({ scope: `run:${run.id}` }).secret;
+    expect((await api('POST', `/environments/${env.id}/deployments/record`, body, runToken)).statusCode).toBe(403);
+    expect((await api('POST', `/environments/${env.id}/deployments/record`, body, ctl)).statusCode).toBe(403);
+    const unknown = await api('POST', `/environments/${env.id}/deployments/record`, { ...body, commits: { lib: sha } });
+    expect(unknown.statusCode).toBe(400);
+    const res = await api('POST', `/environments/${env.id}/deployments/record`, {
+      ...body,
+      started_at: '2026-12-01T12:00:00.000Z',
+      ended_at: '2026-12-01T12:04:00.000Z',
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json()).toMatchObject({
+      status: 'succeeded',
+      source: { external: { artifact: 'vibemachine:prod-dddddddddddd' } },
+      commits: { app: sha },
+      job_id: null,
+      inbox_item_id: null,
+      started_at: '2026-12-01T12:00:00.000Z',
+      ended_at: '2026-12-01T12:04:00.000Z',
+      environment_version: 1,
+    });
+    // Nothing queued, nothing asked: no job, no approval item; a gated environment does not matter for a record.
+    expect(db.repos.jobs.list({ kind: 'deployment' })).toEqual([]);
+    expect(db.repos.inbox.list({ status: 'open' }).filter((i) => i.type === 'approval')).toEqual([]);
+    // A failed run is recorded with its error.
+    const failed = await api('POST', `/environments/${env.id}/deployments/record`, {
+      commits: { app: 'e'.repeat(40) },
+      status: 'failed',
+      error: 'smoke test failed',
+    });
+    expect(failed.json()).toMatchObject({ status: 'failed', error: 'smoke test failed' });
+  });
+
   it('removing an environment closes its pending approval; approving it afterwards is 409 (task 434)', async () => {
     const env = (
       await api('POST', '/projects/shop/environments', {

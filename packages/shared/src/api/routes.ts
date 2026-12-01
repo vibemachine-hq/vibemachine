@@ -63,6 +63,7 @@ import {
   Environment,
   EnvironmentCreate,
   EnvironmentPatch,
+  DeploymentRecord,
   RollbackRequest,
 } from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
@@ -2487,6 +2488,19 @@ export const routes = defineRoutes({
     body: DeployRequest,
     response: Deployment,
     status: 202,
+  },
+  recordDeployment: {
+    method: 'POST',
+    path: '/environments/:id/deployments/record',
+    summary:
+      'Record a deployment run outside VibeMachine (VM-261: the owner’s prod script, CI with an owner token): stored with ' +
+      'source `{external}`, nothing executed; 400 `unknown_repo` for a repo the project lacks',
+    tags: ['environments'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    body: DeploymentRecord,
+    response: Deployment,
+    status: 201,
   },
   rollbackEnvironment: {
     method: 'POST',

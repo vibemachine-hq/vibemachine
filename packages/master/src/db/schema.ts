@@ -26,7 +26,7 @@ import type {
   PausePointTrigger,
   DeployAction,
   DeploymentStatus,
-  DeploySource,
+  DeploymentSource,
   HealthCheckResult,
   HealthCheck,
   AutomationWhen,
@@ -971,7 +971,7 @@ export const deployments = sqliteTable(
     environment: text('environment').notNull(),
     status: text('status').$type<DeploymentStatus>().notNull(),
     /** What was asked for (VM-255); null = the merge branch heads. */
-    source: json<DeploySource>('source'),
+    source: json<DeploymentSource>('source'),
     commits: json<Record<string, string>>('commits').notNull(),
     /** The environment version it ran with (VM-256). */
     environment_version: integer('environment_version'),

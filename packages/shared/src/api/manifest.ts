@@ -217,6 +217,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   patchEnvironment: { operationId: 'patchEnvironment', method: 'PATCH', path: '/environments/:id', body: true },
   deleteEnvironment: { operationId: 'deleteEnvironment', method: 'DELETE', path: '/environments/:id', body: false },
   deployEnvironment: { operationId: 'deployEnvironment', method: 'POST', path: '/environments/:id/deploy', body: true },
+  recordDeployment: { operationId: 'recordDeployment', method: 'POST', path: '/environments/:id/deployments/record', body: true },
   rollbackEnvironment: { operationId: 'rollbackEnvironment', method: 'POST', path: '/environments/:id/rollback', body: true },
   listDeployments: { operationId: 'listDeployments', method: 'GET', path: '/projects/:id/deployments', body: false },
   getDeployment: { operationId: 'getDeployment', method: 'GET', path: '/deployments/:id', body: false },

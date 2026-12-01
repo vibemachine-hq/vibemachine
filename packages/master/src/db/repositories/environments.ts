@@ -1,4 +1,4 @@
-import type { DeployAction, Deployment, DeploymentStatus, DeploySource, Environment, HealthCheck } from '@vibem/shared';
+import type { DeployAction, Deployment, DeploymentSource, DeploymentStatus, Environment, HealthCheck } from '@vibem/shared';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { deployments, environments } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
@@ -22,7 +22,8 @@ export interface DeploymentInput {
   status: DeploymentStatus;
   triggered_by: string;
   /** What to deploy (VM-255); absent = the merge branch heads. */
-  source?: DeploySource | null;
+  /** `{external}` = recorded (VM-261). */
+  source?: DeploymentSource | null;
   /** A rollback (VM-256): the deployment it restores and that deployment's environment version. */
   rollback_of?: string | null;
   environment_version?: number | null;

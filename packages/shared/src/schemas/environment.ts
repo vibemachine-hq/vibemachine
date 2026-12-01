@@ -207,6 +207,42 @@ export const DeploySource = named(
 );
 export type DeploySource = z.infer<typeof DeploySource>;
 
+/** A deployment run outside VibeMachine and recorded (VM-261): nothing was executed by VibeMachine. */
+export const ExternalSource = z.strictObject({
+  external: z.strictObject({
+    /** What was deployed (an image tag, a release name). */
+    artifact: z.string().max(500).optional(),
+  }),
+});
+
+/** What a deployment deployed: a deploy source, or an external record (VM-261). */
+export const DeploymentSource = named('DeploymentSource', z.union([DeploySource, ExternalSource]));
+export type DeploymentSource = z.infer<typeof DeploymentSource>;
+
+/**
+ * Body of `POST /environments/:id/deployments/record` (VM-261): a deployment someone ran outside VibeMachine (the
+ * owner's prod script, CI). Nothing is executed; the deployment is stored as it happened.
+ */
+export const DeploymentRecord = named(
+  'DeploymentRecord',
+  z.object({
+    /** Commit per repo name (1–50). */
+    commits: z
+      .record(z.string().min(1).max(200), CommitSha)
+      .refine((c) => Object.keys(c).length >= 1 && Object.keys(c).length <= 50, {
+        message: 'name 1–50 repos with their commits',
+      }),
+    artifact: z.string().min(1).max(500).optional(),
+    status: z.enum(['succeeded', 'failed']),
+    started_at: Timestamp.optional(),
+    /** Default: now. */
+    ended_at: Timestamp.optional(),
+    /** Why it failed. */
+    error: z.string().max(2000).optional(),
+  }),
+);
+export type DeploymentRecord = z.infer<typeof DeploymentRecord>;
+
 /** Body of `POST /environments/:id/deploy` (optional; VM-255). */
 export const DeployRequest = named(
   'DeployRequest',
@@ -248,8 +284,11 @@ export const Deployment = named(
     /** The environment's name when it was deployed. */
     environment: z.string(),
     status: DeploymentStatus,
-    /** What was asked for (VM-255); null = the merge branch heads (also every deployment before VM-255). */
-    source: DeploySource.nullable(),
+    /**
+     * What was asked for (VM-255); null = the merge branch heads (also every deployment before VM-255); `{external}` =
+     * recorded, run outside VibeMachine (VM-261).
+     */
+    source: DeploymentSource.nullable(),
     /** Commit deployed per repo (what the checkout started from: the source, else the `merge_to` head). */
     commits: z.record(z.string(), z.string()),
     /**

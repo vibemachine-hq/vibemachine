@@ -9,6 +9,8 @@
 import type {
   Deployment,
   DeploySource,
+  DeploymentRecord,
+  DeploymentSource,
   Environment,
   EnvironmentCreate,
   HealthCheck,
@@ -88,8 +90,10 @@ export interface DeploymentServiceDeps {
 type HealthFailure = Error & { detail?: string };
 
 /** A deploy source in words (approval items, job logs; VM-255). */
-export function describeSource(source: DeploySource | null | undefined): string {
+export function describeSource(source: DeploymentSource | null | undefined): string {
   if (!source) return "what is on the repos' merge branches when you approve";
+  if ('external' in source)
+    return `an external deployment${source.external.artifact ? ` of ${source.external.artifact}` : ''}`;
   if ('branch' in source) return `the head of branch ${source.branch} (repos without it: their merge branch)`;
   if ('tag' in source) return `tag ${source.tag} (repos without it: their merge branch)`;
   if ('commit' in source) {
@@ -383,6 +387,45 @@ export class DeploymentService {
     };
   }
 
+  /**
+   * Records a deployment run outside VibeMachine (VM-261): stored as it happened (status, commits, times, artifact)
+   * with source `{external}`; no job, no approval, no node. The repos must be the project's.
+   */
+  record(environmentId: string, body: DeploymentRecord, actor: string): Deployment {
+    const env = this.get(environmentId);
+    this.checkoutOf(env.project_id, { commit: body.commits });
+    const ended = body.ended_at ?? this.iso();
+    let d = this.deps.repos.environments.createDeployment({
+      project_id: env.project_id,
+      environment_id: env.id,
+      environment: env.name,
+      status: body.status,
+      triggered_by: actor,
+      source: { external: body.artifact ? { artifact: body.artifact } : {} },
+    });
+    d = this.deps.repos.environments.updateDeployment(d.id, {
+      commits: { ...body.commits },
+      environment_version: env.version,
+      started_at: body.started_at ?? ended,
+      ended_at: ended,
+      ...(body.status === 'failed' ? { error: body.error ?? 'recorded as failed' } : {}),
+    })!;
+    this.publishDeployment(
+      body.status === 'succeeded' ? 'deployment.succeeded' : 'deployment.failed',
+      d,
+      actor,
+      `${env.name}: external deployment recorded (${body.status})`,
+    );
+    if (body.status === 'succeeded') {
+      try {
+        this.deps.resolveFailure?.(deployFailureKey(env.id), `deployment ${d.id} succeeded (recorded)`);
+      } catch {
+        // recorded anyway
+      }
+    }
+    return d;
+  }
+
   /** What the node checks out for a source (VM-255); a source that cannot be deployed is an HTTP error. */
   private checkoutOf(projectId: string, source: DeploySource): ScriptCheckout {
     if ('branch' in source) return { branch: source.branch };
@@ -481,8 +524,11 @@ export class DeploymentService {
         }
         if (note) ctx.log(note);
         // A source still has to hold (e.g. the deployment it re-deploys went with its environment meanwhile).
-        const checkout = d.source ? this.checkoutOf(d.project_id, d.source) : undefined;
-        if (d.source) ctx.log(`source: ${describeSource(d.source)}`);
+        // A recorded deployment (VM-261) is never queued; its source cannot be checked out.
+        const source = d.source && !('external' in d.source) ? d.source : null;
+        if (d.source && !source) throw new Error('a recorded deployment is not executed');
+        const checkout = source ? this.checkoutOf(d.project_id, source) : undefined;
+        if (source) ctx.log(`source: ${describeSource(source)}`);
         const res = await this.deps.executor.execute(
           ctx,
           {

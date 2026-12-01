@@ -173,6 +173,28 @@ describe('vibem env / deploy', () => {
     expect((await run(['secret', 'set', 'X', '--env', 'nope'], 'v\n')).err.join('\n')).toMatch(/no environment nope/);
   });
 
+  it('deployment record stores an external deployment; listed as external (VM-261)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'ext', name: 'Ext' });
+    m.db.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name: 'app',
+      role: 'workspace',
+      remote: 'http://git/app.git',
+    } as never);
+    const run = (argv: string[]) => vibem([...argv, '-p', 'ext'], null);
+    expect((await run(['env', 'add', 'prod', '--command', 'exit 1', '--gate', 'approval'])).code).toBe(0);
+    const sha = 'f'.repeat(40);
+    const rec = await run(['deployment', 'record', 'prod', '--commit', sha, '--artifact', 'vibemachine:prod-ffff']);
+    expect(rec.code, rec.err.join('\n')).toBe(0);
+    expect(rec.out[0]).toMatch(/^recorded \S+ \(prod, succeeded\)$/);
+    expect((await run(['deployment', 'ls'])).out.join('\n')).toMatch(
+      /prod\s+succeeded.*external:vibemachine:prod-ffff/,
+    );
+    expect((await run(['deployment', 'record', 'prod'])).code).toBe(2);
+    expect((await run(['deployment', 'record', 'prod', '--commit', sha, '--status', 'odd'])).code).toBe(2);
+  });
+
   it('--target names a node deploy target; set changes or clears it and keeps the rest (VM-231)', async () => {
     m.db.repos.projects.create({ slug: 'deck', name: 'Deck' });
     const run = (argv: string[]) => vibem([...argv, '-p', 'deck'], null);

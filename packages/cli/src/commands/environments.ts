@@ -3,6 +3,7 @@ import type {
   DeployAction,
   Deployment,
   DeploySource,
+  DeploymentSource,
   Environment,
   EnvironmentCreate,
   EnvironmentPatch,
@@ -63,8 +64,9 @@ const envLine = (e: Environment): string =>
  * A deployment's source in one word (VM-255): `heads`, `branch:x`, `tag:x`, `commit`, `redeploy:<id>`; a rollback
  * (VM-256) `rollback:<id>`.
  */
-export function sourceLabel(source: DeploySource | null, rollbackOf?: string | null): string {
+export function sourceLabel(source: DeploymentSource | null, rollbackOf?: string | null): string {
   if (!source) return 'heads';
+  if ('external' in source) return `external${source.external.artifact ? `:${source.external.artifact}` : ''}`;
   if ('deployment' in source && rollbackOf) return `rollback:${source.deployment}`;
   if ('branch' in source) return `branch:${source.branch}`;
   if ('tag' in source) return `tag:${source.tag}`;
@@ -386,6 +388,58 @@ export const environmentCommands: Command[] = [
           ? `rollback ${d.id} to ${d.rollback_of ?? '?'} waits for approval (inbox item ${d.inbox_item_id ?? '?'})`
           : `rollback ${d.id} to ${d.rollback_of ?? '?'} queued (job ${d.job_id ?? '?'}; \`vibem job logs ${d.job_id ?? '<id>'}\`)`,
       ]);
+    },
+  },
+  {
+    path: ['deployment', 'record'],
+    options: {
+      project: projectOpt,
+      commit: {
+        type: 'string',
+        multiple: true,
+        value: '[<repo>=]<sha>',
+        description: 'what was deployed; without <repo>= the workspace repo (repeatable)',
+      },
+      status: { type: 'string', value: '<status>', description: 'succeeded (default) | failed' },
+      artifact: { type: 'string', value: '<ref>', description: 'what was deployed, e.g. an image tag' },
+      started: { type: 'string', value: '<iso time>', description: 'when it started (default: when it ended)' },
+      ended: { type: 'string', value: '<iso time>', description: 'when it ended (default: now)' },
+      error: { type: 'string', value: '<text>', description: 'why it failed' },
+    },
+    summary: 'record a deployment run outside VibeMachine (a prod script, CI): nothing is executed',
+    args: [{ name: 'env', required: true }],
+    write: true,
+    async run(ctx) {
+      const source = await deploySource(ctx);
+      if (!source || !('commit' in source)) throw new UsageError('--commit is required', ctx.command);
+      const status = ctx.str('status') ?? 'succeeded';
+      if (status !== 'succeeded' && status !== 'failed') {
+        throw new UsageError('--status must be succeeded or failed', ctx.command);
+      }
+      const iso = (name: string) => {
+        const v = ctx.str(name);
+        if (v === undefined) return undefined;
+        const t = new Date(v);
+        if (Number.isNaN(t.getTime())) throw new UsageError(`--${name} takes an ISO time`, ctx.command);
+        return t.toISOString();
+      };
+      const started = iso('started');
+      const ended = iso('ended');
+      const artifact = ctx.str('artifact');
+      const error = ctx.str('error');
+      const env = await envByName(ctx, ctx.arg('env') as string);
+      const d = await ctx.call('recordDeployment', {
+        params: { id: env.id },
+        body: {
+          commits: source.commit,
+          status,
+          ...(artifact ? { artifact } : {}),
+          ...(started ? { started_at: started } : {}),
+          ...(ended ? { ended_at: ended } : {}),
+          ...(error ? { error } : {}),
+        },
+      });
+      ctx.print(d, () => [`recorded ${d.id} (${d.environment}, ${d.status})`]);
     },
   },
   {
