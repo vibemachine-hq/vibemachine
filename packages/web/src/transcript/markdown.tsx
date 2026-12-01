@@ -2,10 +2,12 @@
  * A small, safe markdown renderer for agent messages (task 65; no markdown library in the bundle). Text is parsed
  * into blocks and inline tokens and rendered as React elements only — never as HTML — so nothing in a message can
  * inject markup. Supported: paragraphs, headings, lists (flat, `-`/`*`/`+`/`1.`, task boxes), block quotes, rules,
- * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols, bare URLs.
+ * fenced code (highlighted), GFM pipe tables, inline code, bold, italic, links with safe protocols, bare URLs, and task
+ * keys as links with a preview (task VM-159; not in fenced code or links).
  */
 import type { ReactNode } from 'react';
 import { CodeLines } from './highlight.js';
+import { TaskKeyText } from '../ui/TaskRef.js';
 
 export type MdBlock =
   | { t: 'p'; text: string }
@@ -197,29 +199,30 @@ export function parseInline(src: string): MdInline[] {
   return out;
 }
 
-function renderInline(nodes: MdInline[]): ReactNode[] {
+/** Task keys become links in text and inline code (task VM-159); never inside links or fenced code. */
+function renderInline(nodes: MdInline[], keys = true): ReactNode[] {
   return nodes.map((n, k) => {
     switch (n.t) {
       case 'text':
-        return n.text;
+        return keys ? <TaskKeyText key={k} text={n.text} /> : n.text;
       case 'code':
         return (
           <code key={k} className="rounded bg-s3 px-1 py-px font-mono text-[12px] break-words">
-            {n.text}
+            {keys ? <TaskKeyText text={n.text} /> : n.text}
           </code>
         );
       case 'strong':
         return (
           <strong key={k} className="font-semibold">
-            {renderInline(n.children)}
+            {renderInline(n.children, keys)}
           </strong>
         );
       case 'em':
-        return <em key={k}>{renderInline(n.children)}</em>;
+        return <em key={k}>{renderInline(n.children, keys)}</em>;
       case 'link':
         return (
           <a key={k} href={n.href} target="_blank" rel="noreferrer noopener" className="text-blue hover:underline">
-            {renderInline(n.children)}
+            {renderInline(n.children, false)}
           </a>
         );
     }
