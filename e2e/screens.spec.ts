@@ -1770,6 +1770,34 @@ test('node detail: Settings — every group, a knob dialog with an error, save a
   expect(w.problems).toEqual([]);
 });
 
+test('settings security: Danger zone — allow_all with its own warning, on with time left and the banner, off (VM-264)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=security`);
+  await settle(page);
+  const row = page.getByRole('listitem').filter({ hasText: 'controllers.allow_all' });
+  await expect(row).toContainText('Controllers may do everything');
+  await expect(row).toContainText('never these switches or the host root setup');
+  await row.getByRole('switch', { name: 'Controllers may do everything' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('This is the widest switch');
+  await check(page, w, info, 'danger-allow-all-dialog');
+  await dialog.getByLabel(/password/i).fill('e2e-owner-password');
+  await dialog.getByRole('button', { name: /turn on/i }).click();
+  try {
+    await expect(row).toContainText(/on · (1 h 0|59) min left/);
+    await expect(page.getByText('Controllers can change every owner-only setting').first()).toBeVisible();
+    await check(page, w, info, 'danger-allow-all-on');
+  } finally {
+    await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'allow_all', on: false } });
+  }
+  await page.reload();
+  await settle(page);
+  await expect(page.getByRole('listitem').filter({ hasText: 'controllers.allow_all' })).not.toContainText('min left');
+  expect(w.problems).toEqual([]);
+});
+
 test('settings: the host setup script field — multi-line, dangerous, readable on phones (VM-33)', async ({
   page,
 }, info) => {
