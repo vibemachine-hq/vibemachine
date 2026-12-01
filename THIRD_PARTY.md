@@ -10,6 +10,15 @@ source URL, licence, files in this repo, and the copyright notice required by th
 |---|---|---|---|
 | _none yet_ | | | |
 
+## Binaries in the `vibemachine` image (task VM-291)
+Not code in this repository: `images/vibemachine/Dockerfile` downloads them at build time, pinned by version and
+sha256 per architecture, and copies only these files into the image.
+
+| Binary | Source | Licence | Path in the image |
+|---|---|---|---|
+| `docker` CLI 29.10.1 | download.docker.com static build (docker/cli) | Apache-2.0 | `/usr/local/bin/docker` |
+| `docker-buildx` v0.39.1 | github.com/docker/buildx releases | Apache-2.0 | `/usr/local/lib/docker/cli-plugins/docker-buildx` |
+
 ## Fonts (OFL-1.1, decision 62)
 OFL-1.1 is allowed for **font assets only**, by package name in `fontAssets` of `scripts/license-policy.json`. The
 web UI imports them from npm; Vite bundles the woff2 subsets into `packages/web/dist/assets/` (self-hosted, no

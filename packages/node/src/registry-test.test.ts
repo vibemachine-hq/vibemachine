@@ -64,4 +64,18 @@ describe('registry test on the node (task VM-206)', () => {
     expect(denied.verdict).toBe('push_denied');
     expect(denied.steps.map((s) => s.status)).toEqual(['ok', 'failed', 'skipped']);
   });
+
+  it('a plain-HTTP registry the daemon refuses is insecure_registry, not a generic failure (VM-291)', async () => {
+    const http = await runRegistryTest(
+      { ...input, registry: '10.0.1.5:3000', image: '10.0.1.5:3000/vibemachine/vibem-registry-test:latest' },
+      fakeDocker({
+        login: {
+          code: 1,
+          out: 'Error response from daemon: Get "https://10.0.1.5:3000/v2/": http: server gave HTTP response to HTTPS client',
+        },
+      }).docker,
+    );
+    expect(http.verdict).toBe('insecure_registry');
+    expect(http.steps.map((s) => s.status)).toEqual(['failed', 'skipped', 'skipped']);
+  });
 });

@@ -49,6 +49,35 @@ COPY scripts/build-info.mjs scripts/
 COPY images/vibemachine images/vibemachine
 RUN tar -czf /node-source.tar.gz -C /ctx .
 
+# The docker CLI with the buildx plugin (task VM-291): the node runs `docker` for registry tests (VM-206), node image
+# builds with BuildKit (VM-277) and project images; the image had none ("spawn docker ENOENT"). Static binaries from
+# download.docker.com and the buildx release (Apache-2.0), pinned per architecture by sha256; only the client is kept.
+FROM ${NODE_IMAGE} AS docker-cli
+ARG TARGETARCH
+ARG DOCKER_VERSION=29.10.1
+ARG BUILDX_VERSION=v0.39.1
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in \
+      arm64) d_arch=aarch64; d_sha=a38c8a9ef6d17bce07499bfd3a3688542274769dc3b4f75c06ea2705fe65053e; \
+             b_sha=05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8 ;; \
+      amd64) d_arch=x86_64; d_sha=061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962; \
+             b_sha=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4 ;; \
+      *) echo "no pinned docker CLI for $arch" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out; cd /tmp; \
+    curl -fsSLo docker.tgz "https://download.docker.com/linux/static/stable/${d_arch}/docker-${DOCKER_VERSION}.tgz"; \
+    echo "${d_sha}  docker.tgz" | sha256sum -c -; \
+    tar -xzf docker.tgz docker/docker; mv docker/docker /out/docker; \
+    curl -fsSLo /out/docker-buildx \
+      "https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-${arch}"; \
+    echo "${b_sha}  /out/docker-buildx" | sha256sum -c -; \
+    chmod 755 /out/docker /out/docker-buildx; \
+    /out/docker --version; /out/docker-buildx version
+
 FROM ${NODE_IMAGE} AS runtime
 LABEL org.opencontainers.image.title="vibemachine" \
       org.opencontainers.image.description="VibeMachine master/node" \
@@ -74,6 +103,8 @@ COPY --from=build --chown=node:node /out/cli /app/cli
 COPY --from=build --chown=node:node /out/web /app/web
 COPY --from=build --chown=node:node /out/probe /app/probe
 COPY --from=source --chown=node:node /node-source.tar.gz /app/node-source.tar.gz
+COPY --from=docker-cli /out/docker /usr/local/bin/docker
+COPY --from=docker-cli /out/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx
 COPY --chmod=755 images/vibemachine/entrypoint.sh /usr/local/bin/vibem-entrypoint
 RUN ln -s /app/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /app/cli/dist/bundle/vibem.mjs \
  && ln -s /app/cli/dist/bundle/vibem-mcp.mjs /usr/local/bin/vibem-mcp \

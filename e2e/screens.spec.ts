@@ -1485,6 +1485,23 @@ test('screen node detail', async ({ page }, info) => {
   await check(page, w, info, 'node-detail');
 });
 
+test('settings registry: a plain-HTTP registry URL shows the insecure-registries note (VM-291)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const set = (registry: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { registry } });
+  expect((await set({ kind: 'external', url: 'http://10.0.1.5:3000', namespace: 'vibemachine' })).ok()).toBe(true);
+  try {
+    await page.goto(`${base()}/settings?section=registry`);
+    await settle(page);
+    const note = page.getByTestId('registry-http-note');
+    await expect(note).toContainText('add "10.0.1.5:3000" to "insecure-registries"');
+    await check(page, w, info, 'settings-registry-http');
+  } finally {
+    await set(null);
+  }
+});
+
 test('settings registry: Node images card — not configured, every state, Build on a node (task VM-279)', async ({
   page,
 }, info) => {

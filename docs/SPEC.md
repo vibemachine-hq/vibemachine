@@ -2968,7 +2968,9 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   `--config` dir: `login --password-stdin`, build a 1-byte `FROM scratch` image tagged
   `<registry>/<namespace>/vibem-registry-test:latest`, push it, remove the local copy, pull it back, then remove it
   and log out. It answers the three steps (`ok | failed | skipped`, ms, error with the password scrubbed) and a
-  verdict: `ok`, `login_failed`, `push_denied`, `unreachable` or `failed`. The API result adds kind, registry, image,
+  verdict: `ok`, `login_failed`, `push_denied`, `unreachable`, `insecure_registry` (the registry answers plain HTTP and
+  the daemon refuses it: Settings › Registry warns for an `http://` URL and both name `insecure-registries`, task
+  VM-291) or `failed`. The API result adds kind, registry, image,
   username, the setting's source (`default | global | project`), the node and the time; it never carries a
   credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
 - **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
@@ -3001,7 +3003,8 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   Result (= `job.result`): `{image, arch, pushed, digest, manifest {status pushed|skipped|failed|not_requested,
   image, reason}, build_ms, push_ms, node_id, node_name, registry}`. Error codes from the node: `docker_unavailable`,
   `source_failed`, `build_failed`, `arch_mismatch`, `login_failed`, `push_failed`, `cancelled`. The node needs the
-  `docker` CLI with BuildKit.
+  `docker` CLI with BuildKit: the `vibemachine` image ships it with the buildx plugin (static, pinned per architecture,
+  task VM-291; `scripts/compose-smoke.sh` checks both in the container).
   CLI and UI (task VM-278): `vibem node image build <node> [--manifest] [--no-push] [--wait] [--timeout s]` prints the
   job id; the manifest is opt-in there (`manifest: false` unless `--manifest`); `--wait` follows the job (default 1 h)
   and prints the image, digest and manifest. The node page has a **Node image** card: the latest `node.image_build` of

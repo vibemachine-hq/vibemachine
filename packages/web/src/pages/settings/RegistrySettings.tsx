@@ -34,6 +34,7 @@ export const VERDICT: Record<RegistryTestResult['verdict'], { label: string; ton
   login_failed: { label: 'login failed', tone: 'red', note: 'nothing was pushed' },
   push_denied: { label: 'push denied', tone: 'red', note: 'login works, writing does not' },
   unreachable: { label: 'unreachable', tone: 'red', note: 'nothing was sent' },
+  insecure_registry: { label: 'plain HTTP refused', tone: 'red', note: 'Docker refuses an HTTP registry by default' },
   failed: { label: 'failed', tone: 'red', note: 'see the failing step' },
 };
 
@@ -46,8 +47,25 @@ function fixFor(r: RegistryTestResult): string | null {
       return `Give the token write access to packages (Gitea: write:package), or use a namespace ${r.username} may write to.`;
     case 'unreachable':
       return `Check the URL and that ${r.node_name} can reach ${r.registry} (DNS, firewall, VPN, TLS).`;
+    case 'insecure_registry':
+      return HTTP_HINT(r.registry);
     default:
       return null;
+  }
+}
+
+/** A plain-HTTP registry (task VM-291): every Docker daemon that logs in, pushes or pulls must be told to trust it. */
+export const HTTP_HINT = (host: string) =>
+  `Serve the registry over HTTPS, or add "${host}" to "insecure-registries" in /etc/docker/daemon.json on every machine ` +
+  'that pushes or pulls (the nodes and machines being added), then restart Docker there.';
+
+/** The registry host of an http:// URL, else null. */
+export function httpRegistryHost(url: unknown): string | null {
+  if (typeof url !== 'string' || !/^http:\/\//i.test(url.trim())) return null;
+  try {
+    return new URL(url.trim()).host;
+  } catch {
+    return null;
   }
 }
 
@@ -77,6 +95,9 @@ export function RegistrySettings({
     .filter((r): r is ConfigRow => !!r);
   const dirty = [...editing.pending.keys()].some((p) => p.startsWith('registry.'));
   const secretRow = rows.find((r) => r.path === 'registry.secret');
+  const urlRow = rows.find((r) => r.path === 'registry.url');
+  const stagedUrl = editing.pending.get('registry.url');
+  const httpHost = httpRegistryHost(stagedUrl?.kind === 'set' ? stagedUrl.value : urlRow?.value);
   return (
     <Card>
       <CardHeader title="Container registry" right={<Pill tone="tx3">owner-only</Pill>} />
@@ -98,6 +119,15 @@ export function RegistrySettings({
         hints={{ 'registry.kind': KIND_HINT[kind] }}
         inheritHref={inheritHref}
       />
+      {kind === 'external' && httpHost ? (
+        <p
+          role="note"
+          data-testid="registry-http-note"
+          className="border-t border-bd px-4 py-2 text-[12px] text-yellow"
+        >
+          <span className="font-semibold">Plain HTTP:</span> {HTTP_HINT(httpHost)}
+        </p>
+      ) : null}
       {kind === 'none' ? (
         <WhatItAdds />
       ) : (

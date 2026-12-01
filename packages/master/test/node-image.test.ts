@@ -253,6 +253,20 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     expect(missing.calls.some((c) => c.includes('/bootstrap/node-image/amd64'))).toBe(true);
   });
 
+  it('a plain-HTTP registry the machine refuses prints the insecure-registries hint (VM-291)', () => {
+    const lines = '10.0.1.5:3000/vibemachine/vibemachine:0.4.0-amd64\n10.0.1.5:3000\n\n';
+    const docker =
+      'case "$1" in image) exit 1 ;; load) cat >/dev/null; exit 1 ;; ' +
+      '--config) [ "$3" = pull ] && { echo "Error response from daemon: Get \\"https://10.0.1.5:3000/v2/\\": http: server gave HTTP response to HTTPS client" >&2; exit 1; }; exit 0 ;; ' +
+      'pull) exit 1 ;; esac; exit 0';
+    const res = runScript(docker, lines);
+    expect(res.code).not.toBe(0);
+    expect(res.out).toContain('server gave HTTP response to HTTPS client');
+    expect(res.out).toContain(
+      'hint: 10.0.1.5:3000 answers plain HTTP; add it to insecure-registries in /etc/docker/daemon.json and restart Docker',
+    );
+  });
+
   it('a machine of another architecture never builds the node image: without one anywhere it stops and says how to get one (task VM-181)', () => {
     // Neither the registry nor the master has it, the plain pull fails: no build, no node container, the hint.
     const none = runScript(`case "$1" in image|pull) exit 1 ;; load) cat >/dev/null; exit 1 ;; esac; exit 0`);

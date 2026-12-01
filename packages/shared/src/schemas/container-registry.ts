@@ -11,7 +11,18 @@ export const REGISTRY_TEST_STEPS = ['login', 'push', 'pull'] as const;
 export type RegistryTestStep = (typeof REGISTRY_TEST_STEPS)[number];
 
 /** ok · login_failed (credentials refused) · push_denied (no write access) · unreachable · failed (anything else). */
-export const REGISTRY_TEST_VERDICTS = ['ok', 'login_failed', 'push_denied', 'unreachable', 'failed'] as const;
+/**
+ * `insecure_registry` (task VM-291): the registry answers plain HTTP and this Docker daemon refuses it — the daemon of
+ * every machine that logs in, pushes or pulls needs it in `insecure-registries` (or the registry needs TLS).
+ */
+export const REGISTRY_TEST_VERDICTS = [
+  'ok',
+  'login_failed',
+  'push_denied',
+  'unreachable',
+  'insecure_registry',
+  'failed',
+] as const;
 export type RegistryTestVerdict = (typeof REGISTRY_TEST_VERDICTS)[number];
 
 export const RegistryTestStepResult = named(

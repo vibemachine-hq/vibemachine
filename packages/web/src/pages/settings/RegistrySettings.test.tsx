@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
-import { RegistrySettings } from './RegistrySettings.js';
+import { httpRegistryHost, RegistrySettings, VERDICT } from './RegistrySettings.js';
 
 const row = (path: string, value: unknown, source = 'default', overridden: ConfigRow['overridden'] = []): ConfigRow =>
   ({ path, value, source, overridden }) as ConfigRow;
@@ -72,5 +72,24 @@ describe('Settings › Registry (task VM-206)', () => {
     const html = render(rows('none'), editing([['registry.kind', { kind: 'set', value: 'external' }]]));
     expect(html).toContain('data-setting="registry.url"');
     expect(html).toContain('Save first: the test uses the saved setting.');
+  });
+
+  it('a plain-HTTP registry URL warns about insecure-registries; HTTPS does not (VM-291)', () => {
+    expect(httpRegistryHost('http://10.0.1.5:3000')).toBe('10.0.1.5:3000');
+    expect(httpRegistryHost('https://ghcr.io')).toBeNull();
+    expect(httpRegistryHost(null)).toBeNull();
+    const http = rows('external').map((r) =>
+      r.path === 'registry.url' ? row('registry.url', 'http://10.0.1.5:3000', 'global') : r,
+    );
+    const html = render(http);
+    expect(html).toContain('data-testid="registry-http-note"');
+    expect(html).toContain('insecure-registries');
+    expect(html).toContain('10.0.1.5:3000');
+    expect(render(rows('external'))).not.toContain('registry-http-note');
+    // Typed but not saved yet: warned already.
+    expect(
+      render(rows('external'), editing([['registry.url', { kind: 'set', value: 'http://reg.example.com' }]])),
+    ).toContain('registry-http-note');
+    expect(VERDICT.insecure_registry.label).toBe('plain HTTP refused');
   });
 });

@@ -86,6 +86,11 @@ echo "local node: connected"
 # The in-process node prepares workspaces with git inside the image (task 205).
 git_version=$("${compose[@]}" exec -T master git --version)
 echo "git: ${git_version}"
+# The node runs the docker CLI with buildx for registry tests and node image builds (task VM-291: it had none).
+docker_cli=$("${compose[@]}" exec -T master docker version --format '{{.Client.Version}}' 2>/dev/null | head -n1)
+[[ -n $docker_cli ]] || { echo "no docker CLI in the image" >&2; exit 1; }
+buildx=$("${compose[@]}" exec -T master docker buildx version) || { echo "no buildx plugin in the image" >&2; exit 1; }
+echo "docker CLI: ${docker_cli}; ${buildx}"
 arch=$(docker image inspect vibemachine:dev --format '{{.Architecture}}')
 size=$(docker image inspect vibemachine:dev --format '{{.Size}}')
 echo "image: vibemachine:dev arch=${arch} size=$((size / 1024 / 1024)) MB"

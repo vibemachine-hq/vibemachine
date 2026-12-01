@@ -1708,3 +1708,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   clone, so no URL or credential is printed and the owner's checkout is never switched. The section is plain markdown
   in the item context (one heading, replaced in place), so CLI, notifications and the UI show the same text; the UI
   only adds a Copy button.
+- **2026-12-01 — The node image ships the docker CLI and buildx as pinned static binaries (task VM-291).** The node
+  runs `docker` for registry tests, node image builds (BuildKit) and project images, and the image had none. Static
+  binaries (Apache-2.0) from download.docker.com and the buildx releases, pinned by sha256 per architecture, add about
+  100 MB but keep one code path (the CLI the unit tests fake) instead of a second Engine-API implementation; Debian's
+  `docker.io` would bring the daemon too. A plain-HTTP registry is the daemon's decision (`insecure-registries`), so
+  VibeMachine only names it: verdict `insecure_registry`, a note under an `http://` URL in Settings › Registry and a
+  hint in the join script.

@@ -28,6 +28,12 @@ export interface RegistryDocker {
 const UNREACHABLE =
   /no such host|connection refused|i\/o timeout|timeout|timed out|network is unreachable|dial tcp|tls:|x509|server gave HTTP response to HTTPS client|no route to host|EOF/i;
 const DENIED = /denied|unauthorized|forbidden|\b40[13]\b|insufficient_scope|authentication required/i;
+/** Docker refuses a plain-HTTP registry it was not told to trust (task VM-291). */
+const INSECURE = /server gave HTTP response to HTTPS client/i;
+
+/** Unreachable, or reachable over plain HTTP only — which the daemon refuses unless it is in `insecure-registries`. */
+const unreachable = (error: string): RegistryTestVerdict =>
+  INSECURE.test(error) ? 'insecure_registry' : 'unreachable';
 
 /** The step's message without the password and at most 2000 characters (the last lines matter most). */
 function clean(out: string, password: string): string {
@@ -60,7 +66,7 @@ export async function runRegistryTest(
       const error = clean(login.out, input.password);
       steps.push({ step: 'login', status: 'failed', ms: login.ms, error });
       skip('push', 'pull');
-      return { verdict: UNREACHABLE.test(error) && !DENIED.test(error) ? 'unreachable' : 'login_failed', steps };
+      return { verdict: UNREACHABLE.test(error) && !DENIED.test(error) ? unreachable(error) : 'login_failed', steps };
     }
     steps.push({ step: 'login', status: 'ok', ms: login.ms, error: null });
 
@@ -89,7 +95,7 @@ export async function runRegistryTest(
       const error = clean(push.out, input.password);
       steps.push({ step: 'push', status: 'failed', ms: push.ms, error });
       skip('pull');
-      verdict = DENIED.test(error) ? 'push_denied' : UNREACHABLE.test(error) ? 'unreachable' : 'failed';
+      verdict = DENIED.test(error) ? 'push_denied' : UNREACHABLE.test(error) ? unreachable(error) : 'failed';
       return { verdict, steps };
     }
     steps.push({ step: 'push', status: 'ok', ms: push.ms, error: null });
@@ -100,7 +106,7 @@ export async function runRegistryTest(
     if (pull.code !== 0) {
       const error = clean(pull.out, input.password);
       steps.push({ step: 'pull', status: 'failed', ms: pull.ms, error });
-      return { verdict: UNREACHABLE.test(error) ? 'unreachable' : 'failed', steps };
+      return { verdict: UNREACHABLE.test(error) ? unreachable(error) : 'failed', steps };
     }
     steps.push({ step: 'pull', status: 'ok', ms: pull.ms, error: null });
     return { verdict, steps };
