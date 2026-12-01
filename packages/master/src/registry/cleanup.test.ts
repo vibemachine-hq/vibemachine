@@ -1,0 +1,228 @@
+// Registry cleanup and usage (task VM-317) against a fake registry: the policy keeps current + previous per image,
+// platform images and other namespaces are never touched, keeping fewer asks for confirmation first.
+import type { Job, Project } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MasterDatabase } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { JobContext, JobService } from '../jobs/index.js';
+import { Redactor } from '../redact.js';
+import { SecretVault } from '../secrets/index.js';
+import { memoryDb } from '../../test/db.js';
+import { CatalogError, type CatalogTarget, type ManifestInfo, type RegistryCatalog } from './catalog.js';
+import { cleanupDue, RegistryCleanup, REGISTRY_CLEANUP_JOB, sortVersions } from './cleanup.js';
+import { RegistryService } from './service.js';
+
+/** repository → tag → manifest; deletes remove every tag of a digest. */
+class FakeRegistry implements RegistryCatalog {
+  repos = new Map<string, Map<string, ManifestInfo>>();
+  removed: string[] = [];
+  seen: CatalogTarget[] = [];
+  canDelete = true;
+  add(repo: string, tag: string, digest: string, created: string | null, size = 100) {
+    const r = this.repos.get(repo) ?? new Map<string, ManifestInfo>();
+    r.set(tag, { digest, created, size_bytes: size });
+    this.repos.set(repo, r);
+  }
+  repositories(t: CatalogTarget, prefix: string) {
+    this.seen.push(t);
+    return Promise.resolve([...this.repos.keys()].filter((r) => r.startsWith(prefix)).sort());
+  }
+  tags(_t: CatalogTarget, name: string) {
+    return Promise.resolve([...(this.repos.get(name)?.keys() ?? [])]);
+  }
+  manifest(_t: CatalogTarget, name: string, tag: string) {
+    return Promise.resolve(this.repos.get(name)?.get(tag) ?? null);
+  }
+  remove(_t: CatalogTarget, name: string, digest: string) {
+    if (!this.canDelete)
+      return Promise.reject(new CatalogError('unsupported', 'the registry does not allow deleting images (405)'));
+    const r = this.repos.get(name);
+    for (const [tag, m] of r ?? []) if (m.digest === digest) r!.delete(tag);
+    this.removed.push(`${name}@${digest}`);
+    return Promise.resolve();
+  }
+}
+
+let db: MasterDatabase;
+let vault: SecretVault;
+let fake: FakeRegistry;
+let shop: Project;
+let shopApi: Project;
+const day = (d: number) => `2026-11-${String(d).padStart(2, '0')}T10:00:00Z`;
+
+beforeEach(() => {
+  db = memoryDb();
+  vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 5), redactor: new Redactor() });
+  vault.put({ name: 'REG', value: 'reg-pass' });
+  db.repos.config.put({
+    registry: {
+      kind: 'external',
+      url: 'https://registry.example.com',
+      namespace: 'team',
+      username: 'ci',
+      secret: 'REG',
+    },
+  } as never);
+  shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  shopApi = db.repos.projects.create({ slug: 'shop-api', name: 'Магазин API' });
+  fake = new FakeRegistry();
+  // shop's run image: 4 versions (one with two tags), its deploy image: 1.
+  fake.add('team/shop-run', 'k1', 'sha256:a1', day(1));
+  fake.add('team/shop-run', 'k2', 'sha256:a2', day(2));
+  fake.add('team/shop-run', 'k3', 'sha256:a3', day(3));
+  fake.add('team/shop-run', 'k4', 'sha256:a4', day(4), 300);
+  fake.add('team/shop-run', 'latest', 'sha256:a4', day(4), 300);
+  fake.add('team/shop-web', 'v1', 'sha256:w1', day(1));
+  // shop-api (a longer slug sharing the prefix): 3 versions.
+  fake.add('team/shop-api-run', 'k1', 'sha256:b1', day(5));
+  fake.add('team/shop-api-run', 'k2', 'sha256:b2', day(6));
+  fake.add('team/shop-api-run', 'k3', 'sha256:b3', null);
+  // Platform images and another namespace: never a project's.
+  fake.add('team/vibemachine-run', 'prod-1', 'sha256:p1', day(1));
+  fake.add('team/vibemachine-run', 'prod-2', 'sha256:p2', day(2));
+  fake.add('team/vibemachine-run', 'prod-3', 'sha256:p3', day(3));
+  fake.add('other/shop-run', 'x', 'sha256:o1', day(1));
+});
+afterEach(() => db.close());
+
+const service = () =>
+  new RegistryCleanup({
+    repos: db.repos,
+    registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault }),
+    vault,
+    catalog: fake,
+    now: () => Date.parse('2026-12-01T12:00:00Z'),
+  });
+
+function ctxFor(params: Record<string, unknown>) {
+  const logs: string[] = [];
+  const ctx = {
+    job: { id: '01JJOB0000000000000000000C' } as Job,
+    params,
+    attempt: 1,
+    signal: new AbortController().signal,
+    progress: () => undefined,
+    log: (l: string) => logs.push(l),
+  } as unknown as JobContext;
+  return { ctx, logs };
+}
+
+describe('registry cleanup (task VM-317)', () => {
+  it('keeps current + previous per image; platform images, other namespaces and longer slugs stay', async () => {
+    const { ctx, logs } = ctxFor({ keep: 2, dry_run: false, project_id: null });
+    const result = (await service().runner()(ctx)) as unknown as { deleted: { digest: string }[]; freed_bytes: number };
+    expect(fake.removed.sort()).toEqual([
+      'team/shop-api-run@sha256:b3',
+      'team/shop-run@sha256:a1',
+      'team/shop-run@sha256:a2',
+    ]);
+    expect(result.deleted.map((d) => d.digest).sort()).toEqual(['sha256:a1', 'sha256:a2', 'sha256:b3']);
+    expect(result.freed_bytes).toBe(300);
+    // Current (two tags on one digest) and previous stay.
+    expect([...fake.repos.get('team/shop-run')!.keys()].sort()).toEqual(['k3', 'k4', 'latest']);
+    expect([...fake.repos.get('team/shop-api-run')!.keys()].sort()).toEqual(['k1', 'k2']);
+    expect(fake.repos.get('team/vibemachine-run')!.size).toBe(3);
+    expect(fake.repos.get('other/shop-run')!.size).toBe(1);
+    expect(fake.repos.get('team/shop-web')!.size).toBe(1);
+    expect(logs[0]).toBe('3 version(s) beyond 2 per image; 5 kept');
+    // The credential reaches the registry client only.
+    expect(fake.seen[0]).toEqual({ origin: 'https://registry.example.com', username: 'ci', password: 'reg-pass' });
+    expect(logs.join('\n')).not.toContain('reg-pass');
+    // A second run finds nothing more.
+    const again = ctxFor({ keep: 2, dry_run: false, project_id: null });
+    await service().runner()(again.ctx);
+    expect(fake.removed).toHaveLength(3);
+  });
+
+  it('a dry run deletes nothing; one project only; an unsupported registry deletes nothing and says so', async () => {
+    const dry = ctxFor({ keep: 1, dry_run: true, project_id: shopApi.id });
+    const r = (await service().runner()(dry.ctx)) as unknown as { deleted: { repository: string }[] };
+    expect(r.deleted.map((d) => d.repository)).toEqual(['team/shop-api-run', 'team/shop-api-run']);
+    expect(fake.removed).toEqual([]);
+    fake.canDelete = false;
+    const real = ctxFor({ keep: 2, dry_run: false, project_id: null });
+    const res = (await service().runner()(real.ctx)) as unknown as { unsupported: boolean; deleted: unknown[] };
+    expect(res).toMatchObject({ unsupported: true, deleted: [] });
+    expect(real.logs.at(-1)).toBe(
+      'the registry does not allow deleting images (405): nothing deleted (the registry keeps every version)',
+    );
+  });
+
+  it('keeping fewer than the policy answers 409 with the preview unless confirmed; the policy itself just queues', async () => {
+    const queued: unknown[] = [];
+    const jobs = {
+      enqueue: (input: { params: unknown }) => {
+        queued.push(input.params);
+        return { job: { id: 'J1', kind: REGISTRY_CLEANUP_JOB } as Job, created: true };
+      },
+    } as unknown as JobService;
+    const err = await service()
+      .request(jobs, { keep: 1 }, 'owner')
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HttpError);
+    expect((err as HttpError).details).toMatchObject({
+      reason: 'confirmation_required',
+      keep: 1,
+      versions: 5,
+      bytes: 500,
+    });
+    expect(((err as HttpError).details as { preview: unknown[] }).preview).toHaveLength(5);
+    expect(queued).toEqual([]);
+    await service().request(jobs, { keep: 1, confirm_prune: true }, 'owner');
+    await service().request(jobs, { keep: 0, dry_run: true }, 'owner');
+    await service().request(jobs, {}, 'owner');
+    expect(queued).toEqual([
+      { keep: 1, dry_run: false, project_id: null },
+      { keep: 0, dry_run: true, project_id: null },
+      { keep: 2, dry_run: false, project_id: null },
+    ]);
+  });
+
+  it('usage per project: images, versions, bytes, beyond the policy; kind none says not configured', async () => {
+    const u = await service().usage();
+    expect(u).toMatchObject({ configured: true, reason: null, keep: 2, error: null, last_cleanup: null });
+    expect(u.projects).toEqual([
+      {
+        project_id: shop.id,
+        slug: 'shop',
+        name: 'Shop',
+        registry: 'registry.example.com',
+        images: 2,
+        versions: 5,
+        size_bytes: 700,
+        beyond_policy: 2,
+        beyond_policy_bytes: 200,
+      },
+      expect.objectContaining({ slug: 'shop-api', name: 'Магазин API', images: 1, versions: 3, beyond_policy: 1 }),
+    ]);
+    expect(u.total_bytes).toBe(1000);
+    db.repos.config.put({ registry: { kind: 'none' } } as never);
+    const none = await service().usage(true);
+    expect(none).toMatchObject({ configured: false, reason: 'not_configured', projects: [], total_bytes: 0 });
+  });
+
+  it('an unreachable registry is an error in the usage, not a crash', async () => {
+    fake.repositories = () => Promise.reject(new CatalogError('unreachable', 'registry.example.com is not reachable'));
+    const u = await service().usage(true);
+    expect(u.error).toBe('registry.example.com: registry.example.com is not reachable');
+    expect(u.projects).toEqual([]);
+  });
+
+  it('sortVersions: newest created first, unknown last; cleanupDue once a day after 03:30 owner time', () => {
+    const v = (digest: string, created: string | null, tags = ['t']) => ({
+      repository: 'r',
+      digest,
+      tags,
+      size_bytes: 1,
+      created,
+    });
+    expect(sortVersions([v('a', day(1)), v('b', null), v('c', day(3))]).map((x) => x.digest)).toEqual(['c', 'a', 'b']);
+    const at = (iso: string) => Date.parse(iso);
+    expect(cleanupDue(at('2026-12-01T03:00:00Z'), 'UTC', null)).toBe(false);
+    expect(cleanupDue(at('2026-12-01T03:31:00Z'), 'UTC', null)).toBe(true);
+    expect(cleanupDue(at('2026-12-01T09:00:00Z'), 'UTC', '2026-12-01T03:35:00Z')).toBe(false);
+    expect(cleanupDue(at('2026-12-02T03:40:00Z'), 'UTC', '2026-12-01T03:35:00Z')).toBe(true);
+    // 03:30 in Berlin is 02:30 UTC in winter.
+    expect(cleanupDue(at('2026-12-01T02:45:00Z'), 'Europe/Berlin', null)).toBe(true);
+  });
+});

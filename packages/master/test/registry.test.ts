@@ -13,6 +13,7 @@ import { FakeGitProvider } from '../src/git/fake.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { RegistryService, type RegistryNodes } from '../src/registry/service.js';
+import type { RegistryCatalog } from '../src/registry/catalog.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
 
@@ -283,5 +284,95 @@ describe('registry access of a project for its images (task VM-208)', () => {
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'credentials_missing' });
     db.repos.config.put({ registry: { kind: 'external', url: 'https://ghcr.io' } } as never);
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'incomplete' });
+  });
+});
+
+describe('registry usage and cleanup over the API (task VM-317)', () => {
+  let db: MasterDatabase;
+  let app: FastifyInstance;
+  let owner: string;
+  const removed: string[] = [];
+  const tags = new Map<string, { digest: string; created: string }>([
+    ['k1', { digest: 'sha256:a1', created: '2026-11-01T00:00:00Z' }],
+    ['k2', { digest: 'sha256:a2', created: '2026-11-02T00:00:00Z' }],
+    ['k3', { digest: 'sha256:a3', created: '2026-11-03T00:00:00Z' }],
+  ]);
+  const catalog: RegistryCatalog = {
+    repositories: () => Promise.resolve(['team/shop-run', 'team/vibemachine']),
+    tags: (_t, name) => Promise.resolve(name === 'team/shop-run' ? [...tags.keys()] : ['0.9.0']),
+    manifest: (_t, _name, tag) => {
+      const m = tags.get(tag);
+      return Promise.resolve(m ? { ...m, size_bytes: 1_000_000 } : null);
+    },
+    remove: (_t, name, digest) => {
+      removed.push(`${name}@${digest}`);
+      for (const [k, v] of tags) if (v.digest === digest) tags.delete(k);
+      return Promise.resolve();
+    },
+  };
+
+  beforeEach(async () => {
+    db = memoryDb();
+    const tokens = new TokenService({ repos: db.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    const redactor = new Redactor();
+    const vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 9), redactor });
+    vault.put({ name: 'REG', value: 'reg-pass' });
+    db.repos.config.put({
+      registry: {
+        kind: 'external',
+        url: 'https://registry.example.com',
+        namespace: 'team',
+        username: 'ci',
+        secret: 'REG',
+      },
+    } as never);
+    db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: createLogger({ level: 'silent', redactor }),
+      redactor,
+      vault,
+      db,
+      tokens,
+      git: new FakeGitProvider(),
+      registryCatalog: catalog,
+    });
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    db.close();
+  });
+  const api = (method: string, url: string, payload?: unknown) =>
+    app.inject({
+      method: method as never,
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${owner}` },
+      ...(payload !== undefined ? { payload: payload as never } : {}),
+    });
+
+  it('usage per project; keep 1 asks first, confirmed it deletes all but the current; the policy keeps two', async () => {
+    const usage = (await api('GET', '/registry/usage')).json();
+    expect(usage.projects).toEqual([
+      expect.objectContaining({ slug: 'shop', images: 1, versions: 3, size_bytes: 3_000_000, beyond_policy: 1 }),
+    ]);
+    const ask = await api('POST', '/registry/cleanup', { keep: 1 });
+    expect(ask.statusCode).toBe(409);
+    expect(ask.json().error.details).toMatchObject({ reason: 'confirmation_required', versions: 2, bytes: 2_000_000 });
+    expect(removed).toEqual([]);
+    const policy = await api('POST', '/registry/cleanup', {});
+    expect(policy.statusCode).toBe(202);
+    const id = policy.json().job_id as string;
+    for (let i = 0; i < 100 && !['succeeded', 'failed'].includes(db.repos.jobs.get(id)!.status); i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(db.repos.jobs.get(id)).toMatchObject({ status: 'succeeded', kind: 'registry.cleanup' });
+    expect(removed).toEqual(['team/shop-run@sha256:a1']);
+    const after = (await api('GET', '/registry/usage?refresh=true')).json();
+    expect(after.projects[0]).toMatchObject({ versions: 2, beyond_policy: 0 });
+    expect(after.last_cleanup).toMatchObject({ id, status: 'succeeded', deleted: 1, freed_bytes: 1_000_000 });
+    const confirmed = await api('POST', '/registry/cleanup', { keep: 1, confirm_prune: true });
+    expect(confirmed.statusCode).toBe(202);
   });
 });

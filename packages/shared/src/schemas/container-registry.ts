@@ -246,3 +246,96 @@ export function registryRunImageRef(access: Pick<RegistryAccess, 'base_image'>, 
   const name = image.replace(/@.*$/, '').split('/').at(-1) ?? image;
   return `${namespace}${/:[^:]+$/.test(name) ? name : `${name}:latest`}`.toLowerCase();
 }
+
+/** Versions of each image the registry cleanup keeps (task VM-317): current + previous. */
+export const REGISTRY_KEEP_DEFAULT = 2;
+
+/** One version of a project image in the registry: a manifest digest with its tags (task VM-317). */
+export const RegistryImageVersion = named(
+  'RegistryImageVersion',
+  z.object({
+    /** `<namespace>/<project>-<image>`. */
+    repository: z.string(),
+    digest: z.string(),
+    tags: z.array(z.string()),
+    /** Compressed size (config + layers); null when the registry did not say. */
+    size_bytes: z.number().nullable(),
+    /** The image config's creation time; null when unknown (sorted last). */
+    created: z.string().nullable(),
+  }),
+);
+export type RegistryImageVersion = z.infer<typeof RegistryImageVersion>;
+
+/** `GET /registry/usage` (task VM-317): what the project images take in the registry and what is beyond the policy. */
+export const RegistryUsage = named(
+  'RegistryUsage',
+  z.object({
+    configured: z.boolean(),
+    /** Why there is nothing to measure (`not_configured`, `incomplete`, `credentials_missing`, …), else null. */
+    reason: z.string().nullable(),
+    message: z.string().nullable(),
+    /** Versions kept per image by the scheduled cleanup. */
+    keep: z.int(),
+    projects: z.array(
+      z.object({
+        project_id: z.string(),
+        slug: z.string(),
+        name: z.string(),
+        /** Registry host the project's images go to. */
+        registry: z.string(),
+        images: z.int(),
+        versions: z.int(),
+        size_bytes: z.number(),
+        /** Versions the cleanup would delete (beyond `keep` per image) and their size. */
+        beyond_policy: z.int(),
+        beyond_policy_bytes: z.number(),
+      }),
+    ),
+    total_bytes: z.number(),
+    checked_at: z.string(),
+    /** A failed measurement (unreachable, unauthorized); the projects measured before it stay listed. */
+    error: z.string().nullable(),
+    /** The latest `registry.cleanup` job, null without one. */
+    last_cleanup: z
+      .object({
+        id: z.string(),
+        status: z.string(),
+        created_at: z.string(),
+        ended_at: z.string().nullable(),
+        error: z.string().nullable(),
+        deleted: z.int().nullable(),
+        freed_bytes: z.number().nullable(),
+      })
+      .nullable(),
+  }),
+);
+export type RegistryUsage = z.infer<typeof RegistryUsage>;
+
+/**
+ * `POST /registry/cleanup` (task VM-317): delete project image versions beyond `keep` per image as a job. `keep` below
+ * the policy (2) deletes the previous version too (no rollback): the master answers 409 `confirmation_required` with
+ * the preview unless `confirm_prune` is true.
+ */
+export const RegistryCleanupRequest = named(
+  'RegistryCleanupRequest',
+  z.strictObject({
+    keep: z.int().min(0).max(50).optional(),
+    dry_run: z.boolean().optional(),
+    /** Only this project (id or slug). */
+    project: z.string().min(1).max(100).optional(),
+    confirm_prune: z.boolean().optional(),
+  }),
+);
+export type RegistryCleanupRequest = z.infer<typeof RegistryCleanupRequest>;
+
+/** Result of a `registry.cleanup` job (task VM-317). */
+export const RegistryCleanupResult = z.object({
+  keep: z.int(),
+  dry_run: z.boolean(),
+  deleted: z.array(RegistryImageVersion),
+  failed: z.array(z.object({ repository: z.string(), digest: z.string(), error: z.string() })),
+  freed_bytes: z.number(),
+  /** The registry cannot delete (no `DELETE /v2/…/manifests`, e.g. GHCR): nothing was removed. */
+  unsupported: z.boolean(),
+});
+export type RegistryCleanupResult = z.infer<typeof RegistryCleanupResult>;

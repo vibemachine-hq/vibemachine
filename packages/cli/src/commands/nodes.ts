@@ -1,5 +1,5 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
-import type { ApiToken, DevicePatch, Node, NodeImagesStatus, NodeSystemInfo } from '@vibem/shared';
+import type { ApiToken, DevicePatch, Node, NodeImagesStatus, NodeSystemInfo, RegistryUsage } from '@vibem/shared';
 import {
   formatNodeSetting,
   NODE_BUILTIN_MOUNTS,
@@ -14,6 +14,33 @@ import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { follow } from './ops.js';
+
+/** `vibem registry usage` lines (task VM-317): one per project, then the total and the last cleanup. */
+export function registryUsageLines(u: RegistryUsage): string[] {
+  const mb = (b: number) => `${(b / 1_000_000).toFixed(1)} MB`;
+  if (!u.configured) return [`not configured: ${u.message ?? u.reason ?? 'no registry'}`];
+  const out = u.projects.map((p) =>
+    line(
+      p.slug,
+      `${p.images} image(s)`,
+      `${p.versions} version(s)`,
+      mb(p.size_bytes),
+      p.beyond_policy ? `${p.beyond_policy} beyond policy (${mb(p.beyond_policy_bytes)})` : '',
+      p.registry,
+    ),
+  );
+  out.push(`total ${mb(u.total_bytes)} · keeps ${u.keep} per image · measured ${u.checked_at}`);
+  if (u.error) out.push(`error: ${oneLine(u.error, 300)}`);
+  const c = u.last_cleanup;
+  if (c) {
+    out.push(
+      `last cleanup ${c.id} ${c.status} ${c.ended_at ?? c.created_at}` +
+        (c.deleted !== null ? ` · ${c.deleted} deleted, ${mb(c.freed_bytes ?? 0)} freed` : '') +
+        (c.error ? ` · ${oneLine(c.error, 200)}` : ''),
+    );
+  }
+  return out;
+}
 
 /** Default `--wait` limit of `vibem node image build`: a cold build on a small board takes tens of minutes. */
 const IMAGE_BUILD_WAIT_S = 3600;
@@ -420,6 +447,47 @@ export const nodeCommands: Command[] = [
         `${res.verdict.replace('_', ' ')}  ${res.kind} ${res.registry} as ${res.username} (${res.source} setting) ` +
           `through ${res.node_name} · ${res.image}`,
       ]);
+    },
+  },
+  {
+    path: ['registry', 'usage'],
+    summary:
+      'what the project images take in the container registry: images, versions, size and the versions beyond the cleanup policy, per project (task VM-317)',
+    options: { refresh: { type: 'boolean', description: 'measure again instead of the 5-minute cache' } },
+    async run(ctx) {
+      const res = await ctx.call('getRegistryUsage', { query: ctx.flag('refresh') ? { refresh: true } : {} });
+      ctx.print(res, () => registryUsageLines(res));
+    },
+  },
+  {
+    path: ['registry', 'cleanup'],
+    summary:
+      'delete project image versions beyond --keep per image (default 2: current + previous) as a job; fewer than 2 lists them and needs --yes (task VM-317)',
+    options: {
+      keep: { type: 'string', value: '<n>', description: 'versions to keep per image (default 2)' },
+      'dry-run': { type: 'boolean', description: 'only list what would be deleted (in the job log)' },
+      project: { type: 'string', value: '<id|slug>', description: "only this project's images" },
+      yes: { type: 'boolean', description: 'confirm deleting beyond the policy (keep < 2)' },
+      wait: { type: 'boolean', short: 'w', description: 'follow the job until it ends' },
+    },
+    async run(ctx) {
+      const keep = ctx.int('keep', { min: 0 });
+      const project = ctx.str('project');
+      const accepted = await ctx.call('cleanupRegistry', {
+        body: {
+          ...(keep !== undefined ? { keep } : {}),
+          ...(ctx.flag('dry-run') ? { dry_run: true } : {}),
+          ...(project ? { project } : {}),
+          ...(ctx.flag('yes') ? { confirm_prune: true } : {}),
+        },
+      });
+      const id = accepted.job_id;
+      if (!ctx.flag('wait')) {
+        ctx.print(accepted, () => [`${id}  queued ${accepted.job.kind} (vibem job logs ${id}; --wait to follow)`]);
+        return;
+      }
+      if (!ctx.json) ctx.out(`${id}  queued ${accepted.job.kind}`);
+      return follow(ctx, accepted.job, { timeoutS: 3600 });
     },
   },
   {

@@ -5,6 +5,7 @@ import {
   PROTOCOL_VERSION,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
+  REGISTRY_KEEP_DEFAULT,
   VERSION,
   buildOpenApi,
   ownerTimeZone,
@@ -32,6 +33,8 @@ import {
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-build.js';
+import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
+import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
 import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
@@ -311,6 +314,8 @@ export interface AppDeps {
   previewResolver?: DnsResolver;
   /** Tag lookups in the container registry (tests: a fake; task VM-279); HTTP when omitted. */
   registryTags?: RegistryTagLookup;
+  /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
+  registryCatalog?: RegistryCatalog;
   /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
   scheduler?: boolean;
   /** Directory of the built web UI served outside `/api/` (task 60); `server.ts` finds it, none in tests. */
@@ -393,6 +398,7 @@ export async function buildApp({
   nodeImageSource,
   previewResolver,
   registryTags,
+  registryCatalog,
   scheduler: schedulerEnabled = false,
   webRoot = null,
   lsRemote,
@@ -2492,6 +2498,47 @@ export async function buildApp({
           version: () => loadBuildInfo().version ?? VERSION,
         });
         registerRoute(api, routes.getNodeImages, { repos: db.repos }, () => nodeImages.status());
+        // Registry cleanup and usage (task VM-317): project images beyond current + previous, daily at 03:30.
+        const registryCleanup = new RegistryCleanup({
+          repos: db.repos,
+          registry: registryService,
+          ...(secretVault ? { vault: secretVault } : {}),
+          catalog: registryCatalog ?? httpRegistryCatalog(),
+          now,
+        });
+        registerRoute(api, routes.getRegistryUsage, { repos: db.repos }, ({ query }) =>
+          registryCleanup.usage(query.refresh === true),
+        );
+        registerRoute(api, routes.cleanupRegistry, { repos: db.repos }, ({ body, principal }) => {
+          if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+          return registryCleanup.request(jobs, body, actorOf(principal));
+        });
+        if (jobs) {
+          jobs.register(REGISTRY_CLEANUP_JOB, registryCleanup.runner());
+          const cleanupTick = () => {
+            try {
+              const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
+              const tz = ownerTimeZone(resolveConfig({ global }).config.schedule.timezone);
+              const last =
+                db.repos.jobs.list({ kind: REGISTRY_CLEANUP_JOB }).find((j) => j.created_by === 'system')?.created_at ??
+                null;
+              if (!cleanupDue(now(), tz, last) || !registryCleanup.anyConfigured()) return;
+              registryCleanup.enqueue(
+                jobs,
+                { keep: REGISTRY_KEEP_DEFAULT, dry_run: false, project_id: null },
+                'system',
+              );
+            } catch (err) {
+              app.log.warn({ err }, 'scheduled registry cleanup failed');
+            }
+          };
+          let cleanupTimer: NodeJS.Timeout | undefined;
+          app.addHook('onReady', async () => {
+            cleanupTimer = setInterval(cleanupTick, 5 * 60_000);
+            cleanupTimer.unref();
+          });
+          app.addHook('onClose', async () => clearInterval(cleanupTimer));
+        }
         if (nodeService) {
           // Node image build job (task VM-277): build on a node, push to the registry.
           const sourceTarball = () => nodeSourceTarball(process.env);

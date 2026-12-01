@@ -3055,4 +3055,16 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   only inside the session env of a deployment, as the node-only `VIBEM_REGISTRY_AUTH` (JSON; protocol 31: such nodes
   strip it before any container starts and log in themselves with a throwaway Docker config, password on stdin). Kind
   `none`, an incomplete setting or a missing secret hand nothing over: every node keeps the images it builds.
-- The node image per architecture (VM-207) and the cleanup job and usage (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
+- **Cleanup and usage** (task VM-317, backend of VM-209): the master reads every project's effective registry over the
+  OCI distribution API (`/v2/_catalog`, `/tags/list`, manifests, the config blob's `created`; bearer-token or Basic auth
+  with the write token, which stays on the master) — registry-agnostic, as the built-in registry (VM-292) becomes the
+  default. A project owns the repositories `<ns>/<slug>-*` (the longest matching slug wins; `vibemachine`,
+  `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
+  digest and sorted newest first by `created`. The policy keeps current + previous per image: job `registry.cleanup`
+  (daily at 03:30 owner time zone while a registry is configured; `POST /registry/cleanup`, `vibem registry cleanup`)
+  deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. Keeping fewer (keep < 2)
+  removes the version a rollback would use, so the master answers 409 `confirmation_required` with the preview until
+  the request carries `confirm_prune` (owner; controllers need the destructive-call approval). `GET /registry/usage`
+  sums images, versions and bytes per project (cached 5 min). UI (Settings › Registry › Usage and cleanup, the Prune
+  dialog): VM-318.
+- The node image per architecture (VM-207) builds on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).

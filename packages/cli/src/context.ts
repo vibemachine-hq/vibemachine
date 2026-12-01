@@ -237,6 +237,18 @@ export function describeError(err: ApiError): string[] {
     if (err.code === 'version_conflict' && current && typeof current === 'object' && 'version' in current) {
       lines.push(`  current version: ${String(current.version)} (retry with --if-version ${String(current.version)})`);
     }
+    // A registry prune beyond the policy (task VM-317): the preview, then the flag that confirms it.
+    const pv = details as { reason?: unknown; preview?: unknown };
+    if (pv.reason === 'confirmation_required') {
+      for (const v of (Array.isArray(pv.preview) ? pv.preview : []).slice(0, 20) as {
+        repository?: string;
+        digest?: string;
+        tags?: string[];
+      }[]) {
+        lines.push(`  ${v.repository ?? ''}@${String(v.digest ?? '').slice(0, 19)}  ${(v.tags ?? []).join(', ')}`);
+      }
+      lines.push('  hint: add --yes to delete them');
+    }
     // Only the node's allocatable resources are taken (task VM-177): the owner may start it anyway.
     const d = details as { forceable?: unknown; force_node?: unknown };
     if (d.forceable === true) {
