@@ -2,7 +2,16 @@
 import type { RunActivityView, RunBackgroundTask } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BackgroundList, duration, inText, runningFor, WaitingChip, WaitingLine, waitingText } from './activity.js';
+import {
+  ActivityButton,
+  BackgroundList,
+  duration,
+  inText,
+  runningFor,
+  WaitingChip,
+  WaitingLine,
+  waitingText,
+} from './activity.js';
 import { clock } from './format.js';
 
 const NOW = Date.parse('2026-12-01T18:00:00Z');
@@ -85,5 +94,18 @@ describe('run activity (VM-242)', () => {
     expect(list).toContain('scripts/gate.sh &gt; /tmp/gate.log 2&gt;&amp;1');
     expect(list).toContain('8m00s');
     expect(list).toContain('lint');
+  });
+
+  it('status bar control: wake time and running count while waiting, Background (n) while working, else nothing', () => {
+    const wait = activity({ waiting: true, wake: { at: iso(25), reason: 'r' }, background: [task({})] });
+    const html = renderToString(<ActivityButton activity={wait} />);
+    expect(html).toContain('data-testid="session-activity"');
+    expect(html).toMatch(/aria-label="Background tasks: 1 running · waiting · wakes at \d\d:\d\d/);
+    expect(html).toContain(clock(iso(25)));
+    const working = renderToString(<ActivityButton activity={activity({ background: [task({})] })} />);
+    expect(working).toContain('Background');
+    expect(working).toContain('(1)');
+    expect(renderToString(<ActivityButton activity={activity({})} />)).toBe('');
+    expect(renderToString(<ActivityButton activity={undefined} />)).toBe('');
   });
 });

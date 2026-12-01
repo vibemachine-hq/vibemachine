@@ -134,10 +134,12 @@ export function BackgroundList({ tasks, now }: { tasks: readonly RunBackgroundTa
 }
 
 /**
- * "Background (n)" for a status bar: n = tasks still running; opens a popover with the list (anchored to the nearest
- * positioned ancestor, like the Compact popover). Nothing when the session never started one.
+ * The session's activity in a status bar, one control (task VM-242): while it waits, the wake time ("wakes 18:05") and
+ * the number of running background tasks; while it works with background tasks, "Background (n)". Opens a popover
+ * with the waiting line and the list (anchored to the nearest positioned ancestor, like the Compact popover). Nothing
+ * when the session neither waits nor started background work.
  */
-export function BackgroundButton({ activity }: { activity: RunActivityView | undefined }) {
+export function ActivityButton({ activity }: { activity: RunActivityView | undefined }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const now = useNow();
@@ -155,29 +157,56 @@ export function BackgroundButton({ activity }: { activity: RunActivityView | und
       window.removeEventListener('keydown', close);
     };
   }, [open]);
-  if (!activity || activity.background.length === 0) return null;
+  if (!activity || (!activity.waiting && activity.background.length === 0)) return null;
   const running = activity.background.filter(isOpen).length;
+  const waiting = waitingText(activity, now);
+  const full = waiting ? `${waiting}${activity.wake?.reason ? ` — ${activity.wake.reason}` : ''}` : null;
+  const label = `Background tasks: ${running} running${full ? ` · ${full}` : ''}`;
   return (
     <div ref={root} className="shrink-0">
       <button
         type="button"
+        data-testid="session-activity"
         aria-expanded={open}
-        aria-label={`Background tasks: ${running} running`}
-        title="Background tasks of this session"
+        aria-label={label}
+        title={full ?? 'Background tasks of this session'}
         onClick={() => setOpen(!open)}
-        className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-[12px] max-md:h-11 ${
-          running ? 'border-blue/50 text-blue' : 'border-bd text-tx2'
-        } hover:bg-s2`}
+        className={`inline-flex h-7 items-center gap-0.5 rounded-md border px-1 text-[11px] hover:bg-s2 max-md:h-9 @xl:gap-1 @xl:px-1.5 ${
+          waiting ? 'border-yellow/50 text-yellow' : running ? 'border-blue/50 text-blue' : 'border-bd text-tx2'
+        }`}
       >
-        <Layers size={13} aria-hidden="true" />
-        <span className="hidden @xl:inline">Background</span>
-        <span className="font-mono">{`(${running})`}</span>
+        {waiting ? (
+          <>
+            <AlarmClock size={13} aria-hidden="true" />
+            <span className="font-mono">
+              {activity.wake ? (
+                <>
+                  <span className="hidden @xl:inline">wakes </span>
+                  {clock(activity.wake.at)}
+                </>
+              ) : (
+                'waiting'
+              )}
+            </span>
+            {activity.wake ? (
+              <span className="hidden text-tx3 @xl:inline">{`(${inText(activity.wake.at, now)})`}</span>
+            ) : null}
+          </>
+        ) : (
+          <span className="hidden text-[12px] @xl:inline">Background</span>
+        )}
+        {activity.background.length ? (
+          <span className="inline-flex items-center gap-0.5 font-mono">
+            <Layers size={12} aria-hidden="true" />
+            {waiting ? running : `(${running})`}
+          </span>
+        ) : null}
       </button>
       {open ? (
         <div
           role="dialog"
           aria-label="Background tasks"
-          className="absolute top-full right-2 z-30 mt-1 flex max-h-80 w-96 max-w-[calc(100%-1rem)] flex-col gap-1 overflow-y-auto rounded-lg border border-bd bg-s1 p-3 shadow-xl"
+          className="absolute top-full left-2 z-30 mt-1 flex max-h-80 w-96 max-w-[calc(100%-1rem)] flex-col gap-1 overflow-y-auto rounded-lg border border-bd bg-s1 p-3 shadow-xl"
         >
           <WaitingLine activity={activity} now={now} />
           <BackgroundList tasks={activity.background} now={now} />

@@ -2151,7 +2151,14 @@ The owner can see **everything a run has started right now** and control it by h
   tasks (open first, then the 10 most recently finished), the wake-up (`at` = the call's time + delay; cleared when the
   next turn starts) and `waiting` (the turn ended and a wake-up or an open background task is pending) — in the monitor's
   `agent` and, without asking the node, `GET /runs/:id/activity` (any run; run tokens: their own). CLI (VM-241) and web
-  UI (VM-242) show them.
+  UI (VM-242) show them. Web (VM-242): the run page's header has "Waiting · wakes at HH:MM (in N min) · background: …
+  — reason" and a collapsible *Background tasks* list (status, description, command, running time, completion
+  summary; open while one runs); the runs list puts a "wakes HH:MM" chip next to a live run's status (the full line is
+  its tooltip); the controller/chat status bar has one control — while waiting the wake time and the running count
+  (the "running" pill gives way on narrow cards), while working with background tasks "Background (n)" — that opens
+  the same list. The transcript shows a background task's completion where it arrived (status, exit code, its
+  description and command, the summary) and each wake-up ("Wake-up scheduled · in 25 min (18:05) — reason" /
+  cancelled). The activity is polled every 15 s while the run is live.
   Not yet: pushing snapshots as live events (the UI polls; M4), browser sessions (§14.1), open files and disk written
   per process.
 - Implemented (task 184, manual control): `POST /runs/:id/control` (owner + controllers) → node protocol 12

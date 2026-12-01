@@ -199,6 +199,167 @@ test('run header: limit fixed at start, deadline and config drift (task VM-171)'
   await header.screenshot({ path: join(SHOTS, info.project.name, 'run-limit-drift-header.png') });
 });
 
+test('background tasks and wake-ups: waiting run page and runs list, status bar Background list, inline completion (VM-242)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const now = Date.now();
+  const at = (min: number) => new Date(now + min * 60_000).toISOString();
+  const bg = (over: Record<string, unknown>) => ({
+    id: 'toolu_01Gate',
+    task_id: 'bzr7ncchj',
+    tool: 'Bash',
+    description: 'Run the full quality gate',
+    command: 'scripts/gate.sh > /tmp/gate.log 2>&1',
+    status: 'running',
+    started_at: at(-9),
+    ended_at: null,
+    exit_code: null,
+    output_path: '/tmp/claude-1000/tasks/bzr7ncchj.output',
+    summary: null,
+    ...over,
+  });
+  const background = [
+    bg({}),
+    bg({
+      id: 'toolu_02Lint',
+      task_id: 'k2m9',
+      description: 'Lint the changed files — проверка «длинного» описания задачи в фоне',
+      command: 'pnpm exec eslint packages/web/src packages/master/src --max-warnings 0',
+      status: 'failed',
+      started_at: at(-14),
+      ended_at: at(-12),
+      exit_code: 1,
+      summary: 'Background command "Lint the changed files" failed with exit code 1',
+    }),
+  ];
+  const activity = (runId: string, status: string) => ({
+    run_id: runId,
+    status,
+    last_tool: { name: 'ScheduleWakeup', at: at(-2) },
+    subagent_calls: 0,
+    last_event_at: at(-2),
+    background,
+    wake: { at: at(23), reason: 'check the gate result and fix what failed' },
+    waiting: true,
+    turn_ended: true,
+  });
+  await page.route('**/api/v1/runs/*/activity', async (r) => {
+    const id = new URL(r.request().url()).pathname.split('/').at(-2)!;
+    await r.fulfill({ json: activity(id, 'running') });
+  });
+
+  // Run page of a running run: the waiting line with its reason and the background list (open while one runs).
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { status: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const live = runs.find((r) => r.status === 'running')!;
+  await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+  await settle(page);
+  const block = page.getByTestId('run-activity');
+  await expect(block.getByTestId('run-waiting')).toContainText(/Waiting · wakes at \d\d:\d\d \(in 2[23] min\)/);
+  await expect(block).toContainText('check the gate result and fix what failed');
+  await expect(block).toContainText('1 running · 1 finished');
+  await expect(block.getByRole('list', { name: 'Background tasks' })).toContainText('failed · exit 1');
+  await check(page, w, info, 'run-waiting');
+
+  // Runs list: the waiting chip next to the status.
+  await page.goto(`${base()}/projects/shop/runs`);
+  await settle(page);
+  const chip = page.locator('[data-testid="waiting-chip"]:visible').first();
+  await expect(chip).toBeVisible();
+  await expect(chip).toHaveAttribute('aria-label', /wakes at .* — check the gate/);
+  await check(page, w, info, 'runs-waiting');
+
+  // Global controller: the status bar's chip and Background (1) list; the completion and wake-up in the transcript.
+  const global = await api<Item>(page, '/controller');
+  const t = (s: number) => new Date(now - 15 * 60_000 + s * 1000).toISOString();
+  const entries = [
+    { seq: 1, at: t(0), events: [{ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' }] },
+    {
+      seq: 2,
+      at: t(1),
+      events: [
+        {
+          kind: 'tool',
+          name: 'Bash',
+          input: {
+            command: 'pnpm exec eslint packages/web/src packages/master/src --max-warnings 0',
+            run_in_background: true,
+          },
+        },
+        {
+          kind: 'background_task',
+          id: 'toolu_02Lint',
+          status: 'started',
+          tool: 'Bash',
+          description: 'Lint the changed files — проверка «длинного» описания задачи в фоне',
+          command: 'pnpm exec eslint packages/web/src packages/master/src --max-warnings 0',
+        },
+      ],
+    },
+    { seq: 3, at: t(2), events: [{ kind: 'text', text: 'Lint runs in the background; starting the gate as well.' }] },
+    {
+      seq: 4,
+      at: t(120),
+      events: [
+        {
+          kind: 'background_task',
+          id: 'toolu_02Lint',
+          status: 'failed',
+          exitCode: 1,
+          summary: 'Background command "Lint the changed files" failed with exit code 1',
+        },
+      ],
+    },
+    {
+      seq: 5,
+      at: t(121),
+      events: [{ kind: 'text', text: 'Lint failed; the gate is still running. I check back later.' }],
+    },
+    {
+      seq: 6,
+      at: t(780),
+      events: [{ kind: 'wakeup_scheduled', delaySeconds: 1500, reason: 'check the gate result and fix what failed' }],
+    },
+    { seq: 7, at: t(781), events: [{ kind: 'result', ok: true }] },
+  ];
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    await r.fulfill({
+      json: {
+        run_id: global.id,
+        format: 'normalized',
+        items: entries.filter((e) => e.seq > after),
+        last_seq: 7,
+        next_after_seq: null,
+      },
+    });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const bar = page.getByTestId('chat-status-bar');
+  const control = bar.getByTestId('session-activity');
+  await expect(control).toContainText(/\d\d:\d\d/);
+  // Fully in view on a phone too (the status bar's left group clips what does not fit).
+  const [box, group] = await Promise.all([
+    control.boundingBox(),
+    control.evaluate((el) => el.closest('.overflow-hidden')!.getBoundingClientRect().toJSON() as DOMRect),
+  ]);
+  expect(box!.x + box!.width, 'activity control not clipped').toBeLessThanOrEqual(group.x + group.width + 1);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(transcript.getByTestId('background-done')).toContainText('background failed · exit 1');
+  await expect(transcript.getByTestId('background-done')).toContainText('Lint the changed files');
+  await expect(transcript).toContainText('Wake-up scheduled · in 25 min');
+  expect(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth + 1), 'bar fits its width').toBe(true);
+  await bar.getByRole('button', { name: /^Background tasks: 1 running · waiting · wakes at/ }).click();
+  const list = page.getByRole('dialog', { name: 'Background tasks' });
+  await expect(list).toContainText('Run the full quality gate');
+  await expect(list).toContainText('failed · exit 1');
+  await check(page, w, info, 'chat-background');
+  await page.keyboard.press('Escape');
+  await expect(list).toBeHidden();
+});
+
 test('tool call groups: collapsed rows with counts, failed group open, expand all remembered (VM-51)', async ({
   page,
 }, info) => {

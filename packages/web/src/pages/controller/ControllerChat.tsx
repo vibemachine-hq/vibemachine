@@ -34,7 +34,7 @@ import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
-import { BackgroundButton, useRunActivity, WaitingChip } from '../../ui/activity.js';
+import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 
 export interface ControllerChatProps {
   /**
@@ -407,14 +407,19 @@ export function ControllerChat({
             </span>
             {run ? (
               <>
-                <span title={hint} className="inline-flex shrink-0 cursor-help">
+                {/* While the session waits, its activity control says more than "running": the pill gives way on
+                    narrow cards (task VM-242). */}
+                <span
+                  title={hint}
+                  className={`${activity?.waiting ? 'hidden @xl:inline-flex' : 'inline-flex'} shrink-0 cursor-help`}
+                >
                   <StatusPill status={run.status} />
                 </span>
+                {open ? <ActivityButton activity={activity} /> : null}
                 {compaction?.pendingSince && open ? (
                   <LiveStep label="Compacting context…" elapsed={compactingFor} />
                 ) : null}
                 {nodeDown ? <Pill tone="red">node offline</Pill> : null}
-                <WaitingChip activity={activity} />
                 {open && (used > 0 || meter.window || meter.threshold) ? (
                   <ContextMeter
                     used={used}
@@ -437,7 +442,6 @@ export function ControllerChat({
             {hint}
           </span>
           <div ref={setToolbarIn} className="flex shrink-0 items-center" />
-          {open ? <BackgroundButton activity={activity} /> : null}
           {compact && open ? (
             <CompactButton
               enabled={canCompact}
