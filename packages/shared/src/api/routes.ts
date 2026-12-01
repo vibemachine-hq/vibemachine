@@ -51,7 +51,7 @@ import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
-import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
+import { Deployment, DeployRequest, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
 import {
@@ -2454,10 +2454,12 @@ export const routes = defineRoutes({
     path: '/environments/:id/deploy',
     summary:
       "Deploy now: queued as job `deployment` (gate `approval`: waits for the owner's approval item first). 409 while " +
-      'another deployment of the environment is pending, queued or running',
+      'another deployment of the environment is pending, queued or running. `source` (VM-255): a branch, a tag, ' +
+      'commits per repo or a previous deployment (its recorded commits); default the merge branch heads',
     tags: ['environments'],
     scopes: [O, C],
     params: z.object({ id: Ulid }),
+    body: DeployRequest,
     response: Deployment,
     status: 202,
   },

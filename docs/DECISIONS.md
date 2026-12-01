@@ -1735,3 +1735,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   target's `image_repos`, which takes `repo:prefix*` (dev: `vibemachine:deploy-*`, `vibemachine-run:dev-*`). The proxy
   still protects against mistakes, not against the deployed build: dev's master gets the host Docker socket by design,
   so the trust boundary for dev deploys stays the owner's target file plus the deploy gate (`--gate approval`).
+- **2026-12-01 — A deploy source is per project, resolved by the node (task VM-255).** Projects have several repos
+  (VibeMachine: the code repo and the internal one), but tags and release branches usually live in one of them. A
+  branch or tag source therefore applies to every repo that has it and leaves the others at their merge branch (said
+  at the top of the job output); only when no repo has it does the deployment fail. Commits are pinned per repo, and
+  a previous deployment is re-deployed by its recorded commits, so rollback and promotion (VM-256, phase 3) build on
+  the same path. The node resolves refs because it already holds the mirrors and the credentials; the master checks
+  only what it knows (repo names, the referenced deployment). `script.run.checkout` raised the protocol to 32 and a
+  deployment with a source refuses older nodes: they would ignore the field and deploy the heads.

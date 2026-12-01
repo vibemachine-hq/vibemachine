@@ -170,11 +170,23 @@ export interface PrepareInput {
   /** The run's container runs as root (config `run_as: root`, task 139): the session stays node-owned. */
   asRoot?: boolean;
   /**
+   * Start the session repos elsewhere than the merge branch heads (a deployment's source, VM-255): a branch or tag
+   * (repos that have it; the others start at their merge branch with a warning; none has it → GitError) or commits
+   * per repo name (each must exist: fetched by id once if the mirror lacks it, else GitError). Fresh sessions only.
+   */
+  start?: SessionStart;
+  /**
    * Git provider origin the run's own credentials (`VIBEM_GIT_TOKEN` in its env) are valid for; defaults to
    * `credentials.origin`. The session credential helper answers only for allowed remotes of this origin.
    */
   gitOrigin?: string;
 }
+
+/** Where session repos start instead of their merge branch heads (VM-255). */
+export type SessionStart = { branch: string } | { tag: string } | { commits: Readonly<Record<string, string>> };
+
+const START_REF = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
+const START_SHA = /^[0-9a-f]{7,64}$/;
 
 export interface PreparedRepo {
   name: string;
@@ -407,6 +419,10 @@ export class WorkspaceManager {
     const prepared: PreparedRepo[] = [];
     const mirrors: string[] = [];
     const warnings: string[] = [];
+    const start = input.start;
+    if (start) checkStart(start, repos);
+    /** Repos that had the start branch/tag (VM-255). */
+    const startHits: string[] = [];
     for (const repo of repos) {
       const own = input.remoteCredentials?.[repo.name];
       const mirror = this.mirrorDir(input.projectSlug, repo.name);
@@ -420,7 +436,20 @@ export class WorkspaceManager {
         !reference && !repo.readonly && repo.push_allow.includes('origin') && !repo.push_deny.includes('origin');
       // The session repo belongs to the run once it started: the node only trusts its own state file.
       const kept = state?.repos.find((r) => r.name === repo.name);
-      const base = kept ? kept.base : await this.createSessionRepo(mirror, dir, repo, input.branch, pushAllowed);
+      let at: string | undefined;
+      if (!kept && start) {
+        at = await this.withMirror(mirror, () =>
+          this.resolveStart(mirror, repo, start, own ? { ...credentialEnv(own), ...ssh } : env),
+        );
+        if (at) {
+          if (!('commits' in start)) startHits.push(repo.name);
+        } else if (!('commits' in start) && repo.role !== 'reference') {
+          warnings.push(
+            `${repo.name}: no ${'branch' in start ? `branch ${start.branch}` : `tag ${start.tag}`}; it starts at ${repo.merge_to}`,
+          );
+        }
+      }
+      const base = kept ? kept.base : await this.createSessionRepo(mirror, dir, repo, input.branch, pushAllowed, at);
       const missing = base === null || kept?.missing === true;
       if (missing) {
         warnings.push(
@@ -441,6 +470,12 @@ export class WorkspaceManager {
         pushAllowed,
         ...(missing ? { missing: true } : {}),
       });
+    }
+    if (start && !('commits' in start) && !state && startHits.length === 0) {
+      const what = 'branch' in start ? `branch ${start.branch}` : `tag ${start.tag}`;
+      throw new GitError(
+        `${what} was not found in any of the project's repos (${repos.map((r) => r.name).join(', ')})`,
+      );
     }
     if (!state) {
       // Nested repos must not show up as untracked embedded repos in the workspace repo; generated rule files that
@@ -577,12 +612,14 @@ export class WorkspaceManager {
     repo: WorkspaceRepo,
     branch: string,
     pushAllowed: boolean,
+    /** A commit to start at instead (a deployment's source, VM-255). */
+    at?: string,
   ): Promise<string | null> {
     const reference = repo.role === 'reference';
     // An existing session branch in the mirror (pushed by an earlier session) is continued.
-    const existing = reference ? '' : await this.revParse(mirror, `refs/heads/${branch}`);
+    const existing = reference || at ? '' : await this.revParse(mirror, `refs/heads/${branch}`);
     const startRef = reference ? `refs/remotes/origin/${repo.default_branch}` : `refs/remotes/origin/${repo.merge_to}`;
-    const start = existing || (await this.revParse(mirror, startRef));
+    const start = at || existing || (await this.revParse(mirror, startRef));
     await mkdir(dir, { recursive: true });
     if (!start && reference) return null;
     await this.run(['init', '--quiet', '-b', reference ? 'vibem-detached' : branch, dir]);
@@ -602,6 +639,52 @@ export class WorkspaceManager {
     if (reference) await this.run(['-C', dir, 'checkout', '--quiet', '--detach', start]);
     else if (start) await this.run(['-C', dir, 'reset', '--quiet', '--hard', start]);
     return start;
+  }
+
+  /**
+   * The commit a repo starts at for a session start (VM-255), or undefined when the repo has no such branch/tag (or
+   * is not named in `commits`). Tags are fetched by name (auto-following misses tags off the branches); a commit the
+   * mirror lacks is fetched by id once. A named commit that cannot be found is a GitError. Callers hold the mirror lock.
+   */
+  private async resolveStart(
+    mirror: string,
+    repo: WorkspaceRepo,
+    start: SessionStart,
+    env: Record<string, string>,
+  ): Promise<string | undefined> {
+    const fetch = (refspec: string) =>
+      this.run(
+        [
+          ...this.remoteArgs(repo, env),
+          ...(env.VIBEM_GIT_TOKEN && env.VIBEM_GIT_ORIGIN ? credentialArgsFromEnv(env.VIBEM_GIT_ORIGIN) : []),
+          '-C',
+          mirror,
+          'fetch',
+          '--quiet',
+          '--no-write-fetch-head',
+          'origin',
+          refspec,
+        ],
+        { env },
+      ).then(
+        () => true,
+        () => false,
+      );
+    if ('branch' in start) return (await this.revParse(mirror, `refs/remotes/origin/${start.branch}`)) || undefined;
+    if ('tag' in start) {
+      await fetch(`+refs/tags/${start.tag}:refs/tags/${start.tag}`);
+      return (await this.revParse(mirror, `refs/tags/${start.tag}`)) || undefined;
+    }
+    const sha = start.commits[repo.name];
+    if (!sha) return undefined;
+    let found = await this.revParse(mirror, sha);
+    if (!found && /^[0-9a-f]{40,64}$/.test(sha)) {
+      // Not on any branch the mirror tracks (e.g. a deleted branch): servers that allow it hand it out by id.
+      await fetch(sha);
+      found = await this.revParse(mirror, sha);
+    }
+    if (!found) throw new GitError(`${repo.name}: commit ${sha} was not found (fetched ${repo.remote})`);
+    return found;
   }
 
   private async revParse(repoDir: string, ref: string): Promise<string> {
@@ -914,6 +997,19 @@ export class WorkspaceManager {
     await this.run(['-C', mirror, 'config', 'gc.pruneExpire', 'never']);
     return mirror;
   }
+}
+
+/** A session start names only safe refs, commit ids and the session's repos (VM-255). */
+function checkStart(start: SessionStart, repos: readonly WorkspaceRepo[]): void {
+  if ('commits' in start) {
+    for (const [name, sha] of Object.entries(start.commits)) {
+      if (!repos.some((r) => r.name === name)) throw new GitError(`commit for unknown repo ${name}`);
+      if (!START_SHA.test(sha)) throw new GitError(`invalid commit id for ${name}`);
+    }
+    return;
+  }
+  const ref = 'branch' in start ? start.branch : start.tag;
+  if (!START_REF.test(ref) || ref.includes('..') || ref.endsWith('.lock')) throw new GitError(`invalid ref ${ref}`);
 }
 
 function deadPushUrl(repoName: string): string {

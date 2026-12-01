@@ -8,11 +8,13 @@
  */
 import type {
   Deployment,
+  DeploySource,
   Environment,
   EnvironmentCreate,
   EnvironmentPatch,
   InboxItem,
   JsonObject,
+  ScriptCheckout,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
@@ -35,7 +37,15 @@ const ACTIVE: Deployment['status'][] = ['pending_approval', 'queued', 'running']
 export interface DeployExecutor {
   execute(
     ctx: JobContext,
-    params: { project_id: string; command: string; timeout_s: number; memory_mb: number; deploy_target?: string },
+    params: {
+      project_id: string;
+      command: string;
+      timeout_s: number;
+      memory_mb: number;
+      deploy_target?: string;
+      /** What to check out instead of the merge branch heads (VM-255). */
+      checkout?: ScriptCheckout;
+    },
     /** What runs, for error messages (task 431). */
     what?: string,
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }>;
@@ -43,7 +53,7 @@ export interface DeployExecutor {
 
 export interface DeploymentServiceDeps {
   repos: Pick<Repositories, 'environments' | 'projects'> &
-    Partial<Pick<Repositories, 'automations' | 'schedules' | 'events'>>;
+    Partial<Pick<Repositories, 'automations' | 'schedules' | 'events' | 'repos'>>;
   /** One SQLite transaction for a rename and the references it moves (default: runs `fn` as is). */
   transaction?: <T>(fn: () => T) => T;
   jobs: Pick<JobService, 'enqueue'>;
@@ -65,6 +75,18 @@ export interface DeploymentServiceDeps {
   fetch?: typeof fetch;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+}
+
+/** A deploy source in words (approval items, job logs; VM-255). */
+export function describeSource(source: DeploySource | null | undefined): string {
+  if (!source) return "what is on the repos' merge branches when you approve";
+  if ('branch' in source) return `the head of branch ${source.branch} (repos without it: their merge branch)`;
+  if ('tag' in source) return `tag ${source.tag} (repos without it: their merge branch)`;
+  if ('commit' in source) {
+    const pins = Object.entries(source.commit).map(([repo, sha]) => `${repo} at ${sha.slice(0, 12)}`);
+    return `${pins.join(', ')} (other repos: their merge branch)`;
+  }
+  return `exactly the commits of deployment ${source.deployment}`;
 }
 
 /** Key of an environment's "deployment failed" health item (task VM-166). */
@@ -221,8 +243,14 @@ export class DeploymentService {
     return this.deploy(env.id, actor);
   }
 
-  deploy(environmentId: string, actor: string): Deployment {
+  /**
+   * Deploys an environment: what the merge branch heads hold, or `source` (VM-255) — checked here (a commit's repo
+   * must be the project's, a previous deployment must be the project's and have recorded commits), so a bad request
+   * fails before an approval is asked for.
+   */
+  deploy(environmentId: string, actor: string, source?: DeploySource): Deployment {
     const env = this.get(environmentId);
+    if (source) this.checkoutOf(env.project_id, source);
     const busy = this.deps.repos.environments.deployments({ environment_id: env.id, status: ACTIVE })[0];
     if (busy) {
       throw HttpError.conflict(`environment ${env.name} has a deployment ${busy.status.replace('_', ' ')}`, {
@@ -237,6 +265,7 @@ export class DeploymentService {
       environment: env.name,
       status: env.gate === 'approval' ? 'pending_approval' : 'queued',
       triggered_by: actor,
+      source: source ?? null,
     });
     if (env.gate === 'approval') {
       const itemId = this.deps.askApproval({
@@ -246,7 +275,7 @@ export class DeploymentService {
           `${actor} asks to deploy ${project.slug} to the gated environment \`${env.name}\`` +
           `${env.url ? ` (${env.url})` : ''}: \`${env.deploy.command}\` in a fresh checkout of the project's repos` +
           `${env.deploy.target ? ` on a node with deploy target \`${env.deploy.target}\`` : ''}. ` +
-          `Approve to deploy what is on the repos' merge branches when you approve; reject to cancel. ` +
+          `Approve to deploy ${describeSource(source)}; reject to cancel. ` +
           `(deployment ${d.id})`,
       });
       d = this.deps.repos.environments.updateDeployment(d.id, { inbox_item_id: itemId })!;
@@ -254,6 +283,34 @@ export class DeploymentService {
       return d;
     }
     return this.enqueue(d, actor);
+  }
+
+  /** What the node checks out for a source (VM-255); a source that cannot be deployed is an HTTP error. */
+  private checkoutOf(projectId: string, source: DeploySource): ScriptCheckout {
+    if ('branch' in source) return { branch: source.branch };
+    if ('tag' in source) return { tag: source.tag };
+    if ('commit' in source) {
+      const names = this.deps.repos.repos?.list(projectId).map((r) => r.name);
+      const unknown = names ? Object.keys(source.commit).filter((n) => !names.includes(n)) : [];
+      if (unknown.length) {
+        throw HttpError.badRequest(
+          `the project has no repo ${unknown.join(', ')} (repos: ${names!.join(', ') || 'none'})`,
+          { reason: 'unknown_repo' },
+        );
+      }
+      return { commits: { ...source.commit } };
+    }
+    const prev = this.deps.repos.environments.deployment(source.deployment);
+    if (!prev || prev.project_id !== projectId) {
+      throw HttpError.notFound(`deployment ${source.deployment} not found in this project`);
+    }
+    if (!Object.keys(prev.commits).length) {
+      throw HttpError.conflict(
+        `deployment ${prev.id} (${prev.environment}, ${prev.status}) recorded no commits: it never checked out`,
+        { reason: 'no_commits', deployment_id: prev.id },
+      );
+    }
+    return { commits: { ...prev.commits } };
   }
 
   private enqueue(d: Deployment, actor: string): Deployment {
@@ -312,6 +369,9 @@ export class DeploymentService {
       this.deps.repos.environments.updateDeployment(d.id, { status: 'running', started_at: this.iso() });
       try {
         if (!this.deps.executor) throw new Error('this master cannot run deploy actions (no nodes)');
+        // A source still has to hold (e.g. the deployment it re-deploys went with its environment meanwhile).
+        const checkout = d.source ? this.checkoutOf(d.project_id, d.source) : undefined;
+        if (d.source) ctx.log(`source: ${describeSource(d.source)}`);
         const res = await this.deps.executor.execute(
           ctx,
           {
@@ -321,6 +381,7 @@ export class DeploymentService {
             memory_mb: env.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
             // A node deploy target (task VM-231): only a node that declares it runs the deployment.
             ...(env.deploy.target ? { deploy_target: env.deploy.target } : {}),
+            ...(checkout ? { checkout } : {}),
           },
           'deployments',
         );

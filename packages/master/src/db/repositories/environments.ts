@@ -1,4 +1,4 @@
-import type { DeployAction, Deployment, DeploymentStatus, Environment, HealthCheck } from '@vibem/shared';
+import type { DeployAction, Deployment, DeploymentStatus, DeploySource, Environment, HealthCheck } from '@vibem/shared';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { deployments, environments } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
@@ -20,6 +20,8 @@ export interface DeploymentInput {
   environment: string;
   status: DeploymentStatus;
   triggered_by: string;
+  /** What to deploy (VM-255); absent = the merge branch heads. */
+  source?: DeploySource | null;
 }
 
 export type DeploymentUpdate = Partial<
@@ -90,6 +92,7 @@ export function environmentRepository({ db, newId, now }: RepoContext) {
         .values({
           id: newId(),
           ...input,
+          source: input.source ?? null,
           commits: {},
           job_id: null,
           inbox_item_id: null,

@@ -192,7 +192,8 @@ describe('deploy targets from the hello (task VM-231)', () => {
       capabilities: { deploy_targets: ['dev'] },
     });
     await flush();
-    expect(svc.protocolOf(node.id)).toBe(30);
+    // Protocol 30 predates deploy targets; since 32 (VM-255) the master no longer even accepts it (N-1 only).
+    expect(svc.protocolOf(node.id)).toBeNull();
     expect(svc.deployTargetsOf(node.id)).toEqual([]);
   });
 });

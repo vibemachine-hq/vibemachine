@@ -65,6 +65,35 @@ describe('vibem env / deploy', () => {
     expect((await vibem(['env', 'rm', 'prod'])).out).toEqual(['removed prod']);
   });
 
+  it('deploy --branch/--tag/--commit/--deployment sends the source; the listing shows it (VM-255)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'src', name: 'Src' });
+    m.db.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name: 'app',
+      role: 'workspace',
+      remote: 'http://git/app.git',
+    } as never);
+    const run = (argv: string[]) => vibem([...argv, '-p', 'src'], null);
+    expect((await run(['env', 'add', 'live', '--command', 'x', '--gate', 'approval'])).code).toBe(0);
+    const sha = 'b'.repeat(40);
+    const deployed = await run(['deploy', 'live', '--commit', sha, '--json']);
+    expect(deployed.code, deployed.err.join('\n')).toBe(0);
+    const d = JSON.parse(deployed.out.join('\n')) as { id: string; source: unknown };
+    expect(d.source).toEqual({ commit: { app: sha } });
+    expect((await run(['deployment', 'ls'])).out.join('\n')).toMatch(/live\s+pending_approval\s+.*\scommit/);
+    expect((await run(['env', 'show', 'live'])).out.join('\n')).toMatch(
+      /last deployment:\s+pending_approval .*\(commit\)/,
+    );
+    // One kind at a time; malformed commits and unknown repos are refused.
+    expect((await run(['deploy', 'live', '--tag', 'v1', '--branch', 'main'])).code).toBe(2);
+    expect((await run(['deploy', 'live', '--commit', 'nothex'])).code).toBe(2);
+    const unknown = await run(['deploy', 'live', '--commit', `lib=${sha}`]);
+    expect(unknown.err.join('\n')).toMatch(/the project has no repo lib \(repos: app\)/);
+    // The previous deployment never checked out (still pending): nothing to re-deploy.
+    expect((await run(['deploy', 'live', '--deployment', d.id])).err.join('\n')).toMatch(/recorded no commits/);
+  });
+
   it('--target names a node deploy target; set changes or clears it and keeps the rest (VM-231)', async () => {
     m.db.repos.projects.create({ slug: 'deck', name: 'Deck' });
     const run = (argv: string[]) => vibem([...argv, '-p', 'deck'], null);

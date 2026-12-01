@@ -570,7 +570,8 @@ Deploy targets of a project. `Environment {id, version, project_id, name ([a-z][
 deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024), target?
 ([a-z][a-z0-9-]{0,31}, a node deploy target, VM-231)}, health
 {url, expect_status? (200), timeout_seconds? (60)} | null, created_at, updated_at}`. `Deployment {id, project_id,
-environment_id, environment, status (pending_approval|queued|running|succeeded|failed|rejected), commits {repo: sha},
+environment_id, environment, status (pending_approval|queued|running|succeeded|failed|rejected), source (VM-255:
+{branch} | {tag} | {commit {repo: sha}} | {deployment: id} | null = the merge branch heads), commits {repo: sha},
 triggered_by, job_id, inbox_item_id, error, created_at, started_at, ended_at}`. A deployment runs as job `deployment`
 (log: `GET /jobs/:id/logs`): the command in a fresh checkout of the project's repos on a ready node of protocol ≥ 17,
 then the health check; failure → `failed` + a non-blocking inbox item. Gated: an approval item (gate `deploy`) first;
@@ -578,7 +579,13 @@ the owner's approve queues it, anything else → `rejected`. With `deploy.target
 node of protocol ≥ 31 whose hello lists the target (`capabilities.deploy_targets`, from the owner's
 `deploy-targets.json` on that node); none → `failed` with "no connected node has the deploy target <name> (ready nodes:
 …)". The node gives that container the target's scoped Docker socket (`DOCKER_HOST`, `DOCKER_BUILDKIT=0`), the
-target's env, `VIBEM_DEPLOY_TARGET` and the project's tools (docker CLI + compose from the Nix package `docker-client`). Builds, `docker
+target's env, `VIBEM_DEPLOY_TARGET` and the project's tools (docker CLI + compose from the Nix package `docker-client`). A
+`source` (VM-255) travels as `script.run.checkout` (protocol 32; a deployment with a source needs a node of protocol ≥ 32,
+an older one would deploy the heads): `{branch}` / `{tag}` — every repo that has it starts there, the others at their
+merge branch (a `vibem:` line at the top of the job output says so), none has it → `failed`; `{commit}` pins the named
+repos (abbreviated ids work when the node's mirror has the commit; a full id it lacks is fetched by id once), unknown →
+`failed` naming repo and commit; `{deployment}` re-deploys exactly the commits that deployment recorded. The
+deployment's `commits` are always what was checked out; the approval item says what will be deployed. Builds, `docker
 tag` and `rmi` reach only the target's `image_repos` tags (`repo` or `repo:prefix*`, VM-232); builds use the classic
 builder.
 | Method | Path | Scopes | CLI |
@@ -587,7 +594,7 @@ builder.
 | POST | /projects/:id/environments `EnvironmentCreate {name, deploy, url?, gate?, health?}` → 201; 409 `exists` | O | `vibem env add <name> --command <cmd> [--target t] [--url u] [--health u [--expect-status n]] [--gate approval] [--timeout min] [--memory MB] [-p p]` |
 | PATCH | /environments/:id `{name?, url?, gate?, deploy?, health?}` (If-Match). A new `name` renames it (task VM-103): 409 `exists` when the project has one by that name; deploy actions of the project's automations and schedules naming it follow in the same transaction; event `environment.renamed {environment_id, from, name}` — a former name still deploys (automation/schedule `deploy`) and resolves in the CLI with a hint, until another environment takes it | O | `vibem env set <name> [--name new] [same options; deploy fields not given are kept, `--target ""` clears it] [-p p]` |
 | DELETE | /environments/:id (with its deployments; one waiting for approval is rejected first and its inbox item resolved with a note, so it cannot be approved afterwards — task 434) | O | `vibem env rm <name> [-p p]` |
-| POST | /environments/:id/deploy → 202 `Deployment` (`queued`, or `pending_approval` with `inbox_item_id`); 409 `deployment_active` | O C | `vibem deploy <env> [-p p]` |
+| POST | /environments/:id/deploy `DeployRequest {source?}` → 202 `Deployment` (`queued`, or `pending_approval` with `inbox_item_id`); 409 `deployment_active`; source (VM-255): 400 `unknown_repo` (a commit for a repo the project lacks), 404 (a deployment not of this project), 409 `no_commits` (a deployment that never checked out) | O C | `vibem deploy <env> [--branch b \| --tag t \| --commit [repo=]sha … \| --deployment id] [-p p]` |
 | GET | /projects/:id/deployments + list conventions (filters `environment, status, created_at`), newest first | O C | `vibem deployment ls [-p p]` |
 | GET | /deployments/:id | O C | — |
 

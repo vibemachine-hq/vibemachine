@@ -101,6 +101,49 @@ export const EnvironmentPatch = named(
 );
 export type EnvironmentPatch = z.infer<typeof EnvironmentPatch>;
 
+/** A git branch or tag name a deployment may name (no option-like, path-escaping or ref-syntax names). */
+export const DeployRefName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/, 'expected a branch or tag name')
+  .refine((s) => !s.includes('..') && !s.endsWith('.lock') && !s.endsWith('/') && !s.endsWith('.'), {
+    message: 'expected a branch or tag name',
+  });
+
+/** A commit id: 7–64 hex digits (abbreviated ids work when the node's mirror has the commit). */
+export const CommitSha = z.string().regex(/^[0-9a-f]{7,64}$/, 'expected a commit id (7–64 hex digits)');
+
+/**
+ * What a deployment checks out (VM-255): a branch's head, a tag, given commits per repo, or exactly the commits a
+ * previous deployment recorded. Branch and tag: every repo that has it checks it out, the others their merge branch
+ * (none has it → the deployment fails); `commit` pins the named repos, the others stay at their merge branch head.
+ * Absent = every repo's merge branch head (the default before VM-255).
+ */
+export const DeploySource = named(
+  'DeploySource',
+  z.union([
+    z.strictObject({ branch: DeployRefName }),
+    z.strictObject({ tag: DeployRefName }),
+    z.strictObject({
+      commit: z
+        .record(z.string().min(1).max(200), CommitSha)
+        .refine((r) => Object.keys(r).length >= 1 && Object.keys(r).length <= 50, {
+          message: 'name 1–50 repos with their commits',
+        }),
+    }),
+    z.strictObject({ deployment: Ulid }),
+  ]),
+);
+export type DeploySource = z.infer<typeof DeploySource>;
+
+/** Body of `POST /environments/:id/deploy` (optional; VM-255). */
+export const DeployRequest = named(
+  'DeployRequest',
+  z.object({
+    source: DeploySource.optional(),
+  }),
+);
+export type DeployRequest = z.infer<typeof DeployRequest>;
+
 export const DEPLOYMENT_STATUSES = [
   'pending_approval',
   'queued',
@@ -121,7 +164,9 @@ export const Deployment = named(
     /** The environment's name when it was deployed. */
     environment: z.string(),
     status: DeploymentStatus,
-    /** Commit deployed per repo (the checkout's `merge_to` head). */
+    /** What was asked for (VM-255); null = the merge branch heads (also every deployment before VM-255). */
+    source: DeploySource.nullable(),
+    /** Commit deployed per repo (what the checkout started from: the source, else the `merge_to` head). */
     commits: z.record(z.string(), z.string()),
     /** Who asked: `owner`, `controller:<project>`, `automation:<id>`. */
     triggered_by: z.string(),

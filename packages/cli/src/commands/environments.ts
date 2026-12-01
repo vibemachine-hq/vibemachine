@@ -1,5 +1,12 @@
 // Environments and deployments (SPEC §17.12, API.md "Environments"; task 160).
-import type { DeployAction, Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '@vibem/shared';
+import type {
+  DeployAction,
+  Deployment,
+  DeploySource,
+  Environment,
+  EnvironmentCreate,
+  EnvironmentPatch,
+} from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
@@ -32,6 +39,15 @@ const envLine = (e: Environment): string =>
     e.deploy.command,
   );
 
+/** A deployment's source in one word (VM-255): `heads`, `branch:x`, `tag:x`, `commit`, `redeploy:<id>`. */
+export function sourceLabel(source: DeploySource | null): string {
+  if (!source) return 'heads';
+  if ('branch' in source) return `branch:${source.branch}`;
+  if ('tag' in source) return `tag:${source.tag}`;
+  if ('commit' in source) return 'commit';
+  return `redeploy:${source.deployment}`;
+}
+
 const deploymentLine = (d: Deployment): string =>
   line(
     d.id,
@@ -39,6 +55,7 @@ const deploymentLine = (d: Deployment): string =>
     d.status,
     d.created_at.replace('T', ' ').slice(0, 19),
     d.triggered_by,
+    sourceLabel(d.source ?? null),
     Object.entries(d.commits)
       .map(([repo, sha]) => `${repo}@${sha.slice(0, 8)}`)
       .join(' ') ||
@@ -58,6 +75,37 @@ async function envByName(ctx: Context, name: string): Promise<Environment> {
   }
   if (!env) throw new UsageError(`no environment ${name} in ${ctx.project()}`, ctx.command);
   return env;
+}
+
+/** `vibem deploy` source options (VM-255): at most one kind; `--commit <sha>` alone = the workspace repo. */
+async function deploySource(ctx: Context): Promise<DeploySource | undefined> {
+  const branch = ctx.str('branch');
+  const tag = ctx.str('tag');
+  const commits = ctx.strs('commit');
+  const deployment = ctx.str('deployment');
+  const given = [branch, tag, commits.length ? 'x' : undefined, deployment].filter((v) => v !== undefined);
+  if (given.length > 1) throw new UsageError('use one of --branch, --tag, --commit, --deployment', ctx.command);
+  if (branch !== undefined) return { branch };
+  if (tag !== undefined) return { tag };
+  if (deployment !== undefined) return { deployment };
+  if (!commits.length) return undefined;
+  const commit: Record<string, string> = {};
+  let workspace: string | undefined;
+  for (const raw of commits) {
+    const eq = raw.indexOf('=');
+    let repo = eq > 0 ? raw.slice(0, eq) : undefined;
+    const sha = eq > 0 ? raw.slice(eq + 1) : raw;
+    if (!/^[0-9a-f]{7,64}$/.test(sha)) throw new UsageError(`--commit ${raw}: expected [<repo>=]<sha>`, ctx.command);
+    if (!repo) {
+      workspace ??= (await ctx.call('listRepos', { params: { id: ctx.project() } })).items.find(
+        (r) => r.role === 'workspace',
+      )?.name;
+      if (!workspace) throw new UsageError('the project has no workspace repo: use --commit <repo>=<sha>', ctx.command);
+      repo = workspace;
+    }
+    commit[repo] = sha;
+  }
+  return { commit };
 }
 
 function fields(ctx: Context, create: boolean, current?: DeployAction): EnvironmentPatch {
@@ -141,7 +189,12 @@ export const environmentCommands: Command[] = [
           ['deploy', `${e.deploy.command} (timeout ${e.deploy.timeout_minutes ?? 15} min)`],
           ['target', e.deploy.target ?? '— (any node, no Docker)'],
           ['health', e.health ? `${e.health.url} → ${e.health.expect_status ?? 200}` : '—'],
-          ['last deployment', last ? `${last.status} ${last.created_at.slice(0, 19).replace('T', ' ')}` : '—'],
+          [
+            'last deployment',
+            last
+              ? `${last.status} ${last.created_at.slice(0, 19).replace('T', ' ')} (${sourceLabel(last.source ?? null)})`
+              : '—',
+          ],
           ['version', String(e.version)],
         ]),
       );
@@ -190,13 +243,37 @@ export const environmentCommands: Command[] = [
   },
   {
     path: ['deploy'],
-    options: { project: projectOpt },
-    summary: 'deploy the project to an environment (a gated one waits for your approval in the inbox)',
+    options: {
+      project: projectOpt,
+      branch: {
+        type: 'string',
+        value: '<branch>',
+        description: "deploy a branch's head (repos without it: merge branch)",
+      },
+      tag: { type: 'string', value: '<tag>', description: 'deploy a tag (repos without it: merge branch)' },
+      commit: {
+        type: 'string',
+        multiple: true,
+        value: '[<repo>=]<sha>',
+        description: 'deploy a commit; without <repo>= the workspace repo (repeatable, other repos: merge branch)',
+      },
+      deployment: {
+        type: 'string',
+        value: '<id>',
+        description: 'deploy exactly the commits a previous deployment recorded (rollback, promotion)',
+      },
+    },
+    summary:
+      'deploy the project to an environment: merge branch heads, or --branch/--tag/--commit/--deployment (a gated one waits for your approval in the inbox)',
     args: [{ name: 'env', required: true }],
     write: true,
     async run(ctx) {
+      const source = await deploySource(ctx);
       const env = await envByName(ctx, ctx.arg('env') as string);
-      const d = await ctx.call('deployEnvironment', { params: { id: env.id } });
+      const d = await ctx.call('deployEnvironment', {
+        params: { id: env.id },
+        body: source ? { source } : {},
+      });
       ctx.print(d, () => [
         d.status === 'pending_approval'
           ? `deployment ${d.id} waits for approval (inbox item ${d.inbox_item_id ?? '?'})`

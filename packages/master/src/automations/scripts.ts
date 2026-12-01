@@ -12,7 +12,7 @@
  * failure, a requeued attempt whose execution already ended does nothing, and {@link AutomationScripts.recover} fails
  * executions whose job a master restart ended.
  */
-import { JOB_TERMINAL, type JsonObject, type Node, type ScriptRunResult } from '@vibem/shared';
+import { JOB_TERMINAL, type JsonObject, type Node, type ScriptCheckout, type ScriptRunResult } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { JobContext, JobRunner } from '../jobs/index.js';
 import type { NodeService } from '../nodes/service.js';
@@ -90,14 +90,14 @@ export class AutomationScripts {
    * (task VM-231) only a node that declares that target in its hello; none → an error that names the target and the
    * nodes it looked at.
    */
-  pickNode(what = 'automation scripts', target?: string): Node {
+  pickNode(what = 'automation scripts', target?: string, minProtocol = 17): Node {
     const ready = this.deps.nodes
       .connectedNodes()
-      .filter((n) => n.status === 'ready' && (this.deps.nodes.protocolOf(n.id) ?? 0) >= 17)
+      .filter((n) => n.status === 'ready' && (this.deps.nodes.protocolOf(n.id) ?? 0) >= minProtocol)
       .sort((a, b) => a.name.localeCompare(b.name));
     if (target === undefined) {
       const node = ready[0];
-      if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol 17)`);
+      if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol ${minProtocol})`);
       return node;
     }
     const node = ready.find((n) => this.deps.nodes.deployTargetsOf?.(n.id).includes(target));
@@ -162,6 +162,11 @@ export class AutomationScripts {
     params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'> & {
       /** A deployment's node deploy target (task VM-231): only a node that has it runs the command. */
       deploy_target?: string;
+      /**
+       * What to check out instead of the merge branch heads (VM-255): needs a node of protocol 32 — an older one would
+       * ignore it and run on the heads.
+       */
+      checkout?: ScriptCheckout;
     },
     /** What runs, for messages (`deployments` for deploy actions, task 431). */
     what = 'automation scripts',
@@ -169,7 +174,7 @@ export class AutomationScripts {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
-    const node = this.pickNode(what, params.deploy_target);
+    const node = this.pickNode(what, params.deploy_target, params.checkout ? 32 : 17);
     const id = ctx.job.id;
     const tokenName = scriptGitToken(id);
     ctx.log(`$ ${params.command}`);
@@ -202,6 +207,7 @@ export class AutomationScripts {
           resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
           repos,
           ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
+          ...(params.checkout ? { checkout: params.checkout } : {}),
         }),
         ctx.signal,
       );

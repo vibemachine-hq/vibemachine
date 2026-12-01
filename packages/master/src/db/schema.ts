@@ -26,6 +26,7 @@ import type {
   PausePointTrigger,
   DeployAction,
   DeploymentStatus,
+  DeploySource,
   HealthCheck,
   AutomationWhen,
   AccountNodeState,
@@ -961,6 +962,8 @@ export const deployments = sqliteTable(
       .references(() => environments.id, { onDelete: 'cascade' }),
     environment: text('environment').notNull(),
     status: text('status').$type<DeploymentStatus>().notNull(),
+    /** What was asked for (VM-255); null = the merge branch heads. */
+    source: json<DeploySource>('source'),
     commits: json<Record<string, string>>('commits').notNull(),
     triggered_by: text('triggered_by').notNull(),
     job_id: text('job_id'),

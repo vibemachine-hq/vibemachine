@@ -938,6 +938,14 @@ export const NodeRunStartMessage = z.object({
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;
 
+/** `script.run.checkout` (protocol 32, VM-255). */
+export const ScriptCheckout = z.union([
+  z.strictObject({ branch: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/) }),
+  z.strictObject({ tag: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/) }),
+  z.strictObject({ commits: z.record(z.string().min(1).max(200), z.string().regex(/^[0-9a-f]{7,64}$/)) }),
+]);
+export type ScriptCheckout = z.infer<typeof ScriptCheckout>;
+
 /** Output a `script.run` result carries at most (the tail; task 356). */
 export const SCRIPT_OUTPUT_MAX_BYTES = 64 * 1024;
 
@@ -969,6 +977,12 @@ export const NodeScriptRunMessage = z.object({
      * profiles: the docker CLI and compose from `docker-client`). A node without the target refuses the script.
      */
     deploy_target: z.string().min(1).max(64).optional(),
+    /**
+     * What to check out instead of the merge branch heads (protocol 32, VM-255): a branch or tag (every repo that has
+     * it; the others stay at their merge branch, a warning in the output; none has it → the script fails), or commits
+     * per repo name (each must exist: the node fetches an unknown one by id once, then fails naming repo and commit).
+     */
+    checkout: ScriptCheckout.optional(),
   }),
 });
 export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;

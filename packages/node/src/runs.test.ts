@@ -2225,6 +2225,18 @@ describe('automation scripts (task 356)', () => {
     expect(res).toMatchObject({ exit_code: 0, output: 'building…\ndeployed', truncated: false, timed_out: false });
   });
 
+  it('a deployment source (VM-255): the checkout reaches the workspace; what it could not honour leads the output', async () => {
+    runtime.script({ output: ['deployed'], exitCode: 0 });
+    wsWarnings = ['code: no tag v1; it starts at main'];
+    const res = await executor.script(spec({ checkout: { tag: 'v1' } }));
+    expect(prepared[0]).toMatchObject({ start: { tag: 'v1' } });
+    expect(res.output).toBe('vibem: code: no tag v1; it starts at main\ndeployed');
+    runtime.script({ output: ['ok'], exitCode: 0 });
+    wsWarnings = undefined;
+    await executor.script(spec());
+    expect(prepared[1]).not.toHaveProperty('start');
+  });
+
   it('reports a failing exit and stops the container after its timeout', async () => {
     runtime.script({ output: ['boom'], exitCode: 3 });
     expect(await executor.script(spec())).toMatchObject({ exit_code: 3, output: 'boom', timed_out: false });

@@ -859,6 +859,8 @@ export class RunExecutor {
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
+        // A deployment's source (VM-255): exact commits, or a branch/tag in the repos that have it.
+        ...(spec.checkout ? { start: spec.checkout } : {}),
       });
       // A deployment to a node deploy target (task VM-231): the target's scoped Docker socket as the container's
       // docker.sock, its env, and the project's tools (Nix profiles: docker CLI and compose from `docker-client`).
@@ -917,6 +919,8 @@ export class RunExecutor {
         void running.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       }, spec.timeout_s * 1000);
       const tail = new OutputTail(SCRIPT_OUTPUT_MAX_BYTES);
+      // What the checkout could not honour (a repo without the deployed branch/tag, VM-255) leads the output.
+      for (const w of ws.warnings ?? []) tail.push(`vibem: ${w}`);
       for await (const line of handle.output()) tail.push(line);
       const exit = await handle.wait();
       ended = true;

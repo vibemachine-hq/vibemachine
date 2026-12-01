@@ -1946,7 +1946,12 @@ an automation action `deploy {environment}`) queues job `deployment` (one attemp
 automation script (§17.11: a fresh checkout on a node, memory-capped, nothing pushed), records the checked-out
 commit of every repo, then polls the health URL. A gated environment first opens an approval item (gate `deploy`;
 the gate-hook webhook of `deploy` is not called for it); the owner's approve queues the job, anything else ends it
-`rejected`. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
+`rejected`. *Source (VM-255):* a deploy may name what to deploy — `{branch}`, `{tag}` (each repo that has it; the
+others their merge branch; none → failed), `{commit {repo: sha}}` (named repos pinned, others their merge branch) or
+`{deployment: id}` (exactly the commits a previous deployment of the project recorded: re-deploy, rollback,
+promotion); the deployment stores it as `source` (null = the merge branch heads) next to the `commits` it checked out.
+The node checks out the commits itself (`script.run.checkout`, protocol 32; tags fetched by name, an unknown full
+commit id fetched once). Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
 (409). "compose"/"systemd" deploys are commands (`docker compose up -d`, `systemctl restart …`); they need Docker or
 host access in the container (task 97/140). Project-page UI: task 405.
 *Node deploy targets (VM-110/VM-230):* the host's Docker reaches a deploy only through a target the owner declares
