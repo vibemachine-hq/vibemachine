@@ -464,6 +464,73 @@ describe('provisioning sessions (task 509)', () => {
     probe.stop();
   });
 
+  it('a failed step is retried after the owner approves it; a revised plan mid-run keeps the done steps (VM-204)', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const agent = runToken();
+    const session = (await api('POST', '/provisions', { probe_id: probeId })).body as ProvisionSession;
+    await until(async () => (await probes())[0]!.sessions.includes(session.id));
+    app.provisions!.attachRun(session.id, agent.id);
+    const path = `/provisions/${session.id}`;
+    await api('POST', `${path}/plan`, PLAN, agent.secret);
+    await api('POST', `${path}/approve`, { steps: ['s2'] });
+    await api('POST', `${path}/steps/s1`, { status: 'done', note: 'docker 26' }, agent.secret);
+    await api('POST', `${path}/steps/s2`, { status: 'running' }, agent.secret);
+    await api('POST', `${path}/steps/s2`, { status: 'failed', note: 'ufw not installed' }, agent.secret);
+
+    // The agent cannot reopen a failed step itself, nor retry it; the owner can.
+    expect((await api('POST', `${path}/steps/s2`, { status: 'running' }, agent.secret)).status).toBe(409);
+    expect((await api('POST', `${path}/steps/s2/retry`, undefined, agent.secret)).status).toBe(403);
+    expect((await api('POST', `${path}/steps/s1/retry`)).status).toBe(409);
+    const retried = await api('POST', `${path}/steps/s2/retry`);
+    expect(retried.status, JSON.stringify(retried.body)).toBe(200);
+    expect((retried.body as ProvisionSession).plan!.steps[1]).toMatchObject({ status: 'approved', finished_at: null });
+    const retry = mdb.repos.events.list({ type: 'provision.step' }).find((e) => /retry approved/.test(e.summary));
+    expect(retry?.summary).toBe('step s2 "Allow the node port": retry approved');
+    // The retried step runs again (its network approval stands: the firewall rule passes the guard).
+    expect((await api('POST', `${path}/steps/s2`, { status: 'running' }, agent.secret)).status).toBe(200);
+    expect(
+      (await api('POST', `${path}/exec`, { step: 's2', command: { script: 'ufw allow 3100/tcp' } }, agent.secret)).body,
+    ).toMatchObject({ ok: true });
+
+    // No revision while a step runs.
+    const busy = await api('POST', `${path}/plan`, PLAN, agent.secret);
+    expect(busy.status).toBe(409);
+    expect(JSON.stringify(busy.body)).toMatch(/step s2 is running/);
+    await api('POST', `${path}/steps/s2`, { status: 'done' }, agent.secret);
+
+    // A revision mid-run: s1 and s2 stay done, the new steps follow as s3, s4 and need the owner's approval.
+    const revised = await api(
+      'POST',
+      `${path}/plan`,
+      {
+        summary: 'Use a loop file instead of formatting the disk.',
+        steps: [
+          { title: 'Create an image file', why: 'No disk formatting.', changes: '/var/lib/vibem.img' },
+          { title: 'Start the node service', why: 'Join.', changes: 'vibem-node.service' },
+        ],
+      },
+      agent.secret,
+    );
+    expect(revised.status, JSON.stringify(revised.body)).toBe(200);
+    const plan = (revised.body as ProvisionSession).plan!;
+    expect((revised.body as ProvisionSession).status).toBe('awaiting_approval');
+    expect(plan.steps.map((st) => [st.id, st.status])).toEqual([
+      ['s1', 'done'],
+      ['s2', 'done'],
+      ['s3', 'pending'],
+      ['s4', 'pending'],
+    ]);
+    expect(plan.steps[0]).toMatchObject({ note: 'docker 26' });
+    const item = mdb.repos.inbox.get((revised.body as ProvisionSession).inbox_id!);
+    expect(item?.title).toBe('Approve the revised provisioning plan for "gpu box"');
+    expect(item?.context).toContain('s1, s2 stay as they are');
+    const approved = (await api('POST', `${path}/approve`, {})).body as ProvisionSession;
+    expect(approved.status).toBe('executing');
+    expect(approved.plan!.steps.map((st) => st.status)).toEqual(['done', 'done', 'approved', 'approved']);
+    probe.stop();
+  });
+
   it('rejecting from the inbox sends the plan back with the note', async () => {
     const ran: string[] = [];
     const { probe, id: probeId } = await connectedProbe(ran);

@@ -365,22 +365,38 @@ export class ProvisionSessionService {
     };
   }
 
-  /** The agent proposes (or revises) the plan: the session waits for the owner; earlier approvals are dropped. */
+  /**
+   * The agent proposes (or revises) the plan: the session waits for the owner; earlier approvals are dropped. A
+   * revision while the plan executes (VM-204) keeps the steps already done or skipped as they are — the new steps
+   * replace the rest and follow them (ids continue) — and needs the owner's approval again; not while a step runs.
+   */
   propose(id: string, body: ProvisionPlanPropose, actor: string, grant?: Grant | null): ProvisionSession {
     const r = this.active(id, grant);
-    if (r.status !== 'inspecting' && r.status !== 'awaiting_approval') {
+    if (r.status !== 'inspecting' && r.status !== 'awaiting_approval' && r.status !== 'executing') {
       throw new HttpError(409, 'conflict', `the plan cannot change while the session is ${r.status}`, {
         reason: r.status,
       });
     }
-    const steps: ProvisionStep[] = body.steps.map((raw, i) => {
+    const running = r.plan?.steps.find((s) => s.status === 'running');
+    if (running) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `step ${running.id} is running: report it done or failed before revising the plan`,
+        { reason: 'step_running', step: running.id },
+      );
+    }
+    // Steps the machine already went through stay part of the plan (VM-204).
+    const kept = (r.plan?.steps ?? []).filter((s) => s.status === 'done' || s.status === 'skipped');
+    const offset = kept.reduce((max, s) => Math.max(max, Number(/^s(\d+)$/.exec(s.id)?.[1] ?? 0)), 0);
+    const fresh: ProvisionStep[] = body.steps.map((raw, i) => {
       const s = ProvisionStepInput.parse(raw);
       const danger = [...new Set(s.danger)];
       if (danger.includes('network') && !s.rollback) {
         throw new HttpError(400, 'bad_request', `step ${i + 1} ("${s.title}") changes network/SSH: give its rollback`);
       }
       return {
-        id: `s${i + 1}`,
+        id: `s${offset + i + 1}`,
         title: s.title,
         why: s.why,
         changes: s.changes,
@@ -394,6 +410,7 @@ export class ProvisionSessionService {
         commands: 0,
       };
     });
+    const steps = [...kept, ...fresh];
     const plan: ProvisionPlan = {
       summary: body.summary.trim(),
       steps,
@@ -403,15 +420,21 @@ export class ProvisionSessionService {
     };
     this.closeItem(r, actor);
     const probeName = this.shown(r).probe_name;
-    const dangerous = steps.filter((s) => s.danger.length > 0).length;
+    const dangerous = fresh.filter((s) => s.danger.length > 0).length;
     // The owner approves from the inbox (and notifications); dangerous steps are approved one by one in the UI/CLI.
     const item = this.opts.inbox?.raiseConfirmation({
       projectId: null,
-      title: `Approve the provisioning plan for "${probeName}"`,
+      title: `Approve the ${kept.length ? 'revised ' : ''}provisioning plan for "${probeName}"`,
       context: [
         plan.summary,
         '',
-        ...steps.map(
+        ...(kept.length
+          ? [
+              `Revised plan: ${kept.map((s) => s.id).join(', ')} stay ${kept.length === 1 ? 'as it is' : 'as they are'} (done or skipped); approve the new steps.`,
+              '',
+            ]
+          : []),
+        ...fresh.map(
           (s) =>
             `${s.id}. ${s.title}${s.danger.length ? ` [${s.danger.join(', ')} — needs its own approval]` : ''}\n   why: ${s.why}\n   changes: ${s.changes}`,
         ),
@@ -429,8 +452,8 @@ export class ProvisionSessionService {
       'plan',
       next,
       actor,
-      `provisioning plan for "${this.shown(next).probe_name}": ${steps.length} steps${dangerous ? `, ${dangerous} need their own approval` : ''}`,
-      { steps: steps.length, dangerous },
+      `${kept.length ? 'revised ' : ''}provisioning plan for "${this.shown(next).probe_name}": ${fresh.length} ${kept.length ? 'new ' : ''}steps${dangerous ? `, ${dangerous} need their own approval` : ''}`,
+      { steps: steps.length, dangerous, kept: kept.length },
     );
     return this.shown(next);
   }
@@ -487,6 +510,38 @@ export class ProvisionSessionService {
       { steps: dangerous, plan: first },
     );
     return this.shown(next);
+  }
+
+  /**
+   * The owner approves running a failed step again (VM-204): it goes back to `approved` (a dangerous step's approval
+   * is this call) and the agent is told to run it again.
+   */
+  retryStep(id: string, stepId: string, actor: string): ProvisionSession {
+    const r = this.active(id);
+    const plan = this.executing(r);
+    const at = this.iso();
+    const next = this.withStep(plan, stepId, (s) => {
+      if (s.status !== 'failed') {
+        throw new HttpError(409, 'conflict', `step ${s.id} is ${s.status}; only a failed step can be retried`, {
+          reason: s.status,
+        });
+      }
+      return { ...s, status: 'approved', approved_at: s.danger.length ? at : s.approved_at, finished_at: null };
+    });
+    const saved = this.update(r, { plan: next });
+    const step = next.steps.find((s) => s.id === stepId)!;
+    this.publish('step', saved, actor, `step ${step.id} "${step.title}": retry approved`, {
+      step: step.id,
+      step_status: 'approved',
+      retry: true,
+    });
+    this.wakeAgent(
+      saved,
+      `The owner approved retrying step ${step.id} ("${step.title}") of provisioning session ${r.id}` +
+        `${step.note ? ` (it failed: ${step.note.slice(0, 300)})` : ''}. Fix what made it fail, then run it again ` +
+        `(\`vibem provision step ${r.id} ${step.id} running\` → the commands → \`done\`/\`failed\`), and go on with the plan.`,
+    );
+    return this.shown(saved);
   }
 
   /** The owner rejects the proposed plan; the agent revises it from the note. */
