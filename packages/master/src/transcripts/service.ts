@@ -101,6 +101,7 @@ export class TranscriptService {
       background: [...open, ...finished],
       wake: a.wake,
       waiting: a.turnEnded && (a.wake !== null || open.length > 0),
+      turn_ended: a.turnEnded,
     };
   }
 

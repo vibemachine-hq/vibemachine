@@ -62,6 +62,38 @@ export function provisionTone(status: string): Tone {
   }
 }
 
+/**
+ * The agent's state as a pill (task VM-185), shown while the session is open: working (blue), waiting for an answer
+ * (yellow), idle (gray, a message wakes it), ended (red: Start the agent), starting (gray). null = nothing to show.
+ */
+export function agentPill(
+  session: Pick<ProvisionSession, 'status' | 'agent'>,
+): { label: string; tone: Tone; title: string } | null {
+  const a = session.agent;
+  if (!a || ENDED.has(session.status)) return null;
+  switch (a.state) {
+    case 'starting':
+      return { label: 'Agent starting', tone: 'gray', title: `run ${a.run_status}` };
+    case 'working':
+      return { label: 'Agent working', tone: 'blue', title: 'the agent is in a turn' };
+    case 'waiting':
+      return { label: 'Agent waiting', tone: 'yellow', title: 'its turn ended: it waits for your answer or approval' };
+    case 'idle':
+      return { label: 'Agent idle', tone: 'gray', title: 'let go after its idle time; a message wakes it' };
+    default:
+      return { label: 'Agent ended', tone: 'red', title: `its run ended (${a.run_status}): start the agent again` };
+  }
+}
+
+function AgentPill({ session }: { session: Pick<ProvisionSession, 'status' | 'agent'> }) {
+  const p = agentPill(session);
+  return p ? (
+    <span title={p.title} data-testid="agent-state">
+      <Pill tone={p.tone}>{p.label}</Pill>
+    </span>
+  ) : null;
+}
+
 export const DANGER_LABEL: Record<ProvisionDanger, string> = {
   network: 'network / SSH',
   disk: 'disks',
@@ -203,6 +235,7 @@ export function ProvisionsCard() {
                   aria-label={`Provisioning session of ${p.name}`}
                 >
                   <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
+                  <AgentPill session={s} />
                   {s.plan ? <span className="font-mono">{stepProgress(s.plan.steps)}</span> : null}
                   <span className="text-ac">Open</span>
                 </RowLink>
@@ -478,6 +511,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <h1 className="min-w-0 truncate text-[18px] font-[650]">Provisioning {s.probe_name}</h1>
       <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
+      <AgentPill session={s} />
       {s.probe_removed_at ? (
         <Pill tone="gray">probe removed</Pill>
       ) : (

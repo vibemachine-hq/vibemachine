@@ -768,6 +768,8 @@ export const RunAgentActivity = named(
     wake: z.object({ at: Timestamp, reason: z.string().nullable() }).nullable(),
     /** The session ended its turn and waits for its wake-up or a background task (between turns). */
     waiting: z.boolean(),
+    /** The session's last turn ended and no new one started yet (task VM-185); absent from older masters. */
+    turn_ended: z.boolean().optional(),
   }),
 );
 export type RunAgentActivity = z.infer<typeof RunAgentActivity>;

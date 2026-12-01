@@ -24,6 +24,7 @@ import {
   type ProvisionJoinToken,
   type ProvisionPlan,
   type ProvisionPlanPropose,
+  type ProvisionAgentState,
   type ProvisionSession,
   type ProvisionSessionDetail,
   type ProvisionSmoke,
@@ -61,6 +62,8 @@ export interface ProvisionSessionServiceOptions {
   startAgent?: (session: ProvisionSession, probe: Probe, node?: string, force?: boolean) => Promise<string>;
   /** Whether a run is still active (an agent that ended can be restarted). */
   agentRunning?: (runId: string) => boolean;
+  /** What the agent run is doing (task VM-185), or null when the run is unknown. */
+  agentState?: (runId: string) => ProvisionSession['agent'];
   /**
    * A message into the agent's session (task VM-180): delivered to a running one, resuming an idle one. The owner's
    * approvals and rejections go to the agent this way, so it never sits idle waiting for an answer it already got.
@@ -88,6 +91,21 @@ export interface ProvisionSessionServiceOptions {
 }
 
 /** A node name from a probe name: lower-case slug (the name a provisioned node joins with by default). */
+/**
+ * The provisioning agent's state from its run (task VM-185): queued/starting → `starting`; running → `waiting` once its
+ * turn ended (it asked something or waits for the plan's approval), else `working`; `idle` (let go, a message wakes
+ * it); any other status → `ended`. `activity` is read only for running runs.
+ */
+export function provisionAgentState(
+  status: string,
+  activity: () => { turn_ended?: boolean | undefined } | undefined,
+): ProvisionAgentState {
+  if (status === 'queued' || status === 'starting') return 'starting';
+  if (status === 'running') return activity()?.turn_ended ? 'waiting' : 'working';
+  if (status === 'idle') return 'idle';
+  return 'ended';
+}
+
 export function nodeNameOf(name: string): string {
   const slug = name
     .toLowerCase()
@@ -141,6 +159,7 @@ export class ProvisionSessionService {
       probe_connected: probe?.status === 'connected',
       status: r.status as ProvisionStatus,
       run_id: r.run_id,
+      agent: r.run_id ? (this.opts.agentState?.(r.run_id) ?? null) : null,
       plan: r.plan,
       rejection: r.rejection,
       node_id: r.node_id ?? this.joinedNode(r),

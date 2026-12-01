@@ -5,7 +5,14 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { NODES_KEYS, NodesPage } from '../NodesPage.js';
-import { hardwareLine, pendingDangerous, PROVISION_KEYS, provisionTone, stepProgress } from './ProvisionPages.js';
+import {
+  agentPill,
+  hardwareLine,
+  pendingDangerous,
+  PROVISION_KEYS,
+  provisionTone,
+  stepProgress,
+} from './ProvisionPages.js';
 
 const NOW = new Date().toISOString();
 
@@ -119,6 +126,28 @@ describe('provisioning helpers', () => {
     expect(pendingDangerous(steps).map((s) => s.id)).toEqual(['s2', 's3']);
     expect(stepProgress([step({ status: 'done' }), step({ status: 'skipped' }), step({})])).toBe('2/3 steps');
     expect(hardwareLine(inventory)).toBe('Debian GNU/Linux 12 · amd64 · 8 CPUs · 32 GB RAM');
+  });
+});
+
+describe('agent state pill (VM-185)', () => {
+  const pill = (state: 'starting' | 'working' | 'waiting' | 'idle' | 'ended', status = 'inspecting') =>
+    agentPill({
+      status: status as 'inspecting',
+      agent: { state, run_status: state === 'ended' ? 'failed' : 'running' } as never,
+    });
+  it('labels and tones; nothing for a closed session or without an agent', () => {
+    expect(pill('working')).toMatchObject({ label: 'Agent working', tone: 'blue' });
+    expect(pill('waiting')).toMatchObject({ label: 'Agent waiting', tone: 'yellow' });
+    expect(pill('idle')).toMatchObject({ label: 'Agent idle', tone: 'gray' });
+    expect(pill('starting')).toMatchObject({ label: 'Agent starting' });
+    expect(pill('ended')).toMatchObject({
+      label: 'Agent ended',
+      tone: 'red',
+      title: expect.stringContaining('failed'),
+    });
+    expect(pill('working', 'done')).toBeNull();
+    expect(agentPill({ status: 'inspecting', agent: null })).toBeNull();
+    expect(agentPill({ status: 'inspecting' })).toBeNull();
   });
 });
 

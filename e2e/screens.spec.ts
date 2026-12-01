@@ -4,7 +4,7 @@
  * review. Plus the key interactions (command palette, task drawer, inbox detail, dialogs) and the empty, error and
  * long-non-ASCII-name states.
  */
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -2587,6 +2587,40 @@ test('nodes: join tokens — empty, a long non-Latin name, revoke with a confirm
   await expect(dialog).toHaveCount(0);
   await expect(page.getByText('No unused join tokens.', { exact: false })).toBeVisible();
   expect((await api<{ items: unknown[] }>(page, '/tokens?filter[scope][eq]=join&limit=500')).items).toEqual([]);
+});
+
+test('provisioning: the agent state pill on the session page and in Machines being added (VM-185)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const target = sessions.items.find((x) => x.probe_name === 'gpu box')!;
+  // The seed has no agent runs: the master's answer gets one waiting for the owner (list) and working (detail).
+  const withAgent = (state: string) => async (r: Route) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { items?: Record<string, unknown>[] } & Record<string, unknown>;
+      const set = (x: Record<string, unknown>) =>
+        x.id === target.id ? { ...x, agent: { state, run_status: 'running' } } : x;
+      await r.fulfill({ response: res, json: body.items ? { ...body, items: body.items.map(set) } : set(body) });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  };
+  await page.route('**/api/v1/provisions?**', withAgent('waiting'));
+  await page.route('**/api/v1/provisions', withAgent('waiting'));
+  await page.route(`**/api/v1/provisions/${target.id}`, withAgent('working'));
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  const row = page.getByRole('link', { name: 'Provisioning session of gpu box' });
+  await expect(row.getByText('Agent waiting', { exact: true })).toBeVisible();
+  await row.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'provision-agent-waiting');
+  await page.goto(`${base()}/nodes/provisions/${target.id}`);
+  await settle(page);
+  await expect(page.getByTestId('agent-state')).toHaveText('Agent working');
+  await check(page, w, info, 'provision-agent-working');
 });
 
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({
