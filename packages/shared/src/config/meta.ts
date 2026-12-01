@@ -1404,6 +1404,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'days',
       risk: 'careful',
     },
+    'transcripts.keep_per_mode': {
+      label: 'Keep transcripts per mode',
+      description:
+        'Finished runs whose transcripts are kept per mode in each project (the newest ones); the cleanup job ' +
+        'deletes older transcripts and their provider session files. Runs linked to an open task and live ' +
+        'sessions are always kept. Empty = keep all.',
+      control: num(1, 10000),
+      effect: 'immediate',
+      nullLabel: 'keep all',
+      risk: 'careful',
+    },
     'workshop.sleep_after_days': {
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',

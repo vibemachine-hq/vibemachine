@@ -667,6 +667,14 @@ function build() {
       /** Days a deleted project stays restorable before it is purged. */
       retention_days: z.number().int().min(1).max(365),
     }),
+    /**
+     * Transcript retention (SPEC §17.25, task VM-7): the `gc` job keeps the newest `keep_per_mode` finished runs'
+     * transcripts per mode per project, every live run's and every run's linked to an open task; it deletes the rest
+     * (and the provider session files the platform created for them). null = keep all.
+     */
+    transcripts: obj({
+      keep_per_mode: z.number().int().min(1).max(10000).nullable(),
+    }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     doctor: obj({
       interval_hours: z.number().int().min(1).max(168),
@@ -1078,6 +1086,7 @@ export const DEFAULT_CONFIG: Config = {
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
   trash: { retention_days: 7 },
+  transcripts: { keep_per_mode: 100 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
   parallel: { max_lanes: 1 },

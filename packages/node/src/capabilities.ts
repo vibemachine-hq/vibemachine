@@ -55,6 +55,7 @@ import {
 } from './tools.js';
 import { stat } from 'node:fs/promises';
 import { enginePurgeDocker, hostPurgeFs, purgeProject } from './purge.js';
+import { pruneProviderSessions } from './provider-sessions.js';
 import { RunStatsCollector, type RunStat } from './run-stats.js';
 import { AccountLogin, LOGIN_TIMEOUT_MS } from './login.js';
 import {
@@ -78,6 +79,7 @@ export type NodeCapabilityOptions = Required<
     | 'registryTest'
     | 'imageBuild'
     | 'purgeProject'
+    | 'pruneSessions'
     | 'mcpCheck'
     | 'mcpInstall'
     | 'runMonitor'
@@ -110,6 +112,7 @@ export const NODE_CAPABILITIES = [
   'registryTest',
   'imageBuild',
   'purgeProject',
+  'pruneSessions',
   'mcpCheck',
   'mcpInstall',
   'runMonitor',
@@ -386,6 +389,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         enginePurgeDocker(engine(120_000)),
         p,
       ),
+    pruneSessions: (sessions) => pruneProviderSessions(input.dataDir.path('accounts'), sessions),
     registryTest: input.registryTest ?? ((test) => runRegistryTest(test, dockerCliRegistry())),
     imageBuild: input.imageBuild ?? ((build, ctx) => runImageBuild(build, ctx, dockerCliImageBuild())),
     diskGc: (gc) =>

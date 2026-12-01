@@ -1715,3 +1715,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `docker.io` would bring the daemon too. A plain-HTTP registry is the daemon's decision (`insecure-registries`), so
   VibeMachine only names it: verdict `insecure_registry`, a note under an `http://` URL in Settings › Registry and a
   hint in the join script.
+- **2026-12-01 — Transcript retention deletes, it does not compress (task VM-7).** SPEC §15 said "keep N per mode per
+  project + runs linked to open tasks; compress older". Every finished transcript is already gzip-compressed when its
+  run ends (task 39), so "compress older" alone would change nothing; retention therefore deletes the transcripts past
+  the newest N (config `transcripts.keep_per_mode`, default 100, null = keep all) and only compresses finished ones a
+  master restart left plain. Live runs (idle controllers/chats included) never count and are always kept. The run row
+  stays with `transcript_ref` null. "Provider session files created by the platform" are the CLI conversations in the
+  node's account dirs (`accounts/<id>/<provider>/`), deleted by the node through a new message `sessions.prune`
+  (protocol 31) rather than by a node-side age sweep, because only the master knows which runs retention removed and
+  that none of them will be resumed. `session_ref` is cleared once the node confirmed, so a node that was offline is
+  asked again without a pending table. The `gc` job, until now on demand only, is queued daily so retention (and the
+  artifact and history retention) actually runs.

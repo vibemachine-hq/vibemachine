@@ -1757,7 +1757,15 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `VIBEM_DB_PATH` (default `<data dir>/vibemachine.db`; `:memory:` for throwaway runs). Pending migrations are applied
   at startup; re-running is a no-op.
 - **Backups**: scheduled SQLite online backup + config + transcripts index to a configured path; retention.
-- **Transcript retention**: keep N per mode per project + all runs linked to open tasks; compress older.
+- **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
+  `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
+  newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,
+  starting, running, idle — idle controllers/chats resume their session) and of every run linked to an open task (not
+  done/cancelled); finished transcripts still plain (the master stopped before finalising) are compressed. Every other
+  run's transcript is deleted (`transcript_ref` → null), and its node deletes the provider session files the platform
+  created for it in the node's account dir (`sessions.prune`, proto 31: Claude's `projects/<cwd>/<session>.jsonl`, its
+  subagent dir and todos; Codex rollouts) — `session_ref` → null once the node confirmed, else asked again on the
+  next pass (node offline or older). The run row, usage, run log, artifacts and events stay.
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.

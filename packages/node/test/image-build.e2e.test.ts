@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import { PROTOCOL_VERSION, VERSION, type Job, type JobLogLine } from '@vibem/shared';
+import { VERSION, type Job, type JobLogLine } from '@vibem/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
@@ -227,13 +227,8 @@ describe('node image build job (task VM-277)', () => {
     expect(t.fake.calls.some((c) => c[0] === 'push')).toBe(false);
   });
 
-  it('409: an older node (node_outdated), no build context (no_source); push: false needs no token', async () => {
-    const old = await setup({ proto: PROTOCOL_VERSION - 1 });
-    const res = await old.call('POST', '/nodes/pi/image-build', {});
-    expect(res.status).toBe(409);
-    expect(res.body.error.details).toMatchObject({ reason: 'node_outdated' });
-    for (const c of cleanups.splice(0).reverse()) await c();
-
+  // An older node (protocol 29, node_outdated) can no longer connect since protocol 31 (task VM-7: N and N-1 only).
+  it('409: no build context (no_source)', async () => {
     const none = await setup({ source: false });
     const r2 = await none.call('POST', '/nodes/pi/image-build', {});
     expect(r2.status).toBe(409);

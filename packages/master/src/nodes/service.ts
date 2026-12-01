@@ -21,6 +21,8 @@ import type {
   NodeAttachment,
   NodeAccountLoginDoneMessage,
   NodeCommandResultMessage,
+  NodeSessionsPruneMessage,
+  NodeSessionsPruneResult,
   FilesRequest,
   MergeBranchResult,
   NodeBrowserOpenMessage,
@@ -203,6 +205,10 @@ export type ImageBuildInput = Omit<NodeImageBuildMessage, 'type' | 'request_id'>
 export type RegistryTestInput = Omit<NodeRegistryTestMessage, 'type' | 'request_id'>;
 /** `project.purge` (task 452). */
 export const PROJECT_PURGE_PROTOCOL = 20;
+/** `sessions.prune` (task VM-7). */
+export const SESSIONS_PRUNE_PROTOCOL = 31;
+/** Sessions per `sessions.prune` message. */
+const SESSIONS_PRUNE_BATCH = 200;
 /** First protocol with `tools.*` (task 211). */
 export const TOOLS_PROTOCOL = 8;
 /** First protocol with `mcp.install` and installed-version checks (task 257). */
@@ -1209,6 +1215,38 @@ export class NodeService {
       errors?: string[];
     };
     return `removed ${r.containers ?? 0} containers, ${r.images ?? 0} images, ${r.volumes ?? 0} volumes, ${(r.dirs ?? []).join(', ') || 'no directories'}${r.errors?.length ? `; errors: ${r.errors.join('; ')}` : ''}`;
+  }
+
+  /**
+   * Deletes provider session files of runs past transcript retention on their node (`sessions.prune`, task VM-7);
+   * resolves to the run ids the node handled. A node that is not connected or older answers nothing (the gc job asks
+   * again next time); a node error throws.
+   */
+  async pruneSessions(
+    nodeId: string,
+    sessions: readonly NodeSessionsPruneMessage['sessions'][number][],
+  ): Promise<string[]> {
+    const proto = this.protocolOf(nodeId);
+    if (proto === null || proto < SESSIONS_PRUNE_PROTOCOL) return [];
+    const pruned: string[] = [];
+    for (let i = 0; i < sessions.length; i += SESSIONS_PRUNE_BATCH) {
+      const batch = sessions.slice(i, i + SESSIONS_PRUNE_BATCH).map((s) => ({
+        run_id: s.run_id,
+        account_id: s.account_id,
+        provider: s.provider,
+        session_id: s.session_id,
+      }));
+      const res = await this.request<NodeCommandResultMessage>(
+        nodeId,
+        SESSIONS_PRUNE_PROTOCOL,
+        'session pruning',
+        DISK_GC_TIMEOUT_MS,
+        (request_id) => ({ type: 'sessions.prune', request_id, sessions: batch }),
+      );
+      if (!res.ok) throw new Error(res.error?.message ?? 'failed');
+      pruned.push(...(((res.result ?? {}) as Partial<NodeSessionsPruneResult>).pruned ?? []));
+    }
+    return pruned;
   }
 
   private readonly replaying = new Set<string>();

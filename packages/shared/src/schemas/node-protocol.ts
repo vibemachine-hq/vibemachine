@@ -341,6 +341,36 @@ export const NodeProjectPurgeMessage = z.object({
 export type NodeProjectPurgeMessage = z.infer<typeof NodeProjectPurgeMessage>;
 
 /**
+ * Master → node (protocol 31, task VM-7): delete the provider session files the platform created for runs whose
+ * transcripts retention removed — the CLI's conversation under the account dir (`accounts/<id>/claude/projects/<cwd>/
+ * <session>.jsonl` and its `<session>/` dir, `todos/<session>-agent-<x>.json`; `accounts/<id>/codex/sessions/<y>/<m>/<d>/
+ * rollout-<time>-<session>.jsonl`). Answered by `command.result` with `{pruned: run_id[], files, errors[]}`; a run is in
+ * `pruned` once nothing of its session is left (also when there was nothing to delete).
+ */
+export const NodeSessionsPruneMessage = z.object({
+  type: z.literal('sessions.prune'),
+  request_id: z.string().min(1).max(64),
+  sessions: z
+    .array(
+      z.object({
+        run_id: Ulid,
+        account_id: Ulid.nullable(),
+        provider: z.enum(['claude', 'codex']),
+        session_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/),
+      }),
+    )
+    .max(500),
+});
+export type NodeSessionsPruneMessage = z.infer<typeof NodeSessionsPruneMessage>;
+
+/** Result of `sessions.prune` (task VM-7). */
+export interface NodeSessionsPruneResult {
+  pruned: string[];
+  files: number;
+  errors: string[];
+}
+
+/**
  * Master → node (protocol 10, task 262): report the inventory now. The node sends `inventory` and then answers
  * `command.result {}` on the same socket, so the master holds the fresh inventory when the result arrives.
  */
@@ -1423,6 +1453,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeImageBuildMessage,
   NodeImageBuildCancelMessage,
   NodeProjectPurgeMessage,
+  NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,
   NodeMcpInstallMessage,
