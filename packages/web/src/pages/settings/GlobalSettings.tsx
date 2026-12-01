@@ -31,6 +31,7 @@ import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { GitSettings } from './GitSettings.js';
 import { RegistrySettings } from './RegistrySettings.js';
 import { NodeImagesCard } from './NodeImagesCard.js';
+import { RegistryUsageCard } from './RegistryUsageCard.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { ToolsSettings } from './ToolsSettings.js';
@@ -196,6 +197,7 @@ export function GlobalSettings() {
         ) : section === 'registry' ? (
           <>
             <RegistrySettings rows={rows} editing={editing} layer="global" />
+            <RegistryUsageCard />
             <NodeImagesCard />
           </>
         ) : section === 'notifications' ? (

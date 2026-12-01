@@ -1612,6 +1612,129 @@ test('settings registry: Node images card — not configured, every state, Build
   await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-error-card.png') });
 });
 
+test('settings registry: Usage and cleanup — usage per project, last cleanup, Prune with the preview (task VM-318)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The seeded master has no registry: the card explains it.
+  await page.goto(`${base()}/settings?section=registry`);
+  await settle(page);
+  const card = page.locator('section', { hasText: 'Usage and cleanup' });
+  await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-usage-none-card.png') });
+
+  // A configured registry (fixture): a long list with long and non-Latin names, a failed last cleanup.
+  const names = [
+    'Shop',
+    'Sync Music',
+    'Квартирна бухгалтерія',
+    'Garden sensors firmware build (ESP32 and the long name of the project)',
+    'Сімейний бюджет — довга назва проєкту для перевірки переносу',
+    ...Array.from({ length: 11 }, (_, i) => `Project ${i + 1}`),
+  ];
+  const projects = names.map((name, i) => ({
+    project_id: `01P${String(i).padStart(23, '0')}`,
+    slug: i === 0 ? 'shop' : `p-${i}`,
+    name,
+    registry: 'gitea.example.com',
+    images: 1 + (i % 3),
+    versions: 2 + (i % 4),
+    size_bytes: (20 - i) * 110_000_000,
+    beyond_policy: i % 4 === 3 ? 1 : 0,
+    beyond_policy_bytes: i % 4 === 3 ? 90_000_000 : 0,
+  }));
+  await page.route('**/api/v1/registry/usage*', (r) =>
+    r.fulfill({
+      json: {
+        configured: true,
+        reason: null,
+        message: null,
+        keep: 2,
+        projects,
+        total_bytes: projects.reduce((s, p) => s + p.size_bytes, 0),
+        checked_at: new Date(Date.now() - 8 * 60_000).toISOString(),
+        error: null,
+        last_cleanup: {
+          id: '01JOB0000000000000000CLEAN',
+          status: 'failed',
+          created_at: new Date().toISOString(),
+          ended_at: new Date().toISOString(),
+          error: 'the registry could not be listed: 401 from the registry, the token was refused',
+          deleted: null,
+          freed_bytes: null,
+        },
+      },
+    }),
+  );
+  const preview = (keep: number) =>
+    Array.from({ length: keep === 1 ? 7 : 16 }, (_, i) => ({
+      repository: `vibemachine-hq/${i % 2 ? 'shop' : 'p-4'}-run`,
+      digest: `sha256:${String(i).padStart(64, 'a')}`,
+      tags: [`k${i}`, ...(i === 0 ? ['latest'] : [])],
+      size_bytes: 120_000_000 + i,
+      created: new Date(Date.now() - (i + 1) * 86_400_000).toISOString(),
+    }));
+  const posts: unknown[] = [];
+  await page.route('**/api/v1/registry/cleanup', async (r) => {
+    const body = r.request().postDataJSON() as { keep?: number; confirm_prune?: boolean };
+    posts.push(body);
+    if ((body.keep ?? 2) < 2 && !body.confirm_prune) {
+      const pv = preview(body.keep!);
+      return r.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'conflict',
+            message: 'keeping fewer deletes versions; confirm to delete',
+            details: {
+              reason: 'confirmation_required',
+              keep: body.keep,
+              versions: pv.length,
+              bytes: pv.reduce((s, v) => s + v.size_bytes, 0),
+              preview: pv,
+            },
+          },
+        },
+      });
+    }
+    return r.fulfill({
+      status: 202,
+      json: {
+        job_id: '01JOB0000000000000000PRUNE',
+        job: { id: '01JOB0000000000000000PRUNE', kind: 'registry.cleanup' },
+      },
+    });
+  });
+  await page.reload();
+  await settle(page);
+  await expect(card.getByText(/16 projects · \d+ images · \d+ versions/)).toBeVisible();
+  await expect(card.getByText(/401 from the registry, the token was refused · nothing deleted/)).toBeVisible();
+  await expect(card.getByText('Квартирна бухгалтерія').filter({ visible: true })).toBeVisible();
+  const p11 = card.getByRole('link', { name: 'Project 11', exact: true }).filter({ visible: true });
+  await expect(p11).toHaveCount(0);
+  await card.getByRole('button', { name: 'Show all 16' }).click();
+  await expect(p11).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'registry-usage');
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-usage-card.png') });
+
+  // Prune: the preview first, nothing deleted until the danger button.
+  await card.getByRole('button', { name: 'Prune…' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Prune registry beyond the policy' });
+  await expect(dialog.getByText('7 versions · frees ≈')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Delete 7 versions' })).toBeEnabled();
+  await check(page, w, info, 'registry-prune-preview');
+  await dialog.getByRole('radio', { name: 'Nothing' }).click();
+  await expect(dialog.getByRole('button', { name: 'Delete 16 versions' })).toBeEnabled();
+  expect(posts.every((p) => !(p as { confirm_prune?: boolean }).confirm_prune)).toBe(true);
+  await dialog.getByRole('button', { name: 'Delete 16 versions' }).click();
+  await expect(dialog.getByRole('link', { name: 'Prune queued — open job' })).toBeVisible();
+  expect(posts.at(-1)).toEqual({ keep: 0, confirm_prune: true });
+  await check(page, w, info, 'registry-prune-queued');
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
+});
+
 test('node detail: Node image card — disabled reason, build dialog with the 409, a running build (task VM-278)', async ({
   page,
 }, info) => {
