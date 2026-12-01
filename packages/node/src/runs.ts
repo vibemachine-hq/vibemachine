@@ -22,6 +22,7 @@ import {
   type NodeAttachment,
   type NodeMcpInstallSpec,
   type NodeRunExitMessage,
+  type NodeRunSalvagedMessage,
   type NodeRunStartMessage,
   type NodeRunStatusMessage,
   type NodeScriptRunMessage,
@@ -105,7 +106,7 @@ export interface RunChannel {
   runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
   closeRun(runId: string): Promise<void>;
   /** Lifecycle reports; `run.step` (task VM-54) goes only to masters on protocol ≥ 24 (the agent checks). */
-  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage): void;
+  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage): void;
   /** A resumed run continues its transcript after `seq` (task 360). */
   continueTranscript?(runId: string, seq: number): Promise<void>;
 }
@@ -192,6 +193,12 @@ export interface RunExecutorOptions {
    * start. Without it leftovers are only reaped.
    */
   terminalStateDir?: string;
+  /**
+   * Where runs' bookkeeping lives (task VM-155): `<dir>/<id>.json` (the run's repos + prepared checkout, never secrets)
+   * while its session is live, so a node that died meanwhile salvages the run's work on its next start (WIP commit and
+   * push of the run branch) instead of removing it. Without it leftover session dirs are only reaped.
+   */
+  runStateDir?: string;
   /** Delays between push attempts of a salvaged terminal while the master is unreachable (tests; default 5 s … 5 min). */
   salvageRetryMs?: readonly number[];
   /** How long a run waits for its node-login account (default 60 s). */
@@ -370,9 +377,23 @@ export class RunExecutor {
       ([a, b]) => [...a, ...b].filter((c) => c.state === 'running' && c.runId).map((c) => c.runId!),
       () => null,
     );
+    // Runs that died with the previous node process (task VM-155): their work is salvaged before the dir goes.
+    const lostRuns = running
+      ? (await this.loadRunStates()).filter(
+          (s) => !active.has(s.run.id) && !running.includes(s.run.id) && !this.salvaging.has(s.run.id),
+        )
+      : [];
     const sessions = running
       ? await this.opts.workspace
-          .reapSessions?.(new Set([...active, ...running, ...leftovers.map((t) => t.spec.id), ...this.salvaging]))
+          .reapSessions?.(
+            new Set([
+              ...active,
+              ...running,
+              ...leftovers.map((t) => t.spec.id),
+              ...lostRuns.map((s) => s.run.id),
+              ...this.salvaging,
+            ]),
+          )
           .catch((err: Error) => {
             this.opts.log?.(`removing leftover session dirs failed: ${err.message}`);
             return [];
@@ -380,7 +401,193 @@ export class RunExecutor {
       : [];
     if (sessions?.length) this.opts.log?.(`removed ${sessions.length} leftover session dir(s): ${sessions.join(', ')}`);
     for (const t of leftovers) void this.salvageTerminal(t);
+    for (const s of lostRuns) void this.salvageRun(s);
     return reaped.map((r) => r.runId ?? '?');
+  }
+
+  private runStateFile(id: string): string | undefined {
+    const dir = this.opts.runStateDir;
+    return dir && TERMINAL_ID.test(id) ? join(dir, `${id}.json`) : undefined;
+  }
+
+  /** Records a live run's checkout (task VM-155): what a later node process needs to salvage its work. */
+  private async saveRunState(run: RunStart, ws: PreparedWorkspace): Promise<void> {
+    const file = this.runStateFile(run.id);
+    if (!file) return;
+    const state: RunState = {
+      run: {
+        id: run.id,
+        project_id: run.project_id,
+        project_slug: run.project_slug,
+        branch: run.branch,
+        repos: run.repos,
+        memory_mb: run.resources.mem_limit_mb,
+      },
+      ws,
+    };
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    await writeFile(`${file}.tmp`, JSON.stringify(state), { mode: 0o600 });
+    await rename(`${file}.tmp`, file);
+  }
+
+  private async dropRunState(id: string): Promise<void> {
+    const file = this.runStateFile(id);
+    if (file) await rm(file, { force: true }).catch(() => undefined);
+  }
+
+  /** The bookkeeping of runs a previous node process left (unreadable files are dropped). */
+  private async loadRunStates(): Promise<RunState[]> {
+    const dir = this.opts.runStateDir;
+    if (!dir) return [];
+    const out: RunState[] = [];
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      const id = name.endsWith('.json') ? name.slice(0, -5) : '';
+      if (!TERMINAL_ID.test(id)) continue;
+      try {
+        const state = JSON.parse(await readFile(join(dir, name), 'utf8')) as RunState;
+        if (
+          state?.run?.id !== id ||
+          !state.run.project_slug ||
+          !Array.isArray(state.run.repos) ||
+          !state.ws?.dir ||
+          !Array.isArray(state.ws.repos) ||
+          !Array.isArray(state.ws.mounts)
+        )
+          throw new Error('incomplete');
+        out.push(state);
+      } catch (err) {
+        this.opts.log?.(`run ${id}: unreadable leftover state (${(err as Error).message}), dropped`);
+        await rm(join(dir, name), { force: true }).catch(() => undefined);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Salvage of a run that died with the previous node process (task VM-155, owner decision 2026-11-30): its
+   * uncommitted work becomes a `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image
+   * container on the kept checkout, hooks off, never on the node — then, with fresh git credentials from the master
+   * (`secrets.request` on the lost run), the run branch of every writable repo with commits is pushed (never forced).
+   * Only after every push worked is the session dir removed and `run.salvaged` reported; a failed push keeps the dir
+   * and the bookkeeping for the next start. A master that refuses the salvage (the run is not lost here, or too old)
+   * ends it: the dir is removed as before.
+   */
+  private async salvageRun(state: RunState): Promise<void> {
+    const { run, ws } = state;
+    const id = run.id;
+    const log = (msg: string) => this.opts.log?.(`run ${id}: ${msg}`);
+    this.salvaging.add(id);
+    const errors: string[] = [];
+    let settled = false;
+    try {
+      let handle: RuntimeHandle | undefined;
+      try {
+        handle = await this.opts.runtime.start({
+          runId: id,
+          image: this.opts.image,
+          argv: ['sleep', 'infinity'],
+          env: { ...ws.env, VIBEM_RUN_ID: id },
+          cwd: ws.dir,
+          mounts: ws.mounts,
+          limits: { memoryMb: Math.min(run.memory_mb, 512), cpus: 1, pids: 256 },
+          labels: managedLabels({
+            kind: 'run',
+            createdBy: 'system',
+            project: run.project_id,
+            run: id,
+            ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+          }),
+          user: ws.user,
+          network: 'none',
+        });
+        await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log);
+      } catch (err) {
+        errors.push(`WIP commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
+      } finally {
+        if (handle) await handle.stop(0).catch(() => undefined);
+      }
+      const delays = this.opts.salvageRetryMs ?? SALVAGE_RETRY_MS;
+      let secrets: Record<string, string> | undefined;
+      for (let attempt = 0; secrets === undefined; attempt++) {
+        if (attempt > delays.length * 3) {
+          log('the master gave no credentials to save its work; trying again on the next start');
+          return;
+        }
+        const delay = attempt === 0 ? 0 : delays[Math.min(attempt - 1, delays.length - 1)]!;
+        if (delay > 0 && !(await abortableDelay(delay, this.closing.signal))) return;
+        if (this.closing.signal.aborted) return;
+        try {
+          if (!this.channel) throw Object.assign(new Error('the node channel is not ready'), { code: 'disconnected' });
+          secrets = await this.channel.requestSecrets(id);
+        } catch (err) {
+          const code = (err as { code?: string }).code;
+          if (code === 'disconnected' || code === 'timeout') continue;
+          // The master does not let this run be salvaged (not lost on this node, or too long ago): nothing to save.
+          log(`not salvaged (${(err as Error).message}); removing its session dir`);
+          await this.releaseLostRun(state);
+          settled = true;
+          return;
+        }
+      }
+      const credentials = gitCredentials(secrets);
+      const remoteCreds = remoteCredentials(secrets, log);
+      const ssh = sshCredentials(secrets);
+      const { commits: list, push } = this.opts.workspace;
+      const pushed: NodeRunSalvagedMessage['pushed'] = [];
+      const failed: string[] = [];
+      for (const p of ws.repos) {
+        const repo = run.repos.find((r) => r.name === p.name);
+        if (!repo || !p.branch || p.readonly || repo.role === 'reference' || !list || !push) continue;
+        try {
+          const found = await list.call(this.opts.workspace, run.project_slug, id, repo, p.branch, p.base);
+          if (found.length === 0) continue;
+          await push.call(
+            this.opts.workspace,
+            run.project_slug,
+            id,
+            repo,
+            p.branch,
+            remoteCreds[repo.name] ?? credentials,
+            ssh,
+          );
+          pushed.push({
+            repo: repo.name,
+            branch: p.branch,
+            commits: found.map((c) => ({ sha: c.sha, message: c.message.slice(0, 1000) })),
+          });
+          log(`pushed ${p.branch} of ${repo.name} (${found.length} commits) after a node restart`);
+        } catch (err) {
+          failed.push(`${repo.name}: ${(err as Error).message}`.slice(0, 2000));
+        }
+      }
+      if (failed.length) {
+        for (const f of failed) log(`salvage push failed: ${f}; the session dir is kept for the next start`);
+        return;
+      }
+      await this.releaseLostRun(state);
+      settled = true;
+      if (pushed.length) {
+        this.channel?.reportRun({
+          type: 'run.salvaged',
+          run_id: id,
+          at: new Date(this.now()).toISOString(),
+          pushed,
+          errors,
+        });
+      } else log('nothing to salvage; session dir removed');
+    } catch (err) {
+      log(`salvaging failed: ${(err as Error).message}`);
+    } finally {
+      if (!settled) this.salvaging.delete(id);
+    }
+  }
+
+  private async releaseLostRun(state: RunState): Promise<void> {
+    await this.opts.workspace
+      .release?.(state.run.project_slug, state.run.id, state.run.repos)
+      .catch((err: Error) => this.opts.log?.(`run ${state.run.id}: releasing the workspace failed: ${err.message}`));
+    await this.dropRunState(state.run.id);
+    this.salvaging.delete(state.run.id);
   }
 
   private terminalStateFile(id: string): string | undefined {
@@ -1437,6 +1644,8 @@ export class RunExecutor {
       });
       entry.wsDir = ws.dir;
       entry.git = { run, ws, credentials, remoteCreds, ssh };
+      // Bookkeeping for a salvage if this node process dies before post-run git (task VM-155).
+      await this.saveRunState(run, ws).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
       // What the session lacks (an empty remote, a missing reference branch; task VM-69): the agent hears it too.
       if (ws.warnings?.length) {
         prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n${ws.warnings.map((w) => `- ${w}`).join('\n')}\n`;
@@ -1881,6 +2090,7 @@ export class RunExecutor {
           .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
       }
       this.active.delete(run.id);
+      await this.dropRunState(run.id);
       await channel.closeRun(run.id).catch(() => undefined);
       channel.reportRun({ type: 'run.exit', run_id: run.id, at: new Date(this.now()).toISOString(), ...exit, ...git });
     }
@@ -2199,6 +2409,15 @@ interface TerminalState {
   spec: WorkspaceShellSpec;
   ws: PreparedWorkspace;
 }
+
+/** A live run's bookkeeping on the node (task VM-155): no secrets, only what a WIP commit + push of its branch needs. */
+interface RunState {
+  run: Pick<RunStart, 'id' | 'project_id' | 'project_slug' | 'branch' | 'repos'> & { memory_mb: number };
+  ws: PreparedWorkspace;
+}
+
+/** Subject of the WIP commit of a run salvaged after a node restart (task VM-155), followed by the run id. */
+export const LOST_RUN_WIP_SUBJECT = 'WIP from lost run';
 
 /** What a salvaged workspace terminal pushed (task 498), reported like one that ended on its own. */
 export interface SalvagedTerminal extends WorkspaceShellEnd {

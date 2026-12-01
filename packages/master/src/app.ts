@@ -84,6 +84,7 @@ import {
   runStartRepo,
   selectMode,
 } from './runs/index.js';
+import { RunSalvage } from './runs/salvage.js';
 import {
   preinstallList,
   toolCatalog,
@@ -977,6 +978,8 @@ export async function buildApp({
   let automationsRef: AutomationService | undefined;
   // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
   let terminalService: TerminalService | undefined;
+  /** Salvage of lost runs by restarted nodes (task VM-155); built once the run dispatcher exists. */
+  let runSalvage: RunSalvage | undefined;
   // Devices discovered on nodes (task 518).
   const deviceService = db
     ? new DeviceService({
@@ -1006,7 +1009,29 @@ export async function buildApp({
           ...(secretVault
             ? {
                 sessionSecrets: (() => {
+                  // Deploy key + pinned host keys of SSH remotes (node-only, task 323).
+                  const sshSource = (run: { id: string; project_id: string }): Record<string, string> => {
+                    const remotes = db.repos.repos
+                      .list(run.project_id)
+                      .map((r) => r.remote)
+                      .filter((r) => sshRemote(r));
+                    const project = db.repos.projects.get(run.project_id);
+                    if (remotes.length === 0 || !project || !deployKeys || !knownHosts) return {};
+                    deployKeys.ensure(project);
+                    return {
+                      [SSH_KEY_ENV]: deployKeys.privateKey(project.id) ?? '',
+                      [KNOWN_HOSTS_ENV]: knownHosts.lines(remotes),
+                    };
+                  };
+                  // Credentials of generic remotes (node-only, task 332).
+                  const remoteSource = (run: { id: string; project_id: string }): Record<string, string> =>
+                    remoteCredentialsEnv(db.repos.repos.list(run.project_id), secretVault, (repo, message) =>
+                      app.log.warn({ run_id: run.id, repo }, `repo credential unavailable: ${message}`),
+                    );
                   const sessions = new SessionSecrets({
+                    // A lost run its restarted node salvages (task VM-155): git credentials only.
+                    salvage: () => runSalvage,
+                    salvageSources: [(run) => runSalvage?.sessionEnv(run.id) ?? {}, sshSource, remoteSource],
                     repos: db.repos,
                     vault: secretVault,
                     scripts: () => ({
@@ -1057,25 +1082,8 @@ export async function buildApp({
                           : runDispatcher
                             ? runDispatcher.sessionEnv(run)
                             : {},
-                      // Deploy key + pinned host keys of SSH remotes (node-only, task 323).
-                      (run: { id: string; project_id: string }): Record<string, string> => {
-                        const remotes = db.repos.repos
-                          .list(run.project_id)
-                          .map((r) => r.remote)
-                          .filter((r) => sshRemote(r));
-                        const project = db.repos.projects.get(run.project_id);
-                        if (remotes.length === 0 || !project || !deployKeys || !knownHosts) return {};
-                        deployKeys.ensure(project);
-                        return {
-                          [SSH_KEY_ENV]: deployKeys.privateKey(project.id) ?? '',
-                          [KNOWN_HOSTS_ENV]: knownHosts.lines(remotes),
-                        };
-                      },
-                      // Credentials of generic remotes (node-only, task 332).
-                      (run: { id: string; project_id: string }): Record<string, string> =>
-                        remoteCredentialsEnv(db.repos.repos.list(run.project_id), secretVault, (repo, message) =>
-                          app.log.warn({ run_id: run.id, repo }, `repo credential unavailable: ${message}`),
-                        ),
+                      sshSource,
+                      remoteSource,
                       // Provider auth of the run's account (vault-backed accounts, task 41).
                       ...(accountService
                         ? [
@@ -1091,10 +1099,12 @@ export async function buildApp({
                     // A limits refresh of an account (task 541): only that account's credential.
                     if (accountProbes?.has(runId)) return accountProbes.sessionEnv(nodeId, runId, channel);
                     // A workspace terminal a restarted node salvages (task 498) gets fresh git tokens first.
-                    const salvage =
-                      !db.repos.runs.get(runId) && !terminalService?.sessionTarget(runId)
+                    // A lost run a restarted node salvages (task VM-155) gets fresh git tokens first too.
+                    const salvage = !db.repos.runs.get(runId)
+                      ? !terminalService?.sessionTarget(runId)
                         ? terminalService?.adopt(runId, nodeId)
-                        : undefined;
+                        : undefined
+                      : runSalvage?.adopt(runId, nodeId);
                     return salvage
                       ? salvage.then(() => sessions.forRun(nodeId, runId, channel))
                       : sessions.forRun(nodeId, runId, channel);
@@ -1361,11 +1371,22 @@ export async function buildApp({
       : undefined;
   if (runDispatcher && runService && nodeService) {
     runService.setDispatcher(runDispatcher);
+    runSalvage = new RunSalvage({
+      repos: db!.repos,
+      git: {
+        issue: (projectId, slug, repos, tokenName) => runDispatcher.terminalGitEnv(projectId, slug, repos, tokenName),
+        revoke: (slug, tokenName) => runDispatcher.revokeTerminalGit(slug, tokenName),
+      },
+      ...(bus ? { events: bus } : {}),
+      now,
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
     nodeService.runReports = {
       status: (nodeId, msg) => runDispatcher.onStatus(nodeId, msg),
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
       step: (nodeId, msg) => runDispatcher.onStep(nodeId, msg),
       lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
+      salvaged: (nodeId, msg) => runSalvage?.onSalvaged(nodeId, msg),
       unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
     };
   }

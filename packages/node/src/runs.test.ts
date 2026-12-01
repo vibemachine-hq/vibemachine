@@ -21,7 +21,7 @@ import {
   type RunStart,
 } from './runs.js';
 import type { RunControl } from './docker/run-control.js';
-import type { PrepareInput, PreparedWorkspace } from './workspace.js';
+import { WorkspaceManager, type PrepareInput, type PreparedWorkspace } from './workspace.js';
 
 const RUN = '01M8A0000000000000000000R1';
 const PROJECT = '01M8A0000000000000000000P1';
@@ -58,7 +58,8 @@ const channel: RunChannel = {
     closed.push(runId);
     return Promise.resolve();
   },
-  reportRun: (msg) => (msg.type === 'run.step' ? steps.push(msg) : reports.push(msg)),
+  reportRun: (msg) =>
+    msg.type === 'run.step' ? steps.push(msg) : msg.type === 'run.salvaged' ? undefined : reports.push(msg),
 };
 
 function run(extra: Partial<RunStart> = {}): RunStart {
@@ -2582,5 +2583,314 @@ describe('RunExecutor push on demand (VM-154)', () => {
     await ex.start(run({ repos, runtime: 'host' }));
     await until(() => reports.some((r) => r.type === 'run.status'));
     await expect(ex.pushNow(RUN)).rejects.toThrow(/host runs/);
+  });
+});
+
+describe('salvage of lost runs after a node restart (VM-155)', () => {
+  const repo = {
+    name: 'workspace',
+    role: 'workspace' as const,
+    remote: 'http://git/ws.git',
+    path: '.',
+    default_branch: 'main',
+    merge_to: 'main',
+    readonly: false,
+    push_allow: [],
+    push_deny: [],
+  };
+  const ref = { ...repo, name: 'docs', role: 'reference' as const, path: 'docs', readonly: true };
+  const branch = `vibem/run-${RUN}`;
+  const stateFile = () => join(tmp, 'run-state', `${RUN}.json`);
+  let order: string[];
+  let pushFails: boolean;
+  function executorWith(rt: FakeRuntime, extra: Partial<RunExecutorOptions> = {}): RunExecutor {
+    return new RunExecutor({
+      runtime: rt,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [{ source: '/host/w', target: '/w', readonly: false }],
+            user: '1000:1000',
+            env: { GIT_CONFIG_GLOBAL: '/m/gitconfig' },
+            repos: [
+              {
+                name: 'workspace',
+                role: 'workspace',
+                dir: '/w',
+                branch,
+                base: 'b0',
+                readonly: false,
+                pushAllowed: false,
+              },
+              {
+                name: 'docs',
+                role: 'reference',
+                dir: '/w/docs',
+                branch: null,
+                base: 'r0',
+                readonly: true,
+                pushAllowed: false,
+              },
+            ],
+          } as PreparedWorkspace),
+        commits: (_slug, _id, r) => {
+          order.push(`commits ${r.name}`);
+          return Promise.resolve([
+            { sha: 'c2', message: `WIP from lost run ${RUN} 1` },
+            { sha: 'c1', message: 'feat: half done' },
+          ]);
+        },
+        push: (_slug, id, r, b, creds) => {
+          order.push(`push ${id} ${r.name} ${b} ${creds?.token ?? 'none'}`);
+          return pushFails ? Promise.reject(new Error('git push failed: connection refused')) : Promise.resolve();
+        },
+        release: (_slug, id) => {
+          order.push(`release ${id}`);
+          return Promise.resolve();
+        },
+        reapSessions: (keep) => {
+          order.push(`keep ${[...keep].join(',')}`);
+          return Promise.resolve([]);
+        },
+      },
+      dataDir: data,
+      locks,
+      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+      image: 'img',
+      masterUrl: 'http://m',
+      nodeId: 'NODE1',
+      runStateDir: join(tmp, 'run-state'),
+      salvageRetryMs: [10],
+      stopGraceMs: 10,
+      ...extra,
+    });
+  }
+  const freshCreds = {
+    VIBEM_GIT_USER: 'u',
+    VIBEM_GIT_TOKEN: 'read',
+    VIBEM_GIT_PUSH_TOKEN: 'salvage-push',
+    VIBEM_GIT_ORIGIN: 'http://git',
+  };
+  /** A node process that dies while the run's session lives (no exit, no release). */
+  async function dyingRun(): Promise<void> {
+    const before = new FakeRuntime();
+    before.script({ hang: true });
+    const dead = executorWith(before);
+    dead.attach(channel);
+    await dead.start(run({ repos: [repo, ref] }));
+    await until(() => existsSync(stateFile()));
+    // Bookkeeping on disk without secrets (the session env held the run token and the account credential).
+    const text = readFileSync(stateFile(), 'utf8');
+    expect(text).not.toContain('vbm_run_token');
+    expect(text).not.toContain('sk-ant-oat01-x');
+    order = [];
+  }
+  beforeEach(() => {
+    order = [];
+    pushFails = false;
+  });
+
+  it('commits leftovers in a network-less container, pushes the run branch with fresh credentials, removes the dir, reports', async () => {
+    await dyingRun();
+    const rt = new FakeRuntime();
+    rt.script({
+      hang: true,
+      exec: (argv) => {
+        order.push(`exec ${argv[4]} ${argv[5]}`);
+        return 'VIBEM_AUTOCOMMIT c2\n';
+      },
+    });
+    const next = executorWith(rt);
+    const salvaged: unknown[] = [];
+    let asked = 0;
+    next.attach({
+      ...channel,
+      reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+      requestSecrets: (id) => {
+        order.push(`secrets ${id}`);
+        // The master is not reachable yet at the first try.
+        if (++asked === 1) return Promise.reject(Object.assign(new Error('not connected'), { code: 'disconnected' }));
+        return Promise.resolve(freshCreds);
+      },
+    });
+    await next.reapOrphans();
+    await until(() => salvaged.length > 0);
+    expect(order[0]).toBe(`keep ${RUN}`);
+    const started = rt.started[0]!;
+    expect(started).toMatchObject({ runId: RUN, network: 'none', cwd: '/w', user: '1000:1000' });
+    expect(started.labels?.['vibem.run']).toBe(RUN);
+    expect(started.mounts).toEqual([{ source: '/host/w', target: '/w', readonly: false }]);
+    // Only the writable repo; never the reference repo; the push uses the salvage token.
+    expect(order.slice(1)).toEqual([
+      `exec /w WIP from lost run ${RUN}`,
+      `secrets ${RUN}`,
+      `secrets ${RUN}`,
+      'commits workspace',
+      `push ${RUN} workspace ${branch} salvage-push`,
+      `release ${RUN}`,
+    ]);
+    expect(salvaged).toEqual([
+      {
+        type: 'run.salvaged',
+        run_id: RUN,
+        at: expect.any(String),
+        pushed: [
+          {
+            repo: 'workspace',
+            branch,
+            commits: [
+              { sha: 'c2', message: `WIP from lost run ${RUN} 1` },
+              { sha: 'c1', message: 'feat: half done' },
+            ],
+          },
+        ],
+        errors: [],
+      },
+    ]);
+    expect(existsSync(stateFile())).toBe(false);
+    expect((await rt.list()).find((i) => i.runId === RUN)?.state).toBe('exited');
+  });
+
+  it('a failed push keeps the dir and the bookkeeping; the next start tries again and succeeds', async () => {
+    await dyingRun();
+    pushFails = true;
+    const rt = new FakeRuntime();
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+    const second = executorWith(rt);
+    const salvaged: unknown[] = [];
+    second.attach({
+      ...channel,
+      reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+      requestSecrets: () => Promise.resolve(freshCreds),
+    });
+    await second.reapOrphans();
+    await until(() => order.some((o) => o.startsWith('push')));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(order).not.toContain(`release ${RUN}`);
+    expect(existsSync(stateFile())).toBe(true);
+    expect(salvaged).toEqual([]);
+    // The next node start (same process or a new one) salvages it again.
+    pushFails = false;
+    order = [];
+    const rt3 = new FakeRuntime();
+    rt3.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+    const third = executorWith(rt3);
+    third.attach({
+      ...channel,
+      reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+      requestSecrets: () => Promise.resolve(freshCreds),
+    });
+    await third.reapOrphans();
+    await until(() => salvaged.length > 0);
+    expect(order).toContain(`release ${RUN}`);
+    expect(existsSync(stateFile())).toBe(false);
+  });
+
+  it('a master that refuses the salvage (not lost here, too old): no push, the dir goes, no report', async () => {
+    await dyingRun();
+    const rt = new FakeRuntime();
+    rt.script({ hang: true, exec: () => 'VIBEM_AUTOCOMMIT none\n' });
+    const next = executorWith(rt);
+    const salvaged: unknown[] = [];
+    next.attach({
+      ...channel,
+      reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+      requestSecrets: () =>
+        Promise.reject(
+          Object.assign(new Error('run is succeeded; secrets are only delivered to active runs'), {
+            code: 'forbidden',
+          }),
+        ),
+    });
+    await next.reapOrphans();
+    await until(() => order.includes(`release ${RUN}`));
+    expect(order.some((o) => o.startsWith('push'))).toBe(false);
+    expect(existsSync(stateFile())).toBe(false);
+    expect(salvaged).toEqual([]);
+  });
+
+  it('real git: a restarted node pushes the run branch with its commits plus a WIP commit of the leftovers, then removes the dir', async () => {
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (cwd: string, ...args: string[]) =>
+      execFileSync('git', args, { cwd, encoding: 'utf8', env: gitEnv }).trim();
+    const remotes = join(tmp, 'remotes');
+    mkdirSync(remotes, { recursive: true });
+    const bare = join(remotes, 'ws.git');
+    git(remotes, 'init', '--quiet', '--bare', '-b', 'main', bare);
+    const seed = join(remotes, 'seed');
+    git(remotes, 'init', '--quiet', '-b', 'main', seed);
+    writeFileSync(join(seed, 'README.md'), 'seed\n');
+    git(seed, 'add', '-A');
+    git(seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'seed');
+    git(seed, 'push', '--quiet', bare, 'main');
+    const mainBefore = git(bare, 'rev-parse', 'main');
+    const wm = new WorkspaceManager(join(tmp, 'workspaces'), undefined, { protocols: ['file'] });
+    const real = (rt: FakeRuntime) =>
+      new RunExecutor({
+        runtime: rt,
+        workspace: wm,
+        dataDir: data,
+        locks,
+        adapters: { codex: new CodexAdapter() },
+        image: 'img',
+        masterUrl: 'http://m',
+        runStateDir: join(tmp, 'run-state'),
+        salvageRetryMs: [10],
+        stopGraceMs: 10,
+      });
+    const before = new FakeRuntime();
+    before.script({ hang: true });
+    const dead = real(before);
+    dead.attach({ ...channel, requestSecrets: () => Promise.resolve({}) });
+    await dead.start(run({ repos: [{ ...repo, remote: bare }] }));
+    await until(() => existsSync(stateFile()));
+    const dir = (JSON.parse(readFileSync(stateFile(), 'utf8')) as { ws: { dir: string } }).ws.dir;
+    // The agent committed some work, left more uncommitted (a change and a new file), and the node process died.
+    writeFileSync(join(dir, 'README.md'), 'committed\n');
+    git(dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-am', 'feat: half done');
+    writeFileSync(join(dir, 'README.md'), 'committed\nand more\n');
+    writeFileSync(join(dir, 'new.txt'), 'untracked\n');
+    // The next node process: the WIP commit runs the real auto-commit script (here on the host, in tests only).
+    const rt = new FakeRuntime();
+    rt.script({
+      hang: true,
+      exec: (argv) => execFileSync(argv[0]!, argv.slice(1), { encoding: 'utf8', env: gitEnv }),
+    });
+    const next = real(rt);
+    const salvaged: { pushed: { commits: { message: string }[] }[] }[] = [];
+    next.attach({
+      ...channel,
+      reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+      requestSecrets: () => Promise.resolve({}),
+    });
+    await next.reapOrphans();
+    await until(() => salvaged.length > 0, 20_000);
+    expect(git(bare, 'log', '--format=%s', branch).split('\n')).toEqual([
+      `WIP from lost run ${RUN} 1`,
+      'feat: half done',
+      'seed',
+    ]);
+    expect(git(bare, 'show', `${branch}:README.md`)).toBe('committed\nand more');
+    expect(git(bare, 'show', `${branch}:new.txt`)).toBe('untracked');
+    expect(git(bare, 'rev-parse', 'main')).toBe(mainBefore);
+    expect(salvaged[0]!.pushed[0]!.commits.map((c) => c.message)).toEqual([
+      `WIP from lost run ${RUN} 1`,
+      'feat: half done',
+    ]);
+    expect(existsSync(dir)).toBe(false);
+    expect(existsSync(stateFile())).toBe(false);
+  });
+
+  it('a run that ends normally leaves no bookkeeping behind', async () => {
+    const rt = new FakeRuntime();
+    rt.script({ output: [], exitCode: 0 });
+    const ex = executorWith(rt);
+    ex.attach(channel);
+    await ex.start(run({ repos: [repo, ref] }));
+    await until(() => exitReport() !== undefined);
+    expect(existsSync(stateFile())).toBe(false);
   });
 });

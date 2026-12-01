@@ -1,0 +1,162 @@
+// Salvage of lost runs (task VM-155), master side: who may fetch git credentials for a lost run, what the node gets,
+// and what a `run.salvaged` report leaves for the owner (inbox item) and the next run (task handoff note).
+import { randomBytes } from 'node:crypto';
+import type { InboxItem, Run } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { SessionSecrets } from '../secrets/session.js';
+import { SecretVault } from '../secrets/vault.js';
+import { RunSalvage, SALVAGE_WINDOW_MS, salvageTokenName } from './salvage.js';
+
+let mdb: MasterDatabase;
+let events: EventBus;
+let clock: number;
+let calls: string[];
+let salvage: RunSalvage;
+let sessions: SessionSecrets;
+
+const T0 = Date.parse('2026-12-01T08:00:00.000Z');
+
+beforeEach(() => {
+  mdb = memoryDb();
+  events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+  clock = T0;
+  calls = [];
+  salvage = new RunSalvage({
+    repos: mdb.repos,
+    events,
+    now: () => clock,
+    git: {
+      issue: (_p, slug, repos, name) => {
+        calls.push(`issue ${slug} ${name} ${repos.map((r) => r.name).join(',')}`);
+        return Promise.resolve({
+          VIBEM_GIT_USER: `vibem-${slug}`,
+          VIBEM_GIT_TOKEN: 'read',
+          VIBEM_GIT_PUSH_TOKEN: 'push',
+          VIBEM_GIT_ORIGIN: 'http://git',
+        });
+      },
+      revoke: (slug, name) => (calls.push(`revoke ${slug} ${name}`), Promise.resolve()),
+    },
+  });
+  const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
+  sessions = new SessionSecrets({
+    repos: mdb.repos,
+    vault,
+    events,
+    // A run's normal sources (the run token, the account) must not reach a salvage.
+    sources: [() => ({ VIBEM_TOKEN: 'run-token', CLAUDE_CODE_OAUTH_TOKEN: 'oauth' })],
+    salvage: () => salvage,
+    salvageSources: [(r) => salvage.sessionEnv(r.id), () => ({ VIBEM_GIT_SSH_KEY: 'deploy-key' })],
+  });
+});
+afterEach(() => mdb.close());
+
+function setup() {
+  const node = mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+  const other = mdb.repos.nodes.create({ name: 'x86', url: 'http://x86', arch: 'amd64' } as never);
+  const project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+  mdb.repos.repos.create({
+    project_id: project.id,
+    name: 'workspace',
+    role: 'workspace',
+    remote: 'http://git/a.git',
+  } as never);
+  const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Build the thing' } as never);
+  mdb.repos.tasks.update(task.id, { status: 'ready', handoff: 'Released from run X (lost).' } as never);
+  const done = mdb.repos.tasks.create({ project_id: project.id, title: 'Finished already' } as never);
+  mdb.repos.tasks.update(done.id, { status: 'done' } as never);
+  const mk = (status: Run['status'], endedAt: string | null = new Date(T0).toISOString()) => {
+    const r = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status,
+      node_id: node.id,
+      task_ids: [task.id, done.id],
+    } as never) as Run;
+    return mdb.repos.runs.update(r.id, { ended_at: endedAt } as never) as Run;
+  };
+  return { node, other, project, task, done, mk };
+}
+
+describe('RunSalvage (VM-155)', () => {
+  it('issues git credentials only for a lost run of the asking node within the window; secrets.request gets git only', async () => {
+    const { node, other, mk } = setup();
+    const lost = mk('lost');
+    const running = mk('running', null);
+    const succeeded = mk('succeeded');
+    // Not a salvage: another node, an active run (normal session env), a run that ended normally.
+    expect(salvage.adopt(lost.id, other.id)).toBeUndefined();
+    expect(salvage.adopt(running.id, node.id)).toBeUndefined();
+    expect(salvage.adopt(succeeded.id, node.id)).toBeUndefined();
+    expect(() => sessions.forRun(node.id, succeeded.id, { secure: true })).toThrow(/only delivered to active runs/);
+    // A lost run of this node: tokens under the salvage name, once.
+    await salvage.adopt(lost.id, node.id);
+    await salvage.adopt(lost.id, node.id);
+    expect(calls).toEqual([`issue alpha ${salvageTokenName(lost.id)} workspace`]);
+    const env = sessions.forRun(node.id, lost.id, { secure: true });
+    expect(env).toEqual({
+      VIBEM_GIT_USER: 'vibem-alpha',
+      VIBEM_GIT_TOKEN: 'read',
+      VIBEM_GIT_PUSH_TOKEN: 'push',
+      VIBEM_GIT_ORIGIN: 'http://git',
+      VIBEM_GIT_SSH_KEY: 'deploy-key',
+    });
+    expect(() => sessions.forRun(other.id, lost.id, { secure: true })).toThrow(/not assigned to this node/);
+    const [delivered] = mdb.repos.events.list({ type: 'secrets.delivered', run_id: lost.id });
+    expect(delivered?.data).toMatchObject({ salvage: true });
+    // Too long ago: no salvage.
+    const old = mk('lost', new Date(T0 - SALVAGE_WINDOW_MS - 1000).toISOString());
+    expect(salvage.adopt(old.id, node.id)).toBeUndefined();
+  });
+
+  it('run.salvaged: revokes the tokens, notes the branch on open tasks, raises one inbox item, audits', async () => {
+    const { node, other, project, task, done, mk } = setup();
+    const lost = mk('lost');
+    await salvage.adopt(lost.id, node.id);
+    const branch = `vibem/run-${lost.id}`;
+    const msg = {
+      type: 'run.salvaged' as const,
+      run_id: lost.id,
+      at: new Date(T0).toISOString(),
+      pushed: [
+        {
+          repo: 'workspace',
+          branch,
+          commits: [
+            { sha: 'c'.repeat(40), message: `WIP from lost run ${lost.id} 1` },
+            { sha: 'd'.repeat(40), message: 'feat: half done' },
+          ],
+        },
+      ],
+      errors: ['lib: WIP commit after a node restart: timed out after 60 s'],
+    };
+    // Another node's report is ignored.
+    salvage.onSalvaged(other.id, msg);
+    expect(mdb.repos.inbox.list({} as never)).toHaveLength(0);
+    salvage.onSalvaged(node.id, msg);
+    expect(calls.at(-1)).toBe(`revoke alpha ${salvageTokenName(lost.id)}`);
+    const t = mdb.repos.tasks.get(task.id)!;
+    expect(t.status).toBe('ready');
+    expect(t.handoff).toMatch(new RegExp(`^Salvaged from lost run ${lost.id} .*workspace → ${branch} \\(2 commits\\)`));
+    expect(t.handoff).toContain('Released from run X (lost).');
+    expect(mdb.repos.tasks.get(done.id)!.handoff ?? '').not.toContain('Salvaged');
+    const items = mdb.repos.inbox.list({} as never) as InboxItem[];
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ project_id: project.id, type: 'node', created_by: 'system' });
+    expect(items[0]!.title).toContain(branch);
+    expect(items[0]!.context).toContain(`- workspace: branch ${branch}`);
+    expect(items[0]!.context).toContain('feat: half done');
+    expect(items[0]!.context).toContain(`${task.key} Build the thing (ready)`);
+    expect(items[0]!.context).toContain('lib: WIP commit after a node restart');
+    const [audit] = mdb.repos.events.list({ type: 'run.salvaged' });
+    expect(audit).toMatchObject({ actor: `node:${node.id}`, run_id: lost.id });
+    // The salvage is over: no more credentials for it.
+    expect(salvage.sessionTarget(lost.id)).toBeNull();
+  });
+});

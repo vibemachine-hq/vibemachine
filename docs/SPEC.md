@@ -213,8 +213,22 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
-  containers, the session dirs of runs without a running container (uncommitted work of a lost run is not kept) and
-  treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task 274).
+  containers, the session dirs of runs without a running container and treats spooled transcripts of earlier runs as
+  closed (replayed, then deleted once acknowledged; task 274). **Lost runs' work is salvaged first (task VM-155,
+  owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
+  the run's repos and prepared checkout, never secrets). At the next start such a run's uncommitted changes become a
+  `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
+  hooks off (like workspace terminals, task 498) — and the node asks the master for git credentials with
+  `secrets.request` on the lost run: the master answers only for a run `lost` on that node within 7 days, with fresh
+  read + push tokens of the project's machine account under a salvage name (plus SSH/generic-remote credentials; never
+  the run token, vault secrets or account credentials). The node pushes the run branch of every writable repo with
+  commits (never forced) and only then removes the session dir and reports `run.salvaged {run_id, pushed[{repo,
+  branch, commits}], errors}` (protocol 28); a failed push keeps the dir and the bookkeeping and is retried on the next
+  start (bounded by disk GC). A master that refuses (the run is not lost there, or too old) ends the salvage: the dir
+  is removed as before. On `run.salvaged` the master revokes the salvage tokens, puts a note on top of the handoff of
+  the run's open tasks (the branch to continue from; the lost run already released them to `ready`, task VM-128),
+  raises one `node` inbox item listing the run, tasks, repos, branch and commits (scripted, no LLM) and records event
+  `run.salvaged`. The salvaged branch is not merged automatically.
 - **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
   minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
   (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and

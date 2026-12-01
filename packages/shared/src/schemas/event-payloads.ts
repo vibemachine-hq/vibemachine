@@ -251,6 +251,22 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // run.merged with status branch_deleted = a conflicting branch merge_to now contains was deleted (task 300).
   // Manual control of a running run (task 184): the action and the node's control state after it.
   .define(v1('run.control', loose({ action: RunControlAction, state: RunControlState })))
+  // A lost run's work saved by its restarted node (task VM-155): what was pushed, what could not be saved.
+  .define(
+    v1(
+      'run.salvaged',
+      loose({
+        pushed: z.array(
+          loose({
+            repo: z.string(),
+            branch: z.string(),
+            commits: z.array(loose({ sha: z.string(), message: z.string() })),
+          }),
+        ),
+        errors: z.array(z.string()),
+      }),
+    ),
+  )
   // Push on demand (task VM-154): the node pushed the run's branch now; per-repo results.
   .define(v1('run.pushed', loose({ repos: z.array(RunPushRepoResult) })))
   // A steer message into the running session (task 316).

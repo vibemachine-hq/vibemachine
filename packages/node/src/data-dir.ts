@@ -60,7 +60,7 @@ export const NODE_DATA_SUBDIRS = [
   'browser-profiles',
   /** Host runtime state (task 467): staged files, secrets, unit labels. */
   'runtime',
-  /** Open workspace terminals' bookkeeping and ended ones not reported yet (task 498). */
+  /** Open workspace terminals' bookkeeping and ended ones not reported yet (task 498); live runs' in `runs/` (VM-155). */
   'terminals',
   /** Master-down watchdog: push credentials, queued outages, alert log (task VM-144; node-only, private). */
   'watchdog',

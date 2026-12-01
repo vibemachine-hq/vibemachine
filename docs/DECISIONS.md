@@ -1601,3 +1601,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   request the node answered counts even with per-repo errors, one it refused does not. A tip already pushed on demand
   answers `up_to_date` without a network push. (4) Merges stay post-run only: pushing early saves work, it does not
   merge it.
+
+- 2026-12-01 (VM-155): **salvage of lost runs** (owner decision 2026-11-30: work of a run whose node died or restarted
+  is not lost; replaces "uncommitted work of a lost run is not kept"). Choices: (1) the node keeps a bookkeeping file
+  per live run (repos + prepared checkout, no secrets) beside the workspace terminals' (task 498), so the next start
+  knows which leftover dirs are runs and how to commit and push them; it is dropped when the run's execution ends, so
+  an interactive session that went idle and a run that ended normally behave as before. (2) The WIP commit runs in a
+  network-less run-image container like the terminal salvage (decision 66: the session repo is the run's, its git
+  config and hooks never run on the node). (3) Credentials: the run's own tokens were revoked when it was lost, so the
+  master issues fresh read + push tokens under a salvage name, only for a run `lost` on the asking node and at most 7
+  days old, through the existing `secrets.request` (no new request type) — and delivers git credentials only, never the
+  run token, vault secrets or the account credential. (4) The session dir goes only after every push worked; a failed
+  push keeps it for the next start (disk GC bounds it), while a master refusal (not lost, too old) removes it as
+  before — there is nobody to push it for. (5) The salvaged branch is not merged automatically (the run never
+  finished); the run's tasks were already released to `ready` by the lost run (VM-128), the salvage puts a note naming
+  the branch on top of their handoff and raises one `node` inbox item (scripted). (6) `run.salvaged` shares protocol 28
+  with `run.push` (VM-154, same release). Not covered: a run the master marks lost while its node stays alive and keeps
+  the session (a network partition): the node still runs it and post-run git pushes it when it ends.

@@ -1032,6 +1032,32 @@ export type NodeRunStepMessage = z.infer<typeof NodeRunStepMessage>;
 /** First protocol with `run.step`. */
 export const RUN_STEP_PROTOCOL = 24;
 
+/** First protocol with `run.salvaged` (salvage of a lost run's work, task VM-155). */
+export const RUN_SALVAGE_PROTOCOL = 28;
+
+/**
+ * Node → master (protocol 28, task VM-155): a restarted node saved the work of a run that died with its previous
+ * process — uncommitted changes committed as `WIP from lost run <id>`, the run branch pushed with fresh git credentials
+ * (`secrets.request` on the lost run) — and removed its session dir. Per repo: the branch and the run's commits on it.
+ * Sent only when something was pushed (`errors`: what could not be saved, e.g. the WIP commit of one repo).
+ */
+export const NodeRunSalvagedMessage = z.object({
+  type: z.literal('run.salvaged'),
+  run_id: Ulid,
+  at: Timestamp,
+  pushed: z
+    .array(
+      z.object({
+        repo: z.string().max(200),
+        branch: z.string().max(300),
+        commits: z.array(z.object({ sha: z.string().max(64), message: z.string().max(1000) })).max(500),
+      }),
+    )
+    .max(100),
+  errors: z.array(z.string().max(2000)).max(100),
+});
+export type NodeRunSalvagedMessage = z.infer<typeof NodeRunSalvagedMessage>;
+
 /**
  * Protocol 25 (task VM-87): `run.start.max_run_minutes` may be null (no wall-clock limit). An older node gets the
  * longest limit it accepts instead.
@@ -1269,6 +1295,7 @@ export const NodeToMasterMessage = z.discriminatedUnion('type', [
   NodeRunStatusMessage,
   NodeRunExitMessage,
   NodeRunStepMessage,
+  NodeRunSalvagedMessage,
   NodeAccountLoginDoneMessage,
   NodeWatchdogEventsMessage,
   TunnelResponseMessage,

@@ -434,6 +434,69 @@ describe('node join and channel (task 30)', () => {
     expect(old.agent.state).toBe('connected');
   });
 
+  it('run.salvaged (VM-155): a lost run gets git-only secrets, the report raises an inbox item and notes the task', async () => {
+    const t = await setup();
+    const project = t.db.repos.projects.create({ slug: 'salv', name: 'Salvage' });
+    const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
+    const joined = await joinMaster({ master: t.url, joinToken: jt, name: 'salv', hello: nodeHello() });
+    const agent = new NodeAgent({
+      master: t.url,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      initialBackoffMs: 20,
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    await until(() => agent.state === 'connected');
+    const task = t.db.repos.tasks.create({ project_id: project.id, title: 'Half done work' } as never) as {
+      id: string;
+      key: string;
+    };
+    t.db.repos.tasks.update(task.id, { status: 'ready' } as never);
+    const mk = (status: string) => {
+      const r = t.db.repos.runs.create({
+        project_id: project.id,
+        node_id: joined.node.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status,
+        task_ids: [task.id],
+      } as never) as { id: string };
+      t.db.repos.runs.update(r.id, { ended_at: new Date().toISOString() } as never);
+      return r;
+    };
+    const lost = mk('lost');
+    // A salvage gets git credentials only: no run token, no vault secrets.
+    const env = await agent.requestSecrets(lost.id);
+    expect(env.VIBEM_TOKEN).toBeUndefined();
+    // A run that ended normally is not salvaged.
+    await expect(agent.requestSecrets(mk('succeeded').id)).rejects.toMatchObject({ code: 'forbidden' });
+    const branch = `vibem/run-${lost.id}`;
+    agent.reportRun({
+      type: 'run.salvaged',
+      run_id: lost.id,
+      at: new Date().toISOString(),
+      pushed: [
+        { repo: 'workspace', branch, commits: [{ sha: 'a'.repeat(40), message: `WIP from lost run ${lost.id} 1` }] },
+      ],
+      errors: [],
+    });
+    await until(() =>
+      (t.db.repos.inbox.list({} as never) as { title: string }[]).some((i) => i.title.includes(branch)),
+    );
+    expect((t.db.repos.tasks.get(task.id) as { handoff: string }).handoff).toContain(
+      `Salvaged from lost run ${lost.id}`,
+    );
+    // A master that agreed on protocol 27 never gets the report (it would reject the unknown type).
+    (agent as unknown as { proto: number }).proto = 27;
+    agent.reportRun({ type: 'run.salvaged', run_id: lost.id, at: new Date().toISOString(), pushed: [], errors: [] });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(agent.state).toBe('connected');
+  });
+
   it('rejects non-node tokens on the channel and bad join requests', async () => {
     const t = await setup();
     const ws = new WebSocket(`${t.url.replace('http', 'ws')}/api/v1/nodes/ws`, {

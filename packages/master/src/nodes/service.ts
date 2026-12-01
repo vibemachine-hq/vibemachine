@@ -50,6 +50,7 @@ import {
   WATCHDOG_PROTOCOL,
   RUN_PUSH_PROTOCOL,
   RunPushRepoResult,
+  type NodeRunSalvagedMessage,
   type NodeWatchdogConfigMessage,
   type WatchdogEvent,
   NodeDiskGcResult,
@@ -261,6 +262,8 @@ export class NodeService {
         exit(nodeId: string, msg: NodeRunExitMessage): void;
         /** `run.step` (protocol 24, task VM-54); optional for older wiring. */
         step?(nodeId: string, msg: NodeRunStepMessage): void;
+        /** `run.salvaged` (protocol 28, task VM-155): a restarted node saved a lost run's work. */
+        salvaged?(nodeId: string, msg: NodeRunSalvagedMessage): void;
         /** The node's live sessions at (re)connect: its other active runs are lost (task 269). */
         lost(nodeId: string, activeRuns: readonly string[]): void;
         /** The node has been unreachable past {@link NODE_LOST_AFTER_MS}: its active runs are lost (task VM-4). */
@@ -1544,6 +1547,10 @@ export class NodeService {
     }
     if (msg.type === 'run.step') {
       this.runReports?.step?.(nodeId, msg);
+      return;
+    }
+    if (msg.type === 'run.salvaged') {
+      this.runReports?.salvaged?.(nodeId, msg);
       return;
     }
     if (msg.type === 'account.login_done') {

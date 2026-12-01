@@ -33,6 +33,8 @@ import {
   type RunControlAction,
   type RunControlState,
   type RunPushRepoResult,
+  type NodeRunSalvagedMessage,
+  RUN_SALVAGE_PROTOCOL,
   type NodeRunStatusMessage,
   type NodeSecretsResultMessage,
   type NodeToMasterMessage,
@@ -288,7 +290,9 @@ export class NodeAgent {
   private requestSeq = 0;
   /** Tunnel streams of the current connection (task 158). */
   /** Run reports waiting for a connection (task 268). */
-  private readonly runReports: (NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage)[] = [];
+  private readonly runReports: (
+    NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage
+  )[] = [];
   /** Protocol agreed in the last `welcome` (`run.step` needs {@link RUN_STEP_PROTOCOL}). */
   private proto = 0;
   private tunnel: TunnelHandler | undefined;
@@ -694,9 +698,7 @@ export class NodeAgent {
     this.attempt = 0;
     this.connections++;
     this.setState('connected');
-    for (const report of this.runReports.splice(0)) {
-      if (report.type !== 'run.step' || this.proto >= RUN_STEP_PROTOCOL) this.send(report);
-    }
+    for (const report of this.runReports.splice(0)) if (this.reportable(report)) this.send(report);
     const every = msg.heartbeat_interval_ms > 0 ? msg.heartbeat_interval_ms : NODE_HEARTBEAT_INTERVAL_MS;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     const beat = () => void this.beat(ws);
@@ -906,11 +908,20 @@ export class NodeAgent {
    * Reports a run's lifecycle (`run.status`, `run.exit`; task 268). Sent now when connected, else queued and sent after
    * the next `welcome` (the master ignores reports for runs that already ended).
    */
-  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage): void {
+  reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage): void {
     if (this.ws?.readyState === OPEN && this._state === 'connected') {
-      // Masters before protocol 24 reject unknown message types: they get no system log steps (task VM-54).
-      if (msg.type !== 'run.step' || this.proto >= RUN_STEP_PROTOCOL) this.send(msg);
+      if (this.reportable(msg)) this.send(msg);
     } else this.runReports.push(msg);
+  }
+
+  /**
+   * Masters reject unknown message types: before protocol 24 they get no system log steps (task VM-54), before 28 no
+   * salvage reports (task VM-155; the salvage itself still happened and is in the node log).
+   */
+  private reportable(msg: { type: string }): boolean {
+    if (msg.type === 'run.step') return this.proto >= RUN_STEP_PROTOCOL;
+    if (msg.type === 'run.salvaged') return this.proto >= RUN_SALVAGE_PROTOCOL;
+    return true;
   }
 
   private send(msg: NodeToMasterMessage): void {

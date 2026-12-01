@@ -220,6 +220,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     // Open workspace terminals survive a node restart as bookkeeping (task 498).
     terminalStateDir: input.dataDir.path('terminals'),
+    // Live runs' checkouts survive a node restart as bookkeeping: their work is salvaged (task VM-155).
+    runStateDir: join(input.dataDir.path('terminals'), 'runs'),
     imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
     ensureTool: (name, version) => tools.ensure(name, version),
     // Catalog tools only (claude, codex); other providers (tests' fakes) bring their own CLI.

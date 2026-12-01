@@ -34,6 +34,12 @@ export interface SessionSecretsOptions {
    * like a run's (project vault secrets + sources); sources tell scripts from runs by the missing run row.
    */
   scripts?: () => { sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null } | undefined;
+  /**
+   * Lost runs a restarted node salvages (task VM-155): for such a run (not active any more) the env is only what
+   * {@link salvageSources} add — git credentials — never vault secrets, the run token or account credentials.
+   */
+  salvage?: () => { sessionTarget(id: string): { id: string; project_id: string; node_id: string } | null } | undefined;
+  salvageSources?: SessionSecretSource[];
 }
 
 export class SessionSecrets {
@@ -49,7 +55,10 @@ export class SessionSecrets {
           'VIBEM_NODE_SECRETS_INSECURE=1 on the master for a trusted network',
       );
     }
-    const script = this.opts.repos.runs.get(runId) ? null : (this.opts.scripts?.()?.sessionTarget(runId) ?? null);
+    const row = this.opts.repos.runs.get(runId);
+    const salvage = row && !DELIVERABLE.has(row.status) ? (this.opts.salvage?.()?.sessionTarget(runId) ?? null) : null;
+    if (salvage) return this.forSalvage(nodeId, salvage);
+    const script = row ? null : (this.opts.scripts?.()?.sessionTarget(runId) ?? null);
     const run = script ? { ...script, status: 'running' } : this.opts.repos.runs.get(runId);
     if (!run || run.node_id !== nodeId) throw HttpError.notFound(`run ${runId} is not assigned to this node`);
     if (!DELIVERABLE.has(run.status)) {
@@ -72,6 +81,30 @@ export class SessionSecrets {
       node_id: nodeId,
       summary: `${Object.keys(env).length} secrets delivered to ${script ? 'session' : 'run'} ${run.id}`,
       data: { run_id: run.id, names: Object.keys(env).sort(), unreadable, ...(script ? { script: true } : {}) },
+    });
+    return env;
+  }
+
+  /** Git credentials of a lost run its node salvages (task VM-155). */
+  private forSalvage(
+    nodeId: string,
+    target: { id: string; project_id: string; node_id: string },
+  ): Record<string, string> {
+    if (target.node_id !== nodeId) throw HttpError.notFound(`run ${target.id} is not assigned to this node`);
+    const env: Record<string, string> = {};
+    for (const source of this.opts.salvageSources ?? []) {
+      const add = source({ id: target.id, project_id: target.project_id, node_id: nodeId });
+      const remotes = mergeRemoteCreds(env[REMOTE_CREDS_ENV], add[REMOTE_CREDS_ENV]);
+      Object.assign(env, add, remotes ? { [REMOTE_CREDS_ENV]: remotes } : {});
+    }
+    this.opts.events?.publish({
+      type: 'secrets.delivered',
+      actor: 'system',
+      project_id: target.project_id,
+      run_id: target.id,
+      node_id: nodeId,
+      summary: `${Object.keys(env).length} git secrets delivered to salvage lost run ${target.id}`,
+      data: { run_id: target.id, names: Object.keys(env).sort(), unreadable: [], salvage: true },
     });
     return env;
   }
