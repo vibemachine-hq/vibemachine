@@ -175,6 +175,22 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   Each execution is reported with the run's `tools` step (`run.step.root_setup {sha256, ok, exit_code}`) and audited
   by the master as event `run.root_setup`. Order before the session: root setup, `host_setup`, the repo script; the
   first failure fails the run (`host root setup script failed (exit N): …`, `.vibemachine/setup.sh failed (exit N): …`).
+- **Full machine access** (decision 67, task VM-36): owner-only project config `full_access` (default false; never
+  writable by controllers or runs, not even under `controllers.allow_all`) and node setting `runtime.allow_full_access`
+  (default false, owner-only: a controller's `PATCH /nodes/:id` touching it → 403). A full-access project's runs are
+  placed only on nodes that allow it (others: `full machine access not allowed (node setting
+  runtime.allow_full_access)`; none → 409), and a node that stopped allowing it between queueing and dispatch makes the
+  start fail, never a silent downgrade. Its runs see network policy `full` and no `prompt_builder.<mode>.forbid` (every
+  action allowed; a "Full machine access" prompt block says so). Host runtime: the run keeps its user (`run_as`), the
+  unit drops `NoNewPrivileges`, and the node installs a sudoers drop-in `/etc/sudoers.d/vibem-full-<unit>`
+  (`#<uid> ALL=(ALL:ALL) NOPASSWD: ALL`, checked with `visudo -cf`, root 0440) for the unit's life — removed when the
+  unit ends and by orphan reaping after a node restart, so turning the mode off leaves no drop-in once its runs ended;
+  the config/repo setup scripts inherit it (`setup.sh` may use sudo). Docker runtime: container root (`as_root`) with
+  Docker's default capabilities and no `no-new-privileges` (apt works; changes vanish with the container unless moved
+  into `.vibemachine/Dockerfile`). `runs.full_access` records it; `run.start.full_access: true`. Audit: events
+  `project.full_access {on, layer}`, `node.full_access {allowed}`, `run.full_access {runtime, as_root, sudo}`. UI: a
+  red `full access` badge on the project header, the node (list, card, page) and every run; a Full machine access card
+  in the project's Danger zone (warning, confirm on turn-on, the nodes that allow it).
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:
@@ -516,6 +532,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.network_ceiling` (full) | a wider network policy is narrowed (full > allowlist > none); such a node takes no host runs |
 | `runtime.dns`, `runtime.extra_hosts` | Docker `Dns`, `ExtraHosts` of run containers |
 | `runtime.devices`, `runtime.gpus` (true) | host devices / GPUs are not passed into runs |
+| `runtime.allow_full_access` (false) | owner-only: full-access projects' runs may come here (§3.4, task VM-36) |
 | `preferred_projects` | +8 in placement for runs of those projects |
 | `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
 | `maintenance.auto_update` (off) | stored; applied by node auto-update (VM-199) |
@@ -765,6 +782,7 @@ run_as: { dev: user, test: user, merge: user }      # container user per mode: u
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
 host_setup: null                                     # host runs: script run once per node + script hash (§3.4, VM-33)
 host_root_setup: null                                # host runs: owner-only system steps run as root once per node + hash (§3.4, VM-35)
+full_access: false                                  # owner-only full machine access: sudo/root for every run, nodes with runtime.allow_full_access only (§3.4, VM-36)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR

@@ -1715,3 +1715,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `docker.io` would bring the daemon too. A plain-HTTP registry is the daemon's decision (`insecure-registries`), so
   VibeMachine only names it: verdict `insecure_registry`, a note under an `http://` URL in Settings › Registry and a
   hint in the join script.
+
+- **2026-12-01 — Full machine access as built (decision 67, task VM-36).** The project key `full_access` is owner-only
+  like `host_root_setup` (not even `controllers.allow_all` opens it) and so is the node setting
+  `runtime.allow_full_access` (the only node setting a global controller may not change). Full access keeps the
+  configured runtime: host runs keep `run_as` and get passwordless sudo through a sudoers drop-in per systemd unit
+  (`vibem-full-<unit>`, visudo-checked) that lives exactly as long as the unit — so "turning the mode off removes the
+  drop-in" holds as soon as the runs started under the mode have ended (running ones are not killed); Docker runs are
+  container root with Docker's default capabilities. The mode is stamped on the run at creation (`runs.full_access`)
+  and the dispatch refuses a node that no longer allows it rather than downgrading. Network `full` and an empty
+  `prompt_builder.<mode>.forbid` are applied on top of the config for these runs only (the settings pages keep showing
+  the configured values). Controller and chat sessions of the project get the mode too ("every run").
+
