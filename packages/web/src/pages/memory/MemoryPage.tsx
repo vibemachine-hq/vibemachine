@@ -5,6 +5,7 @@
  * "Export now" writes the docs into the workspace repo. Phones show the list, then the entry with a back button.
  * Filters and the selection live in the URL (`kind`, `q`, `superseded`, `entry`).
  */
+import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Memory, MemoryExportResult, Project, ProjectState } from '@vibem/shared';
 import { ChevronLeft, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
@@ -302,7 +303,9 @@ function EntryView({
               {`by ${m.source} · ${ago(m.created_at)}`}
             </span>
           </div>
-          <h2 className="text-[18px] font-[650] break-words">{m.title}</h2>
+          <h2 className="text-[18px] font-[650] break-words">
+            <TaskKeyText text={m.title} />
+          </h2>
           <div className="flex flex-wrap gap-2">
             <Button onClick={() => setEditing(true)}>
               <Pencil size={13} aria-hidden="true" />

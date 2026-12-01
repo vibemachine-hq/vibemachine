@@ -58,7 +58,11 @@ export function TaskRef({ taskKey }: { taskKey: string }) {
   const preview = useTaskPreview(taskKey);
   const inRouter = useInRouterContext();
   if (!preview) return <>{taskKey}</>;
-  return inRouter ? <RoutedTaskLink preview={preview} label={taskKey} /> : <TaskLink preview={preview} label={taskKey} />;
+  return inRouter ? (
+    <RoutedTaskLink preview={preview} label={taskKey} />
+  ) : (
+    <TaskLink preview={preview} label={taskKey} />
+  );
 }
 
 function RoutedTaskLink(props: { preview: TaskPreview; label: string }) {
@@ -79,6 +83,7 @@ function TaskLink({
   const anchor = useRef<HTMLAnchorElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const touch = useRef(false);
+  const refocus = useRef(false);
   const popId = useId();
   const href = taskHref(preview);
 
@@ -120,17 +125,11 @@ function TaskLink({
           if (!touch.current) later(() => setOpen(false), HOVER_CLOSE_MS);
         }}
         onFocus={() => {
-          if (!touch.current) show();
+          if (!touch.current && !refocus.current) show();
         }}
         onBlur={(e) => {
           const to = e.relatedTarget as Node | null;
           if (!to || !document.getElementById(popId)?.contains(to)) later(() => setOpen(false), HOVER_CLOSE_MS);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && open) {
-            e.stopPropagation();
-            hide();
-          }
         }}
         onClick={(e) => {
           if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -150,7 +149,10 @@ function TaskLink({
           onOpen={go}
           onClose={() => {
             hide();
+            // Back to the key without opening the popover again.
+            refocus.current = true;
             if (!touch.current) anchor.current?.focus();
+            refocus.current = false;
           }}
           onEnter={() => clearTimeout(timer.current)}
           onLeave={() => {
@@ -217,17 +219,20 @@ function TaskPopover({
   }, [anchor]);
 
   useEffect(() => {
+    // Capture phase: Esc closes only the popover, not a drawer or dialog around the text.
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      onClose();
     };
     const down = (e: PointerEvent) => {
       const t = e.target as Node;
       if (!box.current?.contains(t) && !anchor.current?.contains(t)) onClose();
     };
-    addEventListener('keydown', key);
+    addEventListener('keydown', key, true);
     addEventListener('pointerdown', down);
     return () => {
-      removeEventListener('keydown', key);
+      removeEventListener('keydown', key, true);
       removeEventListener('pointerdown', down);
     };
   }, [anchor, onClose]);
@@ -240,9 +245,14 @@ function TaskPopover({
       role="tooltip"
       aria-label={`${p.key} ${p.title}`}
       data-task-popover={p.key}
+      data-row-stop=""
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
-      style={place ? { left: place.left, top: place.top, width: place.width } : { left: -9999, top: 0, width: POP_WIDTH }}
+      // React events bubble through the portal: a click here must not reach a clickable row around the key.
+      onClick={(e) => e.stopPropagation()}
+      style={
+        place ? { left: place.left, top: place.top, width: place.width } : { left: -9999, top: 0, width: POP_WIDTH }
+      }
       className="fixed z-50 flex flex-col gap-2 rounded-lg border border-bd bg-s1 p-3 text-left text-[13px] font-normal whitespace-normal text-tx shadow-xl"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">

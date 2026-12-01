@@ -18,6 +18,7 @@ import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
+import { TaskKeyText } from '../../ui/TaskRef.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
@@ -261,7 +262,9 @@ function DrawerBody({
                 >
                   {closed ? <Check size={11} strokeWidth={3} /> : null}
                 </span>
-                <span className="min-w-0 break-words">{a}</span>
+                <span className="min-w-0 break-words">
+                  <TaskKeyText text={a} />
+                </span>
               </li>
             ))}
           </ul>
@@ -280,7 +283,7 @@ function DrawerBody({
       <Section title="Handoff">
         {task.handoff ? (
           <pre className="max-h-64 overflow-auto rounded-md bg-s2 p-2.5 font-mono text-[12px] break-words whitespace-pre-wrap text-tx2">
-            {task.handoff}
+            <TaskKeyText text={task.handoff} />
           </pre>
         ) : (
           <p className="text-[13px] text-tx3">No handoff yet.</p>
@@ -460,7 +463,7 @@ function Assumptions({ task }: { task: Task }) {
                 <Pill tone={ASSUMPTION_TONE[s.state]}>{ASSUMPTION_STATE_LABEL[s.state]}</Pill>
               </Link>
             ) : null}
-            {s ? assumptionText(a) : a}
+            <TaskKeyText text={s ? assumptionText(a) : a} />
           </li>
         );
       })}

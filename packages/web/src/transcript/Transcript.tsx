@@ -29,6 +29,7 @@ import { looksLikeDiff, parseUnified, type DiffFile } from './diff.js';
 import { CodeLine, langOf } from './highlight.js';
 import { TranscriptLoader, type FetchPage, type TranscriptSnapshot } from './loader.js';
 import { CodeBlock, Markdown } from './markdown.js';
+import { TaskKeyText } from '../ui/TaskRef.js';
 import { mergeByTime, ownerBlocks, useOwnerInputs } from './owner.js';
 import {
   buildBlocks,
@@ -650,7 +651,11 @@ function BlockRow({
               {messageTime(block.at)}
             </time>
           </p>
-          {block.text ? <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">{block.text}</p> : null}
+          {block.text ? (
+            <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">
+              <TaskKeyText text={block.text} />
+            </p>
+          ) : null}
           {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
         </div>
       );

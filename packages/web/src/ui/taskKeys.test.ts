@@ -141,7 +141,11 @@ describe('popoverPlace', () => {
     expect(right.left + right.width).toBeLessThanOrEqual(390 - 8);
     const low = popoverPlace({ left: 10, top: 700, bottom: 720 }, { width: 320, height: 200 }, phone);
     expect(low.top).toBe(700 - 6 - 200);
-    const tiny = popoverPlace({ left: 10, top: 20, bottom: 40 }, { width: 320, height: 200 }, { width: 300, height: 220 });
+    const tiny = popoverPlace(
+      { left: 10, top: 20, bottom: 40 },
+      { width: 320, height: 200 },
+      { width: 300, height: 220 },
+    );
     expect(tiny.width).toBe(284);
     expect(tiny.top).toBe(46);
   });

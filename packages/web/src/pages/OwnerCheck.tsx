@@ -4,6 +4,7 @@
  * **Done — it works** (the task is done) and **Failed** with a note of what was seen (the task goes back to ready with
  * it). Discuss opens the controller like any item.
  */
+import { TaskKeyText } from '../ui/TaskRef.js';
 import type { InboxItem } from '@vibem/shared';
 import { Check, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -98,7 +99,7 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
                   />
                   <span className="min-w-0 flex-1 break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
                     <span className="mr-1.5 font-mono text-[11px] text-tx3">{i + 1}.</span>
-                    {step}
+                    <TaskKeyText text={step} />
                   </span>
                 </label>
               </li>
@@ -111,12 +112,14 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
           <p className="mb-1 font-semibold">
             Already verified by <span className="font-mono">{parts.verified.by}</span>
           </p>
-          <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">{parts.verified.text}</p>
+          <p className="break-words whitespace-pre-wrap [overflow-wrap:anywhere]">
+            <TaskKeyText text={parts.verified.text} />
+          </p>
         </div>
       ) : null}
       {parts.rest ? (
         <div className="rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words whitespace-pre-wrap">
-          {parts.rest}
+          <TaskKeyText text={parts.rest} />
         </div>
       ) : null}
     </div>

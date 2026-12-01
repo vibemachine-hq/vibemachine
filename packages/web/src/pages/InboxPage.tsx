@@ -22,6 +22,7 @@ import {
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { TaskKeyText } from '../ui/TaskRef.js';
 import { ago, clock, fullTime, messageFullTime, messageTime, sameDay } from '../ui/format.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, toneVar, type Tone } from '../ui/kit.js';
@@ -880,7 +881,9 @@ function DetailCard({
         style={{ borderLeftColor: toneVar(edgeTone(item.type, item.urgency)) }}
       >
         <Pills item={item} project={project} />
-        <h2 className="text-[16px] leading-snug font-[650] break-words">{item.title}</h2>
+        <h2 className="text-[16px] leading-snug font-[650] break-words">
+          <TaskKeyText text={item.title} />
+        </h2>
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-tx3">
           {item.gate ? (
             <span>
@@ -920,7 +923,7 @@ function DetailCard({
       ) : item.context.trim() ? (
         <Section label="Context">
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words whitespace-pre-wrap max-md:max-h-none max-md:text-[14px]">
-            {item.context}
+            <TaskKeyText text={item.context} />
           </div>
         </Section>
       ) : null}
@@ -934,7 +937,11 @@ function DetailCard({
               </span>
             ) : null}
             {item.answer.option && item.answer.text ? ' — ' : null}
-            {item.answer.text ? <span className="whitespace-pre-wrap">{item.answer.text}</span> : null}
+            {item.answer.text ? (
+              <span className="whitespace-pre-wrap">
+                <TaskKeyText text={item.answer.text} />
+              </span>
+            ) : null}
           </p>
           <p className="text-[12px] text-tx3">
             by {item.answer.by} ·{' '}
@@ -1082,7 +1089,9 @@ function DetailCard({
                     {messageTime(m.at)}
                   </time>
                 </div>
-                <p className="text-[13px] break-words whitespace-pre-wrap">{m.text}</p>
+                <p className="text-[13px] break-words whitespace-pre-wrap">
+                  <TaskKeyText text={m.text} />
+                </p>
               </li>
             </Fragment>
           ))}

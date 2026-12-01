@@ -3,6 +3,7 @@
  * first, grouped by day, with type-group chips, a project select and cursor paging ("Load older"). `ActivityFeed` is
  * reusable: the Dashboard embeds a compact feed (no filters, no paging). Live events invalidate `['activity']`.
  */
+import { TaskKeyText } from '../ui/TaskRef.js';
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query';
 import type { ActivityEvent, Project } from '@vibem/shared';
 import { useMemo, useState } from 'react';
@@ -271,7 +272,7 @@ export function ActivityRow({
         className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap"
         style={danger ? { color: toneVar('red') } : undefined}
       >
-        {readableSummary(ev.summary)}
+        <TaskKeyText text={readableSummary(ev.summary)} />
       </p>
       <div className="flex min-w-0 items-center gap-3 text-[12px] @3xl:w-[160px] @3xl:shrink-0 @3xl:justify-end">
         <span className="truncate font-mono text-tx3" title={ev.actor}>
