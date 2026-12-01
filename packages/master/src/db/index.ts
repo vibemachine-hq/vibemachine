@@ -43,7 +43,7 @@ import {
   secretRepository,
 } from './repositories/system.js';
 import { taskRepository } from './repositories/tasks.js';
-import { searchRepository } from './repositories/search.js';
+import { searchRepository, transcriptIndexRepository } from './repositories/search.js';
 
 export { MIGRATIONS_DIR, openDatabase, runMigrations, type Db, type DatabaseHandle } from './database.js';
 export { createIdGenerator, newId, type IdGenerator } from './ids.js';
@@ -89,6 +89,7 @@ export function createRepositories(base: RepoContext) {
     accounts: accountRepository(ctx),
     memory: memoryRepository(ctx),
     search: searchRepository(ctx),
+    transcriptIndex: transcriptIndexRepository(ctx),
     prompts: promptRepository(ctx),
     config: configRepository(ctx),
     preferences: preferencesRepository(ctx),

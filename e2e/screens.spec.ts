@@ -4491,3 +4491,21 @@ test('rename an MCP server in its drawer and a skill through its SKILL.md name (
     await page.request.delete(`${base()}/api/v1/skills/${s.id}`);
   expect(w.problems).toEqual([]);
 });
+
+test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
+  const w = watch(page);
+  const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });
+  expect(gc.ok()).toBe(true);
+  const { job_id } = (await gc.json()) as { job_id: string };
+  await expect
+    .poll(async () => (await api<{ status: string }>(page, `/jobs/${job_id}`)).status, { timeout: 30_000 })
+    .toBe('succeeded');
+  await page.goto(`${base()}/search?q=redirect&types=run`);
+  const results = page.getByRole('list', { name: 'Search results' });
+  const hit = results.getByRole('link').first();
+  await expect(hit).toContainText('chat run');
+  await expect(hit).toContainText('redirect');
+  await check(page, w, info, 'search-transcripts');
+  await hit.click();
+  await expect(page).toHaveURL(/\/runs\/[0-9A-Z]{26}/);
+});

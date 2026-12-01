@@ -41,11 +41,18 @@ export interface TranscriptRetentionResult {
   sessions_pruned: number;
   /** Provider sessions still to delete (node offline, too old or failed): tried again on the next pass. */
   sessions_pending: number;
+  /** Runs added to the search index (task VM-9). */
+  indexed?: number;
 }
 
+/** Runs indexed for search per gc pass (the rest follow on the next passes). */
+const BACKFILL = 500;
+
 export interface TranscriptRetentionOptions {
-  repos: Pick<Repositories, 'runs' | 'tasks'>;
+  repos: Pick<Repositories, 'runs' | 'tasks'> & Partial<Pick<Repositories, 'transcriptIndex'>>;
   store: TranscriptStore;
+  /** Indexes runs the search index has not seen yet (task VM-9); called after retention, at most `BACKFILL` runs. */
+  backfill?: (runId: string) => number;
   sessions?: SessionPruner;
   log?: (msg: string) => void;
 }
@@ -93,6 +100,7 @@ export class TranscriptRetention {
       }
       if (run.transcript_ref !== null) {
         store.remove(run.id);
+        repos.transcriptIndex?.remove(run.id);
         repos.runs.update(run.id, { transcript_ref: null });
         result.removed++;
       }
@@ -128,6 +136,17 @@ export class TranscriptRetention {
           result.sessions_pruned++;
         }
         result.sessions_pending += sessions.length - sessions.filter((s) => handled.has(s.run_id)).length;
+      }
+    }
+    if (this.opts.backfill && repos.transcriptIndex) {
+      result.indexed = 0;
+      for (const id of repos.transcriptIndex.unindexed(BACKFILL)) {
+        try {
+          this.opts.backfill(id);
+          result.indexed++;
+        } catch (err) {
+          this.opts.log?.(`run ${id} not indexed for search: ${(err as Error).message}`);
+        }
       }
     }
     return result;

@@ -2,8 +2,8 @@ import { z } from 'zod';
 import { Ulid } from './common.js';
 import { named } from './registry.js';
 
-/** Searchable entity types (SPEC §4.11 / UI "Search"); run transcripts join in M8. */
-export const SEARCH_TYPES = ['task', 'inbox', 'memory'] as const;
+/** Searchable entity types (SPEC §4.11 / UI "Search"); `run` = the text of run transcripts (task VM-9). */
+export const SEARCH_TYPES = ['task', 'inbox', 'memory', 'run'] as const;
 export const SearchType = named('SearchType', z.enum(SEARCH_TYPES));
 export type SearchType = z.infer<typeof SearchType>;
 
@@ -11,7 +11,7 @@ export type SearchType = z.infer<typeof SearchType>;
 export const SearchQuery = z.object({
   /** Words to find (prefix-matched, all must occur); a task key (`SM-12`) also finds that task first. */
   q: z.string().trim().min(1).max(500),
-  /** Comma-separated subset of `task,inbox,memory` (default all). */
+  /** Comma-separated subset of `task,inbox,memory,run` (default all). */
   types: z
     .string()
     .transform((s, ctx) => {
@@ -25,7 +25,7 @@ export const SearchQuery = z.object({
       ];
       for (const t of list) {
         if (!(SEARCH_TYPES as readonly string[]).includes(t)) {
-          ctx.addIssue({ code: 'custom', message: `unknown type ${t.slice(0, 20)} (task, inbox, memory)` });
+          ctx.addIssue({ code: 'custom', message: `unknown type ${t.slice(0, 20)} (task, inbox, memory, run)` });
           return z.NEVER;
         }
       }
@@ -49,8 +49,10 @@ export const SearchHit = named(
     /** Task key (`SM-12`) for tasks, null otherwise. */
     key: z.string().nullable(),
     title: z.string(),
-    /** Task/inbox status or memory kind. */
+    /** Task/inbox status, memory kind or run status. */
     status: z.string(),
+    /** Run hits (task VM-9): the transcript entry that matched best (the run's title is its mode). */
+    seq: z.int().optional(),
     /** Matching excerpt with the hits in `**…**`. */
     snippet: z.string(),
     /** bm25 rank (lower = better), comparable across types. */

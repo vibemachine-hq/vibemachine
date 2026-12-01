@@ -21,7 +21,7 @@ import type { UsageService } from '../usage/index.js';
 import type { TranscriptStore } from './store.js';
 
 export interface TranscriptServiceOptions {
-  repos: Pick<Repositories, 'runs'>;
+  repos: Pick<Repositories, 'runs'> & Partial<Pick<Repositories, 'transcriptIndex'>>;
   store: TranscriptStore;
   events?: EventBus;
   /** Records `usage` events (task 157). */
@@ -181,6 +181,7 @@ export class TranscriptService {
     }
     if (fresh.length === 0) return last;
     store.append(runId, fresh);
+    this.index(runId, fresh);
     const activity = this.activities.get(runId);
     if (activity && activity.seq === fresh[0]!.seq - 1) for (const e of fresh) this.track(activity, e);
     this.updateRun(run, fresh);
@@ -209,6 +210,40 @@ export class TranscriptService {
       data: { run_id: runId, entries: fresh.map(({ seq, at, events }) => ({ seq, at, events })) } as never,
     });
     return last;
+  }
+
+  /**
+   * Adds entries to the search index (task VM-9) when they follow what is indexed; otherwise catches the run up from
+   * the store. Index failures never fail ingestion.
+   */
+  private index(runId: string, fresh: readonly TranscriptEntry[]): void {
+    const idx = this.opts.repos.transcriptIndex;
+    if (!idx || fresh.length === 0) return;
+    try {
+      if (idx.indexedSeq(runId) === fresh[0]!.seq - 1) idx.add(runId, searchRows(fresh), fresh.at(-1)!.seq);
+      else this.indexRun(runId);
+    } catch (err) {
+      this.opts.log?.('transcript search index not updated', { run_id: runId, error: (err as Error).message });
+    }
+  }
+
+  /** Indexes a run's stored entries the index has not seen (backfill by the gc job, task VM-9); returns them. */
+  indexRun(runId: string): number {
+    const idx = this.opts.repos.transcriptIndex;
+    if (!idx) return 0;
+    let after = idx.indexedSeq(runId);
+    const last = this.opts.store.lastSeq(runId);
+    let n = 0;
+    while (after < last) {
+      const batch = this.opts.store.read(runId, after, 1000);
+      if (batch.length === 0) break;
+      idx.add(runId, searchRows(batch), batch.at(-1)!.seq);
+      after = batch.at(-1)!.seq;
+      n += batch.length;
+    }
+    // A run with an empty transcript is marked as seen.
+    if (n === 0 && last === 0 && idx.indexedSeq(runId) === 0) idx.add(runId, [], 0);
+    return n;
   }
 
   /** The highest stored seq of a run (0 = none). */
@@ -293,4 +328,21 @@ export class TranscriptService {
     }
     if (Object.keys(patch).length > 0) this.opts.repos.runs.update(run.id, patch);
   }
+}
+
+/** Longest text indexed per entry. */
+const SEARCH_TEXT_MAX = 20_000;
+
+/** The searchable text of entries (task VM-9): the agent's text and the owner's messages; tool calls stay out. */
+export function searchRows(entries: readonly TranscriptEntry[]): { seq: number; text: string }[] {
+  const rows: { seq: number; text: string }[] = [];
+  for (const e of entries) {
+    const parts: string[] = [];
+    for (const ev of e.events) {
+      const text = (ev as { text?: unknown }).text;
+      if ((ev.kind === 'text' || ev.kind === 'owner') && typeof text === 'string' && text.trim()) parts.push(text);
+    }
+    if (parts.length > 0) rows.push({ seq: e.seq, text: parts.join('\n').slice(0, SEARCH_TEXT_MAX) });
+  }
+  return rows;
 }

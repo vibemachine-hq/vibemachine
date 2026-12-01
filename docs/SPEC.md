@@ -1649,7 +1649,10 @@ Settings › About › App explains the state (installed, available, iOS Share �
 7. **Accounts**: pool, states, reset times, usage charts.
 8. **Settings**: global config, MCP catalog, prompts, notifications, trusted networks, Gitea/git provider,
    secrets, backups, API tokens.
-9. **Search** (tasks, inbox, memory, transcripts).
+9. **Search** (tasks, inbox, memory, transcripts). Transcripts (task VM-9): the agent's text and the owner's messages
+   of every run go into an FTS5 index as they are ingested (tool calls stay out); runs from before are indexed by the
+   `gc` job, and a transcript retention deletes leaves the index too. A hit is a run (its best entry, title `<mode>
+   run · <first task>`) and opens the run page; the Search screen filters them with the Transcripts chip.
 Desktop + phone (390 px) layouts; dark/light; English only.
 
 ### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)

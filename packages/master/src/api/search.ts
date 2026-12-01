@@ -8,7 +8,7 @@ import { registerRoute, type RegisterDeps } from './register.js';
 
 const TASK_KEY = /^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,9}$/;
 
-/** `GET /search` (task 28): typed full-text results over tasks, inbox items and memory, best first. */
+/** `GET /search` (task 28): typed full-text results over tasks, inbox items, memory and run transcripts, best first. */
 export function registerSearchRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & { repos: Pick<Repositories, 'search'> },
@@ -61,6 +61,13 @@ export function registerSearchRoutes(
         ].slice(0, limit);
       }
     }
+    // Run hits (task VM-9): `<mode> run`, with the run's first task when it has one.
+    items = items.map((i) => {
+      if (i.type !== 'run') return i;
+      const run = deps.repos.runs.get(i.id);
+      const task = run?.task_ids[0] ? deps.repos.tasks.get(run.task_ids[0]) : undefined;
+      return { ...i, title: `${i.title} run${task ? ` · ${task.key} ${task.title}` : ''}` };
+    });
     return { items };
   });
 }

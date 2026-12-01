@@ -909,6 +909,7 @@ export async function buildApp({
     ? new TranscriptRetention({
         repos: db.repos,
         store: transcriptStore,
+        ...(transcriptService ? { backfill: (id: string) => transcriptService.indexRun(id) } : {}),
         sessions: {
           prune: (nodeId: string, sessions: readonly ProviderSession[]) =>
             nodeService ? nodeService.pruneSessions(nodeId, sessions) : Promise.resolve([]),

@@ -47,6 +47,23 @@ export function searchRepository({ db }: RepoContext) {
           ORDER BY rank LIMIT ${filter.limit}`);
         hits.push(...rows.map((r) => ({ ...r, type: 'inbox' as const })));
       }
+      if (filter.types.includes('run')) {
+        // One hit per run (its best entry); the run's mode, status and first task title come along.
+        const rows = db.all<Row & { seq: number }>(sql`
+          SELECT r.id, r.project_id, NULL AS key, r.mode AS title, r.status, f.seq AS seq,
+                 ${SNIPPET('transcripts_fts')} AS snippet, bm25(transcripts_fts) AS rank
+          FROM transcripts_fts f JOIN runs r ON r.id = f.run_id
+          WHERE transcripts_fts MATCH ${match} AND ${projectCond(sql`r.project_id`, filter.project_id)}
+            AND ${sinceCond(sql`r.created_at`, filter.since)}
+          ORDER BY rank LIMIT ${filter.limit * 5}`);
+        const seen = new Set<string>();
+        for (const r of rows) {
+          if (seen.has(r.id)) continue;
+          seen.add(r.id);
+          hits.push({ ...r, seq: Number(r.seq), type: 'run' as const });
+          if (seen.size >= filter.limit) break;
+        }
+      }
       if (filter.types.includes('memory')) {
         const rows = db.all<Row>(sql`
           SELECT m.id, m.project_id, NULL AS key, m.title, m.kind AS status, ${SNIPPET('memories_fts')} AS snippet,
@@ -64,3 +81,43 @@ export function searchRepository({ db }: RepoContext) {
 }
 
 export type SearchRepository = ReturnType<typeof searchRepository>;
+
+/**
+ * Transcript search index (task VM-9, migration 0067): the text parts of transcript entries in `transcripts_fts`,
+ * `transcript_index` = the last seq indexed per run.
+ */
+export function transcriptIndexRepository({ db }: RepoContext) {
+  return {
+    /** Indexes entries of a run (seq ascending, after {@link indexedSeq}); `upTo` = the run's last seq covered. */
+    add(runId: string, rows: readonly { seq: number; text: string }[], upTo: number): void {
+      db.transaction((tx) => {
+        for (const r of rows) {
+          tx.run(sql`INSERT INTO transcripts_fts(run_id, seq, text) VALUES (${runId}, ${r.seq}, ${r.text})`);
+        }
+        tx.run(sql`INSERT INTO transcript_index(run_id, seq) VALUES (${runId}, ${upTo})
+                   ON CONFLICT(run_id) DO UPDATE SET seq = excluded.seq`);
+      });
+    },
+    /** Highest seq of a run already indexed (0 = none). */
+    indexedSeq(runId: string): number {
+      return db.get<{ seq: number }>(sql`SELECT seq FROM transcript_index WHERE run_id = ${runId}`)?.seq ?? 0;
+    },
+    /** Runs with a transcript that the index has never seen, newest first. */
+    unindexed(limit: number): string[] {
+      return db
+        .all<{ id: string }>(
+          sql`SELECT r.id FROM runs r LEFT JOIN transcript_index i ON i.run_id = r.id
+              WHERE r.transcript_ref IS NOT NULL AND i.run_id IS NULL
+              ORDER BY r.created_at DESC LIMIT ${limit}`,
+        )
+        .map((r) => r.id);
+    },
+    /** Drops a run's rows (its transcript was deleted). */
+    remove(runId: string): void {
+      db.run(sql`DELETE FROM transcripts_fts WHERE run_id = ${runId}`);
+      db.run(sql`DELETE FROM transcript_index WHERE run_id = ${runId}`);
+    },
+  };
+}
+
+export type TranscriptIndexRepository = ReturnType<typeof transcriptIndexRepository>;
