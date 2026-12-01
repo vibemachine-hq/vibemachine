@@ -6,7 +6,7 @@
  * work → `dev` when a dev task is actionable → nothing (no work in any mode). The counters come from the run history;
  * nothing extra is stored.
  */
-import type { Config, NextModeView, WorkMode } from '@vibem/shared';
+import type { Config, NextModeView, ScheduledMode, WorkMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 
@@ -27,8 +27,9 @@ export interface ModeInput {
   alternation: Config['alternation'];
 }
 
-export interface ModeChoice {
-  mode: WorkMode | null;
+export interface ModeChoice<M extends ScheduledMode = WorkMode> {
+  /** A work mode; a side mode only for an explicit or task-implied start (`ModeChoice<ScheduledMode>`, VM-112). */
+  mode: M | null;
   /** Why, in a few words (run event, `GET /projects/:id/next-mode`). */
   reason: string;
   /** The inputs of the choice (`GET /projects/:id/next-mode`). */

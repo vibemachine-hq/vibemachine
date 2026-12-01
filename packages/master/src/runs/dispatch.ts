@@ -54,7 +54,7 @@ export interface NodeRunDispatcherOptions {
    */
   nextTask?: (
     projectId: string,
-    mode: 'dev' | 'test' | 'merge',
+    mode: 'dev' | 'test' | 'merge' | 'research',
     runId: string,
   ) => { task: Task | null; answers: InboxItem[] };
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
@@ -853,7 +853,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     limits: { max_run_minutes: number; min_minutes_for_new_task: number } | null = null,
   ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
-    const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
+    const work =
+      run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' || run.mode === 'research' ? run.mode : null;
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
     // mode prompt; task 142); other modes use their stored prompt (project, else global; task 44).
     // The global controller (internal project, task 77): its project's prompt, else the built-in global harness.

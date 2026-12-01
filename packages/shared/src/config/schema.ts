@@ -449,6 +449,11 @@ function build() {
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
         extra: extraText,
       }),
+      /** Research runs (VM-112): the harness is built in; only forbidden actions and extra text are set here. */
+      research: obj({
+        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
+        extra: extraText,
+      }),
     }),
     /** Owner UI preferences (task 529). */
     ui: obj({
@@ -926,6 +931,7 @@ export const DEFAULT_CONFIG: Config = {
       extra: null,
     },
     merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
+    research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
   ui: { send_with: 'enter' },
   attachments: {

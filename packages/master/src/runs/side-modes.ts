@@ -51,11 +51,9 @@ export function outsideWritePaths(
   );
 }
 
-/** Built-in harness of each side mode: the mode's own rules in the run prompt (snapshot-tested). */
+/** Built-in steps of each side mode's harness (after its title and the shared protocol; snapshot-tested). */
 export const SIDE_MODE_HARNESS: Record<SideMode, (writePaths: readonly string[]) => string> = {
-  research: (writePaths) => `# Research run
-
-You investigate and propose; you change no product code. This run works beside the project's dev and test runs.
+  research: (writePaths) => `You investigate and propose; you change no product code. This run works beside the project's dev and test runs.
 
 ## Rules
 - Read before you write: the project docs (README, SPEC, ROADMAP, DECISIONS), the code the question touches, its

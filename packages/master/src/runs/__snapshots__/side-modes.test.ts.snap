@@ -1,9 +1,7 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
 exports[`sideRoutes / path guard / harness > research harness (snapshot) 1`] = `
-"# Research run
-
-You investigate and propose; you change no product code. This run works beside the project's dev and test runs.
+"You investigate and propose; you change no product code. This run works beside the project's dev and test runs.
 
 ## Rules
 - Read before you write: the project docs (README, SPEC, ROADMAP, DECISIONS), the code the question touches, its

@@ -27,6 +27,7 @@ import {
   type Task,
   type RunRuntime,
   type WorkMode,
+  type ScheduledMode,
   refreshThreshold,
   ownerTimeZone,
 } from '@vibem/shared';
@@ -39,6 +40,7 @@ import { releaseRunTasks, type ReleaseDeps } from '../tasks/release.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
+import { sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import type { RunLogService } from './run-log.js';
@@ -335,13 +337,13 @@ export class RunService {
       taskIds.push(task.id);
     }
     // An explicit mode is the owner's one-time force (SPEC §6.2); a given task implies its mode; else choose.
-    const choice: ModeChoice = body.mode
+    const choice: ModeChoice<ScheduledMode> = body.mode
       ? { mode: body.mode, reason: `forced ${body.mode}` }
       : task
-        ? taskMode(task)
+        ? taskMode(task, config)
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
-    const mode: WorkMode = choice.mode ?? 'dev';
+    const mode: ScheduledMode = choice.mode ?? 'dev';
     // Parallel lanes (SPEC §17.35, task 475): dev runs only; an explicit lane must be open, a task's lane is implied.
     let lane: Lane | undefined;
     if (!interactive) {
@@ -1285,9 +1287,15 @@ export class RunService {
 }
 
 /** The mode a run for one given task gets: merge tasks merge, tasks in review are verified, else by the task's mode. */
-export function taskMode(task: Pick<Task, 'type' | 'status' | 'mode'>): ModeChoice {
+export function taskMode(
+  task: Pick<Task, 'type' | 'status' | 'mode'>,
+  config?: Pick<Config, 'modes'>,
+): ModeChoice<ScheduledMode> {
   if (task.type === 'merge') return { mode: 'merge', reason: 'merge task' };
   if (task.status === 'review') return { mode: 'test', reason: 'task in review' };
+  // A task of an enabled side mode's type runs in that mode (VM-112).
+  const side = config ? sideRoutes(config).find((r) => r.types.includes(task.type)) : undefined;
+  if (side) return { mode: side.mode, reason: `${task.type} task` };
   if (task.mode === 'test') return { mode: 'test', reason: 'test task' };
   return { mode: 'dev', reason: 'task' };
 }

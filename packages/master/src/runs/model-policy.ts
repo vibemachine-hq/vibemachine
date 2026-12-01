@@ -9,7 +9,7 @@
  * model stays the Claude default) is replaced by `model_policy.providers.<provider>` (task 317), so the CLI never
  * gets a model it rejects.
  */
-import { modelProvider, type Config, type Effort, type Provider, type Task, type WorkMode } from '@vibem/shared';
+import { modelProvider, type Config, type Effort, type Provider, type Task, type ScheduledMode } from '@vibem/shared';
 
 export interface ModelChoice {
   provider: Provider;
@@ -19,7 +19,7 @@ export interface ModelChoice {
 }
 
 export interface ModelPolicyInput {
-  mode: WorkMode;
+  mode: ScheduledMode;
   config: Pick<Config, 'modes' | 'model_policy' | 'limits'>;
   /** The run's task (none for runs that pick their task themselves). */
   task?: Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> | null;

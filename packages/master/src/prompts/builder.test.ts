@@ -10,7 +10,8 @@ import { effectiveHarness } from './preview.js';
 
 type Builder = Config['prompt_builder'];
 const D = DEFAULT_CONFIG.prompt_builder;
-const MODES: BuilderMode[] = ['dev', 'test', 'merge'];
+type SeededMode = Exclude<BuilderMode, 'research'>;
+const MODES: SeededMode[] = ['dev', 'test', 'merge'];
 
 /** Options with one mode's settings changed. */
 const opts = <M extends BuilderMode>(mode: M, patch: Partial<Builder[M]>): Builder => ({
@@ -20,6 +21,16 @@ const opts = <M extends BuilderMode>(mode: M, patch: Partial<Builder[M]>): Build
 const render = (mode: BuilderMode, options: Builder) => renderHarness(mode, { options }).text;
 
 describe('renderHarness (task 142)', () => {
+  it('research runs (VM-112): title, protocol, the research steps with the write paths (snapshot)', () => {
+    const { text, blocks } = renderHarness('research', { options: D });
+    expect(blocks.map((b) => b.id)).toEqual(['title', 'protocol', 'steps', 'forbid']);
+    expect(text).toContain('`docs/proposals/**`, `docs/research/**`');
+    expect(renderHarness('research', { options: D, writePaths: ['notes/**'] }).text).toContain(
+      'Write only under `notes/**`',
+    );
+    expect(text.split('\n').every((l) => l.length <= 120)).toBe(true);
+    expect(text).toMatchSnapshot();
+  });
   it('default options render the built-in harness byte for byte; same input, same text', () => {
     for (const mode of MODES) {
       expect(render(mode, D)).toBe(HARNESS_DEFAULTS[mode]);
@@ -44,7 +55,7 @@ describe('renderHarness (task 142)', () => {
   });
 
   it('every option value renders its own block text', () => {
-    const variants: [BuilderMode, Partial<Builder[BuilderMode]>, RegExp][] = [
+    const variants: [SeededMode, Partial<Builder[SeededMode]>, RegExp][] = [
       [
         'dev',
         { targeted_tests: false },

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BodyText, NonEmptyString, QueryFlag, Timestamp, Ulid, Version } from './common.js';
+import { BodyText, NonEmptyString, QueryFlag, Timestamp, SCHEDULED_MODES, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 import { listQuery } from '../api/list.js';
 
@@ -77,7 +77,7 @@ export const PromptListQuery = listQuery({ name: 'string', agent_editable: 'bool
 export type PromptListQuery = z.input<typeof PromptListQuery>;
 
 /** `?mode=` of the harness preview (task 142). */
-export const HarnessQuery = named('HarnessQuery', z.object({ mode: z.enum(['dev', 'test', 'merge']).default('dev') }));
+export const HarnessQuery = named('HarnessQuery', z.object({ mode: z.enum(SCHEDULED_MODES).default('dev') }));
 export type HarnessQuery = z.infer<typeof HarnessQuery>;
 
 /**
@@ -87,7 +87,7 @@ export type HarnessQuery = z.infer<typeof HarnessQuery>;
 export const HarnessDraft = named(
   'HarnessDraft',
   z.object({
-    mode: z.enum(['dev', 'test', 'merge']),
+    mode: z.enum(SCHEDULED_MODES),
     prompt_builder: z.record(z.string(), z.unknown()).nullable(),
   }),
 );
@@ -101,7 +101,7 @@ export type HarnessDraft = z.infer<typeof HarnessDraft>;
 export const PromptPreview = named(
   'PromptPreview',
   z.object({
-    mode: z.enum(['dev', 'test', 'merge']),
+    mode: z.enum(SCHEDULED_MODES),
     project_id: Ulid.nullable(),
     text: z.string(),
     tokens: z.int().min(0),
