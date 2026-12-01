@@ -1683,3 +1683,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   owner. This costs a controller turn per request, accepted because requests are rare and replace the owner reading
   run summaries. Run tokens get one route for their own run only; there is no new inbox type, so filters, push and
   the UI treat requests like other questions.
+- **2026-12-01 — A lost provider conversation continues in a fresh session, once (task VM-252).** Owner request: a
+  message must not be lost because the provider no longer has the session it resumes. The adapters recognise the
+  CLIs' own "not found" answers (recorded from Claude Code 2.1.333 and codex-cli 0.172) instead of guessing from exit
+  codes, so other failures keep failing as before. The master, not the node, starts the fresh session: it owns the
+  message, the attachments, the controller's refresh summary and the session record, and the fresh start goes through
+  the normal placement. Only resumes that never started a turn qualify (the first text or tool call clears it), and
+  the fresh session is a start, not a resume, so it cannot loop. Chats have no refresh summary; the fresh chat is told
+  that the previous one was lost rather than silently losing context. The node-side root cause (idle sessions' dirs
+  reaped on restart) is VM-288.

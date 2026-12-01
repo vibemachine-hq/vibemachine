@@ -965,7 +965,7 @@ export class RunService {
    * Run events of a session (task VM-172): text, tool calls and compaction mean a turn is running; `result` ends it,
    * and the messages held meanwhile go into the session together.
    */
-  onRunEvents(runId: string, events: readonly { kind: string; reason?: unknown }[]): void {
+  onRunEvents(runId: string, events: readonly { kind: string; reason?: unknown; [key: string]: unknown }[]): void {
     let ended = false;
     for (const ev of events) {
       // The resume found no conversation (task VM-252): handled when the session ends.

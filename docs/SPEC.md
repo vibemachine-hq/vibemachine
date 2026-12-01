@@ -1232,6 +1232,16 @@ event's `data.placement`.
   past it, red from 95 % of the window; without a window the threshold is the limit, marked "(refresh)"), its tooltip
   names model, window and where the threshold comes from; past the threshold a note under the bar says when the
   refresh happens (next message, once idle) and offers **Fresh context now**. Manual chats show the window only.
+- **A resume the provider cannot find** (task VM-252): when the message that resumed an idle controller or chat session
+  meets a provider that no longer has the conversation (Claude `No conversation found with session ID`, Codex `no
+  rollout found for thread id` — the adapters' `error` event with `reason: resume_not_found`) and the session ends
+  failed before a turn started, the master ends it as refreshed (`refreshed (the provider lost the session; …)`; a
+  controller's refresh summary is written as for Fresh context) and starts a fresh session with the same message and
+  attachments — a chat with the same provider/model/effort and a first line saying the previous chat could not be
+  resumed. Once: the fresh session starts without a resume, and a failed start ends that run failed (event
+  `run.resume_lost {continued_in | error}`). The chat shows a note ("could not be resumed … continued in a new
+  session") instead of a failed turn. Taken-over work runs only fail. Root cause seen on 2026-12-01: a node restart
+  removes idle sessions' kept dirs, where sessions without a node login keep the CLI conversation (VM-288).
 - **Compact** (task VM-79): compacts a controller or chat session **in place** — Claude's `/compact [what to keep]`
   sent as input (`POST /runs/:id/compact`, `/projects/:id/controller/compact`, `/controller/compact`; CLI
   `vibem run compact`, `vibem controller compact`; MCP tools from the same routes, a controller may compact its own
