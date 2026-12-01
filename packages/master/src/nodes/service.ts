@@ -1453,6 +1453,32 @@ export class NodeService {
     return { node: result.node, token: result.token, heartbeat_interval_ms: this.heartbeatMs };
   }
 
+  /**
+   * Removes a joined node (task VM-274): its node tokens are revoked and its record deleted (runs keep their history
+   * with no node; devices, mounts and settings go with it), its channel is closed. The machine keeps its data and the
+   * node process, which can no longer connect; joining again creates a new node. Audited as `node.removed`.
+   */
+  remove(ref: string, actor = 'owner'): { id: string; name: string; removed: true } {
+    const node = this.load(ref);
+    this.opts.db.transaction(() => {
+      for (const t of this.repos.apiTokens.list({ scope: `node:${node.id}` })) this.repos.apiTokens.delete(t.id);
+      this.repos.nodes.delete(node.id);
+    });
+    const conn = this.connections.get(node.id);
+    if (conn) {
+      this.connections.delete(node.id);
+      conn.socket.close(NODE_WS_CLOSE.replaced, 'node removed');
+    }
+    this.opts.events?.publish({
+      type: 'node.removed',
+      actor,
+      node_id: node.id,
+      summary: `node ${node.name} removed (its data stays on the machine)`,
+      data: { node_id: node.id, name: node.name, wiped: false },
+    });
+    return { id: node.id, name: node.name, removed: true };
+  }
+
   /** Attaches the WS of an authenticated node (`node:<id>` token). */
   attach(nodeId: string, socket: NodeSocket, channel: NodeChannelInfo = { secure: false }): void {
     const previous = this.connections.get(nodeId);

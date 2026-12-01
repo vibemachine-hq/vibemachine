@@ -2623,6 +2623,43 @@ test('provisioning: the agent state pill on the session page and in Machines bei
   await check(page, w, info, 'provision-agent-working');
 });
 
+test('node detail: Remove node… — confirmed by name, a refusal shows its reason (VM-274)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // The seeded node stays: the master answers the removal with the busy refusal here (the CLI e2e removes for real).
+  await page.route(`**/api/v1/nodes/${node.id}`, async (r) => {
+    if (r.request().method() !== 'DELETE') return r.fallback();
+    await r.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: 'conflict',
+          message: `node ${node.name} has 1 active run(s): 01M8RUN0000000000000000001 — stop them or drain the node first`,
+          details: { reason: 'node_busy' },
+        },
+      },
+    });
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Remove node…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('The machine keeps its data');
+  const confirm = dialog.getByRole('button', { name: 'Remove node', exact: true });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Node name to confirm').fill('not-it');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Node name to confirm').fill(node.name);
+  await expect(confirm).toBeEnabled();
+  await check(page, w, info, 'node-remove-dialog');
+  await confirm.click();
+  await expect(dialog).toContainText('stop them or drain the node first');
+  await check(page, w, info, 'node-remove-refused');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({
   page,
 }, info) => {

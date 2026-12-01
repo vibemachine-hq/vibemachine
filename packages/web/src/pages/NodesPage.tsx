@@ -13,7 +13,7 @@ import type { Device, Node } from '@vibem/shared';
 import { reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
-import { Link, Route, Routes, useParams } from 'react-router';
+import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, plural } from '../ui/format.js';
@@ -568,6 +568,7 @@ function NodeHeader({ node: n }: { node: Node }) {
         </div>
         <div className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
           <DiagnoseButton subject={{ kind: 'node', id: n.id }} />
+          <RemoveNode node={n} />
           {!NODE_ACTIONS_OFFERED ? null : (
             <div className="flex gap-2">
               {n.status === 'cordoned' || n.status === 'draining' ? (
@@ -619,6 +620,80 @@ function NodeHeader({ node: n }: { node: Node }) {
         </Dialog>
       )}
     </Card>
+  );
+}
+
+/**
+ * "Remove node…" (task VM-274): confirmed by typing the node's name. The master revokes its token and deletes the
+ * record; the machine keeps its data and the node process until the owner stops it there (wipe: VM-275).
+ */
+function RemoveNode({ node: n }: { node: Node }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState('');
+  const remove = useMutation({
+    mutationFn: () => api.ops.deleteNode({ params: { id: n.id } }),
+    onSuccess: () => {
+      setOpen(false);
+      void qc.invalidateQueries({ queryKey: ['nodes'] });
+      void navigate('/nodes');
+    },
+  });
+  const close = () => {
+    setOpen(false);
+    setTyped('');
+    remove.reset();
+  };
+  return (
+    <>
+      <Button kind="danger" onClick={() => setOpen(true)}>
+        Remove node…
+      </Button>
+      {open ? (
+        <Dialog
+          title={`Remove ${n.name}?`}
+          onClose={close}
+          actions={
+            <>
+              <Button onClick={close}>Cancel</Button>
+              <Button
+                kind="danger"
+                disabled={remove.isPending || typed.trim() !== n.name}
+                onClick={() => remove.mutate()}
+              >
+                Remove node
+              </Button>
+            </>
+          }
+        >
+          <div className="flex flex-col gap-2">
+            <p>
+              Its token is revoked and it leaves the cluster. Runs keep their history; its devices, mounts and settings
+              go. A node with active runs is refused while it is online — drain it first.
+            </p>
+            <p>
+              The machine keeps its data and the node process: stop it there (for example{' '}
+              <span className="break-all font-mono text-[12px]">docker compose -p vibem-node down</span>). Joining again
+              creates a new node.
+            </p>
+            <label className="flex flex-col gap-1">
+              <span>
+                Type <b className="break-all font-mono">{n.name}</b> to confirm
+              </span>
+              <input
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                aria-label="Node name to confirm"
+                autoComplete="off"
+                className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"
+              />
+            </label>
+            {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
+          </div>
+        </Dialog>
+      ) : null}
+    </>
   );
 }
 
