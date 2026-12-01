@@ -31,6 +31,7 @@
     { "paths": ["packages/web/src/pages/JobsPage.tsx"], "grep": "job" },
     { "paths": ["packages/web/src/pages/SearchPage.tsx"], "grep": "search" },
     { "paths": ["packages/web/src/pages/board/"], "grep": "board|task|lanes" },
+    { "paths": ["packages/web/src/pages/pause-points/"], "grep": "pause point" },
     { "paths": ["packages/web/src/pages/runs/"], "grep": "run" },
     {
       "paths": ["packages/web/src/pages/controller/", "packages/web/src/pages/chats/"],

@@ -1768,6 +1768,61 @@ test('interaction: board task drawer', async ({ page }, info) => {
   await check(page, w, info, 'board-drawer');
 });
 
+test('pause points: Pause after this in the task and milestone drawers, pending list with Remove (VM-175)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const ms = await page.request.post(`${base()}/api/v1/projects/shop/milestones`, {
+    data: { key: 'M9', title: 'Checkout v1.4 — релиз и «длинное» название этапа' },
+  });
+  expect(ms.ok(), 'milestone').toBe(true);
+  const milestone = (await ms.json()) as { id: string };
+  const cleanup = async () => {
+    const list = await api<{ items: { id: string }[] }>(page, '/projects/shop/pause-points?limit=500');
+    for (const p of list.items) await page.request.delete(`${base()}/api/v1/projects/shop/pause-points/${p.id}`);
+    await page.request.delete(`${base()}/api/v1/projects/shop/milestones/${milestone.id}`);
+  };
+  try {
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await page.getByText('Cart badge shows stale count after login').first().click();
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    await drawer.getByRole('button', { name: 'Pause after this' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('The project pauses when');
+    await dialog.getByRole('radio', { name: 'review' }).click();
+    await dialog.getByLabel(/Focus: until then runs get only this task/).check();
+    await check(page, w, info, 'pause-point-task-dialog');
+    await dialog.getByRole('button', { name: 'Add pause point' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(drawer.getByTestId('pause-after')).toContainText(/The project pauses after SHO-\d+ review · focus/);
+    const strip = page.getByTestId('pause-points');
+    await expect(strip).toContainText(/after SHO-\d+ review/);
+    await expect(strip).toContainText('focus');
+    await check(page, w, info, 'pause-point-task-set');
+    await page.keyboard.press('Escape');
+
+    await page.goto(`${base()}/projects/shop/milestones?m=M9`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Pause after this' }).click();
+    await expect(page.getByRole('dialog').last()).toContainText('every task of M9 is done');
+    await page.getByRole('dialog').last().getByLabel('Every time it happens, not just once').check();
+    await page.getByRole('dialog').last().getByRole('button', { name: 'Add pause point' }).click();
+    await expect(strip).toContainText('after milestone M9');
+    await expect(strip).toContainText('every time');
+    await check(page, w, info, 'pause-point-milestone-set');
+
+    // Remove from the header list: the milestone drawer offers Pause after this again.
+    await strip.getByRole('button', { name: /Remove pause point after milestone M9/ }).click();
+    await expect(strip).not.toContainText('after milestone M9');
+    await expect(page.getByRole('button', { name: 'Pause after this' })).toBeVisible();
+  } finally {
+    await cleanup();
+  }
+  await expect(page.getByTestId('pause-points')).toBeHidden({ timeout: 5000 });
+  expect(w.problems).toEqual([]);
+});
+
 test('task attachments: add a screenshot and a log in the drawer, view it full size, remove it (VM-148)', async ({
   page,
 }, info) => {
