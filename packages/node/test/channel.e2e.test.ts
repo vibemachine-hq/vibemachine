@@ -552,6 +552,37 @@ describe('node join and channel (task 30)', () => {
     expect(await running).toBe(0);
     expect((await stat(`${dir}/data/accounts`)).mode & 0o777).toBe(0o700); // data dir created (task 210)
     expect(await nodeMain(['run'], { ...io, env: { VIBEM_NODE_CONFIG: `${dir}/missing.json` } })).toBe(1);
+    // A spool it cannot write fails the node loudly instead of losing transcript events (task VM-297).
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(`${dir}/not-a-dir`, '');
+    err.length = 0;
+    expect(await nodeMain(['run'], { ...io, env: { ...env, VIBEM_NODE_SPOOL_DIR: `${dir}/not-a-dir/spool` } })).toBe(1);
+    expect(err[0]).toMatch(/cannot write the transcript spool .*not-a-dir\/spool: .*set HOME to a writable directory/);
+  });
+
+  it('a uid without a home keeps the spool next to the node config; a join fails before spending its token (VM-297)', async () => {
+    const { nodeSpoolDir } = await import('../src/config.js');
+    expect(nodeSpoolDir({ HOME: '/', VIBEM_NODE_CONFIG: '/data/node.json' })).toBe('/data/spool');
+    expect(nodeSpoolDir({ HOME: '/home/vibem' })).toBe('/home/vibem/.local/state/vibemachine/spool');
+    expect(nodeSpoolDir({ HOME: '/', VIBEM_NODE_SPOOL_DIR: '/x' })).toBe('/x');
+    const t = await setup();
+    const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
+    const { mkdtemp, rm, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const dir = await mkdtemp(`${tmpdir()}/vibem-node-`);
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    await writeFile(`${dir}/blocker`, '');
+    const err: string[] = [];
+    const io = {
+      env: { VIBEM_NODE_CONFIG: `${dir}/node.json`, VIBEM_NODE_SPOOL_DIR: `${dir}/blocker/spool` },
+      out: () => {},
+      err: (l: string) => err.push(l),
+    };
+    expect(await nodeMain(['join', '--master', t.url, '--token', jt], io)).toBe(1);
+    expect(err[0]).toMatch(/cannot write the transcript spool/);
+    // The token is still good.
+    const ok = await joinMaster({ master: t.url, joinToken: jt, name: 'after-spool-fix', hello: nodeHello() });
+    expect(ok.node.name).toBe('after-spool-fix');
   });
 
   it('a join whose config cannot be written fails first and keeps the join token (task 90)', async () => {

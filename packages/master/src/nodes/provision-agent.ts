@@ -217,7 +217,8 @@ export function nodeServiceScript(input: {
     `  -e VIBEM_ROLE=node -e VIBEM_MASTER_URL="$VIBEM_MASTER" -e VIBEM_NODE_NAME=${q(input.name)} \\`,
     '  -e VIBEM_JOIN_TOKEN="$VIBEM_JOIN" \\',
     ...(input.caFingerprint ? [`  -e VIBEM_JOIN_CA_SHA256=${q(input.caFingerprint)} \\`] : []),
-    `  -e VIBEM_NODE_DATA=${data} -v vibem-node-data:/data -v /var/run/docker.sock:/var/run/docker.sock \\`,
+    // The machine's vibem uid has no passwd entry in the image: HOME on the data volume (task VM-297).
+    `  -e HOME=/data -e VIBEM_NODE_DATA=${data} -v vibem-node-data:/data -v /var/run/docker.sock:/var/run/docker.sock \\`,
     `  -v ${data}:${data} ${q(input.image)}`,
     'echo "node service started: docker logs vibem-node"',
   ].join('\n');

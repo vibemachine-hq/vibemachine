@@ -117,6 +117,8 @@ describe('the node service script (task 510)', () => {
     expect(mutatesMachine({ script })).toBe(true);
     expect(script.split('\n')[0]).not.toContain('vbm_secret');
     expect(script).toContain("-e VIBEM_JOIN_CA_SHA256='ab'");
+    // The machine's vibem uid has no passwd entry in the image: the node's HOME is its data volume (VM-297).
+    expect(script).toContain('-e HOME=/data -e VIBEM_NODE_DATA=');
     expect(provisionAgentMessage({ id: 'P1' }, { name: 'gpu box', hostname: 'h' })).toContain('session is P1');
     expect(NODE_PROVISION).toMatch(/^---\nname: node-provision\n/);
   });

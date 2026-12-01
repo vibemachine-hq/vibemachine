@@ -13,6 +13,11 @@ case "${VIBEM_ROLE:-master+node}" in
   node)
     # A node container: join once with VIBEM_MASTER_URL + VIBEM_JOIN_TOKEN (node token kept in /data), then run.
     bin=/app/master/node_modules/@vibem/node/dist/bin.js
+    # A uid without a passwd entry in the image (the machine's own vibem user, task VM-297) gets HOME=/: the node's
+    # state (spool, tools' caches) then goes to the data volume instead.
+    if [ -z "${HOME:-}" ] || [ "$HOME" = / ] || [ ! -w "$HOME" ]; then
+      if [ -w /data ]; then export HOME=/data; fi
+    fi
     export VIBEM_NODE_CONFIG="${VIBEM_NODE_CONFIG:-/data/node.json}"
     if [ ! -f "$VIBEM_NODE_CONFIG" ]; then
       if [ -z "${VIBEM_MASTER_URL:-}" ] || [ -z "${VIBEM_JOIN_TOKEN:-}" ]; then

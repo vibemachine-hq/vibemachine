@@ -13,7 +13,14 @@ import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocke
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
 import type { DiskReport } from './disk.js';
-import { assertConfigWritable, loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
+import {
+  assertConfigWritable,
+  assertDirWritable,
+  loadNodeConfig,
+  nodeConfigPath,
+  nodeSpoolDir,
+  saveNodeConfig,
+} from './config.js';
 import { TranscriptSpool } from './spool.js';
 import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
@@ -108,6 +115,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(`vibem-node: cannot write the node config ${configPath}: ${(err as Error).message}`);
       return 1;
     }
+    // Before the single-use token is spent (task VM-297): the node could not run without its spool.
+    const spoolProblem = await spoolUnwritable(io.env);
+    if (spoolProblem) {
+      io.err(spoolProblem);
+      return 1;
+    }
     try {
       const ca = https ? await pinMasterCa(values.master, caSha256!) : undefined;
       const joined = await joinMaster({
@@ -138,6 +151,11 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const cfg = await loadNodeConfig(configPath);
     if (!cfg) {
       io.err(`vibem-node: no node config at ${configPath}; run \`vibem-node join\` first`);
+      return 1;
+    }
+    const spoolProblem = await spoolUnwritable(io.env);
+    if (spoolProblem) {
+      io.err(spoolProblem);
       return 1;
     }
     // Node data directory (SPEC §17.30, task 210): tools, accounts, configs; sessions mount it (task 42).
@@ -275,4 +293,18 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
  */
 export function runMasterUrl(cfg: { master: string; ca?: string }): string {
   return cfg.ca ? cfg.master.replace(/^https:/i, 'http:') : cfg.master;
+}
+
+/** Why the transcript spool cannot be written (task VM-297), or null. Fails the node loudly instead of losing events. */
+async function spoolUnwritable(env: Readonly<Record<string, string | undefined>>): Promise<string | null> {
+  const dir = nodeSpoolDir(env);
+  try {
+    await assertDirWritable(dir);
+    return null;
+  } catch (err) {
+    return (
+      `vibem-node: cannot write the transcript spool ${dir}: ${(err as Error).message} — set HOME to a writable ` +
+      'directory (the node container uses -e HOME=/data) or VIBEM_NODE_SPOOL_DIR'
+    );
+  }
 }

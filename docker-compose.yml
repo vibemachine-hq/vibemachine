@@ -92,6 +92,8 @@ services:
       # The master's internal CA fingerprint printed with the join token (https:// master, task 260; docs/INSTALL-NODE.md).
       VIBEM_JOIN_CA_SHA256: ${VIBEM_JOIN_CA_SHA256:-}
       VIBEM_NODE_NAME: ${VIBEM_NODE_NAME:-}
+      # The node uid may have no passwd entry in the image (HOME=/): state lives on the data volume (task VM-297).
+      HOME: /data
       # Node data dir at the identical host path (see the master service; task 232).
       VIBEM_NODE_DATA: ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
       VIBEM_RUN_MASTER_URL: ${VIBEM_RUN_MASTER_URL:-}
