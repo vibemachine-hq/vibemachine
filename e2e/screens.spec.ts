@@ -4638,7 +4638,7 @@ test('rename an environment from its edit dialog; deploy rules follow (VM-103)',
       .click();
     const dialog = page.getByRole('dialog', { name: `Edit ${from}` });
     await expect(dialog).toBeVisible();
-    const input = dialog.getByLabel('Name');
+    const input = dialog.getByLabel('Name', { exact: true });
     await input.fill(to);
     await expect(
       dialog.getByText(`Automations and schedules that deploy to ${from} follow the new name`),
@@ -4656,7 +4656,7 @@ test('rename an environment from its edit dialog; deploy rules follow (VM-103)',
     .first()
     .click();
   const dialog = page.getByRole('dialog', { name: `Edit dev-renamed-${tag}` });
-  await dialog.getByLabel('Name').fill('prod');
+  await dialog.getByLabel('Name', { exact: true }).fill('prod');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByText(/exists|taken|already/i)).toBeVisible();
   await check(page, w, info, 'environment-rename-taken');
