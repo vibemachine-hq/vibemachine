@@ -393,7 +393,13 @@ r.accounts.update(codex.id, {
   usage_windows: { five_hour: win(200, 240_000, 5), weekly: win(3000, 400_000, 9) },
 });
 
-const t1 = r.tasks.create({ project_id: shop.id, title: 'Checkout: apply VAT per country', status: 'in_progress' });
+const t1 = r.tasks.create({
+  project_id: shop.id,
+  title: 'Checkout: apply VAT per country',
+  status: 'in_progress',
+  description:
+    'Rates come from the tax table per shipping country; the cart shows net, VAT and gross.\nB2B orders with a valid VAT id are reverse-charged.',
+});
 r.tasks.create({ project_id: shop.id, title: 'Cart badge shows stale count after login', status: 'ready' });
 const t3 = r.tasks.create({
   project_id: long.id,
@@ -509,7 +515,37 @@ for (const [minAgo, status, reason, text] of [
     source: 'system',
   });
 }
-controllerSession(shop, 'idle', 'Plan the checkout milestone: what is missing before we can ship v1.4?');
+const shopController = controllerSession(
+  shop,
+  'idle',
+  'Plan the checkout milestone: what is missing before we can ship v1.4? Start with SHO-1 and SHO-2.',
+);
+// Task keys in the controller's reply (task VM-159): known keys link with a preview popover; an unknown key, fenced code
+// and URLs stay plain text.
+{
+  const text = [
+    'Before v1.4 ships: **SHO-1** (VAT per country) is in progress, `SHO-2` is ready; SHO-999 does not exist.',
+    '',
+    '```',
+    'git log --grep SHO-1',
+    '```',
+    '',
+    'Board: https://gitea.example.com/shop/issues/SHO-2',
+  ].join('\n');
+  const line = JSON.stringify({
+    type: 'assistant',
+    message: {
+      id: 'msg_vm159',
+      type: 'message',
+      role: 'assistant',
+      model: 'claude-haiku-5-5',
+      content: [{ type: 'text', text }],
+    },
+  });
+  const seq = transcripts.lastSeq(shopController.id) + 1;
+  const at = new Date(Date.now() + seq * 1000).toISOString();
+  transcripts.append(shopController.id, [{ seq, at, line, events: new ClaudeCodeAdapter().parse(line).slice(0, 64) }]);
+}
 controllerSession(internal, 'running', 'I want a small app that tracks my daily habits, with reminders on the phone.');
 // Manual chats (task 80): one idle, one ended, in Shop. The idle one is long (several screens) so a chat that opens
 // at its newest message is checked against measured row heights (task 538).

@@ -321,6 +321,78 @@ test('chat messages show HH:mm:ss and a day separator (VM-72)', async ({ page },
   await check(page, w, info, 'chat-times');
 });
 
+test('task keys in the controller chat are links with a preview popover (VM-159)', async ({ page }, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const lookups: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/v1/tasks/lookup')) lookups.push(r.url());
+  });
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  // Known keys link in the owner's message and the reply (bold, inline code); unknown keys, fenced code and URLs not.
+  const link = transcript.locator('[data-task-ref="SHO-1"]').last();
+  await expect(link).toBeVisible();
+  await expect(transcript.locator('[data-task-ref="SHO-2"]')).toHaveCount(2);
+  await expect(transcript.locator('code [data-task-ref="SHO-2"]')).toHaveCount(1);
+  await expect(transcript.getByText(/SHO-999 does not exist/)).toBeVisible();
+  await expect(transcript.locator('[data-task-ref="SHO-999"]')).toHaveCount(0);
+  await expect(transcript.locator('pre [data-task-ref], a[href^="https://"] [data-task-ref]')).toHaveCount(0);
+  // One batch request for every key on the screen.
+  expect(lookups).toHaveLength(1);
+
+  const popover = page.locator('[data-task-popover="SHO-1"]');
+  if (phone) await link.tap();
+  else await link.hover();
+  await expect(popover).toBeVisible();
+  await expect(popover).toContainText('SHO-1');
+  await expect(popover).toContainText('Checkout: apply VAT per country');
+  await expect(popover).toContainText(/in progress/i);
+  await expect(popover).toContainText('P2');
+  await expect(popover).toContainText('feature');
+  await expect(popover).toContainText('Rates come from the tax table');
+  await expect(popover.getByRole('button', { name: 'Open' })).toBeVisible();
+  await expect(popover.getByRole('button', { name: 'Copy key' })).toBeVisible();
+  // Inside the screen, also at 390 px.
+  const box = (await popover.boundingBox())!;
+  const view = page.viewportSize()!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(view.width);
+  expect(box.y + box.height).toBeLessThanOrEqual(view.height);
+  await expect(page).toHaveURL(/\/projects\/shop\/controller/); // the first tap previews, it does not open
+  const dir = join(SHOTS, info.project.name);
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, 'task-ref-popover.png') });
+
+  // Esc closes; keyboard focus opens it again; hovering again asks the server nothing.
+  await page.keyboard.press('Escape');
+  await expect(popover).toBeHidden();
+  if (!phone) {
+    await page.mouse.move(0, 0);
+    await link.focus();
+    await expect(popover).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+    await expect(link).toBeFocused();
+    await link.hover();
+    await expect(popover).toBeVisible();
+  } else {
+    await link.tap();
+    await expect(popover).toBeVisible();
+  }
+  expect(lookups).toHaveLength(1);
+
+  // Open (button on desktop, second tap on the phone) shows the task drawer.
+  if (phone) await link.tap();
+  else await popover.getByRole('button', { name: 'Open' }).click();
+  await expect(page).toHaveURL(/\/projects\/shop\/board\?task=SHO-1/);
+  const drawer = page.locator('[aria-label="Task details"]').first();
+  await expect(drawer).toBeVisible();
+  await expect(drawer).toContainText('Checkout: apply VAT per country');
+  expect(w.problems).toEqual([]);
+});
+
 test('project header and tabs stay on screen while a tab scrolls (VM-71)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');

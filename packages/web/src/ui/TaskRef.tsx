@@ -148,10 +148,11 @@ function TaskLink({
           anchor={anchor}
           onOpen={go}
           onClose={() => {
+            // Focus inside the popover goes back to the key (without opening the popover again).
+            const inside = document.getElementById(popId)?.contains(document.activeElement) ?? false;
             hide();
-            // Back to the key without opening the popover again.
             refocus.current = true;
-            if (!touch.current) anchor.current?.focus();
+            if (inside) anchor.current?.focus();
             refocus.current = false;
           }}
           onEnter={() => clearTimeout(timer.current)}
