@@ -28,6 +28,7 @@ import {
   type ProviderAdapter,
   type RunControlAction,
   type RunControlState,
+  type RunPushRepoResult,
   type Runtime,
   type RuntimeMount,
   type RuntimeSpec,
@@ -145,6 +146,8 @@ export interface RunExecutorOptions {
       branch: string,
       credentials?: GitCredentials,
       ssh?: SshCredentials,
+      /** Push on demand (task VM-154): the branch is already in the mirror; `timeoutMs` bounds the push. */
+      opts?: { imported?: boolean; timeoutMs?: number },
     ): Promise<void>;
     release?(slug: string, sessionId: string, repos: readonly WorkspaceRepo[]): Promise<void>;
     /** Removes session dirs of sessions not in `active` (node start, task 274). */
@@ -270,7 +273,29 @@ interface ActiveRun {
   leftovers?: Promise<void>;
   /** The run's Docker socket proxy (task 97). */
   dockerProxy?: RunDockerProxy;
+  /** What a push on demand needs (task VM-154): the checkout and the node's credentials (never in the container). */
+  git?: RunGit;
+  /** The session's container exited: post-run git owns the repos now (task VM-154). */
+  exited?: boolean;
+  /** A push on demand in progress (one at a time per run, task VM-154). */
+  pushing?: boolean;
+  /** Set while a push on demand keeps the container frozen; stop and control wait for it (task VM-154). */
+  frozen?: Promise<void>;
+  /** Branch tips pushed on demand per repo: the same tip again is `up_to_date` without a network push. */
+  pushed?: Map<string, string>;
 }
+
+/** A run's checkout and the node-only git credentials (push on demand, task VM-154). */
+interface RunGit {
+  run: RunStart;
+  ws: PreparedWorkspace;
+  credentials: GitCredentials | undefined;
+  remoteCreds: Readonly<Record<string, GitCredentials>>;
+  ssh: SshCredentials | undefined;
+}
+
+/** Limit of one git push on demand (task VM-154); the master waits up to 120 s. */
+export const RUN_PUSH_GIT_TIMEOUT_MS = 45_000;
 
 /** One run's reading of its events: the last result, a limit, the last error. */
 interface Tally {
@@ -1052,6 +1077,8 @@ export class RunExecutor {
     if (keep && !entry.stopReason) entry.keepSession = true;
     entry.stopReason ??= reason;
     entry.abort.abort();
+    // A push on demand importing the branch keeps the container frozen for a moment (task VM-154).
+    await entry.frozen;
     if (entry.control.paused_at && this.opts.control) {
       await this.opts.control.resume(runId).catch(() => undefined);
       entry.control.paused_at = null;
@@ -1093,6 +1120,8 @@ export class RunExecutor {
     const entry = this.active.get(runId);
     if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
     if (entry.stopReason) throw new Error('the run is stopping');
+    // Pause/resume must not race the freeze of a push on demand (task VM-154).
+    await entry.frozen;
     if (entry.host && action.action !== 'time_limit') {
       throw new Error('manual control of host runs is not supported yet (time limit only)');
     }
@@ -1407,6 +1436,7 @@ export class RunExecutor {
         ...(ws.warnings?.length ? { output: ws.warnings.join('\n') } : {}),
       });
       entry.wsDir = ws.dir;
+      entry.git = { run, ws, credentials, remoteCreds, ssh };
       // What the session lacks (an empty remote, a missing reference branch; task VM-69): the agent hears it too.
       if (ws.warnings?.length) {
         prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n${ws.warnings.map((w) => `- ${w}`).join('\n')}\n`;
@@ -1764,6 +1794,9 @@ export class RunExecutor {
       }
       const ended = await handle.wait();
       exited = true;
+      entry.exited = true;
+      // A push on demand still importing holds the mirror lock; post-run git queues behind it.
+      await entry.frozen;
       // Codex account limits from the thread's rollout (task 540): a synthetic line carries the rate_windows event.
       if (codexHome && threadId) {
         const windows = await codexRateWindows(codexHome, threadId);
@@ -1889,6 +1922,146 @@ export class RunExecutor {
         if (timer) clearTimeout(timer);
       }
     });
+  }
+
+  /**
+   * Push on demand (task VM-154, protocol 28): pushes the run's own branch of every writable code repo of the session
+   * to its remote now, with the node's credentials (the push token never enters the container). The session repos are
+   * the run's (untrusted, task 220): the container is frozen while the branch is imported into the node-owned mirror
+   * (layout checks + fetch, as for post-run git), then thawed; the push reads only the mirror, never forced, bounded
+   * by {@link RUN_PUSH_GIT_TIMEOUT_MS}. A run the owner paused stays paused. Per-repo results; errors are per repo
+   * except when nothing could be tried (not running here, ending, host runtime, a push already in progress).
+   */
+  async pushNow(runId: string): Promise<{ repos: RunPushRepoResult[] }> {
+    const entry = this.active.get(runId);
+    if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
+    if (entry.stopReason || entry.exited) {
+      throw new Error('the run is ending; post-run git pushes its branch');
+    }
+    if (entry.host) {
+      throw new Error('push on demand is not supported for host runs yet; post-run git pushes the branch at the end');
+    }
+    const ctl = this.opts.control;
+    const { commits: list, push } = this.opts.workspace;
+    if (!ctl || !list || !push) throw new Error('this node cannot push runs on demand');
+    if (!entry.git) throw new Error('the run has no workspace');
+    if (entry.pushing) throw new Error('a push of this run is already in progress');
+    entry.pushing = true;
+    try {
+      return { repos: await this.pushRunBranches(runId, entry, entry.git, ctl) };
+    } finally {
+      entry.pushing = false;
+    }
+  }
+
+  private async pushRunBranches(
+    runId: string,
+    entry: ActiveRun,
+    git: RunGit,
+    ctl: RunControl,
+  ): Promise<RunPushRepoResult[]> {
+    const workspace = this.opts.workspace;
+    const run = git.run;
+    const targets = git.ws.repos.flatMap((prepared) => {
+      const repo = run.repos.find((r) => r.name === prepared.name);
+      return repo && !prepared.readonly && repo.role !== 'reference' && prepared.branch
+        ? [{ repo, branch: prepared.branch, base: prepared.base }]
+        : [];
+    });
+    if (targets.length === 0) return [];
+    const results = new Map<string, RunPushRepoResult>();
+    const tips = new Map<string, { sha: string; commits: number }>();
+    const fail = (name: string, branch: string, err: unknown, commits = 0) =>
+      results.set(name, {
+        repo: name,
+        branch,
+        status: 'error',
+        sha: null,
+        commits,
+        error: (err instanceof Error ? err.message : String(err)).slice(0, 2000),
+      });
+    // Phase 1, frozen: nothing of the run can write the session repos while git reads them.
+    const ownerPaused = entry.control.paused_at !== null;
+    let thaw!: () => void;
+    entry.frozen = new Promise<void>((resolve) => (thaw = resolve));
+    try {
+      if (!ownerPaused) await ctl.pause(runId);
+      try {
+        for (const t of targets) {
+          try {
+            const found = await workspace.commits!.call(workspace, run.project_slug, runId, t.repo, t.branch, t.base);
+            if (found.length === 0) {
+              results.set(t.repo.name, {
+                repo: t.repo.name,
+                branch: t.branch,
+                status: 'nothing',
+                sha: null,
+                commits: 0,
+                error: null,
+              });
+            } else tips.set(t.repo.name, { sha: found[0]!.sha, commits: found.length });
+          } catch (err) {
+            fail(t.repo.name, t.branch, err);
+          }
+        }
+      } finally {
+        if (!ownerPaused) await this.thawAfterPush(runId, ctl);
+      }
+    } finally {
+      entry.frozen = undefined;
+      thaw();
+    }
+    // Phase 2: the push reads only the node-owned mirror.
+    const pushed = (entry.pushed ??= new Map());
+    for (const t of targets) {
+      const tip = tips.get(t.repo.name);
+      if (!tip) continue;
+      const ok = (status: 'pushed' | 'up_to_date') =>
+        results.set(t.repo.name, {
+          repo: t.repo.name,
+          branch: t.branch,
+          status,
+          sha: tip.sha,
+          commits: tip.commits,
+          error: null,
+        });
+      if (pushed.get(t.repo.name) === tip.sha) {
+        ok('up_to_date');
+        continue;
+      }
+      try {
+        await workspace.push!.call(
+          workspace,
+          run.project_slug,
+          runId,
+          t.repo,
+          t.branch,
+          git.remoteCreds[t.repo.name] ?? git.credentials,
+          git.ssh,
+          { imported: true, timeoutMs: RUN_PUSH_GIT_TIMEOUT_MS },
+        );
+        pushed.set(t.repo.name, tip.sha);
+        ok('pushed');
+      } catch (err) {
+        fail(t.repo.name, t.branch, err, tip.commits);
+      }
+    }
+    const out = targets.map((t) => results.get(t.repo.name)!);
+    this.opts.log?.(
+      `run ${runId}: pushed on demand: ${out.map((r) => `${r.repo} ${r.status}${r.sha ? ` ${r.sha.slice(0, 12)}` : ''}`).join(', ')}`,
+    );
+    return out;
+  }
+
+  /** Thaws a run frozen for a push on demand; one retry, then logged (the owner can `vibem run resume`). */
+  private async thawAfterPush(runId: string, ctl: RunControl): Promise<void> {
+    try {
+      await ctl.resume(runId);
+    } catch {
+      await ctl.resume(runId).catch((err: Error) => {
+        this.opts.log?.(`run ${runId}: could not resume the run after a push on demand: ${err.message}`);
+      });
+    }
   }
 
   /**

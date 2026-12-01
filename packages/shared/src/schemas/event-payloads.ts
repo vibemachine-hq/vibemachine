@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
 import { Task } from './task.js';
-import { Run, RunControlAction, RunControlState, RunLogEntry } from './run.js';
+import { Run, RunControlAction, RunControlState, RunLogEntry, RunPushRepoResult } from './run.js';
 import { Ulid } from './common.js';
 import { Account, AccountState } from './account.js';
 import { Job } from './job.js';
@@ -251,6 +251,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // run.merged with status branch_deleted = a conflicting branch merge_to now contains was deleted (task 300).
   // Manual control of a running run (task 184): the action and the node's control state after it.
   .define(v1('run.control', loose({ action: RunControlAction, state: RunControlState })))
+  // Push on demand (task VM-154): the node pushed the run's branch now; per-repo results.
+  .define(v1('run.pushed', loose({ repos: z.array(RunPushRepoResult) })))
   // A steer message into the running session (task 316).
   .define(v1('run.steer', loose({ text: z.string() })))
   // A controller session ended for a fresh one (task 78): why, and its approximate context size then.

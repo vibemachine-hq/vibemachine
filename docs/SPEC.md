@@ -78,8 +78,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   as **its own uid:gid** (owner of the session repos; the entrypoint gives an unknown uid a passwd entry via
   nss_wrapper and a writable `HOME`, task 207); a push to a repo outside `push_allow` ends in the image's
   `git-remote-vibem-push-denied` helper with a readable message (task VM-153: no push from runs by design — commit on
-  the run's branch, the platform pushes and merges it after the run; reference/read-only repos are not merged; the
-  run prompt says so and lists the session's repos with role, path, `merge_to` and whether they are merged); one Chromium — the one the node's `playwright` tool
+  the run's branch, the platform pushes and merges it after the run; reference/read-only repos are not merged;
+  `vibem run push` saves committed work early, task VM-154; the run prompt says so and lists the session's repos with role, path, `merge_to` and whether they are merged); one Chromium — the one the node's `playwright` tool
   downloaded, reached through the image's `/usr/local/bin/chromium` wrapper — serves Playwright and both browser MCPs
   (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
@@ -1039,6 +1039,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `run.merged` / `run.merge_conflict` / `run.merge_failed` activity events. Chat branches join with M5 (task 80).
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
 - Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).
+  **Push on demand (task VM-154, owner 2026-11-30):** a run saves committed work early with `vibem run push`
+  (`POST /runs/:id/push`, MCP `push_run`; node protocol 28 `run.push`): its node pushes the run's own branch of
+  every writable code repo now with the credentials it already holds for post-run git — never force, never another
+  branch — and answers per repo (pushed sha / already pushed / nothing / error). The session repos stay untrusted
+  (task 220): the node freezes the run container while it checks the git dir and imports the branch into its mirror,
+  thaws it, then pushes from the mirror. At most once a minute per run; running Docker runs only (host runs: not yet).
+  Post-run git is unchanged (it pushes the rest and merges).
   They can read every session repo with it (fetch/pull/ls-remote: the session credential helper answers for all of
   them; task 300).
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
@@ -1744,7 +1751,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    `pushurl` plus a `pushInsteadOf` rewrite in the read-only session config. **Git tokens (task 238):** the
    container's `$VIBEM_GIT_TOKEN` is a **read-only** token of the project's machine account; the push token
    (`VIBEM_GIT_PUSH_TOKEN`, only when a repo may be changed) goes to the node with the session env and never into the
-   container — only the node pushes, and only the run branch. Both are revoked when the run ends. **Branch
+   container — only the node pushes, and only the run branch (after the run, or on the run's request while it runs:
+   push on demand, §6.5, task VM-154). Both are revoked when the run ends. **Branch
    protection (task 287):** the default branch and `merge_to` of hosted project repos accept pushes only from the git
    provider's admin identity the master acts as (no force push/deletion); applied after seeding at provisioning, when a
    repo's branches or remote change, and reconciled on every master start (`GitProvider.protectBranches`). **Run isolation (task 206):** everything a

@@ -18,6 +18,8 @@ import {
   type Run,
   type RunControlAction,
   type RunControlState,
+  type RunPushResult,
+  RUN_PUSH_MIN_INTERVAL_S,
   type RunListQuery,
   type RunMcpStamp,
   type RunResources,
@@ -98,6 +100,8 @@ export interface RunDispatcher {
   stop(run: Run, reason: string, kill?: boolean): Promise<boolean>;
   /** Manual control on the run's node (task 184); the node's new control state. */
   control?(run: Run, action: RunControlAction): Promise<RunControlState>;
+  /** Push on demand on the run's node (task VM-154). */
+  push?(run: Run): Promise<RunPushResult['repos']>;
   /** A steer message into the running session (task 316). */
   steer?(run: Run, text: string, by: string, attachments?: NodeAttachment[]): Promise<void>;
 }
@@ -204,6 +208,9 @@ export class RunService {
    * process, and any session may be letting go right now. They resume the session together as soon as it is idle.
    */
   private readonly queuedInput = new Map<string, { text: string; actor: string; attachments: NodeAttachment[] }[]>();
+
+  /** When each run last asked for a push on demand (task VM-154; in memory: a master restart forgets it). */
+  private readonly lastPush = new Map<string, number>();
 
   constructor(private readonly opts: RunServiceOptions) {
     this.dispatcher = opts.dispatcher;
@@ -680,6 +687,57 @@ export class RunService {
       });
       return updated;
     });
+  }
+
+  /**
+   * `POST /runs/:id/push` (task VM-154): asks the run's node to push the run's own branch of every writable repo now
+   * (the push token stays on the node). Running runs only; at most once per {@link RUN_PUSH_MIN_INTERVAL_S} per run —
+   * a request the node answered with per-repo results counts (even with errors), a refused one does not. Audited as
+   * `run.pushed`.
+   */
+  async push(run: Run, actor: string): Promise<RunPushResult> {
+    if (run.status !== 'running') {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; only running runs push on demand`, {
+        reason: 'not_running',
+      });
+    }
+    if (!this.dispatcher?.push || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the run on its node');
+    }
+    const now = this.now();
+    for (const [id, at] of this.lastPush) if (now - at >= RUN_PUSH_MIN_INTERVAL_S * 1000) this.lastPush.delete(id);
+    const last = this.lastPush.get(run.id);
+    if (last !== undefined) {
+      const retry = Math.max(1, Math.ceil((last + RUN_PUSH_MIN_INTERVAL_S * 1000 - now) / 1000));
+      throw new HttpError(
+        429,
+        'rate_limited',
+        `push on demand: at most once per ${RUN_PUSH_MIN_INTERVAL_S} s per run; try again in ${retry} s`,
+        { retry_after_s: retry },
+      );
+    }
+    this.lastPush.set(run.id, now);
+    let repos: RunPushResult['repos'];
+    try {
+      repos = await this.dispatcher.push(run);
+    } catch (err) {
+      // Nothing was pushed (offline or outdated node, not running there, a push in progress): it may ask again now.
+      this.lastPush.delete(run.id);
+      throw err;
+    }
+    const at = new Date(this.now()).toISOString();
+    this.opts.events?.publish({
+      type: 'run.pushed',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary:
+        `${runLabel(run)}: pushed on demand by ${actor}: ` +
+        (repos.length ? repos.map((r) => `${r.repo} ${r.status}`).join(', ') : 'no writable repos'),
+      data: { repos } as unknown as JsonObject,
+    });
+    return { run_id: run.id, at, repos };
   }
 
   /**

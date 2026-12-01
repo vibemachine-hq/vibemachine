@@ -224,6 +224,43 @@ export const RunControlAction = named(
 );
 export type RunControlAction = z.infer<typeof RunControlAction>;
 
+/** Shortest interval between two push-on-demand requests of one run (task VM-154); a sooner one gets 429. */
+export const RUN_PUSH_MIN_INTERVAL_S = 60;
+
+/**
+ * One repo's outcome of a push on demand (task VM-154): `pushed` (the run branch is on the remote at `sha`),
+ * `up_to_date` (this sha was already pushed by an earlier request), `nothing` (no commits since the session base) or
+ * `error` (the node's git message).
+ */
+export const RunPushRepoResult = named(
+  'RunPushRepoResult',
+  z.object({
+    repo: z.string(),
+    branch: z.string(),
+    status: z.enum(['pushed', 'up_to_date', 'nothing', 'error']),
+    /** The branch tip that is on the remote now (`pushed`, `up_to_date`). */
+    sha: z.string().nullable(),
+    /** Commits of the run on the branch since the session base. */
+    commits: z.int().min(0),
+    error: z.string().max(2000).nullable(),
+  }),
+);
+export type RunPushRepoResult = z.infer<typeof RunPushRepoResult>;
+
+/**
+ * `POST /runs/:id/push` (task VM-154): the node pushed the run's own branch of every writable code repo of the session
+ * now (committed work only, never force, never another branch); one entry per repo.
+ */
+export const RunPushResult = named(
+  'RunPushResult',
+  z.object({
+    run_id: Ulid,
+    at: Timestamp,
+    repos: z.array(RunPushRepoResult).max(100),
+  }),
+);
+export type RunPushResult = z.infer<typeof RunPushResult>;
+
 /** A message is text, attachments (task 537) or both. */
 function hasContent(b: { text: string; attachments?: readonly unknown[] | undefined }): boolean {
   return b.text.length > 0 || (b.attachments?.length ?? 0) > 0;

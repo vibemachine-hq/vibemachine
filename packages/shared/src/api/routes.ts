@@ -174,6 +174,7 @@ import {
   RunStats,
   RunStatsQuery,
   RunControlAction,
+  RunPushResult,
   RunMonitor,
   RunCompactRequest,
   RunInputRequest,
@@ -1888,6 +1889,19 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunControlAction,
     response: Run,
+  },
+  pushRun: {
+    method: 'POST',
+    path: '/runs/:id/push',
+    summary:
+      "Push on demand (task VM-154): the run's node pushes the run's own branch (`vibem/run-<id>`) of every writable " +
+      'code repo of the session to its remote now — committed work only, never force, never another branch — with ' +
+      'the push credentials only the node holds; per-repo results. Running runs only (409), at most once a minute ' +
+      'per run (429 with `retry_after_s`); run tokens: their own run. Post-run git still pushes and merges at the end',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: RunPushResult,
   },
   writeRunSummary: {
     method: 'POST',

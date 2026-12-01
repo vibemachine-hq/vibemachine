@@ -42,7 +42,11 @@ import { openSshPrivateKey } from './ssh-key.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
 export interface GitRunner {
-  run(args: readonly string[], opts?: { cwd?: string; env?: Readonly<Record<string, string>> }): Promise<string>;
+  run(
+    args: readonly string[],
+    /** `timeoutMs`: a shorter limit than the runner's default (push on demand, task VM-154). */
+    opts?: { cwd?: string; env?: Readonly<Record<string, string>>; timeoutMs?: number },
+  ): Promise<string>;
 }
 
 /** The git subcommand of an argument list (`-c k=v` and other leading options skipped). */
@@ -82,7 +86,7 @@ export const hostGit = (timeoutMs = 10 * 60_000): GitRunner => ({
         {
           cwd: opts.cwd,
           env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...opts.env },
-          timeout: timeoutMs,
+          timeout: opts.timeoutMs ?? timeoutMs,
           maxBuffer: 16 * 1024 * 1024,
         },
         (err, stdout, stderr) => {
@@ -610,7 +614,11 @@ export class WorkspaceManager {
   /**
    * After the run: imports the session branch of a repo from the session repo into the mirror and pushes it to the
    * repo's recorded remote with the node's credentials. The session repo is untrusted (the run could write all of
-   * it): its layout is checked first, and git reads it with hooks and fsmonitor disabled.
+   * it): its layout is checked first, and git reads it with hooks and fsmonitor disabled. Never forced: a rewritten
+   * branch is refused by the remote.
+   *
+   * `imported` (push on demand, task VM-154): the branch was imported by {@link commits} while the run was frozen, so
+   * the push reads only the node-owned mirror (the live run cannot interfere); `timeoutMs` bounds the push.
    */
   async push(
     slug: string,
@@ -619,11 +627,16 @@ export class WorkspaceManager {
     branch: string,
     credentials?: GitCredentials,
     ssh?: SshCredentials,
+    opts: { imported?: boolean; timeoutMs?: number } = {},
   ): Promise<void> {
     if (repo.role === 'reference') throw new GitError(`${repo.name}: reference repos are not pushed`);
+    assertSafeName(slug, 'project slug');
+    assertSafeName(sessionId, 'session id');
     const env = { ...credentialEnv(credentials), ...(await this.sshEnv(slug, sessionId, ssh)) };
     await this.withMirror(this.mirrorDir(slug, repo.name), async () => {
-      const mirror = await this.importBranch(slug, sessionId, repo, branch);
+      const mirror = opts.imported
+        ? this.mirrorDir(slug, repo.name)
+        : await this.importBranch(slug, sessionId, repo, branch);
       await this.run(
         [
           '-C',
@@ -635,7 +648,7 @@ export class WorkspaceManager {
           repo.remote,
           `refs/heads/${branch}:refs/heads/${branch}`,
         ],
-        { env },
+        { env, ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}) },
       );
     });
   }

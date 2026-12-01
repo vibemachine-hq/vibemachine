@@ -7,6 +7,7 @@ import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SecretVault } from '../secrets/vault.js';
+import { HttpError } from '../errors.js';
 import { RunService, type RunDispatcher } from './service.js';
 
 let mdb: MasterDatabase;
@@ -390,5 +391,92 @@ describe('stop racing the session going idle (task VM-93)', () => {
     mdb.repos.runs.update(run.id, { reason: 'refreshed (by owner)' });
     svc.idle(run, 'idle after its turn', 'node:pi');
     expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'refreshed (by owner)' });
+  });
+});
+
+describe('push on demand (VM-154)', () => {
+  it('running runs only; once a minute per run (429 with retry_after_s); refused requests do not count; audited', async () => {
+    let clock = Date.parse('2026-12-01T10:00:00.000Z');
+    svc = new RunService({ db: mdb, repos: mdb.repos, events, now: () => clock });
+    const pi = node('pi');
+    const mk = (status: Run['status']) =>
+      mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status,
+        node_id: pi.id,
+      } as never) as Run;
+    const run = mk('running');
+    const other = mk('running');
+    // No dispatcher (a master without nodes): 503.
+    await expect(svc.push(run, 'owner')).rejects.toMatchObject({ statusCode: 503 });
+    const asked: string[] = [];
+    let fail: Error | null = new HttpError(409, 'conflict', 'the run is not running on this node', {
+      reason: 'failed',
+    });
+    svc.setDispatcher({
+      start: () => Promise.resolve(),
+      stop: () => Promise.resolve(true),
+      push: (r: Run) => {
+        asked.push(r.id);
+        if (fail) return Promise.reject(fail);
+        return Promise.resolve([
+          {
+            repo: 'workspace',
+            branch: `vibem/run-${r.id}`,
+            status: 'pushed',
+            sha: 'a'.repeat(40),
+            commits: 2,
+            error: null,
+          },
+          {
+            repo: 'lib',
+            branch: `vibem/run-${r.id}`,
+            status: 'error',
+            sha: null,
+            commits: 1,
+            error: 'git push failed',
+          },
+        ] as const);
+      },
+    } as unknown as RunDispatcher);
+    // A node refusal does not use up the minute.
+    await expect(svc.push(run, `run:${run.id}`)).rejects.toThrow(/not running on this node/);
+    fail = null;
+    const res = await svc.push(run, `run:${run.id}`);
+    expect(res).toEqual({
+      run_id: run.id,
+      at: '2026-12-01T10:00:00.000Z',
+      repos: [
+        expect.objectContaining({ repo: 'workspace', status: 'pushed', commits: 2 }),
+        expect.objectContaining({ repo: 'lib', status: 'error', error: 'git push failed' }),
+      ],
+    });
+    // Per-repo errors count: the next request within the minute is refused without reaching the node.
+    clock += 45_000;
+    await expect(svc.push(run, 'owner')).rejects.toMatchObject({
+      statusCode: 429,
+      details: { retry_after_s: 15 },
+    });
+    // Another run has its own minute.
+    await svc.push(other, `run:${other.id}`);
+    clock += 15_000;
+    await svc.push(run, 'owner');
+    expect(asked).toEqual([run.id, run.id, other.id, run.id]);
+    // Ended or queued runs: 409 not_running, nothing asked.
+    await expect(svc.push(mk('succeeded'), 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'not_running' },
+    });
+    await expect(svc.push(mk('queued'), 'owner')).rejects.toMatchObject({ statusCode: 409 });
+    expect(asked).toHaveLength(4);
+    const audit = mdb.repos.events.list({ type: 'run.pushed', run_id: run.id });
+    expect(audit.map((e) => e.actor).sort()).toEqual(['owner', `run:${run.id}`]);
+    expect(audit.find((e) => e.actor !== 'owner')!.summary).toMatch(
+      /pushed on demand by run:\S+: workspace pushed, lib error$/,
+    );
   });
 });

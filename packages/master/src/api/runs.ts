@@ -203,6 +203,13 @@ export function registerRunRoutes(
     registerRoute(api, routes.controlRun, deps, ({ params, body, principal }) =>
       runs.control(runs.load(params.id), body, actorOf(principal)),
     );
+    registerRoute(api, routes.pushRun, deps, ({ params, principal }) => {
+      // A run token pushes only its own run (project confinement alone would let it push its siblings).
+      if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {
+        throw new HttpError(403, 'forbidden', 'a run token can only push its own run');
+      }
+      return runs.push(runs.load(params.id), actorOf(principal));
+    });
   }
   registerRoute(api, routes.getRunMonitor, deps, ({ params }) => {
     if (!nodes) throw new HttpError(503, 'unavailable', 'this master has no nodes');

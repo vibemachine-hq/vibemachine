@@ -76,6 +76,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'b37da12af1134e4e6d7ff46b3511f57a6d67e8b17014cdde24fcb5859c957f2a', // task VM-108 (a split parent completes on its own)
     'bcb64fff23690ccd1edc27a65b0d9c9dc78274f0d5dbf96a9bbb95182248a690', // task VM-109 (Docker in the run: reach test services by name)
     'bbcffcfcecd0f34604edc4831aa330be2484e3a637ad1c94b083eb63745f3144', // task VM-153 (push URLs are dead by design; the platform merges)
+    '70a511408855d9505ac394c8ac01319db3edc75f00a6e7fe91f6ef60755c639d', // task VM-154 (vibem run push saves work early)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -88,6 +89,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '4c694b69d2140909083f0a82a776040b1e3dc42ef53d02e943a91f81f0e57d09', // task VM-84 (checkpoint handoffs, no new task near the deadline)
     'a3bc6a20824e7cca88b30c9767d8cf755517d7a85e41f0ce6645ce14e2e05f0f', // task VM-109 (Docker in the run: reach test services by name)
     'fa0d148280b730c2d3472297b76d253d1bbc54273eeed0c30c029cce524a415e', // task VM-153 (push URLs are dead by design; the platform merges)
+    'fba2afd652862c74609f66e5104a4996b361ba078eca4c35432b9f0d5dba875e', // task VM-154 (vibem run push saves work early)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -98,6 +100,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'eca8244d2f21b57759c1dc5ea7afbd7e7cf02a1713a7304bde017726c29ceba6', // task VM-84 (checkpoint handoffs, no new task near the deadline)
     'fa787a063f75642877f4bd99af8f3cc3c207092bb855ff953b364e3dba0df411', // task VM-109 (Docker in the run: reach test services by name)
     'f4ec13f88df3bd16aff1b3df985634c60eba0a9aa3477bfdb4f05a9b4332dacd', // task VM-153 (push URLs are dead by design; the platform merges)
+    'bdc6423e2f0c84faf104446cd14249ce647a030ddc77ee0de4e8bbfc80034a04', // task VM-154 (vibem run push saves work early)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

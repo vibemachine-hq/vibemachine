@@ -158,6 +158,8 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     expect(readable.out).toContain("vibem: pushing 'workspace' is not allowed in this run");
     // …and the right next step: commit on the branch, the platform merges it (task VM-153).
     expect(readable.out).toContain("commit on this run's branch; the platform pushes and merges it after the run");
+    // …and how to save work early without a push token (task VM-154).
+    expect(readable.out).toContain("run 'vibem run push' (the node pushes this run's branch now)");
     // In a workspace terminal it names the terminal (task 499).
     const fromTerminal = await runGit(
       p.dir,
@@ -172,6 +174,36 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     // The node pushes the workspace branch itself after the run.
     await wm.push('p', 'R2', repos[0]!, 'vibem/run-R2');
     expect(git(ws, 'log', '--format=%s', '-1', 'vibem/run-R2')).toBe('work');
+  });
+
+  it('push on demand (VM-154): the imported run branch alone is pushed from the mirror, never forced', async () => {
+    const code = remote('code', { 'b.md': 'b\n' });
+    const mainBefore = git(code, 'rev-parse', 'main');
+    const r = repo({ name: 'workspace', role: 'workspace', remote: code, path: '.', push_allow: [] });
+    const p = await wm.prepare({ projectSlug: 'p', sessionId: 'R7', branch: 'vibem/run-R7', repos: [r] });
+    const dir = p.dir;
+    const base = p.repos[0]!.base;
+    await writeFile(join(dir, 'b.md'), 'work\n');
+    expect((await runGit(dir, p.env, 'commit', '-qam', 'work')).code).toBe(0);
+    // The run also moves its local main and makes another branch: neither may reach the remote.
+    expect((await runGit(dir, p.env, 'branch', '-f', 'main', 'HEAD')).code).toBe(0);
+    expect((await runGit(dir, p.env, 'branch', 'side', 'HEAD')).code).toBe(0);
+    // Frozen phase: commits() imports the branch into the mirror; then the push reads only the mirror.
+    const found = await wm.commits('p', 'R7', r, 'vibem/run-R7', base);
+    expect(found.map((c) => c.message)).toEqual(['work']);
+    await rm(join(dir, '.git', 'refs', 'heads', 'vibem'), { recursive: true, force: true }); // the run deletes it now
+    await wm.push('p', 'R7', r, 'vibem/run-R7', undefined, undefined, { imported: true, timeoutMs: 30_000 });
+    expect(git(code, 'rev-parse', 'vibem/run-R7')).toBe(found[0]!.sha);
+    expect(git(code, 'rev-parse', 'main')).toBe(mainBefore);
+    expect(git(code, 'branch', '--format=%(refname:short)').split('\n').sort()).toEqual(['main', 'vibem/run-R7']);
+    // A rewritten run branch (amend) is refused by the remote: the node never forces.
+    expect((await runGit(dir, p.env, 'checkout', '-q', '-B', 'vibem/run-R7', 'side')).code).toBe(0);
+    expect((await runGit(dir, p.env, 'commit', '-q', '--amend', '-m', 'rewritten')).code).toBe(0);
+    await wm.commits('p', 'R7', r, 'vibem/run-R7', base);
+    await expect(
+      wm.push('p', 'R7', r, 'vibem/run-R7', undefined, undefined, { imported: true, timeoutMs: 30_000 }),
+    ).rejects.toThrow(/rejected|non-fast-forward|fetch first/);
+    expect(git(code, 'rev-parse', 'vibem/run-R7')).toBe(found[0]!.sha);
   });
 
   it('the session credential helper answers for every session repo, push-allowed or not (task 300)', async () => {

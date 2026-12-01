@@ -1587,3 +1587,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Deploy keys were not chosen: they need SSH from the run and per-repo key management through the owner's token, and
   a key mistakenly whitelisted for protected branches would grant push. Wiring into dispatch: VM-237; the Gitea MCP
   in regular mode and gitea-it end to end: VM-238.
+
+- 2026-12-01 (VM-154): **push on demand** (owner decision 2026-11-30: no push token in the container; task 238 stays).
+  A run asks its node to push its own run branch now (`POST /runs/:id/push`, `vibem run push`, MCP `push_run`, node
+  protocol 28 `run.push`); the node uses the credentials it already holds for post-run git. Choices: (1) the session
+  repos are the run's and untrusted, and task 220 checks them only after the container is gone, because a live run
+  could swap its `.git` (config includes, symlinks, alternates) between the check and git's read — so the node
+  **freezes the run container** (the cgroup freezer of run control, task 184) only while it checks and imports the
+  branch into the node-owned mirror, thaws it, and pushes from the mirror; a slow remote never keeps the run frozen.
+  A run the owner paused stays paused. Host runs have no freezer yet, so they get a clear refusal instead of an unsafe
+  push (post-run git still pushes them). (2) Never force: a rewritten branch is refused by the remote and reported as
+  that repo's error. (3) Rate limit on the master, once per 60 s per run, in memory (a master restart forgets it); a
+  request the node answered counts even with per-repo errors, one it refused does not. A tip already pushed on demand
+  answers `up_to_date` without a network push. (4) Merges stay post-run only: pushing early saves work, it does not
+  merge it.

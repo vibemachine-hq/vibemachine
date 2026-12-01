@@ -2374,3 +2374,213 @@ describe('RunExecutor attachments (task 537)', () => {
     expect(runtime.started.at(-1)!.stdin).toContain('(Not saved in the workspace: attachments/2026-11-29/build.log');
   });
 });
+
+describe('RunExecutor push on demand (VM-154)', () => {
+  const repo = (name: string, role: 'workspace' | 'code' | 'reference', readonly = false) => ({
+    name,
+    role,
+    remote: `http://git.example/${name}.git`,
+    path: role === 'workspace' ? '.' : name,
+    default_branch: 'main',
+    merge_to: 'main',
+    readonly,
+    push_allow: [],
+    push_deny: [],
+  });
+  const repos = [
+    repo('workspace', 'workspace'),
+    repo('lib', 'code'),
+    repo('docs', 'reference', true),
+    repo('app', 'code'),
+  ];
+  let calls: string[];
+  let tips: Record<string, string[]>;
+  let pushFails: Record<string, string>;
+  let pauseFails: boolean;
+  let gate: Promise<void> | undefined;
+  let ex: RunExecutor;
+  const make = (extra: Partial<RunExecutorOptions> = {}) => {
+    const control: RunControl = {
+      pause: (id) => {
+        calls.push(`pause ${id}`);
+        return pauseFails ? Promise.reject(new Error('cgroup freezer unavailable')) : Promise.resolve();
+      },
+      resume: (id) => (calls.push(`resume ${id}`), Promise.resolve()),
+      update: () => Promise.resolve(),
+      kill: () => Promise.resolve('exited' as const),
+      stopChild: (_id, c) => Promise.resolve(c),
+    };
+    ex = new RunExecutor({
+      runtime,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: '/w',
+            metaDir: '/m',
+            mounts: [],
+            user: '1000:1000',
+            repos: input.repos.map((r) => ({
+              name: r.name,
+              role: r.role,
+              dir: `/w/${r.path}`,
+              branch: r.role === 'reference' ? null : input.branch,
+              base: 'a'.repeat(40),
+              readonly: r.readonly,
+              pushAllowed: false,
+            })),
+            env: {},
+          }),
+        commits: async (_slug, _id, r, branch) => {
+          calls.push(`commits ${r.name} ${branch}`);
+          if (gate) await gate;
+          if (r.name === 'app' && tips.app === undefined) throw new Error('session repo rejected: commondir is set');
+          return (tips[r.name] ?? []).map((sha) => ({ sha, message: 'work' }));
+        },
+        push: (_slug, _id, r, branch, creds, _ssh, opts) => {
+          calls.push(`push ${r.name} ${branch} ${creds?.token ?? 'anon'} ${JSON.stringify(opts)}`);
+          const why = pushFails[r.name];
+          return why ? Promise.reject(new Error(why)) : Promise.resolve();
+        },
+        release: () => Promise.resolve(),
+      },
+      dataDir: data,
+      locks,
+      adapters: { codex: new CodexAdapter(), claude: new ClaudeCodeAdapter() },
+      image: 'img',
+      masterUrl: 'http://m',
+      stopGraceMs: 10,
+      control,
+      ...extra,
+    });
+    ex.attach({
+      ...channel,
+      requestSecrets: () =>
+        Promise.resolve({
+          VIBEM_GIT_USER: 'vibem-alpha',
+          VIBEM_GIT_TOKEN: 'gt-read',
+          VIBEM_GIT_PUSH_TOKEN: 'gt-push',
+          VIBEM_GIT_ORIGIN: 'http://git.example',
+        }),
+    });
+    return ex;
+  };
+  const running = async () => {
+    runtime.script({ hang: true });
+    await ex.start(run({ repos }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+  };
+  const BRANCH = `vibem/run-${RUN}`;
+  const SHA1 = '1'.repeat(40);
+  const SHA2 = '2'.repeat(40);
+  const PUSH_OPTS = JSON.stringify({ imported: true, timeoutMs: 45_000 });
+  beforeEach(() => {
+    calls = [];
+    tips = { workspace: [SHA1], lib: [] };
+    pushFails = {};
+    pauseFails = false;
+    gate = undefined;
+    make();
+  });
+  afterEach(async () => {
+    await ex.stop(RUN, 'test over', true).catch(() => undefined);
+    await until(() => exitReport() !== undefined).catch(() => undefined);
+  });
+
+  it("freezes the run while importing, thaws, then pushes only the run's branch of writable repos with the node's token", async () => {
+    await running();
+    const res = await ex.pushNow(RUN);
+    expect(res.repos).toEqual([
+      { repo: 'workspace', branch: BRANCH, status: 'pushed', sha: SHA1, commits: 1, error: null },
+      { repo: 'lib', branch: BRANCH, status: 'nothing', sha: null, commits: 0, error: null },
+      {
+        repo: 'app',
+        branch: BRANCH,
+        status: 'error',
+        sha: null,
+        commits: 0,
+        error: 'session repo rejected: commondir is set',
+      },
+    ]);
+    // Reference/read-only repos are never touched; every import happens between pause and resume, pushes after.
+    expect(calls).toEqual([
+      `pause ${RUN}`,
+      `commits workspace ${BRANCH}`,
+      `commits lib ${BRANCH}`,
+      `commits app ${BRANCH}`,
+      `resume ${RUN}`,
+      `push workspace ${BRANCH} gt-push ${PUSH_OPTS}`,
+    ]);
+    // The push token stayed on the node (task 238).
+    const { env, secretEnv = {} } = runtime.started.at(-1)!;
+    expect(JSON.stringify({ env, secretEnv })).not.toContain('gt-push');
+  });
+
+  it('the same tip again is up_to_date without a network push; a new tip is pushed; push errors are per repo', async () => {
+    await running();
+    await ex.pushNow(RUN);
+    calls = [];
+    tips.app = [SHA2, SHA1];
+    pushFails.app = 'git push failed: ! [rejected] vibem/run-x -> vibem/run-x (non-fast-forward)';
+    const again = await ex.pushNow(RUN);
+    expect(again.repos.map((r) => [r.repo, r.status, r.sha, r.commits])).toEqual([
+      ['workspace', 'up_to_date', SHA1, 1],
+      ['lib', 'nothing', null, 0],
+      ['app', 'error', null, 2],
+    ]);
+    expect(again.repos[2]!.error).toMatch(/non-fast-forward/);
+    expect(calls.filter((c) => c.startsWith('push'))).toEqual([`push app ${BRANCH} gt-push ${PUSH_OPTS}`]);
+    tips.workspace = [SHA2, SHA1];
+    delete pushFails.app;
+    const third = await ex.pushNow(RUN);
+    expect(third.repos.map((r) => r.status)).toEqual(['pushed', 'nothing', 'pushed']);
+  });
+
+  it('a run the owner paused stays paused; a failed freeze pushes nothing', async () => {
+    await running();
+    await ex.control(RUN, { action: 'pause' });
+    calls = [];
+    await ex.pushNow(RUN);
+    expect(calls.some((c) => c.startsWith('pause') || c.startsWith('resume'))).toBe(false);
+    await ex.control(RUN, { action: 'resume' });
+    calls = [];
+    pauseFails = true;
+    await expect(ex.pushNow(RUN)).rejects.toThrow(/cgroup freezer unavailable/);
+    expect(calls).toEqual([`pause ${RUN}`]);
+  });
+
+  it('one push at a time; stop waits for the freeze to end before it interrupts the run', async () => {
+    await running();
+    let open!: () => void;
+    gate = new Promise((r) => (open = r));
+    const first = ex.pushNow(RUN);
+    await until(() => calls.includes(`commits workspace ${BRANCH}`));
+    await expect(ex.pushNow(RUN)).rejects.toThrow(/already in progress/);
+    const stopping = ex.stop(RUN, 'owner stop');
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).not.toContain(`resume ${RUN}`);
+    open();
+    gate = undefined;
+    await first;
+    await stopping;
+    // Thawed before the stop went on; a stopping run refuses new pushes.
+    expect(calls.indexOf(`resume ${RUN}`)).toBeGreaterThan(-1);
+    await expect(ex.pushNow(RUN)).rejects.toThrow(/ending/);
+  });
+
+  it('refuses runs that are not running here, host runs and nodes without run control', async () => {
+    await expect(ex.pushNow(RUN)).rejects.toThrow(/not running on this node/);
+    make({ control: undefined } as Partial<RunExecutorOptions>);
+    await running();
+    await expect(ex.pushNow(RUN)).rejects.toThrow(/cannot push runs on demand/);
+    await ex.stop(RUN, 'next', true);
+    await until(() => exitReport() !== undefined);
+    reports = [];
+    const host = new FakeRuntime();
+    make({ hostRuntime: host });
+    host.script({ hang: true });
+    await ex.start(run({ repos, runtime: 'host' }));
+    await until(() => reports.some((r) => r.type === 'run.status'));
+    await expect(ex.pushNow(RUN)).rejects.toThrow(/host runs/);
+  });
+});

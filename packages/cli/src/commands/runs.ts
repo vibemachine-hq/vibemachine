@@ -1,6 +1,14 @@
 // Run commands (API.md "Runs"). Task 39: `vibem run log` prints a run's transcript; task 183: `vibem run top`;
 // task 267: `vibem run start|ls|show|stop`.
-import type { MessageAttachment, Run, RunControlAction, RunLog, RunMonitor, RunTranscript } from '@vibem/shared';
+import type {
+  MessageAttachment,
+  Run,
+  RunControlAction,
+  RunLog,
+  RunMonitor,
+  RunPushResult,
+  RunTranscript,
+} from '@vibem/shared';
 import { runLogEntryLines } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
@@ -46,6 +54,24 @@ export async function messageOf(
   return { text, ...(attachments.length ? { attachments } : {}) };
 }
 const MODES = ['dev', 'test', 'merge', 'research'];
+
+/** `vibem run push` text (task VM-154): one line per repo. */
+export function pushLines(r: RunPushResult): string[] {
+  if (r.repos.length === 0) return [`run ${r.run_id}: no writable repos to push`];
+  return r.repos.map((p) => {
+    const sha = p.sha ? p.sha.slice(0, 12) : '';
+    switch (p.status) {
+      case 'pushed':
+        return `${p.repo}: pushed ${p.branch} at ${sha} (${p.commits} commit${p.commits === 1 ? '' : 's'})`;
+      case 'up_to_date':
+        return `${p.repo}: ${p.branch} already pushed at ${sha}`;
+      case 'nothing':
+        return `${p.repo}: nothing to push (no commits on ${p.branch} yet)`;
+      default:
+        return `${p.repo}: error: ${oneLine(p.error ?? 'unknown error')}`;
+    }
+  });
+}
 
 /** `queued`, `running 3m05s`, `failed: reason`. */
 export function runState(r: Run, now = Date.now()): string {
@@ -545,6 +571,20 @@ export const runCommands: Command[] = [
       ctx.print(r, () => [
         r.status === 'starting' ? `${r.id} resuming the session with your message` : `${r.id} message delivered`,
       ]);
+    },
+  },
+  {
+    path: ['run', 'push'],
+    summary:
+      "push on demand: the node pushes this run's branch of every writable repo now (committed work only, never " +
+      'force; at most once a minute); post-run git still pushes and merges at the end',
+    args: [{ name: 'id', required: false }],
+    write: true,
+    async run(ctx) {
+      const id = (ctx.arg('id') as string | undefined) ?? ctx.io.env.VIBEM_RUN_ID;
+      if (!id) throw new UsageError('no run: give its id or run inside a run ($VIBEM_RUN_ID)', ctx.command);
+      const r = await ctx.call('pushRun', { params: { id } });
+      ctx.print(r, () => pushLines(r));
     },
   },
   // ── Manual control of a running run (SPEC §17.29, task 184) ─────────────

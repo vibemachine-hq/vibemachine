@@ -298,10 +298,13 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 27 (task VM-144) only adds the watchdog messages; the master sends them to 27 nodes only.
-    expect(PROTOCOL_VERSION - 1).toBe(26);
+    // Protocol 28 (task VM-154) only adds `run.push`; a 27 node gets a clear conflict instead of the message.
+    expect(PROTOCOL_VERSION - 1).toBe(27);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(26);
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(27);
+    await expect(t.app.nodes!.runPush(t.nodeId, '01M8A0000000000000000000R1')).rejects.toMatchObject({
+      statusCode: 409,
+    });
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
     await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({ statusCode: 502 });
   });

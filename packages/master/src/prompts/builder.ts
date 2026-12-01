@@ -29,7 +29,8 @@ it may be killed at any moment.
 - Commit after every meaningful step with a conventional message naming the task key (\`feat(api): paging (P-12)\`).
   You cannot push, by design: every repo's push URL is \`vibem-push-denied://…\`. The node pushes this run's branch
   afterwards and VibeMachine merges it into each code repo's merge branch, so never ask for push access, push_allow
-  changes or hand-applied bundles. Reference and read-only repos are not merged (see Run context).
+  changes or hand-applied bundles. Reference and read-only repos are not merged (see Run context). To save committed
+  work early, \`vibem run push\` asks the node to push this run's branch now (at most once a minute).
 - Before you leave a task, write its handoff: what is done, what is left, how to verify, traps. Before you finish,
   write the run summary: \`vibem summary "<what moved, what is open, what comes next>"\`.
 - The run ends at its time limit (see Run context). Keep the handoff current: after every commit and before every long

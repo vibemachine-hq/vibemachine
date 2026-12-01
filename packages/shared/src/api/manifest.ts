@@ -164,6 +164,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   compactGlobalController: { operationId: 'compactGlobalController', method: 'POST', path: '/controller/compact', body: true },
   inputRun: { operationId: 'inputRun', method: 'POST', path: '/runs/:id/input', body: true },
   controlRun: { operationId: 'controlRun', method: 'POST', path: '/runs/:id/control', body: true },
+  pushRun: { operationId: 'pushRun', method: 'POST', path: '/runs/:id/push', body: false },
   writeRunSummary: { operationId: 'writeRunSummary', method: 'POST', path: '/runs/:id/summary', body: true },
   getUsage: { operationId: 'getUsage', method: 'GET', path: '/usage', body: false },
   uploadArtifact: { operationId: 'uploadArtifact', method: 'POST', path: '/runs/:id/artifacts', body: false },

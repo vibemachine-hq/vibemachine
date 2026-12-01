@@ -32,6 +32,7 @@ import {
   type NodeScriptRunMessage,
   type RunControlAction,
   type RunControlState,
+  type RunPushRepoResult,
   type NodeRunStatusMessage,
   type NodeSecretsResultMessage,
   type NodeToMasterMessage,
@@ -228,6 +229,8 @@ export interface NodeAgentOptions {
     stop(runId: string, reason: string, kill?: boolean, keep?: boolean): Promise<boolean>;
     /** Manual control (protocol 12, task 184). */
     control?(runId: string, action: RunControlAction): Promise<RunControlState>;
+    /** Push on demand of the run's branch (protocol 28, task VM-154): per-repo results. */
+    pushNow?(runId: string): Promise<{ repos: RunPushRepoResult[] }>;
     /** A steer message into the running session (protocol 12, task 316). */
     steer?(runId: string, text: string, by: string, attachments?: readonly NodeAttachment[]): Promise<void>;
     /** A user message into an interactive session (protocol 16, task 359); attachments since protocol 22 (task 537). */
@@ -528,6 +531,12 @@ export class NodeAgent {
         control && (() => control(run_id, action)),
         'this node cannot control runs',
       );
+      return;
+    }
+    if (msg.type === 'run.push') {
+      const pushNow = this.opts.runs?.pushNow?.bind(this.opts.runs);
+      const { run_id } = msg;
+      void this.command(ws, msg.request_id, pushNow && (() => pushNow(run_id)), 'this node cannot push runs on demand');
       return;
     }
     if (msg.type === 'run.stop') {

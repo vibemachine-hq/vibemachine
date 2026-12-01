@@ -48,6 +48,8 @@ import {
   NO_TIME_LIMIT_PROTOCOL,
   TASK_ATTACHMENTS_PROTOCOL,
   WATCHDOG_PROTOCOL,
+  RUN_PUSH_PROTOCOL,
+  RunPushRepoResult,
   type NodeWatchdogConfigMessage,
   type WatchdogEvent,
   NodeDiskGcResult,
@@ -233,6 +235,8 @@ export const SETUP_TOKEN_CODE_TIMEOUT_MS = 90_000;
 export const ATTACHMENTS_PROTOCOL = 22;
 /** A kill waits up to its grace period (≤ 120 s) inside the node. */
 export const RUN_CONTROL_TIMEOUT_MS = 150_000;
+/** Push on demand (task VM-154): the node's freeze + import and one bounded git push per repo. */
+export const RUN_PUSH_TIMEOUT_MS = 120_000;
 /** A converge may bootstrap Nix and download large closures on a Pi. */
 export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 
@@ -903,6 +907,30 @@ export class NodeService {
     }
     const parsed = RunControlState.safeParse(res.result);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid run control state');
+    return parsed.data;
+  }
+
+  /**
+   * `run.push` on the run's node (protocol 28, task VM-154): the node pushes the run's own branch of every writable
+   * repo now; its per-repo results. Node errors (not running there, a push in progress, host runtime) become 409s.
+   */
+  async runPush(nodeId: string, runId: string): Promise<RunPushRepoResult[]> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      RUN_PUSH_PROTOCOL,
+      'push on demand',
+      RUN_PUSH_TIMEOUT_MS,
+      (request_id) => ({ type: 'run.push', request_id, run_id: runId }),
+    );
+    if (!res.ok) {
+      throw HttpError.conflict(res.error?.message ?? 'the node could not push the run', {
+        reason: res.error?.code === 'unsupported' ? 'node_unsupported' : (res.error?.code ?? 'failed'),
+      });
+    }
+    const parsed = RunPushRepoResult.array()
+      .max(100)
+      .safeParse((res.result as { repos?: unknown } | undefined)?.repos);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid push result');
     return parsed.data;
   }
 

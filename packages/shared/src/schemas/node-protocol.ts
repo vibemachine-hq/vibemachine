@@ -923,6 +923,22 @@ export const NodeRunControlMessage = z.object({
 });
 export type NodeRunControlMessage = z.infer<typeof NodeRunControlMessage>;
 
+/** First protocol with `run.push` (push on demand, task VM-154). */
+export const RUN_PUSH_PROTOCOL = 28;
+
+/**
+ * Master → node (protocol 28, task VM-154): push the run's own branch of every writable code repo of its session to
+ * the remote now, with the node's push credentials (they never enter the run container). The node freezes the run
+ * container while it imports the branch from the session repo, pushes from its mirror without force and answers with
+ * `command.result` (`result`: `{ repos: RunPushRepoResult[] }`).
+ */
+export const NodeRunPushMessage = z.object({
+  type: z.literal('run.push'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+});
+export type NodeRunPushMessage = z.infer<typeof NodeRunPushMessage>;
+
 /** Master → node (protocol 13, task 167): a read-only file browser request, answered by `command.result`. */
 export const NodeFilesMessage = z.object({
   type: z.literal('files'),
@@ -1303,6 +1319,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRunInputMessage,
   NodeRunStopMessage,
   NodeRunControlMessage,
+  NodeRunPushMessage,
   NodeRunSteerMessage,
   NodeScriptRunMessage,
   NodeToolsListMessage,
