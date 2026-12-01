@@ -20,6 +20,9 @@ export type ImageBuildInput = Omit<NodeImageBuildMessage, 'type' | 'request_id'>
 export const NODE_IMAGE_DOCKERFILE = 'images/vibemachine/Dockerfile';
 /** Label on the built image (ownership: VibeMachine built it). */
 export const NODE_IMAGE_LABEL = 'vibem.node-image';
+/** The Dockerfile and label of the run image (`target: 'run'`, task VM-298). */
+export const RUN_IMAGE_DOCKERFILE = 'images/vibemachine-run/Dockerfile';
+export const RUN_IMAGE_LABEL = 'vibem.run-image';
 /** Lines of build output forwarded to the master at most (the job log keeps 2000 per job). */
 export const IMAGE_BUILD_MAX_LINES = 1500;
 
@@ -207,11 +210,11 @@ export async function runImageBuild(
           '--progress',
           'plain',
           '-f',
-          join(contextDir, NODE_IMAGE_DOCKERFILE),
+          join(contextDir, input.target === 'run' ? RUN_IMAGE_DOCKERFILE : NODE_IMAGE_DOCKERFILE),
           '--build-arg',
           `VIBEM_BUILD_COMMIT=${input.commit}`,
           '--label',
-          `${NODE_IMAGE_LABEL}=${input.version}`,
+          `${input.target === 'run' ? RUN_IMAGE_LABEL : NODE_IMAGE_LABEL}=${input.version}`,
           '-t',
           image,
           contextDir,

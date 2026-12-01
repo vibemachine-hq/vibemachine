@@ -92,6 +92,8 @@ export interface NodeRunDispatcherOptions {
    */
   taskFiles?: (task: Task) => Promise<TaskFiles>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `run.start.master_image` of Docker runs. */
+  masterRunImage?: string;
   now?: () => number;
 }
 
@@ -879,6 +881,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       effort: run.effort,
       as_root: run.as_root,
       ...(run.runtime === 'host' ? { runtime: 'host' as const } : {}),
+      // Every node runs the master's run image when it has it or can pull it (task VM-298); host runs have none.
+      ...(run.runtime !== 'host' && this.opts.masterRunImage ? { master_image: this.opts.masterRunImage } : {}),
       // The project's host setup script (task VM-33): host runs only; the node runs it once per script hash.
       ...(run.runtime === 'host' && config.host_setup?.trim()
         ? {

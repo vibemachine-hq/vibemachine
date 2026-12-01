@@ -23,6 +23,18 @@ export interface NodeImageBuildParams {
   push: boolean;
   manifest: boolean;
   arches: string[];
+  /** `run` (task VM-298): the master's run image instead of the node image; absent = node. */
+  target?: 'run';
+}
+
+/** First protocol whose `image.build` knows `target: 'run'` (task VM-298). */
+export const RUN_IMAGE_BUILD_PROTOCOL = 31;
+
+/** `vibemachine-run:prod-<sha>` → `prod-<sha>` (no tag = `latest`): the tag of the run image in the registry. */
+export function runImageTag(image: string): string {
+  const name = image.replace(/@.*$/, '').split('/').at(-1) ?? image;
+  const at = name.lastIndexOf(':');
+  return at >= 0 ? name.slice(at + 1) : 'latest';
 }
 
 export interface NodeImageBuildDeps {
@@ -39,6 +51,8 @@ export interface NodeImageBuildDeps {
   sourceTarball: () => string | null;
   /** Version and commit of the image (the master's own). */
   build: { version?: string; commit: string | null };
+  /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `target: 'run'` builds and pushes its tag. */
+  runImage?: string;
 }
 
 const conflict = (message: string, reason: string) => HttpError.conflict(message, { reason });
@@ -50,10 +64,13 @@ export class NodeImageBuilds {
     return this.deps.build.version ?? VERSION;
   }
 
-  /** The image repository without tag: `<registry>/<namespace>/vibemachine` (lower case, as Docker requires). */
-  repository(): string {
+  /**
+   * The image repository without tag: `<registry>/<namespace>/vibemachine` (lower case, as Docker requires), or
+   * `…/vibemachine-run` for the run image (task VM-298).
+   */
+  repository(target?: 'run'): string {
     const where = this.deps.registry.location();
-    return `${where.registry}/${where.namespace}/vibemachine`.toLowerCase();
+    return `${where.registry}/${where.namespace}/vibemachine${target === 'run' ? '-run' : ''}`.toLowerCase();
   }
 
   /**
@@ -67,16 +84,32 @@ export class NodeImageBuilds {
         'no_source',
       );
     }
+    const run = body.target === 'run';
+    if (run && !this.deps.runImage) {
+      throw conflict(
+        'this master has no run image to build (VIBEM_RUN_IMAGE is not set): it would not tell nodes which one to run',
+        'no_run_image',
+      );
+    }
     const push = body.push ?? true;
     if (push) this.deps.registry.target();
     else this.deps.registry.location();
     const node = this.deps.registry.nodeFor(nodeRef, {
-      minProto: IMAGE_BUILD_PROTOCOL,
-      what: 'build node images',
+      minProto: run ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL,
+      what: run ? 'build run images' : 'build node images',
       credentials: push,
     });
     const arches = [...new Set(body.arches ?? NODE_IMAGE_ARCHES)];
-    return { node, params: { node_id: node.id, push, manifest: push && (body.manifest ?? true), arches } };
+    return {
+      node,
+      params: {
+        node_id: node.id,
+        push,
+        manifest: push && (body.manifest ?? true),
+        arches,
+        ...(run ? { target: 'run' as const } : {}),
+      },
+    };
   }
 
   /** `POST /nodes/:id/image-build`: queues the job (one at a time per node). */
@@ -117,14 +150,18 @@ export class NodeImageBuilds {
           username = target.username;
           password = this.deps.vault.reveal(target.secret);
         }
+        const run = p.target === 'run';
+        if (run && !this.deps.runImage) throw new Error('this master has no run image to build (VIBEM_RUN_IMAGE)');
         node = this.deps.registry.nodeFor(p.node_id, {
-          minProto: IMAGE_BUILD_PROTOCOL,
-          what: 'build node images',
+          minProto: run ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL,
+          what: run ? 'build run images' : 'build node images',
           credentials: password !== null,
         });
         input = {
-          image: this.repository(),
-          version: this.version,
+          image: this.repository(p.target),
+          // The run image is tagged like the master's own (`prod-<sha>`), so nodes find exactly that one (VM-298).
+          version: run ? runImageTag(this.deps.runImage!) : this.version,
+          ...(run ? { target: 'run' as const } : {}),
           commit:
             this.deps.build.commit && /^[A-Za-z0-9._/-]{1,100}$/.test(this.deps.build.commit)
               ? this.deps.build.commit

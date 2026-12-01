@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PROTOCOL_VERSION, VERSION } from '@vibem/shared';
+import { VERSION } from '@vibem/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../master/src/app.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
@@ -159,13 +159,16 @@ describe('vibem node image build (task VM-278)', () => {
     expect(text).not.toContain(TOKEN);
   });
 
-  it('usage errors; 409 node_outdated for an older node', async () => {
-    const t = await setup({ proto: PROTOCOL_VERSION - 1 });
+  it('usage errors', async () => {
+    // A node older than protocol 30 (node_outdated) can no longer connect to a protocol-31 master (task VM-208);
+    // the refusal itself is covered in packages/master/test/registry.test.ts.
+    const t = await setup();
     expect((await t.vibem(['node', 'image', 'build', 'pi', '--timeout', '5'])).code).toBe(2);
     expect((await t.vibem(['node', 'image', 'build', 'pi', '--manifest', '--no-push'])).code).toBe(2);
-    const old = await t.vibem(['node', 'image', 'build', 'pi']);
-    expect(old.code).toBe(1);
-    expect(old.err.join('\n')).toMatch(/node pi speaks protocol 29; update it to build node images/);
+    // --run (task VM-298) asks for the run image; this master has no VIBEM_RUN_IMAGE.
+    const run = await t.vibem(['node', 'image', 'build', 'pi', '--run']);
+    expect(run.code).toBe(1);
+    expect(run.err.join('\n')).toMatch(/no run image to build \(VIBEM_RUN_IMAGE is not set\)/);
   });
 });
 

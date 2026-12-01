@@ -62,6 +62,11 @@ export interface MasterEnv {
   previewHost?: string;
   /** `VIBEM_MCP_TOOLS`: tool groups/names the HTTP `vibem-mcp` endpoint offers (empty = all, task 144). */
   mcpTools?: string;
+  /**
+   * `VIBEM_RUN_IMAGE`: the master's own run image (e.g. `vibemachine-run:prod-<sha>`, task VM-298) — sent to nodes as
+   * `run.start.master_image`, so every node runs the same image when it has it or can pull it from the registry.
+   */
+  runImage?: string;
   /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
@@ -195,6 +200,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     nodeTls: !/^(?:0|false|no|off)$/i.test(env.VIBEM_NODE_TLS?.trim() ?? ''),
     ...(previewHost ? { previewHost } : {}),
     ...(env.VIBEM_MCP_TOOLS?.trim() ? { mcpTools: env.VIBEM_MCP_TOOLS.trim() } : {}),
+    ...(env.VIBEM_RUN_IMAGE?.trim() ? { runImage: env.VIBEM_RUN_IMAGE.trim() } : {}),
   };
 }
 

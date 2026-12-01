@@ -240,6 +240,58 @@ export class DockerEngine {
     }
   }
 
+  /** Whether the daemon has the image `name`. */
+  async imageExists(name: string): Promise<boolean> {
+    try {
+      await this.json('GET', `/images/${encodeURIComponent(name)}/json`);
+      return true;
+    } catch (err) {
+      if (err instanceof DockerApiError && err.status === 404) return false;
+      throw err;
+    }
+  }
+
+  /**
+   * Pulls `ref` (`repo:tag`) with an optional `X-Registry-Auth` (task VM-298). The daemon answers 200 and reports a
+   * failure inside its progress stream, so the stream's last `error` rejects too. Waits up to `timeoutMs` (15 min).
+   */
+  async imagePull(ref: string, auth?: string, timeoutMs = 15 * 60_000): Promise<void> {
+    const at = ref.lastIndexOf(':');
+    const [repo, tag] = at > ref.lastIndexOf('/') ? [ref.slice(0, at), ref.slice(at + 1)] : [ref, 'latest'];
+    const q = `fromImage=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag)}`;
+    const res = await this.raw('POST', `/images/create?${q}`, '', auth ? { 'x-registry-auth': auth } : {}, timeoutMs);
+    const text = await readAll(res);
+    let error: string | null = null;
+    for (const line of text.split('\n')) {
+      try {
+        const m = JSON.parse(line) as { error?: string; message?: string };
+        if (m.error) error = m.error;
+      } catch {
+        // not JSON (an error body is checked below)
+      }
+    }
+    if ((res.statusCode ?? 500) >= 400) {
+      let message = text.trim();
+      try {
+        message = (JSON.parse(text) as { message?: string }).message ?? message;
+      } catch {
+        // plain text
+      }
+      throw new DockerApiError(res.statusCode ?? 500, `pull ${ref}: ${message}`);
+    }
+    if (error) throw new DockerApiError(500, `pull ${ref}: ${error}`);
+  }
+
+  /** Tags the image `source` as `target` (`repo:tag`). */
+  async imageTag(source: string, target: string): Promise<void> {
+    const at = target.lastIndexOf(':');
+    const [repo, tag] = at > target.lastIndexOf('/') ? [target.slice(0, at), target.slice(at + 1)] : [target, 'latest'];
+    await this.json(
+      'POST',
+      `/images/${encodeURIComponent(source)}/tag?repo=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag)}`,
+    );
+  }
+
   /** `docker save` of one image as a tar stream (task 514: the master serves its node image to new machines). */
   async imageSave(name: string): Promise<Readable> {
     const res = await this.raw('GET', `/images/get?names=${encodeURIComponent(name)}`, undefined, {}, 0);

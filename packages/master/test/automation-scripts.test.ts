@@ -2,7 +2,7 @@
 // read-only git token of the script principal, the node may fetch only that script's env while it runs, and the end
 // (exit 0 / non-zero / node error) finishes the execution and reports failures like the other actions.
 import { randomBytes } from 'node:crypto';
-import type { ActivityEvent, Job, Node, NodeScriptRunMessage, ScriptRunResult } from '@vibem/shared';
+import type { ActivityEvent, Job, Node, NodeScriptRunMessage, RegistryAccess, ScriptRunResult } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AutomationService } from '../src/automations/index.js';
 import { AutomationScripts, type ScriptJobParams } from '../src/automations/scripts.js';
@@ -157,7 +157,13 @@ describe('AutomationScripts runner (task 356)', () => {
 
   function harness(
     result: ScriptRunResult | Error | 'hang',
-    opts: { nodes?: Node[]; proto?: number; pending?: boolean; signal?: AbortSignal } = {},
+    opts: {
+      nodes?: Node[];
+      proto?: number;
+      pending?: boolean;
+      signal?: AbortSignal;
+      registry?: { access: RegistryAccess | null; reason: string | null };
+    } = {},
   ) {
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     db.repos.repos.create({
@@ -197,6 +203,7 @@ describe('AutomationScripts runner (task 356)', () => {
       },
       pending: () => opts.pending ?? true,
       onEnded: (_p, _id, outcome) => ended.push(outcome),
+      ...(opts.registry ? { registryAccess: () => opts.registry! } : {}),
     });
     const logs: string[] = [];
     const ctx = {
@@ -229,6 +236,53 @@ describe('AutomationScripts runner (task 356)', () => {
     db.close();
     db = memoryDb();
   };
+
+  it('a deployment hands the project registry access to a protocol-31 node, node-only (VM-208)', async () => {
+    const access: RegistryAccess = {
+      registry: 'registry.example.com',
+      prefix: 'registry.example.com/team/shop-',
+      base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+      username: 'ci',
+      password: 'reg-s3cret',
+    };
+    const h = harness(ok, { proto: 31, registry: { access, reason: null } });
+    await h.scripts.execute(h.ctx, h.ctx.params as unknown as ScriptJobParams, 'deployments', { registry: true });
+    expect(JSON.parse(h.envDuring().VIBEM_REGISTRY_AUTH!)).toEqual(access);
+    expect(h.logs).toContain('registry images: registry.example.com/team/shop-<image>:<tag> (login by the node)');
+    expect(h.logs.join('\n')).not.toContain('reg-s3cret');
+    // The message itself never carries it.
+    expect(JSON.stringify(h.sent)).not.toContain('reg-s3cret');
+    fresh();
+
+    // A plain automation script never gets it.
+    const plain = harness(ok, { proto: 31, registry: { access, reason: null } });
+    await plain.scripts.runner()(plain.ctx);
+    expect(plain.envDuring().VIBEM_REGISTRY_AUTH).toBeUndefined();
+    fresh();
+
+    // An older node would hand it to the container: it is left out, with a note.
+    const old = harness(ok, { proto: 30, registry: { access, reason: null } });
+    await old.scripts.execute(old.ctx, old.ctx.params as unknown as ScriptJobParams, 'deployments', { registry: true });
+    expect(old.envDuring().VIBEM_REGISTRY_AUTH).toBeUndefined();
+    expect(old.logs).toContain(
+      'registry images: node pi speaks protocol 30; update it to 31 to push and pull through the registry',
+    );
+    fresh();
+
+    // Kind none: nothing added, nothing said; an incomplete setting says why.
+    const none = harness(ok, { proto: 31, registry: { access: null, reason: 'not_configured' } });
+    await none.scripts.execute(none.ctx, none.ctx.params as unknown as ScriptJobParams, 'deployments', {
+      registry: true,
+    });
+    expect(none.envDuring()).toEqual({ VIBEM_GIT_TOKEN: 'read-token', VIBEM_GIT_ORIGIN: 'http://git:3000' });
+    expect(none.logs.filter((l) => l.startsWith('registry'))).toEqual([]);
+    fresh();
+    const missing = harness(ok, { proto: 31, registry: { access: null, reason: 'credentials_missing' } });
+    await missing.scripts.execute(missing.ctx, missing.ctx.params as unknown as ScriptJobParams, 'deployments', {
+      registry: true,
+    });
+    expect(missing.logs).toContain('registry images: not available (credentials_missing)');
+  });
 
   it('sends script.run with the repos and its own git token, logs the output, revokes the token', async () => {
     const h = harness(ok);

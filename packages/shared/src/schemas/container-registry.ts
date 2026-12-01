@@ -98,6 +98,11 @@ export const NodeImageBuildRequest = named(
       .min(1)
       .max(8)
       .optional(),
+    /**
+     * `run` (task VM-298): build the master's run image instead (`images/vibemachine-run`, pushed as
+     * `<registry>/<ns>/vibemachine-run:<tag of the master's VIBEM_RUN_IMAGE>-<arch>`, manifest `<tag>`); default `node`.
+     */
+    target: z.enum(['node', 'run']).optional(),
   }),
 );
 export type NodeImageBuildRequest = z.infer<typeof NodeImageBuildRequest>;
@@ -185,3 +190,152 @@ export const NodeImagesStatus = named(
   }),
 );
 export type NodeImagesStatus = z.infer<typeof NodeImagesStatus>;
+
+/** First protocol whose nodes keep `VIBEM_REGISTRY_AUTH` node-only (task VM-208). */
+export const REGISTRY_IMAGES_PROTOCOL = 31;
+
+/**
+ * Node-only session env variable (task VM-208): the project's registry access as JSON {@link RegistryAccess}. The
+ * master adds it to the session env of deployments (and nothing else); the node strips it before any container starts
+ * and uses it itself: project run images are pulled before a build and pushed after it, and the deploy-target Docker
+ * socket logs pushes and pulls of the project's images in. The credential never enters a container.
+ */
+export const REGISTRY_AUTH_ENV = 'VIBEM_REGISTRY_AUTH';
+
+/** A project's images in the registry: `<registry>/<namespace>/<project>-<image>:<tag>` and the credential. */
+export const RegistryAccess = z.object({
+  /** Registry host (and port), e.g. `gitea.example.com`. */
+  registry: z.string().min(1).max(300),
+  /** `<registry>/<namespace>/<project>-` in lower case: the project's images are `<prefix><image>:<tag>`. */
+  prefix: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,399}-$/),
+  /** The run base image pinned to the master's version: `<registry>/<namespace>/vibemachine-run:<version>`. */
+  base_image: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,399}$/),
+  username: z.string().min(1).max(200),
+  password: z.string().min(1).max(10_000),
+});
+export type RegistryAccess = z.infer<typeof RegistryAccess>;
+
+/** `<registry>/<namespace>/<project>-` of a project's images (lower case, task VM-208). */
+export function registryImagePrefix(registry: string, namespace: string, project: string): string {
+  return `${registry}/${namespace}/${project}-`.toLowerCase();
+}
+
+/** The run base image in the registry, pinned to a master version (task VM-208, absorbed VM-63). */
+export function registryBaseImage(registry: string, namespace: string, version: string): string {
+  return `${registry}/${namespace}/vibemachine-run:${version}`.toLowerCase();
+}
+
+/** Parses {@link REGISTRY_AUTH_ENV} from a session env; undefined when absent or malformed. */
+export function registryAccessOf(env: Readonly<Record<string, string>>): RegistryAccess | undefined {
+  const raw = env[REGISTRY_AUTH_ENV];
+  if (!raw) return undefined;
+  try {
+    const parsed = RegistryAccess.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Where a node pulls a run image it lacks (task VM-298): `<registry>/<namespace>/<name>:<tag>` from the image's last
+ * path segment (`vibemachine-run:prod-<sha>` → `<registry>/<namespace>/vibemachine-run:prod-<sha>`; no tag = latest).
+ */
+export function registryRunImageRef(access: Pick<RegistryAccess, 'base_image'>, image: string): string {
+  const namespace = access.base_image.slice(0, access.base_image.lastIndexOf('/') + 1);
+  const name = image.replace(/@.*$/, '').split('/').at(-1) ?? image;
+  return `${namespace}${/:[^:]+$/.test(name) ? name : `${name}:latest`}`.toLowerCase();
+}
+
+/** Versions of each image the registry cleanup keeps (task VM-317): current + previous. */
+export const REGISTRY_KEEP_DEFAULT = 2;
+
+/** One version of a project image in the registry: a manifest digest with its tags (task VM-317). */
+export const RegistryImageVersion = named(
+  'RegistryImageVersion',
+  z.object({
+    /** `<namespace>/<project>-<image>`. */
+    repository: z.string(),
+    digest: z.string(),
+    tags: z.array(z.string()),
+    /** Compressed size (config + layers); null when the registry did not say. */
+    size_bytes: z.number().nullable(),
+    /** The image config's creation time; null when unknown (sorted last). */
+    created: z.string().nullable(),
+  }),
+);
+export type RegistryImageVersion = z.infer<typeof RegistryImageVersion>;
+
+/** `GET /registry/usage` (task VM-317): what the project images take in the registry and what is beyond the policy. */
+export const RegistryUsage = named(
+  'RegistryUsage',
+  z.object({
+    configured: z.boolean(),
+    /** Why there is nothing to measure (`not_configured`, `incomplete`, `credentials_missing`, …), else null. */
+    reason: z.string().nullable(),
+    message: z.string().nullable(),
+    /** Versions kept per image by the scheduled cleanup. */
+    keep: z.int(),
+    projects: z.array(
+      z.object({
+        project_id: z.string(),
+        slug: z.string(),
+        name: z.string(),
+        /** Registry host the project's images go to. */
+        registry: z.string(),
+        images: z.int(),
+        versions: z.int(),
+        size_bytes: z.number(),
+        /** Versions the cleanup would delete (beyond `keep` per image) and their size. */
+        beyond_policy: z.int(),
+        beyond_policy_bytes: z.number(),
+      }),
+    ),
+    total_bytes: z.number(),
+    checked_at: z.string(),
+    /** A failed measurement (unreachable, unauthorized); the projects measured before it stay listed. */
+    error: z.string().nullable(),
+    /** The latest `registry.cleanup` job, null without one. */
+    last_cleanup: z
+      .object({
+        id: z.string(),
+        status: z.string(),
+        created_at: z.string(),
+        ended_at: z.string().nullable(),
+        error: z.string().nullable(),
+        deleted: z.int().nullable(),
+        freed_bytes: z.number().nullable(),
+      })
+      .nullable(),
+  }),
+);
+export type RegistryUsage = z.infer<typeof RegistryUsage>;
+
+/**
+ * `POST /registry/cleanup` (task VM-317): delete project image versions beyond `keep` per image as a job. `keep` below
+ * the policy (2) deletes the previous version too (no rollback): the master answers 409 `confirmation_required` with
+ * the preview unless `confirm_prune` is true.
+ */
+export const RegistryCleanupRequest = named(
+  'RegistryCleanupRequest',
+  z.strictObject({
+    keep: z.int().min(0).max(50).optional(),
+    dry_run: z.boolean().optional(),
+    /** Only this project (id or slug). */
+    project: z.string().min(1).max(100).optional(),
+    confirm_prune: z.boolean().optional(),
+  }),
+);
+export type RegistryCleanupRequest = z.infer<typeof RegistryCleanupRequest>;
+
+/** Result of a `registry.cleanup` job (task VM-317). */
+export const RegistryCleanupResult = z.object({
+  keep: z.int(),
+  dry_run: z.boolean(),
+  deleted: z.array(RegistryImageVersion),
+  failed: z.array(z.object({ repository: z.string(), digest: z.string(), error: z.string() })),
+  freed_bytes: z.number(),
+  /** The registry cannot delete (no `DELETE /v2/…/manifests`, e.g. GHCR): nothing was removed. */
+  unsupported: z.boolean(),
+});
+export type RegistryCleanupResult = z.infer<typeof RegistryCleanupResult>;

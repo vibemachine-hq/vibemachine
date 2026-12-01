@@ -37,7 +37,10 @@ export class NodeImageStatus {
     const arches = [...new Set([...NODE_IMAGE_ARCHES, ...nodes.map((n) => normalArch(n.arch))])].sort();
     const byId = new Map(nodes.map((n) => [n.id, n]));
     // The newest job first (the repository's order); the arch from the result, else from the node.
-    const jobs = this.deps.jobs.list({ kind: NODE_IMAGE_BUILD_JOB });
+    // Run image builds (`target: 'run'`, task VM-298) share the job kind but are not node images.
+    const jobs = this.deps.jobs
+      .list({ kind: NODE_IMAGE_BUILD_JOB })
+      .filter((j) => (j.params as { target?: unknown } | null)?.target !== 'run');
     const archOf = (j: Job): string | null => {
       const r = j.result as Partial<NodeImageBuildResult> | null;
       if (typeof r?.arch === 'string') return normalArch(r.arch);

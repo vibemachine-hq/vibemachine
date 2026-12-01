@@ -111,6 +111,17 @@ describe('NodeRunDispatcher', () => {
     expect(sent[1]!.run.runtime).toBe('host');
   });
 
+  it("Docker runs carry the master's run image (VIBEM_RUN_IMAGE, task VM-298); host runs and unset send none", async () => {
+    await dispatcher.start(mkRun());
+    expect(sent[0]!.run.master_image).toBeUndefined();
+    const opts = (dispatcher as unknown as { opts: ConstructorParameters<typeof NodeRunDispatcher>[0] }).opts;
+    const d = new NodeRunDispatcher({ ...opts, masterRunImage: 'vibemachine-run:prod-abc' });
+    await d.start(mkRun());
+    expect(sent[1]!.run.master_image).toBe('vibemachine-run:prod-abc');
+    await d.start(mkRun({ runtime: 'host' } as never));
+    expect(sent[2]!.run.master_image).toBeUndefined();
+  });
+
   it('asks the node for worktree context: the task terms and budgets; 0 budgets send none (task 164)', async () => {
     const task = mdb.repos.tasks.create({
       project_id: project.id,

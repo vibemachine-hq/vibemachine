@@ -19,6 +19,11 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_HOST: 'fd00::5', VIBEM_PORT: '3113' }).gitBaseUrl).toBe('http://[fd00::5]:3113');
   });
 
+  it('VIBEM_RUN_IMAGE is the master run image sent to nodes (task VM-298); unset = none', () => {
+    expect(loadEnv({ VIBEM_RUN_IMAGE: ' vibemachine-run:prod-abc ' }).runImage).toBe('vibemachine-run:prod-abc');
+    expect(loadEnv({}).runImage).toBeUndefined();
+  });
+
   it('VIBEM_NODE_TLS=0 turns the internal node TLS off (task 260)', () => {
     expect(loadEnv({ VIBEM_NODE_TLS: '0' }).nodeTls).toBe(false);
     expect(loadEnv({ VIBEM_NODE_TLS: 'off' }).nodeTls).toBe(false);

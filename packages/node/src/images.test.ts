@@ -9,7 +9,9 @@ import {
   type DockerImages,
   type ImageBuildSpec,
   type ImageInfo,
+  type RegistryLogin,
 } from './images.js';
+import type { RegistryAccess } from '@vibem/shared';
 
 /** In-memory images; `build` records the spec and tags the result. */
 class FakeDocker implements DockerImages {
@@ -133,5 +135,186 @@ describe('ProjectImages (task 34)', () => {
     expect(docker.builds).toHaveLength(1);
     expect(x.image).toBe(y.image);
     expect([x.built, y.built].sort()).toEqual([false, true]);
+  });
+});
+
+/** A registry shared by fake nodes: refs → image, one accepted login. */
+class FakeRegistry {
+  images = new Map<string, ImageInfo>();
+  pulls: string[] = [];
+  pushes: string[] = [];
+  down = false;
+  check(login: RegistryLogin) {
+    if (this.down) throw new Error('dial tcp: connection refused');
+    if (login.registry !== 'registry.example.com' || login.username !== 'ci' || login.password !== 's3cret') {
+      throw new Error('unauthorized: authentication required');
+    }
+  }
+}
+
+/** A node's own Docker (its local images) that pulls from and pushes to the {@link FakeRegistry}. */
+class RegistryDocker extends FakeDocker {
+  constructor(
+    readonly registry: FakeRegistry,
+    readonly nodeName: string,
+  ) {
+    super();
+  }
+  override async build(spec: ImageBuildSpec) {
+    await super.build(spec);
+    for (const t of spec.tags) this.images.set(t, { ...this.images.get(t)!, id: `sha256:${this.nodeName}-build` });
+  }
+  pull(ref: string, login: RegistryLogin) {
+    this.registry.check(login);
+    const img = this.registry.images.get(ref);
+    if (!img) return Promise.reject(new Error(`manifest for ${ref} not found`));
+    this.registry.pulls.push(`${this.nodeName}:${ref}`);
+    this.images.set(ref, img);
+    return Promise.resolve();
+  }
+  push(ref: string, login: RegistryLogin) {
+    this.registry.check(login);
+    const img = this.images.get(ref);
+    if (!img) return Promise.reject(new Error(`no local image ${ref}`));
+    this.registry.pushes.push(`${this.nodeName}:${ref}`);
+    this.registry.images.set(ref, img);
+    return Promise.resolve();
+  }
+  tag(source: string, target: string) {
+    const img = this.images.get(source);
+    if (!img) return Promise.reject(new Error(`no such image ${source}`));
+    this.images.set(target, img);
+    return Promise.resolve();
+  }
+}
+
+describe('ProjectImages through a registry (task VM-208)', () => {
+  const access: RegistryAccess = {
+    registry: 'registry.example.com',
+    prefix: 'registry.example.com/team/sync-music-',
+    base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+    username: 'ci',
+    password: 's3cret',
+  };
+  let registry: FakeRegistry;
+  let nodeA: RegistryDocker;
+  let nodeB: RegistryDocker;
+  beforeEach(() => {
+    registry = new FakeRegistry();
+    nodeA = new RegistryDocker(registry, 'a');
+    nodeB = new RegistryDocker(registry, 'b');
+  });
+  const ensureOn = (node: RegistryDocker, extra: { registry?: RegistryAccess; onLine?: (l: string) => void } = {}) =>
+    new ProjectImages(node).ensure({
+      projectId: '01PROJ',
+      projectSlug: 'Sync-Music',
+      workspaceDir: ws,
+      registry: access,
+      ...extra,
+    });
+
+  it('the first node builds and pushes; a second node pulls the image instead of rebuilding it', async () => {
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\nRUN apt-get install -y ffmpeg\n');
+    const linesA: string[] = [];
+    const a = await ensureOn(nodeA, { onLine: (l) => linesA.push(l) });
+    expect(a).toMatchObject({ built: true, pushed: true });
+    const remote = `registry.example.com/team/sync-music-run:${a.cacheKey}`;
+    expect(registry.pushes).toEqual([`a:${remote}`]);
+    expect(linesA).toContain(`pushed ${remote} to the registry`);
+    // The pushed image carries the vibem.* labels of the build.
+    expect(registry.images.get(remote)?.labels).toMatchObject({
+      [IMAGE_LABELS.project]: '01PROJ',
+      [IMAGE_LABELS.cacheKey]: a.cacheKey,
+      'vibem.managed': 'true',
+    });
+
+    const linesB: string[] = [];
+    const b = await ensureOn(nodeB, { onLine: (l) => linesB.push(l) });
+    expect(b).toEqual({ image: a.image, cacheKey: a.cacheKey, built: false, pulled: true });
+    expect(nodeB.builds).toHaveLength(0);
+    expect(registry.pulls).toEqual([`b:${remote}`]);
+    expect(nodeB.images.get(a.image)?.id).toBe('sha256:a-build');
+    expect(nodeB.images.get('vibem-project-sync-music:latest')?.id).toBe('sha256:a-build');
+    expect(linesB).toEqual([`pulled ${remote} from the registry (no build)`]);
+
+    // Cached locally on both nodes now: no registry traffic.
+    expect(await ensureOn(nodeB)).toEqual({ image: a.image, cacheKey: a.cacheKey, built: false });
+    expect(registry.pulls).toHaveLength(1);
+  });
+
+  it('a key not in the registry is built and pushed; a changed Dockerfile is a new tag', async () => {
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\n');
+    const a = await ensureOn(nodeA);
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\nRUN true\n');
+    const lines: string[] = [];
+    const b = await ensureOn(nodeB, { onLine: (l) => lines.push(l) });
+    expect(b).toMatchObject({ built: true, pushed: true });
+    expect(b.cacheKey).not.toBe(a.cacheKey);
+    expect(lines[0]).toMatch(/^not in the registry \(manifest for .* not found\); building vibem-project-sync-music:/);
+    expect([...registry.images.keys()].sort()).toEqual(
+      [
+        `registry.example.com/team/sync-music-run:${a.cacheKey}`,
+        `registry.example.com/team/sync-music-run:${b.cacheKey}`,
+      ].sort(),
+    );
+  });
+
+  it('registry failures never fail the image: an unreachable registry builds, a refused push is reported', async () => {
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\n');
+    registry.down = true;
+    const lines: string[] = [];
+    const a = await ensureOn(nodeA, { onLine: (l) => lines.push(l) });
+    expect(a).toMatchObject({ built: true, pushed: false });
+    expect(lines.at(-1)).toMatch(/^pushing .* failed: dial tcp: connection refused$/);
+    registry.down = false;
+    const bad = { ...access, password: 'wrong' };
+    const b = await ensureOn(nodeB, { registry: bad, onLine: (l) => lines.push(l) });
+    expect(b).toMatchObject({ built: true, pushed: false });
+    expect(lines.join('\n')).not.toContain('wrong');
+  });
+
+  it('an image in the registry without the matching cache-key label is not trusted', async () => {
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\n');
+    const a = await ensureOn(nodeA);
+    const remote = `registry.example.com/team/sync-music-run:${a.cacheKey}`;
+    registry.images.set(remote, { id: 'sha256:other', labels: {} });
+    const b = await ensureOn(nodeB);
+    expect(b).toMatchObject({ built: true, pushed: true });
+    expect(nodeB.builds).toHaveLength(1);
+  });
+
+  it('a missing base image is pulled pinned to the master version; same base id → same key on every node', async () => {
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\n');
+    registry.images.set(access.base_image, { id: 'sha256:pinned-base', labels: {} });
+    nodeA.images.delete('vibemachine-run:latest');
+    nodeB.images.delete('vibemachine-run:latest');
+    const lines: string[] = [];
+    const a = await ensureOn(nodeA, { onLine: (l) => lines.push(l) });
+    expect(lines[0]).toBe(`pulled the base image ${access.base_image} as vibemachine-run:latest`);
+    expect(nodeA.images.get('vibemachine-run:latest')?.id).toBe('sha256:pinned-base');
+    const b = await ensureOn(nodeB);
+    expect(b).toMatchObject({ cacheKey: a.cacheKey, pulled: true, built: false });
+    expect(nodeB.builds).toHaveLength(0);
+  });
+
+  it('a base image the registry lacks too is the old error (local build of vibemachine-run is the fallback)', async () => {
+    nodeA.images.delete('vibemachine-run:latest');
+    const lines: string[] = [];
+    await expect(ensureOn(nodeA, { onLine: (l) => lines.push(l) })).rejects.toThrow(
+      /base image vibemachine-run:latest is missing/,
+    );
+    expect(lines[0]).toMatch(/^base image .* is not in the registry: manifest for .* not found$/);
+  });
+
+  it('without registry access (kind none) nothing touches a registry', async () => {
+    await write('.vibemachine/Dockerfile', 'FROM vibemachine-run:latest\n');
+    const a = await new ProjectImages(nodeA).ensure({
+      projectId: '01PROJ',
+      projectSlug: 'Sync-Music',
+      workspaceDir: ws,
+    });
+    expect(a).toEqual({ image: a.image, cacheKey: a.cacheKey, built: true });
+    expect(registry.pushes).toEqual([]);
+    expect(registry.pulls).toEqual([]);
   });
 });

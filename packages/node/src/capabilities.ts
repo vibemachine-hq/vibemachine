@@ -244,6 +244,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
     adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
     image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+    // The master's run image when this node has it or can pull it (task VM-298); real Docker only.
+    ...(input.runtime === undefined ? { runImages: engine(60_000) } : {}),
     // Test knob (task 360 e2e): interactive sessions go idle after this many ms instead of their idle_minutes.
     ...(Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) > 0
       ? { interactiveIdleMs: Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) }

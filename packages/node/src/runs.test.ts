@@ -18,6 +18,8 @@ import {
   runDockerSocketPath,
   type RunChannel,
   type RunExecutorOptions,
+  type RunImageSource,
+  resolveRunImage,
   type RunStart,
 } from './runs.js';
 import type { RunControl } from './docker/run-control.js';
@@ -44,11 +46,17 @@ let steps: NodeRunStepMessage[];
 let closed: string[];
 let secretsAsked: string[];
 let executor: RunExecutor;
+/** Added to every session env (a test sets and clears it). */
+let extraSecrets: Record<string, string> = {};
 
 const channel: RunChannel = {
   requestSecrets: (runId) => {
     secretsAsked.push(runId);
-    return Promise.resolve({ VIBEM_TOKEN: 'vbm_run_token', CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
+    return Promise.resolve({
+      VIBEM_TOKEN: 'vbm_run_token',
+      CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x',
+      ...extraSecrets,
+    });
   },
   runEvent: (_runId, line, evs) => {
     events.push({ line, events: evs });
@@ -650,6 +658,75 @@ describe('RunExecutor', () => {
     expect(await executor.stop(RUN, 'taken over by owner', false, true)).toBe(true);
     await until(() => exitReport() !== undefined);
     expect(exitReport()).toMatchObject({ outcome: 'idle', reason: 'taken over by owner' });
+  });
+
+  it("runs the master's run image when the node has it or pulls it; else its own with a warning (VM-298)", async () => {
+    const local = new Set<string>();
+    const calls: string[] = [];
+    const runImages: RunImageSource = {
+      imageExists: (ref) => Promise.resolve(local.has(ref)),
+      imagePull: (ref, auth) => {
+        calls.push(`pull ${ref} ${auth ? 'auth' : 'anon'}`);
+        if (ref !== 'registry.example.com/team/vibemachine-run:prod-abc') return Promise.reject(new Error('not found'));
+        local.add(ref);
+        return Promise.resolve();
+      },
+      imageTag: (src, dst) => {
+        calls.push(`tag ${src} ${dst}`);
+        local.add(dst);
+        return Promise.resolve();
+      },
+    };
+    const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
+    const ex = new RunExecutor({ ...opts, runImages });
+    ex.attach(channel);
+    const startOnce = async (extra: Record<string, unknown>) => {
+      reports = [];
+      steps = [];
+      runtime.script({ output: [], exitCode: 0 });
+      await ex.start(run({ ...extra }));
+      await until(() => exitReport() !== undefined);
+      return runtime.started.at(-1)!;
+    };
+    // No registry: the node's own image, and the run log says why.
+    let spec = await startOnce({ master_image: 'vibemachine-run:prod-abc' });
+    expect(spec.image).toBe('vibemachine-run:dev');
+    const warn = steps.find((x) => x.step === 'container' && x.state === 'warn');
+    expect(warn?.detail).toMatch(
+      /^this node has no vibemachine-run:prod-abc \(the master's run image\) and no container registry is configured; running this node's vibemachine-run:dev instead/,
+    );
+    // With registry access (node-only) it pulls and tags the master's image.
+    extraSecrets = {
+      VIBEM_REGISTRY_AUTH: JSON.stringify({
+        registry: 'registry.example.com',
+        prefix: 'registry.example.com/team/alpha-',
+        base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+        username: 'ci',
+        password: 'reg-s3cret',
+      }),
+    };
+    try {
+      spec = await startOnce({ master_image: 'vibemachine-run:prod-abc' });
+    } finally {
+      extraSecrets = {};
+    }
+    expect(spec.image).toBe('vibemachine-run:prod-abc');
+    expect(calls).toEqual([
+      'pull registry.example.com/team/vibemachine-run:prod-abc auth',
+      'tag registry.example.com/team/vibemachine-run:prod-abc vibemachine-run:prod-abc',
+    ]);
+    expect(
+      steps.find((x) => x.step === 'container' && x.state === 'ok' && x.detail?.startsWith('pulled'))?.detail,
+    ).toBe(
+      "pulled the master's run image vibemachine-run:prod-abc from registry.example.com/team/vibemachine-run:prod-abc",
+    );
+    expect(spec.secretEnv?.VIBEM_REGISTRY_AUTH).toBeUndefined();
+    // Present now: used without a pull. The node's settings' image still wins.
+    spec = await startOnce({ master_image: 'vibemachine-run:prod-abc' });
+    expect(spec.image).toBe('vibemachine-run:prod-abc');
+    expect(calls).toHaveLength(2);
+    spec = await startOnce({ master_image: 'vibemachine-run:prod-abc', image: 'my-run:1' });
+    expect(spec.image).toBe('my-run:1');
   });
 
   it('an idle run the master ended (task 493): a stop without keep drops its kept worktree and session shells', async () => {
@@ -2225,6 +2302,35 @@ describe('automation scripts (task 356)', () => {
     expect(res).toMatchObject({ exit_code: 0, output: 'building…\ndeployed', truncated: false, timed_out: false });
   });
 
+  it('a deployment learns the registry image prefix, never the registry credential (VM-208)', async () => {
+    extraSecrets = {
+      VIBEM_REGISTRY_AUTH: JSON.stringify({
+        registry: 'registry.example.com',
+        prefix: 'registry.example.com/team/alpha-',
+        base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+        username: 'ci',
+        password: 'reg-s3cret',
+      }),
+    };
+    try {
+      runtime.script({ output: ['ok'], exitCode: 0 });
+      await executor.script(spec());
+      const started = runtime.started[0]!;
+      expect(started.env).toMatchObject({
+        VIBEM_REGISTRY: 'registry.example.com',
+        VIBEM_IMAGE_PREFIX: 'registry.example.com/team/alpha-',
+      });
+      expect(JSON.stringify({ env: started.env, secrets: started.secretEnv })).not.toContain('reg-s3cret');
+      expect(started.secretEnv?.VIBEM_REGISTRY_AUTH).toBeUndefined();
+    } finally {
+      extraSecrets = {};
+    }
+    // Without registry access nothing is added.
+    runtime.script({ output: ['ok'], exitCode: 0 });
+    await executor.script(spec());
+    expect(runtime.started[1]!.env?.VIBEM_IMAGE_PREFIX).toBeUndefined();
+  });
+
   it('reports a failing exit and stops the container after its timeout', async () => {
     runtime.script({ output: ['boom'], exitCode: 3 });
     expect(await executor.script(spec())).toMatchObject({ exit_code: 3, output: 'boom', timed_out: false });
@@ -3064,5 +3170,80 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     await ex.start(run({ repos: [repo, ref] }));
     await until(() => exitReport() !== undefined);
     expect(existsSync(stateFile())).toBe(false);
+  });
+});
+
+describe('resolveRunImage (task VM-298)', () => {
+  const access = {
+    registry: 'registry.example.com',
+    prefix: 'registry.example.com/team/alpha-',
+    base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+    username: 'ci',
+    password: 'reg-s3cret',
+  };
+  const source = (over: Partial<RunImageSource> = {}): RunImageSource => ({
+    imageExists: () => Promise.resolve(false),
+    imagePull: () => Promise.resolve(),
+    imageTag: () => Promise.resolve(),
+    ...over,
+  });
+
+  it('no master image, the same image or no Docker source: the own image, silently', async () => {
+    const own = 'vibemachine-run:latest';
+    expect(await resolveRunImage({ own, images: source() })).toEqual({ image: own, state: 'ok', detail: null });
+    expect(await resolveRunImage({ own, master: own, images: source() })).toMatchObject({ image: own, detail: null });
+    expect(await resolveRunImage({ own, master: 'vibemachine-run:prod-1' })).toMatchObject({
+      image: own,
+      detail: null,
+    });
+  });
+
+  it("pulls the multi-arch tag, else this architecture's own tag (before the manifest exists)", async () => {
+    const pulls: string[] = [];
+    const tags: string[] = [];
+    const r = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: 'vibemachine-run:prod-1',
+      access,
+      arch: 'amd64',
+      images: source({
+        imagePull: (ref) => {
+          pulls.push(ref);
+          return ref.endsWith('-amd64') ? Promise.resolve() : Promise.reject(new Error('manifest unknown'));
+        },
+        imageTag: (a, b) => {
+          tags.push(`${a} → ${b}`);
+          return Promise.resolve();
+        },
+      }),
+    });
+    expect(pulls).toEqual([
+      'registry.example.com/team/vibemachine-run:prod-1',
+      'registry.example.com/team/vibemachine-run:prod-1-amd64',
+    ]);
+    expect(tags).toEqual(['registry.example.com/team/vibemachine-run:prod-1-amd64 → vibemachine-run:prod-1']);
+    expect(r).toMatchObject({ image: 'vibemachine-run:prod-1', state: 'ok' });
+  });
+
+  it('a failed pull is a warning with the reason, the password scrubbed; a failed lookup too', async () => {
+    const r = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: 'vibemachine-run:prod-1',
+      access,
+      images: source({ imagePull: () => Promise.reject(new Error('unauthorized for ci:reg-s3cret')) }),
+    });
+    expect(r.image).toBe('vibemachine-run:latest');
+    expect(r.state).toBe('warn');
+    expect(r.detail).toContain(
+      'pulling registry.example.com/team/vibemachine-run:prod-1 failed: unauthorized for ci:***',
+    );
+    expect(r.detail).not.toContain('reg-s3cret');
+    const broken = await resolveRunImage({
+      own: 'a:1',
+      master: 'b:2',
+      images: source({ imageExists: () => Promise.reject(new Error('docker down')) }),
+    });
+    expect(broken).toMatchObject({ image: 'a:1', state: 'warn' });
+    expect(broken.detail).toMatch(/could not look up the master's run image b:2 \(docker down\)/);
   });
 });

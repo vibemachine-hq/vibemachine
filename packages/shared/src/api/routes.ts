@@ -124,8 +124,10 @@ import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
 import {
   NodeImageBuildRequest,
   NodeImagesStatus,
+  RegistryCleanupRequest,
   RegistryTestRequest,
   RegistryTestResult,
+  RegistryUsage,
 } from '../schemas/container-registry.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
 import {
@@ -2848,6 +2850,34 @@ export const routes = defineRoutes({
     tags: ['nodes'],
     scopes: [O, CG],
     response: NodeImagesStatus,
+  },
+  getRegistryUsage: {
+    method: 'GET',
+    path: '/registry/usage',
+    summary:
+      'What the project images take in the container registry: per project images, versions, bytes and the versions ' +
+      'beyond the cleanup policy (current + previous per image), with the last cleanup job; cached 5 min, ' +
+      '?refresh=true measures again (task VM-317)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    query: z.object({ refresh: QueryFlag.optional() }),
+    response: RegistryUsage,
+  },
+  cleanupRegistry: {
+    method: 'POST',
+    path: '/registry/cleanup',
+    summary:
+      'Delete project image versions beyond keep (default 2: current + previous per image) as job registry.cleanup; ' +
+      'keep < 2 answers 409 confirmation_required with the preview unless confirm_prune is true (task VM-317)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    destructive: ({ body }) => {
+      const b = body as { keep?: number; dry_run?: boolean } | undefined;
+      return (b?.keep ?? 2) < 2 && b?.dry_run !== true;
+    },
+    body: RegistryCleanupRequest,
+    response: JobAccepted,
+    status: 202,
   },
   nodeDiskGc: {
     method: 'POST',

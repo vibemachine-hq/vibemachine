@@ -36,7 +36,13 @@ import {
   type RuntimeHandle,
   type ScriptRunResult,
   runPressureLimits,
+  REGISTRY_AUTH_ENV,
+  registryAccessOf,
+  registryRunImageRef,
+  type RegistryAccess,
 } from '@vibem/shared';
+import { registryAuthHeader } from './docker/deploy-proxy.js';
+import { dockerArch } from './image-build.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -178,6 +184,8 @@ export interface RunExecutorOptions {
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
   image: string;
+  /** The node's Docker images, to run the master's run image (task VM-298); absent = always {@link image}. */
+  runImages?: RunImageSource;
   /** Master URL as the run reaches it (`VIBEM_API`). */
   masterUrl: string;
   /**
@@ -769,6 +777,28 @@ export class RunExecutor {
   }
 
   /**
+   * The master's run image for a Docker run (task VM-298) via {@link resolveRunImage}; a pull or a fallback is a
+   * `container` step in the run log.
+   */
+  private async runImage(
+    run: RunStart,
+    secrets: Readonly<Record<string, string>>,
+    report: (step: RunLogStep, state: RunLogState, extra: { detail?: string; ms?: number }) => void,
+  ): Promise<string> {
+    const started = this.now();
+    const r = await resolveRunImage({
+      own: this.opts.image,
+      ...(run.master_image ? { master: run.master_image } : {}),
+      ...(registryAccessOf(secrets) ? { access: registryAccessOf(secrets)! } : {}),
+      ...(this.opts.runImages ? { images: this.opts.runImages } : {}),
+      arch: dockerArch(process.arch),
+    });
+    if (r.detail) report('container', r.state, { detail: r.detail, ms: this.now() - started });
+    if (r.state === 'warn') this.opts.log?.(`run ${run.id}: ${r.detail}`);
+    return r.image;
+  }
+
+  /**
    * Image digest and provider CLI version of a session (SPEC §17.7): data-dir tools win over the image's own CLI, as
    * on the session's PATH. Never throws (unknown = null).
    */
@@ -897,7 +927,11 @@ export class RunExecutor {
         image: this.opts.image,
         argv: ['sh', '-c', spec.command],
         // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
-        ...splitSecretEnv(ws.env, containerSecrets(secrets), { ...deploy.env, VIBEM_SCRIPT_ID: spec.id }),
+        ...splitSecretEnv(ws.env, containerSecrets(secrets), {
+          ...deploy.env,
+          VIBEM_SCRIPT_ID: spec.id,
+          ...registryContainerEnv(secrets),
+        }),
         cwd: ws.dir,
         mounts: [...ws.mounts, ...deploy.mounts],
         limits: { memoryMb: spec.resources.mem_limit_mb, cpus: spec.resources.cpus, pids: spec.resources.pids },
@@ -1955,7 +1989,10 @@ export class RunExecutor {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
         return;
       }
-      const stamps = this.versionStamps(run.provider, session.tools[run.provider], run.image);
+      // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
+      // else the node's own with a warning.
+      const image = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
+      const stamps = this.versionStamps(run.provider, session.tools[run.provider], image);
       const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
       // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
       const dockerMounts: PreparedWorkspace['mounts'] = [];
@@ -1995,8 +2032,6 @@ export class RunExecutor {
           });
         }
       }
-      // A run image of the node's settings (task VM-134) replaces the node's own.
-      const image = run.image ?? this.opts.image;
       const spec: RuntimeSpec = {
         runId: run.id,
         image,
@@ -2680,9 +2715,20 @@ export function containerSecrets(env: Readonly<Record<string, string>>): Record<
     [REMOTE_CREDS_ENV]: _remotes,
     [SSH_KEY_ENV]: _key,
     [KNOWN_HOSTS_ENV]: _known,
+    [REGISTRY_AUTH_ENV]: _registry,
     ...rest
   } = env;
   return rest;
+}
+
+/**
+ * What a deploy container learns about the project's registry (task VM-208): the host and the image prefix
+ * (`<registry>/<namespace>/<project>-`), never the credential — the deploy-target Docker socket logs pushes and pulls
+ * of those images in on the node.
+ */
+export function registryContainerEnv(env: Readonly<Record<string, string>>): Record<string, string> {
+  const access = registryAccessOf(env);
+  return access ? { VIBEM_REGISTRY: access.registry, VIBEM_IMAGE_PREFIX: access.prefix } : {};
 }
 
 /** Session env variables with the SSH deploy key and pinned host keys (task 323): node-only. */
@@ -2850,4 +2896,64 @@ export function timeLeftMessage(minutes: number): string {
 
 function wrapUpMessage(reason: string): string {
   return `The run is being stopped (${reason}). Do not wait for scheduled wake-ups or background jobs: commit your work, write the handoffs of your tasks and the run summary now, then end.`;
+}
+
+/** What {@link resolveRunImage} needs of the node's Docker (DockerEngine; a fake in unit tests). */
+export interface RunImageSource {
+  imageExists(ref: string): Promise<boolean>;
+  /** Pulls `ref`; `auth` is an `X-Registry-Auth` value. */
+  imagePull(ref: string, auth?: string): Promise<void>;
+  imageTag(source: string, target: string): Promise<void>;
+}
+
+/**
+ * The image a Docker run starts on (task VM-298): the master's run image (`run.start.master_image`) when this node has
+ * it or pulls it from the registry (`<registry>/<namespace>/<name>:<tag>`, tagged locally as the master's name), else
+ * the node's own image with a warning that names the fix. Without a master image (older masters) or a Docker image
+ * source the node's own, as before.
+ */
+export async function resolveRunImage(input: {
+  own: string;
+  master?: string;
+  access?: RegistryAccess;
+  images?: RunImageSource;
+  /** This node's architecture (`amd64`, `arm64`): also tries `<tag>-<arch>`. */
+  arch?: string;
+}): Promise<{ image: string; state: 'ok' | 'warn'; detail: string | null }> {
+  const { own, master, access, images } = input;
+  if (!master || master === own || !images) return { image: own, state: 'ok', detail: null };
+  const why = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  try {
+    if (await images.imageExists(master)) return { image: master, state: 'ok', detail: null };
+  } catch (err) {
+    return {
+      image: own,
+      state: 'warn',
+      detail: `could not look up the master's run image ${master} (${why(err)}); running this node's ${own}`,
+    };
+  }
+  let reason = 'no container registry is configured';
+  if (access) {
+    // The multi-arch tag first, then this architecture's own (`<tag>-<arch>`: pushed before the manifest exists).
+    const multi = registryRunImageRef(access, master);
+    const refs = input.arch ? [multi, `${multi}-${input.arch}`] : [multi];
+    const failures: string[] = [];
+    for (const ref of refs) {
+      try {
+        await images.imagePull(ref, registryAuthHeader(access));
+        await images.imageTag(ref, master);
+        return { image: master, state: 'ok', detail: `pulled the master's run image ${master} from ${ref}` };
+      } catch (err) {
+        failures.push(`pulling ${ref} failed: ${why(err).split(access.password).join('***')}`);
+      }
+    }
+    reason = failures.join('; ');
+  }
+  return {
+    image: own,
+    state: 'warn',
+    detail:
+      `this node has no ${master} (the master's run image) and ${reason}; running this node's ${own} instead — ` +
+      'push the run image for this architecture to the registry or build it on this node',
+  };
 }

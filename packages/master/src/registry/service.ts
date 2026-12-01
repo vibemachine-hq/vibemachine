@@ -12,8 +12,11 @@ import {
   type Node,
   type NodeRegistryTestResult,
   type Project,
+  type RegistryAccess,
   type RegistryTestRequest,
   type RegistryTestResult,
+  registryBaseImage,
+  registryImagePrefix,
   VERSION,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -166,6 +169,32 @@ export class RegistryService {
       username: pull ? where.username : null,
       password: pull ? this.deps.vault!.reveal(pull) : null,
     };
+  }
+
+  /**
+   * The project's images in its effective registry with the write credential (task VM-208): what a node needs to push
+   * and pull `<registry>/<namespace>/<project>-<image>:<tag>` and the pinned base image. Null with the 409 reason when
+   * there is no usable setting (`not_configured` for kind none: nothing changes) or the vault lacks the secret.
+   */
+  imageAccess(project: Project): { access: RegistryAccess; reason: null } | { access: null; reason: string } {
+    const { vault } = this.deps;
+    try {
+      const target = this.target(project);
+      if (!vault) return { access: null, reason: 'credentials_missing' };
+      return {
+        access: {
+          registry: target.registry,
+          prefix: registryImagePrefix(target.registry, target.namespace, project.slug),
+          base_image: registryBaseImage(target.registry, target.namespace, VERSION),
+          username: target.username,
+          password: vault.reveal(target.secret),
+        },
+        reason: null,
+      };
+    } catch (err) {
+      const reason = err instanceof HttpError ? (err.details as { reason?: unknown } | undefined)?.reason : undefined;
+      return { access: null, reason: typeof reason === 'string' ? reason : 'failed' };
+    }
   }
 
   /** `POST /registry/test`: login, push and pull of a tiny image through a node. */
