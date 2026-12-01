@@ -81,7 +81,8 @@ if ! it_in_run; then
 fi
 id="$(docker create --name "$master" --network "$net" --label "it.cluster=vibem${suffix}" \
   --memory 384m --memory-swap 384m --pids-limit 256 "${publish[@]}" \
-  -e VIBEM_ROLE=master -e VIBEM_SCHEDULER_LOCK=off -e VIBEM_LOG_LEVEL=warn "$image")"
+  -e VIBEM_ROLE=master -e VIBEM_SCHEDULER_LOCK=off -e VIBEM_LOG_LEVEL=warn \
+  -e VIBEM_NODE_LOST_AFTER_S=30 "$image")"
 docker cp - "$id:/" <"$work/overlay.tar"
 docker start "$id" >/dev/null
 

@@ -52,6 +52,12 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   it runs in runs with `docker_in_run` too (network of its own, containers by name). The nodes have no Docker: their
   runs use the node's test-only replay mode (`VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_RUNTIME=<transcript.jsonl>`, task
   VM-266; refused without the first) — a recorded Codex transcript in an empty workspace, no provider calls.
+  Scenarios: join with the CA pin (a wrong pin → `ca_mismatch`), join tokens ls/rm, placement on a chosen and on a
+  free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node).
+  **Node tasks are verified with it, and it runs only for node work** (owner decision 2026-11-30): tasks labelled
+  `nodes` or in a nodes lane, or changes under `packages/node/**`, `packages/master/src/nodes/**`,
+  `packages/master/src/runs/placement*`, `packages/master/src/runs/resources*`, `packages/cli/src/commands/nodes.ts`
+  or the Nodes pages — never in the default gate or unrelated test runs.
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
   itself (`scripts/it-docker.sh`: the service gets a network of its own, listens on the test port and is reached by
   container name `vibem-test-<suite>-<run id suffix>`; published ports would bind to the host only). They need the

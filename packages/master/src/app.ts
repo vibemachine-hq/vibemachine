@@ -1017,6 +1017,7 @@ export async function buildApp({
           tokens: tokenService,
           now,
           mountForbidden: [env.dataDir],
+          ...(env.nodeLostAfterMs ? { lostAfterMs: env.nodeLostAfterMs } : {}),
           ...(accountService ? { accounts: accountService } : {}),
           ...(deviceService ? { devices: deviceService } : {}),
           ...(transcriptService ? { transcripts: transcriptService } : {}),

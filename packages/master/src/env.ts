@@ -50,6 +50,11 @@ export interface MasterEnv {
    */
   nodeSecretsInsecure?: boolean;
   /**
+   * `VIBEM_NODE_LOST_AFTER_S` (task VM-267): how long a node stays unreachable before its active runs are lost and
+   * their tasks go back to ready (default 10 min, at least 30 s). Short values suit test clusters.
+   */
+  nodeLostAfterMs?: number;
+  /**
    * `VIBEM_NODE_TLS` (default on, task 260): the master's internal CA and TLS for nodes on the same port; `0` turns it
    * off (plain ws:// only).
    */
@@ -192,6 +197,9 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     setupCode,
     ...(setupTools ? { setupTools } : {}),
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),
+    ...(Number(env.VIBEM_NODE_LOST_AFTER_S) > 0
+      ? { nodeLostAfterMs: Math.max(30, Number(env.VIBEM_NODE_LOST_AFTER_S)) * 1000 }
+      : {}),
     nodeTls: !/^(?:0|false|no|off)$/i.test(env.VIBEM_NODE_TLS?.trim() ?? ''),
     ...(previewHost ? { previewHost } : {}),
     ...(env.VIBEM_MCP_TOOLS?.trim() ? { mcpTools: env.VIBEM_MCP_TOOLS.trim() } : {}),

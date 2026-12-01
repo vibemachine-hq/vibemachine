@@ -224,7 +224,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
   Implemented (task VM-4): the node sweep (every 10 s) hands nodes whose last heartbeat is older than
-  `NODE_LOST_AFTER_MS` (10 min) to the dispatcher, which ends their queued/starting/running runs `lost` ("node <name>
+  `NODE_LOST_AFTER_MS` (10 min; the master env `VIBEM_NODE_LOST_AFTER_S` changes it, at least 30 s — task VM-267,
+  test clusters use 30) to the dispatcher, which ends their queued/starting/running runs `lost` ("node <name>
   unreachable for N min; the session is gone"), controller/chat sessions included (an idle resume would need the
   missing node). Ending releases their tasks (§4.3 released tasks), so the scheduler continues them on another node,
   which clones the workspace from the git remote (work the lost session did not push stays on the dead node). A node

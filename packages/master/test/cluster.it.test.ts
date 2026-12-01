@@ -255,4 +255,56 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       }
     },
   );
+
+  it(
+    'node failure: a killed node is lost after the grace, its task goes back to ready and continues on the other node (VM-4)',
+    { timeout: 400_000 },
+    async () => {
+      const slug = 'cluster';
+      const nodes = (await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items;
+      const byId = new Map(nodes.map((n) => [n.id, n.name]));
+      const task = await api<{ key: string; id: string }>('POST', `/projects/${slug}/tasks`, {
+        title: 'Survive a dead node',
+      });
+      expect(task.status, JSON.stringify(task.body)).toBe(201);
+      const first = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        task: task.body.key,
+        node: 'it-1',
+      });
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      await until(async () =>
+        (await api<{ status: string }>('GET', `/runs/${first.body.id}`)).body.status === 'running' ? true : undefined,
+      );
+      // Pull the plug: the node container dies with its replayed session.
+      const node1 = started.find((n) => n.includes('-1'))!;
+      execFileSync('docker', ['kill', node1], { stdio: 'ignore' });
+      const lost = await until(
+        async () => {
+          const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${first.body.id}`)).body;
+          return r.status === 'lost' ? r : undefined;
+        },
+        () => 'run never lost',
+        240_000,
+      );
+      expect(lost.reason).toMatch(/^node it-1 unreachable for \d+ min; the session is gone/);
+      const released = (await api<{ status: string }>('GET', `/tasks/${task.body.key}`)).body;
+      expect(released.status).toBe('ready');
+      // The task continues on the node that is up.
+      const second = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        task: task.body.key,
+      });
+      expect(second.status, JSON.stringify(second.body)).toBe(201);
+      expect(byId.get(second.body.node_id)).toBe('it-2');
+      const ended = await until(async () => {
+        const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${second.body.id}`)).body;
+        return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+      });
+      expect(ended.status, ended.reason ?? '').toBe('succeeded');
+    },
+  );
+
+  // Cordon/drain (VM-5): the node actions (POST /nodes/:id/cordon|uncordon|drain) are not served yet.
+  it.todo('cordon/drain: a cordoned node takes no new runs; a drained one empties (VM-5)');
 });

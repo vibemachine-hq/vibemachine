@@ -33,6 +33,13 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_SCHEDULER_LOCK: '1' })).toMatchObject({ schedulerLocked: false });
   });
 
+  it('VIBEM_NODE_LOST_AFTER_S shortens the lost grace, at least 30 s (task VM-267)', () => {
+    expect(loadEnv({}).nodeLostAfterMs).toBeUndefined();
+    expect(loadEnv({ VIBEM_NODE_LOST_AFTER_S: '45' }).nodeLostAfterMs).toBe(45_000);
+    expect(loadEnv({ VIBEM_NODE_LOST_AFTER_S: '5' }).nodeLostAfterMs).toBe(30_000);
+    expect(loadEnv({ VIBEM_NODE_LOST_AFTER_S: 'x' }).nodeLostAfterMs).toBeUndefined();
+  });
+
   it('uses defaults', () => {
     expect(loadEnv({})).toEqual({
       role: 'master+node',
