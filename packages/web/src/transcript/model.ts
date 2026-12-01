@@ -137,7 +137,24 @@ export type Block =
       trigger: 'auto' | 'manual';
       preTokens: number | null;
       postTokens: number | null;
-    };
+    }
+  /**
+   * A background task of the session ended (task VM-242, events of VM-240): shown where its completion arrived, with
+   * the description and command of its start.
+   */
+  | {
+      type: 'background';
+      key: string;
+      seq: number;
+      at: string;
+      status: 'completed' | 'failed' | 'killed';
+      description: string;
+      command: string;
+      exitCode: number | null;
+      summary: string | null;
+    }
+  /** The session scheduled its own wake-up (`delaySeconds`) or cancelled it (null) (task VM-242). */
+  | { type: 'wakeup'; key: string; seq: number; at: string; delaySeconds: number | null; reason: string };
 
 export type BlockType = Block['type'];
 
@@ -372,6 +389,8 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
   let lastText = '';
   // Index of an open `compacting` marker (task VM-77).
   let pending = -1;
+  // Background tasks by id: what their start said, for the completion line (task VM-242).
+  const started = new Map<string, { description: string; command: string }>();
   const flushTodos = (beforeSeq: number) => {
     while (ti < todoAt.length && todoAt[ti]![1].seq < beforeSeq) {
       const [id, t] = todoAt[ti++]!;
@@ -493,6 +512,34 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           });
           return;
         }
+        case 'background_task': {
+          const id = str(ev.id);
+          const known = started.get(id) ?? { description: '', command: '' };
+          const description = str(ev.description) || known.description;
+          const command = str(ev.command) || known.command;
+          started.set(id, { description, command });
+          const status = str(ev.status);
+          if (status === 'completed' || status === 'failed' || status === 'killed') {
+            out.push({
+              type: 'background',
+              ...base,
+              status,
+              description,
+              command,
+              exitCode: typeof ev.exitCode === 'number' ? ev.exitCode : null,
+              summary: str(ev.summary).trim() || null,
+            });
+          }
+          return;
+        }
+        case 'wakeup_scheduled':
+          out.push({
+            type: 'wakeup',
+            ...base,
+            delaySeconds: typeof ev.delaySeconds === 'number' ? ev.delaySeconds : null,
+            reason: str(ev.reason),
+          });
+          return;
         default:
           return;
       }
@@ -640,6 +687,8 @@ export function estimateHeight(b: Block, width = 720): number {
     case 'compaction':
     case 'compacting':
       return 44;
+    case 'background':
+      return b.summary ? 58 : 38;
     default:
       return 38;
   }

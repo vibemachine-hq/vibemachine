@@ -479,3 +479,48 @@ describe('session commands (task VM-80)', () => {
     expect(sessionCommandsOf([])).toEqual([]);
   });
 });
+
+describe('background tasks and wake-ups inline (task VM-242)', () => {
+  it('a completion shows where it arrived, with the start’s description and command; a wake-up and its cancel', () => {
+    const items: TranscriptItem[] = [
+      {
+        seq: 1,
+        at: AT,
+        events: [
+          { kind: 'tool', name: 'Bash', input: { command: 'scripts/gate.sh', run_in_background: true } },
+          {
+            kind: 'background_task',
+            id: 'toolu_1',
+            status: 'started',
+            tool: 'Bash',
+            description: 'Run the gate',
+            command: 'scripts/gate.sh > /tmp/gate.log 2>&1',
+          },
+        ],
+      },
+      { seq: 2, at: AT, events: [{ kind: 'background_task', id: 'toolu_1', status: 'running', taskId: 'bzr7' }] },
+      { seq: 3, at: AT, events: [{ kind: 'wakeup_scheduled', delaySeconds: 1500, reason: 'check the gate' }] },
+      { seq: 4, at: AT, events: [{ kind: 'result', ok: true }] },
+      {
+        seq: 5,
+        at: AT,
+        events: [{ kind: 'background_task', id: 'toolu_1', status: 'failed', exitCode: 1, summary: 'gate failed' }],
+      },
+      { seq: 6, at: AT, events: [{ kind: 'wakeup_scheduled', delaySeconds: null }] },
+    ];
+    const blocks = buildBlocks(items);
+    // Starting and running add nothing beyond the tool row; the completion and the wake-ups do.
+    expect(types(blocks)).toEqual(['tool', 'wakeup', 'result', 'background', 'wakeup']);
+    expect(blocks[3]).toMatchObject({
+      type: 'background',
+      seq: 5,
+      status: 'failed',
+      description: 'Run the gate',
+      command: 'scripts/gate.sh > /tmp/gate.log 2>&1',
+      exitCode: 1,
+      summary: 'gate failed',
+    });
+    expect(blocks[1]).toMatchObject({ type: 'wakeup', delaySeconds: 1500, reason: 'check the gate' });
+    expect(blocks[4]).toMatchObject({ type: 'wakeup', delaySeconds: null, reason: '' });
+  });
+});

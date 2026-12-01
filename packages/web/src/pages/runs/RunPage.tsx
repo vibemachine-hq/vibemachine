@@ -27,6 +27,7 @@ import { DiagnoseButton } from '../settings/DiagnoseButton.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { useRunNames } from './RunsPage.js';
+import { BackgroundList, isOpen, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 
 export { runKey, StopButton } from './RunStop.js';
 
@@ -118,6 +119,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <RunMeta run={run} names={names} />
         {run.started_at ? <TimeBar run={run} project={project} /> : null}
         {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{run.reason}</p> : null}
+        <RunActivityBlock run={run} />
       </header>
       <div>
         <Segmented<RunTab>
@@ -160,6 +162,32 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       ) : (
         <RunDetails run={run} project={project} />
       )}
+    </div>
+  );
+}
+
+/**
+ * The session's waiting state and background tasks (task VM-242): "Waiting · wakes at 18:05 (in 12 min) — reason" and
+ * a collapsible list of its background tasks (open while one runs). Nothing for a session that started none and is
+ * not waiting.
+ */
+function RunActivityBlock({ run }: { run: Run }) {
+  const activity = useRunActivity(run.id, run.status).data;
+  const now = useNow();
+  if (!activity || (!activity.waiting && activity.background.length === 0)) return null;
+  const running = activity.background.filter(isOpen).length;
+  return (
+    <div data-testid="run-activity" className="flex min-w-0 flex-col gap-1 pl-10 max-md:pl-0">
+      <WaitingLine activity={activity} now={now} />
+      {activity.background.length ? (
+        <details open={running > 0} className="min-w-0 rounded-md border border-bd bg-s1 px-3 py-1.5">
+          <summary className="cursor-pointer text-[12px] text-tx2 select-none max-md:min-h-11 max-md:content-center">
+            <span className="font-semibold text-tx">Background tasks</span>
+            {` · ${running} running · ${activity.background.length - running} finished`}
+          </summary>
+          <BackgroundList tasks={activity.background} now={now} />
+        </details>
+      ) : null}
     </div>
   );
 }

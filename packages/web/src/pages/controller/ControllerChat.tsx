@@ -34,6 +34,7 @@ import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui/slash.js';
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
+import { BackgroundButton, useRunActivity, WaitingChip } from '../../ui/activity.js';
 
 export interface ControllerChatProps {
   /**
@@ -135,6 +136,8 @@ export function ControllerChat({
       q.state.data ? (['queued', 'starting'].includes(q.state.data.status) ? 2000 : 30_000) : false,
   });
   const run = session.data ?? null;
+  // Background tasks and the wake-up of the session (task VM-242).
+  const activity = useRunActivity(run?.id, run?.status).data;
   // The project of the history: given, else the session's (kept after a fresh context leaves no session).
   const [historyProject, setHistoryProject] = useState<string | null>(projectId ?? null);
   useEffect(() => {
@@ -411,6 +414,7 @@ export function ControllerChat({
                   <LiveStep label="Compacting context…" elapsed={compactingFor} />
                 ) : null}
                 {nodeDown ? <Pill tone="red">node offline</Pill> : null}
+                <WaitingChip activity={activity} />
                 {open && (used > 0 || meter.window || meter.threshold) ? (
                   <ContextMeter
                     used={used}
@@ -433,6 +437,7 @@ export function ControllerChat({
             {hint}
           </span>
           <div ref={setToolbarIn} className="flex shrink-0 items-center" />
+          {open ? <BackgroundButton activity={activity} /> : null}
           {compact && open ? (
             <CompactButton
               enabled={canCompact}

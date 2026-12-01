@@ -5,6 +5,7 @@
  * stream new entries from the events socket. `RunTranscript` loads by run id; `TranscriptView` renders blocks.
  */
 import {
+  AlarmClock,
   AlertTriangle,
   Check,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   CircleCheck,
   CircleDot,
   Diamond,
+  Layers,
   ListChevronsUpDown,
   Loader2,
   Lock,
@@ -138,9 +140,10 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
       b.type === 'owner' ||
       b.type === 'result' ||
       b.type === 'compaction' ||
-      b.type === 'compacting',
+      b.type === 'compacting' ||
+      b.type === 'wakeup',
   },
-  { id: 'tools', label: 'Tools', match: (b) => b.type === 'tool' || b.type === 'todos' },
+  { id: 'tools', label: 'Tools', match: (b) => b.type === 'tool' || b.type === 'todos' || b.type === 'background' },
   {
     id: 'problems',
     label: 'Problems',
@@ -149,6 +152,7 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
       b.type === 'limit' ||
       (b.type === 'compacting' && b.failed) ||
       (b.type === 'result' && !b.ok) ||
+      (b.type === 'background' && b.status === 'failed') ||
       (b.type === 'tool' && b.result !== undefined && !b.result.ok),
   },
 ];
@@ -689,6 +693,25 @@ function BlockRow({
           ) : null}
         </CentredDivider>
       );
+    case 'background':
+      return <BackgroundDone block={block} />;
+    case 'wakeup':
+      return (
+        <p className="flex min-w-0 items-start gap-1.5 px-1 text-[12px] text-tx2" title={fullTime(block.at)}>
+          <AlarmClock size={13} className="mt-px shrink-0 text-yellow" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {block.delaySeconds === null ? (
+              <span className="font-semibold text-tx">Wake-up cancelled</span>
+            ) : (
+              <>
+                <span className="font-semibold text-tx">Wake-up scheduled</span>
+                {` · ${wakeDelay(block.delaySeconds)} (${clock(new Date(Date.parse(block.at) + block.delaySeconds * 1000).toISOString())})`}
+              </>
+            )}
+            {block.reason ? <span className="text-tx3">{` — ${block.reason}`}</span> : null}
+          </span>
+        </p>
+      );
     case 'compacting':
       return block.failed ? (
         <CentredDivider label="Compaction failed" at={block.at} tone="red">
@@ -698,6 +721,39 @@ function BlockRow({
         <PendingDivider label="Compacting context…" since={block.at} />
       );
   }
+}
+
+/** `in 20 min`, `in 1h05`, `in 45s` from the scheduled delay. */
+export function wakeDelay(seconds: number): string {
+  if (seconds < 60) return `in ${Math.max(0, Math.round(seconds))}s`;
+  const m = Math.round(seconds / 60);
+  return m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+}
+
+/** A background task ended (task VM-242): status, what it was, its command and the completion summary. */
+function BackgroundDone({ block }: { block: Extract<Block, { type: 'background' }> }) {
+  const tone = block.status === 'completed' ? 'green' : block.status === 'failed' ? 'red' : 'gray';
+  const what = block.description || block.command || 'background task';
+  return (
+    <div data-testid="background-done" className="flex min-w-0 flex-col gap-0.5 px-1 text-[12px]">
+      <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-tx2">
+        <Layers size={13} className="shrink-0 text-tx3" aria-hidden="true" />
+        <Pill tone={tone}>
+          {`background ${block.status}${block.status === 'failed' && block.exitCode !== null ? ` · exit ${block.exitCode}` : ''}`}
+        </Pill>
+        <span className="min-w-0 break-words text-tx">{what}</span>
+        <span className="font-mono text-[11px] text-tx3" title={fullTime(block.at)}>
+          {clock(block.at)}
+        </span>
+      </p>
+      {block.description && block.command ? (
+        <code className="block min-w-0 truncate pl-5 font-mono text-[11px] text-tx3" title={block.command}>
+          {block.command}
+        </code>
+      ) : null}
+      {block.summary ? <p className="min-w-0 pl-5 break-words text-tx3">{block.summary}</p> : null}
+    </div>
+  );
 }
 
 /** `Context compacted (auto) · 149k → ~12k` (task VM-77). */

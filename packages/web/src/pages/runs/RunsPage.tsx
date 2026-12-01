@@ -15,6 +15,7 @@ import { Card, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
+import { useRunActivity, WaitingChip } from '../../ui/activity.js';
 import { useNodeList } from '../NodesPage.js';
 import {
   LIST_MODES,
@@ -195,6 +196,7 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
             <StatusPill status={run.status} />
             {run.takeover ? <StatusPill status="takeover" /> : null}
             <RunPlacePills run={run} />
+            <RunWaiting run={run} />
             {run.status === 'failed' ? (
               <button
                 type="button"
@@ -248,6 +250,12 @@ function taskCountLabel(run: Run): string {
   return n === 1 ? '1 task' : `${n} tasks`;
 }
 
+/** A live run waiting for its wake-up or a background task (task VM-242): "wakes 18:05", the reason as tooltip. */
+function RunWaiting({ run }: { run: Run }) {
+  const activity = useRunActivity(run.id, run.status).data;
+  return <WaitingChip activity={activity} />;
+}
+
 function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames }) {
   const dur = runDuration(run);
   return (
@@ -258,6 +266,7 @@ function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames
           <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
           <StatusPill status={run.status} />
           <RunPlacePills run={run} />
+          <RunWaiting run={run} />
           <span className="ml-auto text-[12px] text-tx3">
             {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
           </span>
