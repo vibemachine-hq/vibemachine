@@ -98,6 +98,11 @@ export const NodeImageBuildRequest = named(
       .min(1)
       .max(8)
       .optional(),
+    /**
+     * `run` (task VM-298): build the master's run image instead (`images/vibemachine-run`, pushed as
+     * `<registry>/<ns>/vibemachine-run:<tag of the master's VIBEM_RUN_IMAGE>-<arch>`, manifest `<tag>`); default `node`.
+     */
+    target: z.enum(['node', 'run']).optional(),
   }),
 );
 export type NodeImageBuildRequest = z.infer<typeof NodeImageBuildRequest>;

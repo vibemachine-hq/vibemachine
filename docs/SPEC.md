@@ -876,7 +876,12 @@ of all settings plus the settings sections, and jump to the platform or project 
    env as `X-Registry-Auth`; protocol 31+ nodes only) and tags it locally; else it runs its own `VIBEM_RUN_IMAGE` and
    the run log's `container` step warns which image is missing and why. A node's `runtime.run_image` setting still
    wins; host runs have no image. So a node of another architecture runs the master's image once it is in the
-   registry for that architecture.
+   registry for that architecture: the pull tries the multi-arch tag, then `<tag>-<arch>`. Getting it there:
+   `POST /nodes/:id/image-build {target: "run"}` / `vibem node image build <node> --run` (protocol 31) builds
+   `images/vibemachine-run` natively on that node, label `vibem.run-image=<tag>`, and pushes
+   `<registry>/<namespace>/vibemachine-run:<tag>-<arch>` (tag = the master's `VIBEM_RUN_IMAGE` tag, e.g.
+   `prod-<sha>`) and the multi-arch `<tag>` once every architecture is there (§17.40 node image build job; 409
+   `no_run_image` when the master has no `VIBEM_RUN_IMAGE`). These jobs do not count in the node images status.
 4. Node starts the container with: workspace mount, the per-project package cache (`/vibem/cache`, below),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only
@@ -3004,7 +3009,7 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   master for a join. When the registry has no image for the architecture, the script falls back to the master's own
   image (task 514), a native build from source (VM-181) and `docker pull`. Pushing the per-architecture images is
   VM-269.
-- **Node image build job** (task VM-277, part 1 of VM-269): `POST /nodes/:id/image-build {push?, manifest?, arches?}`
+- **Node image build job** (task VM-277, part 1 of VM-269): `POST /nodes/:id/image-build {push?, manifest?, arches?, target?}` (`target: "run"` = the run image, VM-298, §6.1)
   (owner, global controller) queues the master job `node.image_build` (one active per node, no retry). Before queueing
   the master refuses with 409 `{reason}`: `no_source` (it has no build context: not running from its image and no
   `VIBEM_NODE_SOURCE_TARBALL`), the registry reasons of the test above (`credentials_missing` only when pushing), and

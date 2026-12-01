@@ -336,6 +336,11 @@ export const nodeCommands: Command[] = [
         description: 'then push the multi-arch manifest <version> once every architecture is in the registry',
       },
       'no-push': { type: 'boolean', description: 'only build and tag the image on the node' },
+      run: {
+        type: 'boolean',
+        description:
+          "build the master's run image instead: <registry>/<ns>/vibemachine-run:<tag of its VIBEM_RUN_IMAGE>-<arch>, which nodes of that architecture then pull (task VM-298)",
+      },
       wait: {
         type: 'boolean',
         short: 'w',
@@ -355,7 +360,11 @@ export const nodeCommands: Command[] = [
       }
       const accepted = await ctx.call('buildNodeImage', {
         params: { id: ctx.arg('node') as string },
-        body: { push: !ctx.flag('no-push'), manifest: ctx.flag('manifest') },
+        body: {
+          push: !ctx.flag('no-push'),
+          manifest: ctx.flag('manifest'),
+          ...(ctx.flag('run') ? { target: 'run' as const } : {}),
+        },
       });
       const id = accepted.job_id;
       if (!ctx.flag('wait')) {

@@ -70,7 +70,9 @@ function fakeDocker(arch: string, registry: Set<string>, opts: { hold?: boolean 
   return { docker, calls };
 }
 
-async function setup(opts: { proto?: number; source?: boolean; hold?: boolean; registry?: Set<string> } = {}) {
+async function setup(
+  opts: { proto?: number; source?: boolean; hold?: boolean; registry?: Set<string>; runImage?: string } = {},
+) {
   const dir = mkdtempSync(join(tmpdir(), 'vibem-image-build-e2e-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const tarball = join(dir, 'node-source.tar.gz');
@@ -83,7 +85,7 @@ async function setup(opts: { proto?: number; source?: boolean; hold?: boolean; r
   const redactor = new Redactor();
   let logs = '';
   const app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    env: loadEnv({ VIBEM_ROLE: 'master', ...(opts.runImage ? { VIBEM_RUN_IMAGE: opts.runImage } : {}) }),
     logger: createLogger({
       level: 'trace',
       redactor,
@@ -234,6 +236,37 @@ describe('node image build job (task VM-277)', () => {
     const r2 = await none.call('POST', '/nodes/pi/image-build', {});
     expect(r2.status).toBe(409);
     expect(r2.body.error.details).toMatchObject({ reason: 'no_source' });
+  });
+
+  it("target run (VM-298): builds images/vibemachine-run tagged like the master's run image; refused without one", async () => {
+    const none = await setup();
+    const refused = await none.call('POST', '/nodes/pi/image-build', { target: 'run' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.details).toMatchObject({ reason: 'no_run_image' });
+    for (const c of cleanups.splice(0).reverse()) await c();
+
+    const registry = new Set([`registry.example.com/vibemachine-hq/vibemachine-run:prod-abc-amd64`]);
+    const t = await setup({ runImage: 'vibemachine-run:prod-abc', registry });
+    const res = await t.call('POST', '/nodes/pi/image-build', { target: 'run' });
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    const id = res.body.job_id as string;
+    await until(async () => ['succeeded', 'failed'].includes((await t.job(id)).status), 15_000);
+    const job = await t.job(id);
+    expect(job.status, job.error ?? '').toBe('succeeded');
+    const RUN_REPO = 'registry.example.com/vibemachine-hq/vibemachine-run';
+    expect(job.result).toMatchObject({
+      image: `${RUN_REPO}:prod-abc-arm64`,
+      pushed: true,
+      // amd64 was there already: the multi-arch tag nodes pull is pushed.
+      manifest: { status: 'pushed', image: `${RUN_REPO}:prod-abc` },
+    });
+    const build = t.fake.calls.find((c) => c[0] === 'build')!;
+    expect(build[build.indexOf('-f') + 1]).toMatch(/images\/vibemachine-run\/Dockerfile$/);
+    expect(build).toContain('vibem.run-image=prod-abc');
+    expect(registry.has(`${RUN_REPO}:prod-abc`)).toBe(true);
+    // Not a node image: the node images status does not count it as a build.
+    const status = (await t.call('GET', '/registry/node-images')).body;
+    expect(JSON.stringify(status)).not.toContain(id);
   });
 
   it('the build context route serves node tokens only', async () => {

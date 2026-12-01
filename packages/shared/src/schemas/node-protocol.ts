@@ -305,6 +305,11 @@ export const NodeImageBuildMessage = z.object({
     .array(z.string().regex(/^[a-z0-9]{1,20}$/))
     .max(8)
     .nullable(),
+  /**
+   * What to build (protocol 31, task VM-298): `node` (default) = `images/vibemachine`, `run` = the run image
+   * `images/vibemachine-run` (label `vibem.run-image`); `image`/`version` name it either way.
+   */
+  target: z.enum(['node', 'run']).optional(),
 });
 export type NodeImageBuildMessage = z.infer<typeof NodeImageBuildMessage>;
 

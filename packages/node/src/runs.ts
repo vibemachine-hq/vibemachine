@@ -42,6 +42,7 @@ import {
   type RegistryAccess,
 } from '@vibem/shared';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
+import { dockerArch } from './image-build.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -783,6 +784,7 @@ export class RunExecutor {
       ...(run.master_image ? { master: run.master_image } : {}),
       ...(registryAccessOf(secrets) ? { access: registryAccessOf(secrets)! } : {}),
       ...(this.opts.runImages ? { images: this.opts.runImages } : {}),
+      arch: dockerArch(process.arch),
     });
     if (r.detail) report('container', r.state, { detail: r.detail, ms: this.now() - started });
     if (r.state === 'warn') this.opts.log?.(`run ${run.id}: ${r.detail}`);
@@ -2856,6 +2858,8 @@ export async function resolveRunImage(input: {
   master?: string;
   access?: RegistryAccess;
   images?: RunImageSource;
+  /** This node's architecture (`amd64`, `arm64`): also tries `<tag>-<arch>`. */
+  arch?: string;
 }): Promise<{ image: string; state: 'ok' | 'warn'; detail: string | null }> {
   const { own, master, access, images } = input;
   if (!master || master === own || !images) return { image: own, state: 'ok', detail: null };
@@ -2871,14 +2875,20 @@ export async function resolveRunImage(input: {
   }
   let reason = 'no container registry is configured';
   if (access) {
-    const ref = registryRunImageRef(access, master);
-    try {
-      await images.imagePull(ref, registryAuthHeader(access));
-      await images.imageTag(ref, master);
-      return { image: master, state: 'ok', detail: `pulled the master's run image ${master} from ${ref}` };
-    } catch (err) {
-      reason = `pulling ${ref} failed: ${why(err).split(access.password).join('***')}`;
+    // The multi-arch tag first, then this architecture's own (`<tag>-<arch>`: pushed before the manifest exists).
+    const multi = registryRunImageRef(access, master);
+    const refs = input.arch ? [multi, `${multi}-${input.arch}`] : [multi];
+    const failures: string[] = [];
+    for (const ref of refs) {
+      try {
+        await images.imagePull(ref, registryAuthHeader(access));
+        await images.imageTag(ref, master);
+        return { image: master, state: 'ok', detail: `pulled the master's run image ${master} from ${ref}` };
+      } catch (err) {
+        failures.push(`pulling ${ref} failed: ${why(err).split(access.password).join('***')}`);
+      }
     }
+    reason = failures.join('; ');
   }
   return {
     image: own,

@@ -165,6 +165,10 @@ describe('vibem node image build (task VM-278)', () => {
     const t = await setup();
     expect((await t.vibem(['node', 'image', 'build', 'pi', '--timeout', '5'])).code).toBe(2);
     expect((await t.vibem(['node', 'image', 'build', 'pi', '--manifest', '--no-push'])).code).toBe(2);
+    // --run (task VM-298) asks for the run image; this master has no VIBEM_RUN_IMAGE.
+    const run = await t.vibem(['node', 'image', 'build', 'pi', '--run']);
+    expect(run.code).toBe(1);
+    expect(run.err.join('\n')).toMatch(/no run image to build \(VIBEM_RUN_IMAGE is not set\)/);
   });
 });
 

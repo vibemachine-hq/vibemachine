@@ -3116,6 +3116,33 @@ describe('resolveRunImage (task VM-298)', () => {
     });
   });
 
+  it("pulls the multi-arch tag, else this architecture's own tag (before the manifest exists)", async () => {
+    const pulls: string[] = [];
+    const tags: string[] = [];
+    const r = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: 'vibemachine-run:prod-1',
+      access,
+      arch: 'amd64',
+      images: source({
+        imagePull: (ref) => {
+          pulls.push(ref);
+          return ref.endsWith('-amd64') ? Promise.resolve() : Promise.reject(new Error('manifest unknown'));
+        },
+        imageTag: (a, b) => {
+          tags.push(`${a} → ${b}`);
+          return Promise.resolve();
+        },
+      }),
+    });
+    expect(pulls).toEqual([
+      'registry.example.com/team/vibemachine-run:prod-1',
+      'registry.example.com/team/vibemachine-run:prod-1-amd64',
+    ]);
+    expect(tags).toEqual(['registry.example.com/team/vibemachine-run:prod-1-amd64 → vibemachine-run:prod-1']);
+    expect(r).toMatchObject({ image: 'vibemachine-run:prod-1', state: 'ok' });
+  });
+
   it('a failed pull is a warning with the reason, the password scrubbed; a failed lookup too', async () => {
     const r = await resolveRunImage({
       own: 'vibemachine-run:latest',

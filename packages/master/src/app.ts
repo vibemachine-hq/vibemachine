@@ -2501,6 +2501,7 @@ export async function buildApp({
             ...(secretVault ? { vault: secretVault } : {}),
             sourceTarball,
             build: loadBuildInfo(),
+            ...(env.runImage ? { runImage: env.runImage } : {}),
           });
           if (jobs) jobs.register(NODE_IMAGE_BUILD_JOB, imageBuilds.runner());
           registerNodeSourceRoute(api, sourceTarball, bus);
