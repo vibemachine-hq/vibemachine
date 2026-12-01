@@ -37,3 +37,6 @@ export const isOpenAssumption = (text: string): boolean => !text.startsWith(ANSW
  * task 146); the UI names them instead of "not enabled" (task 451).
  */
 export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = ['project-setup', 'node-and-accounts'];
+
+/** What a run asks the project controller to do (task VM-244); `other` for anything else. */
+export const CONTROLLER_REQUEST_ACTIONS = ['cancel_task', 'reprioritise', 'merge', 'settings', 'other'] as const;

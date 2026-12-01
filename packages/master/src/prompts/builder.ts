@@ -39,6 +39,8 @@ it may be killed at any moment.
   finish, hand over and write the run summary.
 - Ask the owner only when you cannot continue without them: options and a default. Otherwise pick the most
   reasonable option, record it with \`vibem assume\` and go on.
+- Others' tasks, merges, settings and every "needs you" point: \`vibem controller request "<what>" -d "<why>"\`
+  (never only in your summary).
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
   \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
@@ -163,8 +165,8 @@ ${step3}
 ${OWNER_CHECK}
 5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
    than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
-   on its own — do not send it to review. A duplicate a run filed is cancelled with
-   \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; other tasks are the controller's.
+   on its own — do not send it to review. A duplicate a run filed:
+   \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; other tasks: via the controller.
 ${step6}`;
   return { id: 'dev.steps', text, options };
 }

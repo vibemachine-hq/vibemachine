@@ -11,7 +11,7 @@ import type {
   RunPushResult,
   RunTranscript,
 } from '@vibem/shared';
-import { runLogEntryLines } from '@vibem/shared/light';
+import { CONTROLLER_REQUEST_ACTIONS, runLogEntryLines } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -552,6 +552,47 @@ export const runCommands: Command[] = [
         : await ctx.call('sayProjectController', { params: { id: ctx.project() }, body });
       ctx.print(r, () => [
         `${r.id} ${r.status === 'running' ? 'message delivered' : 'controller session starting'} (vibem run log ${r.id})`,
+      ]);
+    },
+  },
+  {
+    path: ['controller', 'request'],
+    summary:
+      "from a run: ask the project controller for an action the run cannot do (cancel/reprioritise others' tasks, " +
+      'merge, settings) — an inbox item sent to the controller, else left to the owner',
+    args: [{ name: 'summary', required: true }],
+    options: {
+      details: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'why, and what to decide' },
+      action: {
+        type: 'string',
+        value: '<a>',
+        description: `${CONTROLLER_REQUEST_ACTIONS.join('|')} (optional)`,
+      },
+      task: { type: 'string', multiple: true, value: '<KEY>', description: 'a task it is about (repeatable)' },
+      run: { type: 'string', value: '<id>', description: 'the run (default $VIBEM_RUN_ID)' },
+    },
+    write: true,
+    async run(ctx) {
+      const id = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
+      if (!id) throw new UsageError('no run: run inside a run ($VIBEM_RUN_ID) or give --run', ctx.command);
+      const action = ctx.str('action');
+      if (action !== undefined && !(CONTROLLER_REQUEST_ACTIONS as readonly string[]).includes(action)) {
+        throw new UsageError(`--action must be one of ${CONTROLLER_REQUEST_ACTIONS.join(', ')}`, ctx.command);
+      }
+      const details = await textArg(ctx, ctx.str('details'));
+      const r = await ctx.call('requestController', {
+        params: { id },
+        body: {
+          summary: ctx.arg('summary') as string,
+          ...(details?.trim() ? { details } : {}),
+          ...(action ? { action: action as (typeof CONTROLLER_REQUEST_ACTIONS)[number] } : {}),
+          ...(ctx.strs('task').length ? { task_ids: ctx.strs('task') } : {}),
+        },
+      });
+      ctx.print(r, () => [
+        r.routed_to === 'controller'
+          ? `request ${r.item.id} sent to the project controller (session ${r.controller_run_id}); it answers the item`
+          : `request ${r.item.id} left for the owner: ${r.reason ?? 'the controller cannot take it'}`,
       ]);
     },
   },

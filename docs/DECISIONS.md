@@ -1675,3 +1675,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   where the owner looks for "why is nothing running". "Paused by" is derived, not stored: the latest fired point while
   the project's "Paused: …" question is open (a manual pause after a resume names none). Project controllers get the
   three pause point tools by name rather than the whole `projects` group, which would also hand them archive/promote.
+- **2026-12-01 — Run requests are inbox items first, then a controller message (task VM-244).** A request a run files
+  for the project controller is stored as a `question` item before anything else, so it survives a controller that
+  is idle, refreshed or cannot start, shows in the owner's inbox and satisfies the post-run "Needs you" check
+  (VM-245). Sending it into the controller's session (start or resume) rather than waiting for the controller to poll
+  the inbox keeps the reaction immediate; the controller answers the item (Done / Declined) or leaves it for the
+  owner. This costs a controller turn per request, accepted because requests are rare and replace the owner reading
+  run summaries. Run tokens get one route for their own run only; there is no new inbox type, so filters, push and
+  the UI treat requests like other questions.

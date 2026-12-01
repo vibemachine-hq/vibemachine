@@ -74,6 +74,7 @@ import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
 import { PausePointService, pauseState } from './projects/pause-points.js';
+import { ControllerRequests } from './inbox/controller-requests.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
 import { AccountProbes, AccountService, SetupTokens } from './accounts/index.js';
@@ -2089,7 +2090,18 @@ export async function buildApp({
           app.addHook('onClose', async () => void off());
         }
         app.decorate('confirmations', new ConfirmationService({ repos: db.repos, inbox, now }));
-        registerInboxRoutes(api, { repos: db.repos }, inbox, taskService);
+        registerInboxRoutes(
+          api,
+          { repos: db.repos },
+          inbox,
+          taskService,
+          runService
+            ? new ControllerRequests({
+                inbox,
+                say: (project, text, actor) => runService.controllerSay(project, text, actor),
+              })
+            : undefined,
+        );
         const promptService = new PromptService({ db, ...(bus ? { events: bus } : {}) });
         promptService.seedHarness();
         registerPromptRoutes(api, { repos: db.repos }, promptService, taskService, db.repos);

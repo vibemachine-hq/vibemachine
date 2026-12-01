@@ -13,6 +13,7 @@ import {
 import { listQuery } from '../api/list.js';
 import { AUTO_RESOLVE_MAX_MINUTES } from '../config/schema.js';
 import { named } from './registry.js';
+import { CONTROLLER_REQUEST_ACTIONS } from '../constants.js';
 
 /** SPEC §4.5 */
 export const INBOX_TYPES = [
@@ -245,3 +246,36 @@ export const InboxMuteRequest = named(
   z.object({ minutes: z.int().min(0).max(HEALTH_MUTE_MAX_MINUTES) }),
 );
 export type InboxMuteRequest = z.input<typeof InboxMuteRequest>;
+
+/**
+ * `POST /runs/:id/controller-request` (task VM-244): an action the run cannot do itself — cancel, merge or
+ * reprioritise others' tasks, change settings — asked of the project controller.
+ */
+export const ControllerRequestCreate = named(
+  'ControllerRequestCreate',
+  z.object({
+    /** What to do, one line (`Cancel VM-152: VM-78 covers it`). */
+    summary: TitleText,
+    /** Why, and anything the controller or the owner needs to decide. */
+    details: BodyText.optional(),
+    action: z.enum(CONTROLLER_REQUEST_ACTIONS).optional(),
+    /** The tasks it is about (keys or ids of the run's project). */
+    task_ids: z.array(TaskRef).max(20).optional(),
+  }),
+);
+export type ControllerRequestCreate = z.input<typeof ControllerRequestCreate>;
+
+export const ControllerRequestResult = named(
+  'ControllerRequestResult',
+  z.object({
+    /** The request as an inbox item of the project (a question with Done / Declined), linked to the run and tasks. */
+    item: InboxItem,
+    /** `controller`: sent to the project controller's session; `owner`: the controller could not take it. */
+    routed_to: z.enum(['controller', 'owner']),
+    /** The controller session the request went to, else null. */
+    controller_run_id: Ulid.nullable(),
+    /** Why it stayed with the owner, else null. */
+    reason: z.string().nullable(),
+  }),
+);
+export type ControllerRequestResult = z.infer<typeof ControllerRequestResult>;

@@ -1,5 +1,8 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import type { Project, Run } from '@vibem/shared';
+import { HttpError } from '../errors.js';
+import type { ControllerRequests } from '../inbox/controller-requests.js';
 import type { InboxService } from '../inbox/index.js';
 import type { TaskService } from '../tasks/index.js';
 import { actorOf } from './actor.js';
@@ -12,6 +15,7 @@ export function registerInboxRoutes(
   deps: RegisterDeps,
   inbox: InboxService,
   tasks: TaskService,
+  requests?: ControllerRequests,
 ): void {
   const grantOf = (p: { grant: Parameters<TaskService['actorFor']>[0] } | null) => p?.grant ?? null;
   const who = (principal: Parameters<typeof actorOf>[0]) =>
@@ -29,6 +33,19 @@ export function registerInboxRoutes(
   registerRoute(api, routes.createInboxItem, deps, ({ body, principal }) =>
     inbox.create(body, grantOf(principal), who(principal)),
   );
+  if (requests) {
+    // Task VM-244: a run asks the project controller for an action it cannot do; run tokens: their own run.
+    registerRoute(api, routes.requestController, deps, async ({ params, body, principal }) => {
+      const grant = grantOf(principal);
+      if (grant?.kind === 'run' && grant.run !== params.id) {
+        throw new HttpError(403, 'forbidden', 'a run token can only file requests for its own run');
+      }
+      const run = deps.repos.runs.get(params.id) as Run | undefined;
+      const project = run ? (deps.repos.projects.get(run.project_id) as Project | undefined) : undefined;
+      if (!run || !project) throw HttpError.notFound('run not found');
+      return requests.request(project, run, body, grant, who(principal));
+    });
+  }
   registerRoute(api, routes.addInboxMessage, deps, ({ params, body, principal }) =>
     inbox.message(inbox.load(params.id, grantOf(principal)), body.text, actorOf(principal)),
   );

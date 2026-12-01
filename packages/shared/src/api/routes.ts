@@ -86,6 +86,8 @@ import {
 import {
   InboxAnswerRequest,
   InboxCreate,
+  ControllerRequestCreate,
+  ControllerRequestResult,
   InboxDiscussResult,
   InboxItem,
   InboxListQuery,
@@ -1198,6 +1200,20 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     body: InboxCreate,
     response: InboxItem,
+    status: 201,
+  },
+  requestController: {
+    method: 'POST',
+    path: '/runs/:id/controller-request',
+    summary:
+      "Ask the project controller for an action this run cannot do (cancel, merge or reprioritise others' tasks, " +
+      'settings): an inbox item linked to the run, sent to the controller, which does it if the rules allow or ' +
+      'leaves it to the owner (task VM-244). Every "needs you" point of a run goes here; run tokens: their own run',
+    tags: ['inbox'],
+    scopes: [R],
+    params: IdParams,
+    body: ControllerRequestCreate,
+    response: ControllerRequestResult,
     status: 201,
   },
   getInboxItem: {
