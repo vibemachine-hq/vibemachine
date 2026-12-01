@@ -76,6 +76,11 @@ export const NodeHelloInfo = named(
       .looseObject({
         providers: z.array(z.string().max(64)).max(32).optional(),
         docker: z.boolean().optional(),
+        /**
+         * Node deploy targets the owner declared in the node's `deploy-targets.json` (protocol 31, VM-231): a
+         * deployment to an environment with `deploy.target` runs only on a node that lists it.
+         */
+        deploy_targets: z.array(z.string().max(64)).max(64).optional(),
       })
       .optional(),
     /**
@@ -958,6 +963,12 @@ export const NodeScriptRunMessage = z.object({
       .max(2 * 3600),
     resources: z.object({ mem_limit_mb: z.int().min(64), cpus: z.number().positive(), pids: z.int().min(16) }),
     repos: z.array(RunStartRepo).max(50),
+    /**
+     * A deployment's node deploy target (protocol 31, VM-231): the container gets the target's scoped Docker socket
+     * as `/var/run/docker.sock` (`DOCKER_HOST`, `DOCKER_BUILDKIT=0`), the target's env and the project's tools (Nix
+     * profiles: the docker CLI and compose from `docker-client`). A node without the target refuses the script.
+     */
+    deploy_target: z.string().min(1).max(64).optional(),
   }),
 });
 export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;

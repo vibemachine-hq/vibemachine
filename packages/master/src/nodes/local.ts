@@ -161,7 +161,12 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     master: opts.url,
     token: joined.token,
     // Live sessions in every hello (task 269): the master ends the node's other active runs as lost.
-    hello: () => ({ ...hello, active_runs: caps.runs.activeRuns() }),
+    // Its deploy targets (task VM-231) too: loaded before the agent starts.
+    hello: () => ({
+      ...hello,
+      capabilities: { ...hello.capabilities, deploy_targets: caps.deployTargets.names() },
+      active_runs: caps.runs.activeRuns(),
+    }),
     heartbeat: () => metrics.collect(),
     onAccountsChanged: () => metrics.invalidateAccounts(),
     ...caps,
@@ -174,11 +179,18 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   if (opts.reapOrphans === true) {
     void caps.runs.reapOrphans().catch((err: Error) => opts.log?.(`local node: orphan reaping failed: ${err.message}`));
   }
-  agent.start();
+  let stopped = false;
+  void caps.deployTargets
+    .load()
+    .catch(() => undefined)
+    .finally(() => {
+      if (!stopped) agent.start();
+    });
   return {
     node: joined.node,
     agent,
     stop: async () => {
+      stopped = true;
       agent.stop();
       // Workspace terminals commit and push what was left before the node goes (task 498).
       await closeTerminals(caps.terminals, (msg) => opts.log?.(`local node: ${msg}`));

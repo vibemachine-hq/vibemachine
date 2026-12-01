@@ -13,6 +13,11 @@ export const EnvironmentName = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,39}$/, 'expected a lower-case name such as dev, staging or prod');
 
+/** Name of a node deploy target (VM-230/231): the names a node's `deploy-targets.json` accepts. */
+export const DeployTargetName = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,31}$/, 'expected a deploy target name: lower-case letters, digits and -');
+
 /** How an environment is deployed. `script`: `sh -c <command>` in a fresh checkout on a node (compose/systemd too). */
 export const DeployAction = named(
   'DeployAction',
@@ -23,6 +28,12 @@ export const DeployAction = named(
     timeout_minutes: z.int().min(1).max(120).optional(),
     /** Container memory limit, default 1024. */
     memory_mb: z.int().min(128).max(16_384).optional(),
+    /**
+     * A node deploy target (VM-231): the deployment runs on a node that declares this target in its
+     * `deploy-targets.json` and its container gets that target's scoped Docker socket and env. Absent = any node, no
+     * Docker.
+     */
+    target: DeployTargetName.optional(),
   }),
 );
 export type DeployAction = z.infer<typeof DeployAction>;

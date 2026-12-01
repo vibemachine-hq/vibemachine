@@ -44,6 +44,8 @@ import { failedNote, saveAttachments } from './attachments.js';
 import { codexRateWindows } from './codex-limits.js';
 import { runContainerName, runNetworkName } from './docker/runtime.js';
 import { RunDockerProxy } from './docker/socket-proxy.js';
+import { DeployDockerProxy } from './docker/deploy-proxy.js';
+import type { DeployTarget, DeployTargetSource } from './docker/deploy-targets.js';
 import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
@@ -187,6 +189,11 @@ export interface RunExecutorOptions {
    * ask for `docker_in_run` start without it (logged).
    */
   dockerInRun?: { daemonSocket: string };
+  /**
+   * Node deploy targets (task VM-231): a `script.run` with `deploy_target` gets that target's scoped Docker socket
+   * (`DeployDockerProxy`, through `dockerInRun.daemonSocket`); absent = such scripts are refused.
+   */
+  deployTargets?: Pick<DeployTargetSource, 'get'>;
   nodeId?: string;
   /**
    * Where workspace terminals' bookkeeping lives (task 498): `<dir>/<id>.json` (spec + prepared checkout, never
@@ -830,10 +837,13 @@ export class RunExecutor {
     const channel = this.channel;
     if (!channel) throw new Error('the node channel is not ready');
     if (this.scripts.has(spec.id) || this.active.has(spec.id)) throw new Error(`script ${spec.id} is already running`);
+    // A deployment's target (task VM-231) is checked before anything is checked out.
+    const target = spec.deploy_target ? await this.deployTarget(spec.deploy_target) : undefined;
     this.scripts.add(spec.id);
     const started = this.now();
     let ws: PreparedWorkspace | undefined;
     let handle: RuntimeHandle | undefined;
+    let proxy: DeployDockerProxy | undefined;
     let timer: NodeJS.Timeout | undefined;
     let ended = false;
     try {
@@ -850,14 +860,46 @@ export class RunExecutor {
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
       });
+      // A deployment to a node deploy target (task VM-231): the target's scoped Docker socket as the container's
+      // docker.sock, its env, and the project's tools (Nix profiles: docker CLI and compose from `docker-client`).
+      const deploy: { env: Record<string, string>; mounts: PreparedWorkspace['mounts'] } = { env: {}, mounts: [] };
+      if (target) {
+        const socketPath = runDockerSocketPath(
+          join(dirname(ws.dir), 'docker.sock'),
+          this.opts.dataDir.path?.('sock'),
+          spec.id,
+        );
+        if (!socketPath) throw new Error(`the data dir path is too long for the deploy socket of ${spec.id}`);
+        proxy = new DeployDockerProxy({
+          daemonSocket: this.opts.dockerInRun!.daemonSocket,
+          socketPath,
+          target,
+          log: (m) => this.opts.log?.(`script ${spec.id} (deploy target ${target.name}): ${m}`),
+        });
+        await proxy.start();
+        const session = await this.terminalSession(spec.project_id);
+        deploy.mounts = [
+          ...session.mounts,
+          { source: proxy.socketPath, target: '/var/run/docker.sock', readonly: false },
+        ];
+        deploy.env = {
+          ...session.env,
+          ...target.env,
+          // BuildKit sessions are not proxied: builds use the classic builder.
+          DOCKER_HOST: 'unix:///var/run/docker.sock',
+          DOCKER_BUILDKIT: '0',
+          COMPOSE_DOCKER_CLI_BUILD: '0',
+          VIBEM_DEPLOY_TARGET: target.name,
+        };
+      }
       handle = await this.opts.runtime.start({
         runId: spec.id,
         image: this.opts.image,
         argv: ['sh', '-c', spec.command],
         // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
-        ...splitSecretEnv(ws.env, containerSecrets(secrets), { VIBEM_SCRIPT_ID: spec.id }),
+        ...splitSecretEnv(ws.env, containerSecrets(secrets), { ...deploy.env, VIBEM_SCRIPT_ID: spec.id }),
         cwd: ws.dir,
-        mounts: ws.mounts,
+        mounts: [...ws.mounts, ...deploy.mounts],
         limits: { memoryMb: spec.resources.mem_limit_mb, cpus: spec.resources.cpus, pids: spec.resources.pids },
         labels: managedLabels({
           kind: 'job',
@@ -892,6 +934,8 @@ export class RunExecutor {
       if (timer) clearTimeout(timer);
       // A failed output stream or wait must not leave the container running on a removed checkout.
       if (handle && !ended) await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+      // The deploy socket goes with the container (what the deploy started keeps running).
+      await proxy?.close().catch(() => undefined);
       this.scripts.delete(spec.id);
       // Also after a checkout that failed half-way (session dir, SSH key dir).
       if (this.opts.workspace.release) {
@@ -900,6 +944,22 @@ export class RunExecutor {
           .catch((err: Error) => this.opts.log?.(`script ${spec.id}: releasing the workspace failed: ${err.message}`));
       }
     }
+  }
+
+  /** A deploy target this node declares (task VM-231), or a clear error. */
+  private async deployTarget(name: string): Promise<DeployTarget> {
+    if (!this.opts.dockerInRun) {
+      throw new Error(
+        `deploy target ${name}: this node has no Docker socket to offer deployments (Docker runtime only)`,
+      );
+    }
+    const target = await this.opts.deployTargets?.get(name);
+    if (!target) {
+      throw new Error(
+        `this node has no deploy target ${name}: the owner declares it in deploy-targets.json in the node's data dir`,
+      );
+    }
+    return target;
   }
 
   /**

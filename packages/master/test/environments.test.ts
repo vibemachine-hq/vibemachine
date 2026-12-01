@@ -4,11 +4,12 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Deployment, Environment, InboxItem, Job } from '@vibem/shared';
+import type { Deployment, Environment, InboxItem, Job, Node, NodeScriptRunMessage } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { AutomationScripts } from '../src/automations/scripts.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { DEPLOY_GATE, DeploymentService } from '../src/environments/service.js';
@@ -170,6 +171,120 @@ describe('DeploymentService (task 160)', () => {
     answer('approve');
     expect(h.service.deployment(again.id).status).toBe('queued');
     expect(h.queued).toEqual([{ deployment_id: again.id }]);
+  });
+});
+
+describe('deploy targets (task VM-231)', () => {
+  const node = (id: string, name: string) => ({ id, name, status: 'ready' }) as Node;
+  /** DeploymentService over the real script runner and fake connected nodes with their hello's deploy targets. */
+  function targetHarness(nodes: { node: Node; proto: number; targets: string[] }[]) {
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
+    const scripts = new AutomationScripts({
+      repos: db.repos,
+      nodes: {
+        connectedNodes: () => nodes.map((n) => n.node),
+        protocolOf: (id) => nodes.find((n) => n.node.id === id)?.proto ?? null,
+        deployTargetsOf: (id) => nodes.find((n) => n.node.id === id)?.targets ?? [],
+        runScript: (nodeId, script) => {
+          sent.push({ nodeId, script });
+          return Promise.resolve({
+            exit_code: 0,
+            output: 'deployed',
+            truncated: false,
+            timed_out: false,
+            oom: false,
+            duration_ms: 10,
+            commits: { app: 'abc' },
+          });
+        },
+      },
+    });
+    const failures: string[] = [];
+    let jobs = 0;
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: {
+        enqueue: () => ({ job: { id: `01JJOB${String(++jobs).padStart(20, '0')}` } as Job, created: true }),
+      },
+      executor: scripts,
+      askApproval: () => 'item',
+      reportFailure: ({ context }) => failures.push(context),
+    });
+    const logs: string[] = [];
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: d.job_id } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: (l: string) => logs.push(l),
+      } as unknown as JobContext);
+    return { project, service, sent, failures, logs, run };
+  }
+
+  it('a deployment to an environment with a target runs on the node that declares it; script.run carries it', async () => {
+    const h = targetHarness([
+      { node: node('01JNODEA000000000000000000', 'alpha'), proto: 31, targets: [] },
+      { node: node('01JNODEB000000000000000000', 'beta'), proto: 31, targets: ['staging', 'dev'] },
+    ]);
+    const env = h.service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'docker compose up -d', target: 'dev' } },
+      'owner',
+    );
+    expect(env.deploy.target).toBe('dev');
+    const d = h.service.deploy(env.id, 'owner');
+    await h.run(d);
+    expect(h.service.deployment(d.id)).toMatchObject({ status: 'succeeded', commits: { app: 'abc' } });
+    expect(h.sent).toHaveLength(1);
+    expect(h.sent[0]).toMatchObject({ nodeId: '01JNODEB000000000000000000', script: { deploy_target: 'dev' } });
+    expect(h.logs.some((l) => l.includes('node beta · deploy target dev'))).toBe(true);
+    // Without a target: the first ready node by name, and script.run carries none.
+    const plain = h.service.create('shop', { name: 'test', deploy: { kind: 'script', command: 'true' } }, 'owner');
+    await h.run(h.service.deploy(plain.id, 'owner'));
+    expect(h.sent[1]!.nodeId).toBe('01JNODEA000000000000000000');
+    expect(h.sent[1]!.script).not.toHaveProperty('deploy_target');
+  });
+
+  it('no connected node has the target: the deployment fails with a clear error and nothing is sent', async () => {
+    const h = targetHarness([
+      { node: node('01JNODEA000000000000000000', 'alpha'), proto: 31, targets: ['staging'] },
+      { node: node('01JNODEB000000000000000000', 'beta'), proto: 31, targets: [] },
+    ]);
+    const env = h.service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'deploy', target: 'dev' } },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    await expect(h.run(d)).rejects.toThrow(/no connected node has the deploy target dev/);
+    const failed = h.service.deployment(d.id);
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toBe(
+      'no connected node has the deploy target dev (ready nodes: alpha: staging; beta: no targets): declare it in ' +
+        "deploy-targets.json in the node's data dir (SPEC §17.12) and restart the node",
+    );
+    expect(h.sent).toEqual([]);
+    expect(h.failures[0]).toContain('no connected node has the deploy target dev');
+  });
+
+  it('no ready node at all says so', async () => {
+    const h = targetHarness([]);
+    const env = h.service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'deploy', target: 'dev' } },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    await expect(h.run(d)).rejects.toThrow('no connected node has the deploy target dev (no ready node is connected)');
+  });
+
+  it('an invalid target name is refused by the schema', async () => {
+    const { DeployAction } = await import('@vibem/shared');
+    expect(DeployAction.safeParse({ kind: 'script', command: 'x', target: 'Dev Box' }).success).toBe(false);
+    expect(DeployAction.safeParse({ kind: 'script', command: 'x', target: 'dev-box' }).success).toBe(true);
   });
 });
 

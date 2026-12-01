@@ -567,18 +567,23 @@ attach at once; a dropped connection re-attaches with the screen intact.
 
 ## Environments (SPEC §17.12, task 160)
 Deploy targets of a project. `Environment {id, version, project_id, name ([a-z][a-z0-9-]{0,39}), url, gate (none|approval),
-deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024)}, health
+deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024), target?
+([a-z][a-z0-9-]{0,31}, a node deploy target, VM-231)}, health
 {url, expect_status? (200), timeout_seconds? (60)} | null, created_at, updated_at}`. `Deployment {id, project_id,
 environment_id, environment, status (pending_approval|queued|running|succeeded|failed|rejected), commits {repo: sha},
 triggered_by, job_id, inbox_item_id, error, created_at, started_at, ended_at}`. A deployment runs as job `deployment`
 (log: `GET /jobs/:id/logs`): the command in a fresh checkout of the project's repos on a ready node of protocol ≥ 17,
 then the health check; failure → `failed` + a non-blocking inbox item. Gated: an approval item (gate `deploy`) first;
-the owner's approve queues it, anything else → `rejected`.
+the owner's approve queues it, anything else → `rejected`. With `deploy.target` (VM-231) the job runs only on a ready
+node of protocol ≥ 31 whose hello lists the target (`capabilities.deploy_targets`, from the owner's
+`deploy-targets.json` on that node); none → `failed` with "no connected node has the deploy target <name> (ready nodes:
+…)". The node gives that container the target's scoped Docker socket (`DOCKER_HOST`, `DOCKER_BUILDKIT=0`), the
+target's env, `VIBEM_DEPLOY_TARGET` and the project's tools (docker CLI + compose from the Nix package `docker-client`).
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects/:id/environments + list conventions (filter `name`) | O C | `vibem env ls [-p p]`, `vibem env show <name> [-p p]` |
-| POST | /projects/:id/environments `EnvironmentCreate {name, deploy, url?, gate?, health?}` → 201; 409 `exists` | O | `vibem env add <name> --command <cmd> [--url u] [--health u [--expect-status n]] [--gate approval] [--timeout min] [--memory MB] [-p p]` |
-| PATCH | /environments/:id `{name?, url?, gate?, deploy?, health?}` (If-Match). A new `name` renames it (task VM-103): 409 `exists` when the project has one by that name; deploy actions of the project's automations and schedules naming it follow in the same transaction; event `environment.renamed {environment_id, from, name}` — a former name still deploys (automation/schedule `deploy`) and resolves in the CLI with a hint, until another environment takes it | O | `vibem env set <name> [--name new] [same options] [-p p]` |
+| POST | /projects/:id/environments `EnvironmentCreate {name, deploy, url?, gate?, health?}` → 201; 409 `exists` | O | `vibem env add <name> --command <cmd> [--target t] [--url u] [--health u [--expect-status n]] [--gate approval] [--timeout min] [--memory MB] [-p p]` |
+| PATCH | /environments/:id `{name?, url?, gate?, deploy?, health?}` (If-Match). A new `name` renames it (task VM-103): 409 `exists` when the project has one by that name; deploy actions of the project's automations and schedules naming it follow in the same transaction; event `environment.renamed {environment_id, from, name}` — a former name still deploys (automation/schedule `deploy`) and resolves in the CLI with a hint, until another environment takes it | O | `vibem env set <name> [--name new] [same options; deploy fields not given are kept, `--target ""` clears it] [-p p]` |
 | DELETE | /environments/:id (with its deployments; one waiting for approval is rejected first and its inbox item resolved with a note, so it cannot be approved afterwards — task 434) | O | `vibem env rm <name> [-p p]` |
 | POST | /environments/:id/deploy → 202 `Deployment` (`queued`, or `pending_approval` with `inbox_item_id`); 409 `deployment_active` | O C | `vibem deploy <env> [-p p]` |
 | GET | /projects/:id/deployments + list conventions (filters `environment, status, created_at`), newest first | O C | `vibem deployment ls [-p p]` |

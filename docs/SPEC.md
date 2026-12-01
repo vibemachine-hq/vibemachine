@@ -1960,8 +1960,20 @@ sources from `binds` (or below), volumes named `<project>_*` or listed; no exec/
 privileged, capabilities, devices or host namespaces; images: legacy build (never on the host network), pull,
 inspect, tag; `rmi` only for tags of `image_repos`. Nothing is labelled or removed at the end (what a deploy starts
 keeps running). Limit: a target that binds the Docker socket (a VibeMachine dev instance needs it) hands the
-deployed service host Docker by design; the boundary is the owner's target file and the deploy gate. Wiring into
-environments (`deploy.target`): VM-231; the dev instance end to end: VM-232.
+deployed service host Docker by design; the boundary is the owner's target file and the deploy gate.
+*Environments on deploy targets (VM-231):* an environment's `deploy.target` names a node deploy target (`vibem env
+add|set --target`). The node loads its targets at start and lists their names in its hello
+(`capabilities.deploy_targets`, protocol 31); the deployment job picks the first ready node (by name) that lists the
+target — none → the deployment fails with an error naming the target and every ready node's targets. `script.run`
+carries `deploy_target`; the node reads `deploy-targets.json` again (an edit applies to the next deployment; the hello
+after the next reconnect), refuses a target it does not declare before any checkout, starts the target's
+`DeployDockerProxy` (session dir `docker.sock`, else `<data>/sock/<id>.sock`) before the container and closes it after
+the container ended (also when it failed to start). The container gets it as `/var/run/docker.sock` with
+`DOCKER_HOST=unix:///var/run/docker.sock`, `DOCKER_BUILDKIT=0`, `COMPOSE_DOCKER_CLI_BUILD=0`, the target's `env` (never
+overriding those), `VIBEM_DEPLOY_TARGET`, and the project's run tools like a workspace terminal (data-dir tools, Nix
+profiles, vibem CLI, caches): the docker CLI and compose come from the project's Nix package `docker-client` (the run
+image ships no Docker client). Only the Docker runtime offers targets. Without a target a deployment runs on any ready
+node and sees no Docker. The dev instance end to end: VM-232.
 
 ### 17.13 Integration strategy
 Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) or `pull_request` (open a PR in the git

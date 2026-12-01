@@ -164,3 +164,35 @@ describe('pending node purges (task 454)', () => {
     expect(mdb.repos.nodePurges.list()).toEqual([]);
   });
 });
+
+describe('deploy targets from the hello (task VM-231)', () => {
+  it('a node lists its deploy targets in the hello; an older protocol or an offline node has none', async () => {
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const sock = new FakeSocket();
+    svc.attach(node.id, sock);
+    expect(svc.deployTargetsOf(node.id)).toEqual([]);
+    sock.emit({
+      type: 'hello',
+      proto: PROTOCOL_VERSION,
+      vibem_version: '0.4.0',
+      arch: 'arm64',
+      capabilities: { providers: ['claude'], deploy_targets: ['dev', 'staging'] },
+    });
+    await flush();
+    expect(svc.deployTargetsOf(node.id)).toEqual(['dev', 'staging']);
+    sock.close();
+    expect(svc.deployTargetsOf(node.id)).toEqual([]);
+    const old = new FakeSocket();
+    svc.attach(node.id, old);
+    old.emit({
+      type: 'hello',
+      proto: 30,
+      vibem_version: '0.3.0',
+      arch: 'arm64',
+      capabilities: { deploy_targets: ['dev'] },
+    });
+    await flush();
+    expect(svc.protocolOf(node.id)).toBe(30);
+    expect(svc.deployTargetsOf(node.id)).toEqual([]);
+  });
+});

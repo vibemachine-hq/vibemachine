@@ -52,7 +52,8 @@ export interface ScriptGit {
 
 export interface AutomationScriptsDeps {
   repos: Pick<Repositories, 'projects' | 'repos' | 'jobs'>;
-  nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'>;
+  nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'> &
+    Partial<Pick<NodeService, 'deployTargetsOf'>>;
   git?: ScriptGit;
   /** Whether the execution still waits for its script (a requeued attempt after it ended must not run again). */
   pending?: (params: ScriptJobParams) => boolean;
@@ -84,15 +85,35 @@ export class AutomationScripts {
     return { ...this.active.get(id)?.env };
   }
 
-  /** The node a script runs on: a connected, ready node that speaks `script.run` (first by name). */
-  pickNode(what = 'automation scripts'): Node {
-    const nodes = this.deps.nodes
+  /**
+   * The node a script runs on: a connected, ready node that speaks `script.run` (first by name). With a deploy target
+   * (task VM-231) only a node that declares that target in its hello; none → an error that names the target and the
+   * nodes it looked at.
+   */
+  pickNode(what = 'automation scripts', target?: string): Node {
+    const ready = this.deps.nodes
       .connectedNodes()
       .filter((n) => n.status === 'ready' && (this.deps.nodes.protocolOf(n.id) ?? 0) >= 17)
       .sort((a, b) => a.name.localeCompare(b.name));
-    const node = nodes[0];
-    if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol 17)`);
-    return node;
+    if (target === undefined) {
+      const node = ready[0];
+      if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol 17)`);
+      return node;
+    }
+    const node = ready.find((n) => this.deps.nodes.deployTargetsOf?.(n.id).includes(target));
+    if (node) return node;
+    const seen = ready.length
+      ? ` (ready nodes: ${ready
+          .map((n) => {
+            const targets = this.deps.nodes.deployTargetsOf?.(n.id) ?? [];
+            return `${n.name}: ${targets.length ? targets.join(', ') : 'no targets'}`;
+          })
+          .join('; ')})`
+      : ' (no ready node is connected)';
+    throw new Error(
+      `no connected node has the deploy target ${target}${seen}: declare it in deploy-targets.json in the ` +
+        `node's data dir (SPEC §17.12) and restart the node`,
+    );
   }
 
   /** The job runner; reports every end (also a throw or an abort) to `onEnded` once. */
@@ -138,18 +159,24 @@ export class AutomationScripts {
    */
   async execute(
     ctx: JobContext,
-    params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'>,
+    params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'> & {
+      /** A deployment's node deploy target (task VM-231): only a node that has it runs the command. */
+      deploy_target?: string;
+    },
     /** What runs, for messages (`deployments` for deploy actions, task 431). */
     what = 'automation scripts',
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }> {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
-    const node = this.pickNode(what);
+    const node = this.pickNode(what, params.deploy_target);
     const id = ctx.job.id;
     const tokenName = scriptGitToken(id);
     ctx.log(`$ ${params.command}`);
-    ctx.log(`node ${node.name} · ${repos.length} repo(s) · ${params.memory_mb} MB · timeout ${params.timeout_s} s`);
+    ctx.log(
+      `node ${node.name}${params.deploy_target ? ` · deploy target ${params.deploy_target}` : ''} · ` +
+        `${repos.length} repo(s) · ${params.memory_mb} MB · timeout ${params.timeout_s} s`,
+    );
     ctx.progress(5, `checking out on ${node.name}`);
     let env: Record<string, string> = {};
     try {
@@ -174,6 +201,7 @@ export class AutomationScripts {
           timeout_s: params.timeout_s,
           resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
           repos,
+          ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
         }),
         ctx.signal,
       );

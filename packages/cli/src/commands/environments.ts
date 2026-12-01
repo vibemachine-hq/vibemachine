@@ -1,5 +1,5 @@
 // Environments and deployments (SPEC §17.12, API.md "Environments"; task 160).
-import type { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '@vibem/shared';
+import type { DeployAction, Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
@@ -15,10 +15,22 @@ const ENV_OPTIONS: Record<string, OptionSpec> = {
   gate: { type: 'string', value: '<gate>', description: 'none | approval (each deploy waits for your approval)' },
   timeout: { type: 'string', value: '<min>', description: 'deploy command timeout in minutes (default 15)' },
   memory: { type: 'string', value: '<MB>', description: 'deploy container memory limit (default 1024)' },
+  target: {
+    type: 'string',
+    value: '<name>',
+    description: 'node deploy target: runs on a node that declares it, with its scoped Docker ("" clears it)',
+  },
 };
 
 const envLine = (e: Environment): string =>
-  line(e.id, e.name, e.gate === 'approval' ? 'gated' : '', e.url ?? '', e.deploy.command);
+  line(
+    e.id,
+    e.name,
+    e.gate === 'approval' ? 'gated' : '',
+    e.deploy.target ? `target ${e.deploy.target}` : '',
+    e.url ?? '',
+    e.deploy.command,
+  );
 
 const deploymentLine = (d: Deployment): string =>
   line(
@@ -48,7 +60,7 @@ async function envByName(ctx: Context, name: string): Promise<Environment> {
   return env;
 }
 
-function fields(ctx: Context, create: boolean): EnvironmentPatch {
+function fields(ctx: Context, create: boolean, current?: DeployAction): EnvironmentPatch {
   const out: EnvironmentPatch = {};
   const rename = create ? undefined : ctx.str('name');
   if (rename !== undefined) out.name = rename;
@@ -71,19 +83,23 @@ function fields(ctx: Context, create: boolean): EnvironmentPatch {
               : {}),
           };
   }
+  // Deploy fields (`set` keeps what is not given: VM-231 lets `--target` change alone).
   const command = ctx.str('command');
-  if (command !== undefined || ctx.str('timeout') !== undefined || ctx.str('memory') !== undefined) {
-    if (!command?.trim()) {
-      throw new UsageError(
-        create ? '--command is required' : '--command is required with --timeout/--memory',
-        ctx.command,
-      );
-    }
+  const target = ctx.str('target');
+  const timeout = ctx.str('timeout');
+  const memory = ctx.str('memory');
+  if ([command, target, timeout, memory].some((v) => v !== undefined)) {
+    const cmd = command ?? current?.command;
+    if (!cmd?.trim()) throw new UsageError('--command is required', ctx.command);
+    const base: Partial<DeployAction> = command === undefined ? { ...current } : {};
+    if (target !== undefined) delete base.target;
     out.deploy = {
+      ...base,
       kind: 'script',
-      command,
-      ...(ctx.str('timeout') !== undefined ? { timeout_minutes: ctx.int('timeout', { min: 1, max: 120 }) } : {}),
-      ...(ctx.str('memory') !== undefined ? { memory_mb: ctx.int('memory', { min: 128, max: 16_384 }) } : {}),
+      command: cmd,
+      ...(timeout !== undefined ? { timeout_minutes: ctx.int('timeout', { min: 1, max: 120 }) } : {}),
+      ...(memory !== undefined ? { memory_mb: ctx.int('memory', { min: 128, max: 16_384 }) } : {}),
+      ...(target ? { target } : {}),
     };
   } else if (create) {
     throw new UsageError('--command is required', ctx.command);
@@ -123,6 +139,7 @@ export const environmentCommands: Command[] = [
           ['url', e.url ?? '—'],
           ['gate', e.gate],
           ['deploy', `${e.deploy.command} (timeout ${e.deploy.timeout_minutes ?? 15} min)`],
+          ['target', e.deploy.target ?? '— (any node, no Docker)'],
           ['health', e.health ? `${e.health.url} → ${e.health.expect_status ?? 200}` : '—'],
           ['last deployment', last ? `${last.status} ${last.created_at.slice(0, 19).replace('T', ' ')}` : '—'],
           ['version', String(e.version)],
@@ -132,7 +149,7 @@ export const environmentCommands: Command[] = [
   },
   {
     path: ['env', 'add'],
-    summary: 'add an environment: --command <deploy command> [--url] [--health] [--gate approval]',
+    summary: 'add an environment: --command <deploy command> [--target] [--url] [--health] [--gate approval]',
     args: [{ name: 'name', required: true }],
     write: true,
     options: ENV_OPTIONS,
@@ -153,7 +170,7 @@ export const environmentCommands: Command[] = [
     },
     async run(ctx) {
       const env = await envByName(ctx, ctx.arg('name') as string);
-      const body = fields(ctx, false);
+      const body = fields(ctx, false, env.deploy);
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const e = await ctx.call('patchEnvironment', { params: { id: env.id }, body });
       ctx.print(e, () => [`${e.name}: version ${e.version}`]);
