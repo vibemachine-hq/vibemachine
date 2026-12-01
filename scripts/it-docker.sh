@@ -62,7 +62,10 @@ it_run() {
   docker start "$id" >/dev/null
 }
 
-# Creates the run's network for the service (no-op on the host).
+# Creates the run's network for the service (no-op on the host). One left by an earlier suite of the same run is reused:
+# nodes before VM-109 could not remove it while the run container was attached (run end removes it).
 it_network() {
-  if [ -n "$it_net" ]; then docker network create "$it_net" >/dev/null; fi
+  if [ -n "$it_net" ] && ! docker network inspect "$it_net" >/dev/null 2>&1; then
+    docker network create "$it_net" >/dev/null
+  fi
 }
