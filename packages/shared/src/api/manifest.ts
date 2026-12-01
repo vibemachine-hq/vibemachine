@@ -284,6 +284,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   proposeProvisionPlan: { operationId: 'proposeProvisionPlan', method: 'POST', path: '/provisions/:id/plan', body: true },
   approveProvision: { operationId: 'approveProvision', method: 'POST', path: '/provisions/:id/approve', body: true },
   rejectProvision: { operationId: 'rejectProvision', method: 'POST', path: '/provisions/:id/reject', body: true },
+  retryProvisionStep: { operationId: 'retryProvisionStep', method: 'POST', path: '/provisions/:id/steps/:step/retry', body: false },
   updateProvisionStep: { operationId: 'updateProvisionStep', method: 'POST', path: '/provisions/:id/steps/:step', body: true },
   execProvision: { operationId: 'execProvision', method: 'POST', path: '/provisions/:id/exec', body: true },
   finishProvision: { operationId: 'finishProvision', method: 'POST', path: '/provisions/:id/finish', body: true },

@@ -45,7 +45,7 @@ export async function messageOf(
   const attachments = files.length ? await readAttachments(ctx.io, files) : [];
   return { text, ...(attachments.length ? { attachments } : {}) };
 }
-const MODES = ['dev', 'test', 'merge'];
+const MODES = ['dev', 'test', 'merge', 'research'];
 
 /** `queued`, `running 3m05s`, `failed: reason`. */
 export function runState(r: Run, now = Date.now()): string {
@@ -156,7 +156,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
       mode: {
         type: 'string',
-        value: '<dev|test|merge>',
+        value: '<dev|test|merge|research>',
         description: 'force this mode once (default: merge → due test → dev, SPEC §6.2)',
       },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
@@ -166,12 +166,12 @@ export const runCommands: Command[] = [
     async run(ctx) {
       const mode = ctx.str('mode');
       if (mode !== undefined && !MODES.includes(mode)) {
-        throw new UsageError('--mode must be dev, test or merge', ctx.command);
+        throw new UsageError('--mode must be dev, test, merge or research', ctx.command);
       }
       const r = await ctx.call('startRun', {
         params: { id: ctx.project() },
         body: {
-          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' } : {}),
+          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' | 'research' } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
           ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
           ...(ctx.flag('force') ? { force: true } : {}),
@@ -225,7 +225,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'queued, running, succeeded, failed, …' },
-      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, controller, chat' },
+      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, controller, chat' },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
     async run(ctx) {
@@ -260,7 +260,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'only runs with this status' },
-      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, controller, chat' },
+      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, controller, chat' },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
     async run(ctx) {

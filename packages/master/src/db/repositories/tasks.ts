@@ -7,7 +7,7 @@ import {
   type TaskStatus,
   type TaskType,
 } from '@vibem/shared';
-import { and, asc, desc, eq, gt, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
 import { formatTaskKey } from '../keys.js';
 import { milestones, projects, tasks } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
@@ -53,7 +53,15 @@ function toTask(row: typeof tasks.$inferSelect): Task {
 }
 
 /** Which tasks `tasks/next` considers for a mode (SPEC §4.3); the service applies dependencies and placement. */
-export type NextCandidateMode = 'dev' | 'test' | 'merge';
+export type NextCandidateMode = 'dev' | 'test' | 'merge' | 'research';
+/**
+ * Side-mode routing (VM-112): `types` = a side run's task types (it takes ready tasks of these types only); `exclude` =
+ * the enabled side modes' types, which ready dev/test candidates skip (a test run still verifies them in review).
+ */
+export interface NextCandidateRouting {
+  types?: readonly string[];
+  exclude?: readonly string[];
+}
 
 export function taskRepository({ db, newId, now, history }: RepoContext) {
   // Hot lookups as prepared statements (task 295): building the query costs ~0.3 ms per call on the Pi.
@@ -202,17 +210,25 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
      * (none last), owner-created first, oldest, lowest key. Only ids, so a project with thousands of tasks costs a
      * single index scan; the service loads candidates one by one until one has its dependencies done.
      */
-    nextCandidateIds(projectId: string, mode: NextCandidateMode): string[] {
+    nextCandidateIds(projectId: string, mode: NextCandidateMode, routing: NextCandidateRouting = {}): string[] {
+      const notSide = routing.exclude?.length ? notInArray(tasks.type, routing.exclude as Task['type'][]) : undefined;
       const candidate =
         mode === 'merge'
           ? and(eq(tasks.type, 'merge'), eq(tasks.status, 'ready'))
-          : mode === 'dev'
-            ? and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['dev', 'any']))
-            : // Test runs verify every task in review — merge tasks too (a merge run hands its task to review, task 56).
-              or(
-                eq(tasks.status, 'review'),
-                and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['test', 'any'])),
-              );
+          : mode === 'research'
+            ? and(eq(tasks.status, 'ready'), inArray(tasks.type, (routing.types ?? ['research']) as Task['type'][]))
+            : mode === 'dev'
+              ? and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['dev', 'any']), notSide)
+              : // Test runs verify every task in review — merge tasks too (a merge run hands its task to review, task 56).
+                or(
+                  eq(tasks.status, 'review'),
+                  and(
+                    ne(tasks.type, 'merge'),
+                    eq(tasks.status, 'ready'),
+                    inArray(tasks.mode, ['test', 'any']),
+                    notSide,
+                  ),
+                );
       return db
         .select({ id: tasks.id })
         .from(tasks)

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { NonEmptyString, Provider, RUN_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
+import { NonEmptyString, Provider, RUN_MODES, SCHEDULED_MODES, Timestamp, Ulid, WorkMode, Version } from './common.js';
 import { listQuery } from '../api/list.js';
 import { EFFORTS } from '../config/schema.js';
 import { named } from './registry.js';
@@ -455,7 +455,8 @@ export type RunStats = z.infer<typeof RunStats>;
 export const RunStart = named(
   'RunStart',
   z.object({
-    mode: WorkMode.optional(),
+    /** A work mode, or a side mode (VM-112: `research`). */
+    mode: z.enum(SCHEDULED_MODES).optional(),
     node: z.string().optional(),
     task: z.string().optional(),
     /** A dev run in this open lane (key or ULID, SPEC §17.35); a task of an open lane implies its lane. */

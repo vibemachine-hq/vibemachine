@@ -48,6 +48,18 @@ describe('defaults', () => {
       max_run_minutes: 30,
       min_minutes_for_new_task: 0,
     });
+    expect(c.modes.research).toEqual({
+      enabled: true,
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'high',
+      max_run_minutes: 90,
+      min_minutes_for_new_task: 20,
+      concurrency: 1,
+      max_tasks: 3,
+      task_types: ['research'],
+      write_paths: ['docs/proposals/**', 'docs/research/**'],
+    });
     expect(c.controller).toEqual({
       provider: 'claude',
       model: 'claude-opus-5-5',
@@ -86,6 +98,7 @@ describe('defaults', () => {
       merge: [],
       controller: ['vibem'],
       chat: ['vibem'],
+      research: ['context7'],
     });
     expect(c.vibem_mcp.tools.controller).toEqual([
       'tasks',

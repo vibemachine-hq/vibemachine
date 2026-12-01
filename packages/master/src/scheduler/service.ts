@@ -12,6 +12,11 @@
  *     priority (lower first), then least recently run;
  *   - each candidate is started through {@link RunService.start} (placement, accounts, per-node `max_runs`); one that
  *     cannot be placed is skipped this pass and reported once per reason, not on every tick.
+ *
+ * Side modes (VM-112, SPEC §6.2.1) have a slot of their own beside the work slot: per active project (same pause,
+ * takeover, cooldown, setup-hold and work-window checks) and enabled side mode, one run starts per pass while fewer
+ * than `modes.<mode>.concurrency` of its runs are active and a task of its types is ready (never an idle run). Side
+ * runs do not count against `cluster.max_parallel_runs` and do not make the project busy for its work run.
  */
 import {
   inWorkWindows,
@@ -26,7 +31,9 @@ import {
   type RunStart,
   type SchedulerProjectState,
   type SchedulerStatus,
+  type SideMode,
 } from '@vibem/shared';
+import { sideRoutes } from '../runs/side-modes.js';
 import type { Repositories } from '../db/index.js';
 import type { ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
@@ -52,6 +59,8 @@ export interface SchedulerOptions {
   runs: Pick<RunService, 'start'>;
   /** Mode choice of SPEC §6.2 for a project (null mode = no work in any mode). */
   selectMode: (project: Project, config: Config) => ModeChoice;
+  /** Whether a side mode (VM-112) has a ready task in the project; without it no side run starts. */
+  sideWork?: (project: Project, mode: SideMode) => boolean;
   /** Whether any node could take a run now (connected, ready); a pass without one does nothing. */
   hasNodes?: () => boolean;
   /**
@@ -176,7 +185,14 @@ export class Scheduler {
     }).config;
   }
 
+  /** The work pass, then the side slots (after it, so a side run never takes a node the work run needed). */
   private async pass(): Promise<SchedulerPass> {
+    const result = await this.workPass();
+    if (result.skipped === undefined || result.skipped === 'full') await this.sidePass(result);
+    return result;
+  }
+
+  private async workPass(): Promise<SchedulerPass> {
     const result: SchedulerPass = { started: [], refused: [], yielded: [] };
     // Cheap exits first: a pass runs after every task/inbox event, so it must not even resolve the config when it
     // cannot start anything (task 310).
@@ -265,6 +281,49 @@ export class Scheduler {
       }
     }
     return result;
+  }
+
+  /** The side slots (VM-112): side runs of every project beside its work run; see the class comment. */
+  private async sidePass(result: SchedulerPass): Promise<void> {
+    if (!this.opts.sideWork) return;
+    const { repos } = this.opts;
+    const now = this.now;
+    const activeSide = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter(
+      (r) => !WORK_MODES.has(r.mode) && r.mode !== 'controller' && r.mode !== 'chat',
+    );
+    const takenOver = new Set(
+      repos.runs
+        .list({ status: 'idle' })
+        .filter((r) => r.takeover)
+        .map((r) => r.project_id),
+    );
+    for (const project of repos.projects.list()) {
+      if (project.status !== 'active' || project.kind === 'workshop' || takenOver.has(project.id)) continue;
+      const config = this.projectConfig(project);
+      const routes = sideRoutes(config);
+      if (routes.length === 0) continue;
+      const cooldown = this.opts.cooldownUntil?.(project) ?? null;
+      if (cooldown !== null && cooldown > now) continue;
+      if (this.opts.setupHold?.(project)) continue;
+      if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) continue;
+      for (const { mode } of routes) {
+        const running = activeSide.filter((r) => r.project_id === project.id && r.mode === mode).length;
+        if (running >= config.modes[mode].concurrency || !this.opts.sideWork(project, mode)) continue;
+        try {
+          const run = await this.opts.runs.start(project, { mode }, 'scheduler', { nodeCaps: true });
+          if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
+          result.started.push({ project: project.slug, run: run.id, mode: run.mode });
+        } catch (err) {
+          const reason = `${mode} run: ${err instanceof Error ? err.message : String(err)}`;
+          result.refused.push({ project: project.slug, reason });
+          const key = `${project.id}:${mode}`;
+          if (this.reported.get(key) !== reason) {
+            this.reported.set(key, reason);
+            this.opts.log?.('scheduler could not start a side run', { project: project.slug, mode, reason });
+          }
+        }
+      }
+    }
   }
 
   /**

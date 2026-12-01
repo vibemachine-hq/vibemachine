@@ -275,6 +275,39 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       related: ['modes.{1}.max_run_minutes'],
     },
+    'modes.*.enabled': {
+      label: 'Run {1} beside the work',
+      description:
+        'Whether {1} runs start on their own beside the dev/test/merge run when {1} tasks are ready. They take no work ' +
+        'slot and never start without such tasks. Off = dev runs take those tasks as before.',
+      control: sw,
+      related: ['modes.{1}.concurrency', 'modes.{1}.task_types'],
+    },
+    'modes.*.concurrency': {
+      label: 'Parallel {1} runs',
+      description: 'How many {1} runs of one project may work at the same time.',
+      control: num(1, 8),
+    },
+    'modes.*.max_tasks': {
+      label: 'Tasks per {1} run',
+      description: 'How many tasks one {1} run may take before it finishes; the next run takes the rest.',
+      control: num(1, 50),
+    },
+    'modes.*.task_types': {
+      label: 'Task types for {1} runs',
+      description:
+        'Tasks of these types go only to {1} runs while it is on; dev and test runs never take them (a test run may ' +
+        'still verify one in review).',
+      control: chips(),
+    },
+    'modes.*.write_paths': {
+      label: 'Paths {1} runs may change',
+      description:
+        'Path globs (repo-relative, ** for any depth) a {1} run may write. A run that changed anything else is ' +
+        'refused when it ends: its branch is not merged and the run fails with the paths it touched.',
+      control: chips(),
+      example: 'docs/proposals/**',
+    },
     'controller.provider': {
       label: 'Controller provider',
       description:

@@ -141,13 +141,15 @@ describe('runChecks', () => {
     expect((await byId(deps({ clockSkew: () => null }))).has('node.clock')).toBe(false);
   });
 
-  it('invalid account → fail with a login hint; exhausted or on no node → warn', async () => {
+  it('invalid account → fail with a login hint; exhausted or a node login on no node → warn; vault credentials need no node', async () => {
     const m = await runChecks(
       deps({
         accounts: () => [
           account({ state: 'invalid' }),
           account({ id: 'A2', name: 'b', state: 'exhausted' }),
-          account({ id: 'A3', name: 'c', nodes: [] }),
+          account({ id: 'A3', name: 'c', nodes: [], secret: null }),
+          // A vault credential works on every node (VM-211): no node login needed.
+          account({ id: 'A4', name: 'd', nodes: [], secret: 'CLAUDE_TOKEN_MAIN' }),
         ],
       }),
     );
@@ -160,6 +162,7 @@ describe('runChecks', () => {
       status: 'warn',
       detail: expect.stringContaining('no node'),
     });
+    expect(m.find((c) => c.id === 'account.A4')?.status).toBe('ok');
   });
 
   it('database: integrity error or pending migrations → fail; newer schema → warn', async () => {

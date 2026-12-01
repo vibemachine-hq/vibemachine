@@ -267,6 +267,18 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       loose({ lane_id: Ulid, lane: z.string(), owned_paths: z.array(z.string()), outside: z.array(z.string()) }),
     ),
   )
+  // A side run changed paths outside its mode's write_paths and was refused (VM-112, SPEC §6.2.1).
+  .define(
+    v1(
+      'run.path_guard',
+      loose({
+        mode: z.string(),
+        write_paths: z.array(z.string()),
+        outside: z.array(z.string()),
+        unlisted: z.array(z.string()),
+      }),
+    ),
+  )
   .define(v1('run.merge_failed', RepoMerge))
   .define(v1('account.created', loose({ account: Account })))
   .define(v1('account.updated', loose({ account: Account, fields: z.array(z.string()) })))

@@ -5,6 +5,7 @@ import {
   type InboxItem,
   type JsonObject,
   type RunMode,
+  type ScheduledMode,
   type Task,
   type TaskAction,
   type TaskBulkOp,
@@ -20,10 +21,11 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
+import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
 import type { EventBus } from '../events/bus.js';
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
-  Partial<Pick<Repositories, 'history' | 'pausePoints'>>;
+  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config'>>;
 
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -55,10 +57,15 @@ export interface TaskServiceOptions {
    * reach before its parent counts as settled — and is completed automatically.
    */
   completeParentOn?: (projectId: string) => 'done' | 'review';
+  /**
+   * The project's enabled side modes and their task types (VM-112). Default: from the effective config when the repos
+   * have it, else none (every task is dev/test work, as before side modes).
+   */
+  sideModes?: (projectId: string) => SideRoute[];
 }
 
-/** Work modes for next-task selection. */
-export type NextMode = 'dev' | 'test' | 'merge';
+/** Modes for next-task selection: the work modes and the side modes (VM-112). */
+export type NextMode = ScheduledMode;
 
 /** Who acts on a task: the owner, a controller, or a run (with its mode, SPEC §4.3 role rules). */
 export type TaskActor =
@@ -235,13 +242,22 @@ export class TaskService {
     const run = context.runId ? repos.runs.get(context.runId) : undefined;
     const ownStatuses: readonly string[] =
       mode === 'test' ? ['review', 'ready', 'in_progress'] : ['ready', 'in_progress'];
+    // Side modes (VM-112): a side run takes only its types; dev/test skip them while their side mode is on.
+    const routes = this.sideModesOf(projectId);
+    const side = routes.find((r) => r.mode === mode);
+    const exclude = routes.flatMap((r) => r.types as readonly string[]);
+    const routed = (t: Task) =>
+      side
+        ? (side.types as readonly string[]).includes(t.type)
+        : ((mode === 'merge') === (t.type === 'merge') && !exclude.includes(t.type)) ||
+          (mode === 'test' && t.status === 'review');
     for (const id of run?.task_ids ?? []) {
       const t = repos.tasks.get(id);
       if (
         t &&
         t.project_id === projectId &&
         ownStatuses.includes(t.status) &&
-        ((mode === 'merge') === (t.type === 'merge') || (mode === 'test' && t.status === 'review')) &&
+        routed(t) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0
       ) {
@@ -257,7 +273,9 @@ export class TaskService {
     const inScope = (id: string) =>
       (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
     // Candidates come ranked from the database (task 295); only those looked at are loaded.
-    for (const id of found ? [] : repos.tasks.nextCandidateIds(projectId, mode)) {
+    for (const id of found
+      ? []
+      : repos.tasks.nextCandidateIds(projectId, mode, side ? { types: side.types } : { exclude })) {
       if (!inScope(id)) continue;
       const t = repos.tasks.get(id);
       // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
@@ -271,6 +289,13 @@ export class TaskService {
       ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
       : [];
     return { task, answers };
+  }
+
+  /** The project's enabled side modes (VM-112). */
+  sideModesOf(projectId: string): SideRoute[] {
+    if (this.opts.sideModes) return this.opts.sideModes(projectId);
+    const config = this.repos.config;
+    return config ? sideRoutes(projectConfigOf({ config, projects: this.repos.projects }, projectId)) : [];
   }
 
   /** Path lookup by ULID or key; 404 when missing. */

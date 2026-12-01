@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   INTERACTIVE_IDLE_MINUTES,
+  isSideMode,
   pathInGlobs,
   MCP_COMMAND_TOOLS,
   resolveConfig,
@@ -39,6 +40,7 @@ import { sizeLabel } from './attachments.js';
 import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
+import { outsideWritePaths, projectConfigOf } from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 import type { SkillService } from '../skills/service.js';
@@ -56,7 +58,7 @@ export interface NodeRunDispatcherOptions {
    */
   nextTask?: (
     projectId: string,
-    mode: 'dev' | 'test' | 'merge',
+    mode: 'dev' | 'test' | 'merge' | 'research',
     runId: string,
   ) => { task: Task | null; answers: InboxItem[] };
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
@@ -394,11 +396,50 @@ export class NodeRunDispatcher implements RunDispatcher {
       this.opts.runs.idle(run, why || 'idle', `node:${nodeId}`);
       return;
     }
+    // Side runs (VM-112) may only change their mode's write_paths: anything else is refused — no merge, run failed.
+    const refused = this.pathGuard(run, msg);
+    if (refused) {
+      this.opts.runs.end(run, 'failed', refused, `node:${nodeId}`);
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
     const status = msg.outcome === 'idle' ? 'stopped' : msg.outcome;
     const ended = this.opts.runs.end(run, status, why || msg.outcome, `node:${nodeId}`);
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
     if (msg.branches && Object.keys(msg.branches).length > 0) this.mergeEnded(ended);
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+  }
+
+  /**
+   * The path guard of a side run (VM-112, SPEC §6.2.1): the reason to refuse it when it pushed changes outside its
+   * mode's `write_paths` — or pushed a repo whose changed paths the node could not list (unverifiable = refused) —
+   * else null. A refused run's branch stays on the provider for the owner to look at; nothing is merged.
+   */
+  private pathGuard(
+    run: Run,
+    msg: { branches?: Record<string, string>; changed_paths?: Record<string, string[]> },
+  ): string | null {
+    if (!isSideMode(run.mode) || !msg.branches || Object.keys(msg.branches).length === 0) return null;
+    const paths = projectConfigOf(this.opts.repos, run.project_id).modes[run.mode].write_paths;
+    const changed = msg.changed_paths ?? {};
+    const unlisted = Object.keys(msg.branches).filter((repo) => !changed[repo]);
+    const outside = outsideWritePaths(changed, paths);
+    if (unlisted.length === 0 && outside.length === 0) return null;
+    const shown = outside.slice(0, 10).join(', ') + (outside.length > 10 ? `, … ${outside.length - 10} more` : '');
+    const reason =
+      `${run.mode} run refused: it may only change ${paths.join(', ')}` +
+      (outside.length ? `; it changed ${shown}` : '') +
+      (unlisted.length ? `; changed paths of ${unlisted.join(', ')} unknown` : '') +
+      ' — not merged (the branch stays for review)';
+    this.opts.events?.publish({
+      type: 'run.path_guard',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      summary: reason,
+      data: { mode: run.mode, write_paths: paths, outside: outside.slice(0, 200), unlisted },
+    });
+    return reason;
   }
 
   /**
@@ -899,7 +940,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     limits: { max_run_minutes: number; min_minutes_for_new_task: number } | null = null,
   ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
-    const work = run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' ? run.mode : null;
+    const work =
+      run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' || run.mode === 'research' ? run.mode : null;
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
     // mode prompt; task 142); other modes use their stored prompt (project, else global; task 44).
     // The global controller (internal project, task 77): its project's prompt, else the built-in global harness.

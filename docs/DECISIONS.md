@@ -1526,6 +1526,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   through `e2e/affected.json` (page file or directory → Playwright `--grep` over test titles; the three small specs map
   to themselves). Only master/node/cli/docs changes → no e2e (stated in the summary). Full suite when unsure: shared UI
   (`ui/`, shell, App, styles, lib), a web file without a rule, `packages/shared`, infra (global-setup, playwright config,
-  seed, lockfile, package.json, gate/selector), `e2e/screens.spec.ts` edits, or no merge base. `VIBEM_GATE_E2E=all`
-  forces full, `0` skips. Trade-off accepted: a master-only change is not UI-checked in the dev run. Where the full
-  suite runs: test runs and merge/pre-deploy gates set `VIBEM_GATE_E2E=all`, so nothing stays unchecked for long.
+  seed, lockfile, package.json, gate/selector), `e2e/screens.spec.ts` edits, no merge base, no diff at all, or a
+  selection that lists no test (checked with `playwright --list` before running). `VIBEM_GATE_E2E=all` forces full,
+  `0` skips. Trade-off accepted: a master-only change is not UI-checked in the dev run. Where the full suite runs: a
+  gate on the merge target itself (`main`, nothing to diff — the gate before a deploy) runs it automatically; test runs
+  and merge runs set `VIBEM_GATE_E2E=all` (CLAUDE.md), so nothing stays unchecked for long.
+
+- 2026-12-01 (VM-112/VM-223): side modes. `research` is a run mode beside dev/test/merge (`RUN_MODES`), listed in
+  `SIDE_MODES` with `design` to follow; every per-mode config map (`modes`, placement, run_as, runtime, network,
+  fallback, guards, mcp, skills, vibem_mcp, prompt_builder) got a `research` key rather than a separate `side_modes`
+  tree, so a side run reuses placement, model policy and dispatch unchanged. The scheduler fills side slots after the
+  work pass (a side run never takes the node a work run needed) and only for ready tasks of the side's types; side
+  runs are outside `cluster.max_parallel_runs` (owner: must not block development). Routing is by task **type**
+  (`modes.research.task_types`), not by task `mode`, and only while the side mode is enabled — off restores the old
+  behaviour. Test runs still verify research tasks in review (verification is not working them, and the review
+  threshold would otherwise count tasks nobody verifies). The path guard runs on the node's `changed_paths` at run end;
+  a pushed repo without listed paths is refused too (fail safe). A refused run ends `failed` (its tasks go back with an
+  attempt counted), its branch is kept, nothing is merged. Default `enabled: true` (the owner asked for the mode).
+  Node protocol: `run.start` accepts every run mode, so nodes must be updated together with the master before research
+  runs reach them (an older node rejects the start message).

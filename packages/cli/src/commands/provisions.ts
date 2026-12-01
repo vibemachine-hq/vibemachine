@@ -164,6 +164,18 @@ export const provisionCommands: Command[] = [
     },
   },
   {
+    path: ['provision', 'retry'],
+    summary: 'approve running a failed step again (the agent retries it)',
+    args: [
+      { name: 'id', required: true },
+      { name: 'step', required: true },
+    ],
+    async run(ctx) {
+      const s = await ctx.call('retryProvisionStep', { params: { id: ctx.arg('id')!, step: ctx.arg('step')! } });
+      ctx.print(s, () => sessionLines(s));
+    },
+  },
+  {
     path: ['provision', 'reject'],
     summary: 'reject the proposed plan with a note (the agent revises it)',
     args: [

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en" class="vm-dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-219 · Registry · none</title><link rel="stylesheet" href="artboards.css"></head>
+<body>
+<div class="shell">
+  <aside class="side"><div class="logo">Vibe<b>Machine</b></div><nav class="nav"><a class=""><span class="dot"></span>Dashboard</a><a class=""><span class="dot"></span>Inbox</a><a class=""><span class="dot"></span>Activity</a><a class=""><span class="dot"></span>Projects</a><a class=""><span class="dot"></span>Nodes</a><a class=""><span class="dot"></span>Accounts</a><a class="on"><span class="dot"></span>Settings</a></nav></aside>
+  <div class="main">
+    <header class="top"><span class="crumb">Settings / <b>Registry</b></span><div class="search">Search · Ctrl K</div></header>
+    
+    <div class="page"><nav class="subnav"><a class="">General</a><a class="">MCP</a><a class="">Skills</a><a class="">Prompt builder</a><a class="">Notifications</a><a class="">Network &amp; security</a><a class="">Git provider</a><a class="on">Registry<span class=new>NEW</span></a><a class="">Secrets</a><a class="">API tokens</a><a class="">Updates</a></nav><div class="content">
+<div><h1>Registry</h1><p class="lead">Where built images live: run images, environment-deploy images and the VibeMachine image per architecture. </p></div>
+<section class="card">
+  <div class="card-h"><h3>Where images live</h3></div>
+  <div class="row"><div class="k">Registry kind<small>registry.kind</small></div>
+      <div class="seg"><span class="on">none</span><span class="">gitea</span><span class="">external</span></div><div class="badges"><span class="prov default">default</span></div></div>
+</section>
+<section class="empty">
+  <div class="ico">OCI</div>
+  <h2>No registry — every node keeps its own images</h2>
+  <div style="max-width:560px">This is the default. Each node builds the images it needs and keeps them in its local Docker store.
+  That is fine on one node. With more nodes — or nodes of another architecture, like an amd64 machine joining an arm64
+  master — a registry lets nodes pull what another node built, and new machines pull their VibeMachine image.</div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+    <button class="btn primary">Use the Gitea registry</button><button class="btn">Add an external registry</button>
+  </div>
+  <div class="frame-note">Gitea registry: the container registry of this instance's Gitea (Packages) — no extra service.</div>
+</section>
+<section class="card">
+  <div class="card-h"><h3>What changes with a registry</h3></div>
+  <dl class="kv">
+    <dt>Run images</dt><dd>pushed after the build, pulled by other nodes instead of rebuilding</dd>
+    <dt>Deploy images</dt><dd>environment deploys push and pull through it</dd>
+    <dt>VibeMachine image</dt><dd>one per architecture; joining machines pull theirs</dd>
+    <dt>Cleanup</dt><dd>a daily job keeps the current and the previous version of each image</dd>
+  </dl>
+</section></div></div>
+  </div>
+</div>
+<nav class="bottombar"><a>Dashboard</a><a>Inbox</a><a>Projects</a><a>Nodes</a><a class="on">More</a></nav>
+
+</body></html>

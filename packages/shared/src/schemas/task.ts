@@ -12,8 +12,9 @@ import {
   TaskRef,
   Timestamp,
   Ulid,
-  WorkMode,
   Version,
+  SCHEDULED_MODES,
+  TASK_TYPES,
 } from './common.js';
 import { listQuery, type FilterSpec } from '../api/list.js';
 import { InboxItem } from './inbox.js';
@@ -21,7 +22,7 @@ import { named } from './registry.js';
 import { TASK_ACTIONS } from './task-actions.js';
 
 /** SPEC §4.3 */
-export const TASK_TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+// TASK_TYPES lives in common.ts (the config schema needs it without an import cycle, VM-112).
 export const TaskType = named('TaskType', z.enum(TASK_TYPES));
 export type TaskType = z.infer<typeof TaskType>;
 
@@ -66,7 +67,10 @@ export const TaskRequirements = named(
 export type TaskRequirements = z.infer<typeof TaskRequirements>;
 
 /** Optional model override per work mode. */
-export const ModelOverride = named('ModelOverride', z.partialRecord(WorkMode, lineText(TEXT_LIMITS.name)));
+export const ModelOverride = named(
+  'ModelOverride',
+  z.partialRecord(z.enum(SCHEDULED_MODES), lineText(TEXT_LIMITS.name)),
+);
 export type ModelOverride = z.infer<typeof ModelOverride>;
 
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -237,7 +241,7 @@ export type TaskListQuery = z.input<typeof TaskListQuery>;
 
 /** `GET /projects/:id/tasks/next?mode=` */
 /** `mode` defaults to the run's mode for run tokens (another mode → 403), else `dev`. */
-export const TaskNextQuery = z.object({ mode: z.enum(['dev', 'test', 'merge']).optional() });
+export const TaskNextQuery = z.object({ mode: z.enum(SCHEDULED_MODES).optional() });
 export type TaskNextQuery = z.input<typeof TaskNextQuery>;
 
 /** Task ref inside a bulk request: a ULID, a key, or a `ref` alias of an earlier/later create op. */

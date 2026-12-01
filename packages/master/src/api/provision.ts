@@ -205,6 +205,9 @@ export function registerProvisionSessionRoutes(
   registerRoute(api, routes.rejectProvision, deps, ({ params, body, principal }) =>
     sessions.reject(params.id, body.note, actorOf(principal)),
   );
+  registerRoute(api, routes.retryProvisionStep, deps, ({ params, principal }) =>
+    sessions.retryStep(params.id, params.step, actorOf(principal)),
+  );
   registerRoute(api, routes.updateProvisionStep, deps, ({ params, body, principal }) =>
     sessions.updateStep(params.id, params.step, body, actorOf(principal), principal?.grant),
   );

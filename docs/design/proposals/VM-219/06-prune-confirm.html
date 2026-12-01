@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en" class="vm-dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-219 · Prune confirmation</title><link rel="stylesheet" href="artboards.css"></head>
+<body>
+<div class="shell">
+  <aside class="side"><div class="logo">Vibe<b>Machine</b></div><nav class="nav"><a class=""><span class="dot"></span>Dashboard</a><a class=""><span class="dot"></span>Inbox</a><a class=""><span class="dot"></span>Activity</a><a class=""><span class="dot"></span>Projects</a><a class=""><span class="dot"></span>Nodes</a><a class=""><span class="dot"></span>Accounts</a><a class="on"><span class="dot"></span>Settings</a></nav></aside>
+  <div class="main">
+    <header class="top"><span class="crumb">Settings / <b>Registry</b> / Usage</span><div class="search">Search · Ctrl K</div></header>
+    
+    <div class="page"><nav class="subnav"><a class="">General</a><a class="">MCP</a><a class="">Skills</a><a class="">Prompt builder</a><a class="">Notifications</a><a class="">Network &amp; security</a><a class="">Git provider</a><a class="on">Registry<span class=new>NEW</span></a><a class="">Secrets</a><a class="">API tokens</a><a class="">Updates</a></nav><div class="content">
+<div><h1>Registry usage</h1><p class="lead">gitea.example.com/vibemachine · read from the Gitea packages API 5 min ago <a>Refresh</a></p></div>
+<div class="kpis">
+  <div class="kpi"><div class="label">Size</div><div class="v">12.8 GB</div><div class="s">of the Gitea data disk 41 %</div></div>
+  <div class="kpi"><div class="label">Images</div><div class="v">26</div><div class="s">59 versions</div></div>
+  <div class="kpi"><div class="label">Last cleanup</div><div class="v">03:00</div><div class="s">freed 3.1 GB · 1 project failed</div></div>
+  <div class="kpi"><div class="label">Next cleanup</div><div class="v">in 21 h</div><div class="s">daily 03:00 (owner time)</div></div>
+</div>
+<section class="card">
+  <div class="card-h"><h3>Cleanup</h3><span class="desc">Keeps the current and the previous version of every image; images in use by a run or a deployed environment are never deleted.</span></div>
+  <div class="row"><div class="k">Schedule<small>registry.cleanup.cron</small></div><div class="input mono">0 3 * * *</div><div class="badges"><span class="prov default">default</span></div></div>
+  <div class="row"><div class="k">Versions kept per image<small>registry.cleanup.keep</small></div><div class="input mono" style="width:80px">2</div><div class="badges"><span class="prov default">default</span></div></div>
+  <div class="row"><div class="k">More than the policy</div><div style="color:var(--tx2)">Delete older versions now, untagged layers, or a whole project's images — shows what goes first and needs your confirmation.</div><div class="badges"><button class="btn danger">Prune more…</button></div></div>
+</section>
+<section class="card">
+  <div class="card-h"><h3>Per project</h3><span class="frame-note" style="margin-left:auto">sorted by size · 6 of 6</span></div>
+  <table class="table stack"><thead><tr><th>Project</th><th class="num">Images</th><th class="num">Versions</th><th class="num">Size</th><th>Last cleanup</th></tr></thead>
+  <tbody><tr><td class="wide"><span class="mono">sync-music</span></td><td class="num">6 images</td><td class="num">14 versions</td>
+<td class="num"><span class="meter"><i style="width:62%"></i></span>2.4 GB</td><td class="wide"><span class="pill green" >ok</span> <span style="color:var(--tx3);font-size:12px">today 03:00 · deleted 4 versions (1.1 GB)</span></td></tr><tr><td class="wide"><span class="mono">vibe-machine</span></td><td class="num">9 images</td><td class="num">21 versions</td>
+<td class="num"><span class="meter"><i style="width:100%"></i></span>5.8 GB</td><td class="wide"><span class="pill green" >ok</span> <span style="color:var(--tx3);font-size:12px">today 03:00 · deleted 7 versions (2.0 GB)</span></td></tr><tr><td class="wide"><span class="mono">photo-sorter</span></td><td class="num">3 images</td><td class="num">6 versions</td>
+<td class="num"><span class="meter"><i style="width:25%"></i></span>960 MB</td><td class="wide"><span class="pill gray" >—</span> <span style="color:var(--tx3);font-size:12px">today 03:00 · nothing to delete</span></td></tr><tr><td class="wide"><span class="mono">home-dashboard-with-a-rather-long-project-name</span></td><td class="num">2 images</td><td class="num">4 versions</td>
+<td class="num"><span class="meter"><i style="width:11%"></i></span>410 MB</td><td class="wide"><span class="pill gray" >—</span> <span style="color:var(--tx3);font-size:12px">today 03:00 · nothing to delete</span></td></tr><tr><td class="wide"><span class="mono">recipe-api</span></td><td class="num">4 images</td><td class="num">9 versions</td>
+<td class="num"><span class="meter"><i style="width:34%"></i></span>1.3 GB</td><td class="wide"><span class="pill red" >failed</span> <span style="color:var(--tx3);font-size:12px">today 03:00 · failed: 503 from Gitea packages API</span></td></tr><tr><td class="wide"><span class="mono">platform images</span></td><td class="num">2 images</td><td class="num">5 versions</td>
+<td class="num"><span class="meter"><i style="width:49%"></i></span>1.9 GB</td><td class="wide"><span class="pill gray" >—</span> <span style="color:var(--tx3);font-size:12px">vibemachine amd64 + arm64 · kept by policy</span></td></tr></tbody></table>
+  <div class="frame-note" style="margin-top:8px">A row opens the project's images (Containers → Registry images).</div>
+</section></div></div>
+  </div>
+</div>
+<nav class="bottombar"><a>Dashboard</a><a>Inbox</a><a>Projects</a><a>Nodes</a><a class="on">More</a></nav>
+
+<div class="scrim"><div class="dialog" role="dialog" aria-label="Prune the registry">
+<div class="dh"><h3>Prune the registry</h3><span style="margin-left:auto;color:var(--tx3)">✕</span></div>
+<div class="db">
+  <div class="seg"><span class="on">Older versions</span><span>Untagged</span><span>A project</span></div>
+  <div><div class="check"><span class="box on"></span><div><div class="mono">sync-music-run</div><div style="color:var(--tx3);font-size:12px">7 old versions (older than the previous)</div></div><span class="num">1.6 GB</span></div><div class="check"><span class="box on"></span><div><div class="mono">vibe-machine-run</div><div style="color:var(--tx3);font-size:12px">5 old versions</div></div><span class="num">1.2 GB</span></div><div class="check"><span class="box on"></span><div><div class="mono">untagged layers</div><div style="color:var(--tx3);font-size:12px">blobs no tag points to</div></div><span class="num">820 MB</span></div><div class="check"><span class="box "></span><div><div class="mono">recipe-api-deploy</div><div style="color:var(--tx3);font-size:12px">whole image — deployed to "staging" now</div></div><span class="pill red">in use</span></div></div>
+  <div class="note warn"><b>Deleted versions cannot be restored.</b> Runs and environments that need one rebuild it (≈ 6 min per run image on this host).</div>
+  <div style="display:flex;justify-content:space-between;color:var(--tx2)"><span>3 items</span><span class="mono">frees ≈ 3.6 GB</span></div>
+</div>
+<div class="df"><span class="frame-note" style="margin-right:auto">runs as a job · audited</span><button class="btn">Cancel</button><button class="btn danger">Prune 3 items</button></div>
+</div></div>
+</body></html>

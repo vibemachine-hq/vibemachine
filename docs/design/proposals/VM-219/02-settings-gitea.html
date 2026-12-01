@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en" class="vm-dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-219 · Registry · gitea</title><link rel="stylesheet" href="artboards.css"></head>
+<body>
+<div class="shell">
+  <aside class="side"><div class="logo">Vibe<b>Machine</b></div><nav class="nav"><a class=""><span class="dot"></span>Dashboard</a><a class=""><span class="dot"></span>Inbox</a><a class=""><span class="dot"></span>Activity</a><a class=""><span class="dot"></span>Projects</a><a class=""><span class="dot"></span>Nodes</a><a class=""><span class="dot"></span>Accounts</a><a class="on"><span class="dot"></span>Settings</a></nav></aside>
+  <div class="main">
+    <header class="top"><span class="crumb">Settings / <b>Registry</b></span><div class="search">Search · Ctrl K</div></header>
+    
+    <div class="page"><nav class="subnav"><a class="">General</a><a class="">MCP</a><a class="">Skills</a><a class="">Prompt builder</a><a class="">Notifications</a><a class="">Network &amp; security</a><a class="">Git provider</a><a class="on">Registry<span class=new>NEW</span></a><a class="">Secrets</a><a class="">API tokens</a><a class="">Updates</a></nav><div class="content">
+<div><h1>Registry</h1><p class="lead">Where built images live: run images, environment-deploy images and the VibeMachine image per architecture. </p></div>
+<section class="card">
+  <div class="card-h"><h3>Where images live</h3><span class="pill green">● working · tested 2 min ago</span></div>
+  <div class="row"><div class="k">Registry kind<small>registry.kind</small></div>
+      <div class="seg"><span class="">none</span><span class="on">gitea</span><span class="">external</span></div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">Gitea provider<small>from Git provider</small></div>
+    <div class="input mono">gitea.example.com <span style="margin-left:auto" class="tag">bundled</span></div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">Registry host<small>derived</small></div>
+    <div class="mono" style="color:var(--tx2)">gitea.example.com <span style="color:var(--tx3)">(Gitea Packages · OCI)</span></div><div></div></div>
+  <div class="row"><div class="k">Namespace<small>registry.namespace</small></div>
+    <div><div class="input mono">vibemachine</div><div class="frame-note" style="margin-top:4px">Gitea owner or org; empty = each project's own repo owner</div></div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">Credential<small>registry.secret</small></div>
+    <div class="secret"><div class="input mono">{{secret:GITEA_PACKAGES_TOKEN}}</div><span class="pill green">packages read/write</span></div>
+    <div class="badges"><button class="btn sm">Replace</button></div></div>
+  <div class="row"><div class="k">Image names<small>preview</small></div>
+    <div class="mono" style="color:var(--tx2);overflow-wrap:anywhere">gitea.example.com/vibemachine/sync-music-run:7f3a2c1</div><div></div></div>
+</section>
+<section class="card">
+  <div class="card-h"><h3>Test</h3><span class="frame-note">login, then push and pull a 1 KB image through a node</span>
+    <span style="margin-left:auto"></span><button class="btn">Test again</button></div>
+  <ul class="steps">
+    <li><span class="ok">✓</span>login on pi-main as packages token<span class="skip" style="margin-left:auto">120 ms</span></li>
+    <li><span class="ok">✓</span>push vibem-registry-test:probe (1.1 KB)<span class="skip" style="margin-left:auto">640 ms</span></li>
+    <li><span class="ok">✓</span>pull it back on pi-main<span class="skip" style="margin-left:auto">410 ms</span></li>
+    <li><span class="ok">✓</span>delete the test package<span class="skip" style="margin-left:auto">90 ms</span></li>
+  </ul>
+</section>
+<div class="savebar"><span class="frame-note">no unsaved changes</span><button class="btn" disabled>Discard</button><button class="btn primary" disabled>Save</button></div>
+</div></div>
+  </div>
+</div>
+<nav class="bottombar"><a>Dashboard</a><a>Inbox</a><a>Projects</a><a>Nodes</a><a class="on">More</a></nav>
+
+</body></html>

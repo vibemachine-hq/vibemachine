@@ -537,3 +537,54 @@ describe('stuck placement (task VM-117)', () => {
     expect(raised).toHaveLength(1);
   });
 });
+
+describe('side modes (VM-112)', () => {
+  const sideWork: SchedulerOptions['sideWork'] = (p, mode) =>
+    new TaskService({ db: mdb }).next(p.id, mode).task !== null;
+  const research = (p: Project, title = 'Compare queues') =>
+    mdb.repos.tasks.create({ project_id: p.id, title, type: 'research' } as never);
+
+  it('a research run starts beside the dev run without taking the work slot; one per project (concurrency 1)', async () => {
+    node('pi', 5);
+    setGlobal({ cluster: { max_parallel_runs: 1 } });
+    const a = project('a');
+    research(a);
+    research(a, 'Second question');
+    const s = scheduler({ sideWork });
+    const first = await s.tick();
+    expect(first.started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:dev', 'a:research']);
+    const run = mdb.repos.runs.list({ project_id: a.id }).find((r) => r.mode === 'research')!;
+    expect(run).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' });
+    // The work slot is full; the side slot too (concurrency 1) although research work is left.
+    expect(await s.tick()).toMatchObject({ skipped: 'full', started: [] });
+    // Beside a test run as well: the dev run ends, review work makes the next work run a test run.
+    for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r, 'succeeded', 'done', 'test');
+    const t = mdb.repos.tasks.list(a.id, {}).find((x) => x.type === 'feature')!;
+    mdb.repos.tasks.update(t.id, { status: 'review' });
+    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:test', 'a:research']);
+  });
+
+  it('no idle side runs: nothing starts without a ready research task; research off hands the task to dev', async () => {
+    node('pi', 5);
+    const b = project('b', { work: false });
+    const s = scheduler({ sideWork });
+    expect((await s.tick()).started).toEqual([]);
+    research(b);
+    setGlobal({ modes: { research: { enabled: false } } });
+    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['b:dev']);
+  });
+
+  it('paused projects and the scheduler switch hold side runs too', async () => {
+    node('pi', 5);
+    const c = project('c', { work: false });
+    research(c);
+    mdb.repos.projects.update(c.id, { status: 'paused' } as never);
+    const s = scheduler({ sideWork });
+    expect((await s.tick()).started).toEqual([]);
+    mdb.repos.projects.update(c.id, { status: 'active' } as never);
+    setGlobal({ cluster: { scheduler: 'off' } });
+    expect((await s.tick()).started).toEqual([]);
+    setGlobal({});
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
+  });
+});

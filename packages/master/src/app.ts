@@ -1371,6 +1371,8 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // Side modes (VM-112): a side run starts only when a task of its types is ready.
+      sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
       now,
       log: (msg, data) => app.log.info(data ?? {}, msg),
       // Stall cooldown (task 49) and budget hold (task 55): the later end wins.

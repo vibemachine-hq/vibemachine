@@ -8,9 +8,10 @@
  * option blocks that add text (not allowed actions, subagents, focus, additional instructions) are still appended.
  */
 import { DEFAULT_CONFIG, type Config } from '@vibem/shared';
+import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
 type Builder = Config['prompt_builder'];
-export type BuilderMode = 'dev' | 'test' | 'merge';
+export type BuilderMode = 'dev' | 'test' | 'merge' | 'research';
 type Forbiddable = Builder['dev']['forbid'][number];
 
 /** Session protocol shared by the run modes (SPEC §16: fresh session, commit often, handoff, never idle). */
@@ -89,6 +90,10 @@ export interface HarnessInput {
   extra?: { global?: string | null; project?: string | null };
   /** An owner-edited mode prompt replacing the built-in blocks (null = built-in). */
   custom?: string | null;
+  /** A research run's `modes.research.write_paths` (VM-112; default: the built-in paths). */
+  writePaths?: readonly string[];
+  /** A research run's `modes.research.max_tasks` (VM-112; default: the built-in value). */
+  maxTasks?: number;
 }
 
 /** Wraps a numbered step at 116 columns with the list's 3-space continuation indent. */
@@ -236,7 +241,12 @@ ${step3}
   };
 }
 
-const TITLES: Record<BuilderMode, string> = { dev: '# Development run', test: '# Test run', merge: '# Merge run' };
+const TITLES: Record<BuilderMode, string> = {
+  dev: '# Development run',
+  test: '# Test run',
+  merge: '# Merge run',
+  research: '# Research run',
+};
 
 /** The option blocks that only add text (also appended to an owner-edited prompt). */
 function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
@@ -307,6 +317,16 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
     } else if (mode === 'test') {
       blocks.push(testSteps(o.test));
       if (o.test.browser_checks === 'always') blocks.push({ id: 'ui_checks', text: UI_CHECKS, options: [] });
+    } else if (mode === 'research') {
+      const paths = input.writePaths ?? DEFAULT_CONFIG.modes.research.write_paths;
+      blocks.push({
+        id: 'steps',
+        text: SIDE_MODE_HARNESS.research({
+          writePaths: paths,
+          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.modes.research.max_tasks,
+        }).trimEnd(),
+        options: ['modes.research.write_paths', 'modes.research.max_tasks'],
+      });
     } else {
       blocks.push(mergeSteps(o.merge));
     }

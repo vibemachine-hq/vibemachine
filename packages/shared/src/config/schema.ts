@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { WORK_MODES, type RUN_MODES } from '../schemas/common.js';
+import { SCHEDULED_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
@@ -88,9 +88,12 @@ export const RUNTIME_MAPPED_FORBID = [
   'sudo',
   'system_packages',
 ] as const satisfies readonly (typeof PROMPT_FORBIDDABLE)[number][];
-/** Object keyed by work mode (dev, test, merge), every mode required in the effective config. */
+/** Object keyed by unattended mode (dev, test, merge and the side modes), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
-  z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
+  z.strictObject({ dev: value, test: value, merge: value, research: value } satisfies Record<
+    (typeof SCHEDULED_MODES)[number],
+    T
+  >);
 /** Every session mode, the work modes plus `controller` and `chat` (keys that also apply to interactive sessions). */
 const VIBEM_MCP_TOOL_LIST = z
   .array(z.string().regex(/^[a-z][a-z0-9_]*$/, 'expected a tool group or tool name'))
@@ -103,6 +106,7 @@ const byRunMode = <T extends z.ZodType>(value: T) =>
     merge: value,
     controller: value,
     chat: value,
+    research: value,
   } satisfies Record<(typeof RUN_MODES)[number], T>);
 
 /**
@@ -136,8 +140,23 @@ function build() {
   const minutesOrNever = z.number().int().positive().max(AUTO_RESOLVE_MAX_MINUTES).nullable();
   const autoResolve = obj({ low: minutesOrNever, normal: minutesOrNever, urgent: minutesOrNever });
 
+  /**
+   * A side mode (VM-112, SPEC §6.2.1): runs beside the work slot when tasks of its types are ready (never idle runs).
+   * `enabled: false` hands its task types back to dev runs. `write_paths`: globs the run may change; a run that changed
+   * anything else is refused at its end (no merge).
+   */
+  const sideProfile = runProfile.extend({
+    enabled: z.boolean(),
+    /** Side runs of this mode at once per project. */
+    concurrency: z.number().int().min(1).max(8),
+    /** Tasks one side run may take before it finishes. */
+    max_tasks: z.number().int().min(1).max(50),
+    task_types: z.array(z.enum(TASK_TYPES)).min(1),
+    write_paths: z.array(z.string().min(1).max(200)).min(1).max(50),
+  });
+
   return obj({
-    modes: byMode(runProfile),
+    modes: byMode(runProfile).extend({ research: sideProfile }),
     controller: obj({
       provider,
       model: z.string().min(1),
@@ -190,7 +209,7 @@ function build() {
           obj({
             /** All given conditions must hold (lists: any of). */
             when: obj({
-              modes: z.array(z.enum(WORK_MODES)).optional(),
+              modes: z.array(z.enum(SCHEDULED_MODES)).optional(),
               providers: z.array(provider).optional(),
               types: z.array(z.string().min(1)).optional(),
               labels: z.array(z.string().min(1)).optional(),
@@ -432,6 +451,11 @@ function build() {
       merge: obj({
         /** When a conflict goes to the owner: product decisions only, every non-trivial conflict, or never. */
         ask_owner: z.enum(['product_decisions', 'always', 'never']),
+        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
+        extra: extraText,
+      }),
+      /** Research runs (VM-112): the harness is built in; only forbidden actions and extra text are set here. */
+      research: obj({
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
         extra: extraText,
       }),
@@ -716,6 +740,18 @@ export const DEFAULT_CONFIG: Config = {
       max_run_minutes: 30,
       min_minutes_for_new_task: 0,
     },
+    research: {
+      enabled: true,
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'high',
+      max_run_minutes: 90,
+      min_minutes_for_new_task: 20,
+      concurrency: 1,
+      max_tasks: 3,
+      task_types: ['research'],
+      write_paths: ['docs/proposals/**', 'docs/research/**'],
+    },
   },
   controller: {
     provider: 'claude',
@@ -730,7 +766,7 @@ export const DEFAULT_CONFIG: Config = {
   stall: { limit: 3, cooldown_minutes: 60 },
   limits: {
     on_limit: 'wait',
-    fallback: { dev: 'codex', test: 'none', merge: 'none' },
+    fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: ['claude-main', 'codex-main'],
   },
@@ -777,19 +813,21 @@ export const DEFAULT_CONFIG: Config = {
     dev: { require: {}, prefer: {} },
     test: { require: {}, prefer: {} },
     merge: { require: {}, prefer: {} },
+    research: { require: {}, prefer: {} },
   },
   resources: {
     limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20 },
     requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
   },
-  run_as: { dev: 'user', test: 'user', merge: 'user' },
-  runtime: { dev: 'docker', test: 'docker', merge: 'docker' },
   host_setup: null,
+  run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user' },
+  runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {
     dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
+    research: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
   tools: {
     policy: { claude: 'auto', codex: 'auto' },
@@ -837,6 +875,7 @@ export const DEFAULT_CONFIG: Config = {
     merge: [],
     controller: ['vibem'],
     chat: ['vibem'],
+    research: ['context7'],
   },
   // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup and
   // node-and-accounts (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
@@ -846,6 +885,7 @@ export const DEFAULT_CONFIG: Config = {
     merge: ['vibem-protocol', 'merge-resolution'],
     controller: ['roadmap-planning', 'project-config', 'inbox-triage', 'troubleshoot-runs'],
     chat: [],
+    research: ['vibem-protocol'],
   },
   // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61)
   // and their project's lanes (task 474).
@@ -854,6 +894,7 @@ export const DEFAULT_CONFIG: Config = {
       dev: ['tasks', 'memory', 'inbox'],
       test: ['tasks', 'memory', 'inbox'],
       merge: ['tasks', 'memory', 'inbox'],
+      research: ['tasks', 'memory', 'inbox'],
       controller: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts', 'lanes'],
       chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
       global_controller: [
@@ -896,6 +937,7 @@ export const DEFAULT_CONFIG: Config = {
       extra: null,
     },
     merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
+    research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
   ui: { send_with: 'enter' },
   attachments: {
@@ -958,6 +1000,7 @@ export const DEFAULT_CONFIG: Config = {
       dev: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 },
       test: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 5, memory_entries: 100 },
       merge: { api_calls: 1000, tasks_created: 10, inbox_items: 5, prompt_edits: 10, memory_entries: 30 },
+      research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50 },
     },
     controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
     rate: {

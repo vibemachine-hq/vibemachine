@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" class="vm-dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-219 · Project registry images</title><link rel="stylesheet" href="artboards.css"></head>
+<body>
+<div class="shell">
+  <aside class="side"><div class="logo">Vibe<b>Machine</b></div><nav class="nav"><a class=""><span class="dot"></span>Dashboard</a><a class=""><span class="dot"></span>Inbox</a><a class=""><span class="dot"></span>Activity</a><a class="on"><span class="dot"></span>Projects</a><a class=""><span class="dot"></span>Nodes</a><a class=""><span class="dot"></span>Accounts</a><a class=""><span class="dot"></span>Settings</a></nav></aside>
+  <div class="main">
+    <header class="top"><span class="crumb">Projects / sync-music / <b>Containers</b></span><div class="search">Search · Ctrl K</div></header>
+    
+<div class="phead"><h1>sync-music</h1><span class="pill green">active</span></div>
+<div class="tabs"><a>Controller</a><a>Board</a><a>Runs</a><a class="on">Containers</a><a>Memory</a><a>Repos</a><a>Settings</a></div>
+    <div class="page"><div class="content">
+<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="seg"><span>Containers</span><span>Local images</span><span class="on">Registry images</span><span>Volumes</span></span>
+<span class="frame-note hide-phone" style="margin-left:auto">gitea.example.com/vibemachine · 5 images · 7 versions · 2.4 GB</span></div>
+<section class="card">
+  <table class="table stack"><thead><tr><th>Image · tag</th><th>Arch</th><th class="num">Size</th><th>Keep</th><th>Used by</th><th></th></tr></thead><tbody><tr class="group"><td colspan="6">Run image</td></tr><tr><td class="wide"><span class="mono">sync-music-run</span> <span class="tag">7f3a2c1</span></td><td><span class=tag>arm64</span> <span class=tag>amd64</span> </td><td class="num">612 MB</td><td><span class="pill green">current</span></td><td class="wide" style="color:var(--tx3);font-size:12px">arm64 built on pi-main, amd64 on deck-amd64 · 2 h ago</td><td class="hide-phone"><button class="btn sm ghost">Copy ref</button></td></tr><tr><td class="wide"><span class="mono">sync-music-run</span> <span class="tag">5be09d4</span></td><td><span class=tag>arm64</span> </td><td class="num">608 MB</td><td><span class="pill gray">previous</span></td><td class="wide" style="color:var(--tx3);font-size:12px">yesterday</td><td class="hide-phone"><button class="btn sm ghost">Copy ref</button></td></tr><tr class="group"><td colspan="6">Environment deploys</td></tr><tr><td class="wide"><span class="mono">sync-music-web</span> <span class="tag">v1.14.2</span></td><td><span class=tag>arm64</span> </td><td class="num">184 MB</td><td><span class="pill green">current</span></td><td class="wide" style="color:var(--tx3);font-size:12px">staging · deployed 3 h ago</td><td class="hide-phone"><button class="btn sm ghost">Copy ref</button></td></tr><tr><td class="wide"><span class="mono">sync-music-web</span> <span class="tag">v1.14.1</span></td><td><span class=tag>arm64</span> </td><td class="num">183 MB</td><td><span class="pill gray">previous</span></td><td class="wide" style="color:var(--tx3);font-size:12px">—</td><td class="hide-phone"><button class="btn sm ghost">Copy ref</button></td></tr><tr><td class="wide"><span class="mono">sync-music-worker</span> <span class="tag">v1.14.2</span></td><td><span class=tag>arm64</span> </td><td class="num">96 MB</td><td><span class="pill green">current</span></td><td class="wide" style="color:var(--tx3);font-size:12px">staging</td><td class="hide-phone"><button class="btn sm ghost">Copy ref</button></td></tr></tbody></table>
+  <div class="frame-note" style="margin-top:8px">Cleanup keeps current + previous per image (and arch). Deleting one version: row menu → Delete (confirmation).</div>
+</section>
+<section class="card"><div class="card-h"><h3>Platform image</h3><span class="desc">The VibeMachine image per architecture (VM-207) is platform-wide: Settings → Registry → Usage, "platform images".</span></div>
+<table class="table stack"><tbody><tr><td class="wide"><span class="mono">vibemachine</span> <span class="tag">0.9.3</span></td><td><span class="tag">arm64</span> <span class="tag">amd64</span></td><td class="num">735 MB</td><td><span class="pill green">current</span></td><td class="wide" style="color:var(--tx3);font-size:12px">multi-arch manifest · amd64 built on deck-amd64</td><td class="hide-phone"></td></tr></tbody></table></section>
+</div></div>
+  </div>
+</div>
+<nav class="bottombar"><a>Dashboard</a><a>Inbox</a><a>Projects</a><a>Nodes</a><a class="on">More</a></nav>
+
+</body></html>

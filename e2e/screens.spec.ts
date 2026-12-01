@@ -1167,7 +1167,7 @@ test('node detail: Settings — every group, a knob dialog with an error, save a
   // A list knob with checkboxes.
   await groups.getByRole('radio', { name: 'Runtime' }).click();
   await card.locator('[data-key="runtime.allowed_modes"]').getByRole('button', { name: 'Edit Allowed modes' }).click();
-  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(6);
+  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(7);
   await check(page, w, info, 'node-settings-dialog-modes');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   // Reset to default from the dialog.
