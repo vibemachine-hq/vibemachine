@@ -1157,7 +1157,9 @@ describe('interactive sessions (task 360)', () => {
       .map((x) => x.scope);
     expect(scopes).toEqual([`controller:${t.project.id}`]);
     // Its built-in vibem MCP server carries the controller tool set (task 350, decision 61).
-    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts,lanes');
+    expect(env.VIBEM_MCP_TOOLS).toBe(
+      'tasks,milestones,inbox,memory,search,config,runs,prompts,lanes,list_pause_points,create_pause_point,delete_pause_point',
+    );
     // What a controller does through vibem: milestones, tasks, config.
     const asController = async (method: string, path: string, body: object) => {
       return t.app.inject({
