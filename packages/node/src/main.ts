@@ -13,7 +13,14 @@ import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocke
 import type { DockerActionHandler } from './docker/actions.js';
 import { nodeCapabilities, nodeDiskUsage, nodeRunStats } from './capabilities.js';
 import type { DiskReport } from './disk.js';
-import { assertConfigWritable, loadNodeConfig, nodeConfigPath, nodeSpoolDir, saveNodeConfig } from './config.js';
+import {
+  assertConfigWritable,
+  assertDirWritable,
+  loadNodeConfig,
+  nodeConfigPath,
+  nodeSpoolDir,
+  saveNodeConfig,
+} from './config.js';
 import { TranscriptSpool } from './spool.js';
 import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
@@ -105,8 +112,27 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     try {
       await assertConfigWritable(configPath);
     } catch (err) {
-      io.err(`vibem-node: cannot write the node config ${configPath}: ${(err as Error).message}`);
+      io.err(
+        `vibem-node: cannot write the node config ${configPath}: ${(err as Error).message} ` +
+          `(the node runs as uid ${process.getuid?.() ?? '?'}: give it that directory; the join token is not used yet)`,
+      );
       return 1;
+    }
+    // The data dir and the spool too (task VM-293): `run` needs them, and a node that crashes there after the join has
+    // used up its single-use token. Named with the fix: a volume the node's user does not own is the usual cause.
+    for (const [what, dir] of [
+      ['data dir', nodeDataDirPath(io.env)],
+      ['transcript spool', nodeSpoolDir(io.env)],
+    ] as const) {
+      try {
+        await assertDirWritable(dir);
+      } catch (err) {
+        io.err(
+          `vibem-node: cannot write the node ${what} ${dir}: ${(err as Error).message} ` +
+            `(the node runs as uid ${process.getuid?.() ?? '?'}: give it that directory; the join token is not used yet)`,
+        );
+        return 1;
+      }
     }
     try {
       const ca = https ? await pinMasterCa(values.master, caSha256!) : undefined;

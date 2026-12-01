@@ -1,4 +1,5 @@
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { access, chmod, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -45,6 +46,32 @@ export async function saveNodeConfig(path: string, cfg: NodeConfig): Promise<voi
 export async function assertConfigWritable(path: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const probe = `${path}.probe-${process.pid}`;
+  await writeFile(probe, '', { mode: 0o600 });
+  await rm(probe, { force: true });
+}
+
+/**
+ * Fails when the node could not create or write `dir` (task VM-293): the data dir and the spool are checked before the
+ * join for the same reason as the config. Creates nothing: an existing dir gets a probe file written and removed, a
+ * missing one needs its nearest existing ancestor to be a writable directory.
+ */
+export async function assertDirWritable(dir: string): Promise<void> {
+  let at = dir;
+  for (;;) {
+    try {
+      if (!(await stat(at)).isDirectory()) throw new Error(`${at} is not a directory`);
+      break;
+    } catch (err) {
+      const up = dirname(at);
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || up === at) throw err;
+      at = up;
+    }
+  }
+  if (at !== dir) {
+    await access(at, constants.W_OK | constants.X_OK);
+    return;
+  }
+  const probe = join(dir, `.probe-${process.pid}`);
   await writeFile(probe, '', { mode: 0o600 });
   await rm(probe, { force: true });
 }

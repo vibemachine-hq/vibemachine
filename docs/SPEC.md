@@ -202,7 +202,7 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   (idempotent by `run_id` + sequence number). Transcripts (task 39, proto 2): every provider output line is one entry
   `{seq, at, line, events}` (seq from 1 per run, no gaps; `events` = the adapter's normalised events), appended to the
   node spool (`$VIBEM_NODE_SPOOL_DIR`, default `~/.local/state/vibemachine/spool`; `<data>/spool` for the in-process
-  node) before it is sent as `run.event {run_id, entries[≤200]}`; the master stores only the next expected seqs
+  node, `/data/spool` in a node container) before it is sent as `run.event {run_id, entries[≤200]}`; the master stores only the next expected seqs
   (duplicates skipped, a gap stops the batch), redacts them, appends them to `<data>/transcripts/<run>.jsonl`
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
@@ -2749,7 +2749,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   task 514). A machine never builds the node image itself (owner decision 2026-11-30, task VM-181): when none of these
   has an image for its architecture the script stops with "no <arch> node image" and says how to get one into the
   registry (build it on a node of that architecture, §17.40 `node.image_build`, or push it once by hand). The master
-  URL comes from the probe's `probe.env`; the node joining with that name links the session.
+  URL comes from the probe's `probe.env`; the node joining with that name links the session. The node container runs
+  as the machine's `vibem` user, whatever its uid (task VM-293): before it starts, the script creates the volume
+  `vibem-node-data` and chowns it to that uid:gid in a one-shot root container; both mount it `nocopy` (Docker would
+  otherwise copy the image's uid-1000 `/data` ownership onto the still empty volume at every mount). The node's
+  spool is `/data/spool` in the node role. `vibem-node join` checks that it can write its config, data dir and spool
+  before it redeems the join token, so a node that cannot write them fails without using the token up.
   *Removing a machine (task VM-182):* the owner deletes a machine being added (`DELETE /probes/:id`, Nodes › Remove…
   confirmed by typing its name, `vibem probe rm`): its sessions are cancelled and deleted, the probe is revoked and
   deleted, and only the audit event `probe.deleted` remains. With *undo* (the probe must be online) the master first

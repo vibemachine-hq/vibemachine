@@ -14,6 +14,9 @@ case "${VIBEM_ROLE:-master+node}" in
     # A node container: join once with VIBEM_MASTER_URL + VIBEM_JOIN_TOKEN (node token kept in /data), then run.
     bin=/app/master/node_modules/@vibem/node/dist/bin.js
     export VIBEM_NODE_CONFIG="${VIBEM_NODE_CONFIG:-/data/node.json}"
+    # The spool in the volume too (task VM-293): run as a uid without a passwd entry (the machine's vibem user) the
+    # container's HOME is /, which that user cannot write.
+    export VIBEM_NODE_SPOOL_DIR="${VIBEM_NODE_SPOOL_DIR:-/data/spool}"
     if [ ! -f "$VIBEM_NODE_CONFIG" ]; then
       if [ -z "${VIBEM_MASTER_URL:-}" ] || [ -z "${VIBEM_JOIN_TOKEN:-}" ]; then
         echo "vibemachine: role 'node' needs VIBEM_MASTER_URL and VIBEM_JOIN_TOKEN for the first start" >&2

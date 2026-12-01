@@ -178,7 +178,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
    * Runs the script under sh with fake `docker`, `curl` and system commands on PATH (the probe env from a temp file):
    * what it does on a machine whose architecture the master has no image for (task VM-181).
    */
-  function runScript(docker: string, registry: string | null = null) {
+  function runScript(docker: string, registry: string | null = null, ids = { uid: 1000, gid: 1000 }) {
     const bin = join(dir, `bin-${Math.random().toString(36).slice(2)}`);
     mkdirSync(bin);
     const log = join(bin, 'calls.log');
@@ -198,7 +198,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
       } ;; esac\nexit 22`,
     );
     for (const c of ['useradd', 'chown', 'mkdir']) fake(c, 'exit 0');
-    fake('id', 'echo 1000');
+    fake('id', `case "$1" in -g) echo ${ids.gid} ;; *) echo ${ids.uid} ;; esac`);
     fake('stat', 'echo 999');
     fake('uname', 'echo x86_64');
     const env = join(bin, 'probe.env');
@@ -280,6 +280,30 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     const present = runScript('exit 0');
     expect(present.calls.some((c) => /^(curl|docker build|docker load|docker pull)/.test(c))).toBe(false);
     expect(present.code).toBe(0);
+  });
+
+  it('the node volume is handed to vibem before the node starts, whatever its uid (task VM-293)', () => {
+    // The Steam Deck: vibem is uid 988; the image's /data (and so a new volume) belongs to uid 1000.
+    const deck = runScript('exit 0', null, { uid: 988, gid: 977 });
+    expect(deck.code, deck.out).toBe(0);
+    const at = (re: RegExp) => deck.calls.findIndex((c) => re.test(c));
+    const create = at(/^docker volume create vibem-node-data$/);
+    const chown = at(
+      /^docker run --rm --memory 64m --user 0 --entrypoint chown -v vibem-node-data:\/data:nocopy vibemachine:dev -R 988:977 \/data$/,
+    );
+    const node = at(/^docker run -d --name vibem-node /);
+    expect(create).toBeGreaterThan(-1);
+    expect(chown).toBeGreaterThan(create);
+    expect(node).toBeGreaterThan(chown);
+    expect(deck.calls[node]).toContain('--user 988:977');
+    expect(deck.calls[node]).toContain('-v vibem-node-data:/data:nocopy');
+    // The chown failing stops the script: no node that would use up its join token and then crash.
+    const failed = runScript('case "$*" in *"--entrypoint chown"*) exit 1 ;; esac; exit 0', null, {
+      uid: 988,
+      gid: 977,
+    });
+    expect(failed.code).not.toBe(0);
+    expect(failed.calls.some((c) => c.startsWith('docker run -d'))).toBe(false);
   });
 
   it('GET /bootstrap/node-source.tar.gz is gone: machines being provisioned get no build context (task VM-181)', async () => {

@@ -150,6 +150,9 @@ export function provisionAgentMessage(
   ].join('\n');
 }
 
+/** The named volume with the node's config and spool (`/data` in the node container). */
+const NODE_VOLUME = 'vibem-node-data';
+
 /** The script that starts the node service on the machine (from the compose `node` profile; task 510). */
 export function nodeServiceScript(input: {
   image: string;
@@ -198,12 +201,19 @@ export function nodeServiceScript(input: {
     '  fi',
     'fi',
     'docker rm -f vibem-node >/dev/null 2>&1 || true',
+    // The volume belongs to the user the node runs as (task VM-293): Docker fills a new volume from the image's /data,
+    // owned by the image's uid 1000, and vibem has another uid on most machines (988 on the Steam Deck). Done before
+    // the node starts, because its join uses up the single-use token. Both mounts are `nocopy`: Docker copies the
+    // image's /data ownership onto an empty volume again at every mount, which would undo the chown.
+    'VU=$(id -u vibem); VG=$(id -g vibem)',
+    `docker volume create ${NODE_VOLUME} >/dev/null`,
+    `docker run --rm --memory 64m --user 0 --entrypoint chown -v ${NODE_VOLUME}:/data:nocopy ${q(input.image)} -R "$VU:$VG" /data`,
     'docker run -d --name vibem-node --restart unless-stopped --memory 256m --cpus 1 --stop-timeout 40 \\',
-    '  --user "$(id -u vibem):$(id -g vibem)" --group-add "$(stat -c %g /var/run/docker.sock)" \\',
+    '  --user "$VU:$VG" --group-add "$(stat -c %g /var/run/docker.sock)" \\',
     `  -e VIBEM_ROLE=node -e VIBEM_MASTER_URL="$VIBEM_MASTER" -e VIBEM_NODE_NAME=${q(input.name)} \\`,
     '  -e VIBEM_JOIN_TOKEN="$VIBEM_JOIN" \\',
     ...(input.caFingerprint ? [`  -e VIBEM_JOIN_CA_SHA256=${q(input.caFingerprint)} \\`] : []),
-    `  -e VIBEM_NODE_DATA=${data} -v vibem-node-data:/data -v /var/run/docker.sock:/var/run/docker.sock \\`,
+    `  -e VIBEM_NODE_DATA=${data} -v ${NODE_VOLUME}:/data:nocopy -v /var/run/docker.sock:/var/run/docker.sock \\`,
     `  -v ${data}:${data} ${q(input.image)}`,
     'echo "node service started: docker logs vibem-node"',
   ].join('\n');

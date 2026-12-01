@@ -574,4 +574,37 @@ describe('node join and channel (task 30)', () => {
     const ok = await joinMaster({ master: t.url, joinToken: jt, name: 'after-fix', hello: nodeHello() });
     expect(ok.node.name).toBe('after-fix');
   });
+
+  it('a join whose data dir or spool cannot be written fails first and keeps the join token (task VM-293)', async () => {
+    const t = await setup();
+    const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
+    const { chmod, mkdir, mkdtemp, readdir, rm, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const dir = await mkdtemp(`${tmpdir()}/vibem-node-`);
+    cleanups.push(async () => {
+      await chmod(`${dir}/ro`, 0o700).catch(() => {});
+      await rm(dir, { recursive: true, force: true });
+    });
+    await writeFile(`${dir}/blocker`, '');
+    const env = {
+      VIBEM_NODE_CONFIG: `${dir}/node.json`,
+      VIBEM_NODE_DATA: `${dir}/blocker/data`,
+      VIBEM_NODE_SPOOL_DIR: `${dir}/spool`,
+    };
+    const err: string[] = [];
+    const io = { env, out: () => {}, err: (l: string) => err.push(l) };
+    expect(await nodeMain(['join', '--master', t.url, '--token', jt], io)).toBe(1);
+    expect(err[0]).toMatch(/cannot write the node data dir .*\/blocker\/data: .*the join token is not used yet/);
+    // A spool in a directory the node's user may not write (a volume owned by another uid; root writes anyway).
+    if (process.getuid?.() !== 0) {
+      await mkdir(`${dir}/ro`, { mode: 0o500 });
+      const spool = { ...env, VIBEM_NODE_DATA: `${dir}/data`, VIBEM_NODE_SPOOL_DIR: `${dir}/ro/spool` };
+      expect(await nodeMain(['join', '--master', t.url, '--token', jt], { ...io, env: spool })).toBe(1);
+      expect(err.at(-1)).toMatch(/cannot write the node transcript spool .*\/ro\/spool: EACCES/);
+    }
+    // Nothing was created by the checks, and the token still joins.
+    expect((await readdir(dir)).sort()).toEqual(process.getuid?.() !== 0 ? ['blocker', 'ro'] : ['blocker']);
+    const ok = await joinMaster({ master: t.url, joinToken: jt, name: 'after-chown', hello: nodeHello() });
+    expect(ok.node.name).toBe('after-chown');
+  });
 });
