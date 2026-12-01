@@ -30,6 +30,8 @@ import {
   ResourceMeter,
   StaleMeters,
   NodeStatePill,
+  allowsFullAccess,
+  FullAccessPill,
   StatusPill,
   tempTone,
   toneVar,
@@ -426,7 +428,10 @@ function NodeRow({ node: n }: { node: Node }) {
         <div className="font-mono text-[11px] text-tx3">{role(n)}</div>
       </td>
       <td className="px-2 py-2.5">
-        <NodeStatePill state={nodeState(n)} />
+        <span className="flex flex-wrap items-center gap-1">
+          <NodeStatePill state={nodeState(n)} />
+          {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+        </span>
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="blue" pct={hb?.cpu ?? null} value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'} />
@@ -457,6 +462,7 @@ function NodeCard({ node: n }: { node: Node }) {
             {n.name}
           </RowLink>
           <NodeStatePill state={nodeState(n)} />
+          {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
         </div>
         <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
@@ -562,6 +568,7 @@ function NodeHeader({ node: n }: { node: Node }) {
         <h1 className="min-w-0 truncate text-[18px] font-[650]">{n.name}</h1>
         <RenameNode node={n} />
         <NodeStatePill state={nodeState(n)} />
+        {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
         <div className="flex flex-wrap gap-1">
           <Tag>{n.arch}</Tag>
           {cores !== null && <Tag>{cores} cores</Tag>}
