@@ -160,8 +160,17 @@ describe('bootstrap endpoints on a master with node TLS (task 420)', () => {
   it('owner creates a token; the CA, the script and the probe are public for a live token', async () => {
     const res = await create();
     expect(res.status).toBe(201);
-    const created = (await res.json()) as { token: string; bootstrap_path: string; ca_fingerprint: string };
+    const created = (await res.json()) as {
+      token: string;
+      bootstrap_path: string;
+      ca_fingerprint: string;
+      bootstrap_url: string;
+      bootstrap_warning: string | null;
+    };
     expect(created.ca_fingerprint).toBe(tls.ca().fingerprint);
+    // Created over loopback (task VM-201): the URL ends in the path and the master says why the owner should check it.
+    expect(created.bootstrap_url.endsWith(created.bootstrap_path)).toBe(true);
+    expect(created.bootstrap_warning).toMatch(/loopback/);
     const base = `http://127.0.0.1:${port}`;
     const ca = await get(`${base}/bootstrap/ca.pem`);
     expect(ca.headers.get('cache-control')).toBe('no-store');

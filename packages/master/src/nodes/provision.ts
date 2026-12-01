@@ -16,6 +16,7 @@ import { join } from 'node:path';
 import type { Repositories } from '../db/index.js';
 import type { ProvisionTokenRecord } from '../db/repositories/system.js';
 import { HttpError } from '../errors.js';
+import { bootstrapUrl } from './bootstrap-url.js';
 
 export const PROVISION_TOKEN_PREFIX = 'vbm_prov_';
 /** Longest and default lifetime of a provisioning token (SPEC §17.36: short-lived, 1 h). */
@@ -34,6 +35,8 @@ export interface ProvisionServiceOptions {
   probeDir?: string;
   /** Names and addresses in the served certificate (the UI warns when its address is not one, task VM-81). */
   certHosts?: () => string[];
+  /** Addresses for the bootstrap line when the owner reached the master over loopback (task VM-201). */
+  address?: { runMasterUrl?: string | undefined; publicHosts?: readonly string[]; listenPort: number };
   now?: () => number;
 }
 
@@ -47,6 +50,10 @@ export interface ProvisionTokenCreated {
   bootstrap_path: string;
   /** Names and addresses in the master's certificate (task VM-81). */
   cert_hosts: string[];
+  /** The whole URL for the bootstrap line, on the best address the master knows (task VM-201). */
+  bootstrap_url: string;
+  /** Why the owner should check that address (not the one they reached the master by), else null. */
+  bootstrap_warning: string | null;
 }
 
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
@@ -65,6 +72,8 @@ export class ProvisionService {
   create(
     input: { name?: string | undefined; expires_in_s?: number | undefined },
     actor: string,
+    /** `Host` header of the creating request: the address the owner reached the master by. */
+    requestHost?: string,
   ): ProvisionTokenCreated {
     const ca = this.opts.ca();
     if (!ca) {
@@ -88,6 +97,14 @@ export class ProvisionService {
       expires_at: new Date(this.now() + ttl * 1000).toISOString(),
       created_by: actor,
     });
+    const certHosts = this.opts.certHosts?.() ?? [];
+    const where = bootstrapUrl({
+      requestHost,
+      runMasterUrl: this.opts.address?.runMasterUrl,
+      publicHosts: this.opts.address?.publicHosts ?? [],
+      certHosts,
+      listenPort: this.opts.address?.listenPort ?? 3100,
+    });
     return {
       id: rec.id,
       name,
@@ -95,7 +112,9 @@ export class ProvisionService {
       expires_at: rec.expires_at,
       ca_fingerprint: ca.fingerprint,
       bootstrap_path: `/bootstrap/${token}`,
-      cert_hosts: this.opts.certHosts?.() ?? [],
+      cert_hosts: certHosts,
+      bootstrap_url: `${where.origin}/bootstrap/${token}`,
+      bootstrap_warning: where.warning,
     };
   }
 

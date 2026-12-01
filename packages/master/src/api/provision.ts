@@ -19,9 +19,9 @@ export function registerProvisionApi(
   provision: ProvisionService,
   events?: EventBus,
 ): void {
-  registerRoute(api, routes.createProvisionToken, deps, ({ body, principal }) => {
+  registerRoute(api, routes.createProvisionToken, deps, ({ body, principal, request }) => {
     const actor = actorOf(principal);
-    const created = provision.create(body, actor);
+    const created = provision.create(body, actor, request.headers.host);
     events?.publish({
       type: 'node.provision_token',
       actor,

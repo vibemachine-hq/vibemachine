@@ -135,6 +135,13 @@ export const ProvisionTokenCreated = named(
      * them (the script downloads the probe over https). The UI warns when the address it shows is not listed.
      */
     cert_hosts: z.array(z.string()),
+    /**
+     * The whole bootstrap URL on the best address the master knows (task VM-201): the request's host unless that is
+     * loopback, else `VIBEM_RUN_MASTER_URL`, `VIBEM_PUBLIC_HOSTS` or a certificate address. Older masters: absent.
+     */
+    bootstrap_url: z.string().optional(),
+    /** Why the owner should check that address (it is not the one they reached the master by); null = none. */
+    bootstrap_warning: z.string().nullable().optional(),
   }),
 );
 export type ProvisionTokenCreated = z.infer<typeof ProvisionTokenCreated>;

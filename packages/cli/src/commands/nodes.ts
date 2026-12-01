@@ -566,11 +566,15 @@ export const nodeCommands: Command[] = [
           ...(ttl !== undefined ? { expires_in_s: ttl } : {}),
         },
       });
-      // The script is fetched over plain HTTP from the master's address; everything after it is pinned to the CA.
-      const origin = new URL(ctx.settings.api).origin.replace(/^https:/i, 'http:');
+      // The script is fetched over plain HTTP; everything after it is pinned to the CA. The master picks an address
+      // another machine can reach (task VM-201: this CLI often talks to it over loopback); older masters: ours.
+      const url =
+        created.bootstrap_url ??
+        `${new URL(ctx.settings.api).origin.replace(/^https:/i, 'http:')}${created.bootstrap_path}`;
       ctx.print(created, () => [
         line(created.id, `"${created.name}" expires ${created.expires_at}`),
-        `on the new machine (Linux with systemd, arm64/amd64): curl -fsSL ${origin}${created.bootstrap_path} | sudo sh`,
+        `on the new machine (Linux with systemd, arm64/amd64): curl -fsSL ${url} | sudo sh`,
+        ...(created.bootstrap_warning ? [`note: ${created.bootstrap_warning}`] : []),
         `it checks the master CA ${created.ca_fingerprint} and installs the provisioning probe`,
       ]);
     },

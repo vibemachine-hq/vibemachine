@@ -462,6 +462,11 @@ export async function buildApp({
         repos: db.repos,
         ca: () => (nodeTls && tlsMaterial ? nodeTls.ca() : null),
         certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
+        address: {
+          runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
+          publicHosts: env.publicHosts,
+          listenPort: env.port,
+        },
         probeDir: process.env.VIBEM_PROBE_DIR?.trim() || '/app/probe',
         now,
       })
