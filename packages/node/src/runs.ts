@@ -38,7 +38,10 @@ import {
   runPressureLimits,
   REGISTRY_AUTH_ENV,
   registryAccessOf,
+  registryRunImageRef,
+  type RegistryAccess,
 } from '@vibem/shared';
+import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
@@ -178,6 +181,8 @@ export interface RunExecutorOptions {
   adapters: Readonly<Record<string, ProviderAdapter>>;
   /** Run image (`vibemachine-run`). */
   image: string;
+  /** The node's Docker images, to run the master's run image (task VM-298); absent = always {@link image}. */
+  runImages?: RunImageSource;
   /** Master URL as the run reaches it (`VIBEM_API`). */
   masterUrl: string;
   /**
@@ -761,6 +766,27 @@ export class RunExecutor {
       }
     }
     return end;
+  }
+
+  /**
+   * The master's run image for a Docker run (task VM-298) via {@link resolveRunImage}; a pull or a fallback is a
+   * `container` step in the run log.
+   */
+  private async runImage(
+    run: RunStart,
+    secrets: Readonly<Record<string, string>>,
+    report: (step: RunLogStep, state: RunLogState, extra: { detail?: string; ms?: number }) => void,
+  ): Promise<string> {
+    const started = this.now();
+    const r = await resolveRunImage({
+      own: this.opts.image,
+      ...(run.master_image ? { master: run.master_image } : {}),
+      ...(registryAccessOf(secrets) ? { access: registryAccessOf(secrets)! } : {}),
+      ...(this.opts.runImages ? { images: this.opts.runImages } : {}),
+    });
+    if (r.detail) report('container', r.state, { detail: r.detail, ms: this.now() - started });
+    if (r.state === 'warn') this.opts.log?.(`run ${run.id}: ${r.detail}`);
+    return r.image;
   }
 
   /**
@@ -1902,7 +1928,10 @@ export class RunExecutor {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
         return;
       }
-      const stamps = this.versionStamps(run.provider, session.tools[run.provider], run.image);
+      // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
+      // else the node's own with a warning.
+      const image = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
+      const stamps = this.versionStamps(run.provider, session.tools[run.provider], image);
       const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
       // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
       const dockerMounts: PreparedWorkspace['mounts'] = [];
@@ -1942,8 +1971,6 @@ export class RunExecutor {
           });
         }
       }
-      // A run image of the node's settings (task VM-134) replaces the node's own.
-      const image = run.image ?? this.opts.image;
       const spec: RuntimeSpec = {
         runId: run.id,
         image,
@@ -2808,4 +2835,56 @@ export function timeLeftMessage(minutes: number): string {
 
 function wrapUpMessage(reason: string): string {
   return `The run is being stopped (${reason}). Do not wait for scheduled wake-ups or background jobs: commit your work, write the handoffs of your tasks and the run summary now, then end.`;
+}
+
+/** What {@link resolveRunImage} needs of the node's Docker (DockerEngine; a fake in unit tests). */
+export interface RunImageSource {
+  imageExists(ref: string): Promise<boolean>;
+  /** Pulls `ref`; `auth` is an `X-Registry-Auth` value. */
+  imagePull(ref: string, auth?: string): Promise<void>;
+  imageTag(source: string, target: string): Promise<void>;
+}
+
+/**
+ * The image a Docker run starts on (task VM-298): the master's run image (`run.start.master_image`) when this node has
+ * it or pulls it from the registry (`<registry>/<namespace>/<name>:<tag>`, tagged locally as the master's name), else
+ * the node's own image with a warning that names the fix. Without a master image (older masters) or a Docker image
+ * source the node's own, as before.
+ */
+export async function resolveRunImage(input: {
+  own: string;
+  master?: string;
+  access?: RegistryAccess;
+  images?: RunImageSource;
+}): Promise<{ image: string; state: 'ok' | 'warn'; detail: string | null }> {
+  const { own, master, access, images } = input;
+  if (!master || master === own || !images) return { image: own, state: 'ok', detail: null };
+  const why = (err: unknown) => (err instanceof Error ? err.message : String(err)).slice(0, 500);
+  try {
+    if (await images.imageExists(master)) return { image: master, state: 'ok', detail: null };
+  } catch (err) {
+    return {
+      image: own,
+      state: 'warn',
+      detail: `could not look up the master's run image ${master} (${why(err)}); running this node's ${own}`,
+    };
+  }
+  let reason = 'no container registry is configured';
+  if (access) {
+    const ref = registryRunImageRef(access, master);
+    try {
+      await images.imagePull(ref, registryAuthHeader(access));
+      await images.imageTag(ref, master);
+      return { image: master, state: 'ok', detail: `pulled the master's run image ${master} from ${ref}` };
+    } catch (err) {
+      reason = `pulling ${ref} failed: ${why(err).split(access.password).join('***')}`;
+    }
+  }
+  return {
+    image: own,
+    state: 'warn',
+    detail:
+      `this node has no ${master} (the master's run image) and ${reason}; running this node's ${own} instead — ` +
+      'push the run image for this architecture to the registry or build it on this node',
+  };
 }

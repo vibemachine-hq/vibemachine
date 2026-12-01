@@ -870,6 +870,13 @@ of all settings plus the settings sections, and jump to the platform or project 
    build stays the offline fallback). Registry failures never fail the image: the node builds. The key covers the base
    image id, so nodes share a project image only on the same base (one pulled from the registry has the same id
    everywhere). *Not wired into run start yet (runs use the run image as is): VM-302.*
+   *The run image itself (task VM-298):* the master sends its own `VIBEM_RUN_IMAGE` (e.g. `vibemachine-run:prod-<sha>`)
+   as `run.start.master_image` with every Docker run. A node runs it when its Docker has it; else, with a registry, it
+   pulls `<registry>/<namespace>/<name>:<tag>` (Engine API, the node-only `VIBEM_REGISTRY_AUTH` of the run's session
+   env as `X-Registry-Auth`; protocol 31+ nodes only) and tags it locally; else it runs its own `VIBEM_RUN_IMAGE` and
+   the run log's `container` step warns which image is missing and why. A node's `runtime.run_image` setting still
+   wins; host runs have no image. So a node of another architecture runs the master's image once it is in the
+   registry for that architecture.
 4. Node starts the container with: workspace mount, the per-project package cache (`/vibem/cache`, below),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only

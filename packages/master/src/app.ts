@@ -3,6 +3,8 @@ import {
   ARTIFACT_MAX_BYTES,
   DEFAULT_CONFIG,
   PROTOCOL_VERSION,
+  REGISTRY_AUTH_ENV,
+  REGISTRY_IMAGES_PROTOCOL,
   VERSION,
   buildOpenApi,
   ownerTimeZone,
@@ -1098,6 +1100,16 @@ export async function buildApp({
                             : {},
                       sshSource,
                       remoteSource,
+                      // The master's run image from the registry (task VM-298): Docker runs on protocol-31 nodes get
+                      // the project's registry access node-only, so a node without the image pulls it.
+                      (run: { id: string; project_id: string; node_id: string }): Record<string, string> => {
+                        const r = db.repos.runs.get(run.id);
+                        const project = r && r.runtime !== 'host' ? db.repos.projects.get(r.project_id) : undefined;
+                        if (!env.runImage || !project || !registryServiceRef) return {};
+                        if ((nodeService?.protocolOf(run.node_id) ?? 0) < REGISTRY_IMAGES_PROTOCOL) return {};
+                        const { access } = registryServiceRef.imageAccess(project);
+                        return access ? { [REGISTRY_AUTH_ENV]: JSON.stringify(access) } : {};
+                      },
                       // Provider auth of the run's account (vault-backed accounts, task 41).
                       ...(accountService
                         ? [
@@ -1344,6 +1356,7 @@ export async function buildApp({
           nodes: nodeService,
           runs: runService,
           tokens: tokenService,
+          ...(env.runImage ? { masterRunImage: env.runImage } : {}),
           redactor,
           now,
           git: gitProvider,

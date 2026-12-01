@@ -231,3 +231,13 @@ export function registryAccessOf(env: Readonly<Record<string, string>>): Registr
     return undefined;
   }
 }
+
+/**
+ * Where a node pulls a run image it lacks (task VM-298): `<registry>/<namespace>/<name>:<tag>` from the image's last
+ * path segment (`vibemachine-run:prod-<sha>` → `<registry>/<namespace>/vibemachine-run:prod-<sha>`; no tag = latest).
+ */
+export function registryRunImageRef(access: Pick<RegistryAccess, 'base_image'>, image: string): string {
+  const namespace = access.base_image.slice(0, access.base_image.lastIndexOf('/') + 1);
+  const name = image.replace(/@.*$/, '').split('/').at(-1) ?? image;
+  return `${namespace}${/:[^:]+$/.test(name) ? name : `${name}:latest`}`.toLowerCase();
+}

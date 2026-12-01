@@ -839,6 +839,12 @@ export const NodeRunStartMessage = z.object({
     }),
     /** Run image of this node's settings (`runtime.run_image`, task VM-134) instead of the node's own; absent = own. */
     image: z.string().min(1).max(255).optional(),
+    /**
+     * The master's own run image (its `VIBEM_RUN_IMAGE`, e.g. `vibemachine-run:prod-<sha>`, task VM-298): a Docker run
+     * without `image` uses it when the node has it or can pull it from the registry (`<registry>/<namespace>/<name>:<tag>`
+     * with the node-only `VIBEM_REGISTRY_AUTH`), else the node's own image with a warning. Absent = the node's own.
+     */
+    master_image: z.string().min(1).max(255).optional(),
     /** DNS servers and `host:ip` entries of run containers (node settings `runtime.dns`/`runtime.extra_hosts`). */
     dns: z.array(z.string().max(64)).max(5).optional(),
     extra_hosts: z.array(z.string().max(300)).max(50).optional(),
