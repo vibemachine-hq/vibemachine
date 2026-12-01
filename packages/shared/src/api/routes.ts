@@ -50,7 +50,13 @@ import {
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
-import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
+import {
+  Automation,
+  AutomationCreate,
+  AutomationExecution,
+  AutomationFromTemplate,
+  AutomationPatch,
+} from '../schemas/automation.js';
 import {
   Deployment,
   DeployRequest,
@@ -2259,6 +2265,18 @@ export const routes = defineRoutes({
     tags: ['automations'],
     scopes: [O],
     body: AutomationCreate,
+    response: Automation,
+    status: 201,
+  },
+  createAutomationFromTemplate: {
+    method: 'POST',
+    path: '/automations/from-template',
+    summary:
+      'Add a built-in rule (VM-27): `deploy-dev` = after every run or terminal whose work was merged (`run.integrated`), ' +
+      'deploy the project to `environment` (default dev); 404 an unknown project, 400 an environment it does not have',
+    tags: ['automations'],
+    scopes: [O],
+    body: AutomationFromTemplate,
     response: Automation,
     status: 201,
   },

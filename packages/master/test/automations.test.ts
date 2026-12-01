@@ -122,6 +122,58 @@ describe('AutomationService', () => {
     expect(renamed[0]).toMatchObject({ data: { automation_id: a.id, from: 'follow up', name: 'follow-up task' } });
   });
 
+  it('template deploy-dev (VM-27): deploys the environment once per run.integrated, failures go to the inbox', async () => {
+    const fake = fakeActions();
+    const deploys: string[] = [];
+    let busy = false;
+    const service = new AutomationService({
+      repos: db.repos,
+      actions: {
+        ...fake.actions,
+        deploy: (projectId: string, environment: string, actor: string) => {
+          if (busy) throw new Error('environment dev has a deployment running');
+          deploys.push(`${projectId} ${environment} by ${actor}`);
+          return { deployment_id: 'D1', status: 'queued' };
+        },
+      },
+      now: () => t,
+    });
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    // The environment must exist (checked like any deploy rule).
+    expect(() => service.createFromTemplate({ template: 'deploy-dev', project: 'shop' }, 'owner')).toThrow();
+    db.repos.environments.create({ project_id: project.id, name: 'dev', deploy: { kind: 'script', command: 'x' } });
+    const a = service.createFromTemplate({ template: 'deploy-dev', project: 'shop' }, 'owner');
+    expect(a).toMatchObject({
+      name: 'deploy dev after merges',
+      project_id: project.id,
+      when: { events: ['run.integrated'] },
+      then: { kind: 'deploy', environment: 'dev' },
+      max_per_hour: 12,
+    });
+    const integrated = (seq: number) =>
+      row({
+        seq,
+        type: 'run.integrated',
+        project_id: project.id,
+        data: { mode: 'dev', repos: [{ repo: 'app', base: 'main', status: 'merged' }] } as never,
+      });
+    await service.onEvent(integrated(10));
+    await service.onEvent(integrated(10)); // redelivery
+    await service.onEvent(row({ seq: 11, type: 'run.merged', project_id: project.id })); // per-repo events: no
+    expect(deploys).toEqual([`${project.id} dev by automation:${a.id}`]);
+    expect(executions(a)).toEqual([
+      expect.objectContaining({
+        event_seq: 10,
+        status: 'succeeded',
+        result: { deployment_id: 'D1', status: 'queued' },
+      }),
+    ]);
+    busy = true;
+    await service.onEvent(integrated(12));
+    expect(executions(a)[0]).toMatchObject({ event_seq: 12, status: 'failed' });
+    expect(fake.calls).toEqual([`inbox ${project.id} Automation deploy dev after merges failed by automation:${a.id}`]);
+  });
+
   it('runs the action once per event, logs it, and only for its project', async () => {
     const { fake, service, project } = setup();
     const a = rule(service, { project: 'shop' });

@@ -289,6 +289,17 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   /** A resume found no conversation; the message went to a fresh session, or that start failed (task VM-252). */
   .define(v1('run.resume_lost', loose({ mode: z.string() })))
   .define(v1('run.merged', RepoMerge))
+  // Once per run/terminal after its post-run merges, when at least one repo got new commits (VM-27).
+  .define(
+    v1(
+      'run.integrated',
+      loose({
+        mode: z.string(),
+        repos: z.array(loose({ repo: z.string(), base: z.string(), status: z.string(), sha: z.string().optional() })),
+        terminal_id: z.string().optional(),
+      }),
+    ),
+  )
   .define(v1('run.merge_conflict', RepoMerge))
   // A lane run changed paths outside its lane (SPEC §17.35, task 475).
   .define(

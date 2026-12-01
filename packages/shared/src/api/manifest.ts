@@ -196,6 +196,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listAutomations: { operationId: 'listAutomations', method: 'GET', path: '/automations', body: false },
   getAutomation: { operationId: 'getAutomation', method: 'GET', path: '/automations/:id', body: false },
   createAutomation: { operationId: 'createAutomation', method: 'POST', path: '/automations', body: true },
+  createAutomationFromTemplate: { operationId: 'createAutomationFromTemplate', method: 'POST', path: '/automations/from-template', body: true },
   patchAutomation: { operationId: 'patchAutomation', method: 'PATCH', path: '/automations/:id', body: true },
   deleteAutomation: { operationId: 'deleteAutomation', method: 'DELETE', path: '/automations/:id', body: false },
   listRunbooks: { operationId: 'listRunbooks', method: 'GET', path: '/projects/:id/runbooks', body: false },

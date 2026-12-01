@@ -1751,3 +1751,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   environment itself is not reverted (that stays the history revert, which never restores the name because a rename
   moves automations along). The default target is the succeeded deployment before the newest succeeded one (taken as
   what runs now); after a failed deploy that left the old build running, `--to` names the last good one.
+- **2026-12-01 — "Redeploy dev after every session" is an environment deploy on `run.integrated` (task VM-27).**
+  The template from task 159 was a script rule on `run.ended`; by now the dev deploy needs a node deploy target
+  (VM-231/232), which only environments give (with their gate and history), and `run.ended` fires before the run's
+  branches are merged, so the deploy would build the old merge branch. A new event `run.integrated` (once per run or
+  terminal, after its merges, only when something landed) is the trigger; per-repo `run.merged` would deploy a
+  two-repo run twice and the second would hit "deployment active". No mode filter: whatever lands in the merge branch
+  is what the dev instance should run.

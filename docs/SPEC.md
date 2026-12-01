@@ -1911,7 +1911,11 @@ Events: run ended (mode, status), task status changed, milestone done, test sess
 schedule tick, git push to a branch, node up/down. Actions: run a script in a run environment (e.g.
 `scripts/deploy.sh`), deploy to an environment (§17.12), create task/inbox item, start a run (mode), notify,
 call a webhook. Every execution is logged as an event (+ artifacts); failures create inbox items. The owner's
-"redeploy the dev instance after every session" becomes a built-in automation template.
+"redeploy the dev instance after every session" becomes a built-in automation template — implemented as
+`deploy-dev` (VM-27: `POST /automations/from-template`, `vibem automation add --template deploy-dev [--env dev]`):
+`when run.integrated then deploy <environment>`. `run.integrated` is published once per run or workspace terminal
+after its post-run merges when at least one repo got new commits (`run.ended` comes before the merge; `run.merged`
+once per repo), so a run that changed two repos deploys once, with both merged.
 Implemented (task 159, API.md "Automations"): owner-only rules in the `automations` table, evaluated by a durable
 outbox consumer (`automations`, starts at the newest event — rules never replay history). `when.events` are event
 types or prefixes; `when.if` holds conditions on the event context (`data.run.mode: dev`, `data.to: [done]`); text

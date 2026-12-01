@@ -173,6 +173,47 @@ export const AutomationPatch = named(
 );
 export type AutomationPatch = z.infer<typeof AutomationPatch>;
 
+/**
+ * Built-in rule templates (VM-27). `deploy-dev`: after every run or workspace terminal whose work was merged
+ * (`run.integrated`, once per run however many repos), deploy the project to `environment` (default `dev`) — a gated
+ * environment asks the owner each time.
+ */
+export const AUTOMATION_TEMPLATES = ['deploy-dev'] as const;
+export const AutomationTemplateName = z.enum(AUTOMATION_TEMPLATES);
+export type AutomationTemplateName = z.infer<typeof AutomationTemplateName>;
+
+export const AutomationFromTemplate = named(
+  'AutomationFromTemplate',
+  z.object({
+    template: AutomationTemplateName,
+    /** Project id or slug (the rule deploys this project). */
+    project: z.string().min(1).max(200),
+    /** `deploy-dev`: the environment to deploy (default `dev`). */
+    environment: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{0,39}$/)
+      .optional(),
+    /** Default: the template's name (`deploy <environment> after merges`). */
+    name: NameText.optional(),
+    enabled: z.boolean().optional(),
+  }),
+);
+export type AutomationFromTemplate = z.infer<typeof AutomationFromTemplate>;
+
+/** The rule a template stands for (VM-27). */
+export function automationFromTemplate(t: AutomationFromTemplate): AutomationCreate {
+  const environment = t.environment ?? 'dev';
+  return {
+    project: t.project,
+    name: t.name ?? `deploy ${environment} after merges`,
+    ...(t.enabled !== undefined ? { enabled: t.enabled } : {}),
+    when: { events: ['run.integrated'] },
+    then: { kind: 'deploy', environment },
+    // A burst of merges must not queue a deploy per merge forever; the loop guard reports more.
+    max_per_hour: 12,
+  };
+}
+
 export const AUTOMATION_EXECUTION_STATUSES = ['running', 'succeeded', 'failed', 'skipped'] as const;
 
 export const AutomationExecution = named(
