@@ -1669,3 +1669,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the master image keeps its build context because joined nodes build from it over their own token
   (`GET /nodes/source.tar.gz`, VM-277) and extract it to a directory first. The provisioning agent is told not to
   build an image itself but to fail the step and tell the owner, who retries it once the image is there.
+- **2026-12-01 — Pause points in the UI live in the drawers and under the project header (task VM-175).** The task
+  and milestone pages have no item menus, so *Pause after this* sits in their drawers next to the other actions, and
+  the pending points are chips under the scheduler line of the project header — visible from every tab, which is
+  where the owner looks for "why is nothing running". "Paused by" is derived, not stored: the latest fired point while
+  the project's "Paused: …" question is open (a manual pause after a resume names none). Project controllers get the
+  three pause point tools by name rather than the whole `projects` group, which would also hand them archive/promote.

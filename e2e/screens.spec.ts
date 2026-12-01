@@ -1771,7 +1771,13 @@ test('interaction: board task drawer', async ({ page }, info) => {
 test('pause points: Pause after this in the task and milestone drawers, pending list with Remove (VM-175)', async ({
   page,
 }, info) => {
+  test.setTimeout(90_000);
   const w = watch(page);
+  // A milestone of its own (the seed has none); a leftover of an aborted earlier run is removed first.
+  const old = await api<{ items: { id: string; key: string }[] }>(page, '/projects/shop/milestones?limit=500');
+  for (const m of old.items.filter((x) => x.key === 'M9')) {
+    await page.request.delete(`${base()}/api/v1/projects/shop/milestones/${m.id}`);
+  }
   const ms = await page.request.post(`${base()}/api/v1/projects/shop/milestones`, {
     data: { key: 'M9', title: 'Checkout v1.4 — релиз и «длинное» название этапа' },
   });
@@ -1795,9 +1801,11 @@ test('pause points: Pause after this in the task and milestone drawers, pending 
     await check(page, w, info, 'pause-point-task-dialog');
     await dialog.getByRole('button', { name: 'Add pause point' }).click();
     await expect(dialog).toBeHidden();
-    await expect(drawer.getByTestId('pause-after')).toContainText(/The project pauses after SHO-\d+ review · focus/);
+    await expect(drawer.getByTestId('pause-after')).toContainText(
+      /The project pauses after SHO-\d+ reach review · focus/,
+    );
     const strip = page.getByTestId('pause-points');
-    await expect(strip).toContainText(/after SHO-\d+ review/);
+    await expect(strip).toContainText(/after SHO-\d+ reach review/);
     await expect(strip).toContainText('focus');
     await check(page, w, info, 'pause-point-task-set');
     await page.keyboard.press('Escape');
@@ -1812,10 +1820,19 @@ test('pause points: Pause after this in the task and milestone drawers, pending 
     await expect(strip).toContainText('every time');
     await check(page, w, info, 'pause-point-milestone-set');
 
-    // Remove from the header list: the milestone drawer offers Pause after this again.
-    await strip.getByRole('button', { name: /Remove pause point after milestone M9/ }).click();
-    await expect(strip).not.toContainText('after milestone M9');
+    // Remove in the drawer: it offers Pause after this again and the header list drops the point.
+    await page
+      .getByTestId('pause-after')
+      .getByRole('button', { name: /Remove pause point after milestone M9/ })
+      .click();
     await expect(page.getByRole('button', { name: 'Pause after this' })).toBeVisible();
+    await expect(strip).not.toContainText('after milestone M9');
+    // Remove from the header list once the drawer is closed: nothing pending, the list goes away.
+    await page.keyboard.press('Escape');
+    await expect(strip).toBeVisible();
+    await check(page, w, info, 'pause-point-header');
+    await strip.getByRole('button', { name: /Remove pause point after SHO-\d+ reach review/ }).click();
+    await expect(strip).toBeHidden();
   } finally {
     await cleanup();
   }

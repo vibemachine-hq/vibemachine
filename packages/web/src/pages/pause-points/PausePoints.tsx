@@ -72,13 +72,15 @@ export function PauseAfter({ projectId, target }: { projectId: string; target: P
   return (
     <div data-testid="pause-after">
       {existing ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2">
-          <PauseCircle size={14} className="shrink-0 text-yellow" aria-hidden="true" />
-          <span className="min-w-0 break-words">
-            The project pauses {existing.label}
-            {existing.focus ? ' · focus' : ''}
-            {existing.recurring ? ' · every time' : ''}
-          </span>
+        <div className="flex min-w-0 flex-col items-start gap-2 text-[12px] text-tx2">
+          <p className="flex min-w-0 items-start gap-1.5">
+            <PauseCircle size={14} className="mt-px shrink-0 text-yellow" aria-hidden="true" />
+            <span className="min-w-0 break-words">
+              The project pauses {existing.label}
+              {existing.focus ? ' · focus' : ''}
+              {existing.recurring ? ' · every time' : ''}
+            </span>
+          </p>
           <Button
             disabled={remove.isPending}
             label={`Remove pause point ${existing.label}`}
@@ -86,7 +88,7 @@ export function PauseAfter({ projectId, target }: { projectId: string; target: P
           >
             <X size={13} aria-hidden="true" /> Remove
           </Button>
-          {remove.error ? <p className="w-full text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
         </div>
       ) : (
         <Button onClick={() => setOpen(true)}>

@@ -114,10 +114,14 @@ describe('defaults', () => {
       'runs',
       'prompts',
       'lanes',
+      'list_pause_points',
+      'create_pause_point',
+      'delete_pause_point',
     ]);
-    // Lanes are per project (task 474): the global controller keeps decision 61's set, plus the self-test (VM-30).
+    // Lanes are per project (task 474): the global controller keeps decision 61's set, plus the self-test (VM-30); it
+    // has the pause point tools through its `projects` group (VM-175).
     expect(c.vibem_mcp.tools.global_controller).toEqual([
-      ...c.vibem_mcp.tools.controller.filter((g) => g !== 'lanes'),
+      ...c.vibem_mcp.tools.controller.filter((g) => g !== 'lanes' && !g.includes('pause_point')),
       'projects',
       'nodes',
       'doctor',

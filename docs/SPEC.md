@@ -882,7 +882,13 @@ one-shot unless recurring. When it fires the project pauses (the scheduler start
 own tasks but gets 409 `project_paused` for new ones, and a question "Paused: … — check and resume" asks the owner
 (Resume now resumes; resuming any other way resolves it). With `focus` the scheduler gives out only the trigger's
 tasks (and an allowlist) while the point is pending — the replacement for gate tasks every new task had to depend
-on. API.md "pause-points"; UI and MCP: task VM-175.
+on. API.md "pause-points". UI (task VM-175): *Pause after this* in the task and milestone drawers (a dialog: done or
+review for a task, focus, every time; once set the drawer names the point with Remove) and the pending points as chips
+with Remove under the project header. `GET /scheduler` (per project) and `vibem run mode` (`next-mode`) carry `pause
+{paused_by, pending[]}`: the point that paused the project while its question is open, and the pending ones; the
+scheduler's reason then reads "the project is paused — pause point reached: <label>". Project controllers get
+`list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
+controller has the `projects` group).
 `merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
 since task 532), or `test_max_hours` since
 last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →

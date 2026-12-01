@@ -30,9 +30,23 @@ describe('vibem-mcp in sessions (task 350)', () => {
     const ctl = mcp.forProject(project, 'controller');
     expect(ctl.servers.map((s) => s.name)).toEqual(['vibem']);
     expect(ctl.unchecked).toEqual([]);
-    // Decision 61: the lean set plus config, runs and prompts; the project's lanes (task 474).
+    // Decision 61: the lean set plus config, runs and prompts; the project's lanes (task 474); the pause point tools
+    // (VM-175).
     const lean = vibemMcpCost(
-      ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts', 'lanes'],
+      [
+        'tasks',
+        'milestones',
+        'inbox',
+        'memory',
+        'search',
+        'config',
+        'runs',
+        'prompts',
+        'lanes',
+        'list_pause_points',
+        'create_pause_point',
+        'delete_pause_point',
+      ],
       'controller',
     );
     expect(ctl.schema_tokens).toBe(lean);
@@ -41,8 +55,9 @@ describe('vibem-mcp in sessions (task 350)', () => {
     // ≈ 13.5k with lanes (task 474), the unready action (task 542), wait_owner (VM-113), add_task_attachments (VM-149:
     // controllers attach the owner's screenshots to tasks by path), push_run (VM-154: the runs group, ≈ 80),
     // get_run_activity (VM-240: is a run waiting for a wake-up or background task, ≈ 75), cancel_task's duplicate_of
-    // (VM-243, its own TaskCancelBody so the other task actions stay as they were).
-    expect(lean).toBeLessThan(13_900);
+    // (VM-243, its own TaskCancelBody so the other task actions stay as they were), the run inputs tools (VM-172,
+    // ≈ 14.1k) and the three pause point tools (VM-175, ≈ 400).
+    expect(lean).toBeLessThan(14_700);
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).
