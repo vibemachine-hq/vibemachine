@@ -179,6 +179,10 @@ describe('deploy target Docker policy (VM-230)', () => {
     const dev = { ...t, imageRepos: ['vibemachine:deploy-*', 'vibemachine-run:dev-*', 'registry:5000/app'] };
     expect(imageTagAllowed('vibemachine:deploy-abc', dev)).toBe(true);
     expect(imageTagAllowed('vibemachine:prod-abc', dev)).toBe(false);
+    // The CLI sends `docker tag` targets in Docker Hub's long form.
+    expect(imageTagAllowed('docker.io/library/vibemachine:deploy-abc', dev)).toBe(true);
+    expect(imageTagAllowed('docker.io/library/vibemachine:prod-abc', dev)).toBe(false);
+    expect(imageTagAllowed('docker.io/other/vibemachine:deploy-abc', dev)).toBe(false);
     expect(imageTagAllowed('vibemachine', dev)).toBe(false); // = vibemachine:latest
     expect(imageTagAllowed('vibemachine-run:dev-1', dev)).toBe(true);
     expect(imageTagAllowed('vibemachine-run:prod-1', dev)).toBe(false);

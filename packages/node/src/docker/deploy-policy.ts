@@ -215,12 +215,17 @@ export function checkVolumeCreate(body: Record<string, unknown>, t: DeployTarget
   }
 }
 
+/** Docker Hub's long form (`docker.io/library/x`, as the CLI sends `docker tag` targets) → the short one (`x`). */
+function shortRepo(repo: string): string {
+  return repo.replace(/^(?:docker\.io|index\.docker\.io)\//, '').replace(/^library\/(?=[^/]+$)/, '');
+}
+
 /** Splits an image reference into repository and tag (`latest` when it names none; null for ids and digests). */
 export function imageRefParts(ref: string): { repo: string; tag: string } | null {
   if (!ref || ref.includes('@') || /^(sha256:)?[0-9a-f]{12,64}$/.test(ref)) return null;
   const m = /^(.*?)(?::([^/:]+))?$/.exec(ref);
   if (!m?.[1]) return null;
-  return { repo: m[1], tag: m[2] ?? 'latest' };
+  return { repo: shortRepo(m[1]), tag: m[2] ?? 'latest' };
 }
 
 /**
@@ -233,8 +238,8 @@ export function imageTagAllowed(ref: string, t: DeployTarget): boolean {
   if (!parts) return false;
   return t.imageRepos.some((entry) => {
     const star = /^(.*):([^/:]*)\*$/.exec(entry);
-    if (!star) return entry === parts.repo;
-    return star[1] === parts.repo && parts.tag.startsWith(star[2]!);
+    if (!star) return shortRepo(entry) === parts.repo;
+    return shortRepo(star[1]!) === parts.repo && parts.tag.startsWith(star[2]!);
   });
 }
 

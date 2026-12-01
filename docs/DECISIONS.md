@@ -1724,3 +1724,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   project's run tools like a workspace terminal (Nix profiles), so `docker-client` in the project's packages provides
   both, pinned like every other Nix package. `vibem env set` now keeps deploy fields that are not given (before, a new
   `--command` dropped timeout and memory), so `--target` can change alone.
+- **2026-12-01 — The dev instance deploys from a job with classic builds and tag-scoped images (task VM-232).**
+  Forwarding BuildKit through the deploy proxy would mean proxying its gRPC session API, where build options such as
+  the host network cannot be checked without parsing protobuf; instead deploy containers keep the classic builder and
+  build from generated classic copies of the Dockerfiles (`scripts/lib/classic-dockerfile.sh`). The BuildKit files
+  stay the source (hand deploys keep their pnpm cache mount); the copy drops only what is a speed-up (cache mounts) or
+  has an exact equivalent (`COPY --chmod` → `RUN chmod`) and fails on anything else rather than build something
+  different. Images were "shared" in VM-230: any deploy could tag or build onto any name, so a dev deploy could
+  overwrite `vibemachine:prod-<sha>`, the image prod rolls back to. Builds, tags and removals now stay within the
+  target's `image_repos`, which takes `repo:prefix*` (dev: `vibemachine:deploy-*`, `vibemachine-run:dev-*`). The proxy
+  still protects against mistakes, not against the deployed build: dev's master gets the host Docker socket by design,
+  so the trust boundary for dev deploys stays the owner's target file plus the deploy gate (`--gate approval`).

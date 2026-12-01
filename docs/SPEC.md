@@ -1958,7 +1958,9 @@ to the project's `com.docker.compose.project` label; containers, networks and vo
 found"; creates must carry the project label and a `<project>-` name, a memory limit, host ports from `ports`, bind
 sources from `binds` (or below), volumes named `<project>_*` or listed; no exec/attach, prune, network connect,
 privileged, capabilities, devices or host namespaces; images: legacy build (never on the host network), pull,
-inspect, tag; `rmi` only for tags of `image_repos`. Nothing is labelled or removed at the end (what a deploy starts
+inspect; build `-t`, `tag` and `rmi` only onto tags of `image_repos` — an entry is a repository (every tag) or
+`<repository>:<tag prefix>*` (VM-232: dev's `vibemachine:deploy-*` never reaches prod's `vibemachine:prod-*`; Docker
+Hub's long form `docker.io/library/x` counts as `x`). Nothing is labelled or removed at the end (what a deploy starts
 keeps running). Limit: a target that binds the Docker socket (a VibeMachine dev instance needs it) hands the
 deployed service host Docker by design; the boundary is the owner's target file and the deploy gate.
 *Environments on deploy targets (VM-231):* an environment's `deploy.target` names a node deploy target (`vibem env
@@ -1973,7 +1975,14 @@ the container ended (also when it failed to start). The container gets it as `/v
 overriding those), `VIBEM_DEPLOY_TARGET`, and the project's run tools like a workspace terminal (data-dir tools, Nix
 profiles, vibem CLI, caches): the docker CLI and compose come from the project's Nix package `docker-client` (the run
 image ships no Docker client). Only the Docker runtime offers targets. Without a target a deployment runs on any ready
-node and sees no Docker. The dev instance end to end: VM-232.
+node and sees no Docker.
+*The dev instance from a job (VM-232):* the proxy forwards no BuildKit sessions, and the classic builder refuses
+`RUN --mount` and `COPY --chmod`, so a deploy script builds from classic copies of the Dockerfiles
+(`scripts/lib/classic-dockerfile.sh`: cache mounts dropped, `COPY --chmod` → `COPY` + `RUN chmod` as root, other
+BuildKit-only syntax refused) — `docker-compose.yml` takes `VIBEM_DOCKERFILE`, `run-image.sh` `RUN_IMAGE_DOCKERFILE`.
+One-off containers run detached (`compose_host_chown_data`: `compose run -d`, wait, logs, rm), since attach is
+refused. Host-specific values (the instance's URL as containers reach it, the node data dir's host path) come from
+the target's `env`: inside the container 127.0.0.1 and `hostname -I` are the container's.
 
 ### 17.13 Integration strategy
 Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) or `pull_request` (open a PR in the git

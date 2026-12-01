@@ -578,7 +578,9 @@ the owner's approve queues it, anything else → `rejected`. With `deploy.target
 node of protocol ≥ 31 whose hello lists the target (`capabilities.deploy_targets`, from the owner's
 `deploy-targets.json` on that node); none → `failed` with "no connected node has the deploy target <name> (ready nodes:
 …)". The node gives that container the target's scoped Docker socket (`DOCKER_HOST`, `DOCKER_BUILDKIT=0`), the
-target's env, `VIBEM_DEPLOY_TARGET` and the project's tools (docker CLI + compose from the Nix package `docker-client`).
+target's env, `VIBEM_DEPLOY_TARGET` and the project's tools (docker CLI + compose from the Nix package `docker-client`). Builds, `docker
+tag` and `rmi` reach only the target's `image_repos` tags (`repo` or `repo:prefix*`, VM-232); builds use the classic
+builder.
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects/:id/environments + list conventions (filter `name`) | O C | `vibem env ls [-p p]`, `vibem env show <name> [-p p]` |
