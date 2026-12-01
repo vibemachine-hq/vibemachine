@@ -51,7 +51,14 @@ import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
 import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
-import { Deployment, DeployRequest, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
+import {
+  Deployment,
+  DeployRequest,
+  Environment,
+  EnvironmentCreate,
+  EnvironmentPatch,
+  RollbackRequest,
+} from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
 import {
@@ -2460,6 +2467,20 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: z.object({ id: Ulid }),
     body: DeployRequest,
+    response: Deployment,
+    status: 202,
+  },
+  rollbackEnvironment: {
+    method: 'POST',
+    path: '/environments/:id/rollback',
+    summary:
+      'Roll back (VM-256): re-deploy a succeeded deployment of the environment (`to`, default the one before the newest ' +
+      'succeeded) with its commits and the environment version it ran with; the gate applies. 409 `no_rollback_target` ' +
+      'when there is none, `deployment_active` while another deployment is pending, queued or running',
+    tags: ['environments'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    body: RollbackRequest,
     response: Deployment,
     status: 202,
   },

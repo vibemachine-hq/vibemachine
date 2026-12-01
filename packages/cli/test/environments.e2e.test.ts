@@ -94,6 +94,40 @@ describe('vibem env / deploy', () => {
     expect((await run(['deploy', 'live', '--deployment', d.id])).err.join('\n')).toMatch(/recorded no commits/);
   });
 
+  it('rollback restores an earlier succeeded deployment; nothing earlier is a clear error (VM-256)', async () => {
+    m.db.repos.projects.create({ slug: 'rb', name: 'Rb' });
+    const run = (argv: string[]) => vibem([...argv, '-p', 'rb'], null);
+    expect((await run(['env', 'add', 'dev', '--command', 'x', '--gate', 'approval'])).code).toBe(0);
+    const env = m.db.repos.environments.list(m.db.repos.projects.resolve('rb')!.id)[0]!;
+    const none = await run(['rollback', 'dev']);
+    expect(none.code).not.toBe(0);
+    expect(none.err.join('\n')).toMatch(/dev has no earlier succeeded deployment to roll back to \(none\)/);
+    // Two succeeded deployments (as the job would leave them).
+    const done = [1, 2].map((i) => {
+      const d = m.db.repos.environments.createDeployment({
+        project_id: env.project_id,
+        environment_id: env.id,
+        environment: 'dev',
+        status: 'queued',
+        triggered_by: 'owner',
+      });
+      return m.db.repos.environments.updateDeployment(d.id, {
+        status: 'succeeded',
+        commits: { app: String(i).repeat(40) },
+        environment_version: 1,
+      })!;
+    });
+    const back = await run(['rollback', 'dev']);
+    expect(back.code, back.err.join('\n')).toBe(0);
+    expect(back.out[0]).toMatch(new RegExp(`rollback \\S+ to ${done[0]!.id} waits for approval`));
+    expect((await run(['deployment', 'ls'])).out.join('\n')).toMatch(new RegExp(`rollback:${done[0]!.id}`));
+    // Its versions by name.
+    expect((await run(['env', 'set', 'dev', '--url', 'http://dev.example'])).code).toBe(0);
+    const hist = await run(['history', 'environment', 'dev']);
+    expect(hist.code, hist.err.join('\n')).toBe(0);
+    expect(hist.out.join('\n')).toMatch(/2\s+update[\s\S]*1\s+create/);
+  });
+
   it('--target names a node deploy target; set changes or clears it and keeps the rest (VM-231)', async () => {
     m.db.repos.projects.create({ slug: 'deck', name: 'Deck' });
     const run = (argv: string[]) => vibem([...argv, '-p', 'deck'], null);

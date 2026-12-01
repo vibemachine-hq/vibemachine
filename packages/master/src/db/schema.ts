@@ -965,6 +965,10 @@ export const deployments = sqliteTable(
     /** What was asked for (VM-255); null = the merge branch heads. */
     source: json<DeploySource>('source'),
     commits: json<Record<string, string>>('commits').notNull(),
+    /** The environment version it ran with (VM-256). */
+    environment_version: integer('environment_version'),
+    /** A rollback: the deployment it restores (VM-256). */
+    rollback_of: text('rollback_of'),
     triggered_by: text('triggered_by').notNull(),
     job_id: text('job_id'),
     inbox_item_id: text('inbox_item_id'),

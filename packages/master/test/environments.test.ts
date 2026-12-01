@@ -406,6 +406,115 @@ describe('deploy a chosen source (VM-255)', () => {
   });
 });
 
+describe('rollback (VM-256)', () => {
+  function rollbackHarness() {
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const ran: { command: string; checkout?: unknown }[] = [];
+    let n = 0;
+    const asked: { title: string; context: string }[] = [];
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: `01JJOB${String(++n).padStart(20, '0')}` } as Job, created: true }) },
+      executor: {
+        execute: (_ctx, params) => {
+          ran.push({ command: params.command, ...(params.checkout ? { checkout: params.checkout } : {}) });
+          return Promise.resolve({ commits: { app: `${'c'.repeat(39)}${ran.length}` } });
+        },
+      },
+      askApproval: (a) => {
+        asked.push(a);
+        return '01JITEM0000000000000000001';
+      },
+      reportFailure: () => undefined,
+    });
+    const logs: string[] = [];
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: d.job_id } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: (l: string) => logs.push(l),
+      } as unknown as JobContext);
+    const env = service.create('shop', { name: 'dev', deploy: { kind: 'script', command: 'deploy v1' } }, 'owner');
+    return { project, service, ran, asked, logs, run, env };
+  }
+
+  it('restores the deployment before the current one: its commits with the environment version it ran with', async () => {
+    const h = rollbackHarness();
+    const first = h.service.deploy(h.env.id, 'owner');
+    await h.run(first);
+    h.service.patch(h.env.id, { deploy: { kind: 'script', command: 'deploy v2' } }, undefined, 'owner');
+    const second = h.service.deploy(h.env.id, 'owner');
+    await h.run(second);
+    expect(h.service.deployment(first.id).environment_version).toBe(1);
+    expect(h.service.deployment(second.id).environment_version).toBe(2);
+    const back = h.service.rollback(h.env.id, 'owner');
+    expect(back).toMatchObject({ rollback_of: first.id, source: { deployment: first.id }, environment_version: 1 });
+    await h.run(back);
+    expect(h.ran.at(-1)).toEqual({
+      command: 'deploy v1',
+      checkout: { commits: h.service.deployment(first.id).commits },
+    });
+    expect(h.service.deployment(back.id)).toMatchObject({ status: 'succeeded', environment_version: 1 });
+    expect(h.logs).toContain(`rollback to deployment ${first.id} with environment version 1`);
+    // The environment itself is unchanged; the history keeps both versions.
+    expect(h.service.get(h.env.id).deploy.command).toBe('deploy v2');
+    expect(db.repos.history.list('environment', h.env.id).map((r) => [r.version, r.op])).toEqual([
+      [2, 'update'],
+      [1, 'create'],
+    ]);
+    // Rolled back once, the default target is again the one before the newest succeeded (now: second).
+    expect(h.service.rollback(h.env.id, 'owner').rollback_of).toBe(second.id);
+  });
+
+  it('--to a succeeded deployment of the environment; refused otherwise, and with nothing earlier', async () => {
+    const h = rollbackHarness();
+    expect(() => h.service.rollback(h.env.id, 'owner')).toThrow(
+      'dev has no earlier succeeded deployment to roll back to (none)',
+    );
+    const first = h.service.deploy(h.env.id, 'owner');
+    await h.run(first);
+    expect(() => h.service.rollback(h.env.id, 'owner')).toThrow(/\(only the current one\)/);
+    const again = h.service.rollback(h.env.id, 'owner', first.id);
+    expect(again.rollback_of).toBe(first.id);
+    await h.run(again);
+    const other = h.service.create('shop', { name: 'prod', deploy: { kind: 'script', command: 'x' } }, 'owner');
+    expect(() => h.service.rollback(other.id, 'owner', first.id)).toThrow(
+      `deployment ${first.id} is not a deployment of prod`,
+    );
+    db.repos.environments.updateDeployment(again.id, { status: 'failed' });
+    expect(() => h.service.rollback(h.env.id, 'owner', again.id)).toThrow(/did not succeed \(failed\)/);
+  });
+
+  it('a target from before environment versions runs with the current settings and says so', async () => {
+    const h = rollbackHarness();
+    const old = h.service.deploy(h.env.id, 'owner');
+    await h.run(old);
+    db.repos.environments.updateDeployment(old.id, { environment_version: null });
+    await h.run(h.service.deploy(h.env.id, 'owner'));
+    const back = h.service.rollback(h.env.id, 'owner');
+    expect(back.environment_version).toBeNull();
+    await h.run(back);
+    expect(h.logs).toContain('the restored deployment recorded no environment version: current settings');
+  });
+
+  it('the gate applies: a gated environment asks first, naming what it restores', async () => {
+    const h = rollbackHarness();
+    const prod = h.service.create('shop', { name: 'prod', deploy: { kind: 'script', command: 'p' } }, 'owner');
+    for (let i = 0; i < 2; i++) await h.run(h.service.deploy(prod.id, 'owner'));
+    const target = h.service.deployments('shop').filter((d) => d.environment === 'prod')[1]!;
+    h.service.patch(prod.id, { gate: 'approval' }, undefined, 'owner');
+    const back = h.service.rollback(prod.id, 'controller:x');
+    expect(back.status).toBe('pending_approval');
+    expect(h.asked[0]!.title).toBe('Roll back shop in prod?');
+    expect(h.asked[0]!.context).toContain(
+      `Approve to roll back to deployment ${target.id}: its commits with environment version 1`,
+    );
+  });
+});
+
 describe('renaming an environment (task VM-103)', () => {
   it("moves the project's deploy rules and schedules along; the old name still deploys until it is taken", () => {
     const h = harness();
@@ -532,6 +641,17 @@ describe('environments API (task 160)', () => {
       version: 2,
     });
 
+    // Environments have entity history (VM-256): versions listed, a revert restores the URL as a new version.
+    const versions = (await api('GET', `/history?entity=environment&id=${env.id}`)).json().items as {
+      version: number;
+    }[];
+    expect(versions.map((v) => v.version)).toEqual([2, 1]);
+    const reverted = await api('POST', '/history/revert', { entity: 'environment', id: env.id, version: 1 });
+    expect(reverted.statusCode, reverted.body).toBe(200);
+    expect((await api('GET', `/projects/shop/environments`)).json().items[0]).toMatchObject({
+      url: 'https://shop.example',
+      version: 3,
+    });
     // A malformed source is a 400 before anything is created (VM-255).
     const bad = await api('POST', `/environments/${env.id}/deploy`, { source: { tag: 'v1', branch: 'main' } });
     expect(bad.statusCode, bad.body).toBe(400);

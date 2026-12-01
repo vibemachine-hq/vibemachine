@@ -4,7 +4,7 @@ import { JsonObject, NonEmptyString, Timestamp, Version } from './common.js';
 import { listQuery } from '../api/list.js';
 import { named } from './registry.js';
 
-export const HISTORY_ENTITIES = ['task', 'project', 'milestone', 'config', 'skill'] as const;
+export const HISTORY_ENTITIES = ['task', 'project', 'milestone', 'config', 'skill', 'environment'] as const;
 export const HistoryEntity = named('HistoryEntity', z.enum(HISTORY_ENTITIES));
 export type HistoryEntity = z.infer<typeof HistoryEntity>;
 

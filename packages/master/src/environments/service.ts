@@ -53,7 +53,7 @@ export interface DeployExecutor {
 
 export interface DeploymentServiceDeps {
   repos: Pick<Repositories, 'environments' | 'projects'> &
-    Partial<Pick<Repositories, 'automations' | 'schedules' | 'events' | 'repos'>>;
+    Partial<Pick<Repositories, 'automations' | 'schedules' | 'events' | 'repos' | 'history'>>;
   /** One SQLite transaction for a rename and the references it moves (default: runs `fn` as is). */
   transaction?: <T>(fn: () => T) => T;
   jobs: Pick<JobService, 'enqueue'>;
@@ -251,6 +251,55 @@ export class DeploymentService {
   deploy(environmentId: string, actor: string, source?: DeploySource): Deployment {
     const env = this.get(environmentId);
     if (source) this.checkoutOf(env.project_id, source);
+    return this.start(env, actor, { source: source ?? null });
+  }
+
+  /**
+   * Rolls an environment back (VM-256): a new deployment of `to` (a succeeded deployment of this environment; default
+   * the newest succeeded one before the newest succeeded one) with its commits and the environment version it ran
+   * with. The environment's gate applies. 409 `no_rollback_target` when there is none.
+   */
+  rollback(environmentId: string, actor: string, to?: string): Deployment {
+    const env = this.get(environmentId);
+    let target: Deployment | undefined;
+    if (to) {
+      target = this.deps.repos.environments.deployment(to);
+      if (!target || target.environment_id !== env.id) {
+        throw HttpError.notFound(`deployment ${to} is not a deployment of ${env.name}`);
+      }
+      if (target.status !== 'succeeded' || !Object.keys(target.commits).length) {
+        throw HttpError.conflict(
+          `deployment ${to} did not succeed (${target.status}): only a succeeded one is restored`,
+          {
+            reason: 'no_rollback_target',
+          },
+        );
+      }
+    } else {
+      const done = this.deps.repos.environments
+        .deployments({ environment_id: env.id, status: ['succeeded'] })
+        .filter((d) => Object.keys(d.commits).length);
+      target = done[1];
+      if (!target) {
+        throw HttpError.conflict(
+          `${env.name} has no earlier succeeded deployment to roll back to (${done.length ? 'only the current one' : 'none'})`,
+          { reason: 'no_rollback_target' },
+        );
+      }
+    }
+    return this.start(env, actor, {
+      source: { deployment: target.id },
+      rollback_of: target.id,
+      environment_version: target.environment_version,
+    });
+  }
+
+  /** Records a deployment and queues it, or asks for approval first (gated environments). */
+  private start(
+    env: Environment,
+    actor: string,
+    what: { source: DeploySource | null; rollback_of?: string; environment_version?: number | null },
+  ): Deployment {
     const busy = this.deps.repos.environments.deployments({ environment_id: env.id, status: ACTIVE })[0];
     if (busy) {
       throw HttpError.conflict(`environment ${env.name} has a deployment ${busy.status.replace('_', ' ')}`, {
@@ -265,17 +314,25 @@ export class DeploymentService {
       environment: env.name,
       status: env.gate === 'approval' ? 'pending_approval' : 'queued',
       triggered_by: actor,
-      source: source ?? null,
+      source: what.source,
+      ...(what.rollback_of
+        ? { rollback_of: what.rollback_of, environment_version: what.environment_version ?? null }
+        : {}),
     });
     if (env.gate === 'approval') {
+      const rollback = what.rollback_of
+        ? `Approve to roll back to deployment ${what.rollback_of}: its commits` +
+          `${what.environment_version ? ` with environment version ${what.environment_version}` : ''}; reject to cancel. `
+        : `Approve to deploy ${describeSource(what.source)}; reject to cancel. `;
       const itemId = this.deps.askApproval({
         project_id: env.project_id,
-        title: `Deploy ${project.slug} to ${env.name}?`,
+        title: `${what.rollback_of ? 'Roll back' : 'Deploy'} ${project.slug} ${what.rollback_of ? 'in' : 'to'} ${env.name}?`,
         context:
-          `${actor} asks to deploy ${project.slug} to the gated environment \`${env.name}\`` +
+          `${actor} asks to ${what.rollback_of ? 'roll back' : 'deploy'} ${project.slug} ${what.rollback_of ? 'in' : 'to'} ` +
+          `the gated environment \`${env.name}\`` +
           `${env.url ? ` (${env.url})` : ''}: \`${env.deploy.command}\` in a fresh checkout of the project's repos` +
           `${env.deploy.target ? ` on a node with deploy target \`${env.deploy.target}\`` : ''}. ` +
-          `Approve to deploy ${describeSource(source)}; reject to cancel. ` +
+          rollback +
           `(deployment ${d.id})`,
       });
       d = this.deps.repos.environments.updateDeployment(d.id, { inbox_item_id: itemId })!;
@@ -283,6 +340,28 @@ export class DeploymentService {
       return d;
     }
     return this.enqueue(d, actor);
+  }
+
+  /**
+   * The environment a deployment runs with (VM-256): a rollback's recorded version from the entity history (url, gate,
+   * deploy action, health of then; identity of now), else the current one. Null `note` = as recorded.
+   */
+  private settingsFor(d: Deployment, current: Environment): { env: Environment; note?: string } {
+    if (!d.rollback_of) return { env: current };
+    if (!d.environment_version) {
+      return { env: current, note: 'the restored deployment recorded no environment version: current settings' };
+    }
+    const rec = this.deps.repos.history?.get('environment', current.id, d.environment_version);
+    if (!rec || rec.op === 'delete') {
+      return {
+        env: current,
+        note: `environment version ${d.environment_version} is not in the history: current settings`,
+      };
+    }
+    const then = rec.data as unknown as Environment;
+    return {
+      env: { ...current, url: then.url, gate: then.gate, deploy: then.deploy, health: then.health },
+    };
   }
 
   /** What the node checks out for a source (VM-255); a source that cannot be deployed is an HTTP error. */
@@ -366,9 +445,22 @@ export class DeploymentService {
         fail('the environment was removed');
         throw new Error('the environment was removed');
       }
-      this.deps.repos.environments.updateDeployment(d.id, { status: 'running', started_at: this.iso() });
+      const { env: run, note } = this.settingsFor(d, env);
+      this.deps.repos.environments.updateDeployment(d.id, {
+        status: 'running',
+        started_at: this.iso(),
+        // What it ran with (VM-256): a rollback keeps its target's version.
+        ...(d.rollback_of ? {} : { environment_version: env.version }),
+      });
       try {
         if (!this.deps.executor) throw new Error('this master cannot run deploy actions (no nodes)');
+        if (d.rollback_of) {
+          ctx.log(
+            `rollback to deployment ${d.rollback_of}` +
+              `${d.environment_version && !note ? ` with environment version ${d.environment_version}` : ''}`,
+          );
+        }
+        if (note) ctx.log(note);
         // A source still has to hold (e.g. the deployment it re-deploys went with its environment meanwhile).
         const checkout = d.source ? this.checkoutOf(d.project_id, d.source) : undefined;
         if (d.source) ctx.log(`source: ${describeSource(d.source)}`);
@@ -376,17 +468,17 @@ export class DeploymentService {
           ctx,
           {
             project_id: d.project_id,
-            command: env.deploy.command,
-            timeout_s: (env.deploy.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES) * 60,
-            memory_mb: env.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
+            command: run.deploy.command,
+            timeout_s: (run.deploy.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES) * 60,
+            memory_mb: run.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
             // A node deploy target (task VM-231): only a node that declares it runs the deployment.
-            ...(env.deploy.target ? { deploy_target: env.deploy.target } : {}),
+            ...(run.deploy.target ? { deploy_target: run.deploy.target } : {}),
             ...(checkout ? { checkout } : {}),
           },
           'deployments',
         );
         this.deps.repos.environments.updateDeployment(d.id, { commits: res.commits });
-        if (env.health) await this.healthCheck(ctx, env.health);
+        if (run.health) await this.healthCheck(ctx, run.health);
         const done = this.deps.repos.environments.updateDeployment(d.id, {
           status: 'succeeded',
           ended_at: this.iso(),

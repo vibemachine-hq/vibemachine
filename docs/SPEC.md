@@ -1951,7 +1951,11 @@ others their merge branch; none → failed), `{commit {repo: sha}}` (named repos
 `{deployment: id}` (exactly the commits a previous deployment of the project recorded: re-deploy, rollback,
 promotion); the deployment stores it as `source` (null = the merge branch heads) next to the `commits` it checked out.
 The node checks out the commits itself (`script.run.checkout`, protocol 32; tags fetched by name, an unknown full
-commit id fetched once). Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
+commit id fetched once). *Rollback (VM-256):* every environment version is kept in the entity history (§17.18) and a
+deployment records the version it ran with (`environment_version`); `POST /environments/:id/rollback {to?}` (`vibem
+rollback`) re-deploys a succeeded deployment (default the one before the newest succeeded) — its commits with the
+deploy action and health check of its version — as a new deployment with `rollback_of`; the gate applies, secrets
+are current. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
 (409). "compose"/"systemd" deploys are commands (`docker compose up -d`, `systemctl restart …`); they need Docker or
 host access in the container (task 97/140). Project-page UI: task 405.
 *Node deploy targets (VM-110/VM-230):* the host's Docker reaches a deploy only through a target the owner declares

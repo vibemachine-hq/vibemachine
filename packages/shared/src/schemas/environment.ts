@@ -144,6 +144,18 @@ export const DeployRequest = named(
 );
 export type DeployRequest = z.infer<typeof DeployRequest>;
 
+/**
+ * Body of `POST /environments/:id/rollback` (VM-256): `to` = a succeeded deployment of the environment; default the
+ * newest succeeded one before the newest succeeded one (what runs now).
+ */
+export const RollbackRequest = named(
+  'RollbackRequest',
+  z.object({
+    to: Ulid.optional(),
+  }),
+);
+export type RollbackRequest = z.infer<typeof RollbackRequest>;
+
 export const DEPLOYMENT_STATUSES = [
   'pending_approval',
   'queued',
@@ -168,6 +180,13 @@ export const Deployment = named(
     source: DeploySource.nullable(),
     /** Commit deployed per repo (what the checkout started from: the source, else the `merge_to` head). */
     commits: z.record(z.string(), z.string()),
+    /**
+     * The environment version it ran with (VM-256; entity history §17.18): set when the job starts; a rollback runs
+     * with its target's. Null before it ran (and for deployments older than VM-256).
+     */
+    environment_version: z.int().min(1).nullable(),
+    /** A rollback (VM-256): the deployment whose commits and environment version it restores. */
+    rollback_of: Ulid.nullable(),
     /** Who asked: `owner`, `controller:<project>`, `automation:<id>`. */
     triggered_by: z.string(),
     job_id: Ulid.nullable(),

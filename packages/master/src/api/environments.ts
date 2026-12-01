@@ -25,6 +25,9 @@ export function registerEnvironmentRoutes(api: FastifyInstance, deps: RegisterDe
   registerRoute(api, routes.deployEnvironment, deps, ({ params, body, principal }) =>
     service.deploy(params.id, actorOf(principal), body.source),
   );
+  registerRoute(api, routes.rollbackEnvironment, deps, ({ params, body, principal }) =>
+    service.rollback(params.id, actorOf(principal), body.to),
+  );
   registerRoute(api, routes.listDeployments, deps, ({ params, query, principal }) =>
     pageList(service.deployments(params.id), query, principal, {
       filters: filtersOf(routes.listDeployments),

@@ -388,7 +388,7 @@ function timeArg(ctx: Context, name: string): string | undefined {
   return t.toISOString();
 }
 
-const ENTITIES = ['task', 'project', 'milestone', 'config'] as const;
+const ENTITIES = ['task', 'project', 'milestone', 'config', 'environment'] as const;
 
 function entityArg(ctx: Context): HistoryEntity {
   const e = ctx.arg('entity') as string;
@@ -404,6 +404,13 @@ async function historyId(ctx: Context, entity: HistoryEntity): Promise<string> {
   if (entity === 'milestone' && MILESTONE_KEY.test(id)) {
     return (await ctx.call('getMilestone', { params: { id: ctx.project(), mid: id } })).id;
   }
+  // Environments by name in the project (VM-256): `vibem history environment dev`.
+  if (entity === 'environment' && !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(id)) {
+    const page = await ctx.call('listEnvironments', { params: { id: ctx.project() } });
+    const env = page.items.find((e) => e.name === id);
+    if (!env) throw new UsageError(`no environment ${id} in ${ctx.project()}`, ctx.command);
+    return env.id;
+  }
   return id;
 }
 
@@ -411,7 +418,10 @@ const historyArgs = [
   { name: 'entity', required: true },
   { name: 'id', required: true },
 ] as const;
-const historyProjectOpt = { ...projectOpt, description: 'project of a milestone key (default $VIBEM_PROJECT)' };
+const historyProjectOpt = {
+  ...projectOpt,
+  description: 'project of a milestone key or environment name (default $VIBEM_PROJECT)',
+};
 
 function versionArg(ctx: Context, name: string): number {
   const n = Number(ctx.arg(name));

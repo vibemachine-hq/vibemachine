@@ -39,9 +39,13 @@ const envLine = (e: Environment): string =>
     e.deploy.command,
   );
 
-/** A deployment's source in one word (VM-255): `heads`, `branch:x`, `tag:x`, `commit`, `redeploy:<id>`. */
-export function sourceLabel(source: DeploySource | null): string {
+/**
+ * A deployment's source in one word (VM-255): `heads`, `branch:x`, `tag:x`, `commit`, `redeploy:<id>`; a rollback
+ * (VM-256) `rollback:<id>`.
+ */
+export function sourceLabel(source: DeploySource | null, rollbackOf?: string | null): string {
   if (!source) return 'heads';
+  if ('deployment' in source && rollbackOf) return `rollback:${source.deployment}`;
   if ('branch' in source) return `branch:${source.branch}`;
   if ('tag' in source) return `tag:${source.tag}`;
   if ('commit' in source) return 'commit';
@@ -55,7 +59,7 @@ const deploymentLine = (d: Deployment): string =>
     d.status,
     d.created_at.replace('T', ' ').slice(0, 19),
     d.triggered_by,
-    sourceLabel(d.source ?? null),
+    sourceLabel(d.source ?? null, d.rollback_of),
     Object.entries(d.commits)
       .map(([repo, sha]) => `${repo}@${sha.slice(0, 8)}`)
       .join(' ') ||
@@ -192,7 +196,7 @@ export const environmentCommands: Command[] = [
           [
             'last deployment',
             last
-              ? `${last.status} ${last.created_at.slice(0, 19).replace('T', ' ')} (${sourceLabel(last.source ?? null)})`
+              ? `${last.status} ${last.created_at.slice(0, 19).replace('T', ' ')} (${sourceLabel(last.source ?? null, last.rollback_of)})`
               : '—',
           ],
           ['version', String(e.version)],
@@ -278,6 +282,31 @@ export const environmentCommands: Command[] = [
         d.status === 'pending_approval'
           ? `deployment ${d.id} waits for approval (inbox item ${d.inbox_item_id ?? '?'})`
           : `deployment ${d.id} queued (job ${d.job_id ?? '?'}; \`vibem job logs ${d.job_id ?? '<id>'}\`)`,
+      ]);
+    },
+  },
+  {
+    path: ['rollback'],
+    options: {
+      project: projectOpt,
+      to: {
+        type: 'string',
+        value: '<deployment id>',
+        description: 'the succeeded deployment to restore (default: the one before the newest succeeded)',
+      },
+    },
+    summary:
+      "roll an environment back: re-deploy a succeeded deployment's commits with the environment version it ran with",
+    args: [{ name: 'env', required: true }],
+    write: true,
+    async run(ctx) {
+      const env = await envByName(ctx, ctx.arg('env') as string);
+      const to = ctx.str('to');
+      const d = await ctx.call('rollbackEnvironment', { params: { id: env.id }, body: to ? { to } : {} });
+      ctx.print(d, () => [
+        d.status === 'pending_approval'
+          ? `rollback ${d.id} to ${d.rollback_of ?? '?'} waits for approval (inbox item ${d.inbox_item_id ?? '?'})`
+          : `rollback ${d.id} to ${d.rollback_of ?? '?'} queued (job ${d.job_id ?? '?'}; \`vibem job logs ${d.job_id ?? '<id>'}\`)`,
       ]);
     },
   },

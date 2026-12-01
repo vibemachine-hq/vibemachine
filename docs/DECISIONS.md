@@ -1743,3 +1743,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the same path. The node resolves refs because it already holds the mirrors and the credentials; the master checks
   only what it knows (repo names, the referenced deployment). `script.run.checkout` raised the protocol to 32 and a
   deployment with a source refuses older nodes: they would ignore the field and deploy the heads.
+- **2026-12-01 — Rollback re-deploys a succeeded deployment with the environment version it ran with (task VM-256).**
+  "Roll back" has to mean the code *and* how it was deployed (a changed deploy command or health check is often the
+  very thing being undone), so environments joined the entity history and deployments record their version when the
+  job starts (after a possible approval wait, i.e. what really ran). A rollback is a normal new deployment
+  (`source {deployment}`, `rollback_of`), so the gate, one-at-a-time and the history apply unchanged; the
+  environment itself is not reverted (that stays the history revert, which never restores the name because a rename
+  moves automations along). The default target is the succeeded deployment before the newest succeeded one (taken as
+  what runs now); after a failed deploy that left the old build running, `--to` names the last good one.
