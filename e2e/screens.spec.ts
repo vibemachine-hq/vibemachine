@@ -1182,6 +1182,86 @@ test('screen node detail', async ({ page }, info) => {
   await check(page, w, info, 'node-detail');
 });
 
+test('node detail: Node image card — disabled reason, build dialog with the 409, a running build (task VM-278)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  // The seeded node speaks protocol 27: the action is disabled with the reason.
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.locator('section', { hasText: 'Node image' }).filter({ hasText: 'Build node image on' });
+  await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
+  await expect(card.getByText(/speaks protocol 27; building needs 30 or newer/)).toBeVisible();
+  await expect(card.getByText('No build on this node yet.')).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-image-disabled');
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'node-image-disabled-card.png') });
+
+  // A current node (protocol 30, fresh heartbeat): enabled; the master refuses (not connected, no build context).
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      status: string;
+      last_heartbeat: { at: string; system: { vibem: { protocol: number } } };
+    };
+    n.status = 'ready';
+    n.last_heartbeat.at = new Date().toISOString();
+    n.last_heartbeat.system.vibem.protocol = 30;
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.reload();
+  await settle(page);
+  const build = card.getByRole('button', { name: 'Build node image on pi5-master' });
+  await expect(build).toBeEnabled();
+  await build.click();
+  const dialog = page.getByRole('dialog', { name: 'Build node image on pi5-master?' });
+  await expect(dialog.getByRole('checkbox')).toBeChecked();
+  await dialog.getByRole('button', { name: 'Start build' }).click();
+  await expect(dialog.locator('p.text-red')).toBeVisible();
+  await check(page, w, info, 'node-image-dialog-error');
+  await dialog.screenshot({ path: join(SHOTS, info.project.name, 'node-image-dialog-error-close.png') });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  // A running build of this node: progress, link to the job, the action waits.
+  const now = new Date().toISOString();
+  await page.route('**/api/v1/jobs?*', async (r) => {
+    if (!r.request().url().includes('node.image_build')) return r.fallback();
+    await r.fulfill({
+      json: {
+        items: [
+          {
+            id: '01JOB00000000000000IMGBLD',
+            kind: 'node.image_build',
+            status: 'running',
+            scope: 'node',
+            node_id: id,
+            progress: { percent: 42, message: '#9 [build 7/12] RUN pnpm --filter @vibem/web build — a long step name' },
+            error: null,
+            result: null,
+            created_at: now,
+            started_at: now,
+            ended_at: null,
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.reload();
+  await settle(page);
+  await expect(card.getByText('A build is running on this node.')).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Open job' })).toHaveAttribute(
+    'href',
+    '/jobs?job=01JOB00000000000000IMGBLD',
+  );
+  await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
+  await check(page, w, info, 'node-image-running');
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'node-image-running-card.png') });
+});
+
 test('node detail: devices — discovered list and the settings dialog (tasks 518, 521)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');

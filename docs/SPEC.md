@@ -2938,5 +2938,12 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   image, reason}, build_ms, push_ms, node_id, node_name, registry}`. Error codes from the node: `docker_unavailable`,
   `source_failed`, `build_failed`, `arch_mismatch`, `login_failed`, `push_failed`, `cancelled`. The node needs the
   `docker` CLI with BuildKit.
+  CLI and UI (task VM-278): `vibem node image build <node> [--manifest] [--no-push] [--wait] [--timeout s]` prints the
+  job id; the manifest is opt-in there (`manifest: false` unless `--manifest`); `--wait` follows the job (default 1 h)
+  and prints the image, digest and manifest. The node page has a **Node image** card: the latest `node.image_build` of
+  the node with a link to the job, and "Build node image on <node>" (a dialog; the manifest checkbox is on by default),
+  disabled with the reason in text when the node is offline, has not reported protocol 30+, has no reachable Docker or
+  a Docker before 18.09 (no BuildKit), or a build of it is running. Other refusals are the route's 409, shown in the
+  dialog.
 - Images going through the registry (VM-208), the node image per architecture (VM-207) and the cleanup job and usage
   (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).

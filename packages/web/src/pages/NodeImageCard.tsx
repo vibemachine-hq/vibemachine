@@ -60,7 +60,7 @@ function useLatestBuild(nodeId: string) {
     queryFn: async () =>
       ((
         await api.ops.listJobs({
-          query: { kind: NODE_IMAGE_BUILD_JOB, filter: { node_id: { eq: nodeId } }, limit: 1 } as never,
+          query: { filter: { kind: { eq: NODE_IMAGE_BUILD_JOB }, node_id: { eq: nodeId } }, limit: 1 } as never,
         })
       ).items[0] as Job | undefined) ?? null,
     // Follow a running build (job events refresh `['jobs', …]` as well).
@@ -178,7 +178,7 @@ export function NodeImageCard({ node: n }: { node: Node }) {
           <div className="flex flex-col gap-2">
             <p>
               The node downloads the master&apos;s build context, builds the image with BuildKit and pushes{' '}
-              <span className="break-all font-mono text-[12px]">vibemachine:&lt;version&gt;-{n.arch}</span> to the
+              <span className="break-words font-mono text-[12px]">vibemachine:&lt;version&gt;-{n.arch}</span> to the
               registry in Settings → Registry. A cold build takes tens of minutes on a small board; progress goes to the
               job log.
             </p>
