@@ -51,7 +51,7 @@ describe('bundled vibem CLI (task 227)', () => {
     expect(main).not.toMatch(/from ['"](zod|@vibem\/)/);
     expect(main).not.toContain('ZodError');
     // ~400 KB at task VM-95 (inbox mute, pause-point commands), ~451 KB at VM-206 (registry test, verify
-    // --no-browser); zod would add far more.
+    // --no-browser) and VM-274 (node rm, provision notes); zod would add far more.
     expect(main.length).toBeLessThan(500_000);
   });
 

@@ -721,6 +721,13 @@ export const NodeRunStartMessage = z.object({
      * `sha256` (the node keeps the last good hash per project). Docker runs never get it; older masters send none.
      */
     host_setup: z.object({ script: z.string().max(20_000), sha256: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
+    /**
+     * The owner's root setup script (config `host_root_setup`, task VM-35): system steps a host run's node runs as root
+     * first, once per node and `sha256` (whatever the run user). Docker runs never get it; older masters send none.
+     */
+    host_root_setup: z
+      .object({ script: z.string().max(20_000), sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+      .optional(),
     prompt: z.string().max(200_000),
     resume_session: z.string().max(200).nullable(),
     /**
@@ -1045,6 +1052,13 @@ export const NodeRunStepMessage = z.object({
   duration_ms: z.int().min(0).nullable().optional(),
   detail: z.string().max(500).nullable().optional(),
   output: z.string().max(RUN_LOG_OUTPUT_MAX).nullable().optional(),
+  /**
+   * The owner's root setup script ran on the node for this run (task VM-35): which version and how it ended. The
+   * master audits it as `run.root_setup`. Absent when nothing ran as root (already done on this node, or none).
+   */
+  root_setup: z
+    .object({ sha256: z.string().regex(/^[0-9a-f]{64}$/), ok: z.boolean(), exit_code: z.int().nullable() })
+    .optional(),
 });
 export type NodeRunStepMessage = z.infer<typeof NodeRunStepMessage>;
 /** First protocol with `run.step`. */

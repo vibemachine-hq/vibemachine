@@ -32,6 +32,16 @@ export function bootstrapLine(origin: string, path: string): string {
   return `curl -fsSL ${origin.replace(/^https:/i, 'http:')}${path} | sudo sh`;
 }
 
+/** The origin of the bootstrap line: the one the master picked (task VM-201), else the browser's. */
+export function lineOrigin(bootstrapUrl: string | undefined, browserOrigin: string): string {
+  if (!bootstrapUrl) return browserOrigin;
+  try {
+    return new URL(bootstrapUrl).origin;
+  } catch {
+    return browserOrigin;
+  }
+}
+
 /**
  * Why the bootstrap line will fail at the probe download (task VM-81): the address it uses is not in the master's
  * certificate (`cert_hosts`); null when it is (or the master did not say). `localhost` lines never reach a new machine.
@@ -152,7 +162,9 @@ function Autonomous({ onClose }: { onClose: () => void }) {
     },
   });
   const forceable = stuck ? (forceableOf(retry.error) ?? forceableOf(stuck.error ?? '')) : null;
-  const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
+  const browserOrigin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
+  // The master picks the address (task VM-201): the browser's own unless that is loopback (e.g. an SSH tunnel).
+  const origin = lineOrigin(created?.bootstrap_url, browserOrigin);
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] text-tx2">
@@ -195,6 +207,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
         ) : (
           <>
             <CommandBlock text={bootstrapLine(origin, created.bootstrap_path)} label="bootstrap line" />
+            {created.bootstrap_warning ? <Note tone="yellow">{created.bootstrap_warning}</Note> : null}
             {certWarning(origin, created.cert_hosts) ? (
               <Note tone="red">{certWarning(origin, created.cert_hosts)}</Note>
             ) : null}
@@ -271,12 +284,15 @@ function Autonomous({ onClose }: { onClose: () => void }) {
 }
 
 function Manual() {
+  const qc = useQueryClient();
   const [name, setName] = useState('');
   const create = useMutation({
     mutationFn: () =>
       api.ops.createNodeJoinToken({
         body: name.trim() ? { name: name.trim() } : {},
       }) as Promise<NodeJoinTokenCreated>,
+    // The Nodes page lists unused join tokens (task VM-186).
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['tokens'] }),
   });
   const created = create.data;
   const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;

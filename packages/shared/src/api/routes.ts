@@ -3030,6 +3030,17 @@ export const routes = defineRoutes({
     response: Node,
     status: 201,
   },
+  deleteNode: {
+    method: 'DELETE',
+    path: '/nodes/:id',
+    summary:
+      'Remove a joined node (task VM-274): its token is revoked and its record deleted; the machine keeps its data',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    destructive: true,
+    params: NodeParams,
+    response: z.object({ id: z.string(), name: z.string(), removed: z.literal(true) }),
+  },
   removeNodeMount: {
     method: 'DELETE',
     path: '/nodes/:id/mounts/:mount',

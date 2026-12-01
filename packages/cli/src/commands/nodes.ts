@@ -583,6 +583,33 @@ export const nodeCommands: Command[] = [
     },
   },
   {
+    path: ['node', 'rm'],
+    summary:
+      'remove a joined node (its token is revoked, its record deleted; the machine keeps its data); without --confirm-name only says what happens',
+    args: [{ name: 'node', required: true }],
+    options: {
+      'confirm-name': { type: 'string', value: '<name>', description: 'type the node name to remove it' },
+    },
+    write: true,
+    async run(ctx) {
+      const ref = ctx.arg('node') as string;
+      const node = await ctx.call('getNode', { params: { id: ref } });
+      const typed = ctx.str('confirm-name');
+      if (typed !== node.name) {
+        if (typed !== undefined) throw new UsageError(`--confirm-name must be ${node.name}`, ctx.command);
+        ctx.print({ id: node.id, name: node.name, removed: false }, () => [
+          `would remove node ${node.name} (${node.id}): its token is revoked and its record deleted;`,
+          'runs keep their history, its devices, mounts and settings go; the machine keeps its data and the node',
+          'process (stop it there, e.g. docker compose -p vibem-node down); joining again creates a new node.',
+          `to remove it: vibem node rm ${ref} --confirm-name ${node.name}`,
+        ]);
+        return;
+      }
+      const res = await ctx.call('deleteNode', { params: { id: node.id } });
+      ctx.print(res, () => [`node ${res.name} removed (its data stays on the machine)`]);
+    },
+  },
+  {
     path: ['node', 'provision'],
     summary: 'create a one-time bootstrap line for a new machine (autonomous add node, 1 h, single use)',
     options: {
@@ -597,11 +624,15 @@ export const nodeCommands: Command[] = [
           ...(ttl !== undefined ? { expires_in_s: ttl } : {}),
         },
       });
-      // The script is fetched over plain HTTP from the master's address; everything after it is pinned to the CA.
-      const origin = new URL(ctx.settings.api).origin.replace(/^https:/i, 'http:');
+      // The script is fetched over plain HTTP; everything after it is pinned to the CA. The master picks an address
+      // another machine can reach (task VM-201: this CLI often talks to it over loopback); older masters: ours.
+      const url =
+        created.bootstrap_url ??
+        `${new URL(ctx.settings.api).origin.replace(/^https:/i, 'http:')}${created.bootstrap_path}`;
       ctx.print(created, () => [
         line(created.id, `"${created.name}" expires ${created.expires_at}`),
-        `on the new machine (Linux with systemd, arm64/amd64): curl -fsSL ${origin}${created.bootstrap_path} | sudo sh`,
+        `on the new machine (Linux with systemd, arm64/amd64): curl -fsSL ${url} | sudo sh`,
+        ...(created.bootstrap_warning ? [`note: ${created.bootstrap_warning}`] : []),
         `it checks the master CA ${created.ca_fingerprint} and installs the provisioning probe`,
       ]);
     },

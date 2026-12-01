@@ -6,7 +6,7 @@
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
 import { checkNodeMounts } from './node-mounts.js';
-import type { HostSetups } from './host/setup.js';
+import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import {
   managedLabels,
@@ -37,6 +37,7 @@ import {
   type ScriptRunResult,
   runPressureLimits,
 } from '@vibem/shared';
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
@@ -1567,7 +1568,11 @@ export class RunExecutor {
     const mask = (text: string) =>
       secretValues.reduce((t, v) => (v.length >= 6 ? t.split(v).join('***') : t), text).slice(-RUN_LOG_OUTPUT_MAX);
     let open: { step: RunLogStep; at: number } | null = null;
-    const report = (step: RunLogStep, state: RunLogState, extra: { detail?: string; output?: string; ms?: number }) =>
+    const report = (
+      step: RunLogStep,
+      state: RunLogState,
+      extra: { detail?: string; output?: string; ms?: number; root_setup?: NodeRunStepMessage['root_setup'] },
+    ) =>
       channel.reportRun({
         type: 'run.step',
         run_id: run.id,
@@ -1577,12 +1582,16 @@ export class RunExecutor {
         ...(extra.ms !== undefined ? { duration_ms: Math.max(0, Math.round(extra.ms)) } : {}),
         ...(extra.detail ? { detail: mask(extra.detail).slice(0, 500) } : {}),
         ...(extra.output ? { output: mask(extra.output) } : {}),
+        ...(extra.root_setup ? { root_setup: extra.root_setup } : {}),
       });
     const begin = (step: RunLogStep, detail?: string) => {
       open = { step, at: this.now() };
       report(step, 'started', detail ? { detail } : {});
     };
-    const done = (state: RunLogState = 'ok', extra: { detail?: string; output?: string } = {}) => {
+    const done = (
+      state: RunLogState = 'ok',
+      extra: { detail?: string; output?: string; root_setup?: NodeRunStepMessage['root_setup'] } = {},
+    ) => {
       const o = open as { step: RunLogStep; at: number } | null;
       if (!o) return;
       open = null;
@@ -1922,24 +1931,53 @@ export class RunExecutor {
         user: entry.host && !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : ws.user,
         ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
       };
-      // The project's host setup script (task VM-33): once per node and script hash, before the first host run.
-      if (entry.host && run.host_setup && this.opts.hostSetups) {
-        begin('tools', `host setup script ${run.host_setup.sha256.slice(0, 12)}`);
-        const setup = await this.opts.hostSetups.ensure(run.project_id, run.host_setup, runtime, spec);
-        if (!setup.ok) {
-          done('failed', { detail: `exit ${setup.exitCode ?? '?'}`, ...(setup.tail ? { output: setup.tail } : {}) });
-          exit = {
-            ...exit,
-            outcome: 'failed',
-            reason: `host setup script failed (exit ${setup.exitCode ?? '?'}): ${(setup.tail ?? '').slice(-1500)}`,
-          };
+      // Host setup scripts (tasks VM-33, VM-35), once per node and script hash before the session: the owner's root
+      // setup as root, the owner's host_setup and the repo's .vibemachine/setup.sh as the run user.
+      if (entry.host && this.opts.hostSetups) {
+        const setups = this.opts.hostSetups;
+        const repoScript = await readRepoSetup(ws.dir);
+        const steps: { kind: HostSetupKind; label: string; setup: { script: string; sha256: string } | undefined }[] = [
+          { kind: 'root', label: 'host root setup script', setup: run.host_root_setup },
+          { kind: 'config', label: 'host setup script', setup: run.host_setup },
+          {
+            kind: 'repo',
+            label: REPO_SETUP_FILE,
+            setup: repoScript?.trim()
+              ? { script: repoScript, sha256: createHash('sha256').update(repoScript).digest('hex') }
+              : undefined,
+          },
+        ];
+        let failed: string | null = null;
+        for (const { kind, label, setup: script } of steps) {
+          if (!script) continue;
+          const as = kind === 'root' || run.as_root ? 'as root' : 'as the run user';
+          begin('tools', `${label} ${script.sha256.slice(0, 12)} (${as})`);
+          const setup = await setups.ensure(run.project_id, script, runtime, spec, kind);
+          // The root setup is audited by the master whenever it actually ran (task VM-35).
+          const audit =
+            kind === 'root' && setup.ran
+              ? { root_setup: { sha256: script.sha256, ok: setup.ok, exit_code: setup.exitCode ?? null } }
+              : {};
+          if (!setup.ok) {
+            done('failed', {
+              detail: `exit ${setup.exitCode ?? '?'}`,
+              ...(setup.tail ? { output: setup.tail } : {}),
+              ...audit,
+            });
+            failed = `${label} failed (exit ${setup.exitCode ?? '?'}): ${(setup.tail ?? '').slice(-1500)}`;
+            break;
+          }
+          done('ok', {
+            detail: setup.ran ? 'ran' : 'already ran on this node',
+            ...(setup.tail ? { output: setup.tail } : {}),
+            ...audit,
+          });
+        }
+        if (failed) {
+          exit = { ...exit, outcome: 'failed', reason: failed };
           this.opts.log?.(`run ${run.id}: ${exit.reason}`);
           return;
         }
-        done('ok', {
-          detail: setup.ran ? 'ran' : 'already ran on this node',
-          ...(setup.tail ? { output: setup.tail } : {}),
-        });
       }
       begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
       entry.handle = await runtime.start(spec);

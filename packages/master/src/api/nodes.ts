@@ -12,6 +12,7 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
+import { ENDED_RUN_STATUSES } from '../runs/service.js';
 import {
   conformanceEnabled,
   pinnedVersions,
@@ -177,6 +178,25 @@ export function registerNodeRoutes(
     settleOffers(await nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal))),
   );
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
+  // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
+  registerRoute(api, routes.deleteNode, deps, ({ params, principal }) => {
+    const node = nodes.load(params.id);
+    const active = deps.repos.runs
+      .list({ node_id: node.id })
+      .filter((r) => !ENDED_RUN_STATUSES.has(r.status) && r.status !== 'idle');
+    if (active.length > 0 && nodes.connected(node.id)) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `node ${node.name} has ${active.length} active run(s): ${active
+          .slice(0, 5)
+          .map((r) => r.id)
+          .join(', ')} — stop them or drain the node first`,
+        { reason: 'node_busy', runs: active.map((r) => r.id) },
+      );
+    }
+    return nodes.remove(node.id, actorOf(principal));
+  });
   registerRoute(api, routes.addNodeMount, deps, ({ params, body, principal }) =>
     nodes.addMount(params.id, body, actorOf(principal)),
   );

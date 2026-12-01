@@ -39,7 +39,9 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
 
 describe('disk GC over the node channel (task 132)', () => {
   it('previews by default, removes with dry_run false, keeps caches of active projects', async () => {
-    const db = memoryDb();
+    // Stored times near the real clock: the master calls a project active by runs of the last 7 days (it read the
+    // fixed 2026-11-24 test clock as stale from 2026-12-01 on, VM-253).
+    const db = memoryDb(Date.now());
     const tokens = new TokenService({ repos: db.repos });
     const owner = tokens.create({ scope: 'owner' }).secret;
     const app = await buildApp({

@@ -273,6 +273,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   patchNodeDevice: { operationId: 'patchNodeDevice', method: 'PATCH', path: '/nodes/:id/devices/:dev', body: true },
   patchNode: { operationId: 'patchNode', method: 'PATCH', path: '/nodes/:id', body: true },
   addNodeMount: { operationId: 'addNodeMount', method: 'POST', path: '/nodes/:id/mounts', body: true },
+  deleteNode: { operationId: 'deleteNode', method: 'DELETE', path: '/nodes/:id', body: false },
   removeNodeMount: { operationId: 'removeNodeMount', method: 'DELETE', path: '/nodes/:id/mounts/:mount', body: false },
   setNodeEnv: { operationId: 'setNodeEnv', method: 'PUT', path: '/nodes/:id/env/:name', body: true },
   unsetNodeEnv: { operationId: 'unsetNodeEnv', method: 'DELETE', path: '/nodes/:id/env/:name', body: false },

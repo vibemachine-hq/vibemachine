@@ -48,6 +48,8 @@ async function setup(
     nodeEnv?: Record<string, string>;
     /** The in-process node's host runtime (task 472). */
     hostRuntime?: FakeRuntime;
+    /** The workspace's `.vibemachine/setup.sh` (task VM-35): sessions get a real dir holding it. */
+    repoSetup?: string;
   } = {},
 ) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
@@ -83,16 +85,23 @@ async function setup(
     runtime,
     ...(opts.hostRuntime ? { hostRuntime: opts.hostRuntime } : {}),
     workspace: {
-      prepare: (input) =>
-        Promise.resolve({
+      prepare: async (input) => {
+        let dir = `/work/${input.sessionId}`;
+        if (opts.repoSetup !== undefined) {
+          dir = join(tmp, 'ws', input.sessionId);
+          await mkdir(join(dir, '.vibemachine'), { recursive: true });
+          await writeFile(join(dir, '.vibemachine', 'setup.sh'), opts.repoSetup);
+        }
+        return {
           sessionId: input.sessionId,
-          dir: `/work/${input.sessionId}`,
+          dir,
           metaDir: `/meta/${input.sessionId}`,
           mounts: [],
-          user: '1000:1000',
+          user: input.asRoot ? '0:0' : '1000:1000',
           repos: [],
           env: {},
-        }),
+        };
+      },
     },
     diskUsage: () =>
       Promise.resolve({
@@ -317,6 +326,112 @@ describe("host runtime on the master's own node (task 472)", () => {
     expect(t.runtime.started.at(-1)!.files ?? {}).not.toHaveProperty('/tmp/vibem-host-setup.sh');
     expect(setups()).toHaveLength(2);
   }, 30_000);
+});
+
+describe('host root setup and the repo setup.sh (task VM-35)', () => {
+  const hostConfig = (extra: Record<string, unknown>) => ({
+    config_overrides: {
+      modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+      runtime: { dev: 'host' },
+      network: { dev: { policy: 'full' } },
+      ...extra,
+    },
+  });
+
+  it('root setup runs as root once per node (audited), the repo setup.sh as the run user; root runs run it as root', async () => {
+    const host = new FakeRuntime();
+    const t = await setup({ hostRuntime: host, repoSetup: 'npm i -g pnpm\n' });
+    await until(() => (t.db.repos.nodes.get(t.node.id)?.last_heartbeat?.runtimes ?? []).includes('host'));
+    t.db.repos.projects.update(t.project.id, hostConfig({ host_root_setup: 'apt-get install -y jq\n' }) as never);
+    const hostRun = async () => {
+      const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+      expect(started.status, JSON.stringify(started.body)).toBe(201);
+      await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+      return t.db.repos.runs.get(started.body.id)!;
+    };
+    const byId = (suffix: string) => host.started.filter((s) => s.runId.endsWith(suffix));
+
+    host
+      .script({ output: ['jq installed'], exitCode: 0 })
+      .script({ output: ['pnpm installed'], exitCode: 0 })
+      .script({ output: fixture('recorded-tool-call') });
+    const first = await hostRun();
+    expect(first.status, first.reason ?? '').toBe('succeeded');
+    // Order: root setup, repo setup, session.
+    expect(host.started.map((s) => s.runId.replace(first.id, ''))).toEqual(['-root-setup', '-repo-setup', '']);
+    const [root, repo, session] = host.started;
+    expect(root).toMatchObject({
+      user: '0:0',
+      cwd: '/',
+      mounts: [],
+      files: { '/tmp/vibem-root-setup.sh': 'apt-get install -y jq\n' },
+    });
+    expect(root).not.toHaveProperty('secretEnv');
+    // The repo script runs as the run user (not root): the session's own user, with the session's mounts.
+    expect(repo!.user).toBe(session!.user);
+    expect(repo!.user).not.toBe('0:0');
+    expect(repo).toMatchObject({
+      argv: ['/bin/sh', '-e', '/tmp/vibem-repo-setup.sh'],
+      files: { '/tmp/vibem-repo-setup.sh': 'npm i -g pnpm\n' },
+    });
+    const audit = t.db.repos.events.list({ type: 'run.root_setup' } as never) as unknown as {
+      run_id: string;
+      actor: string;
+      data: { ok: boolean; sha256: string };
+    }[];
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ run_id: first.id, actor: `node:${t.node.id}`, data: { ok: true } });
+    const log = await t.call<{ items: { step: string; state: string; detail?: string }[] }>(
+      'GET',
+      `/runs/${first.id}/log`,
+    );
+    const tools = log.body.items
+      .filter((e) => e.step === 'tools' && e.state === 'started' && /setup/.test(e.detail ?? ''))
+      .map((e) => e.detail);
+    expect(tools).toEqual([
+      expect.stringMatching(/^host root setup script [0-9a-f]{12} \(as root\)$/),
+      expect.stringMatching(/^\.vibemachine\/setup\.sh [0-9a-f]{12} \(as the run user\)$/),
+    ]);
+
+    // A second run: neither runs again, nothing new is audited.
+    host.script({ output: fixture('recorded-tool-call') });
+    expect((await hostRun()).status).toBe('succeeded');
+    expect(byId('-setup')).toHaveLength(2);
+    expect(t.db.repos.events.list({ type: 'run.root_setup' } as never)).toHaveLength(1);
+
+    // A root project runs the repo setup.sh as root (once more: the user run's success does not cover root).
+    t.db.repos.projects.update(
+      t.project.id,
+      hostConfig({
+        host_root_setup: 'apt-get install -y jq\n',
+        run_as: { dev: 'root' },
+        prompt_builder: { dev: { forbid: [] } },
+      }) as never,
+    );
+    host.script({ output: [] }).script({ output: fixture('recorded-tool-call') });
+    const asRoot = await hostRun();
+    expect(asRoot.status, asRoot.reason ?? '').toBe('succeeded');
+    expect(asRoot.as_root).toBe(true);
+    expect(byId('-repo-setup')).toHaveLength(2);
+    expect(byId('-repo-setup')[1]!.user).toBe('0:0');
+    expect(byId('-root-setup')).toHaveLength(1);
+  }, 30_000);
+
+  it('a failed root setup fails the run before the session and is audited as failed', async () => {
+    const host = new FakeRuntime();
+    const t = await setup({ hostRuntime: host });
+    await until(() => (t.db.repos.nodes.get(t.node.id)?.last_heartbeat?.runtimes ?? []).includes('host'));
+    t.db.repos.projects.update(t.project.id, hostConfig({ host_root_setup: 'apt-get install -y jqq\n' }) as never);
+    host.script({ output: ['E: Unable to locate package jqq'], exitCode: 100 });
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    await until(() => t.db.repos.runs.get(started.body.id)!.status === 'failed');
+    expect(t.db.repos.runs.get(started.body.id)!.reason).toBe(
+      'host root setup script failed (exit 100): E: Unable to locate package jqq',
+    );
+    expect(host.started).toHaveLength(1);
+    const audit = t.db.repos.events.list({ type: 'run.root_setup' } as never) as unknown as { data: unknown }[];
+    expect(audit.map((e) => e.data)).toEqual([expect.objectContaining({ ok: false, exit_code: 100 })]);
+  }, 20_000);
 });
 
 describe('version stamping (task 156)', () => {

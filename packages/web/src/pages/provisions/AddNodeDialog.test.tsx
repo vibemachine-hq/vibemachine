@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { AddNodeDialog, bootstrapLine, certWarning, manualCommand, OWNER_STEPS } from './AddNodeDialog.js';
+import { AddNodeDialog, bootstrapLine, certWarning, lineOrigin, manualCommand, OWNER_STEPS } from './AddNodeDialog.js';
 
 describe('Add node dialog (task 422)', () => {
   it('the bootstrap line is fetched over plain HTTP from the master address', () => {
@@ -13,6 +13,14 @@ describe('Add node dialog (task 422)', () => {
     expect(bootstrapLine('http://10.0.1.140:3100', '/bootstrap/t')).toBe(
       'curl -fsSL http://10.0.1.140:3100/bootstrap/t | sudo sh',
     );
+  });
+
+  it('uses the address the master picked; the browser origin for older masters (VM-201)', () => {
+    expect(lineOrigin('http://10.0.1.140:3200/bootstrap/vbp_x', 'http://localhost:3200')).toBe(
+      'http://10.0.1.140:3200',
+    );
+    expect(lineOrigin(undefined, 'http://localhost:3200')).toBe('http://localhost:3200');
+    expect(lineOrigin('not a url', 'http://vm.lan:3100')).toBe('http://vm.lan:3100');
   });
 
   it('warns when the line uses an address the master certificate does not cover (VM-81)', () => {

@@ -4,7 +4,7 @@
  * review. Plus the key interactions (command palette, task drawer, inbox detail, dialogs) and the empty, error and
  * long-non-ASCII-name states.
  */
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -1288,6 +1288,23 @@ test('settings: the host setup script field — multi-line, dangerous, readable 
   await check(page, w, info, 'settings-host-setup-page');
 });
 
+test('project settings: the host root setup field sits in Safety next to the host setup script (VM-35)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/settings?setting=host_root_setup`);
+  await settle(page);
+  const row = page.locator('[data-setting="host_root_setup"]');
+  await expect(row).toBeInViewport();
+  await expect(row).toContainText('Host root setup script');
+  await expect(row).toContainText('dangerous');
+  const section = page.getByRole('region', { name: 'Safety and isolation' });
+  await expect(section.locator('[data-setting="host_setup"]')).toBeVisible();
+  await expect(section.locator('[data-setting="host_root_setup"]')).toBeVisible();
+  await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-host-root-setup.png') });
+  await check(page, w, info, 'settings-host-root-setup-page');
+});
+
 test('node detail: Settings → Mounts & env — empty, add dialogs with errors, filled, remove (VM-135)', async ({
   page,
 }, info) => {
@@ -2516,7 +2533,9 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   const line = dialog.getByLabel('bootstrap line', { exact: true });
   await expect(line).toContainText('| sudo sh');
   const text = (await line.innerText()).trim();
-  expect(text).toMatch(/^curl -fsSL http:\/\/127\.0\.0\.1:\d+\/bootstrap\/\S+ \| sudo sh$/);
+  expect(text).toMatch(/^curl -fsSL http:\/\/\S+:\d+\/bootstrap\/\S+ \| sudo sh$/);
+  // Opened over loopback (VM-201): the master picks another address when it knows one, and says so either way.
+  await expect(dialog.getByText(/you reached the master over loopback|only a loopback address/)).toBeVisible();
   await expect(dialog.getByText('Waiting for the machine to run the line…')).toBeVisible();
   // The machine runs the line: its probe registers with the token (it never connects here, so it shows offline).
   const token = /\/bootstrap\/(\S+) /.exec(text)![1]!;
@@ -2537,6 +2556,110 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);
   expect(w.problems).toEqual([]);
+});
+
+test('nodes: join tokens — empty, a long non-Latin name, revoke with a confirmation (VM-186)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Start from none (other tests create some); the secret never shows on the page.
+  const before = await api<{ items: { id: string }[] }>(page, '/tokens?filter[scope][eq]=join&limit=500');
+  for (const t of before.items) expect((await page.request.delete(`${base()}/api/v1/tokens/${t.id}`)).ok()).toBe(true);
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await expect(page.getByText('No unused join tokens.', { exact: false })).toBeVisible();
+  await check(page, w, info, 'nodes-join-tokens-empty');
+  const name = `garage nuc ${info.project.name} — запасной узел в мастерской на втором этаже`;
+  const created = await page.request.post(`${base()}/api/v1/nodes/tokens`, { data: { name } });
+  expect(created.ok()).toBe(true);
+  const secret = ((await created.json()) as { secret: string }).secret;
+  await page.reload();
+  await settle(page);
+  const list = page.getByRole('list', { name: 'Join tokens' });
+  await expect(list.getByText(name)).toBeVisible();
+  await expect(list).toContainText('expires in');
+  expect(await page.locator('body').innerText()).not.toContain(secret);
+  await list.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'nodes-join-tokens');
+  await list.getByRole('button', { name: `Revoke ${name}` }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('cannot join with this token any more');
+  await check(page, w, info, 'nodes-join-tokens-revoke');
+  await dialog.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('No unused join tokens.', { exact: false })).toBeVisible();
+  expect((await api<{ items: unknown[] }>(page, '/tokens?filter[scope][eq]=join&limit=500')).items).toEqual([]);
+});
+
+test('provisioning: the agent state pill on the session page and in Machines being added (VM-185)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const target = sessions.items.find((x) => x.probe_name === 'gpu box')!;
+  // The seed has no agent runs: the master's answer gets one waiting for the owner (list) and working (detail).
+  const withAgent = (state: string) => async (r: Route) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { items?: Record<string, unknown>[] } & Record<string, unknown>;
+      const set = (x: Record<string, unknown>) =>
+        x.id === target.id ? { ...x, agent: { state, run_status: 'running' } } : x;
+      await r.fulfill({ response: res, json: body.items ? { ...body, items: body.items.map(set) } : set(body) });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  };
+  await page.route('**/api/v1/provisions?**', withAgent('waiting'));
+  await page.route('**/api/v1/provisions', withAgent('waiting'));
+  await page.route(`**/api/v1/provisions/${target.id}`, withAgent('working'));
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  const row = page.getByRole('link', { name: 'Provisioning session of gpu box' });
+  await expect(row.getByText('Agent waiting', { exact: true })).toBeVisible();
+  await row.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'provision-agent-waiting');
+  await page.goto(`${base()}/nodes/provisions/${target.id}`);
+  await settle(page);
+  await expect(page.getByTestId('agent-state')).toHaveText('Agent working');
+  await check(page, w, info, 'provision-agent-working');
+});
+
+test('node detail: Remove node… — confirmed by name, a refusal shows its reason (VM-274)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // The seeded node stays: the master answers the removal with the busy refusal here (the CLI e2e removes for real).
+  await page.route(`**/api/v1/nodes/${node.id}`, async (r) => {
+    if (r.request().method() !== 'DELETE') return r.fallback();
+    await r.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: 'conflict',
+          message: `node ${node.name} has 1 active run(s): 01M8RUN0000000000000000001 — stop them or drain the node first`,
+          details: { reason: 'node_busy' },
+        },
+      },
+    });
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Remove node…' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('The machine keeps its data');
+  const confirm = dialog.getByRole('button', { name: 'Remove node', exact: true });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Node name to confirm').fill('not-it');
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Node name to confirm').fill(node.name);
+  await expect(confirm).toBeEnabled();
+  await check(page, w, info, 'node-remove-dialog');
+  await confirm.click();
+  await expect(dialog).toContainText('stop them or drain the node first');
+  await check(page, w, info, 'node-remove-refused');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({

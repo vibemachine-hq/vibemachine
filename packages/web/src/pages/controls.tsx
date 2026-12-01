@@ -212,9 +212,11 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={id}
         // Its own text colour: a dialog opened from a muted banner must not inherit it (task 499).
-        className={`relative w-full ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 text-tx shadow-lg`}
+        // Never taller than the screen: the body scrolls between the fixed header and actions (VM-201: a long Add
+        // node dialog pushed its buttons off a phone screen).
+        className={`relative flex max-h-full w-full flex-col ${wide ? 'max-w-[860px]' : 'max-w-[420px]'} rounded-lg border border-bd bg-s1 text-tx shadow-lg`}
       >
-        <header className="flex items-center justify-between border-b border-bd px-4 py-2.5">
+        <header className="flex shrink-0 items-center justify-between border-b border-bd px-4 py-2.5">
           <h2 id={id} className="text-[14px] font-[650] text-tx">
             {title}
           </h2>
@@ -222,8 +224,8 @@ export function Dialog({
             <X size={16} aria-hidden="true" />
           </button>
         </header>
-        <div className="px-4 py-3 text-[13px] text-tx2">{children}</div>
-        <footer className="flex flex-wrap items-center justify-end gap-2 px-4 pb-3">{actions}</footer>
+        <div className="min-h-0 overflow-y-auto px-4 py-3 text-[13px] text-tx2">{children}</div>
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 px-4 pb-3">{actions}</footer>
       </div>
     </div>
   );

@@ -161,7 +161,20 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   execution; a changed script runs again; a failure is not remembered, fails the run before the session with
   `host setup script failed (exit N): <last lines>` and is retried by the next host run. Its output is the run log's
   `tools` step. HOME is a per-run tmpfs, so user-level installs belong in the project cache (`/vibem/cache`); system
-  installs (apt) need root runs. Docker runs ignore it (their image is the toolchain).
+  installs (apt) need root runs (or the root setup below). Docker runs ignore it (their image is the toolchain).
+  Repo setup script and root setup (task VM-35, decision 66): the workspace's `.vibemachine/setup.sh` (next to the
+  project Dockerfile, ≤ 20 000 chars) runs the same way — `sh -e` in a unit built like the run's own, as the run user
+  (the dedicated `vibem` user; root only when the run itself is root, so a script an agent wrote never gains more than
+  the run already has: non-root units have `NoNewPrivileges`, `sudo`/`su`/setuid fail and so does the script), staged
+  as a copy at `/tmp/vibem-repo-setup.sh`, once per node, project, hash and run user kind (`<project>.repo-user|root.sha256`:
+  a root run runs a version again that only a user run ran). System steps of non-root projects go into the project
+  config `host_root_setup` (shell text, ≤ 20 000 chars, default none): owner-only without exception — controllers and
+  runs get 403 even with `controllers.allow_security_changes` on —, never a repo file; the master sends it with host
+  runs (`run.start.host_root_setup {script, sha256}`) and the node runs it as root (`0:0`) in `/`, without the run's
+  mounts, secrets or files, once per node and hash for all projects (`<data>/runtime/host-setup/root/<sha256>.ok`).
+  Each execution is reported with the run's `tools` step (`run.step.root_setup {sha256, ok, exit_code}`) and audited
+  by the master as event `run.root_setup`. Order before the session: root setup, `host_setup`, the repo script; the
+  first failure fails the run (`host root setup script failed (exit N): …`, `.vibemachine/setup.sh failed (exit N): …`).
 
 ### 3.2 Tech stack
 - TypeScript everywhere, Node 22, pnpm workspaces monorepo:
@@ -739,6 +752,7 @@ gpu: { enforce_vram: warn }
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
 host_setup: null                                     # host runs: script run once per node + script hash (§3.4, VM-33)
+host_root_setup: null                                # host runs: owner-only system steps run as root once per node + hash (§3.4, VM-35)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR

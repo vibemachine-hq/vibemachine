@@ -15,6 +15,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { provisionAgentMessage } from '../src/nodes/provision-agent.js';
+import { provisionAgentState } from '../src/nodes/provision-sessions.js';
 import { NodeTls } from '../src/tls/node-tls.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
@@ -549,6 +550,13 @@ describe('provisioning sessions (task 509)', () => {
     const started = (await api('POST', `/provisions/${s.id}/agent`, { node: 'pi', force: true }))
       .body as ProvisionSession;
     expect(started).toMatchObject({ run_id: stand.id, error: null });
+    // What the agent does (task VM-185): from its run's status (and transcript while it runs).
+    const standRun = mdb.repos.runs.get(stand.id)!;
+    expect(started.agent).toEqual({
+      state: provisionAgentState(standRun.status, () => undefined),
+      run_status: standRun.status,
+    });
+    expect(s.agent).toBeNull();
     expect(calls[0]![2]).toBe('pi');
     expect(calls[0]![3]).toBe(true);
     expect((calls[0]![1] as { name: string }).name).toBe('gpu box');
@@ -646,6 +654,17 @@ describe('provisioning sessions (task 509)', () => {
     expect(mdb.repos.provisionSessions.get(s.id)?.error).toBeNull();
     await api('POST', `/provisions/${s.id}/cancel`);
     probe.stop();
+  });
+
+  it('the agent state from its run: starting, working/waiting by the turn, idle, ended (VM-185)', () => {
+    expect(provisionAgentState('queued', () => undefined)).toBe('starting');
+    expect(provisionAgentState('starting', () => undefined)).toBe('starting');
+    expect(provisionAgentState('running', () => ({ turn_ended: false }))).toBe('working');
+    expect(provisionAgentState('running', () => undefined)).toBe('working');
+    expect(provisionAgentState('running', () => ({ turn_ended: true }))).toBe('waiting');
+    expect(provisionAgentState('idle', () => ({ turn_ended: true }))).toBe('idle');
+    for (const st of ['succeeded', 'failed', 'stopped', 'lost', 'limited'])
+      expect(provisionAgentState(st, () => undefined)).toBe('ended');
   });
 
   it("a restarted agent's first message fits the session state (task VM-180)", () => {

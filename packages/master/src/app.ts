@@ -222,7 +222,7 @@ import {
   nodeSourceTarball,
   type NodeImageSource,
 } from './nodes/node-image.js';
-import { ProvisionSessionService } from './nodes/provision-sessions.js';
+import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -463,6 +463,11 @@ export async function buildApp({
         repos: db.repos,
         ca: () => (nodeTls && tlsMaterial ? nodeTls.ca() : null),
         certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
+        address: {
+          runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
+          publicHosts: env.publicHosts,
+          listenPort: env.port,
+        },
         probeDir: process.env.VIBEM_PROBE_DIR?.trim() || '/app/probe',
         now,
       })
@@ -2447,6 +2452,14 @@ export async function buildApp({
                 agentRunning: (runId) => {
                   const run = runRepos.get(runId);
                   return !!run && !ENDED_RUN_STATUSES.has(run.status);
+                },
+                agentState: (runId) => {
+                  const run = runRepos.get(runId);
+                  if (!run) return null;
+                  return {
+                    state: provisionAgentState(run.status, () => transcriptService?.activity(runId)),
+                    run_status: run.status,
+                  };
                 },
                 // The owner's approval or rejection reaches the agent's session (task VM-180).
                 messageAgent: async (runId, text) => {

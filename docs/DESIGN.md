@@ -230,7 +230,9 @@ No emoji in UI.
   task, agent todo list, branches per repo, devices.
 - **Nodes** (`Nodes`): table (node, role, state, CPU, RAM, temp/throttle, runs, labels·taints, version); detail of
   the selected node: Cordon/Drain/Update, CPU sparkline, capacity inputs, work windows; devices table with
-  expose/exclusive switches, protect select, lock owner; system disk is locked (never exposable).
+  expose/exclusive switches, protect select, lock owner; system disk is locked (never exposable). Below the list:
+  machines being added, then **Join tokens** (task VM-186): unused tokens with name, created, expiry (an expired one as
+  a gray pill), Revoke… with a confirmation dialog; the secret is never shown again; empty state points at Add node.
 - **Accounts** (`Accounts`): pool table in priority order (drag handle), state, 5 h and weekly bars with reset times,
   nodes where logged in, allowed projects, tokens today; on-limit policy card (segmented + fallback details);
   14-day stacked bars claude/codex.

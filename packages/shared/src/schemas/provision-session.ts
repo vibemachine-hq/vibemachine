@@ -114,6 +114,9 @@ export const ProvisionPlan = named(
 );
 export type ProvisionPlan = z.infer<typeof ProvisionPlan>;
 
+export const PROVISION_AGENT_STATES = ['starting', 'working', 'waiting', 'idle', 'ended'] as const;
+export type ProvisionAgentState = (typeof PROVISION_AGENT_STATES)[number];
+
 export const ProvisionSession = named(
   'ProvisionSession',
   z.object({
@@ -125,6 +128,15 @@ export const ProvisionSession = named(
     status: ProvisionStatus,
     /** The agent run working on it (task 510); null until it starts. */
     run_id: Ulid.nullable(),
+    /**
+     * What the agent is doing (task VM-185): `starting` (queued/starting), `working` (in a turn), `waiting` (running,
+     * its turn ended — it waits for an answer), `idle` (let go after its idle time; a message wakes it), `ended`
+     * (its run ended: start it again). null without an agent run; absent from older masters.
+     */
+    agent: z
+      .object({ state: z.enum(PROVISION_AGENT_STATES), run_status: z.string() })
+      .nullable()
+      .optional(),
     plan: ProvisionPlan.nullable(),
     /** The owner's note with the last rejected plan (the agent revises it). */
     rejection: z.string().nullable(),

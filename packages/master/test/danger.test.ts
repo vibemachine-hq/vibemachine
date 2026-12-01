@@ -189,6 +189,18 @@ describe('danger switches (task 319)', () => {
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
   });
 
+  it("host_root_setup is the owner's alone: never controllers or runs, not even with the switch on (VM-35)", async () => {
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, project: 'shop' });
+    const patch = { host_root_setup: 'apt-get install -y jq' };
+    expect((await call('PATCH', '/projects/shop/config', patch, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/config', patch, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', patch, runSecret)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', patch)).status).toBe(200);
+    // Clearing it is the owner's too.
+    expect((await call('PATCH', '/projects/shop/config', { host_root_setup: null }, ctl)).status).toBe(403);
+  });
+
   it('the sweep turns expired switches off and audits the auto-revert', async () => {
     await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, project: 'shop', revert_after_minutes: 1 });
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: 120 });

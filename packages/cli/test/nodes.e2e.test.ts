@@ -257,6 +257,76 @@ describe('vibem node', () => {
   });
 });
 
+describe('vibem node rm (task VM-274)', () => {
+  it('explains first; refuses a connected node with active runs; removes it: token revoked, socket closed, audited', async () => {
+    const tok = await vibem(['node', 'token', 'create', '--name', 'gone']);
+    const joined = await joinMaster({
+      master: m.url,
+      joinToken: tok.out[1] as string,
+      name: 'nuc-old',
+      hello: nodeHello(),
+    });
+    const agent = new NodeAgent({
+      master: m.url,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      initialBackoffMs: 20,
+    });
+    agent.start();
+    try {
+      const until = async (ok: () => boolean) => {
+        const end = Date.now() + 8000;
+        while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+        expect(ok()).toBe(true);
+      };
+      await until(() => agent.state === 'connected');
+      const id = joined.node.id;
+      // Without the name: only what would happen.
+      const dry = await vibem(['node', 'rm', 'nuc-old']);
+      expect(dry.code, dry.err.join('\n')).toBe(0);
+      expect(dry.out.join('\n')).toContain('would remove node nuc-old');
+      expect(m.db.repos.nodes.get(id)).toBeDefined();
+      expect((await vibem(['node', 'rm', 'nuc-old', '--confirm-name', 'nuc'])).code).toBe(2);
+      // An active run on the connected node: refused, naming it.
+      const project = m.db.repos.projects.create({ slug: 'rm-node', name: 'rm node' });
+      const run = m.db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'codex',
+        model: 'm',
+        effort: 'low',
+        prompt: 'x',
+        node_id: id,
+      } as never);
+      m.db.repos.runs.update(run.id, { status: 'running' } as never);
+      const busy = await vibem(['node', 'rm', 'nuc-old', '--confirm-name', 'nuc-old']);
+      expect(busy.code).not.toBe(0);
+      expect(busy.err.join('\n')).toContain(run.id);
+      m.db.repos.runs.update(run.id, { status: 'succeeded' } as never);
+
+      const rm = await vibem(['node', 'rm', 'nuc-old', '--confirm-name', 'nuc-old']);
+      expect(rm.code, rm.err.join('\n')).toBe(0);
+      expect(rm.out).toEqual(['node nuc-old removed (its data stays on the machine)']);
+      expect(m.db.repos.nodes.get(id)).toBeUndefined();
+      expect(m.db.repos.apiTokens.list({ scope: `node:${id}` })).toEqual([]);
+      // The run keeps its history without the node.
+      expect(m.db.repos.runs.get(run.id)?.node_id).toBeNull();
+      expect((await vibem(['node', 'ls'])).out.join('\n')).not.toContain('nuc-old');
+      // The node cannot connect again with its old token.
+      await until(() => agent.state !== 'connected');
+      await new Promise((r) => setTimeout(r, 200));
+      expect(agent.state).not.toBe('connected');
+      const audit = m.db.repos.events.list({ type: 'node.removed' } as never) as unknown as {
+        data: { name: string; wiped: boolean };
+      }[];
+      expect(audit.map((e) => e.data)).toEqual([expect.objectContaining({ name: 'nuc-old', wiped: false })]);
+    } finally {
+      agent.stop();
+    }
+  });
+});
+
 describe('vibem device set --projects (task VM-39)', () => {
   it('sends the project choice: a list, all, none; usage errors for mixed values', async () => {
     const alpha = m.db.repos.projects.create({ slug: 'alpha', name: 'Alpha' });

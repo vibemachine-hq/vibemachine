@@ -1509,6 +1509,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   successful hash per project in its runtime state dir; failures are not remembered (retried by the next host run),
   so a transient apt failure does not need a script change. It runs in a unit built from the run's own spec, so it
   sees exactly what the run will (user, mounts, env) — and nothing more.
+- **2026-12-01 — Repo setup.sh as the run user, owner-only root setup as root (task VM-35, decision 66).** The repo
+  `.vibemachine/setup.sh` comes back next to the owner's `host_setup` (VM-33) because it runs as the run user — root
+  only for root runs. That adds no escalation: a root run already executes repo code an earlier non-root run could
+  have written (builds, tests), and a non-root unit has `NoNewPrivileges`. Its state is kept per run user kind, so a
+  version a user run ran still runs for the first root run. System steps go into `host_root_setup`, which is stricter
+  than the security keys: the danger switch does not open it (it is root on every node the project uses). It runs
+  without the run's mounts, secrets and files (owner text that only needs the system, and nothing an agent wrote is in
+  reach), once per node and hash across projects (the same apt line in two projects runs once), and every execution
+  is audited by the master from the node's `run.step` (an optional field, so older masters just drop it). Named
+  `host_root_setup` rather than `host.root_setup` to sit next to the flat `host_setup` key.
 - **2026-11-30 — Node mounts and env: lists on the node, checked twice, required sources checked by the node (task
   VM-135).** Mounts and env vars are two node fields with their own add/remove routes rather than catalog keys (they
   are lists of records, and rw needs a per-call confirmation): `destructive` on `POST /nodes/:id/mounts` only when
