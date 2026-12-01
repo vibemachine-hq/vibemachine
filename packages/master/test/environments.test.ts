@@ -176,7 +176,9 @@ describe('DeploymentService (task 160)', () => {
 
 const node = (id: string, name: string) => ({ id, name, status: 'ready' }) as Node;
 /** DeploymentService over the real script runner and fake connected nodes with their hello's deploy targets. */
-function targetHarness(nodes: { node: Node; proto: number; targets: string[] }[]) {
+function targetHarness(
+  nodes: { node: Node; proto: number; targets: string[]; refused?: { name: string; reason: string }[] }[],
+) {
   const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
   const scripts = new AutomationScripts({
@@ -185,6 +187,10 @@ function targetHarness(nodes: { node: Node; proto: number; targets: string[] }[]
       connectedNodes: () => nodes.map((n) => n.node),
       protocolOf: (id) => nodes.find((n) => n.node.id === id)?.proto ?? null,
       deployTargetsOf: (id) => nodes.find((n) => n.node.id === id)?.targets ?? [],
+      deployTargetsInfo: (id) => {
+        const n = nodes.find((x) => x.node.id === id);
+        return n ? { names: n.targets, refused: n.refused ?? [] } : null;
+      },
       runScript: (nodeId, script) => {
         sent.push({ nodeId, script });
         return Promise.resolve({
@@ -268,6 +274,26 @@ describe('deploy targets (task VM-231)', () => {
     );
     expect(h.sent).toEqual([]);
     expect(h.failures[0]).toContain('no connected node has the deploy target dev');
+  });
+
+  it('a node that refused the target says why (VM-257)', async () => {
+    const h = targetHarness([
+      {
+        node: node('01JNODEA000000000000000000', 'master'),
+        proto: 32,
+        targets: ['dev'],
+        refused: [{ name: 'prod', reason: 'compose_project vibem-prod is the instance this node runs in' }],
+      },
+    ]);
+    const env = h.service.create(
+      'shop',
+      { name: 'prod', deploy: { kind: 'script', command: 'deploy', target: 'prod' } },
+      'owner',
+    );
+    await expect(h.run(h.service.deploy(env.id, 'owner'))).rejects.toThrow(
+      'no connected node has the deploy target prod (ready nodes: master: dev (refused prod: compose_project ' +
+        'vibem-prod is the instance this node runs in))',
+    );
   });
 
   it('no ready node at all says so', async () => {

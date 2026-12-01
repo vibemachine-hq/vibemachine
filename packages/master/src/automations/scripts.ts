@@ -53,7 +53,7 @@ export interface ScriptGit {
 export interface AutomationScriptsDeps {
   repos: Pick<Repositories, 'projects' | 'repos' | 'jobs'>;
   nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'> &
-    Partial<Pick<NodeService, 'deployTargetsOf'>>;
+    Partial<Pick<NodeService, 'deployTargetsOf' | 'deployTargetsInfo'>>;
   git?: ScriptGit;
   /** Whether the execution still waits for its script (a requeued attempt after it ended must not run again). */
   pending?: (params: ScriptJobParams) => boolean;
@@ -106,7 +106,12 @@ export class AutomationScripts {
       ? ` (ready nodes: ${ready
           .map((n) => {
             const targets = this.deps.nodes.deployTargetsOf?.(n.id) ?? [];
-            return `${n.name}: ${targets.length ? targets.join(', ') : 'no targets'}`;
+            // A node that refused this very target says why (VM-257), e.g. it names the node's own instance.
+            const refused = this.deps.nodes.deployTargetsInfo?.(n.id)?.refused.find((r) => r.name === target);
+            return (
+              `${n.name}: ${targets.length ? targets.join(', ') : 'no targets'}` +
+              `${refused ? ` (refused ${target}: ${refused.reason})` : ''}`
+            );
           })
           .join('; ')})`
       : ' (no ready node is connected)';

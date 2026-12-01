@@ -4,14 +4,28 @@ import { PROTOCOL_VERSION, VERSION, type NodeHelloInfo } from '@vibem/shared';
 
 /**
  * What this node tells the master about itself (join body and the WS `hello`); `deployTargets` = the names of its node
- * deploy targets (task VM-231).
+ * deploy targets (task VM-231), `refused` = entries of its targets file it refused, with why (VM-257).
  */
-export function nodeHello(overrides: Partial<NodeHelloInfo> = {}, deployTargets: string[] = []): NodeHelloInfo {
+export function nodeHello(
+  overrides: Partial<NodeHelloInfo> = {},
+  deployTargets: string[] = [],
+  refused: { name: string; reason: string }[] = [],
+): NodeHelloInfo {
   return {
     proto: PROTOCOL_VERSION,
     vibem_version: VERSION,
     arch: arch(),
-    capabilities: { providers: [...PROVIDERS], ...(deployTargets.length ? { deploy_targets: deployTargets } : {}) },
+    capabilities: {
+      providers: [...PROVIDERS],
+      ...(deployTargets.length ? { deploy_targets: deployTargets } : {}),
+      ...(refused.length
+        ? {
+            deploy_targets_refused: refused
+              .slice(0, 64)
+              .map((r) => ({ name: r.name.slice(0, 64), reason: r.reason.slice(0, 500) })),
+          }
+        : {}),
+    },
     ...overrides,
   };
 }

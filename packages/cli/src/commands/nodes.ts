@@ -280,6 +280,16 @@ export const nodeCommands: Command[] = [
           ['vibem disk', diskLine(n)],
           ['warnings', n.effective_resources.warnings],
           ['devices', n.devices.map((d) => `${d.kind} ${d.label || d.id}`)],
+          // Read-only (VM-257): the owner's deploy-targets.json on the node, as its hello listed it.
+          [
+            'deploy targets',
+            n.deploy_targets
+              ? [
+                  ...(n.deploy_targets.names.length ? [n.deploy_targets.names.join(', ')] : ['none']),
+                  ...n.deploy_targets.refused.map((r) => `refused ${r.name}: ${r.reason}`),
+                ]
+              : 'unknown (not connected)',
+          ],
         ]),
       );
     },

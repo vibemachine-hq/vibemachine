@@ -105,6 +105,9 @@ describe('DeployTargetSource (VM-231)', () => {
       write({ staging: { ...dev, compose_project: 'vibem-staging' }, dev, prod: { compose_project: 'vibem-prod' } });
       await source.load();
       expect(source.names()).toEqual(['dev', 'staging']);
+      expect(source.refused()).toEqual([
+        { name: 'prod', reason: expect.stringContaining('an instance never deploys itself') },
+      ]);
       expect(logs).toEqual([
         'deploy target prod refused: compose_project vibem-prod is the instance this node runs in: an instance never deploys itself',
       ]);

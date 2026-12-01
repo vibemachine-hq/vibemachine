@@ -81,6 +81,14 @@ export const NodeHelloInfo = named(
          * deployment to an environment with `deploy.target` runs only on a node that lists it.
          */
         deploy_targets: z.array(z.string().max(64)).max(64).optional(),
+        /**
+         * Entries of `deploy-targets.json` the node refused, with why (VM-257): shown on the node page and in the
+         * error of a deployment whose target no node has. `*` = the whole file.
+         */
+        deploy_targets_refused: z
+          .array(z.object({ name: z.string().max(64), reason: z.string().max(500) }))
+          .max(64)
+          .optional(),
       })
       .optional(),
     /**

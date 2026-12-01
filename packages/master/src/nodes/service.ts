@@ -170,6 +170,8 @@ interface Connection {
   tunnel: TunnelClient;
   /** Node deploy targets from `hello.capabilities.deploy_targets` (protocol 31, task VM-231). */
   deployTargets: string[];
+  /** Entries the node refused, with why (`hello.capabilities.deploy_targets_refused`, VM-257). */
+  deployTargetsRefused: { name: string; reason: string }[];
 }
 
 /** First protocol with `docker.action` (task 233). */
@@ -1267,6 +1269,16 @@ export class NodeService {
    * Deploy targets a connected node declared in its hello (task VM-231); empty for an offline node or one before
    * protocol 31.
    */
+  /**
+   * A connected node's deploy targets with the entries it refused (VM-257); null while it is not connected (or speaks
+   * a protocol without targets): the targets file lives on the node, the master stores nothing.
+   */
+  deployTargetsInfo(nodeId: string): { names: string[]; refused: { name: string; reason: string }[] } | null {
+    const conn = this.connections.get(nodeId);
+    if (!conn?.greeted || conn.proto < DEPLOY_TARGET_PROTOCOL) return null;
+    return { names: [...conn.deployTargets], refused: conn.deployTargetsRefused.map((r) => ({ ...r })) };
+  }
+
   deployTargetsOf(nodeId: string): string[] {
     const conn = this.connections.get(nodeId);
     return conn?.greeted && conn.proto >= DEPLOY_TARGET_PROTOCOL ? [...conn.deployTargets] : [];
@@ -1599,6 +1611,7 @@ export class NodeService {
       channel,
       tunnel: new TunnelClient((msg) => this.send(socket, msg)),
       deployTargets: [],
+      deployTargetsRefused: [],
     };
     conn.helloTimer = setTimeout(() => {
       if (!conn.greeted) socket.close(NODE_WS_CLOSE.helloTimeout, 'no hello');
@@ -1769,6 +1782,7 @@ export class NodeService {
     conn.greeted = true;
     conn.proto = hello.proto;
     conn.deployTargets = hello.capabilities?.deploy_targets ?? [];
+    conn.deployTargetsRefused = hello.capabilities?.deploy_targets_refused ?? [];
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
     if (hello.arch !== node.arch) patch.arch = hello.arch;

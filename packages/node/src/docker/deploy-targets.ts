@@ -176,6 +176,11 @@ export class DeployTargetSource {
     return [...this.last.targets.keys()].sort();
   }
 
+  /** Entries the last load refused, with why (for the hello, VM-257). */
+  refused(): { name: string; reason: string }[] {
+    return [...this.last.refused];
+  }
+
   /** A target, read fresh from the file. */
   async get(name: string): Promise<DeployTarget | undefined> {
     return (await this.load()).targets.get(name);

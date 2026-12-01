@@ -421,6 +421,18 @@ export const Node = named(
     env: z.array(NodeEnvVar).optional(),
     devices: z.array(Device),
     /**
+     * The node's deploy targets as its hello listed them (VM-231/257; `GET /nodes`, `GET /nodes/:id`): the names and
+     * the entries of its `deploy-targets.json` it refused, with why. Read-only — the file is the owner's on the host.
+     * null while the node is not connected (or speaks a protocol without targets).
+     */
+    deploy_targets: z
+      .object({
+        names: z.array(z.string()),
+        refused: z.array(z.object({ name: z.string(), reason: z.string() })),
+      })
+      .nullable()
+      .optional(),
+    /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests
      * against `allocatable`, and per run its requests, limits and live usage from the last heartbeat (`run_stats`,
      * `run_disk_mb`; null before the first measurement).

@@ -1988,7 +1988,10 @@ the container ended (also when it failed to start). The container gets it as `/v
 overriding those), `VIBEM_DEPLOY_TARGET`, and the project's run tools like a workspace terminal (data-dir tools, Nix
 profiles, vibem CLI, caches): the docker CLI and compose come from the project's Nix package `docker-client` (the run
 image ships no Docker client). Only the Docker runtime offers targets. Without a target a deployment runs on any ready
-node and sees no Docker.
+node and sees no Docker. The hello also lists the entries the node refused with why
+(`capabilities.deploy_targets_refused`, VM-257); `GET /nodes/:id` shows both as `deploy_targets` (null while not
+connected), the node page has a read-only Deploy targets card and `vibem node show` a `deploy targets` line, and the
+error of a deployment whose target no ready node lists includes a node's refusal of that target.
 *The dev instance from a job (VM-232):* the proxy forwards no BuildKit sessions, and the classic builder refuses
 `RUN --mount` and `COPY --chmod`, so a deploy script builds from classic copies of the Dockerfiles
 (`scripts/lib/classic-dockerfile.sh`: cache mounts dropped, `COPY --chmod` → `COPY` + `RUN chmod` as root, other
