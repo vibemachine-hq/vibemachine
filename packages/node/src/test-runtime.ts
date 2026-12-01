@@ -1,0 +1,141 @@
+/**
+ * Test-only replay mode of a node (task VM-266, cluster tests): `VIBEM_TEST_FAKE_RUNTIME=<transcript.jsonl>` makes the
+ * node run every session by replaying that recorded provider transcript (the agent-adapters fixtures) instead of
+ * starting a container — so node containers without Docker, without a provider CLI download and without provider
+ * limits can take runs. The workspace is an empty directory (no clone) and provider CLIs are "installed" as a version
+ * stamp. Refused unless `VIBEM_TESTING=1` is set too: a production node never fakes its runs by a stray variable.
+ * `VIBEM_TEST_FAKE_RUNTIME_DELAY_MS` holds each session that long before its output (placement tests need busy nodes).
+ */
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type {
+  Runtime,
+  RuntimeCapabilities,
+  RuntimeExit,
+  RuntimeHandle,
+  RuntimeInstance,
+  RuntimeSpec,
+} from '@vibem/shared';
+import type { PreparedWorkspace } from './workspace.js';
+import type { ToolInstaller, ToolRegistry } from './tools.js';
+
+export interface FakeRunMode {
+  /** The transcript replayed by every session (JSONL lines of the provider's stream). */
+  transcript: string;
+  delayMs: number;
+}
+
+/**
+ * The replay mode from the env: null when off; an Error when asked for without the test flag (the node refuses to
+ * start, see `vibem-node run`).
+ */
+export function fakeRunMode(
+  env: Readonly<Record<string, string | undefined>>,
+): { file: string; delayMs: number } | null | Error {
+  const file = env.VIBEM_TEST_FAKE_RUNTIME?.trim();
+  if (!file) return null;
+  if (env.VIBEM_TESTING !== '1') {
+    return new Error(
+      'VIBEM_TEST_FAKE_RUNTIME is a test knob (runs replay a recorded transcript instead of running); it is refused ' +
+        'without VIBEM_TESTING=1 — unset it on a real node',
+    );
+  }
+  const delayMs = Math.max(0, Number(env.VIBEM_TEST_FAKE_RUNTIME_DELAY_MS) || 0);
+  return { file, delayMs };
+}
+
+/** A runtime whose sessions print the transcript and exit 0; `stop` ends them early (exit 130). */
+export class ReplayRuntime implements Runtime {
+  readonly name = 'replay';
+  readonly capabilities: RuntimeCapabilities = {
+    isolation: 'process',
+    resourceLimits: false,
+    networkPolicy: false,
+    gpu: false,
+    inspect: false,
+  };
+  private readonly live = new Map<string, RuntimeInstance>();
+  /** Specs of the sessions started (tests). */
+  readonly started: RuntimeSpec[] = [];
+
+  constructor(private readonly mode: FakeRunMode) {}
+
+  async start(spec: RuntimeSpec): Promise<RuntimeHandle> {
+    this.started.push(spec);
+    const id = `replay-${spec.runId}`;
+    const instance: RuntimeInstance = { id, runId: spec.runId, state: 'running', labels: { ...spec.labels } };
+    this.live.set(id, instance);
+    let stopped = false;
+    let wake: () => void = () => undefined;
+    const lines = this.mode.transcript.split('\n').filter((l) => l.trim());
+    const delay = this.mode.delayMs;
+    const done = (async (): Promise<RuntimeExit> => {
+      await new Promise<void>((r) => {
+        wake = r;
+        if (delay > 0) setTimeout(r, delay).unref();
+        else r();
+      });
+      return stopped ? { exitCode: 130, killed: true, signal: 'SIGINT' } : { exitCode: 0, killed: false };
+    })();
+    void done.then(() => (instance.state = 'exited'));
+    return {
+      id,
+      async *output() {
+        const exit = await done;
+        if (exit.exitCode === 0) for (const l of lines) yield l;
+      },
+      wait: () => done,
+      async stop() {
+        stopped = true;
+        wake();
+        return done;
+      },
+      ...(spec.stdinOpen ? { write: () => true, endInput: () => undefined } : {}),
+    };
+  }
+
+  async list(): Promise<RuntimeInstance[]> {
+    return [...this.live.values()].filter((i) => i.state === 'running');
+  }
+}
+
+/** An empty session directory instead of a checkout (no git, no remotes). */
+export function replayWorkspace(root: string): {
+  prepare(input: { sessionId: string; asRoot?: boolean }): Promise<PreparedWorkspace>;
+} {
+  return {
+    async prepare(input) {
+      const dir = join(root, input.sessionId, 'ws');
+      const metaDir = join(root, input.sessionId, 'meta');
+      await mkdir(dir, { recursive: true });
+      await mkdir(metaDir, { recursive: true });
+      const user = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : '1000:1000';
+      return {
+        sessionId: input.sessionId,
+        dir,
+        metaDir,
+        mounts: [],
+        user: input.asRoot ? '0:0' : user,
+        repos: [],
+        env: {},
+      };
+    },
+  };
+}
+
+/** Provider CLIs "installed" as a version stamp only (nothing is downloaded). */
+export const replayTools: { registry: ToolRegistry; installer: ToolInstaller } = {
+  registry: { latest: () => Promise.resolve('0.0.0-replay') },
+  installer: {
+    async install(_pkg, version, dir) {
+      await mkdir(join(dir, 'bin'), { recursive: true });
+      await writeFile(join(dir, 'bin', 'VERSION'), `replay ${version}\n`);
+    },
+    smoke: (dir) => readFile(join(dir, 'bin', 'VERSION'), 'utf8'),
+  },
+};
+
+/** Reads the transcript of the replay mode. */
+export async function loadFakeRunMode(mode: { file: string; delayMs: number }): Promise<FakeRunMode> {
+  return { transcript: await readFile(mode.file, 'utf8'), delayMs: mode.delayMs };
+}

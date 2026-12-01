@@ -49,7 +49,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
   tree's build copied in (no image build, no bind mounts), joins them with the CA pin and removes everything on exit;
-  it runs in runs with `docker_in_run` too (network of its own, containers by name).
+  it runs in runs with `docker_in_run` too (network of its own, containers by name). The nodes have no Docker: their
+  runs use the node's test-only replay mode (`VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_RUNTIME=<transcript.jsonl>`, task
+  VM-266; refused without the first) — a recorded Codex transcript in an empty workspace, no provider calls.
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
   itself (`scripts/it-docker.sh`: the service gets a network of its own, listens on the test port and is reached by
   container name `vibem-test-<suite>-<run id suffix>`; published ports would bind to the host only). They need the

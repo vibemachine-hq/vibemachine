@@ -12,6 +12,10 @@
 # run id's suffix (scripts/it-docker.sh) and the test reaches the master by container name. On the host the master
 # also publishes 127.0.0.1:${VIBEM_TEST_CLUSTER_PORT:-3114}. Memory: master 384 MB, nodes 256 MB each.
 #
+# Runtime: the nodes have no Docker. Their runs use the node's test-only replay mode (VIBEM_TESTING=1 +
+# VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl, task VM-266): each session replays a recorded Codex
+# transcript from packages/agent-adapters/test/fixtures in an empty workspace — no provider CLI, no limits spent.
+#
 #   scripts/cluster-it.sh                  # build, start, test, tear down
 #   VIBEM_IT_CLUSTER_NO_BUILD=1 scripts/cluster-it.sh   # reuse the current dist/ dirs
 set -euo pipefail
@@ -60,6 +64,9 @@ for pkg in shared node agent-adapters; do
   cp -r "packages/$pkg/dist" "$dest/"
 done
 cp images/vibemachine/entrypoint.sh "$work/root/usr/local/bin/vibem-entrypoint"
+# The recorded provider transcript the nodes' runs replay (VIBEM_TEST_FAKE_RUNTIME, task VM-266).
+mkdir -p "$work/root/app/test-fixtures"
+cp packages/agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl "$work/root/app/test-fixtures/codex.jsonl"
 chmod 755 "$work/root/usr/local/bin/vibem-entrypoint"
 tar -C "$work/root" -cf "$work/overlay.tar" .
 

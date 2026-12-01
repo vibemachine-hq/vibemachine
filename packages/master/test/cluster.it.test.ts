@@ -80,6 +80,13 @@ function startNode(n: string, join: { token: string; ca: string }): string {
       // No Docker socket in the cluster's nodes: they must not touch the host's containers.
       '-e',
       'VIBEM_NODE_REAP_ORPHANS=0',
+      // Runs replay a recorded Codex transcript (test-only replay mode, task VM-266); each holds its node 20 s.
+      '-e',
+      'VIBEM_TESTING=1',
+      '-e',
+      'VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl',
+      '-e',
+      'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=20000',
       env.VIBEM_IT_CLUSTER_IMAGE!,
     ],
     { encoding: 'utf8' },
@@ -180,6 +187,72 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const after = vibem('node', 'token', 'ls');
       expect(after).not.toContain('it-node-1');
       expect(after).not.toContain('it-node-2');
+    },
+  );
+
+  it(
+    'runs replay on the nodes: one placed on a chosen node, the next on the free one (VM-266)',
+    { timeout: 300_000 },
+    async () => {
+      const nodes = (await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items.filter((n) =>
+        n.name.startsWith('it-'),
+      );
+      expect(nodes.map((n) => n.name).sort()).toEqual(['it-1', 'it-2']);
+      // One dev run per node at a time (node setting; capacity.max_runs is the scheduler's), so a busy node sends the
+      // next run elsewhere.
+      for (const n of nodes) {
+        expect((await api('PATCH', `/nodes/${n.id}`, { settings: { 'max_runs_per_mode.dev': 1 } })).status).toBe(200);
+      }
+      const created = await api<{ slug: string }>('POST', '/projects', { name: 'Cluster', key_prefix: 'CLU' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const slug = created.body.slug;
+      // The replay workspace never clones; the remote only has to exist.
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/cluster.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+
+      // A Codex account the replayed sessions "use" (an API key that is never sent anywhere: nothing really runs).
+      const account = await api('POST', '/accounts', {
+        provider: 'codex',
+        name: 'codex-replay',
+        kind: 'api_key',
+        credential: 'replay-not-a-real-key',
+      });
+      expect(account.status, JSON.stringify(account.body)).toBe(201);
+
+      const start = async (body: object) => {
+        const r = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, body);
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        return r.body;
+      };
+      const chosen = await start({ mode: 'dev', node: 'it-1' });
+      const free = await start({ mode: 'dev' });
+      const byId = new Map(nodes.map((n) => [n.id, n.name]));
+      expect(byId.get(chosen.node_id)).toBe('it-1');
+      expect(byId.get(free.node_id)).toBe('it-2');
+
+      for (const [run, node] of [
+        [chosen, 'it-1'],
+        [free, 'it-2'],
+      ] as const) {
+        const ended = await until(
+          async () => {
+            const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${run.id}`)).body;
+            return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+          },
+          () => started.map((n) => `${n}:\n${logs(n)}`).join('\n'),
+        );
+        expect(ended.status, ended.reason ?? '').toBe('succeeded');
+        const log = await api<{ text?: string }>('GET', `/runs/${run.id}/log?format=text`);
+        expect(JSON.stringify(log.body)).toContain(`to node ${node}`);
+      }
     },
   );
 });

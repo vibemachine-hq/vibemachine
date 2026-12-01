@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
@@ -22,6 +23,7 @@ import {
   saveNodeConfig,
 } from './config.js';
 import { TranscriptSpool } from './spool.js';
+import { fakeRunMode, loadFakeRunMode, ReplayRuntime, replayTools, replayWorkspace } from './test-runtime.js';
 import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
@@ -158,6 +160,31 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(spoolProblem);
       return 1;
     }
+    // Test-only replay mode (task VM-266): sessions replay a recorded transcript; refused without VIBEM_TESTING=1.
+    const fake = fakeRunMode(io.env);
+    if (fake instanceof Error) {
+      io.err(`vibem-node: ${fake.message}`);
+      return 1;
+    }
+    let replay: Partial<Parameters<typeof nodeCapabilities>[0]> = {};
+    if (fake) {
+      const mode = await loadFakeRunMode(fake).catch((err: Error) => err);
+      if (mode instanceof Error) {
+        io.err(`vibem-node: cannot read the replay transcript ${fake.file}: ${mode.message}`);
+        return 1;
+      }
+      io.err(
+        `${new Date().toISOString()} TEST MODE: runs replay ${fake.file} (VIBEM_TEST_FAKE_RUNTIME); nothing really runs`,
+      );
+      replay = {
+        runtime: new ReplayRuntime(mode),
+        workspace: replayWorkspace(join(nodeDataDirPath(io.env), 'workspaces')),
+        toolRegistry: replayTools.registry,
+        toolInstaller: replayTools.installer,
+        imageInfo: () => Promise.reject(new Error('replay mode: no images')),
+        hostRuntime: null,
+      };
+    }
     // Node data directory (SPEC §17.30, task 210): tools, accounts, configs; sessions mount it (task 42).
     const dataDir = new NodeDataDir(nodeDataDirPath(io.env));
     await dataDir.init();
@@ -205,6 +232,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
         }),
     });
     const caps = nodeCapabilities({
+      ...replay,
       dataDir,
       env: io.env,
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
