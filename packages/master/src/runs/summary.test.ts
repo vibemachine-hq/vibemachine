@@ -363,7 +363,7 @@ describe('automatic handoff (task VM-170)', () => {
     const run = mkRun({
       task_ids: [task.id, other.id],
       started_at: at,
-      status: 'completed',
+      status: 'limited',
       reason: 'timed out after 120 min',
       branches: { workspace: 'vibem/run-01RUN' },
       commits: [
@@ -405,7 +405,7 @@ describe('automatic handoff (task VM-170)', () => {
     const res = summaries.afterRun(run);
     expect(res.handoffs.sort()).toEqual([task.key, other.key].sort());
     const h = mdb.repos.tasks.get(task.id)!.handoff!;
-    expect(h).toContain(`Run ${run.id} (dev) ended completed (timed out after 120 min) without a handoff`);
+    expect(h).toContain(`Run ${run.id} (dev) ended limited (timed out after 120 min) without a handoff`);
     expect(h).toContain('Branch: vibem/run-01RUN (workspace)');
     expect(h).toContain(`Commits for ${task.key} (2 of 3 in the run):`);
     expect(h).toContain(`- aaaaaaaa feat(api): paging (${task.key})`);
