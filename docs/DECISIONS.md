@@ -1577,3 +1577,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   per layer. Providers and models are left out: providers are an enum the schema already enforces, and a model id is
   the provider's to accept or refuse at run time (the model list changes without VibeMachine knowing). Built-in MCP
   servers and skills in the defaults are fine (they are seeded on every install); a test keeps the defaults to those.
+
+- 2026-12-01 (VM-146 part 1, VM-236): run access in Gitea regular mode (no admin token, no per-run tokens) goes
+  through a **read-only git proxy on the master** (`git/read-proxy.ts`, `/git-proxy/<repo>.git`), not per-repo deploy
+  keys. Runs never push from their container (task 238; the node pushes with its own credentials since VM-178), so
+  the container needs fetch only: upload-pack is forwarded to the provider's clone URL with the regular token, which
+  never enters a container; receive-pack is refused. A run gets a random read token (kept as a SHA-256 hash in memory,
+  limited to its project's repos, revoked at run end; a master restart ends them, as runs re-dispatch with new ones).
+  Deploy keys were not chosen: they need SSH from the run and per-repo key management through the owner's token, and
+  a key mistakenly whitelisted for protected branches would grant push. Wiring into dispatch: VM-237; the Gitea MCP
+  in regular mode and gitea-it end to end: VM-238.
