@@ -121,7 +121,7 @@ export class OwnerCheckBuilds {
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
     if (!run || run.status !== 'running') return null;
     let block: string;
-    let commitFirst = false;
+    let commitFirst: boolean;
     try {
       const result = await this.pushOnce(run);
       const repos = result.repos.map((r) => this.buildRepo(run, r));
