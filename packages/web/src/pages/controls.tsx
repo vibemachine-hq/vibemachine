@@ -46,6 +46,7 @@ export function Segmented<T extends string>({
   label,
   disabled = false,
   labels,
+  nowrap = false,
 }: {
   value: T | undefined;
   options: readonly T[];
@@ -53,6 +54,8 @@ export function Segmented<T extends string>({
   label: string;
   disabled?: boolean;
   labels?: Partial<Record<T, string>>;
+  /** Labels on one line (inside a horizontally scrolling strip). */
+  nowrap?: boolean;
 }) {
   return (
     <div role="radiogroup" aria-label={label} className="inline-flex rounded-md border border-bd bg-s2 p-0.5">
@@ -64,7 +67,7 @@ export function Segmented<T extends string>({
           aria-checked={o === value}
           disabled={disabled}
           onClick={() => o !== value && onChange(o)}
-          className={`h-8 min-w-16 rounded px-3 text-[12px] whitespace-nowrap disabled:opacity-60 max-md:h-11 ${
+          className={`h-8 min-w-16 rounded px-3 text-[12px] ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:h-11 ${
             o === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
           }`}
         >
