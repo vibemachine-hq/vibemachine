@@ -92,6 +92,8 @@ export interface HarnessInput {
   custom?: string | null;
   /** A research run's `modes.research.write_paths` (VM-112; default: the built-in paths). */
   writePaths?: readonly string[];
+  /** A research run's `modes.research.max_tasks` (VM-112; default: the built-in value). */
+  maxTasks?: number;
 }
 
 /** Wraps a numbered step at 116 columns with the list's 3-space continuation indent. */
@@ -319,8 +321,11 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       const paths = input.writePaths ?? DEFAULT_CONFIG.modes.research.write_paths;
       blocks.push({
         id: 'steps',
-        text: SIDE_MODE_HARNESS.research(paths).trimEnd(),
-        options: ['modes.research.write_paths'],
+        text: SIDE_MODE_HARNESS.research({
+          writePaths: paths,
+          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.modes.research.max_tasks,
+        }).trimEnd(),
+        options: ['modes.research.write_paths', 'modes.research.max_tasks'],
       });
     } else {
       blocks.push(mergeSteps(o.merge));

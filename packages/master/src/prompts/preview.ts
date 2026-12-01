@@ -50,6 +50,7 @@ export function effectiveHarness(
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
     writePaths: resolved.config.modes.research.write_paths,
+    maxTasks: resolved.config.modes.research.max_tasks,
   });
   const ctx = resolved.config.context;
   const provider = (

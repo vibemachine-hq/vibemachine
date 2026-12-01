@@ -52,8 +52,11 @@ export function outsideWritePaths(
 }
 
 /** Built-in steps of each side mode's harness (after its title and the shared protocol; snapshot-tested). */
-export const SIDE_MODE_HARNESS: Record<SideMode, (writePaths: readonly string[]) => string> = {
-  research: (writePaths) => `You investigate and propose; you change no product code. This run works beside the project's dev and test runs.
+export const SIDE_MODE_HARNESS: Record<SideMode, (o: { writePaths: readonly string[]; maxTasks: number }) => string> = {
+  research: ({
+    writePaths,
+    maxTasks,
+  }) => `You investigate and propose; you change no product code. This run works beside the project's dev and test runs.
 
 ## Rules
 - Read before you write: the project docs (README, SPEC, ROADMAP, DECISIONS), the code the question touches, its
@@ -76,5 +79,6 @@ export const SIDE_MODE_HARNESS: Record<SideMode, (writePaths: readonly string[])
 7. **Sources** — everything cited.
 
 Hand the task over with the proposal's path and the recommendation in two sentences, then \`vibem task review\`.
+Then take the next one with \`vibem next\`: at most ${maxTasks === 1 ? '1 task' : `${maxTasks} tasks`} in this run; finish when it has nothing for you.
 `,
 };

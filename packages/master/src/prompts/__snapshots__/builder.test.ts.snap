@@ -65,6 +65,7 @@ You investigate and propose; you change no product code. This run works beside t
 7. **Sources** — everything cited.
 
 Hand the task over with the proposal's path and the recommendation in two sentences, then \`vibem task review\`.
+Then take the next one with \`vibem next\`: at most 3 tasks in this run; finish when it has nothing for you.
 
 ## Not allowed in this run
 Do not:

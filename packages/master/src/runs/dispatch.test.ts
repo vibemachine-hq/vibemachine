@@ -351,6 +351,59 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(1);
   });
 
+  it('path guard (VM-112): a research run that changed paths outside write_paths is refused, never merged', () => {
+    const merged: Run[] = [];
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      merges: {
+        afterRun: (run) => {
+          merged.push(run);
+          return Promise.resolve([]);
+        },
+      },
+    });
+    const exit = { type: 'run.exit' as const, exit_code: 0, oom: false, killed: false, at: '2026-12-01T00:00:00.000Z' };
+    const pushed = (id: string, changed?: Record<string, string[]>) => ({
+      ...exit,
+      run_id: id,
+      outcome: 'succeeded' as const,
+      reason: 'done',
+      branches: { workspace: `vibem/run-${id}` },
+      commits: [{ repo: 'workspace', sha: 'abc', message: 'docs' }],
+      ...(changed ? { changed_paths: changed } : {}),
+    });
+    // Docs-only: merged as usual.
+    const ok = mkRun({ mode: 'research', status: 'running' } as never);
+    d.onExit(nodeId, pushed(ok.id, { workspace: ['docs/proposals/VM-1-queues.md'] }));
+    expect(merged.map((r) => r.id)).toEqual([ok.id]);
+    expect(mdb.repos.runs.get(ok.id)?.status).toBe('succeeded');
+    // A code change: failed with the paths, no merge, a run.path_guard event.
+    const bad = mkRun({ mode: 'research', status: 'running' } as never);
+    d.onExit(nodeId, pushed(bad.id, { workspace: ['docs/research/a.md', 'packages/master/src/app.ts'] }));
+    expect(merged.map((r) => r.id)).toEqual([ok.id]);
+    expect(mdb.repos.runs.get(bad.id)).toMatchObject({ status: 'failed' });
+    expect(mdb.repos.runs.get(bad.id)?.reason).toMatch(
+      /^research run refused: it may only change docs\/proposals\/\*\*, docs\/research\/\*\*; it changed workspace:packages\/master\/src\/app.ts/,
+    );
+    expect(mdb.repos.events.list({ type: 'run.path_guard' })[0]).toMatchObject({
+      run_id: bad.id,
+      data: { outside: ['workspace:packages/master/src/app.ts'], unlisted: [] },
+    });
+    // Unverifiable (the node could not list the changed paths): refused as well.
+    const blind = mkRun({ mode: 'research', status: 'running' } as never);
+    d.onExit(nodeId, pushed(blind.id));
+    expect(mdb.repos.runs.get(blind.id)?.reason).toMatch(/changed paths of workspace unknown/);
+    expect(merged).toHaveLength(1);
+    // Dev runs are not guarded.
+    const dev = mkRun({ status: 'running' } as never);
+    d.onExit(nodeId, pushed(dev.id, { workspace: ['packages/master/src/app.ts'] }));
+    expect(merged.map((r) => r.id)).toEqual([ok.id, dev.id]);
+  });
+
   it('run.exit with pushed branches hands the ended run to the merge; merge runs get the merge rules (task 52)', async () => {
     const merged: Run[] = [];
     const d = new NodeRunDispatcher({

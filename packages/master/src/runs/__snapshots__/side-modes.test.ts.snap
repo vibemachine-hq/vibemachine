@@ -24,5 +24,6 @@ exports[`sideRoutes / path guard / harness > research harness (snapshot) 1`] = `
 7. **Sources** — everything cited.
 
 Hand the task over with the proposal's path and the recommendation in two sentences, then \`vibem task review\`.
+Then take the next one with \`vibem next\`: at most 3 tasks in this run; finish when it has nothing for you.
 "
 `;

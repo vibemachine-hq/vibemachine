@@ -86,6 +86,8 @@ describe('sideRoutes / path guard / harness', () => {
   });
 
   it('research harness (snapshot)', () => {
-    expect(SIDE_MODE_HARNESS.research(DEFAULT_CONFIG.modes.research.write_paths)).toMatchSnapshot();
+    expect(
+      SIDE_MODE_HARNESS.research({ writePaths: DEFAULT_CONFIG.modes.research.write_paths, maxTasks: 3 }),
+    ).toMatchSnapshot();
   });
 });
