@@ -370,6 +370,21 @@ export class GiteaProvider implements GitProvider {
     return del.status === 404 ? 'missing' : 'deleted';
   }
 
+  /**
+   * Whether `head` fast-forwards `base` (VM-137): `base` is an ancestor of `head`, i.e. the compare `head...base`
+   * lists no commits of `base` missing in `head`. `undefined` when Gitea cannot tell.
+   */
+  private async fastForwardable(repo: string, base: string, head: string): Promise<boolean | undefined> {
+    const cmp = await this.request<{ total_commits?: number; commits?: unknown[] }>(
+      'GET',
+      `${repo}/compare/${enc(head)}...${enc(base)}`,
+      { allow: [404] },
+    ).catch(() => undefined);
+    if (!cmp || cmp.status !== 200) return undefined;
+    const behind = cmp.body?.total_commits ?? cmp.body?.commits?.length;
+    return behind === undefined ? undefined : behind === 0;
+  }
+
   private async findOpenPull(repo: string, head: string, base: string): Promise<number | undefined> {
     const r = await this.request<{ number: number; head?: { ref?: string }; base?: { ref?: string } }[]>(
       'GET',
@@ -396,29 +411,45 @@ export class GiteaProvider implements GitProvider {
         allow: Do === 'fast-forward-only' ? [405, 409, 500] : [405, 409],
       });
     let merged: 'fast_forward' | 'merged' | undefined;
+    // Fast-forward when `base` is an ancestor of `head`, decided from the branches, not from Gitea's merge answers:
+    // while Gitea still checks the pull request it refuses both styles with "try again later", and falling back to a
+    // merge commit as soon as fast-forward was refused turned fast-forwardable branches into merge commits whenever
+    // the check finished between the two requests (VM-137). Unknown (compare failed) → fast-forward first, as before.
+    let ffable = await this.fastForwardable(repo, input.base, input.head);
     // Gitea 1.22 answers "Please try again later" with `mergeable: false` both while it checks the pull request and
     // once it found a conflict; clean ones become mergeable within a second or two. Still not mergeable after
     // `mergeCheckMs` → a conflict (a slow Gitea at worst yields a merge task with nothing to resolve).
     const deadline = Date.now() + (this.opts.mergeCheckMs ?? 10_000);
     for (let tries = 0; !merged; tries++) {
       if (tries > 0) await new Promise((r) => setTimeout(r, 500));
-      const ff = await attempt('fast-forward-only');
-      if (ff.status < 300) {
-        merged = 'fast_forward';
-        break;
+      if (ffable !== false) {
+        const ff = await attempt('fast-forward-only');
+        if (ff.status < 300) {
+          merged = 'fast_forward';
+          break;
+        }
+        if (ff.status === 500) {
+          if (!/diverging|fast.?forward/i.test(giteaMessage(ff.body))) {
+            throw new GitProviderError('unavailable', `Gitea could not merge${giteaMessage(ff.body)}`, 500);
+          }
+          ffable = false; // diverged (base moved since the check): a merge commit from now on
+        }
       }
-      if (ff.status === 500 && !/diverging|fast.?forward/i.test(giteaMessage(ff.body))) {
-        throw new GitProviderError('unavailable', `Gitea could not merge${giteaMessage(ff.body)}`, 500);
-      }
-      const full = await attempt('merge');
-      if (full.status < 300) {
-        merged = 'merged';
-        break;
+      if (ffable !== true) {
+        const full = await attempt('merge');
+        if (full.status < 300) {
+          merged = 'merged';
+          break;
+        }
       }
       const pr = await this.request<{ mergeable?: boolean; merged?: boolean }>('GET', `${repo}/pulls/${index}`);
       if (pr.body?.merged) {
-        merged = 'merged';
+        merged = ffable === true ? 'fast_forward' : 'merged';
         break;
+      }
+      // Checked and mergeable, yet fast-forward was refused: `base` may have moved since — look again.
+      if (ffable === true && pr.body?.mergeable === true) {
+        ffable = await this.fastForwardable(repo, input.base, input.head);
       }
       if (pr.body?.mergeable === false && Date.now() >= deadline) {
         const files = await this.request<{ filename: string }[]>('GET', `${repo}/pulls/${index}/files?limit=100`);

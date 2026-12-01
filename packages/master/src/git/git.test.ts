@@ -480,3 +480,78 @@ describe('fetchFailure (task 415)', () => {
     await expect(git.getRepo('x')).rejects.toThrow(/^Gitea unreachable \(GET \/\S+: connection refused\)$/);
   });
 });
+
+describe('GiteaProvider.mergeBranch fast-forward vs merge commit (VM-137)', () => {
+  const R = '/repos/vibem/shop-code';
+  /** A pull request for vibem/run-1 → main; `compare` answers how many commits main has that the head lacks. */
+  function gitea(opts: { behind: number | null; ff: [number, unknown][]; merge: [number, unknown] }) {
+    let ffCalls = 0;
+    return scripted({
+      ...base,
+      [`GET ${R}/branches/main`]: () => [200, { commit: { id: 'base0' } }],
+      [`GET ${R}/branches/vibem%2Frun-1`]: () => [200, { commit: { id: 'head1' } }],
+      [`GET ${R}/compare/vibem%2Frun-1...main`]: () =>
+        opts.behind === null ? [404, { message: 'not found' }] : [200, { total_commits: opts.behind }],
+      [`POST ${R}/pulls`]: () => [201, { number: 7 }],
+      [`GET ${R}/pulls/7/commits`]: () => [200, [{ sha: 'head1' }]],
+      [`GET ${R}/pulls/7`]: () => [200, { mergeable: false, merged: false }],
+      [`PATCH ${R}/pulls/7`]: () => [200, { state: 'closed' }],
+      [`GET ${R}/pulls/7/files`]: () => [200, [{ filename: 'a.txt' }]],
+      [`POST ${R}/pulls/7/merge`]: (c) => {
+        if ((c.body as { Do: string }).Do === 'merge') return opts.merge;
+        return opts.ff[Math.min(ffCalls++, opts.ff.length - 1)]!;
+      },
+    });
+  }
+  const dos = (calls: Call[]) =>
+    calls.filter((c) => c.path.endsWith('/pulls/7/merge')).map((c) => (c.body as { Do: string }).Do);
+  const input = { repo: 'shop-code', head: 'vibem/run-1', base: 'main', title: 'm' };
+  const tryLater: [number, unknown] = [405, { message: 'Please try again later' }];
+
+  it('a fast-forwardable branch waits out "try again later" and never becomes a merge commit', async () => {
+    // Gitea would accept a merge commit at once: the old code took it as soon as fast-forward was refused.
+    const { calls, fetchFn } = gitea({ behind: 0, ff: [tryLater, tryLater, [200, null]], merge: [200, null] });
+    expect(await provider(fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'base0' });
+    expect(dos(calls)).toEqual(['fast-forward-only', 'fast-forward-only', 'fast-forward-only']);
+  });
+
+  it('a diverged branch gets a merge commit without a fast-forward attempt', async () => {
+    const { calls, fetchFn } = gitea({ behind: 2, ff: [[200, null]], merge: [200, null] });
+    expect(await provider(fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });
+    expect(dos(calls)).toEqual(['merge']);
+  });
+
+  it('base moved after the check: the diverging fast-forward answer switches to a merge commit', async () => {
+    const { calls, fetchFn } = gitea({
+      behind: 0,
+      ff: [[500, { message: 'DivergingFastForwardOnly' }]],
+      merge: [200, null],
+    });
+    expect(await provider(fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });
+    expect(dos(calls)).toEqual(['fast-forward-only', 'merge']);
+  });
+
+  it('compare unavailable: fast-forward first, then a merge commit (as before)', async () => {
+    const { calls, fetchFn } = gitea({
+      behind: null,
+      ff: [[500, { message: 'DivergingFastForwardOnly' }]],
+      merge: [200, null],
+    });
+    expect(await provider(fetchFn).mergeBranch(input)).toMatchObject({ status: 'merged' });
+    expect(dos(calls)).toEqual(['fast-forward-only', 'merge']);
+  });
+
+  it('a conflict still closes the pull request after mergeCheckMs', async () => {
+    const { calls, fetchFn } = gitea({ behind: 1, ff: [[200, null]], merge: tryLater });
+    const p = new GiteaProvider({
+      url: 'http://gitea:3000/',
+      owner: 'vibem',
+      token: () => ADMIN_TOKEN,
+      fetch: fetchFn,
+      mergeCheckMs: 0,
+    });
+    expect(await p.mergeBranch(input)).toEqual({ status: 'conflict', files: ['a.txt'] });
+    expect(dos(calls)).toEqual(['merge']);
+    expect(calls.some((c) => c.method === 'PATCH' && c.path === `${R}/pulls/7`)).toBe(true);
+  });
+});
