@@ -2588,6 +2588,7 @@ export async function buildApp({
             : {}),
           redact: (secret) => redactor.addSecret(secret),
           redactText: (text) => redactor.redactString(text),
+          ...(nodeService ? { nodeConnected: (id: string) => nodeService.connected(id) } : {}),
           log: (msg, data) => app.log.warn(data ?? {}, msg),
         });
         // Probe sessions live in memory: the active provisioning sessions get theirs back.

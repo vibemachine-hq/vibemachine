@@ -3287,7 +3287,8 @@ export const routes = defineRoutes({
   retryProvisionStep: {
     method: 'POST',
     path: '/provisions/:id/steps/:step/retry',
-    summary: 'Owner approves running a failed step again; the agent is told to retry it (VM-204)',
+    summary:
+      'Owner approves running a failed step again, or reopens a done one (VM-294); the agent is told to run it again (VM-204)',
     tags: ['nodes'],
     scopes: [O],
     params: z.object({ id: Ulid, step: z.string().max(20) }),

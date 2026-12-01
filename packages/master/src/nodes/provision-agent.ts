@@ -47,6 +47,9 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    (an image for that architecture has to be built on a node of it or pushed to the registry); the owner retries the
    step once it is there. Plan ≈ 2 GB free disk. Then \`vibem provision finish <id> joining\` and wait until the
    node shows up (\`vibem provision show <id>\` names it once it joined; give it up to a few minutes, check \`docker logs vibem-node\` on the machine).
+   The node-service step is \`done\` only once the node connected (the master refuses \`done\` before); a container
+   that started but restarts or never connects is not done. A step you marked done that stops working: report it
+   \`failed\` with the reason — the owner retries or reopens it (you cannot run a done step again yourself).
 6. **Report.** \`vibem provision finish <id> done --report -\` with what was installed, versions, what the owner
    still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason. After \`done\` the
    master runs the node smoke test, saves your executed step scripts as the node recipe (keep them idempotent) and

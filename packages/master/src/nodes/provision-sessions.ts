@@ -80,6 +80,11 @@ export interface ProvisionSessionServiceOptions {
   /** Known secrets replaced in text the master keeps (recipe scripts, task 511). */
   redactText?: (text: string) => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * Whether a node is connected now (task VM-294): the step that starts the node service is `done` only once the node
+   * it starts connected. Absent = not checked.
+   */
+  nodeConnected?: (nodeId: string) => boolean;
 }
 
 /** A node name from a probe name: lower-case slug (the name a provisioned node joins with by default). */
@@ -523,35 +528,49 @@ export class ProvisionSessionService {
   }
 
   /**
-   * The owner approves running a failed step again (VM-204): it goes back to `approved` (a dangerous step's approval
-   * is this call) and the agent is told to run it again.
+   * The owner approves running a failed step again (VM-204) or reopens a done one (VM-294: it turned out not to work,
+   * e.g. the node container crash-looped after the step was marked done): it goes back to `approved` (a dangerous
+   * step's approval is this call) and the agent is told to run it again.
    */
   retryStep(id: string, stepId: string, actor: string): ProvisionSession {
     const r = this.active(id);
     const plan = this.executing(r);
     const at = this.iso();
+    let was: string = 'failed';
     const next = this.withStep(plan, stepId, (s) => {
-      if (s.status !== 'failed') {
-        throw new HttpError(409, 'conflict', `step ${s.id} is ${s.status}; only a failed step can be retried`, {
+      if (s.status !== 'failed' && s.status !== 'done') {
+        throw new HttpError(409, 'conflict', `step ${s.id} is ${s.status}; only a failed or done step can be retried`, {
           reason: s.status,
         });
       }
+      was = s.status;
       return { ...s, status: 'approved', approved_at: s.danger.length ? at : s.approved_at, finished_at: null };
     });
     const saved = this.update(r, { plan: next });
     const step = next.steps.find((s) => s.id === stepId)!;
-    this.publish('step', saved, actor, `step ${step.id} "${step.title}": retry approved`, {
+    const reopened = was === 'done';
+    this.publish('step', saved, actor, `step ${step.id} "${step.title}": ${reopened ? 'reopened' : 'retry approved'}`, {
       step: step.id,
       step_status: 'approved',
       retry: true,
+      ...(reopened ? { reopened: true } : {}),
     });
     this.wakeAgent(
       saved,
-      `The owner approved retrying step ${step.id} ("${step.title}") of provisioning session ${r.id}` +
-        `${step.note ? ` (it failed: ${step.note.slice(0, 300)})` : ''}. Fix what made it fail, then run it again ` +
-        `(\`vibem provision step ${r.id} ${step.id} running\` → the commands → \`done\`/\`failed\`), and go on with the plan.`,
+      (reopened
+        ? `The owner reopened step ${step.id} ("${step.title}") of provisioning session ${r.id}: it was done, but ` +
+          'it does not work yet. Find out why'
+        : `The owner approved retrying step ${step.id} ("${step.title}") of provisioning session ${r.id}` +
+          `${step.note ? ` (it failed: ${step.note.slice(0, 300)})` : ''}. Fix what made it fail`) +
+        `, then run it again (\`vibem provision step ${r.id} ${step.id} running\` → the commands → \`done\`/\`failed\`), ` +
+        'and go on with the plan.',
     );
     return this.shown(saved);
+  }
+
+  /** Whether a step started the node service (its scripts hold the node service script, task VM-294). */
+  private startsNodeService(step: ProvisionStep): boolean {
+    return (step.scripts ?? []).some((x) => x.startsWith(NODE_SERVICE_MARK));
   }
 
   /** The owner rejects the proposed plan; the agent revises it from the note. */
@@ -622,10 +641,12 @@ export class ProvisionSessionService {
     const plan = this.executing(r);
     const at = this.iso();
     const next = this.withStep(plan, stepId, (s) => {
+      // A done step may still be reported failed (task VM-294: it stopped working afterwards); the owner then
+      // retries it. Running it again needs the owner's retry/reopen.
       const allowed: Record<ProvisionStepUpdate['status'], readonly string[]> = {
         running: ['approved', 'running'],
         done: ['approved', 'running'],
-        failed: ['approved', 'running'],
+        failed: ['approved', 'running', 'done'],
         skipped: ['pending', 'approved'],
       };
       if (!allowed[body.status].includes(s.status)) {
@@ -634,9 +655,26 @@ export class ProvisionSessionService {
           'conflict',
           s.status === 'pending' && s.danger.length
             ? `step ${s.id} needs the owner's approval (${s.danger.join(', ')})`
-            : `step ${s.id} is ${s.status}`,
+            : s.status === 'done'
+              ? `step ${s.id} is done; if it does not work after all, report it failed with a note ` +
+                `(\`vibem provision step ${r.id} ${s.id} failed -m "<why>"\`) — the owner retries or reopens it`
+              : `step ${s.id} is ${s.status}`,
           { reason: s.status },
         );
+      }
+      // The node service step is done when the node connected, not when its container started (task VM-294).
+      if (body.status === 'done' && this.opts.nodeConnected && this.startsNodeService(s)) {
+        const nodeId = r.node_id ?? this.joinedNode(r);
+        if (!nodeId || !this.opts.nodeConnected(nodeId)) {
+          throw new HttpError(
+            409,
+            'conflict',
+            `step ${s.id} started the node service, but node ${r.node_name ?? '?'} has not connected ` +
+              `${nodeId ? 'now' : 'yet'}: check the node's log (\`docker logs vibem-node\` or the service's journal), fix ` +
+              'it and mark the step done once the node shows up — or report it failed',
+            { reason: 'node_not_connected' },
+          );
+        }
       }
       return {
         ...s,

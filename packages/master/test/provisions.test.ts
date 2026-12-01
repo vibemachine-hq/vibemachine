@@ -9,7 +9,7 @@ import { defaultWebSocketFactory, ProbeClient, type ProbeRunFn } from '@vibem/no
 import type { Probe, ProbeExecResult, ProvisionSession, ProvisionSessionDetail } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -470,6 +470,68 @@ describe('provisioning sessions (task 509)', () => {
     probe.stop();
   });
 
+  it('the node service step is done only once the node connected; a done step is reported failed or reopened (VM-294)', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran);
+    const agent = runToken();
+    const session = (await api('POST', '/provisions', { probe_id: probeId })).body as ProvisionSession;
+    await until(async () => (await probes())[0]!.sessions.includes(session.id));
+    app.provisions!.attachRun(session.id, agent.id);
+    const path = `/provisions/${session.id}`;
+    await api('POST', `${path}/plan`, PLAN, agent.secret);
+    await api('POST', `${path}/approve`, { steps: [] });
+    // s1 starts the node service: the join script runs inside it.
+    const join = (await api('POST', `${path}/join-token`, {}, agent.secret)).body as { script: string };
+    const secret = /VIBEM_JOIN='([^']+)'/.exec(join.script)![1]!;
+    expect(
+      (await api('POST', `${path}/exec`, { step: 's1', command: { script: join.script } }, agent.secret)).status,
+    ).toBe(200);
+    const early = await api('POST', `${path}/steps/s1`, { status: 'done' }, agent.secret);
+    expect(early.status).toBe(409);
+    expect(JSON.stringify(early.body)).toMatch(/started the node service, but node gpu-box has not connected yet/);
+    // Registered but not connected (the container restarts): still not done.
+    const joined = await api(
+      'POST',
+      '/nodes/join',
+      { token: secret, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' } },
+      '',
+    );
+    expect(joined.status).toBe(201);
+    const nodeId = (joined.body as { node: { id: string } }).node.id;
+    const connected = vi.spyOn(app.nodes!, 'connected').mockImplementation(() => false);
+    expect(JSON.stringify((await api('POST', `${path}/steps/s1`, { status: 'done' }, agent.secret)).body)).toMatch(
+      /has not connected now/,
+    );
+    connected.mockImplementation((id) => id === nodeId);
+    expect((await api('POST', `${path}/steps/s1`, { status: 'done' }, agent.secret)).status).toBe(200);
+
+    // It stops working later: the agent cannot run it again, but reports it failed; the owner retries it.
+    const again = await api('POST', `${path}/steps/s1`, { status: 'running' }, agent.secret);
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.body)).toMatch(/step s1 is done; if it does not work after all, report it failed/);
+    const failed = await api('POST', `${path}/steps/s1`, { status: 'failed', note: 'EACCES on /data' }, agent.secret);
+    expect(failed.status).toBe(200);
+    expect((failed.body as ProvisionSession).plan!.steps[0]).toMatchObject({
+      status: 'failed',
+      note: 'EACCES on /data',
+    });
+    expect((await api('POST', `${path}/steps/s1/retry`)).status).toBe(200);
+    expect((await api('POST', `${path}/steps/s1`, { status: 'done' }, agent.secret)).status).toBe(200);
+
+    // Or the owner reopens a done step directly; only the owner.
+    expect((await api('POST', `${path}/steps/s1/retry`, undefined, agent.secret)).status).toBe(403);
+    const reopened = await api('POST', `${path}/steps/s1/retry`);
+    expect(reopened.status).toBe(200);
+    expect((reopened.body as ProvisionSession).plan!.steps[0]).toMatchObject({ status: 'approved', finished_at: null });
+    const ev = mdb.repos.events.list({ type: 'provision.step' }).find((e) => /reopened/.test(e.summary));
+    expect(ev).toMatchObject({
+      summary: 'step s1 "Install Docker": reopened',
+      data: expect.objectContaining({ reopened: true }),
+    });
+    connected.mockRestore();
+    probe.stop();
+  });
+
   it('a failed step is retried after the owner approves it; a revised plan mid-run keeps the done steps (VM-204)', async () => {
     const ran: string[] = [];
     const { probe, id: probeId } = await connectedProbe(ran);
@@ -482,12 +544,13 @@ describe('provisioning sessions (task 509)', () => {
     await api('POST', `${path}/approve`, { steps: ['s2'] });
     await api('POST', `${path}/steps/s1`, { status: 'done', note: 'docker 26' }, agent.secret);
     await api('POST', `${path}/steps/s2`, { status: 'running' }, agent.secret);
+    // A running step is not retried.
+    expect((await api('POST', `${path}/steps/s2/retry`)).status).toBe(409);
     await api('POST', `${path}/steps/s2`, { status: 'failed', note: 'ufw not installed' }, agent.secret);
 
     // The agent cannot reopen a failed step itself, nor retry it; the owner can.
     expect((await api('POST', `${path}/steps/s2`, { status: 'running' }, agent.secret)).status).toBe(409);
     expect((await api('POST', `${path}/steps/s2/retry`, undefined, agent.secret)).status).toBe(403);
-    expect((await api('POST', `${path}/steps/s1/retry`)).status).toBe(409);
     const retried = await api('POST', `${path}/steps/s2/retry`);
     expect(retried.status, JSON.stringify(retried.body)).toBe(200);
     expect((retried.body as ProvisionSession).plan!.steps[1]).toMatchObject({ status: 'approved', finished_at: null });
