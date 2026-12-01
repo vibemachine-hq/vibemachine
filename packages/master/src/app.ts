@@ -1300,6 +1300,19 @@ export async function buildApp({
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
       })
     : undefined;
+  // Turn tracking of interactive sessions (task VM-172): their run events say when a turn runs and ends.
+  if (runService && bus) {
+    const off = bus.subscribe((event) => {
+      if (event.type !== 'run.event') return;
+      const data = event.data as { run_id?: string; entries?: { events?: { kind: string }[] }[] };
+      if (data.run_id)
+        runService.onRunEvents(
+          data.run_id,
+          (data.entries ?? []).flatMap((e) => e.events ?? []),
+        );
+    });
+    app.addHook('onClose', async () => void off());
+  }
   // The credential of a generic remote for a node-side merge (task 333): like session secrets, only over TLS/loopback.
   const mergeCredentials = (repo: Repo, nodeId: string): { username: string; password: string } | null => {
     if (!repo.credential || !secretVault) return null;

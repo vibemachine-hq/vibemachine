@@ -16,6 +16,8 @@ import {
   type Project,
   type Provider,
   type Run,
+  type RunInputList,
+  type RunInputRecord,
   type RunControlAction,
   type RunControlState,
   type RunPushResult,
@@ -37,6 +39,7 @@ import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { newId } from '../db/ids.js';
 import { releaseRunTasks, type ReleaseDeps } from '../tasks/release.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
@@ -197,6 +200,20 @@ const LIVE_INPUT_PROVIDERS = new Set(
   ([new ClaudeCodeAdapter(), new CodexAdapter()] as ProviderAdapter[]).filter((a) => a.userMessage).map((a) => a.name),
 );
 
+/** A message held for a session (task VM-172). */
+interface HeldInput {
+  id: string;
+  text: string;
+  actor: string;
+  attachments: NodeAttachment[];
+  created_at: string;
+}
+
+/** Delivered/dropped messages kept per run for `GET /runs/:id/inputs`. */
+const INPUT_HISTORY = 50;
+/** Run events that show a turn is running (task VM-172); `result` ends it. */
+const TURN_EVENTS = new Set(['text', 'tool', 'compacting']);
+
 /** A node's refusal of a message that the session takes once it is idle (it is answering or letting go). */
 const RESUMABLE_REFUSAL = /take no live input|went idle/;
 
@@ -204,10 +221,16 @@ export class RunService {
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
   /**
-   * Messages for running sessions that cannot take them live (task 450): a Codex session answers one message per
-   * process, and any session may be letting go right now. They resume the session together as soon as it is idle.
+   * Messages held on the master (tasks 450, VM-172): sent while the session was busy (a turn or compaction running,
+   * letting go, resuming) or to a session without live input (Codex answers one message per process). They go
+   * together, in order, at the turn's end (live input) or by resuming the idle session; editable and removable
+   * until then.
    */
-  private readonly queuedInput = new Map<string, { text: string; actor: string; attachments: NodeAttachment[] }[]>();
+  private readonly queuedInput = new Map<string, HeldInput[]>();
+  /** Interactive sessions with a turn running (task VM-172): from delivered input and run events until `result`. */
+  private readonly busy = new Set<string>();
+  /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
+  private readonly inputHistory = new Map<string, RunInputRecord[]>();
 
   /** When each run last asked for a push on demand (task VM-154; in memory: a master restart forgets it). */
   private readonly lastPush = new Map<string, number>();
@@ -584,6 +607,8 @@ export class RunService {
         } as unknown as JsonObject,
       });
     }
+    // An interactive session starts with its first turn (task VM-172): messages wait for its end.
+    if (interactive && message) this.busy.add(run.id);
     if (this.dispatcher) {
       this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'started', detail: `to node ${node.name}` });
       try {
@@ -820,7 +845,9 @@ export class RunService {
     if (!dispatcher?.input || !dispatcher.resume || !run.node_id) {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
-    if (run.status !== 'running' && run.status !== 'idle') {
+    // A session resuming (`starting` with a provider session) takes messages too: they wait for its turn (VM-172).
+    const resuming = run.status === 'starting' && !!run.session_ref && !stored;
+    if (run.status !== 'running' && run.status !== 'idle' && !resuming) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
       });
@@ -832,24 +859,22 @@ export class RunService {
     const message = stored ? text : messageWithAttachments(text, prepared.refs);
     const files = prepared.node.length ? [prepared.node] : [];
     let queued = false;
-    if (run.status === 'running') {
-      if (LIVE_INPUT_PROVIDERS.has(run.provider)) {
+    /** The node refused it (the session is letting go): only the idle resume delivers it. */
+    let refused = false;
+    if (run.status === 'running' || resuming) {
+      // Held while a turn runs (VM-172) — for every provider, so the sender can still edit or remove it — and for a
+      // session without live input until it is idle (task 450).
+      if (resuming || this.busy.has(run.id) || !LIVE_INPUT_PROVIDERS.has(run.provider)) {
+        queued = true;
+      } else {
         try {
           await dispatcher.input(run, message, ...files);
+          this.busy.add(run.id);
         } catch (err) {
           if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) throw err;
           queued = true;
+          refused = true;
         }
-      } else {
-        queued = true;
-      }
-      if (queued) {
-        const list = this.queuedInput.get(run.id) ?? [];
-        list.push({ text: message, actor, attachments: prepared.node });
-        this.queuedInput.set(run.id, list);
-        // It may have gone idle meanwhile (the node's exit raced this message): resume now.
-        const now = this.opts.repos.runs.get(run.id) as Run | undefined;
-        if (now?.status === 'idle') this.resumeQueued(now);
       }
     } else if (run.status === 'idle') {
       if (!run.session_ref) {
@@ -860,6 +885,7 @@ export class RunService {
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
       try {
         await dispatcher.resume(run, message, ...files);
+        this.busy.add(run.id);
       } catch (err) {
         // The node was not reachable: the session stays resumable.
         this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
@@ -872,14 +898,29 @@ export class RunService {
               },
             );
       }
-    } else {
-      throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
-        reason: 'not_running',
-      });
     }
     // Queued messages resuming the session (`stored`) were published when they came in (`queued`); publishing their
     // joined text again would show them twice in the chat, with the agent's attachment notes (task 537).
     if (stored) return this.opts.repos.runs.get(run.id) as Run;
+    const at = new Date(this.now()).toISOString();
+    const id = newId();
+    if (queued) {
+      const list = this.queuedInput.get(run.id) ?? [];
+      list.push({ id, text: message, actor, attachments: prepared.node, created_at: at });
+      this.queuedInput.set(run.id, list);
+    } else {
+      this.remember({
+        id,
+        run_id: run.id,
+        text: message,
+        actor,
+        state: 'delivered',
+        created_at: at,
+        delivered_at: at,
+        dropped_at: null,
+        drop_reason: null,
+      });
+    }
     this.opts.events?.publish({
       type: 'run.input',
       actor,
@@ -892,13 +933,181 @@ export class RunService {
           .slice(0, 120)}` + attachmentsSuffix(prepared.refs),
       data: {
         text,
+        input_id: id,
+        state: queued ? 'queued' : 'delivered',
         resumed: run.status === 'idle',
         mode: run.mode,
         ...(queued ? { queued: true } : {}),
         ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
       } as unknown as JsonObject,
     });
+    if (queued) {
+      // It may have gone idle or ended its turn meanwhile (the node's report raced this message): deliver now.
+      const now = this.opts.repos.runs.get(run.id) as Run | undefined;
+      if (now?.status === 'idle') this.resumeQueued(now);
+      else if (now?.status === 'running' && !refused && !this.busy.has(run.id)) void this.deliverHeld(now);
+    }
     return this.opts.repos.runs.get(run.id) as Run;
+  }
+
+  /**
+   * Run events of a session (task VM-172): text, tool calls and compaction mean a turn is running; `result` ends it,
+   * and the messages held meanwhile go into the session together.
+   */
+  onRunEvents(runId: string, events: readonly { kind: string }[]): void {
+    let ended = false;
+    for (const ev of events) {
+      if (ev.kind === 'result') {
+        this.busy.delete(runId);
+        ended = true;
+      } else if (TURN_EVENTS.has(ev.kind)) {
+        this.busy.add(runId);
+        ended = false;
+      }
+    }
+    if (!ended || !this.queuedInput.get(runId)?.length) return;
+    const run = this.opts.repos.runs.get(runId) as Run | undefined;
+    if (run?.status === 'running') void this.deliverHeld(run);
+  }
+
+  /** Whether a session has a turn running, as far as the master knows (task VM-172). */
+  isBusy(runId: string): boolean {
+    return this.busy.has(runId);
+  }
+
+  /**
+   * The held messages into a running session with live input at a turn's end (task VM-172): together, in order, as one
+   * message. A refusal (it is letting go) keeps them for the resume.
+   */
+  private async deliverHeld(run: Run): Promise<void> {
+    const list = this.queuedInput.get(run.id);
+    if (!list?.length || !LIVE_INPUT_PROVIDERS.has(run.provider) || !this.dispatcher?.input) return;
+    this.queuedInput.delete(run.id);
+    this.busy.add(run.id);
+    const files = list.flatMap((m) => m.attachments);
+    try {
+      await this.dispatcher.input(run, list.map((m) => m.text).join('\n\n'), ...(files.length ? [files] : []));
+      this.delivered(run, list);
+    } catch (err) {
+      this.busy.delete(run.id);
+      // Back in front of anything that came in meanwhile; the idle resume takes them.
+      this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+      if (!(err instanceof HttpError && RESUMABLE_REFUSAL.test(err.message))) {
+        this.opts.log?.('delivering queued messages failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+  }
+
+  /** `run.input.delivered` for messages that reached the session (task VM-172). */
+  private delivered(run: Run, list: readonly HeldInput[]): void {
+    const at = new Date(this.now()).toISOString();
+    for (const m of list) {
+      this.remember({ ...this.record(run.id, m, 'delivered'), delivered_at: at });
+      this.opts.events?.publish({
+        type: 'run.input.delivered',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `${runLabel(run)}: queued message from ${m.actor} delivered`,
+        data: { input_id: m.id, delivered_at: at, together: list.length } as unknown as JsonObject,
+      });
+    }
+  }
+
+  /** `run.input.dropped` for messages the session never got (task VM-172). */
+  private dropped(
+    run: Pick<Run, 'id' | 'project_id' | 'node_id' | 'mode'>,
+    list: readonly HeldInput[],
+    reason: string,
+    actor: string,
+  ): void {
+    const at = new Date(this.now()).toISOString();
+    for (const m of list) {
+      this.remember({ ...this.record(run.id, m, 'dropped'), dropped_at: at, drop_reason: reason });
+      this.opts.events?.publish({
+        type: 'run.input.dropped',
+        actor,
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary: `${runLabel(run as Run)}: queued message from ${m.actor} dropped (${reason})`,
+        data: { input_id: m.id, dropped_at: at, reason } as unknown as JsonObject,
+      });
+    }
+  }
+
+  private record(runId: string, m: HeldInput, state: RunInputRecord['state']): RunInputRecord {
+    return {
+      id: m.id,
+      run_id: runId,
+      text: m.text,
+      actor: m.actor,
+      state,
+      created_at: m.created_at,
+      delivered_at: null,
+      dropped_at: null,
+      drop_reason: null,
+    };
+  }
+
+  private remember(r: RunInputRecord): void {
+    const list = this.inputHistory.get(r.run_id) ?? [];
+    list.push(r);
+    if (list.length > INPUT_HISTORY) list.splice(0, list.length - INPUT_HISTORY);
+    this.inputHistory.set(r.run_id, list);
+  }
+
+  /** `GET /runs/:id/inputs` (task VM-172): the latest delivered/dropped messages, then the queued ones. */
+  inputs(run: Run): RunInputList {
+    const queued = (this.queuedInput.get(run.id) ?? []).map((m) => this.record(run.id, m, 'queued'));
+    return { busy: this.busy.has(run.id), items: [...(this.inputHistory.get(run.id) ?? []), ...queued] };
+  }
+
+  /** The sender (or the owner) may change a queued message; anyone else gets 403. */
+  private heldFor(run: Run, inputId: string, actor: string, owner: boolean): { list: HeldInput[]; index: number } {
+    const list = this.queuedInput.get(run.id) ?? [];
+    const index = list.findIndex((m) => m.id === inputId);
+    if (index < 0) {
+      const past = this.inputHistory.get(run.id)?.find((r) => r.id === inputId);
+      if (past) {
+        throw HttpError.conflict(`the message was ${past.state} already`, { reason: 'not_queued', state: past.state });
+      }
+      throw HttpError.notFound('no such message for this run');
+    }
+    if (!owner && list[index]!.actor !== actor) {
+      throw new HttpError(403, 'forbidden', 'only its sender or the owner may change a queued message');
+    }
+    return { list, index };
+  }
+
+  /** `PATCH /runs/:id/inputs/:input_id` (task VM-172): new text of a queued message. */
+  editInput(run: Run, inputId: string, text: string, actor: string, owner: boolean): RunInputRecord {
+    const { list, index } = this.heldFor(run, inputId, actor, owner);
+    const m = list[index]!;
+    m.text = text;
+    this.opts.events?.publish({
+      type: 'run.input.updated',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: queued message edited by ${actor}: ${text.replace(/\s+/g, ' ').slice(0, 120)}`,
+      data: { input_id: m.id, text } as unknown as JsonObject,
+    });
+    return this.record(run.id, m, 'queued');
+  }
+
+  /** `DELETE /runs/:id/inputs/:input_id` (task VM-172): a queued message is not sent (dropped, `cancelled`). */
+  removeInput(run: Run, inputId: string, actor: string, owner: boolean): RunInputRecord {
+    const { list, index } = this.heldFor(run, inputId, actor, owner);
+    const [m] = list.splice(index, 1);
+    if (list.length === 0) this.queuedInput.delete(run.id);
+    this.dropped(run, [m!], 'cancelled', actor);
+    return this.inputHistory.get(run.id)!.at(-1)!;
   }
 
   /**
@@ -1173,6 +1382,8 @@ export class RunService {
       });
       return updated;
     });
+    // Let go after its turn (task VM-172): no turn runs; held messages resume it.
+    this.busy.delete(run.id);
     if (this.queuedInput.has(run.id)) this.resumeQueued(updated);
     return updated;
   }
@@ -1185,12 +1396,17 @@ export class RunService {
     const text = list.map((m) => m.text).join('\n\n');
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
-    void this.input(run, text, list.at(-1)!.actor, [], stored).catch((err: unknown) => {
-      this.opts.log?.('resuming a session with queued messages failed', {
-        run_id: run.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    });
+    void this.input(run, text, list.at(-1)!.actor, [], stored).then(
+      () => this.delivered(run, list),
+      (err: unknown) => {
+        // Still resumable: the messages stay queued for the next try (task VM-172).
+        this.queuedInput.set(run.id, [...list, ...(this.queuedInput.get(run.id) ?? [])]);
+        this.opts.log?.('resuming a session with queued messages failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      },
+    );
   }
 
   /** Ends a run with `status` and publishes `run.ended`. */
@@ -1215,7 +1431,11 @@ export class RunService {
   }
 
   private endRecord(run: Run, status: Run['status'], reason: string, actor: string): Run {
+    // Messages the session never got (task VM-172): dropped with it.
+    const held = this.queuedInput.get(run.id);
     this.queuedInput.delete(run.id);
+    this.busy.delete(run.id);
+    if (held?.length) this.dropped(run, held, 'session ended', 'system');
     return this.atomic(() => {
       const ended = this.opts.repos.runs.update(run.id, {
         status,

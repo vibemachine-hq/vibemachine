@@ -200,6 +200,20 @@ export function registerRunRoutes(
     registerRoute(api, routes.inputRun, deps, ({ params, body, principal }) =>
       runs.input(runs.load(params.id), body.text, actorOf(principal), body.attachments ?? []),
     );
+    // Delivery of messages to interactive sessions (task VM-172).
+    registerRoute(api, routes.listRunInputs, deps, ({ params }) => runs.inputs(runs.load(params.id)));
+    registerRoute(api, routes.editRunInput, deps, ({ params, body, principal }) =>
+      runs.editInput(
+        runs.load(params.id),
+        params.input_id,
+        body.text,
+        actorOf(principal),
+        principal?.grant.kind === 'owner',
+      ),
+    );
+    registerRoute(api, routes.removeRunInput, deps, ({ params, principal }) =>
+      runs.removeInput(runs.load(params.id), params.input_id, actorOf(principal), principal?.grant.kind === 'owner'),
+    );
     registerRoute(api, routes.controlRun, deps, ({ params, body, principal }) =>
       runs.control(runs.load(params.id), body, actorOf(principal)),
     );

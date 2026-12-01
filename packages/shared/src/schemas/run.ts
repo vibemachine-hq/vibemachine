@@ -291,6 +291,40 @@ export const RunInputRequest = named(
 export type RunInputRequest = z.infer<typeof RunInputRequest>;
 
 /**
+ * Delivery state of a message to an interactive session (task VM-172): `queued` (held on the master while the session
+ * is busy: a turn or compaction running, letting go, resuming) → `delivered` (written into the session at a turn end,
+ * or resuming it) or `dropped` (cancelled by its sender, or the session ended first).
+ */
+export const RUN_INPUT_STATES = ['queued', 'delivered', 'dropped'] as const;
+export type RunInputState = (typeof RUN_INPUT_STATES)[number];
+
+export const RunInputRecord = named(
+  'RunInputRecord',
+  z.object({
+    id: z.string(),
+    run_id: z.string(),
+    text: z.string(),
+    /** Who sent it (`owner`, `controller:<run>`, …). */
+    actor: z.string(),
+    state: z.enum(RUN_INPUT_STATES),
+    created_at: Timestamp,
+    delivered_at: Timestamp.nullable(),
+    dropped_at: Timestamp.nullable(),
+    /** Why it was dropped: `cancelled` by its sender, or `session ended`. */
+    drop_reason: z.string().nullable(),
+  }),
+);
+export type RunInputRecord = z.infer<typeof RunInputRecord>;
+
+/** `GET /runs/:id/inputs` (task VM-172): the queued messages, then the latest delivered/dropped ones (oldest first). */
+export const RunInputList = named('RunInputList', z.object({ busy: z.boolean(), items: z.array(RunInputRecord) }));
+export type RunInputList = z.infer<typeof RunInputList>;
+
+/** `PATCH /runs/:id/inputs/:input_id` (task VM-172): new text of a message that is still queued. */
+export const RunInputPatch = named('RunInputPatch', z.object({ text: z.string().trim().min(1).max(20_000) }));
+export type RunInputPatch = z.infer<typeof RunInputPatch>;
+
+/**
  * `POST /runs/:id/compact` · `/projects/:id/controller/compact` · `/controller/compact` (task VM-79): compact the
  * session's context in place; `instructions` = what the summary should keep (`/compact <instructions>`).
  */

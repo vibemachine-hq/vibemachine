@@ -175,4 +175,43 @@ describe('M5 scenarios (task 315)', () => {
       await w.waitEnded(id);
     },
   );
+
+  it(
+    'a message sent mid-turn waits as queued and reaches the session at the end of the turn (task VM-172)',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE } } });
+      const w = world;
+      w.queue = [
+        JSON.stringify({
+          turns: [
+            { steps: ['Thinking about it…', { delay: 2500 }, 'First answer done.'] },
+            { steps: ['Got: {{prompt}}'] },
+          ],
+        }),
+      ];
+      const said = await w.api<Run>('POST', '/projects/demo/controller', { text: 'Start working.' });
+      expect(said.status, JSON.stringify(said.body)).toBe(200);
+      const id = said.body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Thinking about it')), 30_000, 'turn 1');
+      // Mid-turn: held on the master, visible as queued.
+      const sent = await w.api<Run>('POST', `/runs/${id}/input`, { text: 'Also check the README.' });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      const mid = await w.api<{ busy: boolean; items: { text: string; state: string }[] }>('GET', `/runs/${id}/inputs`);
+      expect(mid.body.busy).toBe(true);
+      expect(mid.body.items.at(-1)).toMatchObject({ text: 'Also check the README.', state: 'queued' });
+      // At the turn's end it goes in, and the session's next turn answers it.
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('Got: Also check the README.')),
+        30_000,
+        'turn 2 with the queued message',
+      );
+      const after = await w.api<{ items: { text: string; state: string }[] }>('GET', `/runs/${id}/inputs`);
+      expect(after.body.items.find((i) => i.text === 'Also check the README.')).toMatchObject({ state: 'delivered' });
+      const order = (await texts(w, id)).filter((t) => /First answer done|Got: /.test(t));
+      expect(order).toEqual(['text: First answer done.', 'text: Got: Also check the README.']);
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
 });

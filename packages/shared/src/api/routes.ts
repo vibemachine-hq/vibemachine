@@ -184,6 +184,9 @@ import {
   RunActivityView,
   RunMonitor,
   RunCompactRequest,
+  RunInputList,
+  RunInputPatch,
+  RunInputRecord,
   RunInputRequest,
   ChatStart,
   RunSteerRequest,
@@ -294,6 +297,8 @@ const MilestoneParams = z.object({
 });
 const TaskParams = z.object({ id: described(NonEmptyString, 'Task ULID or key') });
 const IdParams = z.object({ id: Ulid });
+/** `/runs/:id/inputs/:input_id` (task VM-172). */
+const RunInputParams = z.object({ id: Ulid, input_id: Ulid });
 const GitProviderParams = z.object({ name: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'expected a provider name') });
 /** A custom skill's ULID or `builtin:<name>`. */
 const SkillIdParams = z.object({
@@ -1910,6 +1915,40 @@ export const routes = defineRoutes({
     body: RunInputRequest,
     response: Run,
     bodyLimit: ATTACHMENT_BODY_LIMIT,
+  },
+  listRunInputs: {
+    method: 'GET',
+    path: '/runs/:id/inputs',
+    summary:
+      'Messages to an interactive session and their delivery (task VM-172): queued (held while a turn runs), ' +
+      'delivered or dropped; `busy` = a turn is running as far as the master knows',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: RunInputList,
+  },
+  editRunInput: {
+    method: 'PATCH',
+    path: '/runs/:id/inputs/:input_id',
+    summary:
+      'New text of a message that is still queued (task VM-172): its sender or the owner; 409 not_queued once ' +
+      'delivered or dropped',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: RunInputParams,
+    body: RunInputPatch,
+    response: RunInputRecord,
+  },
+  removeRunInput: {
+    method: 'DELETE',
+    path: '/runs/:id/inputs/:input_id',
+    summary:
+      'Remove a queued message before it reaches the session (task VM-172): dropped as cancelled; its sender or the ' +
+      'owner; 409 not_queued once delivered or dropped',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: RunInputParams,
+    response: RunInputRecord,
   },
   controlRun: {
     method: 'POST',

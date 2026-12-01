@@ -1267,3 +1267,127 @@ describe('the limit at start (task VM-171)', () => {
     );
   });
 });
+
+describe('turns and held messages (task VM-172)', () => {
+  const exit = {
+    type: 'run.exit' as const,
+    outcome: 'idle' as const,
+    reason: 'answered; the next message resumes the session',
+    exit_code: 0,
+    oom: false,
+    killed: false,
+    at: '2026-11-28T10:00:00.000Z',
+  };
+  let inputs: string[];
+  let real: (r: Run, t: string) => Promise<void>;
+  const d = () => dispatcher as unknown as { input: (r: Run, t: string) => Promise<void> };
+  beforeEach(() => {
+    inputs = [];
+    real = d().input.bind(dispatcher);
+    d().input = (r, t) => {
+      inputs.push(t);
+      return Promise.resolve();
+    };
+    runs.setDispatcher(dispatcher);
+  });
+  afterEach(() => {
+    d().input = real;
+  });
+  const types = (runId: string, type: string) =>
+    mdb.repos.events
+      .list({ type })
+      .filter((e) => e.run_id === runId)
+      .sort((a, b) => a.seq - b.seq)
+      .map((e) => e.data as Record<string, unknown>);
+  const withSession = (extra: Partial<Run>, ref: string) =>
+    mdb.repos.runs.update(mkRun(extra).id, { session_ref: ref } as never) as Run;
+
+  it('Claude: held while a turn runs, editable and removable, delivered together in order at the result', async () => {
+    const chat = withSession({ mode: 'chat', status: 'running' } as never, 'S1');
+    await runs.input(chat, 'first', 'owner');
+    expect(inputs).toEqual(['first']);
+    expect(runs.isBusy(chat.id)).toBe(true);
+    await runs.input(chat, 'second', 'owner');
+    await runs.input(chat, 'third', 'controller:01CTRL');
+    await runs.input(chat, 'fourth', 'owner');
+    expect(inputs).toEqual(['first']);
+    const listed = runs.inputs(chat);
+    expect(listed.busy).toBe(true);
+    expect(listed.items.map((i) => [i.text, i.state])).toEqual([
+      ['first', 'delivered'],
+      ['second', 'queued'],
+      ['third', 'queued'],
+      ['fourth', 'queued'],
+    ]);
+    const [, second, third, fourth] = listed.items;
+    expect(types(chat.id, 'run.input').map((e) => e.state)).toEqual(['delivered', 'queued', 'queued', 'queued']);
+    // Edit and remove while queued; only the sender or the owner.
+    expect(() => runs.editInput(chat, third!.id, 'x', 'controller:OTHER', false)).toThrow(/only its sender/);
+    expect(runs.editInput(chat, third!.id, 'third, edited', 'controller:01CTRL', false)).toMatchObject({
+      state: 'queued',
+      text: 'third, edited',
+    });
+    expect(runs.removeInput(chat, fourth!.id, 'owner', true)).toMatchObject({
+      state: 'dropped',
+      drop_reason: 'cancelled',
+    });
+    // The turn goes on (tool calls), then ends: both go in one message, in order.
+    runs.onRunEvents(chat.id, [{ kind: 'tool' }, { kind: 'text' }]);
+    expect(inputs).toHaveLength(1);
+    runs.onRunEvents(chat.id, [{ kind: 'usage' }, { kind: 'result' }]);
+    await vi.waitFor(() => expect(inputs).toEqual(['first', 'second\n\nthird, edited']));
+    expect(runs.isBusy(chat.id)).toBe(true);
+    expect(types(chat.id, 'run.input.delivered').map((e) => e.input_id)).toEqual([second!.id, third!.id]);
+    expect(types(chat.id, 'run.input.dropped')).toEqual([
+      expect.objectContaining({ input_id: fourth!.id, reason: 'cancelled' }),
+    ]);
+    expect(types(chat.id, 'run.input.updated')).toEqual([expect.objectContaining({ text: 'third, edited' })]);
+    // Too late to change it now.
+    expect(() => runs.editInput(chat, second!.id, 'y', 'owner', true)).toThrow(/delivered already/);
+    expect(runs.inputs(chat).items.map((i) => i.state)).toEqual(['delivered', 'dropped', 'delivered', 'delivered']);
+    // After the next result an idle-free session takes the next message at once.
+    runs.onRunEvents(chat.id, [{ kind: 'result' }]);
+    await runs.input(mdb.repos.runs.get(chat.id)!, 'now', 'owner');
+    expect(inputs.at(-1)).toBe('now');
+  });
+
+  it('compaction counts as busy; a session resuming (starting) holds messages too', async () => {
+    const chat = withSession({ mode: 'controller', status: 'running' } as never, 'S2');
+    runs.onRunEvents(chat.id, [{ kind: 'compacting' }]);
+    await runs.input(chat, 'after the compaction', 'owner');
+    expect(inputs).toEqual([]);
+    runs.onRunEvents(chat.id, [{ kind: 'compaction' }, { kind: 'result' }]);
+    await vi.waitFor(() => expect(inputs).toEqual(['after the compaction']));
+
+    const resuming = withSession({ mode: 'chat', status: 'starting' } as never, 'S3');
+    await runs.input(resuming, 'while it resumes', 'owner');
+    expect(runs.inputs(resuming).items.map((i) => i.state)).toEqual(['queued']);
+    mdb.repos.runs.update(resuming.id, { status: 'running' } as never);
+    runs.onRunEvents(resuming.id, [{ kind: 'text' }, { kind: 'result' }]);
+    await vi.waitFor(() => expect(inputs.at(-1)).toBe('while it resumes'));
+  });
+
+  it('Codex: held until the session is idle, then it resumes with them; dropped when the session ends', async () => {
+    const codex = withSession(
+      { mode: 'controller', status: 'running', provider: 'codex', model: 'gpt-6-luna' } as never,
+      'T1',
+    );
+    await runs.input(codex, 'one', 'owner');
+    await runs.input(codex, 'two', 'owner');
+    runs.onRunEvents(codex.id, [{ kind: 'result' }]);
+    expect(inputs).toEqual([]);
+    const before = sent.length;
+    dispatcher.onExit(nodeId, { ...exit, run_id: codex.id });
+    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    expect(sent.at(-1)!.run).toMatchObject({ prompt: 'one\n\ntwo', resume_session: 'T1' });
+    await vi.waitFor(() => expect(types(codex.id, 'run.input.delivered')).toHaveLength(2));
+
+    const ended = withSession({ mode: 'chat', status: 'running', provider: 'codex' } as never, 'T2');
+    await runs.input(ended, 'never delivered', 'owner');
+    runs.end(ended, 'stopped', 'stopped by owner', 'owner');
+    expect(types(ended.id, 'run.input.dropped')).toEqual([expect.objectContaining({ reason: 'session ended' })]);
+    expect(runs.inputs(mdb.repos.runs.get(ended.id)!).items).toEqual([
+      expect.objectContaining({ text: 'never delivered', state: 'dropped', drop_reason: 'session ended' }),
+    ]);
+  });
+});

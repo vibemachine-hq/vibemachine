@@ -273,6 +273,12 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.root_setup', loose({ sha256: z.string(), ok: z.boolean(), exit_code: z.number().int().nullable() })))
   // A steer message into the running session (task 316).
   .define(v1('run.steer', loose({ text: z.string() })))
+  // Delivery of a message to an interactive session (task VM-172): reached the session, never will, or was edited.
+  .define(
+    v1('run.input.delivered', loose({ input_id: z.string(), delivered_at: z.string(), together: z.number().int() })),
+  )
+  .define(v1('run.input.dropped', loose({ input_id: z.string(), dropped_at: z.string(), reason: z.string() })))
+  .define(v1('run.input.updated', loose({ input_id: z.string(), text: z.string() })))
   // A controller session ended for a fresh one (task 78): why, and its approximate context size then.
   // The owner took over a run / released it (task 81).
   .define(v1('run.takeover', loose({ taken: z.boolean() })))
