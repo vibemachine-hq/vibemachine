@@ -1568,3 +1568,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   several stale names in Settings still saves; history reverts write stored versions as they were (restores are not
   patches), and the start sweep drops unknown names from every stored order with a `config.cleaned` event. The check
   is generic (`config/refs.ts`: a reference = config path + entity kind + the names that exist) for VM-124.
+
+- 2026-12-01 (VM-124 part 1, VM-233): one registry of settings that name entities (`CONFIG_REFS` in shared, beside
+  `SETTINGS_META`), kinds account, secret, MCP server, skill. Unknown **secrets warn** instead of being refused: the
+  CLI flow `vibem config set …_secret NAME` then `vibem secret set NAME` is legitimate, and the inline-secret flow
+  already creates the secret in the same patch. Unknown accounts, MCP servers and skills are refused. "Exists" is
+  lenient on scope (an entity of that name anywhere) so no valid project setup is refused; `GET /config/check` reports
+  per layer. Providers and models are left out: providers are an enum the schema already enforces, and a model id is
+  the provider's to accept or refuse at run time (the model list changes without VibeMachine knowing). Built-in MCP
+  servers and skills in the defaults are fine (they are seeded on every install); a test keeps the defaults to those.

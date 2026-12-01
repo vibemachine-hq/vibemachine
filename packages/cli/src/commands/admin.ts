@@ -963,6 +963,18 @@ export const adminCommands: Command[] = [
   },
 
   {
+    path: ['config', 'check'],
+    summary: 'settings in any layer that name a missing account, secret, MCP server or skill (task VM-124)',
+    async run(ctx) {
+      const res = await ctx.call('checkConfig', {});
+      ctx.print(res, () =>
+        res.dangling.length === 0
+          ? ['no setting names a missing account, secret, MCP server or skill']
+          : res.dangling.map((d) => `${d.layer}  ${d.path}  missing ${d.kind}: ${d.names.join(', ')}`),
+      );
+    },
+  },
+  {
     path: ['config', 'danger'],
     summary: 'danger switches that are on now (controllers may approve / change security settings)',
     async run(ctx) {

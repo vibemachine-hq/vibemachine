@@ -102,6 +102,7 @@ import {
   ProjectStatePut,
 } from '../schemas/memory.js';
 import {
+  ConfigCheck,
   ConfigDocument,
   ConfigGetQuery,
   ConfigPatchQuery,
@@ -2515,6 +2516,16 @@ export const routes = defineRoutes({
     response: ConfigDocument,
   },
 
+  checkConfig: {
+    method: 'GET',
+    path: '/config/check',
+    summary:
+      'Names in the global config and every project override that no account, secret, MCP server or skill answers ' +
+      'to (task VM-124)',
+    tags: ['config'],
+    scopes: [O, CG],
+    response: ConfigCheck,
+  },
   getDangerSwitches: {
     method: 'GET',
     path: '/config/danger',

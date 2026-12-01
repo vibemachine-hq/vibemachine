@@ -20,6 +20,7 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
       force: query.force === true,
     }),
   );
+  registerRoute(api, routes.checkConfig, deps, () => ({ dangling: config.dangling() }));
   registerRoute(api, routes.getDangerSwitches, deps, () => config.dangerState());
   registerRoute(api, routes.setDangerSwitch, deps, ({ body, principal, request }) =>
     config.setDanger(body, actorOf(principal), request.ip),

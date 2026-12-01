@@ -137,6 +137,24 @@ describe('vibem config', () => {
     const back = await vibem(['config', 'get', 'schedule.quiet_hours', '-p', 'quiet-proj', '--effective']);
     expect(back.out).toEqual(['schedule.quiet_hours = "23:00-08:00"']);
   });
+
+  it('check lists settings naming missing entities; unknown MCP servers are refused (task VM-124)', async () => {
+    expect((await vibem(['config', 'check'])).out).toEqual([
+      'no setting names a missing account, secret, MCP server or skill',
+    ]);
+    const refused = await vibem(['config', 'set', 'mcp.dev', '["context7","no-such-mcp"]', '--global']);
+    expect(refused.code).not.toBe(0);
+    expect(refused.err.join('\n')).toContain('mcp.dev: unknown mcp no-such-mcp');
+    expect((await vibem(['config', 'set', 'notifications.ntfy.token_secret', 'NTFY_LATER', '--global'])).code).toBe(0);
+    expect((await vibem(['config', 'check'])).out).toEqual([
+      'global  notifications.ntfy.token_secret  missing secret: NTFY_LATER',
+    ]);
+    const json = await vibem(['config', 'check', '--json']);
+    expect(JSON.parse(json.out.join('\n'))).toMatchObject({
+      dangling: [{ layer: 'global', path: 'notifications.ntfy.token_secret', kind: 'secret', names: ['NTFY_LATER'] }],
+    });
+    expect((await vibem(['config', 'unset', 'notifications.ntfy.token_secret', '--global'])).code).toBe(0);
+  });
 });
 
 describe('vibem config danger (task 319)', () => {

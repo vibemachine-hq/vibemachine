@@ -748,6 +748,19 @@ Merge rules: objects merge key by key; arrays and label maps (`placement.*.requi
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
 Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the work modes `dev`, `test`, `merge`.
 
+**References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
+`CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
+secret-setting path has no entry): `limits.account_order` (accounts), `notifications.telegram.bot_token_secret`,
+`notifications.ntfy.token_secret`, `gate_hooks.*.secret` (vault secrets), `mcp.*` (MCP servers), `skills.*` (skills).
+A config patch (global or project) that **adds** a name no entity answers to is refused with 400 `validation_failed`
+(`details: {reason: unknown_reference, unknown: {<path>: [names]}}`) — for secrets it is saved with a `warnings[]`
+entry instead (a secret may be stored after the setting). Names a layer already held are let through. A name counts
+when an entity of that name exists anywhere (project-scoped MCP servers, skills and secrets included).
+`GET /config/check` (`vibem config check`) lists dangling names of every layer. Built-in defaults name only built-in
+MCP servers and skills, never an account or a secret. Providers (an enum) and model ids (the provider's to accept)
+are not entity references. Deletes/renames of MCP servers, skills and secrets clearing every layer: VM-234; the
+Settings UI flagging them: VM-235.
+
 **Setting metadata (task 546).** Every key's label, plain-English description, intent group (`SETTING_GROUPS`:
 agents, cadence, limits, safety, resources, tools, schedule, notifications, interface, retention, advanced), Basic vs
 Advanced flag, effect (immediate / next run / restart), risk (normal / careful / dangerous) and control hint (switch,

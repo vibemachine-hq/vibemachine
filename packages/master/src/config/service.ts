@@ -33,7 +33,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { secretNameFrom, secretSettingPaths, type InlineSecrets } from '../secrets/inline.js';
-import { checkRefs, type ConfigRef } from './refs.js';
+import { checkRefs, danglingRefs, type ConfigRef, type DanglingRef } from './refs.js';
 
 /** `doc` with `value` set at the dotted `path` (objects created on the way). */
 function setAtPath(doc: JsonObject, path: string, value: string): JsonObject {
@@ -342,8 +342,8 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
-      checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
-      const warnings = this.limitsCheck(paths, { global: next as ConfigOverrides }, opts);
+      const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
+      const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
       if (paths.length > 0) {
         this.repos.config.put(next);
         this.opts.events?.publish({
@@ -409,12 +409,11 @@ export class ConfigService {
         this.now(),
       );
       if (!danger) checkDangerPatch(before, next);
-      checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
-      const warnings = this.limitsCheck(
-        paths,
-        { global: global as ConfigOverrides, project: next as ConfigOverrides },
-        opts,
-      );
+      const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? [], current.id);
+      const warnings = [
+        ...refWarnings,
+        ...this.limitsCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides }, opts),
+      ];
       let updated = current;
       if (paths.length > 0) {
         updated = this.repos.projects.update(project.id, { config_overrides: next }) ?? current;
@@ -526,6 +525,11 @@ export class ConfigService {
   }
 
   /** Validates a layer on its own and as part of the effective config (400 with dotted paths). */
+  /** Names in any layer that no entity answers to (task VM-124, `GET /config/check`). */
+  dangling(): DanglingRef[] {
+    return danglingRefs(this.repos, this.opts.refs?.() ?? []);
+  }
+
   private validated(
     layer: 'global' | 'project',
     doc: unknown,

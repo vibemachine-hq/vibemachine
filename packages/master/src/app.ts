@@ -24,6 +24,8 @@ import {
   type VersionInfo,
   SETTINGS_META,
   valueAtPath,
+  CONFIG_REFS,
+  type ConfigRefKind,
 } from '@vibem/shared';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
@@ -752,9 +754,10 @@ export async function buildApp({
       app.addHook('onClose', async () => void off());
     }
   }
-  // Settings naming accounts take existing names only (task VM-120): set once the account service exists below (a
-  // `let`, so config patches during startup — the scheduler seed — run before it without a reference check).
-  let accountRefs: () => ConfigRef[] = () => [];
+  // Settings that name entities (tasks VM-120, VM-124: accounts, secrets, MCP servers, skills) are checked once the
+  // services that know those names exist below (a `let`, so config patches during startup — the scheduler seed — run
+  // before them without a reference check).
+  let configRefs: () => ConfigRef[] = () => [];
   // Config (SPEC §5) with the danger switches of decision 51: password re-entry and an auto-revert sweep (task 319).
   const configService = db
     ? new ConfigService({
@@ -766,7 +769,7 @@ export async function buildApp({
             db.repos.nodes.list().filter((n) => n.status !== 'unreachable'),
             runResources(config),
           ),
-        refs: () => accountRefs(),
+        refs: () => configRefs(),
         ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(env.schedulerLocked
           ? { envOverrides: { 'cluster.scheduler': { name: 'VIBEM_SCHEDULER_LOCK', value: 'off' } } }
@@ -812,7 +815,6 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
-  if (accountService) accountRefs = () => [accountService.accountOrderRef()];
   // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
   // Budget limits (task 55): per-run and daily budgets checked after every usage event and before scheduling; the
   // inbox and the run service it needs are created further down.
@@ -868,6 +870,18 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  if (db) {
+    // The registry's references (CONFIG_REFS) with the names that exist now. Lenient on scope: a name counts when an
+    // entity of that name exists anywhere (project-scoped MCP servers/skills/secrets included).
+    const known: Record<ConfigRefKind, (projectId?: string) => ReadonlySet<string>> = {
+      account: () => new Set(db.repos.accounts.list().map((a) => a.name)),
+      secret: () => new Set((secretVault?.list() ?? []).map((x) => x.name)),
+      mcp: () => new Set(db.repos.mcpCatalog.list().map((m) => m.name)),
+      skill: (projectId) =>
+        new Set((skillService?.list(projectId ? { project: projectId } : {}, null) ?? []).map((k) => k.name)),
+    };
+    configRefs = () => CONFIG_REFS.map((r) => ({ ...r, known: known[r.kind] }));
+  }
   if (inlineSecrets && db) {
     // Secret-name settings (Telegram bot token, ntfy token…) in the global layer and every project's overrides.
     inlineSecrets.addSource(

@@ -94,3 +94,23 @@ export const DangerState = named(
   }),
 );
 export type DangerState = z.infer<typeof DangerState>;
+
+/** `GET /config/check` (task VM-124): names in config layers that no entity answers to. */
+export const ConfigCheck = named(
+  'ConfigCheck',
+  z.object({
+    dangling: z.array(
+      z.object({
+        /** `global` or the project's slug. */
+        layer: z.string(),
+        project_id: Ulid.nullable(),
+        /** The concrete config path (`mcp.dev`). */
+        path: z.string(),
+        /** account | secret | mcp | skill */
+        kind: z.string(),
+        names: z.array(z.string()),
+      }),
+    ),
+  }),
+);
+export type ConfigCheck = z.infer<typeof ConfigCheck>;
