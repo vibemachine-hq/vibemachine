@@ -7,6 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   ListChecks,
+  ChartColumn,
   Server,
   Settings,
   type LucideIcon,
@@ -28,6 +29,7 @@ export const NAV: NavItem[] = [
   { to: '/controller', label: 'Global controller', icon: Bot },
   { to: '/nodes', label: 'Nodes', icon: Server },
   { to: '/accounts', label: 'Accounts', icon: KeyRound },
+  { to: '/usage', label: 'Usage', icon: ChartColumn },
   { to: '/jobs', label: 'Jobs', icon: ListChecks },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

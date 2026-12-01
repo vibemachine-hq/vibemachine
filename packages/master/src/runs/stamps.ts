@@ -28,8 +28,14 @@ export function mcpStamp(s: Pick<McpServer, 'name' | 'version' | 'install' | 'to
   return { name: s.name, revision: s.version, version: s.install?.version ?? null, tools: [...s.tool_allowlist] };
 }
 
-/** The value of a group field of a run (top-level columns or stamps). */
-function fieldOf(run: Run, field: RunGroupField): string | null {
+/** The values of a group field of a run (top-level columns or stamps; `task_id`: each of its tasks, null = none). */
+function valuesOf(run: Run, field: RunGroupField): (string | null)[] {
+  if (field === 'task_id') return run.task_ids.length > 0 ? [...new Set(run.task_ids)] : [null];
+  return [fieldOf(run, field)];
+}
+
+/** The value of a single-valued group field of a run. */
+function fieldOf(run: Run, field: Exclude<RunGroupField, 'task_id'>): string | null {
   switch (field) {
     case 'vibem_version':
     case 'node_version':
@@ -50,21 +56,48 @@ const MAX_GROUPS = 500;
 export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): RunStats {
   const groups = new Map<string, RunGroup>();
   for (const run of runs) {
-    const key = Object.fromEntries(by.map((f) => [f, fieldOf(run, f)]));
-    const id = JSON.stringify(by.map((f) => key[f]));
-    let g = groups.get(id);
-    if (!g) {
-      g = { key, runs: 0, succeeded: 0, failed: 0, other: 0, active: 0, input: 0, output: 0, cost_usd: 0 };
-      groups.set(id, g);
+    // Every combination of the run's values (a run of several tasks counts once per task with `task_id`).
+    let keys: Record<string, string | null>[] = [{}];
+    for (const f of by) keys = keys.flatMap((k) => valuesOf(run, f).map((v) => ({ ...k, [f]: v })));
+    const started = run.started_at ? Date.parse(run.started_at) : NaN;
+    const ended = run.ended_at ? Date.parse(run.ended_at) : NaN;
+    const duration = ended >= started ? ended - started : null;
+    for (const key of keys) {
+      const id = JSON.stringify(by.map((f) => key[f]));
+      let g = groups.get(id);
+      if (!g) {
+        g = {
+          key,
+          runs: 0,
+          succeeded: 0,
+          failed: 0,
+          other: 0,
+          active: 0,
+          input: 0,
+          output: 0,
+          cache_read: 0,
+          cache_write: 0,
+          cost_usd: 0,
+          duration_ms: 0,
+          timed: 0,
+        };
+        groups.set(id, g);
+      }
+      g.runs++;
+      if (run.status === 'succeeded') g.succeeded++;
+      else if (run.status === 'failed') g.failed++;
+      else if (ENDED_RUN_STATUSES.has(run.status)) g.other++;
+      else g.active++;
+      g.input += run.usage.input;
+      g.output += run.usage.output;
+      g.cache_read += run.usage.cache_read;
+      g.cache_write += run.usage.cache_write;
+      g.cost_usd += run.usage.cost_usd;
+      if (duration !== null && ENDED_RUN_STATUSES.has(run.status)) {
+        g.duration_ms += duration;
+        g.timed++;
+      }
     }
-    g.runs++;
-    if (run.status === 'succeeded') g.succeeded++;
-    else if (run.status === 'failed') g.failed++;
-    else if (ENDED_RUN_STATUSES.has(run.status)) g.other++;
-    else g.active++;
-    g.input += run.usage.input;
-    g.output += run.usage.output;
-    g.cost_usd += run.usage.cost_usd;
   }
   const sorted = [...groups.values()].sort(
     (a, b) => b.runs - a.runs || JSON.stringify(a.key).localeCompare(JSON.stringify(b.key)),
