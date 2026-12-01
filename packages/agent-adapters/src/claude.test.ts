@@ -427,3 +427,21 @@ describe('ClaudeCodeAdapter.parse (background tasks and wake-ups, task VM-240)',
     expect(ofKind(call('Bash', { command: 'ls' }), 'background_task')).toEqual([]);
   });
 });
+
+describe('resume of a lost conversation (task VM-252)', () => {
+  it('the recorded "No conversation found" result maps to resume_not_found; other errors keep their reason', () => {
+    const events = parseAll(fixture('resume-not-found'));
+    expect(events.filter((e) => e.kind === 'error')).toEqual([
+      {
+        kind: 'error',
+        message: 'No conversation found with session ID: 00000000-0000-4000-8000-000000000000',
+        reason: 'resume_not_found',
+      },
+    ]);
+    expect(events.at(-1)).toEqual({ kind: 'result', ok: false });
+    const other = adapter.parse(
+      JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Tool crashed'] }),
+    );
+    expect(other.find((e) => e.kind === 'error')).toEqual({ kind: 'error', message: 'Tool crashed' });
+  });
+});

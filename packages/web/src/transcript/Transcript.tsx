@@ -148,7 +148,7 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
     id: 'problems',
     label: 'Problems',
     match: (b) =>
-      b.type === 'error' ||
+      (b.type === 'error' && !b.resumeLost) ||
       b.type === 'limit' ||
       (b.type === 'compacting' && b.failed) ||
       (b.type === 'result' && !b.ok) ||
@@ -639,6 +639,13 @@ function BlockRow({
         </Notice>
       );
     case 'error':
+      if (block.resumeLost) {
+        return (
+          <CentredDivider label={RESUME_LOST_NOTE} at={block.at}>
+            <span className="text-tx2">{RESUME_LOST_NOTE}</span>
+          </CentredDivider>
+        );
+      }
       return (
         <Notice
           tone="red"
@@ -722,6 +729,10 @@ function BlockRow({
       );
   }
 }
+
+/** A resume that found no conversation (task VM-252): what happened to the message instead of an error. */
+export const RESUME_LOST_NOTE =
+  'The previous session could not be resumed (the provider no longer has it) — the message continued in a new session';
 
 /** `in 20 min`, `in 1h05`, `in 45s` from the scheduled delay. */
 export function wakeDelay(seconds: number): string {

@@ -225,3 +225,22 @@ describe('CodexAdapter.parse', () => {
     }
   });
 });
+
+describe('resume of a lost thread (task VM-252)', () => {
+  it('the recorded "no rollout found" stderr line maps to resume_not_found; other plain lines stay ignored', () => {
+    // Not JSON (stderr), so not a .jsonl fixture: the conformance check reads only those.
+    const lines = readFileSync(
+      join(import.meta.dirname, '..', 'test', 'fixtures', 'codex', 'resume-not-found.txt'),
+      'utf8',
+    ).split('\n');
+    expect(parseAll(lines)).toEqual([
+      {
+        kind: 'error',
+        message:
+          'Error: thread/resume: thread/resume failed: no rollout found for thread id 00000000-0000-4000-8000-000000000000 (code -32600)',
+        reason: 'resume_not_found',
+      },
+    ]);
+    expect(adapter.parse('Error: something else failed')).toEqual([]);
+  });
+});

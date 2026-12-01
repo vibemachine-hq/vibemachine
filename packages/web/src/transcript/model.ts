@@ -100,7 +100,16 @@ export type Block =
   | { type: 'usage'; key: string; seq: number; at: string; model: string; usage: AgentUsage }
   | { type: 'result'; key: string; seq: number; at: string; ok: boolean; summary: string | null }
   | { type: 'limit'; key: string; seq: number; at: string; message: string; resetAt: string | null; reason: string }
-  | { type: 'error'; key: string; seq: number; at: string; message: string; auth: boolean }
+  | {
+      type: 'error';
+      key: string;
+      seq: number;
+      at: string;
+      message: string;
+      auth: boolean;
+      /** The resume found no conversation (task VM-252): the message went to a fresh session; shown as a note. */
+      resumeLost?: boolean;
+    }
   | {
       type: 'owner';
       key: string;
@@ -454,6 +463,9 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           return;
         }
         case 'result': {
+          // The failed result of a resume that found no conversation adds nothing to its note (task VM-252).
+          const prev = out[out.length - 1];
+          if (ev.ok === false && prev?.type === 'error' && prev.resumeLost) return;
           const summary = typeof ev.summary === 'string' && ev.summary.trim() ? ev.summary : null;
           // Claude repeats the last message as the result; show it once.
           const dup = summary !== null && lastText === summary.trim();
@@ -470,7 +482,13 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           });
           return;
         case 'error':
-          out.push({ type: 'error', ...base, message: str(ev.message), auth: ev.reason === 'auth' });
+          out.push({
+            type: 'error',
+            ...base,
+            message: str(ev.message),
+            auth: ev.reason === 'auth',
+            ...(ev.reason === 'resume_not_found' ? { resumeLost: true } : {}),
+          });
           return;
         case 'owner':
           out.push({

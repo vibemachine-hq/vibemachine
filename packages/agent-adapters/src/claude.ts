@@ -448,5 +448,10 @@ function num(v: unknown): number {
 
 /** An error event; login failures carry `reason: 'auth'` (task 41). */
 function errorEvent(message: string, auth = false): AgentEvent {
-  return auth || isAuthFailure(message) ? { kind: 'error', message, reason: 'auth' } : { kind: 'error', message };
+  if (auth || isAuthFailure(message)) return { kind: 'error', message, reason: 'auth' };
+  // `--resume <id>` of a conversation the CLI no longer has (task VM-252; Claude Code 2.1.333: an error result with
+  // `errors: ["No conversation found with session ID: <id>"]`, also on stderr).
+  if (/No conversation found with session ID/i.test(message))
+    return { kind: 'error', message, reason: 'resume_not_found' };
+  return { kind: 'error', message };
 }

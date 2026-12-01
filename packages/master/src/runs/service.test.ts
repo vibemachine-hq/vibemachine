@@ -416,6 +416,117 @@ describe('stop racing the session going idle (task VM-93)', () => {
   });
 });
 
+describe('a resume the provider cannot find continues in a fresh session (task VM-252)', () => {
+  const NOT_FOUND = 'No conversation found with session ID: 6972dedd-0000-4000-8000-000000000000';
+  function idleSession(mode: 'controller' | 'chat') {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+      status: 'idle',
+      node_id: pi.id,
+    } as never) as Run;
+    mdb.repos.runs.update(run.id, { session_ref: '6972dedd-0000-4000-8000-000000000000' } as never);
+    const starts: { run: Run; message?: string; files: number }[] = [];
+    let failStart = false;
+    svc.setDispatcher({
+      start: (r, opts) => {
+        if (failStart) return Promise.reject(new Error('the node refused the start'));
+        starts.push({
+          run: r,
+          ...(opts?.message !== undefined ? { message: opts.message } : {}),
+          files: opts?.attachments?.length ?? 0,
+        });
+        return Promise.resolve();
+      },
+      stop: () => Promise.resolve(true),
+      input: () => Promise.resolve(),
+      resume: () => Promise.resolve(),
+    } as RunDispatcher);
+    return { run, starts, failStart: () => (failStart = true) };
+  }
+  const lostEvents = () => mdb.repos.events.list({ type: 'run.resume_lost' });
+  const settle = () => new Promise((r) => setTimeout(r, 20));
+
+  it('controller: the old session ends refreshed, a fresh one gets the same message; nothing is lost', async () => {
+    const { run, starts } = idleSession('controller');
+    const resumed = await svc.input(mdb.repos.runs.get(run.id) as Run, 'перевилив прод', 'owner');
+    expect(resumed.status).toBe('starting');
+    // The node reports the adapter's events, then the failed exit.
+    svc.onRunEvents(run.id, [
+      { kind: 'error', message: NOT_FOUND, reason: 'resume_not_found' },
+      { kind: 'result', ok: false } as never,
+    ]);
+    svc.end(mdb.repos.runs.get(run.id) as Run, 'failed', NOT_FOUND, 'node:pi');
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'stopped',
+      reason: 'refreshed (the provider lost the session; the message went to a new session)',
+    });
+    await settle();
+    expect(starts).toHaveLength(1);
+    expect(starts[0]!.message).toContain('перевилив прод');
+    expect(starts[0]!.run).toMatchObject({ mode: 'controller', project_id: project.id });
+    expect(starts[0]!.run.id).not.toBe(run.id);
+    expect(lostEvents()).toHaveLength(1);
+    expect(lostEvents()[0]!.data).toMatchObject({ continued_in: starts[0]!.run.id });
+  });
+
+  it('chat: the fresh chat keeps provider/model/effort and is told what happened', async () => {
+    const { run, starts } = idleSession('chat');
+    await svc.input(mdb.repos.runs.get(run.id) as Run, 'clean up the TV', 'owner');
+    svc.onRunEvents(run.id, [{ kind: 'error', message: NOT_FOUND, reason: 'resume_not_found' }]);
+    svc.end(mdb.repos.runs.get(run.id) as Run, 'failed', NOT_FOUND, 'node:pi');
+    await settle();
+    expect(starts).toHaveLength(1);
+    expect(starts[0]!.run).toMatchObject({ mode: 'chat', model: 'claude-sonnet-5-5', effort: 'medium' });
+    expect(starts[0]!.message).toMatch(
+      /could not be resumed: the provider lost its conversation[\s\S]*clean up the TV$/,
+    );
+  });
+
+  it('a failed fresh start is reported once, not retried; other failures end the session as before', async () => {
+    const { run, starts, failStart } = idleSession('controller');
+    await svc.input(mdb.repos.runs.get(run.id) as Run, 'status?', 'owner');
+    failStart();
+    svc.onRunEvents(run.id, [{ kind: 'error', message: NOT_FOUND, reason: 'resume_not_found' }]);
+    svc.end(mdb.repos.runs.get(run.id) as Run, 'failed', NOT_FOUND, 'node:pi');
+    await settle();
+    expect(starts).toHaveLength(0);
+    expect(lostEvents()).toHaveLength(1);
+    // The fresh session was created and its start failed on the node: it ends failed with the reason — once; nothing
+    // starts again by itself.
+    const fresh = (lostEvents()[0]!.data as { continued_in: string }).continued_in;
+    expect(mdb.repos.runs.get(fresh)).toMatchObject({ mode: 'controller', status: 'failed' });
+    expect(mdb.repos.runs.list({ project_id: project.id, mode: 'controller' })).toHaveLength(2);
+
+    // A resume that worked (a turn started) and then failed for another reason: failed, nothing restarted.
+    const other = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'idle',
+      node_id: run.node_id,
+    } as never) as Run;
+    mdb.repos.runs.update(other.id, { session_ref: 'S2' } as never);
+    await svc.input(mdb.repos.runs.get(other.id) as Run, 'go on', 'owner');
+    svc.onRunEvents(other.id, [{ kind: 'text' }, { kind: 'error', message: 'Tool crashed' }]);
+    svc.end(mdb.repos.runs.get(other.id) as Run, 'failed', 'Tool crashed', 'node:pi');
+    await settle();
+    expect(mdb.repos.runs.get(other.id)).toMatchObject({ status: 'failed', reason: 'Tool crashed' });
+    expect(lostEvents()).toHaveLength(1);
+  });
+});
+
 describe('push on demand (VM-154)', () => {
   it('running runs only; once a minute per run (429 with retry_after_s); refused requests do not count; audited', async () => {
     let clock = Date.parse('2026-12-01T10:00:00.000Z');

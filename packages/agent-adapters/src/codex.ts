@@ -79,7 +79,13 @@ export class CodexAdapter implements ProviderAdapter {
 
   parse(line: string): AgentEvent[] {
     const ev = parseJson(line);
-    if (!ev) return [];
+    if (!ev) {
+      // `codex exec resume <id>` of a thread it has no rollout for (task VM-252; Codex 0.172: plain stderr
+      // `Error: thread/resume: thread/resume failed: no rollout found for thread id <id> (code -32600)`, exit 1).
+      return /no rollout found for thread id/i.test(line)
+        ? [{ kind: 'error', message: line.trim().slice(0, 2000), reason: 'resume_not_found' }]
+        : [];
+    }
     switch (ev.type) {
       case 'thread.started':
         return typeof ev.thread_id === 'string' ? [{ kind: 'session', sessionId: ev.thread_id }] : [];

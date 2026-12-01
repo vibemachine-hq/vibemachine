@@ -229,6 +229,13 @@ export class RunService {
   private readonly queuedInput = new Map<string, HeldInput[]>();
   /** Interactive sessions with a turn running (task VM-172): from delivered input and run events until `result`. */
   private readonly busy = new Set<string>();
+  /**
+   * The message an idle session was resumed with, until its next turn shows the resume worked (task VM-252): when the
+   * provider no longer has the conversation, the message goes into a fresh session instead of being lost.
+   */
+  private readonly resumedWith = new Map<string, { text: string; actor: string; attachments: MessageAttachment[] }>();
+  /** Sessions whose resume found no conversation (an `error` event with reason `resume_not_found`, task VM-252). */
+  private readonly resumeLost = new Set<string>();
   /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
   private readonly inputHistory = new Map<string, RunInputRecord[]>();
 
@@ -886,6 +893,10 @@ export class RunService {
       try {
         await dispatcher.resume(run, message, ...files);
         this.busy.add(run.id);
+        // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
+        // Queued messages (`stored`) were stored already; their text carries the notes about their files.
+        this.resumedWith.set(run.id, { text, actor, attachments: stored ? [] : attachments });
+        this.resumeLost.delete(run.id);
       } catch (err) {
         // The node was not reachable: the session stays resumable.
         this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
@@ -954,9 +965,13 @@ export class RunService {
    * Run events of a session (task VM-172): text, tool calls and compaction mean a turn is running; `result` ends it,
    * and the messages held meanwhile go into the session together.
    */
-  onRunEvents(runId: string, events: readonly { kind: string }[]): void {
+  onRunEvents(runId: string, events: readonly { kind: string; reason?: unknown }[]): void {
     let ended = false;
     for (const ev of events) {
+      // The resume found no conversation (task VM-252): handled when the session ends.
+      if (ev.kind === 'error' && ev.reason === 'resume_not_found') this.resumeLost.add(runId);
+      // A turn started: the resume worked.
+      if (TURN_EVENTS.has(ev.kind)) this.resumedWith.delete(runId);
       if (ev.kind === 'result') {
         this.busy.delete(runId);
         ended = true;
@@ -1411,6 +1426,12 @@ export class RunService {
 
   /** Ends a run with `status` and publishes `run.ended`. */
   end(run: Run, status: Run['status'], reason: string, actor: string): Run {
+    const lost = this.resumeLost.delete(run.id);
+    const pending = this.resumedWith.get(run.id);
+    this.resumedWith.delete(run.id);
+    if (lost && pending && status === 'failed' && (run.mode === 'controller' || run.mode === 'chat') && !run.takeover) {
+      return this.continueLost(run, pending, actor);
+    }
     const ended = this.endRecord(run, status, reason, actor);
     // A run that never got past setup keeps the hint on the step that failed (task VM-54).
     this.opts.runLog?.record(run.id, {
@@ -1427,6 +1448,79 @@ export class RunService {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    return ended;
+  }
+
+  /**
+   * A controller or chat session whose resume found no conversation (task VM-252: the provider lost it, e.g. its
+   * config dir was not kept): it ends as refreshed — the controller's summary is written as for Fresh context — and a
+   * fresh session starts with the same message and attachments. Once: the fresh session starts without a resume, and a
+   * failed start is reported (event `run.resume_lost`, run log), never retried. Taken-over work runs only fail.
+   */
+  private continueLost(
+    run: Run,
+    pending: { text: string; actor: string; attachments: MessageAttachment[] },
+    actor: string,
+  ): Run {
+    const why = 'the provider lost the session';
+    if (run.mode === 'controller') {
+      try {
+        this.opts.controllerRefreshSummary?.(run, why);
+      } catch (err) {
+        this.opts.log?.('controller refresh summary failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    const ended = this.end(run, 'stopped', `refreshed (${why}; the message went to a new session)`, actor);
+    const project = this.projectOf(run);
+    // A chat has no refresh summary: the fresh chat is told what happened.
+    const message =
+      run.mode === 'chat'
+        ? `[VibeMachine] The previous chat session (run ${run.id}) could not be resumed: the provider lost its ` +
+          `conversation. This is a fresh session without its context; ask the owner for anything you need.\n\n${pending.text}`
+        : pending.text;
+    const publish = (summary: string, data: Record<string, unknown>) =>
+      this.opts.events?.publish({
+        type: 'run.resume_lost',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        ...(run.node_id ? { node_id: run.node_id } : {}),
+        summary,
+        data: { mode: run.mode, ...data } as JsonObject,
+      });
+    const start =
+      run.mode === 'controller'
+        ? this.start(project, {}, pending.actor, {
+            interactive: { mode: 'controller', message, attachments: pending.attachments },
+          })
+        : this.start(project, {}, pending.actor, {
+            interactive: {
+              mode: 'chat',
+              message,
+              attachments: pending.attachments,
+              profile: { provider: run.provider, model: run.model, effort: run.effort as Effort },
+            },
+          });
+    void start.then(
+      (fresh) =>
+        publish(`${runLabel(run)}: the provider lost the session; the message went to a new session ${fresh.id}`, {
+          continued_in: fresh.id,
+        }),
+      (err: unknown) => {
+        const error = err instanceof Error ? err.message : String(err);
+        this.opts.runLog?.record(run.id, {
+          step: 'end',
+          state: 'failed',
+          detail: `continuing in a new session failed: ${error}`,
+        });
+        publish(`${runLabel(run)}: the provider lost the session and a new session could not start: ${error}`, {
+          error,
+        });
+      },
+    );
     return ended;
   }
 

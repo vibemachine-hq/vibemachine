@@ -360,6 +360,52 @@ test('background tasks and wake-ups: waiting run page and runs list, status bar 
   await expect(list).toBeHidden();
 });
 
+test('controller chat: a resume the provider could not find shows the continuation note, not a failed turn (VM-252)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const global = await api<Item>(page, '/controller');
+  const at = (s: number) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
+  const entries = [
+    { seq: 1, at: at(0), events: [{ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' }] },
+    { seq: 2, at: at(1), events: [{ kind: 'text', text: 'Deployed; the dev instance answers on its health check.' }] },
+    { seq: 3, at: at(2), events: [{ kind: 'result', ok: true }] },
+    {
+      seq: 4,
+      at: at(30),
+      events: [
+        {
+          kind: 'error',
+          message: 'No conversation found with session ID: 6972dedd-0000-4000-8000-000000000000',
+          reason: 'resume_not_found',
+        },
+        { kind: 'result', ok: false },
+      ],
+    },
+  ];
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    await r.fulfill({
+      json: {
+        run_id: global.id,
+        format: 'normalized',
+        items: entries.filter((e) => e.seq > after),
+        last_seq: 4,
+        next_after_seq: null,
+      },
+    });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(
+    transcript.getByRole('separator', { name: /could not be resumed .* continued in a new session/ }),
+  ).toBeVisible();
+  await expect(transcript.getByText('turn failed')).toHaveCount(0);
+  await expect(transcript.getByText('No conversation found')).toHaveCount(0);
+  await check(page, w, info, 'chat-resume-lost');
+});
+
 test('tool call groups: collapsed rows with counts, failed group open, expand all remembered (VM-51)', async ({
   page,
 }, info) => {

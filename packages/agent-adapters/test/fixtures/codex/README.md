@@ -16,3 +16,6 @@
   error item, HTTPS reconnects, then a final `error` + `turn.failed` `unexpected status 401 Unauthorized: Missing
   bearer or basic authentication in header`. No credentials involved.
 
+- `resume-not-found.txt` — **recorded** 2026-12-01 (task VM-252) with codex-cli 0.172.0:
+  `codex exec resume --json <dummy thread id> -` prints no JSON, only this stderr line, and exits 1 before any model
+  call. The node's output stream carries stderr too, so the adapter sees it as a plain line.

@@ -524,3 +524,31 @@ describe('background tasks and wake-ups inline (task VM-242)', () => {
     expect(blocks[4]).toMatchObject({ type: 'wakeup', delaySeconds: null, reason: '' });
   });
 });
+
+describe('a resume the provider could not find (task VM-252)', () => {
+  it('becomes a note; its failed result is not shown as a failed turn; other errors stay errors', () => {
+    const items: TranscriptItem[] = [
+      {
+        seq: 1,
+        at: AT,
+        events: [
+          { kind: 'error', message: 'No conversation found with session ID: 6972dedd', reason: 'resume_not_found' },
+          { kind: 'result', ok: false },
+        ],
+      },
+      {
+        seq: 2,
+        at: AT,
+        events: [
+          { kind: 'error', message: 'Tool crashed' },
+          { kind: 'result', ok: false },
+        ],
+      },
+    ];
+    const blocks = buildBlocks(items);
+    expect(types(blocks)).toEqual(['error', 'error', 'result']);
+    expect(blocks[0]).toMatchObject({ type: 'error', resumeLost: true });
+    expect(blocks[1]).not.toHaveProperty('resumeLost');
+    expect(blocks[2]).toMatchObject({ type: 'result', ok: false });
+  });
+});

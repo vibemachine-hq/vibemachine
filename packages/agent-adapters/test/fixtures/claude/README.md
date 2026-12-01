@@ -19,3 +19,7 @@
   `user` message and the next turn. The stream-json wrapper of the notification was not recorded; the adapter searches
   every string of non-assistant lines for the block, so the wrapper does not matter. The agent's own text mentioning
   `<task-notification>` must not count.
+- `resume-not-found.jsonl` — **recorded** 2026-12-01 (task VM-252) with Claude Code 2.1.333:
+  `claude -p --resume 00000000-0000-4000-8000-000000000000 --output-format stream-json --verbose "hi"` — the CLI finds
+  no conversation and answers with one error `result` (`errors: ["No conversation found with session ID: …"]`, also
+  on stderr), exit 1, before any model call. The session id is a dummy.
