@@ -1182,6 +1182,116 @@ test('screen node detail', async ({ page }, info) => {
   await check(page, w, info, 'node-detail');
 });
 
+test('settings registry: Node images card — not configured, every state, Build on a node (task VM-279)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The seeded master has no registry: the card explains it.
+  await page.goto(`${base()}/settings?section=registry`);
+  await settle(page);
+  const card = page.locator('section', { hasText: 'Node images' }).filter({ hasText: 'per architecture' });
+  await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-none-card.png') });
+
+  // A configured registry (fixture): every state; the seeded node (arm64) is a build candidate once it is current.
+  const nodes = await api<{ items: (Item & { name: string })[] }>(page, '/nodes');
+  const pi = nodes.items[0]!;
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as {
+      items: { status: string; last_heartbeat: { at: string; system: { vibem: { protocol: number } } } }[];
+    };
+    for (const n of body.items) {
+      n.status = 'ready';
+      n.last_heartbeat.at = new Date().toISOString();
+      n.last_heartbeat.system.vibem.protocol = 30;
+    }
+    await r.fulfill({ response: res, json: body });
+  });
+  const repo = 'gitea.example.com/vibemachine-hq/vibemachine';
+  const none = { digest: null, size_bytes: null, error: null, built_on: null, built_at: null, job: null, nodes: [] };
+  const job = (id: string, status: string, error: string | null) => ({
+    id,
+    status,
+    node_id: 'N9',
+    node_name: 'steam-deck-in-the-living-room',
+    created_at: new Date().toISOString(),
+    ended_at: status === 'running' ? null : new Date().toISOString(),
+    error,
+  });
+  await page.route('**/api/v1/registry/node-images', (r) =>
+    r.fulfill({
+      json: {
+        configured: true,
+        reason: null,
+        message: null,
+        version: '0.5.0',
+        repository: repo,
+        manifest: { image: `${repo}:0.5.0`, state: 'missing', error: null },
+        arches: [
+          {
+            ...none,
+            arch: 'amd64',
+            image: `${repo}:0.5.0-amd64`,
+            state: 'failed',
+            job: job(
+              '01JOB0000000000000000FAIL1',
+              'failed',
+              'build_failed: RUN pnpm --filter @vibem/web build exited 1',
+            ),
+            nodes: [{ id: 'N9', name: 'steam-deck-in-the-living-room' }],
+          },
+          {
+            ...none,
+            arch: 'arm64',
+            image: `${repo}:0.5.0-arm64`,
+            state: 'missing',
+            nodes: [{ id: pi.id, name: pi.name }],
+          },
+          {
+            ...none,
+            arch: 'riscv64',
+            image: `${repo}:0.5.0-riscv64`,
+            state: 'building',
+            job: job('01JOB0000000000000000BUILD', 'running', null),
+          },
+          {
+            ...none,
+            arch: 'ppc64le',
+            image: `${repo}:0.5.0-ppc64le`,
+            state: 'current',
+            digest: `sha256:3f9a${'0'.repeat(56)}d07e`,
+            size_bytes: 412_000_000,
+            built_on: 'power-box',
+            built_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
+          },
+          {
+            ...none,
+            arch: 's390x',
+            image: null,
+            state: 'unknown',
+            error: 'gitea.example.com is not reachable: ETIMEDOUT',
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await settle(page);
+  await expect(card.getByText('failed', { exact: true }).filter({ visible: true })).toBeVisible();
+  await expect(card.getByText('No amd64 node has joined.').filter({ visible: true }).first()).toBeVisible();
+  const build = card.getByRole('button', { name: `Build on ${pi.name}` }).filter({ visible: true });
+  await expect(build).toBeEnabled();
+  await card.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'registry-node-images');
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-card.png') });
+  // The seeded master has no build context: the 409 shows under the button.
+  await build.click();
+  await expect(card.getByText(/no build context/).filter({ visible: true })).toBeVisible();
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-error-card.png') });
+});
+
 test('node detail: Node image card — disabled reason, build dialog with the 409, a running build (task VM-278)', async ({
   page,
 }, info) => {

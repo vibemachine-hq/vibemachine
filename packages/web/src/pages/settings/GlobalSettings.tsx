@@ -30,6 +30,7 @@ import { configValue, GeneralSettings } from './GeneralSettings.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { GitSettings } from './GitSettings.js';
 import { RegistrySettings } from './RegistrySettings.js';
+import { NodeImagesCard } from './NodeImagesCard.js';
 import { PreviewDnsSettings } from './PreviewDnsSettings.js';
 import { SecuritySettings } from './SecuritySettings.js';
 import { ToolsSettings } from './ToolsSettings.js';
@@ -193,7 +194,10 @@ export function GlobalSettings() {
             <ConfigGroup rows={rows} editing={editing} keyName="git" />
           </>
         ) : section === 'registry' ? (
-          <RegistrySettings rows={rows} editing={editing} layer="global" />
+          <>
+            <RegistrySettings rows={rows} editing={editing} layer="global" />
+            <NodeImagesCard />
+          </>
         ) : section === 'notifications' ? (
           <>
             <NotificationsSettings rows={rows} editing={editing} />

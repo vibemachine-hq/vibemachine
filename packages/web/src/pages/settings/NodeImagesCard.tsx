@@ -1,0 +1,223 @@
+/**
+ * Settings › Registry › Node images (task VM-279, design docs/design/proposals/VM-248 `node_images_card`, SPEC
+ * §17.40): the `vibemachine` node image of every architecture for this version in the platform registry —
+ * current (digest, built on, size), missing (Build on <node of that arch>), building (job link) or failed (job log),
+ * unknown when the registry lookup failed. A table at desktop width, one card per architecture on phones.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Node, NodeImagesStatus } from '@vibem/shared';
+import { Hammer } from 'lucide-react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { ago, fullTime } from '../../ui/format.js';
+import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Button, Tag } from '../controls.js';
+import { imageBuildBlocker } from '../NodeImageCard.js';
+import { useNodeList } from '../NodesPage.js';
+
+export const NODE_IMAGES_KEY = ['registry', 'node-images'] as const;
+
+type Arch = NodeImagesStatus['arches'][number];
+
+const STATE: Record<Arch['state'], { tone: Tone; label: string }> = {
+  current: { tone: 'green', label: 'current' },
+  missing: { tone: 'yellow', label: 'missing' },
+  building: { tone: 'blue', label: 'building' },
+  failed: { tone: 'red', label: 'failed' },
+  unknown: { tone: 'tx3', label: 'unknown' },
+};
+
+/** `sha256:3f9a…d07e`. */
+export function shortDigest(d: string | null): string {
+  if (!d) return '–';
+  const [algo, hex = ''] = d.split(':');
+  return hex.length > 12 ? `${algo}:${hex.slice(0, 4)}…${hex.slice(-4)}` : d;
+}
+
+export function sizeText(b: number | null): string {
+  if (b === null) return '–';
+  return b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+}
+
+/**
+ * Who builds a missing or failed architecture: the first node of that arch that can (no blocker), else why none can.
+ */
+export function buildCandidate(a: Arch, nodes: readonly Node[]): { node: Node | null; reason: string | null } {
+  const ofArch = a.nodes.map((r) => nodes.find((n) => n.id === r.id)).filter((n): n is Node => !!n);
+  if (ofArch.length === 0) return { node: null, reason: `No ${a.arch} node has joined.` };
+  const ready = ofArch.find((n) => imageBuildBlocker(n) === null);
+  if (ready) return { node: ready, reason: null };
+  return { node: null, reason: `${ofArch[0]!.name}: ${imageBuildBlocker(ofArch[0]!)}` };
+}
+
+function useNodeImages() {
+  return useQuery({
+    queryKey: NODE_IMAGES_KEY,
+    queryFn: () => api.ops.getNodeImages({}) as Promise<NodeImagesStatus>,
+    refetchInterval: (q) => (q.state.data?.arches.some((a) => a.state === 'building') ? 5000 : false),
+  });
+}
+
+/** The action or explanation of one architecture: Build on <node>, the job link, the error. */
+function ArchAction({ arch: a, nodes }: { arch: Arch; nodes: readonly Node[] }) {
+  const qc = useQueryClient();
+  const start = useMutation({
+    mutationFn: (nodeId: string) => api.ops.buildNodeImage({ params: { id: nodeId }, body: { manifest: true } }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: NODE_IMAGES_KEY });
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+  });
+  const job = a.job;
+  if (a.state === 'building' && job) {
+    return (
+      <span className="text-[12px] text-tx2">
+        {job.node_name ? `on ${job.node_name} · ` : ''}
+        <Link to={`/jobs?job=${job.id}`} className="whitespace-nowrap text-blue hover:underline">
+          Open job
+        </Link>
+      </span>
+    );
+  }
+  if (a.state === 'current') {
+    return a.built_at ? (
+      <span className="text-[12px] text-tx3" title={fullTime(a.built_at)}>
+        {ago(a.built_at)}
+      </span>
+    ) : null;
+  }
+  if (a.state === 'unknown') return <span className="break-words text-[12px] text-red">{a.error}</span>;
+  const { node, reason } = buildCandidate(a, nodes);
+  return (
+    <div className="flex flex-col items-start gap-1 md:items-end">
+      {a.state === 'failed' && job ? (
+        <span className="break-words text-[12px] text-red md:text-right">
+          {job.error ? `${job.error} · ` : ''}
+          <Link to={`/jobs?job=${job.id}`} className="whitespace-nowrap text-blue hover:underline">
+            Job log
+          </Link>
+        </span>
+      ) : null}
+      {node ? (
+        <Button disabled={start.isPending} onClick={() => start.mutate(node.id)}>
+          <Hammer size={14} aria-hidden="true" />
+          <span className="min-w-0 truncate">Build on {node.name}</span>
+        </Button>
+      ) : (
+        <span className="break-words text-[12px] text-tx3 md:text-right">{reason}</span>
+      )}
+      {start.error ? <span className="break-words text-[12px] text-red">{errorMessage(start.error)}</span> : null}
+      {start.data ? (
+        <Link to={`/jobs?job=${start.data.job_id}`} className="text-[12px] text-blue hover:underline">
+          Build queued — open job
+        </Link>
+      ) : null}
+    </div>
+  );
+}
+
+function StatePill({ state }: { state: Arch['state'] }) {
+  return <Pill tone={STATE[state].tone}>{STATE[state].label}</Pill>;
+}
+
+export function NodeImagesCard() {
+  const q = useNodeImages();
+  const nodes = useNodeList().data ?? [];
+  const d = q.data;
+  return (
+    <Card>
+      <CardHeader
+        title="Node images"
+        right={d ? <span className="truncate font-mono">vibemachine:{d.version}</span> : null}
+      />
+      <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
+        The <span className="font-mono">vibemachine</span> image per architecture (one multi-arch tag). Joining and
+        provisioned machines pull theirs from here; each is built natively by a node of that architecture.
+      </p>
+      {q.error ? (
+        <Note tone="red">{errorMessage(q.error)}</Note>
+      ) : !d ? (
+        <Note>Loading…</Note>
+      ) : !d.configured ? (
+        <Note>
+          {`No usable registry: ${(d.message ?? '').replace(/\.?$/, '.')}`} Node images are stored once a registry is
+          set above; until then machines that join build their image themselves.
+        </Note>
+      ) : (
+        <>
+          <table className="w-full table-fixed text-[13px] max-md:hidden">
+            <colgroup>
+              <col className="w-[120px]" />
+              <col className="w-[110px]" />
+              <col />
+              <col className="w-[120px]" />
+              <col className="w-[80px]" />
+              <col className="w-[220px]" />
+            </colgroup>
+            <thead>
+              <tr className="border-b border-bd text-left text-[12px] text-tx3">
+                <th className="px-4 py-2 font-[550]">Arch</th>
+                <th className="px-2 py-2 font-[550]">State</th>
+                <th className="px-2 py-2 font-[550]">Digest</th>
+                <th className="px-2 py-2 font-[550]">Built on</th>
+                <th className="px-2 py-2 text-right font-[550]">Size</th>
+                <th className="px-4 py-2" />
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-bd">
+              {d.arches.map((a) => (
+                <tr key={a.arch}>
+                  <td className="px-4 py-2.5">
+                    <Tag>{a.arch}</Tag>
+                  </td>
+                  <td className="px-2 py-2.5">
+                    <StatePill state={a.state} />
+                  </td>
+                  <td className="truncate px-2 py-2.5 font-mono text-[12px] text-tx2" title={a.digest ?? undefined}>
+                    {a.state === 'missing' || a.state === 'failed' ? (
+                      <span className="font-sans text-tx3">not in the registry</span>
+                    ) : (
+                      shortDigest(a.digest)
+                    )}
+                  </td>
+                  <td className="truncate px-2 py-2.5 font-mono text-[12px] text-tx2">{a.built_on ?? '–'}</td>
+                  <td className="px-2 py-2.5 text-right font-mono text-[12px] text-tx2">{sizeText(a.size_bytes)}</td>
+                  <td className="px-4 py-2.5 text-right">
+                    <ArchAction arch={a} nodes={nodes} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <ul className="divide-y divide-bd md:hidden" aria-label="Node images">
+            {d.arches.map((a) => (
+              <li key={a.arch} className="flex flex-col gap-1.5 px-4 py-3 text-[13px]">
+                <div className="flex items-center gap-2">
+                  <Tag>{a.arch}</Tag>
+                  <StatePill state={a.state} />
+                </div>
+                {a.state === 'current' ? (
+                  <div className="flex flex-wrap gap-x-3 font-mono text-[12px] text-tx2">
+                    <span>{shortDigest(a.digest)}</span>
+                    {a.built_on ? <span>{a.built_on}</span> : null}
+                    <span>{sizeText(a.size_bytes)}</span>
+                  </div>
+                ) : null}
+                <ArchAction arch={a} nodes={nodes} />
+              </li>
+            ))}
+          </ul>
+          <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
+            Multi-arch tag <span className="break-all font-mono">{d.manifest.image}</span>:{' '}
+            <StatePill state={d.manifest.state} />
+            {d.manifest.state === 'missing'
+              ? ' — pushed by the build of the last missing architecture.'
+              : d.manifest.error
+                ? ` — ${d.manifest.error}`
+                : ''}
+          </p>
+        </>
+      )}
+    </Card>
+  );
+}
