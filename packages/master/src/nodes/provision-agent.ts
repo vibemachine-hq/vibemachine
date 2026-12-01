@@ -41,10 +41,12 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    step or approval: stop and tell the owner; never rephrase a command to slip past the guard.
 5. **Join.** In the node-service step: \`vibem provision join-token <id> --json\` returns \`script\` — run it as
    one \`exec\` inside that step with \`--timeout 3600\` (it starts the node container with a single-use token; never
-   print or store the token). When the master has no node image for the machine's architecture the script builds it
-   on the machine from the VibeMachine source at the master's version (Docker with BuildKit and internet access
-   needed; 10–30 min on a small machine): plan enough disk (≈ 5 GB free) and say so in the step. \`vibem provision finish <id> joining\`, then wait until the node shows up (\`vibem provision show <id>\`
-   names it once it joined; give it up to a few minutes, check \`docker logs vibem-node\` on the machine).
+   print or store the token). The script pulls the node image for the machine's architecture from the configured
+   registry, else loads it from the master (same architecture only); it never builds it on the machine. When it stops
+   with "no <arch> node image", do not build one yourself: mark the step \`failed\` with that reason and tell the owner
+   (an image for that architecture has to be built on a node of it or pushed to the registry); the owner retries the
+   step once it is there. Plan ≈ 2 GB free disk. Then \`vibem provision finish <id> joining\` and wait until the
+   node shows up (\`vibem provision show <id>\` names it once it joined; give it up to a few minutes, check \`docker logs vibem-node\` on the machine).
 6. **Report.** \`vibem provision finish <id> done --report -\` with what was installed, versions, what the owner
    still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason. After \`done\` the
    master runs the node smoke test, saves your executed step scripts as the node recipe (keep them idempotent) and
@@ -154,8 +156,6 @@ export function nodeServiceScript(input: {
   token: string;
   name: string;
   caFingerprint: string | null;
-  /** How the machine builds the node image itself when the master has none for its architecture (task VM-181). */
-  source?: NodeImageBuild | null;
 }): string {
   const q = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`;
   const data = '/var/lib/vibemachine/node';
@@ -169,8 +169,9 @@ export function nodeServiceScript(input: {
     `mkdir -p ${data} && chown vibem: ${data}`,
     // The image: present, else pulled for this architecture from the container registry (task VM-268: the location
     // and a read-only login are fetched now, never baked in; a throwaway Docker config keeps the login off the
-    // machine), else loaded from the master over the pinned TLS (task 514), else built here from the source at the
-    // master's commit (a machine of another architecture than the master's, task VM-181), else pulled.
+    // machine), else loaded from the master over the pinned TLS (task 514), else pulled. A machine never builds the
+    // node image itself (owner decision 2026-11-30, VM-181): without one for its architecture the script stops and
+    // says how to get one into the registry.
     `if ! docker image inspect ${q(input.image)} >/dev/null 2>&1; then`,
     '  case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) ARCH=$(uname -m) ;; esac',
     '  GOT=',
@@ -188,9 +189,7 @@ export function nodeServiceScript(input: {
     '  fi',
     `  if [ -z "$GOT" ] && ! curl -fsS --max-time 1800 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
     '    "$VIBEM_MASTER/bootstrap/node-image/$ARCH" | docker load; then',
-    '    BUILT=',
-    ...buildLines(input.image, input.source ?? null, q),
-    `    [ -n "$BUILT" ] || docker pull ${q(input.image)}`,
+    `    docker pull ${q(input.image)} || { echo "no $ARCH node image: neither in the registry nor on the master. ${NO_IMAGE_HINT}" >&2; exit 1; }`,
     '  fi',
     'fi',
     'docker rm -f vibem-node >/dev/null 2>&1 || true',
@@ -206,41 +205,9 @@ export function nodeServiceScript(input: {
 }
 
 /**
- * How a machine builds the node image natively when the master has none for its architecture (task VM-181): first
- * from the master's own build context (`GET /bootstrap/node-source.tar.gz`, the exact sources it runs), then from a
- * git repo at the given refs (BuildKit git context). No QEMU: the machine builds for itself.
+ * What the node-service script says when no node image for the machine's architecture is anywhere (task VM-181): the
+ * image comes from the registry, built once by a node of that architecture (VM-269) or pushed there by hand.
  */
-export interface NodeImageBuild {
-  /** The master serves its build context. */
-  master: boolean;
-  /** The master's build commit (stamped into the node image). */
-  commit: string | null;
-  /** A git repo of VibeMachine and the refs to try in order; null = none. */
-  repo: string | null;
-  refs: string[];
-}
-
-/** Script lines that try the builds of {@link NodeImageBuild} in order and set `BUILT=1` on the first that works. */
-function buildLines(image: string, b: NodeImageBuild | null, q: (v: string) => string): string[] {
-  if (!b) return [];
-  const build = `DOCKER_BUILDKIT=1 docker build -t ${q(image)} -f images/vibemachine/Dockerfile`;
-  const out: string[] = [];
-  if (b.master) {
-    out.push(
-      '    echo "no $ARCH node image on the master: building it here from the master\'s sources (takes a while)"',
-      `    if curl -fsS --max-time 600 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
-      '      "$VIBEM_MASTER/bootstrap/node-source.tar.gz" -o /tmp/vibem-node-source.tar.gz \\',
-      `      && ${build} --build-arg VIBEM_BUILD_COMMIT=${q(b.commit ?? '')} - < /tmp/vibem-node-source.tar.gz; then BUILT=1; fi`,
-      '    rm -f /tmp/vibem-node-source.tar.gz',
-    );
-  }
-  if (b.repo && b.refs.length) {
-    out.push(
-      `    [ -n "$BUILT" ] || for REF in ${b.refs.map(q).join(' ')}; do`,
-      `      echo "building the node image here from ${b.repo}#$REF (takes a while)"`,
-      `      if ${build} --build-arg VIBEM_BUILD_COMMIT="$REF" ${q(`${b.repo}#`)}"$REF"; then BUILT=1; break; fi`,
-      '    done',
-    );
-  }
-  return out;
-}
+export const NO_IMAGE_HINT =
+  'Configure a registry (Settings › Registry) and put vibemachine:<version>-$ARCH there: Build on a node of this ' +
+  'architecture (Settings › Registry › Node images, vibem node image build <node>) or push it once by hand; then run this step again.';

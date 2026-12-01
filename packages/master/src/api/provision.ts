@@ -82,8 +82,6 @@ export interface NodeImageRoute {
   source: NodeImageSource | undefined;
   /** Whether the bearer is a live node join token (checked, not used up). */
   joinTokenLive: (secret: string) => boolean;
-  /** The master's build context for machines that build the node image themselves (task VM-181); null = none. */
-  sourceTarball?: () => string | null;
   /**
    * Where a joining machine pulls the node image of an architecture from the registry (task VM-268): the image and a
    * read-only login (null password = anonymous); null = no registry configured.
@@ -100,27 +98,6 @@ export interface NodeImageRoute {
  * not on this master (the script falls back to `docker pull`).
  */
 function registerNodeImageRoute(app: FastifyInstance, route: NodeImageRoute, noStore: Record<string, string>): void {
-  /**
-   * `GET /bootstrap/node-source.tar.gz` (task VM-181): the master's own build context (only the files its Dockerfile
-   * copies), for a machine of another architecture that builds the node image natively; bearer = its join token.
-   */
-  app.get('/bootstrap/node-source.tar.gz', async (request, reply) => {
-    const text = (code: number, msg: string) => reply.code(code).headers(noStore).type('text/plain').send(`${msg}\n`);
-    const secret = bearerOf(request.headers.authorization);
-    if (!secret || !route.joinTokenLive(secret)) return text(401, 'a live node join token is required');
-    const path = route.sourceTarball?.();
-    if (!path) return text(404, 'this master has no build context to serve (not running from its image)');
-    route.events?.publish({
-      type: 'node.source_served',
-      actor: 'system',
-      summary: 'node image build context sent to a machine being provisioned',
-      data: {},
-    });
-    return reply
-      .headers({ ...noStore, 'content-disposition': 'attachment; filename="vibem-node-source.tar.gz"' })
-      .type('application/gzip')
-      .send(createReadStream(path));
-  });
   /**
    * `GET /bootstrap/node-registry/<arch>` (task VM-268): where the node image of the machine's architecture is in the
    * registry, as four lines for the shell (image, registry host, username, password — the last two empty for an

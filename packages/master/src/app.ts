@@ -221,12 +221,7 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService } from './nodes/devices.js';
-import {
-  dockerNodeImageSource,
-  nodeImageBuildSource,
-  nodeSourceTarball,
-  type NodeImageSource,
-} from './nodes/node-image.js';
+import { dockerNodeImageSource, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
@@ -519,7 +514,6 @@ export async function buildApp({
       name: nodeImageName,
       source: nodeImageSource ?? dockerNodeImageSource(),
       joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
-      sourceTarball: () => nodeSourceTarball(process.env),
       // The registry service is built further down (it needs the git providers); read when a machine asks.
       registryPull: (arch) => registryServiceRef?.nodeImagePull(arch) ?? null,
       ...(bus ? { events: bus } : {}),
@@ -2536,7 +2530,6 @@ export async function buildApp({
               }
             : {}),
           nodeImage: nodeImageName,
-          nodeSource: nodeImageBuildSource(process.env),
           // The node recipe (task 511): a runbook of the global controller's project, replaced on re-provisioning.
           ...(runbooksRef && globalController
             ? {

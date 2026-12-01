@@ -1659,3 +1659,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   JSON: the script runs under plain `sh` on fresh machines that may lack `jq`/`python3`. Image names are per
   architecture (`vibemachine:<version>-<arch>`); a multi-arch manifest tag may come with VM-269 but is not needed to
   select by architecture.
+- **2026-12-01 — Machines never build the node image themselves; the build-on-target path is removed (task VM-181).**
+  Owner decision 2026-11-30 after the Steam Deck check: Debian's Docker 26.1 / buildx 0.13 could not load the
+  source tarball from stdin ("no http response from session"), the GitHub fallbacks had neither the commit nor the
+  tag, and a 10–30 min build on a machine being provisioned is fragile anyway. The entry of 2026-11-30 above is
+  superseded: the node-service script tries the registry (VM-268), the master's own image (same architecture) and a
+  plain pull, then stops with a hint naming how to get the architecture's image into the registry (Build on a node
+  of it, VM-277/278/279, or a hand push). `GET /bootstrap/node-source.tar.gz` and `VIBEM_NODE_SOURCE_REPO` are gone;
+  the master image keeps its build context because joined nodes build from it over their own token
+  (`GET /nodes/source.tar.gz`, VM-277) and extract it to a directory first. The provisioning agent is told not to
+  build an image itself but to fail the step and tell the owner, who retries it once the image is there.

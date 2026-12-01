@@ -38,8 +38,8 @@ RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store \
 # at /bootstrap/<token>/probe/<arch>. The other architecture's Node comes from nodejs.org, checksum-verified.
 RUN node packages/node/build-probe.mjs /out/probe --arch arm64,amd64
 
-# The node image's own build context (task VM-181): a machine of another architecture than the master's builds the
-# node image natively from it (`GET /bootstrap/node-source.tar.gz`). Only what this Dockerfile copies — never other
+# The node image's own build context (task VM-181): a joined node of another architecture than the master's builds
+# the node image natively from it (`GET /nodes/source.tar.gz`, task VM-277). Only what this Dockerfile copies — never other
 # files of the checkout (e.g. a private companion repo next to the sources).
 FROM ${NODE_IMAGE} AS source
 WORKDIR /ctx

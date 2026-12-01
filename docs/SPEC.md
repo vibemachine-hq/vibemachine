@@ -2702,13 +2702,13 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   that ended is started again with a first message that fits the session's state (continue executing, wait, revise).
   A failure to reach it is the session's `error`. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
-  loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon over the
-  pinned TLS, bearer = the join token, not used up; only the daemon's own architecture — else, on a machine of another
-  architecture, builds it there natively (task VM-181): first from the master's own build context
-  (`GET /bootstrap/node-source.tar.gz`, same bearer; baked into the master image at `/app/node-source.tar.gz` by the
-  Dockerfile's `source` stage — only the files the Dockerfile copies; `VIBEM_NODE_SOURCE_TARBALL` overrides the path),
-  then with BuildKit from the git context `VIBEM_NODE_SOURCE_REPO` (default the public repo, `off` = never) at the
-  master's build commit and its version tag `v<version>` — else `docker pull`; task 514) with the master URL from the probe's `probe.env`; the node joining with that name links the session.
+  pulls `vibemachine:<version>-<arch>` from the registry (`GET /bootstrap/node-registry/<arch>`, task VM-268, §17.40),
+  else loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon
+  over the pinned TLS, bearer = the join token, not used up; only the daemon's own architecture — else `docker pull`;
+  task 514). A machine never builds the node image itself (owner decision 2026-11-30, task VM-181): when none of these
+  has an image for its architecture the script stops with "no <arch> node image" and says how to get one into the
+  registry (build it on a node of that architecture, §17.40 `node.image_build`, or push it once by hand). The master
+  URL comes from the probe's `probe.env`; the node joining with that name links the session.
   *Removing a machine (task VM-182):* the owner deletes a machine being added (`DELETE /probes/:id`, Nodes › Remove…
   confirmed by typing its name, `vibem probe rm`): its sessions are cancelled and deleted, the probe is revoked and
   deleted, and only the audit event `probe.deleted` remains. With *undo* (the probe must be online) the master first
