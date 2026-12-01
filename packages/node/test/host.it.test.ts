@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { HostRuntime, hostCommands } from '../src/host/runtime.js';
+import { HostSetups } from '../src/host/setup.js';
 
 const enabled = process.env.VIBEM_IT_HOST === '1';
 const sudo = typeof process.getuid === 'function' && process.getuid() !== 0;
@@ -170,4 +171,37 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
       'active',
     );
   });
+
+  it('a host setup script runs once as the run user, a node mount is bound read-only and kept owned (VM-33, VM-135)', async () => {
+    const ws = join(root, 'ws-setup');
+    mkdirSync(ws);
+    chmodSync(ws, 0o777);
+    const shared = join(root, 'shared');
+    mkdirSync(shared);
+    writeFileSync(join(shared, 'data.txt'), 'shared data\n');
+    const setups = new HostSetups(join(root, 'setup-state'));
+    const base = {
+      runId: 'it-setup',
+      argv: ['true'],
+      env: {},
+      cwd: ws,
+      mounts: [
+        { source: ws, target: ws, readonly: false },
+        { source: shared, target: '/data/shared', readonly: true, keepOwner: true },
+      ],
+      user: `${uid}:${uid}`,
+      limits: { memoryMb: 64, cpus: 0.5, pids: 32 },
+    };
+    const script = {
+      script:
+        'id -u\ncat /data/shared/data.txt\ntouch /data/shared/x 2>/dev/null && echo WRITABLE || echo readonly\ntouch "$PWD/setup-ran"\n',
+      sha256: 'c'.repeat(64),
+    };
+    const first = await setups.ensure('01PIT', script, rt, base);
+    expect(first).toMatchObject({ ran: true, ok: true });
+    expect(first.tail!.split('\n')).toEqual([uid, 'shared data', 'readonly']);
+    expect((await setups.ensure('01PIT', script, rt, base)).ran).toBe(false);
+    const failed = await setups.ensure('01PIT', { script: 'echo boom; exit 3\n', sha256: 'd'.repeat(64) }, rt, base);
+    expect(failed).toMatchObject({ ran: true, ok: false, exitCode: 3, tail: 'boom' });
+  }, 60_000);
 });
