@@ -128,6 +128,33 @@ describe('vibem env / deploy', () => {
     expect(hist.out.join('\n')).toMatch(/2\s+update[\s\S]*1\s+create/);
   });
 
+  it('--check-http/--check-command set node health checks; set keeps them unless replaced (VM-258)', async () => {
+    m.db.repos.projects.create({ slug: 'hc', name: 'Hc' });
+    const run = (argv: string[]) => vibem([...argv, '-p', 'hc'], null);
+    const add = await run([
+      'env',
+      'add',
+      'dev',
+      '--command',
+      'x',
+      '--check-http',
+      'http://127.0.0.1:3100/api/v1/health',
+      '--check-command',
+      'docker compose ps',
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    let show = (await run(['env', 'show', 'dev'])).out.join('\n');
+    expect(show).toMatch(
+      /health:\s+on the node: GET http:\/\/127.0.0.1:3100\/api\/v1\/health, on the node: `docker compose ps`/,
+    );
+    expect((await run(['env', 'set', 'dev', '--health', 'http://dev.lan/h'])).code).toBe(0);
+    show = (await run(['env', 'show', 'dev'])).out.join('\n');
+    expect(show).toMatch(/health:\s+http:\/\/dev.lan\/h → 200, on the node: GET/);
+    expect((await run(['env', 'set', 'dev', '--no-checks'])).code).toBe(0);
+    show = (await run(['env', 'show', 'dev'])).out.join('\n');
+    expect(show).toMatch(/health:\s+http:\/\/dev.lan\/h → 200$/m);
+  });
+
   it('--target names a node deploy target; set changes or clears it and keeps the rest (VM-231)', async () => {
     m.db.repos.projects.create({ slug: 'deck', name: 'Deck' });
     const run = (argv: string[]) => vibem([...argv, '-p', 'deck'], null);

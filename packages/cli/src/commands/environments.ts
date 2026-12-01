@@ -19,6 +19,19 @@ const ENV_OPTIONS: Record<string, OptionSpec> = {
   url: { type: 'string', value: '<url>', description: 'where the deployed app is reached ("" clears it)' },
   health: { type: 'string', value: '<url>', description: 'health check URL, polled after the deploy ("" clears it)' },
   'expect-status': { type: 'string', value: '<code>', description: 'health check: expected HTTP status (200)' },
+  'check-http': {
+    type: 'string',
+    multiple: true,
+    value: '<url>',
+    description: 'health check the deploying node runs: GET <url> (e.g. http://127.0.0.1:3100/…; repeatable)',
+  },
+  'check-command': {
+    type: 'string',
+    multiple: true,
+    value: '<cmd>',
+    description: 'health check the node runs in a container like the deploy (exit 0 passes; repeatable)',
+  },
+  'no-checks': { type: 'boolean', description: 'remove the node health checks' },
   gate: { type: 'string', value: '<gate>', description: 'none | approval (each deploy waits for your approval)' },
   timeout: { type: 'string', value: '<min>', description: 'deploy command timeout in minutes (default 15)' },
   memory: { type: 'string', value: '<MB>', description: 'deploy container memory limit (default 1024)' },
@@ -60,6 +73,10 @@ const deploymentLine = (d: Deployment): string =>
     d.created_at.replace('T', ' ').slice(0, 19),
     d.triggered_by,
     sourceLabel(d.source ?? null, d.rollback_of),
+    // Health results (VM-258): `health 2/2` or `health 1/2 ✗`.
+    d.health?.length
+      ? `health ${d.health.filter((h) => h.ok).length}/${d.health.length}${d.health.every((h) => h.ok) ? '' : ' ✗'}`
+      : '',
     Object.entries(d.commits)
       .map(([repo, sha]) => `${repo}@${sha.slice(0, 8)}`)
       .join(' ') ||
@@ -112,7 +129,12 @@ async function deploySource(ctx: Context): Promise<DeploySource | undefined> {
   return { commit };
 }
 
-function fields(ctx: Context, create: boolean, current?: DeployAction): EnvironmentPatch {
+function fields(
+  ctx: Context,
+  create: boolean,
+  current?: DeployAction,
+  currentHealth?: Environment['health'],
+): EnvironmentPatch {
   const out: EnvironmentPatch = {};
   const rename = create ? undefined : ctx.str('name');
   if (rename !== undefined) out.name = rename;
@@ -124,16 +146,34 @@ function fields(ctx: Context, create: boolean, current?: DeployAction): Environm
     out.gate = gate;
   }
   const health = ctx.str('health');
-  if (health !== undefined) {
+  // Node checks (VM-258): `--check-http <url>` / `--check-command <cmd>` replace the node checks; `--no-checks` drops them.
+  const checkHttp = ctx.strs('check-http');
+  const checkCommand = ctx.strs('check-command');
+  const noChecks = ctx.flag('no-checks');
+  if (health !== undefined || checkHttp.length || checkCommand.length || noChecks) {
+    const checks = noChecks
+      ? []
+      : checkHttp.length || checkCommand.length
+        ? [
+            ...checkHttp.map((url) => ({ kind: 'http' as const, url })),
+            ...checkCommand.map((command) => ({ kind: 'command' as const, command })),
+          ]
+        : (currentHealth?.checks ?? []);
+    const url = health === undefined ? currentHealth?.url : health || undefined;
+    const keep = health === undefined && currentHealth ? currentHealth : {};
     out.health =
-      health === ''
+      url === undefined && checks.length === 0
         ? null
         : {
-            url: health,
-            ...(ctx.str('expect-status') !== undefined
+            ...keep,
+            ...(url !== undefined ? { url } : {}),
+            ...(health !== undefined && ctx.str('expect-status') !== undefined
               ? { expect_status: ctx.int('expect-status', { min: 100, max: 599 }) }
               : {}),
+            checks,
           };
+    if (out.health && url === undefined) delete out.health.url;
+    if (out.health && !checks.length) delete out.health.checks;
   }
   // Deploy fields (`set` keeps what is not given: VM-231 lets `--target` change alone).
   const command = ctx.str('command');
@@ -192,7 +232,17 @@ export const environmentCommands: Command[] = [
           ['gate', e.gate],
           ['deploy', `${e.deploy.command} (timeout ${e.deploy.timeout_minutes ?? 15} min)`],
           ['target', e.deploy.target ?? '— (any node, no Docker)'],
-          ['health', e.health ? `${e.health.url} → ${e.health.expect_status ?? 200}` : '—'],
+          [
+            'health',
+            e.health
+              ? [
+                  ...(e.health.url ? [`${e.health.url} → ${e.health.expect_status ?? 200}`] : []),
+                  ...(e.health.checks ?? []).map((c) =>
+                    c.kind === 'http' ? `on the node: GET ${c.url}` : `on the node: \`${c.command}\``,
+                  ),
+                ]
+              : '—',
+          ],
           [
             'last deployment',
             last
@@ -227,7 +277,7 @@ export const environmentCommands: Command[] = [
     },
     async run(ctx) {
       const env = await envByName(ctx, ctx.arg('name') as string);
-      const body = fields(ctx, false, env.deploy);
+      const body = fields(ctx, false, env.deploy, env.health);
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const e = await ctx.call('patchEnvironment', { params: { id: env.id }, body });
       ctx.print(e, () => [`${e.name}: version ${e.version}`]);

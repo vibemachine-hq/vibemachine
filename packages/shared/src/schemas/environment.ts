@@ -38,14 +38,66 @@ export const DeployAction = named(
 );
 export type DeployAction = z.infer<typeof DeployAction>;
 
-/** After the deploy action: GET `url` until it answers `expect_status` (default 200) within `timeout_seconds` (60). */
+/**
+ * A health check the deploying node runs beside the deploy (VM-258), after the deploy command succeeded: `http` = the
+ * node GETs `url` (e.g. `http://127.0.0.1:3100/api/v1/health` — the node's own view, which the master may not reach)
+ * until it answers `expect_status` (200); `command` = `sh -c <command>` in a container like the deploy's (same
+ * checkout, env and deploy-target Docker socket), exit 0 passes. Each within `timeout_seconds` (default 60).
+ */
+export const NodeHealthCheck = named(
+  'NodeHealthCheck',
+  z.discriminatedUnion('kind', [
+    z.object({
+      kind: z.literal('http'),
+      url: z.url({ protocol: /^https?$/ }).max(2000),
+      expect_status: z.int().min(100).max(599).optional(),
+      timeout_seconds: z.int().min(1).max(600).optional(),
+    }),
+    z.object({
+      kind: z.literal('command'),
+      command: z.string().trim().min(1).max(4000),
+      timeout_seconds: z.int().min(1).max(600).optional(),
+    }),
+  ]),
+);
+export type NodeHealthCheck = z.infer<typeof NodeHealthCheck>;
+
+/** The outcome of one health check of a deployment (VM-258): who ran it, what, pass/fail, why, how long. */
+export const HealthCheckResult = named(
+  'HealthCheckResult',
+  z.object({
+    /** `master` = the environment's `url` check; `node` = one of `checks`, run by the deploying node. */
+    by: z.enum(['master', 'node']),
+    kind: z.enum(['http', 'command']),
+    /** The URL or the command. */
+    target: z.string(),
+    ok: z.boolean(),
+    /** `HTTP 200`, `exit 0`, or why it failed (`HTTP 502 (expected 200)`, `no answer within 60 s`, `exit 3: …`). */
+    detail: z.string(),
+    duration_ms: z.int().min(0),
+  }),
+);
+export type HealthCheckResult = z.infer<typeof HealthCheckResult>;
+
+/**
+ * After the deploy action: the master GETs `url` until it answers `expect_status` (default 200) within
+ * `timeout_seconds` (60); `checks` (VM-258) run on the deploying node first. At least one of them.
+ */
 export const HealthCheck = named(
   'HealthCheck',
-  z.object({
-    url: z.url({ protocol: /^https?$/ }).max(2000),
-    expect_status: z.int().min(100).max(599).optional(),
-    timeout_seconds: z.int().min(1).max(600).optional(),
-  }),
+  z
+    .object({
+      url: z
+        .url({ protocol: /^https?$/ })
+        .max(2000)
+        .optional(),
+      expect_status: z.int().min(100).max(599).optional(),
+      timeout_seconds: z.int().min(1).max(600).optional(),
+      checks: z.array(NodeHealthCheck).max(10).optional(),
+    })
+    .refine((h) => h.url !== undefined || (h.checks?.length ?? 0) > 0, {
+      message: 'a health check needs a url or node checks',
+    }),
 );
 export type HealthCheck = z.infer<typeof HealthCheck>;
 
@@ -187,6 +239,8 @@ export const Deployment = named(
     environment_version: z.int().min(1).nullable(),
     /** A rollback (VM-256): the deployment whose commits and environment version it restores. */
     rollback_of: Ulid.nullable(),
+    /** Results of its health checks, node checks first (VM-258); empty before they ran or without any. */
+    health: z.array(HealthCheckResult),
     /** Who asked: `owner`, `controller:<project>`, `automation:<id>`. */
     triggered_by: z.string(),
     job_id: Ulid.nullable(),

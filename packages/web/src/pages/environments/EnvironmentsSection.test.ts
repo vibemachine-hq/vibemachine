@@ -1,6 +1,6 @@
 // Environments UI (task 405): the card's state from the last deployment, commit lines, form checks before saving.
 import { describe, expect, it } from 'vitest';
-import { commitsLine, envState, formProblem } from './EnvironmentsSection.js';
+import { commitsLine, envState, formProblem, healthBody, healthTitle } from './EnvironmentsSection.js';
 
 describe('environments (task 405)', () => {
   it('names the state of an environment after its last deployment', () => {
@@ -23,5 +23,32 @@ describe('environments (task 405)', () => {
     expect(formProblem({ ...ok, url: 'not-a-url' })).toMatch(/URL must start/);
     expect(formProblem({ ...ok, health: 'ftp://x' })).toMatch(/Health check URL/);
     expect(formProblem({ ...ok, timeout: '500' })).toMatch(/1–120/);
+  });
+});
+
+describe('health of a save and of a deployment (VM-258)', () => {
+  const checks = [{ kind: 'command' as const, command: 'docker compose ps' }];
+  it('a save keeps the node checks and the URL settings it does not edit', () => {
+    expect(healthBody('', null)).toBeNull();
+    expect(healthBody('http://a/h', null)).toEqual({ url: 'http://a/h' });
+    expect(healthBody('', { checks })).toEqual({ checks });
+    expect(healthBody('http://a/h', { url: 'http://a/h', expect_status: 204, timeout_seconds: 90, checks })).toEqual({
+      url: 'http://a/h',
+      expect_status: 204,
+      timeout_seconds: 90,
+      checks,
+    });
+    expect(healthBody('http://b/h', { url: 'http://a/h', expect_status: 204, checks })).toEqual({
+      url: 'http://b/h',
+      checks,
+    });
+  });
+  it('one tooltip line per result', () => {
+    expect(
+      healthTitle([
+        { by: 'node', kind: 'http', target: 'http://127.0.0.1:3100/h', ok: true, detail: 'HTTP 200', duration_ms: 8 },
+        { by: 'master', kind: 'http', target: 'http://dev/h', ok: false, detail: 'HTTP 502', duration_ms: 60000 },
+      ]),
+    ).toBe('✓ node http http://127.0.0.1:3100/h: HTTP 200 (8 ms)\n✗ master http http://dev/h: HTTP 502 (60000 ms)');
   });
 });

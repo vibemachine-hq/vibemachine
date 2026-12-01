@@ -569,10 +569,13 @@ attach at once; a dropped connection re-attaches with the screen intact.
 Deploy targets of a project. `Environment {id, version, project_id, name ([a-z][a-z0-9-]{0,39}), url, gate (none|approval),
 deploy {kind: script, command, timeout_minutes? (1–120, default 15), memory_mb? (128–16384, default 1024), target?
 ([a-z][a-z0-9-]{0,31}, a node deploy target, VM-231)}, health
-{url, expect_status? (200), timeout_seconds? (60)} | null, created_at, updated_at}`. `Deployment {id, project_id,
+{url?, expect_status? (200), timeout_seconds? (60), checks? [{kind: http, url, expect_status?, timeout_seconds?} | {kind:
+command, command, timeout_seconds?}] (VM-258: run by the deploying node; at least url or checks)} | null, created_at,
+updated_at}`. `Deployment {id, project_id,
 environment_id, environment, status (pending_approval|queued|running|succeeded|failed|rejected), source (VM-255:
 {branch} | {tag} | {commit {repo: sha}} | {deployment: id} | null = the merge branch heads), commits {repo: sha},
 environment_version (VM-256: the environment version it ran with, set when the job starts), rollback_of (VM-256),
+health [{by: master|node, kind: http|command, target, ok, detail, duration_ms}] (VM-258: node checks first),
 triggered_by, job_id, inbox_item_id, error, created_at, started_at, ended_at}`. A deployment runs as job `deployment`
 (log: `GET /jobs/:id/logs`): the command in a fresh checkout of the project's repos on a ready node of protocol ≥ 17,
 then the health check; failure → `failed` + a non-blocking inbox item. Gated: an approval item (gate `deploy`) first;
@@ -586,7 +589,14 @@ an older one would deploy the heads): `{branch}` / `{tag}` — every repo that h
 merge branch (a `vibem:` line at the top of the job output says so), none has it → `failed`; `{commit}` pins the named
 repos (abbreviated ids work when the node's mirror has the commit; a full id it lacks is fetched by id once), unknown →
 `failed` naming repo and commit; `{deployment}` re-deploys exactly the commits that deployment recorded. The
-deployment's `commits` are always what was checked out; the approval item says what will be deployed. Builds, `docker
+deployment's `commits` are always what was checked out; the approval item says what will be deployed. Node health
+checks (VM-258) travel as `script.run.health_checks` (protocol 32) and run only after the command exited 0: `http`
+from the node process (polled every 2 s until the expected status or the timeout; a URL on 127.0.0.1 is the node's
+own view), `command` as `sh -c` in a container started like the deploy's (checkout, env, mounts, deploy socket; exit
+0 passes, the last output line is the detail); results come back as `ScriptRunResult.health`. Any failed node check
+fails the deployment before the master's `url` check; a node that does not report them fails it too. `vibem env
+add|set --check-http <url> --check-command <cmd>` (repeatable; `--no-checks`), `vibem deployment ls` shows `health
+n/m`, the web keeps checks on save and shows the result per deployment row (tooltip per check). Builds, `docker
 tag` and `rmi` reach only the target's `image_repos` tags (`repo` or `repo:prefix*`, VM-232); builds use the classic
 builder.
 | Method | Path | Scopes | CLI |

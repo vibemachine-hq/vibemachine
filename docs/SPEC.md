@@ -1959,7 +1959,10 @@ commit id fetched once). *Rollback (VM-256):* every environment version is kept 
 deployment records the version it ran with (`environment_version`); `POST /environments/:id/rollback {to?}` (`vibem
 rollback`) re-deploys a succeeded deployment (default the one before the newest succeeded) — its commits with the
 deploy action and health check of its version — as a new deployment with `rollback_of`; the gate applies, secrets
-are current. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
+are current. *Health on the node (VM-258):* `health.checks` (http GETs from the deploying node, e.g. on 127.0.0.1;
+commands in a container like the deploy's) run after the deploy command, before the master's URL check; every result
+(`by`, kind, target, ok, detail, duration) is stored in the deployment's `health` and a failed one fails it
+(auto-rollback: the compose strategy, phase 2). Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
 (409). "compose"/"systemd" deploys are commands (`docker compose up -d`, `systemctl restart …`); they need Docker or
 host access in the container (task 97/140). Project-page UI: task 405.
 *Node deploy targets (VM-110/VM-230):* the host's Docker reaches a deploy only through a target the owner declares

@@ -12,7 +12,14 @@
  * failure, a requeued attempt whose execution already ended does nothing, and {@link AutomationScripts.recover} fails
  * executions whose job a master restart ended.
  */
-import { JOB_TERMINAL, type JsonObject, type Node, type ScriptCheckout, type ScriptRunResult } from '@vibem/shared';
+import {
+  JOB_TERMINAL,
+  type JsonObject,
+  type Node,
+  type NodeHealthCheck,
+  type ScriptCheckout,
+  type ScriptRunResult,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { JobContext, JobRunner } from '../jobs/index.js';
 import type { NodeService } from '../nodes/service.js';
@@ -172,6 +179,8 @@ export class AutomationScripts {
        * ignore it and run on the heads.
        */
       checkout?: ScriptCheckout;
+      /** Health checks the node runs after the command (VM-258; protocol 32). */
+      health_checks?: NodeHealthCheck[];
     },
     /** What runs, for messages (`deployments` for deploy actions, task 431). */
     what = 'automation scripts',
@@ -179,7 +188,7 @@ export class AutomationScripts {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
-    const node = this.pickNode(what, params.deploy_target, params.checkout ? 32 : 17);
+    const node = this.pickNode(what, params.deploy_target, params.checkout || params.health_checks ? 32 : 17);
     const id = ctx.job.id;
     const tokenName = scriptGitToken(id);
     ctx.log(`$ ${params.command}`);
@@ -213,6 +222,7 @@ export class AutomationScripts {
           repos,
           ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
           ...(params.checkout ? { checkout: params.checkout } : {}),
+          ...(params.health_checks ? { health_checks: params.health_checks } : {}),
         }),
         ctx.signal,
       );
@@ -241,6 +251,7 @@ export class AutomationScripts {
       timed_out: res.timed_out,
       oom: res.oom,
       commits: res.commits ?? {},
+      ...(res.health ? { health: res.health } : {}),
     };
     if (res.exit_code === 0 && !res.timed_out && !res.oom) return result;
     const why = res.timed_out

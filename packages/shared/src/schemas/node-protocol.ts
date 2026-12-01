@@ -22,6 +22,7 @@ import { LINE_CONTROL_CHARS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid } from './c
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect } from './device.js';
+import { HealthCheckResult, NodeHealthCheck } from './environment.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from './run.js';
@@ -991,6 +992,11 @@ export const NodeScriptRunMessage = z.object({
      * per repo name (each must exist: the node fetches an unknown one by id once, then fails naming repo and commit).
      */
     checkout: ScriptCheckout.optional(),
+    /**
+     * Health checks to run after a successful command (protocol 32, VM-258): `http` from the node process, `command`
+     * in a container like the deploy's; results in `ScriptRunResult.health`. A failing check does not change the exit.
+     */
+    health_checks: z.array(NodeHealthCheck).max(10).optional(),
   }),
 });
 export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;
@@ -1005,6 +1011,8 @@ export const ScriptRunResult = z.object({
   duration_ms: z.int().min(0),
   /** The commit each repo was checked out at (deployments record it, task 160). */
   commits: z.record(z.string(), z.string()).optional(),
+  /** Results of `health_checks` in their order (VM-258); absent when none were asked or the command failed. */
+  health: z.array(HealthCheckResult).optional(),
 });
 export type ScriptRunResult = z.infer<typeof ScriptRunResult>;
 

@@ -39,6 +39,28 @@ export function envState(last: Pick<Deployment, 'status'> | undefined): { label:
 }
 
 /** `workspace@1a2b3c4` per repo. */
+/** The health of a save (VM-258): the form's URL (keeping its other settings) plus the node checks it does not edit. */
+export function healthBody(url: string, current: Environment['health']): Environment['health'] {
+  const checks = current?.checks ?? [];
+  if (!url && !checks.length) return null;
+  const same = current?.url === url ? current : null;
+  return {
+    ...(url ? { url, ...(same?.expect_status ? { expect_status: same.expect_status } : {}) } : {}),
+    ...(same?.timeout_seconds ? { timeout_seconds: same.timeout_seconds } : {}),
+    ...(checks.length ? { checks } : {}),
+  };
+}
+
+/** One line per health check result, for a tooltip (VM-258). */
+export function healthTitle(results: Deployment['health']): string {
+  return results
+    .map(
+      (h) =>
+        `${h.ok ? '✓' : '✗'} ${h.by === 'node' ? 'node' : 'master'} ${h.kind} ${h.target}: ${h.detail} (${h.duration_ms} ms)`,
+    )
+    .join('\n');
+}
+
 export function commitsLine(commits: Deployment['commits']): string {
   return Object.entries(commits)
     .map(([repo, sha]) => `${repo}@${sha.slice(0, 7)}`)
@@ -292,6 +314,12 @@ function DeploymentsTable({ deployments, loading }: { deployments: readonly Depl
                 <StatusPill status={d.status} />
               </span>
               <span className="min-w-0 truncate text-[12px] text-tx2 max-md:col-span-2">
+                {d.health?.length ? (
+                  <span
+                    className={d.health.every((h) => h.ok) ? 'text-green' : 'text-red'}
+                    title={healthTitle(d.health)}
+                  >{`health ${d.health.filter((h) => h.ok).length}/${d.health.length} · `}</span>
+                ) : null}
                 <span className="font-mono">{commitsLine(d.commits) || '—'}</span>
                 <span className="text-tx3">{` · by ${d.triggered_by} · `}</span>
                 <span className="text-tx3" title={fullTime(d.created_at)}>
@@ -372,7 +400,8 @@ function EnvironmentDialog({
         url: url.trim() || null,
         gate: gated ? ('approval' as const) : ('none' as const),
         deploy,
-        health: health.trim() ? { url: health.trim() } : null,
+        // Node checks (VM-258) are set by CLI/API for now: a save keeps them.
+        health: healthBody(health.trim(), env?.health ?? null),
       };
       // Renaming (task VM-103): the project's automations and schedules that deploy to it follow the new name.
       return env

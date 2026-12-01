@@ -30,7 +30,15 @@ export interface DeploymentInput {
 export type DeploymentUpdate = Partial<
   Pick<
     Deployment,
-    'status' | 'commits' | 'environment_version' | 'job_id' | 'inbox_item_id' | 'error' | 'started_at' | 'ended_at'
+    | 'status'
+    | 'commits'
+    | 'environment_version'
+    | 'health'
+    | 'job_id'
+    | 'inbox_item_id'
+    | 'error'
+    | 'started_at'
+    | 'ended_at'
   >
 >;
 
@@ -114,6 +122,7 @@ export function environmentRepository({ db, newId, now, history }: RepoContext) 
           rollback_of: input.rollback_of ?? null,
           environment_version: input.environment_version ?? null,
           commits: {},
+          health: [],
           job_id: null,
           inbox_item_id: null,
           error: null,

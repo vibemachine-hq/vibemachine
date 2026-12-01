@@ -4,7 +4,15 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Deployment, Environment, InboxItem, Job, Node, NodeScriptRunMessage } from '@vibem/shared';
+import type {
+  Deployment,
+  Environment,
+  HealthCheckResult,
+  InboxItem,
+  Job,
+  Node,
+  NodeScriptRunMessage,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -538,6 +546,114 @@ describe('rollback (VM-256)', () => {
     expect(h.asked[0]!.context).toContain(
       `Approve to roll back to deployment ${target.id}: its commits with environment version 1`,
     );
+  });
+});
+
+describe('health checks on the node (VM-258)', () => {
+  function healthHarness(nodeHealth: HealthCheckResult[] | undefined, statuses: number[] = []) {
+    db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const sent: unknown[] = [];
+    let t = 0;
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: '01JJOB00000000000000000001' } as Job, created: true }) },
+      executor: {
+        execute: (_ctx, params) => {
+          sent.push(params.health_checks);
+          return Promise.resolve({ commits: { app: 'abc' }, ...(nodeHealth ? { health: nodeHealth } : {}) });
+        },
+      },
+      askApproval: () => 'item',
+      reportFailure: () => undefined,
+      fetch: (async () => new Response('', { status: statuses.shift() ?? 503 })) as typeof fetch,
+      now: () => t,
+      sleep: async (ms) => void (t += ms),
+    });
+    const logs: string[] = [];
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: 'J' } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: (l: string) => logs.push(l),
+      } as unknown as JobContext);
+    return { service, sent, logs, run };
+  }
+  const nodeCheck = (ok: boolean, detail: string): HealthCheckResult => ({
+    by: 'node',
+    kind: 'http',
+    target: 'http://127.0.0.1:3100/api/v1/health',
+    ok,
+    detail,
+    duration_ms: 12,
+  });
+  const checks = [{ kind: 'http' as const, url: 'http://127.0.0.1:3100/api/v1/health' }];
+
+  it('node checks travel with the job; their results and the master URL check are stored in order', async () => {
+    const h = healthHarness([nodeCheck(true, 'HTTP 200')], [200]);
+    const env = h.service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'x' }, health: { url: 'http://dev.lan/health', checks } },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    await h.run(d);
+    expect(h.sent).toEqual([checks]);
+    const done = h.service.deployment(d.id);
+    expect(done.status).toBe('succeeded');
+    expect(done.health.map((r) => [r.by, r.kind, r.target, r.ok, r.detail])).toEqual([
+      ['node', 'http', 'http://127.0.0.1:3100/api/v1/health', true, 'HTTP 200'],
+      ['master', 'http', 'http://dev.lan/health', true, 'HTTP 200'],
+    ]);
+    expect(h.logs).toContain('health (node) http http://127.0.0.1:3100/api/v1/health: ok — HTTP 200');
+  });
+
+  it('a failed node check fails the deployment (the master check is not run)', async () => {
+    const h = healthHarness([nodeCheck(false, 'no answer after 60 s')]);
+    const env = h.service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'x' }, health: { url: 'http://dev.lan/health', checks } },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    await expect(h.run(d)).rejects.toThrow(
+      'health check on the node failed: http http://127.0.0.1:3100/api/v1/health: no answer after 60 s',
+    );
+    expect(h.service.deployment(d.id)).toMatchObject({ status: 'failed', health: [{ by: 'node', ok: false }] });
+  });
+
+  it('master URL check timeout is a stored result; a node that does not report its checks fails the deployment', async () => {
+    const m = healthHarness(undefined, [502]);
+    const env = m.service.create(
+      'shop',
+      {
+        name: 'web',
+        deploy: { kind: 'script', command: 'x' },
+        health: { url: 'http://web.lan/h', timeout_seconds: 4 },
+      },
+      'owner',
+    );
+    const d = m.service.deploy(env.id, 'owner');
+    await expect(m.run(d)).rejects.toThrow(/health check of http:\/\/web.lan\/h failed/);
+    expect(m.service.deployment(d.id).health).toEqual([
+      expect.objectContaining({ by: 'master', ok: false, detail: 'HTTP 503 (expected HTTP 200)' }),
+    ]);
+    const node = m.service.create(
+      'shop',
+      { name: 'old', deploy: { kind: 'script', command: 'x' }, health: { checks } },
+      'owner',
+    );
+    await expect(m.run(m.service.deploy(node.id, 'owner'))).rejects.toThrow(/did not report its health checks/);
+  });
+
+  it('a health check needs a url or node checks', async () => {
+    const { HealthCheck } = await import('@vibem/shared');
+    expect(HealthCheck.safeParse({}).success).toBe(false);
+    expect(HealthCheck.safeParse({ checks: [] }).success).toBe(false);
+    expect(HealthCheck.safeParse({ checks: [{ kind: 'command', command: 'curl -fs localhost' }] }).success).toBe(true);
+    expect(HealthCheck.safeParse({ checks: [{ kind: 'command', command: '' }] }).success).toBe(false);
   });
 });
 

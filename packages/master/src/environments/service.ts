@@ -11,9 +11,12 @@ import type {
   DeploySource,
   Environment,
   EnvironmentCreate,
+  HealthCheck,
   EnvironmentPatch,
   InboxItem,
   JsonObject,
+  HealthCheckResult,
+  NodeHealthCheck,
   ScriptCheckout,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -45,10 +48,12 @@ export interface DeployExecutor {
       deploy_target?: string;
       /** What to check out instead of the merge branch heads (VM-255). */
       checkout?: ScriptCheckout;
+      /** Health checks the node runs after the command (VM-258). */
+      health_checks?: NodeHealthCheck[];
     },
     /** What runs, for error messages (task 431). */
     what?: string,
-  ): Promise<Record<string, unknown> & { commits: Record<string, string> }>;
+  ): Promise<Record<string, unknown> & { commits: Record<string, string>; health?: HealthCheckResult[] }>;
 }
 
 export interface DeploymentServiceDeps {
@@ -76,6 +81,9 @@ export interface DeploymentServiceDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
+
+/** A failed master health check, with the short reason for its result row (VM-258). */
+type HealthFailure = Error & { detail?: string };
 
 /** A deploy source in words (approval items, job logs; VM-255). */
 export function describeSource(source: DeploySource | null | undefined): string {
@@ -474,11 +482,45 @@ export class DeploymentService {
             // A node deploy target (task VM-231): only a node that declares it runs the deployment.
             ...(run.deploy.target ? { deploy_target: run.deploy.target } : {}),
             ...(checkout ? { checkout } : {}),
+            ...(run.health?.checks?.length ? { health_checks: run.health.checks } : {}),
           },
           'deployments',
         );
-        this.deps.repos.environments.updateDeployment(d.id, { commits: res.commits });
-        if (run.health) await this.healthCheck(ctx, run.health);
+        // Node checks first (VM-258): every result is kept, a failed one fails the deployment.
+        const health: HealthCheckResult[] = [...(res.health ?? [])];
+        this.deps.repos.environments.updateDeployment(d.id, { commits: res.commits, health });
+        for (const h of health) ctx.log(`health (node) ${h.kind} ${h.target}: ${h.ok ? 'ok' : 'FAILED'} — ${h.detail}`);
+        const failedNode = health.find((h) => !h.ok);
+        if (failedNode) {
+          throw new Error(
+            `health check on the node failed: ${failedNode.kind} ${failedNode.target}: ${failedNode.detail}`,
+          );
+        }
+        if (run.health?.checks?.length && health.length < run.health.checks.length) {
+          throw new Error('the node did not report its health checks (it may run an older VibeMachine)');
+        }
+        if (run.health?.url) {
+          const url = run.health.url;
+          const started = this.now();
+          let result: HealthCheckResult;
+          try {
+            const detail = await this.healthCheck(ctx, run.health as Required<Pick<HealthCheck, 'url'>> & HealthCheck);
+            result = { by: 'master', kind: 'http', target: url, ok: true, detail, duration_ms: this.now() - started };
+          } catch (err) {
+            result = {
+              by: 'master',
+              kind: 'http',
+              target: url,
+              ok: false,
+              detail: (err as HealthFailure).detail ?? (err instanceof Error ? err.message : String(err)),
+              duration_ms: this.now() - started,
+            };
+            this.deps.repos.environments.updateDeployment(d.id, { health: [...health, result] });
+            throw err;
+          }
+          health.push(result);
+          this.deps.repos.environments.updateDeployment(d.id, { health });
+        }
         const done = this.deps.repos.environments.updateDeployment(d.id, {
           status: 'succeeded',
           ended_at: this.iso(),
@@ -526,7 +568,7 @@ export class DeploymentService {
   }
 
   /** GETs the health URL until it answers the expected status or the timeout passes. */
-  private async healthCheck(ctx: JobContext, health: NonNullable<Environment['health']>): Promise<void> {
+  private async healthCheck(ctx: JobContext, health: HealthCheck & { url: string }): Promise<string> {
     const want = health.expect_status ?? 200;
     const deadline = this.now() + (health.timeout_seconds ?? DEFAULT_HEALTH_TIMEOUT_S) * 1000;
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
@@ -537,7 +579,7 @@ export class DeploymentService {
         const res = await (this.deps.fetch ?? fetch)(health.url, { signal: AbortSignal.timeout(5000) });
         if (res.status === want) {
           ctx.log(`health check passed: HTTP ${res.status}`);
-          return;
+          return `HTTP ${res.status}`;
         }
         last = `HTTP ${res.status}`;
       } catch (err) {
@@ -547,7 +589,9 @@ export class DeploymentService {
       await sleep(HEALTH_INTERVAL_MS);
     }
     ctx.log(`health check failed: ${last}`);
-    throw new Error(`health check of ${health.url} failed: ${last} (expected HTTP ${want})`);
+    const err = new Error(`health check of ${health.url} failed: ${last} (expected HTTP ${want})`) as HealthFailure;
+    err.detail = `${last} (expected HTTP ${want})`;
+    throw err;
   }
 
   private publish(type: string, env: Environment, actor: string, summary: string): void {

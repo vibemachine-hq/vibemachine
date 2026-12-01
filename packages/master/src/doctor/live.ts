@@ -89,10 +89,12 @@ export async function environmentHealthFacts(
   fetchFn: typeof fetch = fetch,
   timeoutMs = 5_000,
 ): Promise<EnvironmentHealthFact[]> {
-  const checked = envs.filter((e) => e.health && deployments(e.id).some((d) => d.status === 'succeeded'));
+  // Only a URL the master itself checks (node checks of VM-258 run with the deployment).
+  const checked = envs.filter((e) => e.health?.url && deployments(e.id).some((d) => d.status === 'succeeded'));
   return Promise.all(
     checked.map(async (e): Promise<EnvironmentHealthFact> => {
-      const { url, expect_status } = e.health!;
+      const url = e.health!.url!;
+      const expect_status = e.health!.expect_status;
       const base = { id: e.id, project: e.project, name: e.name, url };
       const active = deployments(e.id).some((d) => d.status === 'queued' || d.status === 'running');
       if (active) return { ...base, state: 'deploying', detail: 'deployment in progress' };
