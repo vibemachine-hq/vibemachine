@@ -4,12 +4,19 @@
  * Dockerfile, the other build-context files and the base image id, so a second run reuses the image and any change
  * (Dockerfile, context file, new base image) triggers a rebuild. Docker access goes through {@link DockerImages}
  * (the docker CLI in production, a fake in unit tests).
+ *
+ * With a container registry (task VM-208, SPEC §17.40) the image is shared between nodes: before building, the node
+ * pulls `<registry>/<namespace>/<project>-run:<cache key>` and tags it locally; after a build it pushes it there. A
+ * missing base image is pulled pinned to the master's version (`<registry>/<namespace>/vibemachine-run:<version>`).
+ * The cache key covers the base image id, so nodes share a project image only when they run the same base image
+ * (one pulled from the registry has the same id everywhere). Registry failures never fail a run: the node builds.
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { managedLabels } from '@vibem/shared';
+import { managedLabels, type RegistryAccess } from '@vibem/shared';
 
 /** Image labels set on project images (ownership + cache key). */
 export const IMAGE_LABELS = {
@@ -41,10 +48,23 @@ export interface ImageBuildSpec {
   signal?: AbortSignal;
 }
 
+/** Login of a registry operation (never stored: the docker CLI gets a throwaway config dir). */
+export interface RegistryLogin {
+  registry: string;
+  username: string;
+  password: string;
+}
+
 export interface DockerImages {
   inspect(ref: string): Promise<ImageInfo | undefined>;
   /** Builds; rejects with the tail of the log when the build fails or is aborted. */
   build(spec: ImageBuildSpec): Promise<void>;
+  /** Pulls `ref` from its registry; rejects with the (password-free) reason when it is missing or the pull fails. */
+  pull?(ref: string, login: RegistryLogin, signal?: AbortSignal): Promise<void>;
+  /** Pushes the local image `ref`; rejects with the (password-free) reason. */
+  push?(ref: string, login: RegistryLogin, signal?: AbortSignal): Promise<void>;
+  /** Tags the local image `source` as `target`. */
+  tag?(source: string, target: string): Promise<void>;
 }
 
 export interface EnsureImageInput {
@@ -55,6 +75,8 @@ export interface EnsureImageInput {
   workspaceDir: string;
   /** Base image (default `vibemachine-run:latest`). */
   baseImage?: string;
+  /** The project's registry access (task VM-208): pull before a build, push after it; absent = local only. */
+  registry?: RegistryAccess;
   onLine?: (line: string) => void;
   signal?: AbortSignal;
 }
@@ -65,7 +87,20 @@ export interface EnsuredImage {
   cacheKey: string | null;
   /** Built by this call (false: cache hit or base image). */
   built: boolean;
+  /** With a registry (task VM-208): the image came from the registry instead of a build. */
+  pulled?: boolean;
+  /** With a registry: the built image was pushed (`<prefix>run:<key>`); false when the push failed. */
+  pushed?: boolean;
 }
+
+/** `<prefix>run:<cache key>`: a project run image in the registry (task VM-208). */
+export const registryRunImage = (registry: RegistryAccess, cacheKey: string) => `${registry.prefix}run:${cacheKey}`;
+
+const loginOf = (r: RegistryAccess): RegistryLogin => ({
+  registry: r.registry,
+  username: r.username,
+  password: r.password,
+});
 
 export class ImageBuildError extends Error {
   constructor(
@@ -85,32 +120,54 @@ export class ProjectImages {
 
   constructor(private readonly docker: DockerImages) {}
 
-  /** The project's run image, built only when no image with the same cache key exists. */
+  /** The project's run image, built only when no image with the same cache key exists (nor in the registry). */
   async ensure(input: EnsureImageInput): Promise<EnsuredImage> {
     const base = input.baseImage ?? RUN_BASE_IMAGE;
     const contextDir = join(input.workspaceDir, '.vibemachine');
     const dockerfile = join(contextDir, 'Dockerfile');
     const files = await contextFiles(contextDir);
+    const registry = input.registry && this.docker.pull && this.docker.push && this.docker.tag ? input.registry : null;
+    const say = (line: string) => input.onLine?.(line);
+    const baseInfo =
+      (await this.docker.inspect(base)) ?? (registry ? await this.pullBase(base, registry, input) : undefined);
     if (!files.some((f) => f.path === 'Dockerfile')) {
-      if (!(await this.docker.inspect(base))) throw new ImageBuildError(`base image ${base} is missing`, []);
+      if (!baseInfo) throw new ImageBuildError(`base image ${base} is missing`, []);
       return { image: base, cacheKey: null, built: false };
     }
-    const baseInfo = await this.docker.inspect(base);
     if (!baseInfo) throw new ImageBuildError(`base image ${base} is missing (build vibemachine-run first)`, []);
     const cacheKey = cacheKeyOf(files, baseInfo.id);
-    const image = `${projectImageName(input.projectSlug)}:${cacheKey}`;
+    const name = projectImageName(input.projectSlug);
+    const image = `${name}:${cacheKey}`;
     // Two runs of a project starting together share one build.
     const pending = this.inflight.get(image);
     if (pending) return pending.then((r) => ({ ...r, built: false }));
     const job = (async (): Promise<EnsuredImage> => {
       const existing = await this.docker.inspect(image);
       if (existing?.labels[IMAGE_LABELS.cacheKey] === cacheKey) return { image, cacheKey, built: false };
+      const remote = registry ? registryRunImage(registry, cacheKey) : null;
+      if (registry && remote) {
+        // Another node built this key already: pull it instead of building (task VM-208).
+        try {
+          await this.docker.pull!(remote, loginOf(registry), input.signal);
+          const pulled = await this.docker.inspect(remote);
+          if (pulled?.labels[IMAGE_LABELS.cacheKey] !== cacheKey) {
+            throw new Error(`${remote} carries no ${IMAGE_LABELS.cacheKey}=${cacheKey} label`);
+          }
+          await this.docker.tag!(remote, image);
+          await this.docker.tag!(remote, `${name}:latest`);
+          say(`pulled ${remote} from the registry (no build)`);
+          return { image, cacheKey, built: false, pulled: true };
+        } catch (err) {
+          if (input.signal?.aborted) throw new ImageBuildError(`pulling ${remote} was aborted`, []);
+          say(`not in the registry (${(err as Error).message}); building ${image}`);
+        }
+      }
       const tail: string[] = [];
       try {
         await this.docker.build({
           contextDir,
           dockerfile,
-          tags: [image, `${projectImageName(input.projectSlug)}:latest`],
+          tags: [image, `${name}:latest`],
           labels: {
             ...managedLabels({ kind: 'image_build', createdBy: 'system', project: input.projectId }),
             [IMAGE_LABELS.project]: input.projectId,
@@ -120,20 +177,50 @@ export class ProjectImages {
           onLine: (line) => {
             tail.push(line);
             if (tail.length > 50) tail.shift();
-            input.onLine?.(line);
+            say(line);
           },
           ...(input.signal ? { signal: input.signal } : {}),
         });
       } catch (err) {
         throw new ImageBuildError(`building ${image} failed: ${(err as Error).message}`, tail);
       }
-      return { image, cacheKey, built: true };
+      if (!registry || !remote) return { image, cacheKey, built: true };
+      // Share the build with the other nodes; a failed push only costs them a build of their own.
+      try {
+        await this.docker.tag!(image, remote);
+        await this.docker.push!(remote, loginOf(registry), input.signal);
+        say(`pushed ${remote} to the registry`);
+        return { image, cacheKey, built: true, pushed: true };
+      } catch (err) {
+        say(`pushing ${remote} failed: ${(err as Error).message}`);
+        return { image, cacheKey, built: true, pushed: false };
+      }
     })();
     this.inflight.set(image, job);
     try {
       return await job;
     } finally {
       this.inflight.delete(image);
+    }
+  }
+
+  /**
+   * A missing base image from the registry, pinned to the master's version (task VM-208, absorbed VM-63), tagged as
+   * `base`; undefined when the registry does not have it either (a local build of vibemachine-run stays the fallback).
+   */
+  private async pullBase(
+    base: string,
+    registry: RegistryAccess,
+    input: EnsureImageInput,
+  ): Promise<ImageInfo | undefined> {
+    try {
+      await this.docker.pull!(registry.base_image, loginOf(registry), input.signal);
+      await this.docker.tag!(registry.base_image, base);
+      input.onLine?.(`pulled the base image ${registry.base_image} as ${base}`);
+      return await this.docker.inspect(base);
+    } catch (err) {
+      input.onLine?.(`base image ${registry.base_image} is not in the registry: ${(err as Error).message}`);
+      return undefined;
     }
   }
 }
@@ -180,6 +267,8 @@ export interface DockerCliOptions {
   bin?: string;
   /** Build timeout (default 30 min). */
   buildTimeoutMs?: number;
+  /** Timeout of a registry pull or push (default 15 min). */
+  registryTimeoutMs?: number;
 }
 
 /**
@@ -208,6 +297,72 @@ export class DockerCli implements DockerImages {
     if (signal.aborted) throw new Error(timeout.aborted ? 'build timed out' : 'build aborted');
     if (code !== 0) throw new Error(`docker build exited with ${code}`);
   }
+
+  async tag(source: string, target: string): Promise<void> {
+    const { code, out } = await cli(this.opts.bin ?? 'docker', ['image', 'tag', source, target]);
+    if (code !== 0) throw new Error(out.trim() || `docker tag exited with ${code}`);
+  }
+
+  pull(ref: string, login: RegistryLogin, signal?: AbortSignal): Promise<void> {
+    return this.withLogin(login, (config) => ['--config', config, 'pull', '--quiet', ref], signal);
+  }
+
+  push(ref: string, login: RegistryLogin, signal?: AbortSignal): Promise<void> {
+    return this.withLogin(login, (config) => ['--config', config, 'push', '--quiet', ref], signal);
+  }
+
+  /**
+   * Logs in with a throwaway config dir (password on stdin, never an argument), runs one command and removes the
+   * dir; the error text is scrubbed of the password.
+   */
+  private async withLogin(
+    login: RegistryLogin,
+    args: (configDir: string) => string[],
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const bin = this.opts.bin ?? 'docker';
+    const configDir = await mkdtemp(join(tmpdir(), 'vibem-registry-'));
+    const timeout = AbortSignal.timeout(this.opts.registryTimeoutMs ?? 15 * 60_000);
+    const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    const scrub = (text: string) => (login.password ? text.split(login.password).join('***') : text).trim();
+    try {
+      const auth = await cli(
+        bin,
+        ['--config', configDir, 'login', '--username', login.username, '--password-stdin', login.registry],
+        { stdin: `${login.password}\n`, signal: sig },
+      );
+      if (auth.code !== 0) throw new Error(`login to ${login.registry} failed: ${scrub(auth.out).slice(-500)}`);
+      const res = await cli(bin, args(configDir), { signal: sig });
+      if (sig.aborted) throw new Error(timeout.aborted ? 'timed out' : 'aborted');
+      if (res.code !== 0) throw new Error(scrub(res.out).slice(-500) || `docker exited with ${res.code}`);
+    } finally {
+      await rm(configDir, { recursive: true, force: true });
+    }
+  }
+}
+
+/** One docker CLI call with optional stdin: exit code and the combined output tail. */
+function cli(
+  bin: string,
+  args: string[],
+  opts: { stdin?: string; signal?: AbortSignal } = {},
+): Promise<{ code: number; out: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(opts.signal ? { signal: opts.signal } : {}),
+    });
+    let out = '';
+    const keep = (c: Buffer) => (out = (out + c.toString()).slice(-8000));
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    child.on('error', (err) =>
+      resolve({ code: 1, out: (err as NodeJS.ErrnoException).code === 'ABORT_ERR' ? 'aborted' : String(err) }),
+    );
+    child.on('close', (code) => resolve({ code: code ?? 1, out }));
+    child.stdin.on('error', () => undefined);
+    child.stdin.end(opts.stdin ?? '');
+  });
 }
 
 function run(

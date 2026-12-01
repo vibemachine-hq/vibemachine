@@ -185,3 +185,49 @@ export const NodeImagesStatus = named(
   }),
 );
 export type NodeImagesStatus = z.infer<typeof NodeImagesStatus>;
+
+/** First protocol whose nodes keep `VIBEM_REGISTRY_AUTH` node-only (task VM-208). */
+export const REGISTRY_IMAGES_PROTOCOL = 31;
+
+/**
+ * Node-only session env variable (task VM-208): the project's registry access as JSON {@link RegistryAccess}. The
+ * master adds it to the session env of deployments (and nothing else); the node strips it before any container starts
+ * and uses it itself: project run images are pulled before a build and pushed after it, and the deploy-target Docker
+ * socket logs pushes and pulls of the project's images in. The credential never enters a container.
+ */
+export const REGISTRY_AUTH_ENV = 'VIBEM_REGISTRY_AUTH';
+
+/** A project's images in the registry: `<registry>/<namespace>/<project>-<image>:<tag>` and the credential. */
+export const RegistryAccess = z.object({
+  /** Registry host (and port), e.g. `gitea.example.com`. */
+  registry: z.string().min(1).max(300),
+  /** `<registry>/<namespace>/<project>-` in lower case: the project's images are `<prefix><image>:<tag>`. */
+  prefix: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,399}-$/),
+  /** The run base image pinned to the master's version: `<registry>/<namespace>/vibemachine-run:<version>`. */
+  base_image: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,399}$/),
+  username: z.string().min(1).max(200),
+  password: z.string().min(1).max(10_000),
+});
+export type RegistryAccess = z.infer<typeof RegistryAccess>;
+
+/** `<registry>/<namespace>/<project>-` of a project's images (lower case, task VM-208). */
+export function registryImagePrefix(registry: string, namespace: string, project: string): string {
+  return `${registry}/${namespace}/${project}-`.toLowerCase();
+}
+
+/** The run base image in the registry, pinned to a master version (task VM-208, absorbed VM-63). */
+export function registryBaseImage(registry: string, namespace: string, version: string): string {
+  return `${registry}/${namespace}/vibemachine-run:${version}`.toLowerCase();
+}
+
+/** Parses {@link REGISTRY_AUTH_ENV} from a session env; undefined when absent or malformed. */
+export function registryAccessOf(env: Readonly<Record<string, string>>): RegistryAccess | undefined {
+  const raw = env[REGISTRY_AUTH_ENV];
+  if (!raw) return undefined;
+  try {
+    const parsed = RegistryAccess.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
