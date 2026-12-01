@@ -71,6 +71,8 @@ describe('transcript view (task 65)', () => {
           },
           { kind: 'tool', name: 'mcp__vibem__task_update', input: { key: 'SH-12' } },
           { kind: 'owner', action: 'steer', text: 'Use the EU VAT table', by: 'owner' },
+          // The time-left warning (task VM-169) is the system's, not the owner's.
+          { kind: 'owner', action: 'time_left', text: '[VibeMachine] 15 minutes left in this run', by: 'system' },
           {
             kind: 'limit',
             message: 'usage limit reached (five_hour)',
@@ -89,6 +91,8 @@ describe('transcript view (task 65)', () => {
     expect(html).toContain('style="color:var(--ac)">const</span>');
     expect(html).toContain('aria-label="VibeMachine tool"');
     expect(html).toContain('owner · steer');
+    expect(html).toContain('system · time left · ');
+    expect(html).not.toContain('owner · time_left');
     expect(html).toContain('Use the EU VAT table');
     expect(html).toContain('Usage limit reached');
     expect(html).toContain('Login failed — re-login the account');

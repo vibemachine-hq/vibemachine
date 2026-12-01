@@ -241,6 +241,8 @@ interface ActiveRun {
   startedAt?: number;
   /** The time-limit timer (re-armed by `control` time_limit, task 184). */
   timer?: NodeJS.Timeout;
+  /** The time-left warning (task VM-169): minutes before the limit, its timer and whether it was sent. */
+  warn?: { minutes: number; timer?: NodeJS.Timeout; sent: boolean };
   /** Manual control state (task 184). */
   control: RunControlState;
   /**
@@ -1543,6 +1545,52 @@ export class RunExecutor {
       void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
     }, left);
     entry.timer.unref?.();
+    this.armWarning(entry, minutes);
+  }
+
+  /**
+   * The time-left warning (task VM-169): `warn.minutes` before the limit — re-armed with it, sent once per run. A limit
+   * already closer than that (a short run, a lowered limit) warns at once, unless the limit is over already.
+   */
+  private armWarning(entry: ActiveRun, minutes: number): void {
+    const warn = entry.warn;
+    if (!warn) return;
+    if (warn.timer) clearTimeout(warn.timer);
+    warn.timer = undefined;
+    if (warn.sent || entry.startedAt === undefined) return;
+    const end = entry.startedAt + minutes * 60_000;
+    if (end <= this.now()) return;
+    const due = Math.max(0, end - warn.minutes * 60_000 - this.now());
+    warn.timer = setTimeout(() => void this.sendWarning(entry, end), due);
+    warn.timer.unref?.();
+  }
+
+  /**
+   * Writes the warning into a session with live input (Claude) as a plain user message — it starts the next turn of a
+   * session that waits for a wake-up — and records it in the transcript either way; a session without live input
+   * (Codex exec) cannot take it, which the transcript says (its prompt has the deadline).
+   */
+  private async sendWarning(entry: ActiveRun, end: number): Promise<void> {
+    const warn = entry.warn;
+    if (!warn || warn.sent || entry.stopReason || !entry.handle) return;
+    warn.sent = true;
+    const left = Math.max(1, Math.min(warn.minutes, Math.round((end - this.now()) / 60_000)));
+    const text = timeLeftMessage(left);
+    const input = entry.input;
+    const write = entry.adapter?.userMessage?.bind(entry.adapter);
+    let delivered = false;
+    if (write && input?.open && entry.handle.write) {
+      if (input.holding) this.endHold(input, false);
+      delivered = entry.handle.write(write(text, []));
+      if (delivered) input.written++;
+    }
+    const runId = [...this.active.entries()].find(([, e]) => e === entry)?.[0];
+    if (!runId) return;
+    await this.ownerEvent(runId, {
+      action: 'time_left',
+      text: delivered ? text : `${text} (not delivered: this session takes no live input; its prompt has the deadline)`,
+      by: 'system',
+    });
   }
 
   private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel): Promise<void> {
@@ -2016,6 +2064,7 @@ export class RunExecutor {
         entry.session = run;
         entry.ws = ws;
       }
+      if (run.warn_before_minutes) entry.warn = { minutes: run.warn_before_minutes, sent: false };
       this.arm(entry, run.max_run_minutes);
       let threadId: string | undefined;
       for await (const line of handle.output()) {
@@ -2082,6 +2131,7 @@ export class RunExecutor {
       // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
       if (open) done(exit.outcome === 'failed' ? 'failed' : 'warn', { output: exit.reason });
       if (entry.timer) clearTimeout(entry.timer);
+      if (entry.warn?.timer) clearTimeout(entry.warn.timer);
       if (entry.input?.quiet) clearTimeout(entry.input.quiet);
       if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);
       // A failed output stream or wait must not leave the container running on a released workspace (task 403).
@@ -2730,6 +2780,14 @@ function noteWake(input: NonNullable<ActiveRun['input']>, ev: { name: string; in
 }
 
 /** The message a graceful stop sends to a waiting session (VM-213). */
+/** The time-left warning (task VM-169). */
+export function timeLeftMessage(minutes: number): string {
+  return (
+    `[VibeMachine] ${minutes} ${minutes === 1 ? 'minute' : 'minutes'} left in this run: update the handoffs of your ` +
+    'tasks now, start no long steps, finish or hand over.'
+  );
+}
+
 function wrapUpMessage(reason: string): string {
   return `The run is being stopped (${reason}). Do not wait for scheduled wake-ups or background jobs: commit your work, write the handoffs of your tasks and the run summary now, then end.`;
 }

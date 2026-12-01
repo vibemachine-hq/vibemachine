@@ -724,6 +724,8 @@ modes:
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
 # min_minutes_for_new_task (task VM-84; defaults dev 30, test 15, merge 0): no new task with less left, at most a
 #   quarter of max_run_minutes
+# warn_before_minutes (task VM-169; default 15 in every mode, 0 = off): the time-left warning, at most a quarter of
+#   max_run_minutes
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
 alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
 require_test_verification: true
@@ -1265,8 +1267,15 @@ event's `data.placement`.
   after every commit and before every long step (gate, builds, e2e, image builds): done with SHAs, left, how to
   verify, gate status. With less than `modes.<mode>.min_minutes_for_new_task` left (capped at a quarter of the limit;
   the owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
-  `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. Parts B–D (time-left message,
-  richer automatic handoff, limit and config drift in the run view) are tasks VM-169–VM-171.
+  `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. Parts C–D (richer automatic
+  handoff, limit and config drift in the run view) are tasks VM-170–VM-171.
+  **Time-left warning** (task VM-169, part B): `run.start` carries `warn_before_minutes` (`modes.<mode>
+  .warn_before_minutes`, at most a quarter of the limit; none for controller/chat or 0). The node arms it with the
+  time-limit timer (an owner `time_limit` change re-arms both; a limit already closer warns at once; once per run) and
+  writes `[VibeMachine] N minutes left in this run: update the handoffs of your tasks now, start no long steps, finish or
+  hand over.` into a session with live input (Claude: a plain user message, which also starts the next turn of a session
+  waiting for a wake-up). The transcript records it as an `owner` event, action `time_left`, by `system`; a session
+  without live input (Codex exec) cannot take it — the event says so and its prompt has the deadline.
   `modes.*.max_run_minutes` applies to work runs only (dev/test/merge and taken-over runs); `run.start` of a controller
   or chat carries `max_run_minutes: null`, also on resume, and the node arms no timer. A session ends only on Fresh
   context (manual, or the automatic refresh at `controller.refresh_after_tokens`), the owner's Stop (or an explicit

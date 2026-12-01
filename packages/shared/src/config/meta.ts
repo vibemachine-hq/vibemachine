@@ -275,6 +275,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       related: ['modes.{1}.max_run_minutes'],
     },
+    'modes.*.warn_before_minutes': {
+      label: 'Time-left warning ({1} runs)',
+      description:
+        'This many minutes before a {1} run reaches its run length, the agent gets "N minutes left: update the ' +
+        'handoffs, start no long steps, finish or hand over" in its live session (Claude; a Codex session cannot take ' +
+        'live input, the transcript notes it). At most a quarter of the run length applies; 0 = no warning.',
+      control: minutes,
+      unit: 'min',
+      related: ['modes.{1}.max_run_minutes', 'modes.{1}.min_minutes_for_new_task'],
+    },
     'modes.*.enabled': {
       label: 'Run {1} beside the work',
       description:

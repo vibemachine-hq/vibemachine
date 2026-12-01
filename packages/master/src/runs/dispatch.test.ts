@@ -11,7 +11,7 @@ import { HttpError } from '../errors.js';
 import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
-import { NodeRunDispatcher, runGitTokenNames } from './dispatch.js';
+import { NodeRunDispatcher, runGitTokenNames, warnBefore } from './dispatch.js';
 import { RunService } from './service.js';
 
 let mdb: MasterDatabase;
@@ -907,12 +907,15 @@ describe('interactive sessions (task 360)', () => {
     expect(payload.autocommit).toBeUndefined();
     // Controller and chat sessions never time out (task VM-87); work runs keep the mode's limit.
     expect(payload.max_run_minutes).toBeNull();
+    expect(payload.warn_before_minutes).toBeUndefined();
     await dispatcher.start(mkRun({ mode: 'controller' } as never), { message: 'Status?' });
     expect(sent.at(-1)!.run.max_run_minutes).toBeNull();
     const dev = mkRun();
     await dispatcher.start(dev);
     expect(sent.at(-1)!.run.interactive).toBeUndefined();
     expect(sent.at(-1)!.run.max_run_minutes).toBe(120);
+    // The time-left warning (task VM-169): work runs only.
+    expect(sent.at(-1)!.run.warn_before_minutes).toBe(15);
     // Workshop chats auto-commit after every turn (task 439); its other runs do not.
     mdb.repos.projects.update(project.id, { kind: 'workshop' });
     // …and start with the earlier chats' summaries (task 440).
@@ -1204,5 +1207,14 @@ describe('NodeRunDispatcher task files (task VM-150)', () => {
     await mk(() => Promise.reject(new Error('store down'))).start(mkRun({ task_ids: [task.id] } as never));
     expect(sent.at(-1)!.run.prompt).not.toContain('Files attached');
     expect(logs).toContain('loading the task files for a run failed');
+  });
+});
+
+describe('warnBefore (task VM-169)', () => {
+  it('the setting, at most a quarter of the limit; 0 = none', () => {
+    expect(warnBefore({ max_run_minutes: 120, warn_before_minutes: 15 })).toBe(15);
+    expect(warnBefore({ max_run_minutes: 30, warn_before_minutes: 15 })).toBe(7);
+    expect(warnBefore({ max_run_minutes: 120, warn_before_minutes: 0 })).toBe(0);
+    expect(warnBefore({ max_run_minutes: 2, warn_before_minutes: 15 })).toBe(0);
   });
 });

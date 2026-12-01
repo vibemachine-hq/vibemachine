@@ -1088,6 +1088,96 @@ describe('RunExecutor manual control (task 184)', () => {
   });
 });
 
+describe('RunExecutor time-left warning (task VM-169)', () => {
+  const ownerEvents = () =>
+    events.flatMap((e) => e.events).filter((e): e is Extract<AgentEvent, { kind: 'owner' }> => e.kind === 'owner');
+
+  it('N minutes before the limit: a user message into the Claude session, a system event in the transcript, once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      runtime.script({ hang: true });
+      await executor.start(
+        run({ provider: 'claude', model: 'claude-haiku-5-5', max_run_minutes: 60, warn_before_minutes: 15 }),
+      );
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      const input = [...runtime.input.values()].at(-1)!;
+      const before = input.data.length;
+      vi.advanceTimersByTime(44 * 60_000);
+      await new Promise((r) => setImmediate(r));
+      expect(ownerEvents().filter((e) => e.action === 'time_left')).toEqual([]);
+      vi.advanceTimersByTime(60_000 + 1);
+      await until(() => ownerEvents().some((e) => e.action === 'time_left'));
+      const text =
+        '[VibeMachine] 15 minutes left in this run: update the handoffs of your tasks now, start no long steps, finish or hand over.';
+      expect(ownerEvents().filter((e) => e.action === 'time_left')).toEqual([
+        { kind: 'owner', action: 'time_left', text, by: 'system' },
+      ]);
+      expect(input.data).toHaveLength(before + 1);
+      // A plain user message, not marked as the owner's.
+      expect(JSON.parse(input.data.at(-1)!)).toMatchObject({ type: 'user', message: { role: 'user', content: text } });
+      // A longer limit later re-arms nothing: the warning went out once.
+      await executor.control(RUN, { action: 'time_limit', max_run_minutes: 120 });
+      vi.advanceTimersByTime(60 * 60_000);
+      await new Promise((r) => setImmediate(r));
+      expect(ownerEvents().filter((e) => e.action === 'time_left')).toHaveLength(1);
+      await executor.stop(RUN, 'done');
+      await until(() => exitReport() !== undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a lowered limit closer than N warns at once with the minutes left; none without warn_before_minutes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      runtime.script({ hang: true });
+      await executor.start(
+        run({ provider: 'claude', model: 'claude-haiku-5-5', max_run_minutes: 120, warn_before_minutes: 15 }),
+      );
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      await executor.control(RUN, { action: 'time_limit', max_run_minutes: 10 });
+      await until(() => ownerEvents().some((e) => e.action === 'time_left'));
+      expect(ownerEvents().find((e) => e.action === 'time_left')!.text).toMatch(/^\[VibeMachine\] 10 minutes left/);
+      await executor.stop(RUN, 'done');
+      await until(() => exitReport() !== undefined);
+
+      events.length = 0;
+      reports.length = 0;
+      runtime.script({ hang: true });
+      await executor.start(run({ provider: 'claude', model: 'claude-haiku-5-5', max_run_minutes: 20 }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      vi.advanceTimersByTime(19 * 60_000);
+      await new Promise((r) => setImmediate(r));
+      expect(ownerEvents().filter((e) => e.action === 'time_left')).toEqual([]);
+      await executor.stop(RUN, 'done');
+      await until(() => exitReport() !== undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a Codex session (no live input): the transcript says it was not delivered', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true });
+    try {
+      runtime.script({ hang: true });
+      await executor.start(run({ max_run_minutes: 20, warn_before_minutes: 5 }));
+      await until(() => reports.some((r) => r.type === 'run.status'));
+      vi.advanceTimersByTime(15 * 60_000 + 1);
+      await until(() => ownerEvents().some((e) => e.action === 'time_left'));
+      expect(ownerEvents().find((e) => e.action === 'time_left')).toMatchObject({
+        by: 'system',
+        text: expect.stringMatching(
+          /5 minutes left in this run: .* \(not delivered: this session takes no live input; its prompt has the deadline\)$/,
+        ),
+      });
+      await executor.stop(RUN, 'done');
+      await until(() => exitReport() !== undefined);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('RunExecutor steer (task 316)', () => {
   it('claude sessions keep stdin open: a steer message is written as a user message and recorded as an owner event', async () => {
     runtime.script({ hang: true });

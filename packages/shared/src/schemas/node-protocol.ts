@@ -816,6 +816,12 @@ export const NodeRunStartMessage = z.object({
       .min(1)
       .max(24 * 60)
       .nullable(),
+    /**
+     * Time-left warning (task VM-169): this many minutes before the limit the node writes "N minutes left: …" into the
+     * live session and records it in the transcript (`owner` event, action `time_left`, by `system`). Absent or null =
+     * none. Older nodes ignore it.
+     */
+    warn_before_minutes: z.int().min(1).max(240).nullable().optional(),
     resources: z.object({
       mem_limit_mb: z.int().min(64),
       cpus: z.number().positive(),

@@ -884,6 +884,10 @@ export class NodeRunDispatcher implements RunDispatcher {
       branch,
       // Controller and chat sessions never time out (owner decision, task VM-87): they go idle and resume instead.
       max_run_minutes: INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode].max_run_minutes,
+      // Time-left warning (task VM-169): at most a quarter of the limit; 0 = none.
+      ...(INTERACTIVE_MODES.has(run.mode) || !warnBefore(config.modes[mode])
+        ? {}
+        : { warn_before_minutes: warnBefore(config.modes[mode]) }),
       // Docker limits of the run (task 212), resolved for its node at placement (VM-130); runs from before carry none
       // and use the current config (automatic limits as the fixed defaults of that time).
       resources: (({ memory_mb, cpus, pids, disk_gb }) => ({ mem_limit_mb: memory_mb, cpus, pids, disk_gb }))(
@@ -1139,4 +1143,9 @@ export function taskFilesNote(key: string, { files, skipped }: TaskFiles): strin
   }
   lines.push(`\`vibem task files ${key}\` saves them (again) into ${dir}/; use it for every later task you take too.`);
   return lines.join('\n');
+}
+
+/** The time-left warning of a work run (task VM-169): the setting, at most a quarter of the limit; 0 = none. */
+export function warnBefore(mode: { max_run_minutes: number; warn_before_minutes: number }): number {
+  return Math.min(mode.warn_before_minutes, Math.floor(mode.max_run_minutes / 4));
 }

@@ -33,6 +33,7 @@ describe('defaults', () => {
       effort: 'medium',
       max_run_minutes: 120,
       min_minutes_for_new_task: 30,
+      warn_before_minutes: 15,
     });
     expect(c.modes.test).toEqual({
       provider: 'claude',
@@ -40,6 +41,7 @@ describe('defaults', () => {
       effort: 'low',
       max_run_minutes: 60,
       min_minutes_for_new_task: 15,
+      warn_before_minutes: 15,
     });
     expect(c.modes.merge).toEqual({
       provider: 'claude',
@@ -47,6 +49,7 @@ describe('defaults', () => {
       effort: 'low',
       max_run_minutes: 30,
       min_minutes_for_new_task: 0,
+      warn_before_minutes: 15,
     });
     expect(c.modes.research).toEqual({
       enabled: true,
@@ -55,6 +58,7 @@ describe('defaults', () => {
       effort: 'high',
       max_run_minutes: 90,
       min_minutes_for_new_task: 20,
+      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
@@ -204,6 +208,7 @@ describe('resolveConfig layering and provenance', () => {
       effort: 'max',
       max_run_minutes: 120,
       min_minutes_for_new_task: 30,
+      warn_before_minutes: 15,
     });
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20 },

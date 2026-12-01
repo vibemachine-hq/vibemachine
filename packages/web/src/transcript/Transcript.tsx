@@ -646,7 +646,9 @@ function BlockRow({
           style={{ background: 'color-mix(in srgb, var(--ac) 8%, transparent)' }}
         >
           <p className="font-mono text-[11px] text-ac">
-            {`owner · ${block.action}${block.by && block.by !== 'owner' ? ` · ${block.by}` : ''} · `}
+            {block.by === 'system'
+              ? `system · ${block.action.replace(/_/g, ' ')} · `
+              : `owner · ${block.action}${block.by && block.by !== 'owner' ? ` · ${block.by}` : ''} · `}
             <time dateTime={block.at} title={messageFullTime(block.at)}>
               {messageTime(block.at)}
             </time>

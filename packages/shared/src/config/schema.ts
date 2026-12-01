@@ -129,6 +129,11 @@ function build() {
      * answer 409 `too_late_in_run` (the run finishes and hands over its own tasks instead); 0 = never.
      */
     min_minutes_for_new_task: z.number().int().min(0).max(1440),
+    /**
+     * Task VM-169: this many minutes before the run's limit the node writes "N minutes left: …" into the live session
+     * (at most a quarter of the limit); 0 = no warning.
+     */
+    warn_before_minutes: z.number().int().min(0).max(240),
   });
   const labels = z.record(z.string(), z.string());
   const count = z.number().int().positive();
@@ -771,6 +776,7 @@ export const DEFAULT_CONFIG: Config = {
       effort: 'medium',
       max_run_minutes: 120,
       min_minutes_for_new_task: 30,
+      warn_before_minutes: 15,
     },
     test: {
       provider: 'claude',
@@ -778,6 +784,7 @@ export const DEFAULT_CONFIG: Config = {
       effort: 'low',
       max_run_minutes: 60,
       min_minutes_for_new_task: 15,
+      warn_before_minutes: 15,
     },
     merge: {
       provider: 'claude',
@@ -785,6 +792,7 @@ export const DEFAULT_CONFIG: Config = {
       effort: 'low',
       max_run_minutes: 30,
       min_minutes_for_new_task: 0,
+      warn_before_minutes: 15,
     },
     research: {
       enabled: true,
@@ -793,6 +801,7 @@ export const DEFAULT_CONFIG: Config = {
       effort: 'high',
       max_run_minutes: 90,
       min_minutes_for_new_task: 20,
+      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
