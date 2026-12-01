@@ -1957,6 +1957,18 @@ test('settings: the host setup script field — multi-line, dangerous, readable 
   await check(page, w, info, 'settings-host-setup-page');
 });
 
+test('settings: test sessions beside dev — owner-only switch, default off (VM-183)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?setting=parallel.concurrent_test`);
+  await settle(page);
+  const row = page.locator('[data-setting="parallel.concurrent_test"]');
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('Test sessions beside dev');
+  await expect(row.getByRole('switch')).not.toBeChecked();
+  await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-concurrent-test.png') });
+  await check(page, w, info, 'settings-concurrent-test-page');
+});
+
 test('project settings: the host root setup field sits in Safety next to the host setup script (VM-35)', async ({
   page,
 }, info) => {
