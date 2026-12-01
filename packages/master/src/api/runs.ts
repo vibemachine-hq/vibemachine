@@ -88,7 +88,9 @@ export async function runMonitor(
 /** Run routes: list/show/start/stop (task 267), transcript (task 39), monitor (task 183). */
 export function registerRunRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox'> },
+  deps: RegisterDeps & {
+    repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox'>;
+  },
   transcripts: TranscriptService,
   nodes?: NodeService,
   runs?: RunService,

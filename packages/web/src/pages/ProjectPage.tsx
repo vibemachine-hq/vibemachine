@@ -34,6 +34,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog } from './controls.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
+import { PendingPausePoints } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
@@ -354,7 +355,12 @@ function ProjectHeader({
       )}
     </div>
   );
-  const scheduler = workshop ? null : <ProjectSchedulerLine projectId={project.id} />;
+  const scheduler = workshop ? null : (
+    <>
+      <ProjectSchedulerLine projectId={project.id} />
+      <PendingPausePoints projectId={project.id} />
+    </>
+  );
   return (
     <>
       <div

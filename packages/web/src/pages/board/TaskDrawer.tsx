@@ -26,6 +26,7 @@ import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Field, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { PauseAfter } from '../pause-points/PausePoints.js';
 import {
   ACTION_LABEL,
   actOnTask,
@@ -185,6 +186,9 @@ function DrawerBody({
         ) : null}
       </div>
       <StatusActions task={task} />
+      <div className="px-4 pb-3 empty:hidden">
+        <PauseAfter projectId={project.id} target={{ kind: 'task', id: task.id, key: task.key, status: task.status }} />
+      </div>
       <Section title="Fields">
         <Field label="Type">{task.type}</Field>
         <Field label="Priority">

@@ -227,7 +227,10 @@ describe('Scheduler (task 48)', () => {
         p.id === stopped.id
           ? { paused_by: 'after milestone M5', pending: [] }
           : p.id === watched.id
-            ? { paused_by: null, pending: [{ id: '01J00000000000000000000001', label: 'after VM-9 done', focus: true }] }
+            ? {
+                paused_by: null,
+                pending: [{ id: '01J00000000000000000000001', label: 'after VM-9 done', focus: true }],
+              }
             : null,
     });
     const state = (slug: string) => s.status().projects.find((p) => p.slug === slug);

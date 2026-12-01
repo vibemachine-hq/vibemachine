@@ -1,0 +1,216 @@
+/**
+ * Pause points in the UI (task VM-175, VM-95; SPEC §6.2): "Pause after this" in the task and milestone drawers, and
+ * the pending points with Remove under the project header. A point pauses the project once its tasks reach review or
+ * done (or every task of its milestone is done); with focus, runs get only those tasks until then. Queries are keyed
+ * under `pause_point`, the event domain of `pause_point.created|deleted|fired`, so other tabs refresh live.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { PausePoint, PausePointCreate, Task } from '@vibem/shared';
+import { PauseCircle, X } from 'lucide-react';
+import { useState } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { SCHEDULER_KEY } from '../../ui/scheduler.js';
+import { Button, Dialog, Segmented } from '../controls.js';
+
+export const pausePointsKey = (projectId: string) => ['pause_point', projectId] as const;
+
+export function usePausePoints(projectId: string) {
+  return useQuery({
+    queryKey: pausePointsKey(projectId),
+    queryFn: async () =>
+      (await api.ops.listPausePoints({ params: { id: projectId }, query: { limit: 500 } as never }))
+        .items as PausePoint[],
+  });
+}
+
+/** Still waiting to fire: one-shot points until they fired, recurring ones always (as the master's `pending`). */
+export const isPending = (p: Pick<PausePoint, 'fired_at' | 'recurring'>) => p.recurring || p.fired_at === null;
+
+export type PauseTarget =
+  | { kind: 'task'; id: string; key: string; status: Task['status'] }
+  | { kind: 'milestone'; id: string; key: string; done: boolean };
+
+/** The pending point whose trigger is this task (among others) or this milestone, if any. */
+export function pointFor(points: readonly PausePoint[] | undefined, target: PauseTarget): PausePoint | undefined {
+  return (points ?? [])
+    .filter(isPending)
+    .find((p) =>
+      target.kind === 'task'
+        ? p.trigger.kind === 'tasks' && p.trigger.task_ids.includes(target.id)
+        : p.trigger.kind === 'milestone' && p.trigger.milestone_id === target.id,
+    );
+}
+
+function useInvalidate(projectId: string) {
+  const client = useQueryClient();
+  return () => {
+    void client.invalidateQueries({ queryKey: pausePointsKey(projectId) });
+    void client.invalidateQueries({ queryKey: SCHEDULER_KEY });
+  };
+}
+
+function useRemovePoint(projectId: string) {
+  const invalidate = useInvalidate(projectId);
+  return useMutation({
+    mutationFn: (pid: string) => api.ops.deletePausePoint({ params: { id: projectId, pid } }),
+    onSuccess: invalidate,
+  });
+}
+
+/**
+ * "Pause after this" for a task or milestone drawer: opens the dialog; when a pending point already names it, says so
+ * with Remove instead. Nothing for closed tasks and done milestones (the point would fire at once).
+ */
+export function PauseAfter({ projectId, target }: { projectId: string; target: PauseTarget }) {
+  const q = usePausePoints(projectId);
+  const remove = useRemovePoint(projectId);
+  const [open, setOpen] = useState(false);
+  const closed =
+    target.kind === 'task' ? ['done', 'verified', 'cancelled'].includes(target.status) : target.done === true;
+  const existing = pointFor(q.data, target);
+  if (!q.data || (closed && !existing)) return null;
+  return (
+    <div data-testid="pause-after">
+      {existing ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx2">
+          <PauseCircle size={14} className="shrink-0 text-yellow" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            The project pauses {existing.label}
+            {existing.focus ? ' · focus' : ''}
+            {existing.recurring ? ' · every time' : ''}
+          </span>
+          <Button
+            disabled={remove.isPending}
+            label={`Remove pause point ${existing.label}`}
+            onClick={() => remove.mutate(existing.id)}
+          >
+            <X size={13} aria-hidden="true" /> Remove
+          </Button>
+          {remove.error ? <p className="w-full text-red">{errorMessage(remove.error)}</p> : null}
+        </div>
+      ) : (
+        <Button onClick={() => setOpen(true)}>
+          <PauseCircle size={13} aria-hidden="true" /> Pause after this
+        </Button>
+      )}
+      {open ? <PauseAfterDialog projectId={projectId} target={target} onClose={() => setOpen(false)} /> : null}
+    </div>
+  );
+}
+
+export function PauseAfterDialog({
+  projectId,
+  target,
+  onClose,
+}: {
+  projectId: string;
+  target: PauseTarget;
+  onClose: () => void;
+}) {
+  const invalidate = useInvalidate(projectId);
+  const [on, setOn] = useState<'done' | 'review'>('done');
+  const [focus, setFocus] = useState(false);
+  const [recurring, setRecurring] = useState(false);
+  const add = useMutation({
+    mutationFn: () => {
+      const body: PausePointCreate =
+        target.kind === 'task'
+          ? { after_tasks: [target.key], on, focus, recurring }
+          : { after_milestone: target.key, focus, recurring };
+      return api.ops.createPausePoint({ params: { id: projectId }, body });
+    },
+    onSuccess: () => {
+      invalidate();
+      onClose();
+    },
+  });
+  const what = target.kind === 'task' ? target.key : `milestone ${target.key}`;
+  return (
+    <Dialog
+      title={`Pause after ${what}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={add.isPending} onClick={() => add.mutate()}>
+            Add pause point
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p>
+          {target.kind === 'task'
+            ? `The project pauses when ${target.key} reaches ${on}.`
+            : `The project pauses when every task of ${target.key} is done.`}{' '}
+          A running run finishes its own tasks but takes no new one, and the inbox asks you to check and resume.
+        </p>
+        {target.kind === 'task' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[12px] text-tx3">When it reaches</span>
+            <Segmented label="When it reaches" value={on} options={['done', 'review'] as const} onChange={setOn} />
+          </div>
+        ) : null}
+        <label className="flex items-start gap-2 max-md:min-h-11 max-md:items-center">
+          <input
+            type="checkbox"
+            className="mt-0.5 max-md:mt-0"
+            checked={focus}
+            onChange={(e) => setFocus(e.target.checked)}
+          />
+          <span>Focus: until then runs get only {target.kind === 'task' ? 'this task' : "this milestone's tasks"}</span>
+        </label>
+        <label className="flex items-start gap-2 max-md:min-h-11 max-md:items-center">
+          <input
+            type="checkbox"
+            className="mt-0.5 max-md:mt-0"
+            checked={recurring}
+            onChange={(e) => setRecurring(e.target.checked)}
+          />
+          <span>Every time it happens, not just once</span>
+        </label>
+        {add.error ? <p className="text-red">{errorMessage(add.error)}</p> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+/** The pending pause points under the project header, each with Remove; nothing when there are none. */
+export function PendingPausePoints({ projectId }: { projectId: string }) {
+  const q = usePausePoints(projectId);
+  const remove = useRemovePoint(projectId);
+  const pending = (q.data ?? []).filter(isPending);
+  if (pending.length === 0) return null;
+  return (
+    <div
+      data-testid="pause-points"
+      className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-tx3"
+    >
+      <PauseCircle size={13} className="shrink-0" aria-hidden="true" />
+      <span className="font-semibold text-tx2">Pause points:</span>
+      <ul className="contents" aria-label="Pending pause points">
+        {pending.map((p) => (
+          <li
+            key={p.id}
+            className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-bd py-0.5 pr-0.5 pl-2 text-tx2"
+          >
+            <span className="min-w-0 break-words">{p.label}</span>
+            {p.focus ? <span className="shrink-0 text-[11px] font-semibold text-yellow">focus</span> : null}
+            {p.recurring ? <span className="shrink-0 text-[11px] text-tx3">every time</span> : null}
+            <button
+              type="button"
+              aria-label={`Remove pause point ${p.label}`}
+              title="Remove"
+              disabled={remove.isPending}
+              onClick={() => remove.mutate(p.id)}
+              className="flex size-5 shrink-0 items-center justify-center rounded-full text-tx3 hover:bg-s2 hover:text-tx disabled:opacity-50 max-md:size-8"
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
+      {remove.error ? <span className="w-full text-red">{errorMessage(remove.error)}</span> : null}
+    </div>
+  );
+}

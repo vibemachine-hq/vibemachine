@@ -15,6 +15,7 @@ import { actorLabel, ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
+import { PauseAfter } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
 import { priorityTone } from '../board/model.js';
@@ -472,6 +473,12 @@ function DrawerBody({
             Done when every task (cancelled ones aside) is done and the acceptance is checked.
           </p>
         ) : null}
+        <div className="mt-3 empty:hidden">
+          <PauseAfter
+            projectId={project.id}
+            target={{ kind: 'milestone', id: m.id, key: m.key, done: m.status !== 'open' }}
+          />
+        </div>
       </div>
       <Section title="Acceptance">
         {m.acceptance.length ? (
