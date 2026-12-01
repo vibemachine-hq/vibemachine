@@ -4486,3 +4486,59 @@ test('rename an MCP server in its drawer and a skill through its SKILL.md name (
     await page.request.delete(`${base()}/api/v1/skills/${s.id}`);
   expect(w.problems).toEqual([]);
 });
+
+test('settings: full machine access — Danger zone card, confirm, project and node badges, refusal hint (VM-36)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string }[] }>(page, '/nodes');
+  const nodeId = nodes.items[0]!.id;
+  const reset = async () => {
+    await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { full_access: null } });
+    await page.request.patch(`${base()}/api/v1/nodes/${nodeId}`, {
+      data: { settings: { 'runtime.allow_full_access': null } },
+    });
+  };
+  try {
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    const card = page
+      .locator('div')
+      .filter({ has: page.getByRole('heading', { name: 'Full machine access' }) })
+      .last();
+    await expect(card).toContainText('prompt-injected');
+    await expect(card).toContainText('unless you move them into .vibemachine/Dockerfile');
+    await expect(card).toContainText('No node allows it yet');
+    await check(page, w, info, 'full-access-off');
+    await card.getByRole('switch', { name: 'Full machine access' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Full machine access for Shop?');
+    await check(page, w, info, 'full-access-dialog');
+    await dialog.getByRole('button', { name: 'Turn on' }).click();
+    await expect(dialog).toHaveCount(0);
+    // The project's badge: in the header's pills (on phones the pills row sits right under the sticky header).
+    const head = info.project.name === 'phone' ? page.locator('#main') : page.getByTestId('project-head');
+    await expect(head.getByText('full access', { exact: true }).first()).toBeVisible();
+    await check(page, w, info, 'full-access-on');
+
+    // The owner allows it on the node: the badge on the node list and page, and the card names the node.
+    const r = await page.request.patch(`${base()}/api/v1/nodes/${nodeId}`, {
+      data: { settings: { 'runtime.allow_full_access': true } },
+    });
+    expect(r.ok(), 'PATCH /nodes').toBe(true);
+    await page.goto(`${base()}/nodes`);
+    await settle(page);
+    await expect(page.getByText('full access', { exact: true }).locator('visible=true').first()).toBeVisible();
+    await check(page, w, info, 'full-access-nodes');
+    await page.goto(`${base()}/nodes/pi5-master`);
+    await settle(page);
+    await expect(page.getByText('full access', { exact: true }).locator('visible=true').first()).toBeVisible();
+    await check(page, w, info, 'full-access-node');
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    await expect(page.getByText('Runs go only there.')).toBeVisible();
+  } finally {
+    await reset();
+  }
+  expect(w.problems).toEqual([]);
+});
