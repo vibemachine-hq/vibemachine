@@ -15,6 +15,7 @@ import {
   checkBuildQuery,
   checkContainerCreate,
   checkImageRemove,
+  checkImageTag,
   checkNetworkCreate,
   checkVolumeCreate,
   classifyDeploy,
@@ -195,7 +196,10 @@ export class DeployDockerProxy {
         return this.forward(req, res, target(scoped));
       }
       case 'build':
-        checkBuildQuery(q);
+        checkBuildQuery(q, t);
+        return this.forward(req, res, target());
+      case 'image-tag':
+        checkImageTag(q, t);
         return this.forward(req, res, target());
       case 'image-remove':
         checkImageRemove(route.name, t);

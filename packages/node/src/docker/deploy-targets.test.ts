@@ -49,6 +49,12 @@ describe('node deploy targets (VM-230)', () => {
     expect(refused).toEqual([{ name: 'prod', reason: expect.stringContaining('never deploys itself') }]);
   });
 
+  it('image_repos takes repositories and <repo>:<tag prefix>* (VM-232)', () => {
+    const entry = { ...dev, image_repos: ['vibemachine:deploy-*', 'vibemachine-run:dev-*', 'registry:5000/app'] };
+    const { targets } = parseDeployTargets({ targets: { dev: entry } });
+    expect(targets.get('dev')?.imageRepos).toEqual(entry.image_repos);
+  });
+
   it.each([
     ['bad name', 'Dev', dev, /name/],
     ['no project', 'x', { ...dev, compose_project: undefined }, /compose_project/],
@@ -59,6 +65,8 @@ describe('node deploy targets (VM-230)', () => {
     ['root bind', 'x', { ...dev, binds: ['/'] }, /bind \/ is not allowed/],
     ['bad volume', 'x', { ...dev, volumes: ['../x'] }, /volumes/],
     ['bad env', 'x', { ...dev, env: { lower: 'x' } }, /env/],
+    ['repo wildcard without a tag', 'x', { ...dev, image_repos: ['vibemachine*'] }, /image_repos/],
+    ['wildcard inside a tag', 'x', { ...dev, image_repos: ['vibemachine:de*v'] }, /image_repos/],
   ])('refuses %s', (_why, name, entry, reason) => {
     const { targets, refused } = parseDeployTargets({ targets: { [name]: entry } });
     expect(targets.size).toBe(0);
