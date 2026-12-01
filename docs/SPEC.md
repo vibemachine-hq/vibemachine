@@ -1964,7 +1964,11 @@ Events: run ended (mode, status), task status changed, milestone done, test sess
 schedule tick, git push to a branch, node up/down. Actions: run a script in a run environment (e.g.
 `scripts/deploy.sh`), deploy to an environment (§17.12), create task/inbox item, start a run (mode), notify,
 call a webhook. Every execution is logged as an event (+ artifacts); failures create inbox items. The owner's
-"redeploy the dev instance after every session" becomes a built-in automation template.
+"redeploy the dev instance after every session" becomes a built-in automation template — implemented as
+`deploy-dev` (VM-27: `POST /automations/from-template`, `vibem automation add --template deploy-dev [--env dev]`):
+`when run.integrated then deploy <environment>`. `run.integrated` is published once per run or workspace terminal
+after its post-run merges when at least one repo got new commits (`run.ended` comes before the merge; `run.merged`
+once per repo), so a run that changed two repos deploys once, with both merged.
 Implemented (task 159, API.md "Automations"): owner-only rules in the `automations` table, evaluated by a durable
 outbox consumer (`automations`, starts at the newest event — rules never replay history). `when.events` are event
 types or prefixes; `when.if` holds conditions on the event context (`data.run.mode: dev`, `data.to: [done]`); text
@@ -1999,7 +2003,24 @@ an automation action `deploy {environment}`) queues job `deployment` (one attemp
 automation script (§17.11: a fresh checkout on a node, memory-capped, nothing pushed), records the checked-out
 commit of every repo, then polls the health URL. A gated environment first opens an approval item (gate `deploy`;
 the gate-hook webhook of `deploy` is not called for it); the owner's approve queues the job, anything else ends it
-`rejected`. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
+`rejected`. *Source (VM-255):* a deploy may name what to deploy — `{branch}`, `{tag}` (each repo that has it; the
+others their merge branch; none → failed), `{commit {repo: sha}}` (named repos pinned, others their merge branch) or
+`{deployment: id}` (exactly the commits a previous deployment of the project recorded: re-deploy, rollback,
+promotion); the deployment stores it as `source` (null = the merge branch heads) next to the `commits` it checked out.
+The node checks out the commits itself (`script.run.checkout`, protocol 32; tags fetched by name, an unknown full
+commit id fetched once). *Rollback (VM-256):* every environment version is kept in the entity history (§17.18) and a
+deployment records the version it ran with (`environment_version`); `POST /environments/:id/rollback {to?}` (`vibem
+rollback`) re-deploys a succeeded deployment (default the one before the newest succeeded) — its commits with the
+deploy action and health check of its version — as a new deployment with `rollback_of`; the gate applies, secrets
+are current. *External records (VM-261):* a deployment run outside VibeMachine (the owner's prod script, CI) is recorded
+with `POST /environments/:id/deployments/record` (owner token; `source {external}`, nothing executed) so history,
+rollback targets and the environment's state include it. *Health on the node (VM-258):* `health.checks` (http GETs from the deploying node, e.g. on 127.0.0.1;
+commands in a container like the deploy's) run after the deploy command, before the master's URL check; every result
+(`by`, kind, target, ok, detail, duration) is stored in the deployment's `health` and a failed one fails it
+(auto-rollback: the compose strategy, phase 2). *Variables and secrets (VM-259):* `environment.vars` (plain, versioned)
+reach the deploy container below the target's env; vault secrets scoped to environments (`environment_ids`) reach only
+those environments' deployments — a gated environment gets nothing else from the vault, an ungated one also the
+project's — and never runs. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
 (409). "compose"/"systemd" deploys are commands (`docker compose up -d`, `systemctl restart …`); they need Docker or
 host access in the container (task 97/140). Project-page UI: task 405.
 *Node deploy targets (VM-110/VM-230):* the host's Docker reaches a deploy only through a target the owner declares
@@ -2011,7 +2032,9 @@ to the project's `com.docker.compose.project` label; containers, networks and vo
 found"; creates must carry the project label and a `<project>-` name, a memory limit, host ports from `ports`, bind
 sources from `binds` (or below), volumes named `<project>_*` or listed; no exec/attach, prune, network connect,
 privileged, capabilities, devices or host namespaces; images: legacy build (never on the host network), pull,
-inspect, tag; `rmi` only for tags of `image_repos`. Nothing is labelled or removed at the end (what a deploy starts
+inspect; build `-t`, `tag` and `rmi` only onto tags of `image_repos` — an entry is a repository (every tag) or
+`<repository>:<tag prefix>*` (VM-232: dev's `vibemachine:deploy-*` never reaches prod's `vibemachine:prod-*`; Docker
+Hub's long form `docker.io/library/x` counts as `x`). Nothing is labelled or removed at the end (what a deploy starts
 keeps running). Limit: a target that binds the Docker socket (a VibeMachine dev instance needs it) hands the
 deployed service host Docker by design; the boundary is the owner's target file and the deploy gate.
 *Environments on deploy targets (VM-231):* an environment's `deploy.target` names a node deploy target (`vibem env
@@ -2026,7 +2049,17 @@ the container ended (also when it failed to start). The container gets it as `/v
 overriding those), `VIBEM_DEPLOY_TARGET`, and the project's run tools like a workspace terminal (data-dir tools, Nix
 profiles, vibem CLI, caches): the docker CLI and compose come from the project's Nix package `docker-client` (the run
 image ships no Docker client). Only the Docker runtime offers targets. Without a target a deployment runs on any ready
-node and sees no Docker. The dev instance end to end: VM-232.
+node and sees no Docker. The hello also lists the entries the node refused with why
+(`capabilities.deploy_targets_refused`, VM-257); `GET /nodes/:id` shows both as `deploy_targets` (null while not
+connected), the node page has a read-only Deploy targets card and `vibem node show` a `deploy targets` line, and the
+error of a deployment whose target no ready node lists includes a node's refusal of that target.
+*The dev instance from a job (VM-232):* the proxy forwards no BuildKit sessions, and the classic builder refuses
+`RUN --mount` and `COPY --chmod`, so a deploy script builds from classic copies of the Dockerfiles
+(`scripts/lib/classic-dockerfile.sh`: cache mounts dropped, `COPY --chmod` → `COPY` + `RUN chmod` as root, other
+BuildKit-only syntax refused) — `docker-compose.yml` takes `VIBEM_DOCKERFILE`, `run-image.sh` `RUN_IMAGE_DOCKERFILE`.
+One-off containers run detached (`compose_host_chown_data`: `compose run -d`, wait, logs, rm), since attach is
+refused. Host-specific values (the instance's URL as containers reach it, the node data dir's host path) come from
+the target's `env`: inside the container 127.0.0.1 and `hostname -I` are the container's.
 *Deploy images through the registry (task VM-208, §17.40):* with a registry configured for the project, the deployment
 job puts the project's registry access into the session env as the node-only `VIBEM_REGISTRY_AUTH` (only for nodes of
 protocol 31+, which strip it before any container starts; an older node deploys without it and the job log says so).
@@ -2945,14 +2978,19 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   push) unless its urgency is `low` (then `inbox_question`).
   Older open items of the previous types are still found by their titles, so an upgrade makes no duplicates.
 - **Health watch** (task VM-142, part B): with the scheduler, the cheap checks — disk, backups, nodes (connection,
-  version, container runtime, clock), accounts, git providers, outbox lag, automations — run every
+  version, container runtime, clock), accounts, git providers, outbox lag, automations, environment health and the
+  job queue — run every
   `doctor.watch.tick_minutes` (default 2, 0 = off) and open / resolve health items within one tick, sharing the
   self-test's `doctor:` keys (one failure, one item). Flap damping: an item opens after `fail_after` (default 2) bad
   ticks in a row — fail = urgent, warn = normal, a warn turning into a fail becomes urgent — and resolves after
   `recover_after` (default 3) good ones; a check that no longer reports (node removed) counts as good. The expensive
   checks (database integrity, permissions, TLS, preview DNS, node tools) stay in the daily self-test, which no longer
-  resolves an item whose check still warns. Not yet watched: environment health URLs and a stuck job queue (no check
-  exists for them yet).
+  resolves an item whose check still warns. Environment health (VM-164, `environment.<id>`): the health URL of every
+  environment that has one and has succeeded at least once, GET with a 5 s timeout from the master; another status
+  or no answer warns (fix: look, redeploy or `vibem rollback`); an environment with a queued or running deployment is
+  not probed (ok, "deployment in progress"). Job queue (`jobs`): runnable queued master jobs (backoff elapsed; node
+  jobs wait for their node and do not count) older than 10 min with none running fail ("the job runner is stuck"),
+  older than 60 min while others run warn.
 - **Master-down watchdog** (task VM-144, part D): the inbox cannot announce the master's own outage, so nodes do it.
   After `welcome` (and on config or device changes, and every 10 min) the master sends each protocol-27 node
   `watchdog.config`: `notifications.watchdog {enabled (default on), after_minutes (default 3)}`, `ui_url` and the

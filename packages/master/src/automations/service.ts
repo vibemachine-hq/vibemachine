@@ -10,17 +10,19 @@
  * latest error, a thread message) instead of opening more, and the rule's next success resolves it.
  */
 import { createHmac } from 'node:crypto';
-import type {
-  ActivityEvent,
-  Automation,
-  AutomationAction,
-  AutomationActionInput,
-  AutomationCreate,
-  AutomationExecution,
-  AutomationPatch,
-  AutomationWhen,
-  JsonObject,
-  UnusedSecrets,
+import {
+  automationFromTemplate,
+  type ActivityEvent,
+  type Automation,
+  type AutomationAction,
+  type AutomationActionInput,
+  type AutomationCreate,
+  type AutomationExecution,
+  type AutomationFromTemplate,
+  type AutomationPatch,
+  type AutomationWhen,
+  type JsonObject,
+  type UnusedSecrets,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
@@ -204,6 +206,11 @@ export class AutomationService {
     const rule = this.deps.repos.automations.get(id);
     if (!rule) throw HttpError.notFound('automation not found');
     return rule;
+  }
+
+  /** A built-in rule (VM-27): the template's rule, checked like any other (the environment must exist). */
+  createFromTemplate(body: AutomationFromTemplate, actor: string): Automation {
+    return this.create(automationFromTemplate(body), actor);
   }
 
   create(body: AutomationCreate, actor: string): Automation {

@@ -50,8 +50,22 @@ import {
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
-import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
-import { Deployment, Environment, EnvironmentCreate, EnvironmentPatch } from '../schemas/environment.js';
+import {
+  Automation,
+  AutomationCreate,
+  AutomationExecution,
+  AutomationFromTemplate,
+  AutomationPatch,
+} from '../schemas/automation.js';
+import {
+  Deployment,
+  DeployRequest,
+  Environment,
+  EnvironmentCreate,
+  EnvironmentPatch,
+  DeploymentRecord,
+  RollbackRequest,
+} from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
 import {
@@ -2257,6 +2271,18 @@ export const routes = defineRoutes({
     response: Automation,
     status: 201,
   },
+  createAutomationFromTemplate: {
+    method: 'POST',
+    path: '/automations/from-template',
+    summary:
+      'Add a built-in rule (VM-27): `deploy-dev` = after every run or terminal whose work was merged (`run.integrated`), ' +
+      'deploy the project to `environment` (default dev); 404 an unknown project, 400 an environment it does not have',
+    tags: ['automations'],
+    scopes: [O],
+    body: AutomationFromTemplate,
+    response: Automation,
+    status: 201,
+  },
   patchAutomation: {
     method: 'PATCH',
     path: '/automations/:id',
@@ -2456,10 +2482,39 @@ export const routes = defineRoutes({
     path: '/environments/:id/deploy',
     summary:
       "Deploy now: queued as job `deployment` (gate `approval`: waits for the owner's approval item first). 409 while " +
-      'another deployment of the environment is pending, queued or running',
+      'another deployment of the environment is pending, queued or running. `source` (VM-255): a branch, a tag, ' +
+      'commits per repo or a previous deployment (its recorded commits); default the merge branch heads',
     tags: ['environments'],
     scopes: [O, C],
     params: z.object({ id: Ulid }),
+    body: DeployRequest,
+    response: Deployment,
+    status: 202,
+  },
+  recordDeployment: {
+    method: 'POST',
+    path: '/environments/:id/deployments/record',
+    summary:
+      'Record a deployment run outside VibeMachine (VM-261: the owner’s prod script, CI with an owner token): stored with ' +
+      'source `{external}`, nothing executed; 400 `unknown_repo` for a repo the project lacks',
+    tags: ['environments'],
+    scopes: [O],
+    params: z.object({ id: Ulid }),
+    body: DeploymentRecord,
+    response: Deployment,
+    status: 201,
+  },
+  rollbackEnvironment: {
+    method: 'POST',
+    path: '/environments/:id/rollback',
+    summary:
+      'Roll back (VM-256): re-deploy a succeeded deployment of the environment (`to`, default the one before the newest ' +
+      'succeeded) with its commits and the environment version it ran with; the gate applies. 409 `no_rollback_target` ' +
+      'when there is none, `deployment_active` while another deployment is pending, queued or running',
+    tags: ['environments'],
+    scopes: [O, C],
+    params: z.object({ id: Ulid }),
+    body: RollbackRequest,
     response: Deployment,
     status: 202,
   },

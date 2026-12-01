@@ -104,4 +104,22 @@ describe('vibem automation', () => {
     expect((await vibem(['automation', 'rm', id])).out).toEqual([`removed ${id}`]);
     expect((await vibem(['automation', 'show', id])).code).toBe(1);
   });
+
+  it('add --template deploy-dev deploys an environment after every merge (VM-27)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'tpl', name: 'Tpl' });
+    const env = { VIBEM_PROJECT: 'tpl' };
+    const noEnv = await vibem(['automation', 'add', '--template', 'deploy-dev'], env);
+    expect(noEnv.code).not.toBe(0);
+    expect(noEnv.err.join('\n')).toMatch(/dev/);
+    m.db.repos.environments.create({ project_id: project.id, name: 'dev', deploy: { kind: 'script', command: 'x' } });
+    const add = await vibem(['automation', 'add', '--template', 'deploy-dev'], env);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect(add.out[0]).toMatch(/added \S+ {2}deploy dev after merges {2}\(run\.integrated → deploy to dev\)/);
+    m.db.repos.environments.create({ project_id: project.id, name: 'qa', deploy: { kind: 'script', command: 'x' } });
+    const named = await vibem(['automation', 'add', 'qa on merge', '--template', 'deploy-dev', '--env', 'qa'], env);
+    expect(named.out[0]).toMatch(/qa on merge {2}\(run\.integrated → deploy to qa\)/);
+    expect((await vibem(['automation', 'add', '--template', 'nope'], env)).code).toBe(2);
+    expect((await vibem(['automation', 'add', '--template', 'deploy-dev', '--on', 'x'], env)).code).toBe(2);
+    expect((await vibem(['automation', 'add'], env)).code).toBe(2);
+  });
 });

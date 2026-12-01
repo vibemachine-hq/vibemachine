@@ -7,7 +7,8 @@ x-vibem-image: &vibem-image
   image: vibemachine:${VIBEM_TAG:-dev}
   build:
     context: .
-    dockerfile: images/vibemachine/Dockerfile
+    # A deploy container builds with the classic builder from a copy (scripts/lib/classic-dockerfile.sh, VM-232).
+    dockerfile: ${VIBEM_DOCKERFILE:-images/vibemachine/Dockerfile}
     # Build stamp (task 371); deploy scripts and compose-smoke.sh export them from git.
     args:
       VIBEM_BUILD_COMMIT: ${VIBEM_BUILD_COMMIT:-}

@@ -7,9 +7,9 @@ import { X509Certificate } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
-import type { Automation, AutomationExecution, Job } from '@vibem/shared';
+import type { Automation, AutomationExecution, Deployment, Environment, Job } from '@vibem/shared';
 import { migrationState } from '../db/database.js';
-import type { DoctorDeps, DoctorFs } from './checks.js';
+import type { DoctorDeps, DoctorFs, EnvironmentHealthFact } from './checks.js';
 
 export const nodeFs: DoctorFs = {
   statfs(path) {
@@ -76,6 +76,63 @@ export function automationFailures(
     if (failures) out.push({ name: a.name, failures, last_error: recent[0]!.error });
   }
   return out;
+}
+
+/**
+ * Probes the health URL of every environment that has one and was deployed successfully at least once (VM-164; a
+ * never-deployed one has nothing to answer). An environment with a queued or running deployment is `deploying`.
+ * Each GET has `timeoutMs`; they run in parallel.
+ */
+export async function environmentHealthFacts(
+  envs: readonly (Pick<Environment, 'id' | 'name' | 'health'> & { project: string })[],
+  deployments: (environmentId: string) => readonly Pick<Deployment, 'status'>[],
+  fetchFn: typeof fetch = fetch,
+  timeoutMs = 5_000,
+): Promise<EnvironmentHealthFact[]> {
+  // Only a URL the master itself checks (node checks of VM-258 run with the deployment).
+  const checked = envs.filter((e) => e.health?.url && deployments(e.id).some((d) => d.status === 'succeeded'));
+  return Promise.all(
+    checked.map(async (e): Promise<EnvironmentHealthFact> => {
+      const url = e.health!.url!;
+      const expect_status = e.health!.expect_status;
+      const base = { id: e.id, project: e.project, name: e.name, url };
+      const active = deployments(e.id).some((d) => d.status === 'queued' || d.status === 'running');
+      if (active) return { ...base, state: 'deploying', detail: 'deployment in progress' };
+      const want = expect_status ?? 200;
+      try {
+        const res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
+        await res.body?.cancel().catch(() => undefined);
+        return res.status === want
+          ? { ...base, state: 'ok', detail: `HTTP ${res.status}` }
+          : { ...base, state: 'bad', detail: `HTTP ${res.status} (expected ${want})` };
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.name === 'TimeoutError'
+              ? `no answer within ${timeoutMs / 1000} s`
+              : err.message
+            : String(err);
+        return { ...base, state: 'bad', detail: msg };
+      }
+    }),
+  );
+}
+
+/** The master job queue as the jobs check reads it (VM-164): runnable queued master jobs and running ones. */
+export function jobQueueFacts(
+  jobs: readonly Pick<Job, 'id' | 'kind' | 'status' | 'runs_on' | 'created_at' | 'next_attempt_at'>[],
+  now: number,
+): { queued: { id: string; kind: string; age_ms: number }[]; running: number } {
+  const master = jobs.filter((j) => j.runs_on === 'master');
+  const queued = master
+    .filter((j) => j.status === 'queued' && (!j.next_attempt_at || Date.parse(j.next_attempt_at) <= now))
+    // Waiting since it became runnable (a retry waits from its backoff's end).
+    .map((j) => ({
+      id: j.id,
+      kind: j.kind,
+      age_ms: Math.max(0, now - Date.parse(j.next_attempt_at ?? j.created_at)),
+    }));
+  return { queued, running: master.filter((j) => j.status === 'running').length };
 }
 
 /** One provider's reachability for the `git` check (at most `timeoutMs`; an error is a failed check). */

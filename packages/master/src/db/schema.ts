@@ -26,6 +26,8 @@ import type {
   PausePointTrigger,
   DeployAction,
   DeploymentStatus,
+  DeploymentSource,
+  HealthCheckResult,
   HealthCheck,
   AutomationWhen,
   AccountNodeState,
@@ -553,6 +555,11 @@ export const secrets = sqliteTable('secrets', {
   version: ver(),
   value_enc: text('value_enc').notNull(),
   project_ids: json<string[]>('project_ids').notNull(),
+  /**
+   * Environment ids (VM-259): non-empty = an environment-scoped secret, delivered only to deployments of those
+   * environments and never to runs.
+   */
+  environment_ids: json<string[]>('environment_ids').notNull().default([]),
   /** `<kind>:<id>` of the user whose pasted value created it (inline secrets, task VM-65); null = created by hand. */
   created_for: text('created_for'),
   created_at: text('created_at').notNull(),
@@ -944,6 +951,8 @@ export const environments = sqliteTable(
     gate: text('gate').$type<'none' | 'approval'>().notNull().default('none'),
     deploy: json<DeployAction>('deploy').notNull(),
     health: json<HealthCheck | null>('health'),
+    /** Deploy container variables (VM-259). */
+    vars: json<Record<string, string>>('vars').notNull().default({}),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
   },
@@ -963,7 +972,15 @@ export const deployments = sqliteTable(
       .references(() => environments.id, { onDelete: 'cascade' }),
     environment: text('environment').notNull(),
     status: text('status').$type<DeploymentStatus>().notNull(),
+    /** What was asked for (VM-255); null = the merge branch heads. */
+    source: json<DeploymentSource>('source'),
     commits: json<Record<string, string>>('commits').notNull(),
+    /** The environment version it ran with (VM-256). */
+    environment_version: integer('environment_version'),
+    /** A rollback: the deployment it restores (VM-256). */
+    rollback_of: text('rollback_of'),
+    /** Health check results (VM-258). */
+    health: json<HealthCheckResult[]>('health').notNull().default([]),
     triggered_by: text('triggered_by').notNull(),
     job_id: text('job_id'),
     inbox_item_id: text('inbox_item_id'),

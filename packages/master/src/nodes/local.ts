@@ -164,7 +164,19 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     // Its deploy targets (task VM-231) too: loaded before the agent starts.
     hello: () => ({
       ...hello,
-      capabilities: { ...hello.capabilities, deploy_targets: caps.deployTargets.names() },
+      capabilities: {
+        ...hello.capabilities,
+        deploy_targets: caps.deployTargets.names(),
+        // Entries it refused, with why (VM-257), e.g. a target naming this instance's own compose project.
+        ...(caps.deployTargets.refused().length
+          ? {
+              deploy_targets_refused: caps.deployTargets
+                .refused()
+                .slice(0, 64)
+                .map((r) => ({ name: r.name.slice(0, 64), reason: r.reason.slice(0, 500) })),
+            }
+          : {}),
+      },
       active_runs: caps.runs.activeRuns(),
     }),
     heartbeat: () => metrics.collect(),

@@ -139,6 +139,16 @@ describe('DeployDockerProxy (VM-230)', () => {
     expect((await call(proxy.socketPath, 'DELETE', '/v1.47/images/gitea/gitea:1.22')).status).toBe(403);
   });
 
+  it('builds and tags only onto its image tags (VM-232)', async () => {
+    expect((await call(proxy.socketPath, 'POST', '/v1.47/images/abc/tag?repo=vibemachine&tag=deploy-2')).status).toBe(
+      200,
+    );
+    expect((await call(proxy.socketPath, 'POST', '/v1.47/images/abc/tag?repo=gitea/gitea&tag=1')).status).toBe(403);
+    expect((await call(proxy.socketPath, 'POST', '/v1.47/build?t=gitea%2Fgitea%3A1')).status).toBe(403);
+    expect(seen.some((s) => s.startsWith('POST /images/abc/tag'))).toBe(true);
+    expect(seen.some((s) => s.includes('gitea'))).toBe(false);
+  });
+
   it('refuses HTTP upgrades (attach/exec)', async () => {
     const reply = await new Promise<string>((resolve, reject) => {
       const s = connect(proxy.socketPath, () => {

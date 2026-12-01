@@ -4,6 +4,8 @@ import {
   checkBuildQuery,
   checkContainerCreate,
   checkImageRemove,
+  checkImageTag,
+  imageTagAllowed,
   checkNetworkCreate,
   checkVolumeCreate,
   classifyDeploy,
@@ -169,8 +171,44 @@ describe('deploy target Docker policy (VM-230)', () => {
     expect(() => checkImageRemove('gitea/gitea:1.22', t)).toThrow(/not a tag/);
     expect(() => checkImageRemove('sha256:abcdef', t)).toThrow(/not a tag/);
     expect(classifyDeploy('POST', '/build')).toEqual({ kind: 'build' });
-    expect(() => checkBuildQuery(new URLSearchParams({ networkmode: 'host' }))).toThrow(/host/);
-    expect(() => checkBuildQuery(new URLSearchParams({ t: 'vibemachine:deploy-1' }))).not.toThrow();
+    expect(() => checkBuildQuery(new URLSearchParams({ networkmode: 'host' }), t)).toThrow(/host/);
+    expect(() => checkBuildQuery(new URLSearchParams({ t: 'vibemachine:deploy-1' }), t)).not.toThrow();
+  });
+
+  it('image tags: builds, tags and removals stay within image_repos; repo:prefix* keeps dev off prod tags (VM-232)', () => {
+    const dev = { ...t, imageRepos: ['vibemachine:deploy-*', 'vibemachine-run:dev-*', 'registry:5000/app'] };
+    expect(imageTagAllowed('vibemachine:deploy-abc', dev)).toBe(true);
+    expect(imageTagAllowed('vibemachine:prod-abc', dev)).toBe(false);
+    // The CLI sends `docker tag` targets in Docker Hub's long form.
+    expect(imageTagAllowed('docker.io/library/vibemachine:deploy-abc', dev)).toBe(true);
+    expect(imageTagAllowed('docker.io/library/vibemachine:prod-abc', dev)).toBe(false);
+    expect(imageTagAllowed('docker.io/other/vibemachine:deploy-abc', dev)).toBe(false);
+    expect(imageTagAllowed('vibemachine', dev)).toBe(false); // = vibemachine:latest
+    expect(imageTagAllowed('vibemachine-run:dev-1', dev)).toBe(true);
+    expect(imageTagAllowed('vibemachine-run:prod-1', dev)).toBe(false);
+    expect(imageTagAllowed('registry:5000/app', dev)).toBe(true);
+    expect(imageTagAllowed('registry:5000/app:v2', dev)).toBe(true);
+    expect(imageTagAllowed('sha256:0123456789abcdef', dev)).toBe(false);
+    expect(imageTagAllowed('vibemachine@sha256:00', dev)).toBe(false);
+    // Builds: every -t must be the target's; an untagged build is fine.
+    expect(() => checkBuildQuery(new URLSearchParams(), dev)).not.toThrow();
+    expect(() => checkBuildQuery(new URLSearchParams([['t', 'vibemachine:deploy-1']]), dev)).not.toThrow();
+    expect(() =>
+      checkBuildQuery(
+        new URLSearchParams([
+          ['t', 'vibemachine:deploy-1'],
+          ['t', 'vibemachine:prod-1'],
+        ]),
+        dev,
+      ),
+    ).toThrow(/vibemachine:prod-1/);
+    // docker tag <image> vibemachine-run:dev-2 — never onto prod's tag.
+    expect(classifyDeploy('POST', '/images/sha256:abc/tag')).toEqual({ kind: 'image-tag', name: 'sha256:abc' });
+    expect(() => checkImageTag(new URLSearchParams({ repo: 'vibemachine-run', tag: 'dev-2' }), dev)).not.toThrow();
+    expect(() => checkImageTag(new URLSearchParams({ repo: 'vibemachine-run', tag: 'prod-2' }), dev)).toThrow(/prod-2/);
+    expect(() => checkImageTag(new URLSearchParams({ repo: 'vibemachine-run' }), dev)).toThrow(/latest/);
+    expect(() => checkImageRemove('vibemachine:deploy-1', dev)).not.toThrow();
+    expect(() => checkImageRemove('vibemachine:prod-1', dev)).toThrow(/prod-1/);
   });
 
   it('listings and events are filtered to the project label', () => {

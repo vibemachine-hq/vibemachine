@@ -41,6 +41,7 @@ import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard } from './settings/DiagnosticsSettings.js';
+import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
@@ -539,6 +540,7 @@ function NodeDetail() {
           <NodeChecksCard nodeId={n.id} />
           <DiskCard node={n} />
           <NodeImageCard node={n} />
+          <NodeDeployTargetsCard node={n} />
         </div>
         <section aria-label="Docker" className="flex min-w-0 flex-col gap-2 lg:col-start-1 lg:row-start-2">
           <h2 className="text-[15px] font-[650]">Docker</h2>

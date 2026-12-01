@@ -170,7 +170,35 @@ export class MergeService {
         await this.cleanupConflictBranches(fresh, repo, remote, branch);
       }
     }
+    this.publishIntegrated(fresh, out);
     return out;
+  }
+
+  /**
+   * `run.integrated` (VM-27): once per run or terminal after its merges, when at least one repo got new commits into
+   * its merge branch — the trigger for "deploy after merges" (one event however many repos were merged).
+   */
+  private publishIntegrated(run: Run, merges: readonly RepoMerge[]): void {
+    const landed = merges.filter((m) => m.result.status === 'fast_forward' || m.result.status === 'merged');
+    if (!landed.length) return;
+    const terminal = this.terminals.has(run.id);
+    this.opts.events?.publish({
+      type: 'run.integrated',
+      actor: 'system',
+      project_id: run.project_id,
+      ...(terminal ? {} : { run_id: run.id }),
+      summary: `${terminal ? 'terminal' : `${run.mode} run`} merged: ${landed.map((m) => `${m.repo} → ${m.base}`).join(', ')}`,
+      data: {
+        mode: terminal ? 'terminal' : run.mode,
+        repos: merges.map((m) => ({
+          repo: m.repo,
+          base: m.base,
+          status: m.result.status,
+          ...('sha' in m.result && m.result.sha ? { sha: m.result.sha } : {}),
+        })),
+        ...(terminal ? { terminal_id: run.id } : {}),
+      } as unknown as JsonObject,
+    });
   }
 
   /** The merge task for a conflicting branch (one per branch while open) and the project's merge rules. */

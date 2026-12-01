@@ -12,9 +12,10 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[], project: string | null = 'shop') {
+async function vibem(argv: string[], project: string | null = 'shop', stdin?: string) {
   const io = fakeIO({
     env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner, ...(project ? { VIBEM_PROJECT: project } : {}) },
+    ...(stdin !== undefined ? { stdin } : {}),
   });
   const code = await main(argv, io);
   return { code, out: io.stdout, err: io.stderr };
@@ -63,6 +64,135 @@ describe('vibem env / deploy', () => {
     expect((await vibem(['deployment', 'ls'])).out.join('\n')).toMatch(/prod\s+pending_approval/);
     expect((await vibem(['deploy', 'nope'])).code).toBe(2);
     expect((await vibem(['env', 'rm', 'prod'])).out).toEqual(['removed prod']);
+  });
+
+  it('deploy --branch/--tag/--commit/--deployment sends the source; the listing shows it (VM-255)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'src', name: 'Src' });
+    m.db.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name: 'app',
+      role: 'workspace',
+      remote: 'http://git/app.git',
+    } as never);
+    const run = (argv: string[]) => vibem([...argv, '-p', 'src'], null);
+    expect((await run(['env', 'add', 'live', '--command', 'x', '--gate', 'approval'])).code).toBe(0);
+    const sha = 'b'.repeat(40);
+    const deployed = await run(['deploy', 'live', '--commit', sha, '--json']);
+    expect(deployed.code, deployed.err.join('\n')).toBe(0);
+    const d = JSON.parse(deployed.out.join('\n')) as { id: string; source: unknown };
+    expect(d.source).toEqual({ commit: { app: sha } });
+    expect((await run(['deployment', 'ls'])).out.join('\n')).toMatch(/live\s+pending_approval\s+.*\scommit/);
+    expect((await run(['env', 'show', 'live'])).out.join('\n')).toMatch(
+      /last deployment:\s+pending_approval .*\(commit\)/,
+    );
+    // One kind at a time; malformed commits and unknown repos are refused.
+    expect((await run(['deploy', 'live', '--tag', 'v1', '--branch', 'main'])).code).toBe(2);
+    expect((await run(['deploy', 'live', '--commit', 'nothex'])).code).toBe(2);
+    const unknown = await run(['deploy', 'live', '--commit', `lib=${sha}`]);
+    expect(unknown.err.join('\n')).toMatch(/the project has no repo lib \(repos: app\)/);
+    // The previous deployment never checked out (still pending): nothing to re-deploy.
+    expect((await run(['deploy', 'live', '--deployment', d.id])).err.join('\n')).toMatch(/recorded no commits/);
+  });
+
+  it('rollback restores an earlier succeeded deployment; nothing earlier is a clear error (VM-256)', async () => {
+    m.db.repos.projects.create({ slug: 'rb', name: 'Rb' });
+    const run = (argv: string[]) => vibem([...argv, '-p', 'rb'], null);
+    expect((await run(['env', 'add', 'dev', '--command', 'x', '--gate', 'approval'])).code).toBe(0);
+    const env = m.db.repos.environments.list(m.db.repos.projects.resolve('rb')!.id)[0]!;
+    const none = await run(['rollback', 'dev']);
+    expect(none.code).not.toBe(0);
+    expect(none.err.join('\n')).toMatch(/dev has no earlier succeeded deployment to roll back to \(none\)/);
+    // Two succeeded deployments (as the job would leave them).
+    const done = [1, 2].map((i) => {
+      const d = m.db.repos.environments.createDeployment({
+        project_id: env.project_id,
+        environment_id: env.id,
+        environment: 'dev',
+        status: 'queued',
+        triggered_by: 'owner',
+      });
+      return m.db.repos.environments.updateDeployment(d.id, {
+        status: 'succeeded',
+        commits: { app: String(i).repeat(40) },
+        environment_version: 1,
+      })!;
+    });
+    const back = await run(['rollback', 'dev']);
+    expect(back.code, back.err.join('\n')).toBe(0);
+    expect(back.out[0]).toMatch(new RegExp(`rollback \\S+ to ${done[0]!.id} waits for approval`));
+    expect((await run(['deployment', 'ls'])).out.join('\n')).toMatch(new RegExp(`rollback:${done[0]!.id}`));
+    // Its versions by name.
+    expect((await run(['env', 'set', 'dev', '--url', 'http://dev.example'])).code).toBe(0);
+    const hist = await run(['history', 'environment', 'dev']);
+    expect(hist.code, hist.err.join('\n')).toBe(0);
+    expect(hist.out.join('\n')).toMatch(/2\s+update[\s\S]*1\s+create/);
+  });
+
+  it('--check-http/--check-command set node health checks; set keeps them unless replaced (VM-258)', async () => {
+    m.db.repos.projects.create({ slug: 'hc', name: 'Hc' });
+    const run = (argv: string[]) => vibem([...argv, '-p', 'hc'], null);
+    const add = await run([
+      'env',
+      'add',
+      'dev',
+      '--command',
+      'x',
+      '--check-http',
+      'http://127.0.0.1:3100/api/v1/health',
+      '--check-command',
+      'docker compose ps',
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    let show = (await run(['env', 'show', 'dev'])).out.join('\n');
+    expect(show).toMatch(
+      /health:\s+on the node: GET http:\/\/127.0.0.1:3100\/api\/v1\/health, on the node: `docker compose ps`/,
+    );
+    expect((await run(['env', 'set', 'dev', '--health', 'http://dev.lan/h'])).code).toBe(0);
+    show = (await run(['env', 'show', 'dev'])).out.join('\n');
+    expect(show).toMatch(/health:\s+http:\/\/dev.lan\/h → 200, on the node: GET/);
+    expect((await run(['env', 'set', 'dev', '--no-checks'])).code).toBe(0);
+    show = (await run(['env', 'show', 'dev'])).out.join('\n');
+    expect(show).toMatch(/health:\s+http:\/\/dev.lan\/h → 200$/m);
+  });
+
+  it('--var/--unset-var and environment-scoped secrets by name (VM-259)', async () => {
+    m.db.repos.projects.create({ slug: 'vars', name: 'Vars' });
+    const run = (argv: string[], stdin?: string) => vibem([...argv, '-p', 'vars'], null, stdin);
+    expect(
+      (await run(['env', 'add', 'prod', '--command', 'x', '--var', 'APP_MODE=prod', '--var', 'REGION=eu'])).code,
+    ).toBe(0);
+    expect((await run(['env', 'set', 'prod', '--var', 'REGION=us', '--unset-var', 'APP_MODE'])).code).toBe(0);
+    expect((await run(['env', 'add', 'bad', '--command', 'x', '--var', 'DOCKER_HOST=x'])).code).not.toBe(0);
+    const secret = await run(['secret', 'set', 'PROD_DB', '--env', 'prod'], 'prod-db-value\n');
+    expect(secret.code, secret.err.join('\n')).toBe(0);
+    const show = (await run(['env', 'show', 'prod'])).out.join('\n');
+    expect(show).toMatch(/vars:\s+REGION=us$/m);
+    expect(show).toMatch(/secrets:\s+PROD_DB$/m);
+    expect(show).not.toContain('prod-db-value');
+    expect((await run(['secret', 'set', 'X', '--env', 'nope'], 'v\n')).err.join('\n')).toMatch(/no environment nope/);
+  });
+
+  it('deployment record stores an external deployment; listed as external (VM-261)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'ext', name: 'Ext' });
+    m.db.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name: 'app',
+      role: 'workspace',
+      remote: 'http://git/app.git',
+    } as never);
+    const run = (argv: string[]) => vibem([...argv, '-p', 'ext'], null);
+    expect((await run(['env', 'add', 'prod', '--command', 'exit 1', '--gate', 'approval'])).code).toBe(0);
+    const sha = 'f'.repeat(40);
+    const rec = await run(['deployment', 'record', 'prod', '--commit', sha, '--artifact', 'vibemachine:prod-ffff']);
+    expect(rec.code, rec.err.join('\n')).toBe(0);
+    expect(rec.out[0]).toMatch(/^recorded \S+ \(prod, succeeded\)$/);
+    expect((await run(['deployment', 'ls'])).out.join('\n')).toMatch(
+      /prod\s+succeeded.*external:vibemachine:prod-ffff/,
+    );
+    expect((await run(['deployment', 'record', 'prod'])).code).toBe(2);
+    expect((await run(['deployment', 'record', 'prod', '--commit', sha, '--status', 'odd'])).code).toBe(2);
   });
 
   it('--target names a node deploy target; set changes or clears it and keeps the rest (VM-231)', async () => {

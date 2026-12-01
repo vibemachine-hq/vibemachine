@@ -176,12 +176,22 @@ describe('deploy targets from the hello (task VM-231)', () => {
       proto: PROTOCOL_VERSION,
       vibem_version: '0.4.0',
       arch: 'arm64',
-      capabilities: { providers: ['claude'], deploy_targets: ['dev', 'staging'] },
+      capabilities: {
+        providers: ['claude'],
+        deploy_targets: ['dev', 'staging'],
+        deploy_targets_refused: [{ name: 'prod', reason: 'an instance never deploys itself' }],
+      },
     });
     await flush();
     expect(svc.deployTargetsOf(node.id)).toEqual(['dev', 'staging']);
+    // With the refused entries for the node page and placement errors (VM-257).
+    expect(svc.deployTargetsInfo(node.id)).toEqual({
+      names: ['dev', 'staging'],
+      refused: [{ name: 'prod', reason: 'an instance never deploys itself' }],
+    });
     sock.close();
     expect(svc.deployTargetsOf(node.id)).toEqual([]);
+    expect(svc.deployTargetsInfo(node.id)).toBeNull();
     const old = new FakeSocket();
     svc.attach(node.id, old);
     old.emit({
@@ -192,7 +202,8 @@ describe('deploy targets from the hello (task VM-231)', () => {
       capabilities: { deploy_targets: ['dev'] },
     });
     await flush();
-    expect(svc.protocolOf(node.id)).toBe(30);
+    // Protocol 30 predates deploy targets; since 32 (VM-255) the master no longer even accepts it (N-1 only).
+    expect(svc.protocolOf(node.id)).toBeNull();
     expect(svc.deployTargetsOf(node.id)).toEqual([]);
   });
 });

@@ -6,6 +6,8 @@ import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
 
 const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook', 'script', 'deploy'] as const;
+/** Built-in rule templates (VM-27; `AUTOMATION_TEMPLATES` in @vibem/shared, kept here so the CLI loads no zod). */
+const AUTOMATION_TEMPLATES = ['deploy-dev'] as const;
 
 function actionText(a: AutomationAction): string {
   switch (a.kind) {
@@ -209,22 +211,52 @@ export const automationCommands: Command[] = [
   },
   {
     path: ['automation', 'add'],
-    summary: 'add a rule: --on <event> [--if path=value] --do <action> [action options]',
-    args: [{ name: 'name', required: true }],
+    summary:
+      'add a rule: --on <event> [--if path=value] --do <action> [action options], or --template deploy-dev [--env dev]',
+    args: [{ name: 'name', required: false }],
     write: true,
     options: {
       project: { type: 'string', value: '<slug>', description: 'project (default: a global rule)' },
       disabled: { type: 'boolean', description: 'create it disabled' },
+      template: {
+        type: 'string',
+        value: '<template>',
+        description: `a built-in rule: ${AUTOMATION_TEMPLATES.join('|')} (deploy-dev: deploy --env after every merge)`,
+      },
+      env: { type: 'string', value: '<environment>', description: 'deploy-dev: the environment (default dev)' },
       ...RULE_OPTIONS,
     },
     async run(ctx) {
+      const template = ctx.str('template');
+      const name = ctx.arg('name') as string | undefined;
+      if (template !== undefined) {
+        if (!(AUTOMATION_TEMPLATES as readonly string[]).includes(template)) {
+          throw new UsageError(`--template must be one of ${AUTOMATION_TEMPLATES.join('|')}`, ctx.command);
+        }
+        if (ctx.strs('on').length || ctx.str('do') !== undefined) {
+          throw new UsageError('--template sets the trigger and the action: no --on/--do with it', ctx.command);
+        }
+        const env = ctx.str('env');
+        const a = await ctx.call('createAutomationFromTemplate', {
+          body: {
+            template: template as (typeof AUTOMATION_TEMPLATES)[number],
+            project: ctx.project(),
+            ...(env ? { environment: env } : {}),
+            ...(name ? { name } : {}),
+            ...(ctx.flag('disabled') ? { enabled: false } : {}),
+          },
+        });
+        ctx.print(a, () => [`added ${a.id}  ${a.name}  (${whenText(a)} → ${actionText(a.then)})`]);
+        return;
+      }
+      if (!name) throw new UsageError('<name> is required (or use --template)', ctx.command);
       const events = ctx.strs('on');
       if (events.length === 0) throw new UsageError('--on is required (e.g. --on run.ended)', ctx.command);
       const cond = conditions(ctx);
       const project = ctx.str('project');
       const a = await ctx.call('createAutomation', {
         body: {
-          name: ctx.arg('name') as string,
+          name,
           ...(project ? { project } : {}),
           ...(ctx.flag('disabled') ? { enabled: false } : {}),
           when: { events, ...(cond ? { if: cond as never } : {}) },

@@ -4,8 +4,8 @@
  * containers, networks and volumes count as the target's when they carry its `com.docker.compose.project` label (a
  * network or volume also by its `<project>_` name, a volume also when the target lists it); listings and events are
  * filtered to that label; creates must belong to the project and stay within the target's ports, bind sources and
- * volumes. Images are shared: build (legacy, never on the host network), pull, inspect and tag; removal only for the
- * target's image repositories. No exec, no prune, no privileged/capabilities/devices/host namespaces.
+ * volumes. Images are shared: build (legacy, never on the host network), pull and inspect; tags written by a build or tag
+ * and removed only within the target's image tags (`image_repos`, VM-232). No exec, no prune, no privileged/capabilities/devices/host namespaces.
  * With the project's registry access (task VM-208) a deploy may also push images named `<prefix><image>:<tag>`
  * (`<registry>/<namespace>/<project>-…`); the node logs those pushes and pulls in itself.
  */
@@ -15,7 +15,10 @@ import type { DeployTarget } from './deploy-targets.js';
 export const COMPOSE_PROJECT_LABEL = 'com.docker.compose.project';
 
 export type DeployRoute =
-  Exclude<Route, { kind: 'exec' }> | { kind: 'image-remove'; name: string } | { kind: 'image-push'; name: string };
+  | Exclude<Route, { kind: 'exec' }>
+  | { kind: 'image-remove'; name: string }
+  | { kind: 'image-push'; name: string }
+  | { kind: 'image-tag'; name: string };
 
 /** Container sub-resources a deploy may use (compose up/down/logs/ps; no exec, attach or archive). */
 const DEPLOY_CONTAINER_ACTIONS = new Set([
@@ -40,6 +43,8 @@ export function classifyDeploy(method: string, path: string): DeployRoute {
     return { kind: 'image-remove', name: seg.slice(1).join('/') };
   if (seg[0] === 'images' && m === 'POST' && seg.length >= 3 && seg.at(-1) === 'push')
     return { kind: 'image-push', name: seg.slice(1, -1).join('/') };
+  if (seg[0] === 'images' && m === 'POST' && seg.length >= 3 && seg.at(-1) === 'tag')
+    return { kind: 'image-tag', name: seg.slice(1, -1).join('/') };
   const route = classify(m, path);
   if (route.kind === 'exec') throw new ProxyDenied(`${m} ${path}: exec is not allowed for deployments`);
   if (route.kind === 'container' && !DEPLOY_CONTAINER_ACTIONS.has(route.action)) {
@@ -217,18 +222,59 @@ export function checkVolumeCreate(body: Record<string, unknown>, t: DeployTarget
   }
 }
 
-/** Query of a legacy `POST /build`: never on the host network. */
-export function checkBuildQuery(q: URLSearchParams): void {
+/** Docker Hub's long form (`docker.io/library/x`, as the CLI sends `docker tag` targets) → the short one (`x`). */
+function shortRepo(repo: string): string {
+  return repo.replace(/^(?:docker\.io|index\.docker\.io)\//, '').replace(/^library\/(?=[^/]+$)/, '');
+}
+
+/** Splits an image reference into repository and tag (`latest` when it names none; null for ids and digests). */
+export function imageRefParts(ref: string): { repo: string; tag: string } | null {
+  if (!ref || ref.includes('@') || /^(sha256:)?[0-9a-f]{12,64}$/.test(ref)) return null;
+  const m = /^(.*?)(?::([^/:]+))?$/.exec(ref);
+  if (!m?.[1]) return null;
+  return { repo: shortRepo(m[1]), tag: m[2] ?? 'latest' };
+}
+
+/**
+ * Whether a deploy target may write (build `-t`, tag) or remove the tag `ref` (VM-232): its `image_repos` entries are
+ * a repository (every tag) or `<repository>:<tag prefix>*` (e.g. `vibemachine:deploy-*`, so dev never touches
+ * `vibemachine:prod-*`).
+ */
+export function imageTagAllowed(ref: string, t: DeployTarget): boolean {
+  const parts = imageRefParts(ref);
+  if (!parts) return false;
+  return t.imageRepos.some((entry) => {
+    const star = /^(.*):([^/:]*)\*$/.exec(entry);
+    if (!star) return shortRepo(entry) === parts.repo;
+    return shortRepo(star[1]!) === parts.repo && parts.tag.startsWith(star[2]!);
+  });
+}
+
+/** Query of a legacy `POST /build`: never on the host network; every `t` a tag of the target's image repositories. */
+export function checkBuildQuery(q: URLSearchParams, t: DeployTarget): void {
   const net = q.get('networkmode') ?? '';
   if (net && net !== 'default' && net !== 'bridge' && net !== 'none') {
     throw new ProxyDenied(`build networkmode ${net} is not allowed`);
+  }
+  for (const tag of q.getAll('t')) {
+    if (!imageTagAllowed(tag, t)) {
+      throw new ProxyDenied(`build tag ${tag} is not in deploy target ${t.name}'s image_repos`);
+    }
+  }
+}
+
+/** `POST /images/<ref>/tag?repo=…&tag=…`: the new tag must be one of the target's. */
+export function checkImageTag(q: URLSearchParams, t: DeployTarget): void {
+  const repo = q.get('repo') ?? '';
+  const ref = `${repo}:${q.get('tag') || 'latest'}`;
+  if (!repo || !imageTagAllowed(ref, t)) {
+    throw new ProxyDenied(`image tag ${ref} is not in deploy target ${t.name}'s image_repos`);
   }
 }
 
 /** `DELETE /images/<ref>`: a tag of one of the target's image repositories (not an id: ids reach every repo). */
 export function checkImageRemove(ref: string, t: DeployTarget): void {
-  const repo = ref.replace(/@.*$/, '').replace(/:[^/:]*$/, '');
-  if (!t.imageRepos.includes(repo) || !/:[^/:]+$/.test(ref)) {
+  if (!/:[^/:]+$/.test(ref) || !imageTagAllowed(ref, t)) {
     throw new ProxyDenied(`image remove: ${ref} is not a tag of deploy target ${t.name}'s image repositories`);
   }
 }

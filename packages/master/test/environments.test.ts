@@ -4,7 +4,15 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Deployment, Environment, InboxItem, Job, Node, NodeScriptRunMessage } from '@vibem/shared';
+import type {
+  Deployment,
+  Environment,
+  HealthCheckResult,
+  InboxItem,
+  Job,
+  Node,
+  NodeScriptRunMessage,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -178,56 +186,62 @@ describe('DeploymentService (task 160)', () => {
   });
 });
 
-describe('deploy targets (task VM-231)', () => {
-  const node = (id: string, name: string) => ({ id, name, status: 'ready' }) as Node;
-  /** DeploymentService over the real script runner and fake connected nodes with their hello's deploy targets. */
-  function targetHarness(nodes: { node: Node; proto: number; targets: string[] }[]) {
-    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
-    const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
-    const scripts = new AutomationScripts({
-      repos: db.repos,
-      nodes: {
-        connectedNodes: () => nodes.map((n) => n.node),
-        protocolOf: (id) => nodes.find((n) => n.node.id === id)?.proto ?? null,
-        deployTargetsOf: (id) => nodes.find((n) => n.node.id === id)?.targets ?? [],
-        runScript: (nodeId, script) => {
-          sent.push({ nodeId, script });
-          return Promise.resolve({
-            exit_code: 0,
-            output: 'deployed',
-            truncated: false,
-            timed_out: false,
-            oom: false,
-            duration_ms: 10,
-            commits: { app: 'abc' },
-          });
-        },
+const node = (id: string, name: string) => ({ id, name, status: 'ready' }) as Node;
+/** DeploymentService over the real script runner and fake connected nodes with their hello's deploy targets. */
+function targetHarness(
+  nodes: { node: Node; proto: number; targets: string[]; refused?: { name: string; reason: string }[] }[],
+) {
+  const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  const sent: { nodeId: string; script: NodeScriptRunMessage['script'] }[] = [];
+  const scripts = new AutomationScripts({
+    repos: db.repos,
+    nodes: {
+      connectedNodes: () => nodes.map((n) => n.node),
+      protocolOf: (id) => nodes.find((n) => n.node.id === id)?.proto ?? null,
+      deployTargetsOf: (id) => nodes.find((n) => n.node.id === id)?.targets ?? [],
+      deployTargetsInfo: (id) => {
+        const n = nodes.find((x) => x.node.id === id);
+        return n ? { names: n.targets, refused: n.refused ?? [] } : null;
       },
-    });
-    const failures: string[] = [];
-    let jobs = 0;
-    const service = new DeploymentService({
-      repos: db.repos,
-      jobs: {
-        enqueue: () => ({ job: { id: `01JJOB${String(++jobs).padStart(20, '0')}` } as Job, created: true }),
+      runScript: (nodeId, script) => {
+        sent.push({ nodeId, script });
+        return Promise.resolve({
+          exit_code: 0,
+          output: 'deployed',
+          truncated: false,
+          timed_out: false,
+          oom: false,
+          duration_ms: 10,
+          commits: { app: 'abc' },
+        });
       },
-      executor: scripts,
-      askApproval: () => 'item',
-      reportFailure: ({ context }) => failures.push(context),
-    });
-    const logs: string[] = [];
-    const run = (d: Deployment) =>
-      service.runner()({
-        job: { id: d.job_id } as Job,
-        params: { deployment_id: d.id },
-        attempt: 1,
-        signal: new AbortController().signal,
-        progress: () => undefined,
-        log: (l: string) => logs.push(l),
-      } as unknown as JobContext);
-    return { project, service, sent, failures, logs, run };
-  }
+    },
+  });
+  const failures: string[] = [];
+  let jobs = 0;
+  const service = new DeploymentService({
+    repos: db.repos,
+    jobs: {
+      enqueue: () => ({ job: { id: `01JJOB${String(++jobs).padStart(20, '0')}` } as Job, created: true }),
+    },
+    executor: scripts,
+    askApproval: () => 'item',
+    reportFailure: ({ context }) => failures.push(context),
+  });
+  const logs: string[] = [];
+  const run = (d: Deployment) =>
+    service.runner()({
+      job: { id: d.job_id } as Job,
+      params: { deployment_id: d.id },
+      attempt: 1,
+      signal: new AbortController().signal,
+      progress: () => undefined,
+      log: (l: string) => logs.push(l),
+    } as unknown as JobContext);
+  return { project, service, sent, failures, logs, run };
+}
 
+describe('deploy targets (task VM-231)', () => {
   it('a deployment to an environment with a target runs on the node that declares it; script.run carries it', async () => {
     const h = targetHarness([
       { node: node('01JNODEA000000000000000000', 'alpha'), proto: 31, targets: [] },
@@ -274,6 +288,26 @@ describe('deploy targets (task VM-231)', () => {
     expect(h.failures[0]).toContain('no connected node has the deploy target dev');
   });
 
+  it('a node that refused the target says why (VM-257)', async () => {
+    const h = targetHarness([
+      {
+        node: node('01JNODEA000000000000000000', 'master'),
+        proto: 32,
+        targets: ['dev'],
+        refused: [{ name: 'prod', reason: 'compose_project vibem-prod is the instance this node runs in' }],
+      },
+    ]);
+    const env = h.service.create(
+      'shop',
+      { name: 'prod', deploy: { kind: 'script', command: 'deploy', target: 'prod' } },
+      'owner',
+    );
+    await expect(h.run(h.service.deploy(env.id, 'owner'))).rejects.toThrow(
+      'no connected node has the deploy target prod (ready nodes: master: dev (refused prod: compose_project ' +
+        'vibem-prod is the instance this node runs in))',
+    );
+  });
+
   it('no ready node at all says so', async () => {
     const h = targetHarness([]);
     const env = h.service.create(
@@ -289,6 +323,394 @@ describe('deploy targets (task VM-231)', () => {
     const { DeployAction } = await import('@vibem/shared');
     expect(DeployAction.safeParse({ kind: 'script', command: 'x', target: 'Dev Box' }).success).toBe(false);
     expect(DeployAction.safeParse({ kind: 'script', command: 'x', target: 'dev-box' }).success).toBe(true);
+  });
+});
+
+describe('deploy a chosen source (VM-255)', () => {
+  const NODE = { node: node('01JNODEA000000000000000000', 'alpha'), proto: 32, targets: [] };
+  const SHA = 'a'.repeat(40);
+  function sourceHarness(nodes = [NODE]) {
+    const h = targetHarness(nodes);
+    for (const [name, role] of [
+      ['app', 'workspace'],
+      ['lib', 'code'],
+    ] as const) {
+      db.repos.repos.create({
+        provider_access: true,
+        project_id: h.project.id,
+        name,
+        role,
+        remote: `http://git/${name}.git`,
+      } as never);
+    }
+    const env = h.service.create('shop', { name: 'dev', deploy: { kind: 'script', command: 'deploy' } }, 'owner');
+    return { ...h, env };
+  }
+
+  it('each source kind reaches the node as its checkout; the deployment keeps its source', async () => {
+    const h = sourceHarness();
+    const cases: [Parameters<DeploymentService['deploy']>[2], NodeScriptRunMessage['script']['checkout']][] = [
+      [{ branch: 'release/1.2' }, { branch: 'release/1.2' }],
+      [{ tag: 'v1.2.0' }, { tag: 'v1.2.0' }],
+      [{ commit: { lib: SHA } }, { commits: { lib: SHA } }],
+    ];
+    for (const [source, checkout] of cases) {
+      const d = h.service.deploy(h.env.id, 'owner', source);
+      expect(d.source).toEqual(source);
+      await h.run(d);
+      expect(h.sent.at(-1)!.script.checkout).toEqual(checkout);
+      expect(h.service.deployment(d.id)).toMatchObject({ status: 'succeeded', source, commits: { app: 'abc' } });
+    }
+    expect(h.logs).toContain('source: tag v1.2.0 (repos without it: their merge branch)');
+    // A previous deployment: exactly the commits it recorded.
+    const prev = h.service.deployments('shop').at(-1)!;
+    const again = h.service.deploy(h.env.id, 'owner', { deployment: prev.id });
+    await h.run(again);
+    expect(h.sent.at(-1)!.script.checkout).toEqual({ commits: { app: 'abc' } });
+    // Without a source: the merge branch heads, no checkout on the wire, source null.
+    const plain = h.service.deploy(h.env.id, 'owner');
+    expect(plain.source).toBeNull();
+    await h.run(plain);
+    expect(h.sent.at(-1)!.script).not.toHaveProperty('checkout');
+  });
+
+  it('a source that cannot be deployed is refused before anything is queued or asked', () => {
+    const h = sourceHarness();
+    expect(() => h.service.deploy(h.env.id, 'owner', { commit: { nope: SHA } })).toThrow(
+      'the project has no repo nope (repos: app, lib)',
+    );
+    expect(() => h.service.deploy(h.env.id, 'owner', { deployment: '01JNOTADEPLOYMENT000000000' })).toThrow(
+      /deployment 01JNOTADEPLOYMENT000000000 not found in this project/,
+    );
+    // A deployment that never checked out (rejected, failed before the node) has no commits to re-deploy.
+    const gated = h.service.create(
+      'shop',
+      { name: 'prod', gate: 'approval', deploy: { kind: 'script', command: 'x' } },
+      'owner',
+    );
+    const pending = h.service.deploy(gated.id, 'owner');
+    expect(() => h.service.deploy(h.env.id, 'owner', { deployment: pending.id })).toThrow(
+      /recorded no commits: it never checked out/,
+    );
+    expect(h.service.deployments('shop').filter((d) => d.environment === 'dev')).toEqual([]);
+    expect(h.sent).toEqual([]);
+  });
+
+  it('a gated deployment says in the approval what it deploys', () => {
+    const asked: string[] = [];
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    db.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name: 'app',
+      role: 'workspace',
+      remote: 'http://git/app.git',
+    } as never);
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: '01JJOB00000000000000000001' } as Job, created: true }) },
+      askApproval: ({ context }) => {
+        asked.push(context);
+        return '01JITEM0000000000000000001';
+      },
+      reportFailure: () => undefined,
+    });
+    const env = service.create(
+      'shop',
+      { name: 'prod', gate: 'approval', deploy: { kind: 'script', command: 'x' } },
+      'owner',
+    );
+    service.deploy(env.id, 'owner', { commit: { app: SHA } });
+    expect(asked[0]).toContain(`Approve to deploy app at ${SHA.slice(0, 12)} (other repos: their merge branch)`);
+  });
+
+  it('a source needs a node of protocol 32 (an older one would deploy the heads)', async () => {
+    const h = sourceHarness([{ ...NODE, proto: 31 }]);
+    const d = h.service.deploy(h.env.id, 'owner', { tag: 'v1' });
+    await expect(h.run(d)).rejects.toThrow('no connected node can run deployments (needs a ready node of protocol 32)');
+    // Without a source the old node still deploys.
+    await h.run(h.service.deploy(h.env.id, 'owner'));
+    expect(h.sent).toHaveLength(1);
+  });
+
+  it('the API takes the source; the schema refuses mixed or malformed ones', async () => {
+    const { DeploySource } = await import('@vibem/shared');
+    expect(DeploySource.safeParse({ tag: 'prod-20261201-1200' }).success).toBe(true);
+    expect(DeploySource.safeParse({ tag: 'v1', branch: 'main' }).success).toBe(false);
+    expect(DeploySource.safeParse({ branch: '-x' }).success).toBe(false);
+    expect(DeploySource.safeParse({ branch: 'a/../b' }).success).toBe(false);
+    expect(DeploySource.safeParse({ commit: { app: 'xyz' } }).success).toBe(false);
+    expect(DeploySource.safeParse({ commit: {} }).success).toBe(false);
+  });
+});
+
+describe('rollback (VM-256)', () => {
+  function rollbackHarness() {
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const ran: { command: string; checkout?: unknown }[] = [];
+    let n = 0;
+    const asked: { title: string; context: string }[] = [];
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: `01JJOB${String(++n).padStart(20, '0')}` } as Job, created: true }) },
+      executor: {
+        execute: (_ctx, params) => {
+          ran.push({ command: params.command, ...(params.checkout ? { checkout: params.checkout } : {}) });
+          return Promise.resolve({ commits: { app: `${'c'.repeat(39)}${ran.length}` } });
+        },
+      },
+      askApproval: (a) => {
+        asked.push(a);
+        return '01JITEM0000000000000000001';
+      },
+      reportFailure: () => undefined,
+    });
+    const logs: string[] = [];
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: d.job_id } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: (l: string) => logs.push(l),
+      } as unknown as JobContext);
+    const env = service.create('shop', { name: 'dev', deploy: { kind: 'script', command: 'deploy v1' } }, 'owner');
+    return { project, service, ran, asked, logs, run, env };
+  }
+
+  it('restores the deployment before the current one: its commits with the environment version it ran with', async () => {
+    const h = rollbackHarness();
+    const first = h.service.deploy(h.env.id, 'owner');
+    await h.run(first);
+    h.service.patch(h.env.id, { deploy: { kind: 'script', command: 'deploy v2' } }, undefined, 'owner');
+    const second = h.service.deploy(h.env.id, 'owner');
+    await h.run(second);
+    expect(h.service.deployment(first.id).environment_version).toBe(1);
+    expect(h.service.deployment(second.id).environment_version).toBe(2);
+    const back = h.service.rollback(h.env.id, 'owner');
+    expect(back).toMatchObject({ rollback_of: first.id, source: { deployment: first.id }, environment_version: 1 });
+    await h.run(back);
+    expect(h.ran.at(-1)).toEqual({
+      command: 'deploy v1',
+      checkout: { commits: h.service.deployment(first.id).commits },
+    });
+    expect(h.service.deployment(back.id)).toMatchObject({ status: 'succeeded', environment_version: 1 });
+    expect(h.logs).toContain(`rollback to deployment ${first.id} with environment version 1`);
+    // The environment itself is unchanged; the history keeps both versions.
+    expect(h.service.get(h.env.id).deploy.command).toBe('deploy v2');
+    expect(db.repos.history.list('environment', h.env.id).map((r) => [r.version, r.op])).toEqual([
+      [2, 'update'],
+      [1, 'create'],
+    ]);
+    // Rolled back once, the default target is again the one before the newest succeeded (now: second).
+    expect(h.service.rollback(h.env.id, 'owner').rollback_of).toBe(second.id);
+  });
+
+  it('--to a succeeded deployment of the environment; refused otherwise, and with nothing earlier', async () => {
+    const h = rollbackHarness();
+    expect(() => h.service.rollback(h.env.id, 'owner')).toThrow(
+      'dev has no earlier succeeded deployment to roll back to (none)',
+    );
+    const first = h.service.deploy(h.env.id, 'owner');
+    await h.run(first);
+    expect(() => h.service.rollback(h.env.id, 'owner')).toThrow(/\(only the current one\)/);
+    const again = h.service.rollback(h.env.id, 'owner', first.id);
+    expect(again.rollback_of).toBe(first.id);
+    await h.run(again);
+    const other = h.service.create('shop', { name: 'prod', deploy: { kind: 'script', command: 'x' } }, 'owner');
+    expect(() => h.service.rollback(other.id, 'owner', first.id)).toThrow(
+      `deployment ${first.id} is not a deployment of prod`,
+    );
+    db.repos.environments.updateDeployment(again.id, { status: 'failed' });
+    expect(() => h.service.rollback(h.env.id, 'owner', again.id)).toThrow(/did not succeed \(failed\)/);
+  });
+
+  it('a target from before environment versions runs with the current settings and says so', async () => {
+    const h = rollbackHarness();
+    const old = h.service.deploy(h.env.id, 'owner');
+    await h.run(old);
+    db.repos.environments.updateDeployment(old.id, { environment_version: null });
+    await h.run(h.service.deploy(h.env.id, 'owner'));
+    const back = h.service.rollback(h.env.id, 'owner');
+    expect(back.environment_version).toBeNull();
+    await h.run(back);
+    expect(h.logs).toContain('the restored deployment recorded no environment version: current settings');
+  });
+
+  it('the gate applies: a gated environment asks first, naming what it restores', async () => {
+    const h = rollbackHarness();
+    const prod = h.service.create('shop', { name: 'prod', deploy: { kind: 'script', command: 'p' } }, 'owner');
+    for (let i = 0; i < 2; i++) await h.run(h.service.deploy(prod.id, 'owner'));
+    const target = h.service.deployments('shop').filter((d) => d.environment === 'prod')[1]!;
+    h.service.patch(prod.id, { gate: 'approval' }, undefined, 'owner');
+    const back = h.service.rollback(prod.id, 'controller:x');
+    expect(back.status).toBe('pending_approval');
+    expect(h.asked[0]!.title).toBe('Roll back shop in prod?');
+    expect(h.asked[0]!.context).toContain(
+      `Approve to roll back to deployment ${target.id}: its commits with environment version 1`,
+    );
+  });
+});
+
+describe('health checks on the node (VM-258)', () => {
+  function healthHarness(nodeHealth: HealthCheckResult[] | undefined, statuses: number[] = []) {
+    db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const sent: unknown[] = [];
+    let t = 0;
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: '01JJOB00000000000000000001' } as Job, created: true }) },
+      executor: {
+        execute: (_ctx, params) => {
+          sent.push(params.health_checks);
+          return Promise.resolve({ commits: { app: 'abc' }, ...(nodeHealth ? { health: nodeHealth } : {}) });
+        },
+      },
+      askApproval: () => 'item',
+      reportFailure: () => undefined,
+      fetch: (async () => new Response('', { status: statuses.shift() ?? 503 })) as typeof fetch,
+      now: () => t,
+      sleep: async (ms) => void (t += ms),
+    });
+    const logs: string[] = [];
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: 'J' } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: (l: string) => logs.push(l),
+      } as unknown as JobContext);
+    return { service, sent, logs, run };
+  }
+  const nodeCheck = (ok: boolean, detail: string): HealthCheckResult => ({
+    by: 'node',
+    kind: 'http',
+    target: 'http://127.0.0.1:3100/api/v1/health',
+    ok,
+    detail,
+    duration_ms: 12,
+  });
+  const checks = [{ kind: 'http' as const, url: 'http://127.0.0.1:3100/api/v1/health' }];
+
+  it('node checks travel with the job; their results and the master URL check are stored in order', async () => {
+    const h = healthHarness([nodeCheck(true, 'HTTP 200')], [200]);
+    const env = h.service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'x' }, health: { url: 'http://dev.lan/health', checks } },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    await h.run(d);
+    expect(h.sent).toEqual([checks]);
+    const done = h.service.deployment(d.id);
+    expect(done.status).toBe('succeeded');
+    expect(done.health.map((r) => [r.by, r.kind, r.target, r.ok, r.detail])).toEqual([
+      ['node', 'http', 'http://127.0.0.1:3100/api/v1/health', true, 'HTTP 200'],
+      ['master', 'http', 'http://dev.lan/health', true, 'HTTP 200'],
+    ]);
+    expect(h.logs).toContain('health (node) http http://127.0.0.1:3100/api/v1/health: ok — HTTP 200');
+  });
+
+  it('a failed node check fails the deployment (the master check is not run)', async () => {
+    const h = healthHarness([nodeCheck(false, 'no answer after 60 s')]);
+    const env = h.service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'x' }, health: { url: 'http://dev.lan/health', checks } },
+      'owner',
+    );
+    const d = h.service.deploy(env.id, 'owner');
+    await expect(h.run(d)).rejects.toThrow(
+      'health check on the node failed: http http://127.0.0.1:3100/api/v1/health: no answer after 60 s',
+    );
+    expect(h.service.deployment(d.id)).toMatchObject({ status: 'failed', health: [{ by: 'node', ok: false }] });
+  });
+
+  it('master URL check timeout is a stored result; a node that does not report its checks fails the deployment', async () => {
+    const m = healthHarness(undefined, [502]);
+    const env = m.service.create(
+      'shop',
+      {
+        name: 'web',
+        deploy: { kind: 'script', command: 'x' },
+        health: { url: 'http://web.lan/h', timeout_seconds: 4 },
+      },
+      'owner',
+    );
+    const d = m.service.deploy(env.id, 'owner');
+    await expect(m.run(d)).rejects.toThrow(/health check of http:\/\/web.lan\/h failed/);
+    expect(m.service.deployment(d.id).health).toEqual([
+      expect.objectContaining({ by: 'master', ok: false, detail: 'HTTP 503 (expected HTTP 200)' }),
+    ]);
+    const node = m.service.create(
+      'shop',
+      { name: 'old', deploy: { kind: 'script', command: 'x' }, health: { checks } },
+      'owner',
+    );
+    await expect(m.run(m.service.deploy(node.id, 'owner'))).rejects.toThrow(/did not report its health checks/);
+  });
+
+  it('a health check needs a url or node checks', async () => {
+    const { HealthCheck } = await import('@vibem/shared');
+    expect(HealthCheck.safeParse({}).success).toBe(false);
+    expect(HealthCheck.safeParse({ checks: [] }).success).toBe(false);
+    expect(HealthCheck.safeParse({ checks: [{ kind: 'command', command: 'curl -fs localhost' }] }).success).toBe(true);
+    expect(HealthCheck.safeParse({ checks: [{ kind: 'command', command: '' }] }).success).toBe(false);
+  });
+});
+
+describe('environment vars and secret scope (VM-259)', () => {
+  it('the job gets the environment (id, gate) and its vars; a rollback the vars of then', async () => {
+    db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const sent: unknown[] = [];
+    let n = 0;
+    const service = new DeploymentService({
+      repos: db.repos,
+      jobs: { enqueue: () => ({ job: { id: `01JJOB${String(++n).padStart(20, '0')}` } as Job, created: true }) },
+      executor: {
+        execute: (_ctx, params) => {
+          sent.push(params.environment);
+          return Promise.resolve({ commits: { app: `${'a'.repeat(39)}${n}` } });
+        },
+      },
+      askApproval: () => 'item',
+      reportFailure: () => undefined,
+    });
+    const run = (d: Deployment) =>
+      service.runner()({
+        job: { id: d.job_id } as Job,
+        params: { deployment_id: d.id },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: () => undefined,
+      } as unknown as JobContext);
+    const env = service.create(
+      'shop',
+      { name: 'dev', deploy: { kind: 'script', command: 'x' }, vars: { APP_MODE: 'one' } },
+      'owner',
+    );
+    expect(env.vars).toEqual({ APP_MODE: 'one' });
+    await run(service.deploy(env.id, 'owner'));
+    service.patch(env.id, { vars: { APP_MODE: 'two' } }, undefined, 'owner');
+    await run(service.deploy(env.id, 'owner'));
+    expect(sent).toEqual([
+      { id: env.id, gated: false, vars: { APP_MODE: 'one' } },
+      { id: env.id, gated: false, vars: { APP_MODE: 'two' } },
+    ]);
+    await run(service.rollback(env.id, 'owner'));
+    expect(sent.at(-1)).toEqual({ id: env.id, gated: false, vars: { APP_MODE: 'one' } });
+  });
+
+  it('reserved and malformed variable names are refused', async () => {
+    const { EnvironmentCreate } = await import('@vibem/shared');
+    const body = (vars: Record<string, string>) => ({ name: 'dev', deploy: { kind: 'script', command: 'x' }, vars });
+    expect(EnvironmentCreate.safeParse(body({ APP_MODE: 'x' })).success).toBe(true);
+    for (const bad of ['DOCKER_HOST', 'VIBEM_API', 'GIT_DIR', 'lower', '1X']) {
+      expect(EnvironmentCreate.safeParse(body({ [bad]: 'x' })).success, bad).toBe(false);
+    }
   });
 });
 
@@ -418,11 +840,26 @@ describe('environments API (task 160)', () => {
       version: 2,
     });
 
+    // Environments have entity history (VM-256): versions listed, a revert restores the URL as a new version.
+    const versions = (await api('GET', `/history?entity=environment&id=${env.id}`)).json().items as {
+      version: number;
+    }[];
+    expect(versions.map((v) => v.version)).toEqual([2, 1]);
+    const reverted = await api('POST', '/history/revert', { entity: 'environment', id: env.id, version: 1 });
+    expect(reverted.statusCode, reverted.body).toBe(200);
+    expect((await api('GET', `/projects/shop/environments`)).json().items[0]).toMatchObject({
+      url: 'https://shop.example',
+      version: 3,
+    });
+    // A malformed source is a 400 before anything is created (VM-255).
+    const bad = await api('POST', `/environments/${env.id}/deploy`, { source: { tag: 'v1', branch: 'main' } });
+    expect(bad.statusCode, bad.body).toBe(400);
     // A controller asks; the owner approves in the inbox; with no node the deployment fails visibly.
-    const asked = await api('POST', `/environments/${env.id}/deploy`, undefined, ctl);
+    const asked = await api('POST', `/environments/${env.id}/deploy`, { source: { tag: 'v1.0' } }, ctl);
     expect(asked.statusCode, asked.body).toBe(202);
     const d = asked.json() as Deployment;
     expect(d.status).toBe('pending_approval');
+    expect(d.source).toEqual({ tag: 'v1.0' });
     expect((await api('POST', `/environments/${env.id}/deploy`)).statusCode).toBe(409);
     const item = db.repos.inbox.get(d.inbox_item_id!)!;
     expect(item).toMatchObject({ type: 'approval', gate: DEPLOY_GATE, title: 'Deploy shop to prod?' });
@@ -439,6 +876,65 @@ describe('environments API (task 160)', () => {
     });
     expect((await api('DELETE', `/environments/${env.id}`)).statusCode).toBe(200);
     expect((await api('GET', `/deployments/${d.id}`)).statusCode).toBe(404);
+  });
+
+  it('records an external deployment without a job (VM-261); run and controller tokens are refused', async () => {
+    const project = db.repos.projects.get(db.repos.projects.resolve('shop')!.id)!;
+    db.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name: 'app',
+      role: 'workspace',
+      remote: 'http://git/app.git',
+    } as never);
+    const env = (
+      await api('POST', '/projects/shop/environments', {
+        name: 'prod',
+        gate: 'approval',
+        deploy: { kind: 'script', command: 'exit 1' },
+      })
+    ).json() as Environment;
+    const sha = 'd'.repeat(40);
+    const body = { commits: { app: sha }, status: 'succeeded', artifact: 'vibemachine:prod-dddddddddddd' };
+    const run = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    const tokens = new TokenService({ repos: db.repos });
+    const runToken = tokens.create({ scope: `run:${run.id}` }).secret;
+    expect((await api('POST', `/environments/${env.id}/deployments/record`, body, runToken)).statusCode).toBe(403);
+    expect((await api('POST', `/environments/${env.id}/deployments/record`, body, ctl)).statusCode).toBe(403);
+    const unknown = await api('POST', `/environments/${env.id}/deployments/record`, { ...body, commits: { lib: sha } });
+    expect(unknown.statusCode).toBe(400);
+    const res = await api('POST', `/environments/${env.id}/deployments/record`, {
+      ...body,
+      started_at: '2026-12-01T12:00:00.000Z',
+      ended_at: '2026-12-01T12:04:00.000Z',
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json()).toMatchObject({
+      status: 'succeeded',
+      source: { external: { artifact: 'vibemachine:prod-dddddddddddd' } },
+      commits: { app: sha },
+      job_id: null,
+      inbox_item_id: null,
+      started_at: '2026-12-01T12:00:00.000Z',
+      ended_at: '2026-12-01T12:04:00.000Z',
+      environment_version: 1,
+    });
+    // Nothing queued, nothing asked: no job, no approval item; a gated environment does not matter for a record.
+    expect(db.repos.jobs.list({ kind: 'deployment' })).toEqual([]);
+    expect(db.repos.inbox.list({ status: 'open' }).filter((i) => i.type === 'approval')).toEqual([]);
+    // A failed run is recorded with its error.
+    const failed = await api('POST', `/environments/${env.id}/deployments/record`, {
+      commits: { app: 'e'.repeat(40) },
+      status: 'failed',
+      error: 'smoke test failed',
+    });
+    expect(failed.json()).toMatchObject({ status: 'failed', error: 'smoke test failed' });
   });
 
   it('removing an environment closes its pending approval; approving it afterwards is 409 (task 434)', async () => {

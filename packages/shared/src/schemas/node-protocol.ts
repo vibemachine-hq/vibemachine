@@ -22,6 +22,7 @@ import { LINE_CONTROL_CHARS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid } from './c
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect } from './device.js';
+import { HealthCheckResult, NodeHealthCheck } from './environment.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from './run.js';
@@ -81,6 +82,14 @@ export const NodeHelloInfo = named(
          * deployment to an environment with `deploy.target` runs only on a node that lists it.
          */
         deploy_targets: z.array(z.string().max(64)).max(64).optional(),
+        /**
+         * Entries of `deploy-targets.json` the node refused, with why (VM-257): shown on the node page and in the
+         * error of a deployment whose target no node has. `*` = the whole file.
+         */
+        deploy_targets_refused: z
+          .array(z.object({ name: z.string().max(64), reason: z.string().max(500) }))
+          .max(64)
+          .optional(),
       })
       .optional(),
     /**
@@ -985,6 +994,14 @@ export const NodeRunStartMessage = z.object({
 });
 export type NodeRunStartMessage = z.infer<typeof NodeRunStartMessage>;
 
+/** `script.run.checkout` (protocol 32, VM-255). */
+export const ScriptCheckout = z.union([
+  z.strictObject({ branch: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/) }),
+  z.strictObject({ tag: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/) }),
+  z.strictObject({ commits: z.record(z.string().min(1).max(200), z.string().regex(/^[0-9a-f]{7,64}$/)) }),
+]);
+export type ScriptCheckout = z.infer<typeof ScriptCheckout>;
+
 /** Output a `script.run` result carries at most (the tail; task 356). */
 export const SCRIPT_OUTPUT_MAX_BYTES = 64 * 1024;
 
@@ -1016,6 +1033,19 @@ export const NodeScriptRunMessage = z.object({
      * profiles: the docker CLI and compose from `docker-client`). A node without the target refuses the script.
      */
     deploy_target: z.string().min(1).max(64).optional(),
+    /**
+     * What to check out instead of the merge branch heads (protocol 32, VM-255): a branch or tag (every repo that has
+     * it; the others stay at their merge branch, a warning in the output; none has it → the script fails), or commits
+     * per repo name (each must exist: the node fetches an unknown one by id once, then fails naming repo and commit).
+     */
+    checkout: ScriptCheckout.optional(),
+    /**
+     * Health checks to run after a successful command (protocol 32, VM-258): `http` from the node process, `command`
+     * in a container like the deploy's; results in `ScriptRunResult.health`. A failing check does not change the exit.
+     */
+    health_checks: z.array(NodeHealthCheck).max(10).optional(),
+    /** A deployment's environment variables (protocol 32, VM-259): container env below the deploy target's. */
+    env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(4000)).optional(),
   }),
 });
 export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;
@@ -1030,6 +1060,8 @@ export const ScriptRunResult = z.object({
   duration_ms: z.int().min(0),
   /** The commit each repo was checked out at (deployments record it, task 160). */
   commits: z.record(z.string(), z.string()).optional(),
+  /** Results of `health_checks` in their order (VM-258); absent when none were asked or the command failed. */
+  health: z.array(HealthCheckResult).optional(),
 });
 export type ScriptRunResult = z.infer<typeof ScriptRunResult>;
 

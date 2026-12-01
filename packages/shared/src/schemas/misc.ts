@@ -52,6 +52,11 @@ export const Secret = named(
     /** Project ids allowed to use the secret; empty = none (global use only by privileged jobs). */
     project_ids: z.array(Ulid),
     /**
+     * Environment ids (VM-259): non-empty = environment-scoped — delivered only to deployments of those environments
+     * (a gated one gets nothing else from the vault), never to runs or node env vars.
+     */
+    environment_ids: z.array(Ulid),
+    /**
      * `<kind>:<id>` of the user whose pasted value created this secret (inline secrets, task VM-65); null = created by
      * hand (`POST /secrets`). A new value pasted into the same field rotates this secret.
      */
@@ -72,6 +77,8 @@ export const SecretPut = named(
     value: z.string().min(1).max(SECRET_VALUE_MAX),
     /** Project ULIDs or slugs allowed to use it (stored as ULIDs). Kept on replace when omitted. */
     project_ids: z.array(NonEmptyString).optional(),
+    /** Environment ULIDs (VM-259): makes it environment-scoped. Kept on replace when omitted; `[]` clears it. */
+    environment_ids: z.array(Ulid).optional(),
   }),
 );
 export type SecretPut = z.input<typeof SecretPut>;
