@@ -758,8 +758,13 @@ entry instead (a secret may be stored after the setting). Names a layer already 
 when an entity of that name exists anywhere (project-scoped MCP servers, skills and secrets included).
 `GET /config/check` (`vibem config check`) lists dangling names of every layer. Built-in defaults name only built-in
 MCP servers and skills, never an account or a secret. Providers (an enum) and model ids (the provider's to accept)
-are not entity references. Deletes/renames of MCP servers, skills and secrets clearing every layer: VM-234; the
-Settings UI flagging them: VM-235.
+are not entity references. Renames follow in every layer (accounts VM-46, MCP servers/skills VM-104, secrets
+VM-105). Deleting an MCP server, a skill or a vault secret removes its name from every layer that names it
+(`config/cleanup.ts`, VM-234): lists lose it, a setting holding only it is cleared (the next layer or the default
+applies); a skill only where nothing else answers to its name (a built-in, or for a project skill a global one);
+the `mcp.deleted` / `skill.deleted` / `secret.deleted` event lists the layers (`data.config`), and every layer where
+a list became empty or a setting was cleared gets one low-urgency `health` item
+(`config-ref-cleared:<kind>:<name>:<layer>`). The Settings UI flagging dangling names: VM-235.
 
 **Setting metadata (task 546).** Every key's label, plain-English description, intent group (`SETTING_GROUPS`:
 agents, cadence, limits, safety, resources, tools, schedule, notifications, interface, retention, advanced), Basic vs

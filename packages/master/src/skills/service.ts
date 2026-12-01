@@ -23,6 +23,7 @@ import {
   type SkillScope,
   withSkillName,
 } from '@vibem/shared';
+import { clearDeletedRefs } from '../config/cleanup.js';
 import { renameInConfig, swapInModeLists } from '../config/rename-refs.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
@@ -33,7 +34,7 @@ import type { EventBus } from '../events/index.js';
 import { BUILTIN_SKILLS, GLOBAL_CONTROLLER_SKILLS, type BuiltinSkill } from './builtin.js';
 
 export interface SkillServiceDeps {
-  repos: Pick<Repositories, 'skills' | 'projects' | 'config'>;
+  repos: Pick<Repositories, 'skills' | 'projects' | 'config'> & Partial<Pick<Repositories, 'inbox'>>;
   events?: EventBus;
   /** Runs a rename and its config rewrite in one transaction (task VM-104). */
   transaction?: <T>(fn: () => T) => T;
@@ -250,9 +251,40 @@ export class SkillService {
 
   delete(id: string, grant: Grant | null, actor: string): { ok: true } {
     const row = this.writable(id, grant);
-    this.repos.skills.delete(id);
-    this.publish('skill.deleted', row, actor, `skill ${row.name} removed`);
-    return { ok: true };
+    return this.atomic(() => {
+      this.repos.skills.delete(id);
+      const config = this.clearFromConfig(row);
+      this.publish(
+        'skill.deleted',
+        row,
+        actor,
+        `skill ${row.name} removed${config.length ? ` (removed from skills lists in ${config.join(', ')})` : ''}`,
+        { config },
+      );
+      return { ok: true as const };
+    });
+  }
+
+  /**
+   * `skills.<mode>` lists lose a deleted skill's name where nothing else answers to it any more (task VM-234): a
+   * built-in of that name, or for a project skill a global one, still does — then nothing changes. A global skill
+   * leaves the global config and every project without its own skill of that name.
+   */
+  private clearFromConfig(row: SkillRow): string[] {
+    const inbox = this.repos.inbox;
+    if (!inbox || this.builtins.has(row.name)) return [];
+    const others = this.repos.skills.list().filter((r) => r.name === row.name && r.id !== row.id);
+    const deps = { repos: { ...this.repos, inbox }, events: this.deps.events };
+    if (row.project_id) {
+      if (others.some((r) => r.project_id === null)) return [];
+      return clearDeletedRefs(deps, 'skill', row.name, { global: false, projectIds: [row.project_id] }).changed;
+    }
+    const own = new Set(others.map((r) => r.project_id).filter((p): p is string => !!p));
+    const projectIds = this.repos.projects
+      .list()
+      .map((p) => p.id)
+      .filter((p) => !own.has(p));
+    return clearDeletedRefs(deps, 'skill', row.name, { global: true, projectIds }).changed;
   }
 
   private writable(id: string, grant: Grant | null): SkillRow {

@@ -45,6 +45,7 @@ import { HealthItems } from '../inbox/health.js';
 import type { JobRunner } from '../jobs/index.js';
 import { ownerKey, type InlineSecrets, type SecretVault } from '../secrets/index.js';
 import { parseMcpImport } from './import.js';
+import { clearDeletedRefs } from '../config/cleanup.js';
 import { renameInConfig, swapInModeLists } from '../config/rename-refs.js';
 import type { NodeMcpCheckResult } from '../nodes/service.js';
 
@@ -88,6 +89,7 @@ const CHECK_FIELDS = ['transport', 'command', 'args', 'url', 'env', 'headers', '
 
 export interface McpServiceDeps {
   repos: Pick<Repositories, 'mcpCatalog' | 'mcpChecks' | 'config' | 'projects' | 'nodes'> &
+    Partial<Pick<Repositories, 'inbox'>> &
     Partial<Pick<Repositories, 'inbox' | 'events' | 'secrets'>>;
   /** Send secrets for checks over plain ws:// too (`VIBEM_NODE_SECRETS_INSECURE`, task 214). */
   allowInsecureSecrets?: boolean;
@@ -326,7 +328,12 @@ export class McpService {
     const actor = opts.actor ?? 'owner';
     return this.atomic(() => {
       this.repos.mcpCatalog.delete(name);
-      this.audit('mcp.deleted', current, actor);
+      // Its name leaves every `mcp.<mode>` list (task VM-234); names are unique across scopes.
+      const config = this.repos.inbox
+        ? clearDeletedRefs({ repos: { ...this.repos, inbox: this.repos.inbox }, events: this.deps.events }, 'mcp', name)
+            .changed
+        : [];
+      this.audit('mcp.deleted', current, actor, config);
       const inline = this.deps.inline;
       const unused = inline ? inline.unused(mcpSecretRefs([current])).filter((n) => this.createdFor(n, name)) : [];
       const deleted = opts.deleteSecrets && unused.length ? inline!.deleteUnused(unused, actor) : [];
@@ -755,13 +762,15 @@ export class McpService {
     return scheme ? `${scheme[1]} {{secret:${secret}}}` : `{{secret:${secret}}}`;
   }
 
-  private audit(type: string, entry: McpServer, actor = 'owner'): void {
+  private audit(type: string, entry: McpServer, actor = 'owner', config?: string[]): void {
     this.deps.events?.publish({
       type,
       actor,
       ...(entry.project_id ? { project_id: entry.project_id } : {}),
-      summary: `${type.replace('mcp.', 'MCP server ')} ${entry.name}`,
-      data: { name: entry.name, scope: entry.scope, enabled: entry.enabled },
+      summary:
+        `${type.replace('mcp.', 'MCP server ')} ${entry.name}` +
+        `${config?.length ? ` (removed from mcp lists in ${config.join(', ')})` : ''}`,
+      data: { name: entry.name, scope: entry.scope, enabled: entry.enabled, ...(config ? { config } : {}) },
     });
   }
 }

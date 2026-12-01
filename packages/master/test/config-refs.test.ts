@@ -31,7 +31,7 @@ afterEach(async () => {
   mdb.close();
 });
 
-async function call(method: 'GET' | 'PATCH', url: string, payload?: object) {
+async function call(method: 'GET' | 'PATCH' | 'POST' | 'DELETE', url: string, payload?: object) {
   const res = await app.inject({
     method,
     url: `/api/v1${url}`,
@@ -92,5 +92,68 @@ describe('config references (task VM-124)', () => {
         { layer: 'alpha', project_id: project.id, path: 'skills.dev', kind: 'skill', names: ['gone-skill'] },
       ],
     });
+  });
+});
+
+describe('deleting an entity clears it from every layer (task VM-234)', () => {
+  const md = (name: string) => `---\nname: ${name}\ndescription: What ${name} does. Use when testing.\n---\n\nBody.\n`;
+  const health = () => mdb.repos.inbox.list({ status: 'open', type: 'health' });
+
+  it('an MCP server leaves every mcp list; the event lists the layers; an emptied list raises one item', async () => {
+    expect(
+      (await call('POST', '/mcp', { name: 'docs-search', transport: 'http', url: 'https://docs.example.com/mcp' }))
+        .status,
+    ).toBe(200);
+    expect((await call('PATCH', '/config', { mcp: { dev: ['context7', 'docs-search'] } })).status).toBe(200);
+    expect((await call('PATCH', `/projects/${project.id}/config`, { mcp: { test: ['docs-search'] } })).status).toBe(
+      200,
+    );
+    expect((await call('DELETE', '/mcp/docs-search')).status).toBe(200);
+    expect(mdb.repos.config.get()?.data).toMatchObject({ mcp: { dev: ['context7'] } });
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({ mcp: { test: [] } });
+    expect(mdb.repos.events.list({ type: 'mcp.deleted' })[0]).toMatchObject({
+      summary: 'MCP server deleted docs-search (removed from mcp lists in global, alpha)',
+      data: { name: 'docs-search', config: ['global', 'alpha'] },
+    });
+    expect(health().map((i) => i.title)).toEqual(['Settings lost mcp docs-search in alpha']);
+    expect((await call('GET', '/config/check')).body).toEqual({ dangling: [] });
+  });
+
+  it('a skill leaves the lists where nothing else answers to its name', async () => {
+    const global = (await call('POST', '/skills', { content: md('release-notes') })).body as { id: string };
+    const own = (await call('POST', '/skills', { project: 'alpha', content: md('release-notes') })).body as {
+      id: string;
+    };
+    const beta = mdb.repos.projects.create({ slug: 'beta', name: 'Beta' });
+    mdb.repos.config.put({ skills: { dev: ['vibem-protocol', 'release-notes'] } });
+    mdb.repos.projects.update(project.id, { config_overrides: { skills: { dev: ['release-notes'] } } });
+    mdb.repos.projects.update(beta.id, { config_overrides: { skills: { test: ['release-notes'] } } });
+    // The project's own copy goes: the global skill still answers there.
+    expect((await call('DELETE', `/skills/${own.id}`)).status).toBe(200);
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({ skills: { dev: ['release-notes'] } });
+    // The global one goes: every layer loses the name.
+    expect((await call('DELETE', `/skills/${global.id}`)).status).toBe(200);
+    expect(mdb.repos.config.get()?.data).toEqual({ skills: { dev: ['vibem-protocol'] } });
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({ skills: { dev: [] } });
+    expect(mdb.repos.projects.get(beta.id)?.config_overrides).toEqual({ skills: { test: [] } });
+    expect(mdb.repos.events.list({ type: 'skill.deleted' })[0]).toMatchObject({
+      data: { name: 'release-notes', config: ['global', 'alpha', 'beta'] },
+    });
+  });
+
+  it('a secret is cleared from the settings naming it (the default applies again)', async () => {
+    expect(
+      (await call('POST', '/secrets', { name: 'NTFY_TOKEN', value: 'tk_abcdefghijklmnopqrstuvwxyz' })).status,
+    ).toBe(201);
+    expect(
+      (await call('PATCH', '/config', { notifications: { ntfy: { token_secret: 'NTFY_TOKEN' } } })).body.warnings,
+    ).toBeUndefined();
+    expect((await call('DELETE', '/secrets/NTFY_TOKEN')).status).toBe(200);
+    expect(mdb.repos.config.get()?.data).toEqual({ notifications: { ntfy: {} } });
+    expect(mdb.repos.events.list({ type: 'secret.deleted' })[0]).toMatchObject({
+      summary: 'secret NTFY_TOKEN deleted (cleared in the settings of global)',
+      data: { name: 'NTFY_TOKEN', config: ['global'] },
+    });
+    expect(health().map((i) => i.title)).toEqual(['Settings lost secret NTFY_TOKEN']);
   });
 });

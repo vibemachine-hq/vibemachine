@@ -6,6 +6,7 @@ import type { EventBus } from '../events/bus.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { isDeployKeySecret } from '../git/ssh.js';
+import { clearDeletedRefs } from '../config/cleanup.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import { secretRenamedTo } from '../secrets/renamed.js';
 import type { SecretVault } from '../secrets/vault.js';
@@ -40,7 +41,7 @@ function refuseSystemSecret(name: string): void {
  */
 export function registerSecretRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'secrets' | 'events'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'secrets' | 'events' | 'config' | 'projects' | 'inbox'> },
   vault: SecretVault,
   events?: EventBus,
   inline?: InlineSecrets,
@@ -122,11 +123,13 @@ export function registerSecretRoutes(
           current ? `secret not found: ${params.name} was renamed to ${current}` : 'secret not found',
         );
       }
+      // Settings naming it are cleared (task VM-234): the next layer or the default applies.
+      const config = clearDeletedRefs({ repos: deps.repos, events }, 'secret', params.name).changed;
       events?.publish({
         type: 'secret.deleted',
         actor: actorOf(principal),
-        summary: `secret ${params.name} deleted`,
-        data: { name: params.name },
+        summary: `secret ${params.name} deleted${config.length ? ` (cleared in the settings of ${config.join(', ')})` : ''}`,
+        data: { name: params.name, config },
       });
       return { ok: true as const };
     });
