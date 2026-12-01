@@ -204,4 +204,43 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
     const failed = await setups.ensure('01PIT', { script: 'echo boom; exit 3\n', sha256: 'd'.repeat(64) }, rt, base);
     expect(failed).toMatchObject({ ran: true, ok: false, exitCode: 3, tail: 'boom' });
   }, 60_000);
+
+  it('the repo setup.sh runs as the run user and cannot escalate; the owner root setup runs as root (VM-35)', async () => {
+    const ws = join(root, 'ws-repo-setup');
+    mkdirSync(ws);
+    chmodSync(ws, 0o777);
+    const setups = new HostSetups(join(root, 'setup-state-35'));
+    const base = {
+      runId: 'it-setup35',
+      argv: ['true'],
+      env: {},
+      cwd: ws,
+      mounts: [{ source: ws, target: ws, readonly: false }],
+      user: `${uid}:${uid}`,
+      limits: { memoryMb: 64, cpus: 0.5, pids: 32 },
+    };
+    // Escalation attempts: sudo, su and a setuid binary all stay unprivileged (NoNewPrivileges), so `sh -e` fails.
+    const escalate = {
+      script:
+        'id -u\n(sudo -n id -u || echo no-sudo) 2>/dev/null\n(su -c "id -u" root </dev/null || echo no-su) 2>/dev/null\n' +
+        'sudo -n touch /root/vibem-it-escalated\n',
+      sha256: 'e'.repeat(64),
+    };
+    const repo = await setups.ensure('01PIT35', escalate, rt, base, 'repo');
+    expect(repo).toMatchObject({ ran: true, ok: false });
+    expect(repo.tail!.split('\n').slice(0, 3)).toEqual([uid, 'no-sudo', 'no-su']);
+    expect(spawnSync('test', ['-e', '/root/vibem-it-escalated']).status).not.toBe(0);
+    const rootSetup = await setups.ensure(
+      '01PIT35',
+      { script: 'id -u\npwd\n', sha256: 'f'.repeat(64) },
+      rt,
+      base,
+      'root',
+    );
+    expect(rootSetup).toMatchObject({ ran: true, ok: true });
+    expect(rootSetup.tail!.split('\n')).toEqual(['0', '/']);
+    expect((await setups.ensure('01POTHER', { script: 'id -u\n', sha256: 'f'.repeat(64) }, rt, base, 'root')).ran).toBe(
+      false,
+    );
+  }, 60_000);
 });
