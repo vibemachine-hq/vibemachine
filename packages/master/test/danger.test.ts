@@ -100,6 +100,7 @@ const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
   network: { network: { dev: { policy: 'none' } } },
   runtime: { runtime: { dev: 'host' } },
   run_as: { run_as: { dev: 'root' } },
+  host_setup: { host_setup: 'apt-get install -y jq' },
   docker_in_run: { docker_in_run: { enabled: true } },
   notifications: { notifications: { ntfy: { topic: 'attacker-reads-this' } } },
   'terminal.network': { terminal: { network: 'project' } },
