@@ -189,6 +189,7 @@ describe('node settings catalog (task VM-134)', () => {
       'max_runs_per_mode.controller': true,
       'max_runs_per_mode.chat': true,
       'max_runs_per_mode.terminal': true,
+    'max_runs_per_mode.research': true,
       thermal_policy: true,
       'disk.gc_threshold_pct': true,
       'disk.gc_target_pct': true,

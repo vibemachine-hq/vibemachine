@@ -14,6 +14,7 @@ import {
   Ulid,
   WorkMode,
   Version,
+  SCHEDULED_MODES,
 } from './common.js';
 import { listQuery, type FilterSpec } from '../api/list.js';
 import { InboxItem } from './inbox.js';
@@ -237,7 +238,7 @@ export type TaskListQuery = z.input<typeof TaskListQuery>;
 
 /** `GET /projects/:id/tasks/next?mode=` */
 /** `mode` defaults to the run's mode for run tokens (another mode → 403), else `dev`. */
-export const TaskNextQuery = z.object({ mode: z.enum(['dev', 'test', 'merge']).optional() });
+export const TaskNextQuery = z.object({ mode: z.enum(SCHEDULED_MODES).optional() });
 export type TaskNextQuery = z.input<typeof TaskNextQuery>;
 
 /** Task ref inside a bulk request: a ULID, a key, or a `ref` alias of an earlier/later create op. */

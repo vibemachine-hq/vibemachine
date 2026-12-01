@@ -18,7 +18,7 @@
  * `run.monitor {request_id, run_id}` (task 183) answered by `command.result` with a `RunMonitorSnapshot`.
  */
 import { z } from 'zod';
-import { LINE_CONTROL_CHARS, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
+import { LINE_CONTROL_CHARS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect } from './device.js';
@@ -691,7 +691,7 @@ export const NodeRunStartMessage = z.object({
     id: Ulid,
     project_id: Ulid,
     project_slug: z.string().min(1).max(64),
-    mode: z.enum(['dev', 'test', 'merge', 'controller', 'chat']),
+    mode: z.enum(RUN_MODES),
     provider: z.enum(['claude', 'codex']),
     model: z.string().min(1).max(200),
     effort: z.string().min(1).max(32),
