@@ -49,6 +49,8 @@ import { registerHistoryRoutes } from './api/history.js';
 import { registerDiagnosticsRoutes, registerDoctorRoutes } from './api/doctor.js';
 import {
   automationFailures,
+  environmentHealthFacts,
+  jobQueueFacts,
   checkGitProvider,
   DiagnosticsService,
   DoctorService,
@@ -1522,6 +1524,20 @@ export async function buildApp({
           outboxLag: () => app.outbox?.lag() ?? {},
           automationFailures: () =>
             automationFailures(db.repos.automations.list(), (id) => db.repos.automations.executions(id, 20)),
+          environmentHealth: () => {
+            const slugs = new Map(db.repos.projects.list().map((p) => [p.id, p.slug]));
+            const envs = [...slugs.keys()].flatMap((id) =>
+              db.repos.environments.list(id).map((e) => ({ ...e, project: slugs.get(id)! })),
+            );
+            return environmentHealthFacts(envs, (id) =>
+              db.repos.environments.deployments({ environment_id: id }).slice(0, 20),
+            );
+          },
+          jobQueue: () =>
+            jobQueueFacts(
+              [...db.repos.jobs.list({ status: 'queued' }), ...db.repos.jobs.list({ status: 'running' })],
+              now(),
+            ),
           // The preview host is built further down (with the database, like this service): looked up when it runs.
           previewDns: () =>
             previewHost

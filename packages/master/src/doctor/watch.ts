@@ -17,7 +17,18 @@ import { DOCTOR_CHECKS, runChecks, type DoctorCheckDef, type DoctorDeps } from '
 import { checkKey } from './service.js';
 
 /** Checks cheap enough for every tick (no full database scan, no DNS or tool probes). */
-export const WATCH_CHECK_IDS = ['disk', 'backups', 'node', 'account', 'git', 'outbox', 'automations'] as const;
+export const WATCH_CHECK_IDS = [
+  'disk',
+  'backups',
+  'node',
+  'account',
+  'git',
+  'outbox',
+  'automations',
+  // VM-164
+  'environment',
+  'jobs',
+] as const;
 export const WATCH_CHECKS: readonly DoctorCheckDef[] = DOCTOR_CHECKS.filter((c) =>
   (WATCH_CHECK_IDS as readonly string[]).includes(c.id),
 );

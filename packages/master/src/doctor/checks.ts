@@ -46,6 +46,23 @@ export interface DoctorDeps {
   ) => { finished_at: string; ok: number; failed: { name: string; error: string }[] } | null;
   /** Automations whose last executions failed. */
   automationFailures?: () => { name: string; failures: number; last_error: string | null }[];
+  /**
+   * Health URLs of deployed environments, probed (VM-164): `deploying` while a deployment is queued or running (the
+   * service may be restarting), else whether the URL answered the expected status.
+   */
+  environmentHealth?: () => Promise<EnvironmentHealthFact[]>;
+  /** The master's job queue (VM-164): runnable queued jobs with their age, and how many run now. */
+  jobQueue?: () => { queued: { id: string; kind: string; age_ms: number }[]; running: number };
+}
+
+export interface EnvironmentHealthFact {
+  id: string;
+  project: string;
+  name: string;
+  url: string;
+  state: 'ok' | 'bad' | 'deploying';
+  /** What answered (`HTTP 200`) or why it did not. */
+  detail: string;
 }
 
 type Result = Omit<DoctorCheck, 'scope' | 'node_id' | 'node_name'> &
@@ -71,6 +88,9 @@ export const SKEW_WARN_MS = 5_000;
 export const SKEW_FAIL_MS = 60_000;
 /** Newest backup older than this warns. */
 export const BACKUP_MAX_AGE_DAYS = 7;
+/** Runnable queued master jobs older than this with none running fail the jobs check; older than the second warn. */
+export const JOB_STUCK_MINUTES = 10;
+export const JOB_SLOW_MINUTES = 60;
 /** Outbox lag (events) that warns / fails. */
 export const OUTBOX_WARN = 1_000;
 export const OUTBOX_FAIL = 10_000;
@@ -424,6 +444,64 @@ const automations: DoctorCheckDef = {
   },
 };
 
+const environments: DoctorCheckDef = {
+  id: 'environment',
+  title: 'Environment health',
+  run: async ({ environmentHealth }) => {
+    if (!environmentHealth) return [];
+    return (await environmentHealth()).map((e) => {
+      const id = `environment.${e.id}`;
+      const title = `Environment ${e.project}/${e.name}`;
+      if (e.state === 'deploying') return ok(id, title, `a deployment is in progress (${e.url} not checked)`);
+      if (e.state === 'ok') return ok(id, title, `${e.url}: ${e.detail}`);
+      return bad(
+        'warn',
+        id,
+        title,
+        `${e.url}: ${e.detail}`,
+        `The deployed service does not answer its health check: look at it (\`vibem env show ${e.name} -p ${e.project}\`, ` +
+          `its last deployment's job log), redeploy or roll back (\`vibem rollback ${e.name} -p ${e.project}\`).`,
+      );
+    });
+  },
+};
+
+const jobs: DoctorCheckDef = {
+  id: 'jobs',
+  title: 'Job queue',
+  run: ({ jobQueue }) => {
+    if (!jobQueue) return [];
+    const { queued, running } = jobQueue();
+    if (!queued.length) return [ok('jobs', jobs.title, `nothing waiting, ${running} running`)];
+    const oldest = queued.reduce((a, b) => (b.age_ms > a.age_ms ? b : a));
+    const minutes = Math.round(oldest.age_ms / 60_000);
+    const detail = `${queued.length} queued, the oldest (${oldest.kind} ${oldest.id}) for ${minutes} min; ${running} running`;
+    if (running === 0 && oldest.age_ms >= JOB_STUCK_MINUTES * 60_000) {
+      return [
+        bad(
+          'fail',
+          'jobs',
+          jobs.title,
+          detail,
+          'Queued jobs do not start: the job runner is stuck. Check the master log for job errors and restart the master if it persists (`vibem job ls --status queued`).',
+        ),
+      ];
+    }
+    if (oldest.age_ms >= JOB_SLOW_MINUTES * 60_000) {
+      return [
+        bad(
+          'warn',
+          'jobs',
+          jobs.title,
+          detail,
+          'Long jobs hold the queue: see `vibem job ls --status running`; cancel one that hangs (`vibem job cancel <id>`).',
+        ),
+      ];
+    }
+    return [ok('jobs', jobs.title, detail)];
+  },
+};
+
 const preview: DoctorCheckDef = {
   id: 'preview_dns',
   title: 'Preview DNS',
@@ -489,6 +567,8 @@ export const DOCTOR_CHECKS: readonly DoctorCheckDef[] = [
   preview,
   outbox,
   automations,
+  environments,
+  jobs,
 ];
 
 /** Runs the checks; a throwing check becomes a `fail` with its error. */

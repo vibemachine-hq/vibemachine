@@ -53,9 +53,9 @@ const watch = (config: WatchConfig = WATCH_DEFAULTS) =>
 const open = () => db.repos.inbox.list({ status: 'open', type: 'health' });
 
 describe('HealthWatch (task VM-142)', () => {
-  it('watches only the cheap checks', () => {
+  it('watches only the cheap checks (environment health and the job queue since VM-164)', () => {
     expect(WATCH_CHECKS.map((c) => c.id).sort()).toEqual(
-      ['account', 'automations', 'backups', 'disk', 'git', 'node', 'outbox'].sort(),
+      ['account', 'automations', 'backups', 'disk', 'environment', 'git', 'jobs', 'node', 'outbox'].sort(),
     );
   });
 

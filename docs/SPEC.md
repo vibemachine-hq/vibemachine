@@ -2900,14 +2900,19 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   push) unless its urgency is `low` (then `inbox_question`).
   Older open items of the previous types are still found by their titles, so an upgrade makes no duplicates.
 - **Health watch** (task VM-142, part B): with the scheduler, the cheap checks — disk, backups, nodes (connection,
-  version, container runtime, clock), accounts, git providers, outbox lag, automations — run every
+  version, container runtime, clock), accounts, git providers, outbox lag, automations, environment health and the
+  job queue — run every
   `doctor.watch.tick_minutes` (default 2, 0 = off) and open / resolve health items within one tick, sharing the
   self-test's `doctor:` keys (one failure, one item). Flap damping: an item opens after `fail_after` (default 2) bad
   ticks in a row — fail = urgent, warn = normal, a warn turning into a fail becomes urgent — and resolves after
   `recover_after` (default 3) good ones; a check that no longer reports (node removed) counts as good. The expensive
   checks (database integrity, permissions, TLS, preview DNS, node tools) stay in the daily self-test, which no longer
-  resolves an item whose check still warns. Not yet watched: environment health URLs and a stuck job queue (no check
-  exists for them yet).
+  resolves an item whose check still warns. Environment health (VM-164, `environment.<id>`): the health URL of every
+  environment that has one and has succeeded at least once, GET with a 5 s timeout from the master; another status
+  or no answer warns (fix: look, redeploy or `vibem rollback`); an environment with a queued or running deployment is
+  not probed (ok, "deployment in progress"). Job queue (`jobs`): runnable queued master jobs (backoff elapsed; node
+  jobs wait for their node and do not count) older than 10 min with none running fail ("the job runner is stuck"),
+  older than 60 min while others run warn.
 - **Master-down watchdog** (task VM-144, part D): the inbox cannot announce the master's own outage, so nodes do it.
   After `welcome` (and on config or device changes, and every 10 min) the master sends each protocol-27 node
   `watchdog.config`: `notifications.watchdog {enabled (default on), after_minutes (default 3)}`, `ui_url` and the
