@@ -1188,7 +1188,21 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
-  // The seeded node speaks protocol 27: the action is disabled with the reason.
+  // The seeded heartbeat goes stale during a long suite (the card would say offline): a fresh one, protocol as set.
+  let proto = 27;
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      status: string;
+      last_heartbeat: { at: string; system: { vibem: { protocol: number } } };
+    };
+    n.status = 'ready';
+    n.last_heartbeat.at = new Date().toISOString();
+    n.last_heartbeat.system.vibem.protocol = proto;
+    await r.fulfill({ response: res, json: n });
+  });
+  // Protocol 27: the action is disabled with the reason.
   await page.goto(`${base()}/nodes/${id}`);
   await settle(page);
   const card = page.locator('section', { hasText: 'Node image' }).filter({ hasText: 'Build node image on' });
@@ -1199,19 +1213,8 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
   await check(page, w, info, 'node-image-disabled');
   await card.screenshot({ path: join(SHOTS, info.project.name, 'node-image-disabled-card.png') });
 
-  // A current node (protocol 30, fresh heartbeat): enabled; the master refuses (not connected, no build context).
-  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
-    if (r.request().method() !== 'GET') return r.fallback();
-    const res = await r.fetch();
-    const n = (await res.json()) as {
-      status: string;
-      last_heartbeat: { at: string; system: { vibem: { protocol: number } } };
-    };
-    n.status = 'ready';
-    n.last_heartbeat.at = new Date().toISOString();
-    n.last_heartbeat.system.vibem.protocol = 30;
-    await r.fulfill({ response: res, json: n });
-  });
+  // A current node (protocol 30): enabled; the master refuses (not connected, no build context).
+  proto = 30;
   await page.reload();
   await settle(page);
   const build = card.getByRole('button', { name: 'Build node image on pi5-master' });
