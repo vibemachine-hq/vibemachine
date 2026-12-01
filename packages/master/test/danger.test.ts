@@ -201,6 +201,41 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/projects/shop/config', { host_root_setup: null }, ctl)).status).toBe(403);
   });
 
+  it('allow_all opens parallel.* and the security keys, audited with the switch named; never controllers.*, host_root_setup or runs (VM-264)', async () => {
+    const lanes = { parallel: { max_lanes: 1 } };
+    // Off: parallel.* is the owner's (decision 57), and so are the security keys.
+    expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', SECURITY_PATCH.network!, globalCtl)).status).toBe(403);
+    // allow_security_changes alone does not open parallel.*.
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
+    expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
+    await danger({ switch: 'allow_security_changes', on: false });
+
+    const on = await danger({ switch: 'allow_all', on: true, password: PASSWORD, revert_after_minutes: 60 });
+    expect(on.status).toBe(200);
+    expect(on.body.active).toEqual([expect.objectContaining({ switch: 'allow_all', layer: 'global' })]);
+    expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
+    expect((await call('PATCH', '/config', SECURITY_PATCH.network!, globalCtl)).status).toBe(200);
+    // The global switch reaches the project layer too (it is part of the project's effective config).
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_lanes: 2 } }, ctl)).status).toBe(200);
+    const changed = mdb.repos.events.list({ type: 'config.changed' }).filter((e) => e.actor !== 'owner');
+    expect(changed.length).toBeGreaterThanOrEqual(3);
+    for (const e of changed) {
+      expect(e.summary).toMatch(/\(controller under allow_all\)$/);
+      expect(e.data).toMatchObject({ under_switch: 'allow_all' });
+    }
+    // Never: the switches themselves, the host root setup, run tokens.
+    expect((await call('PATCH', '/config', { controllers: { allow_all: false } }, globalCtl)).status).toBe(403);
+    expect((await danger({ switch: 'allow_all', on: false }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { host_root_setup: 'id' }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', lanes, runSecret)).status).toBe(403);
+
+    // Expired: closed again.
+    nowMs += 61 * 60_000;
+    expect((await call('PATCH', '/config', { parallel: { max_lanes: 3 } }, globalCtl)).status).toBe(403);
+    expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
+  });
+
   it('the sweep turns expired switches off and audits the auto-revert', async () => {
     await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, project: 'shop', revert_after_minutes: 1 });
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: 120 });

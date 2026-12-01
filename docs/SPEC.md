@@ -766,7 +766,7 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null }   # danger switches (decision 51, task 319): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* (never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -782,7 +782,7 @@ workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep 
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
-parallel: { max_lanes: 1 }   # §17.35 parallel lanes per project; 1 = one stream; owner-only, the danger switch does not open it (decision 57)
+parallel: { max_lanes: 1 }   # §17.35 parallel lanes per project; 1 = one stream; owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
@@ -2656,7 +2656,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   globs overlap when one's fixed directory part contains the other's (`src/a/**` and `src/b/**` are disjoint,
   `*.md` overlaps everything). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
   Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
-  `parallel.*` stays owner-only even with `controllers.allow_security_changes` on. Workshops have no lanes.
+  `parallel.*` stays owner-only even with `controllers.allow_security_changes` on; only `controllers.allow_all` (owner,
+  time-limited, VM-264) opens it to controllers. Workshops have no lanes.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
   of no open lane), together at most `parallel.max_lanes` dev runs; a lane run's `vibem next` only offers its lane's

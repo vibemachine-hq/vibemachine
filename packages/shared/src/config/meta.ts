@@ -777,6 +777,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: 'until turned off',
     },
+    'controllers.allow_all': {
+      label: 'Controllers may do everything',
+      description:
+        'Danger switch: lets controllers change every owner-only setting — parallel lanes and the security keys ' +
+        'included — except the danger switches themselves and the host root setup. Only turned on with your ' +
+        'password and auto-reverts.',
+      control: sw,
+      risk: 'dangerous',
+      effect: 'immediate',
+    },
+    'controllers.allow_all_until': {
+      label: 'Controllers may do everything until',
+      description:
+        'When the allow-everything danger switch turns itself off again. Empty = it stays on until you turn it off.',
+      control: { kind: 'datetime' },
+      risk: 'careful',
+      effect: 'immediate',
+      nullLabel: 'until turned off',
+    },
     ...guardEntries(),
     'guards.rate.*.per_minute': {
       label: 'Request rate ({1})',

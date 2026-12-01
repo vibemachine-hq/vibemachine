@@ -643,6 +643,12 @@ function build() {
       allow_approvals_until: z.iso.datetime({ offset: true }).nullable(),
       allow_security_changes: z.boolean(),
       allow_security_changes_until: z.iso.datetime({ offset: true }).nullable(),
+      /**
+       * Allow everything (task VM-264, owner 2026-12-01): controllers may change every owner-only config key —
+       * `parallel.*` and the security keys — but never `controllers.*` or `host_root_setup`.
+       */
+      allow_all: z.boolean(),
+      allow_all_until: z.iso.datetime({ offset: true }).nullable(),
     }),
     /** Git remotes (SPEC §17.33). */
     git: obj({
@@ -1066,6 +1072,8 @@ export const DEFAULT_CONFIG: Config = {
     allow_approvals_until: null,
     allow_security_changes: false,
     allow_security_changes_until: null,
+    allow_all: false,
+    allow_all_until: null,
   },
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },

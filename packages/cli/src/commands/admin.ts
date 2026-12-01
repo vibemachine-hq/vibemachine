@@ -282,7 +282,7 @@ const configScope = {
   project: projectOpt,
 } as const;
 
-const DANGER_SWITCH_NAMES = ['allow_approvals', 'allow_security_changes'] as const;
+const DANGER_SWITCH_NAMES = ['allow_approvals', 'allow_security_changes', 'allow_all'] as const;
 
 function dangerSwitchArg(ctx: Context): (typeof DANGER_SWITCH_NAMES)[number] {
   const sw = ctx.arg('switch') as string;
@@ -985,7 +985,7 @@ export const adminCommands: Command[] = [
   {
     path: ['config', 'danger', 'on'],
     summary:
-      'turn a danger switch on (allow_approvals | allow_security_changes); owner password on stdin; ' +
+      'turn a danger switch on (allow_approvals | allow_security_changes | allow_all); owner password on stdin; ' +
       'auto-reverts after --minutes (default 60) unless --until-off',
     args: [{ name: 'switch', required: true }],
     write: true,
@@ -1025,7 +1025,7 @@ export const adminCommands: Command[] = [
   },
   {
     path: ['config', 'danger', 'off'],
-    summary: 'turn a danger switch off (allow_approvals | allow_security_changes)',
+    summary: 'turn a danger switch off (allow_approvals | allow_security_changes | allow_all)',
     args: [{ name: 'switch', required: true }],
     write: true,
     options: configScope,

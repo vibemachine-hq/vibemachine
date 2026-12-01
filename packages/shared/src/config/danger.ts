@@ -1,11 +1,12 @@
 /**
  * Danger switches (decision 51, task 319): owner-only toggles that let controllers answer approvals of gated actions
- * (`controllers.allow_approvals`) or change the security keys (`controllers.allow_security_changes`). Default off;
+ * (`controllers.allow_approvals`), change the security keys (`controllers.allow_security_changes`) or every owner-only
+ * key — `parallel.*` included, the switches and `host_root_setup` never (`controllers.allow_all`, task VM-264). Default off;
  * a switch counts only while on and before its `*_until` auto-revert time.
  */
 import type { Config } from './schema.js';
 
-export const DANGER_SWITCHES = ['allow_approvals', 'allow_security_changes'] as const;
+export const DANGER_SWITCHES = ['allow_approvals', 'allow_security_changes', 'allow_all'] as const;
 export type DangerSwitch = (typeof DANGER_SWITCHES)[number];
 
 /** Config keys that only `allow_security_changes` opens to controllers (task 306). */
@@ -49,6 +50,7 @@ export const DANGER_WARNING =
 export const DANGER_BANNER: Record<DangerSwitch, string> = {
   allow_approvals: 'Controllers can approve gated actions',
   allow_security_changes: 'Controllers can change security settings',
+  allow_all: 'Controllers can change every owner-only setting',
 };
 
 /** Default auto-revert of a switch turned on (minutes). */

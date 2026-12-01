@@ -6,6 +6,7 @@
  * the reconnecting banner (task 179).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { DangerSwitch } from '@vibem/shared';
 import {
   Download,
   HeartPulse,
@@ -470,7 +471,7 @@ export function DangerBanner() {
     staleTime: 30_000,
   });
   const off = useMutation({
-    mutationFn: (a: { switch: 'allow_approvals' | 'allow_security_changes'; project_id: string | null }) =>
+    mutationFn: (a: { switch: DangerSwitch; project_id: string | null }) =>
       api.ops.setDangerSwitch({
         body: { switch: a.switch, on: false, ...(a.project_id ? { project: a.project_id } : {}) },
       }),

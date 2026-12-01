@@ -1692,3 +1692,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the fresh session is a start, not a resume, so it cannot loop. Chats have no refresh summary; the fresh chat is told
   that the previous one was lost rather than silently losing context. The node-side root cause (idle sessions' dirs
   reaped on restart) is VM-288.
+- **2026-12-01 — Danger switch `allow_all`: the owner may open `parallel.*` to controllers for a while (task VM-264,
+  part A VM-289).** Owner decision 2026-12-01 extends decisions 51 and 57: a third switch, `controllers.allow_all`, on
+  only with the owner password and auto-reverting like the others, lets controllers change every owner-only config key
+  — `parallel.*` and the security keys. Decision 57 otherwise stands: with the switch off only the owner sets
+  `parallel.*`. Never, even with it on: the switches themselves (`controllers.*`, no self-extension) and
+  `host_root_setup` (decision 66: it runs as root on the nodes; recorded as an assumption for the owner to confirm).
+  Runs never get it. Every config change a switch allowed names it in the audit (`(controller under allow_all)`,
+  `data.under_switch`), so the Activity shows what the controller did with it. Owner-only API routes and actions under
+  the switch follow in VM-290.

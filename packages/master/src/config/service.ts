@@ -165,26 +165,43 @@ function effectiveOf(layers: Layers): Config | null {
   }
 }
 
+/** Owner-only keys `allow_all` opens to controllers (task VM-264, owner 2026-12-01: decision 57 opened on request). */
+const ALLOW_ALL_PATHS = ['parallel'] as const;
+
 /**
- * Who may write which paths: controllers never touch `controllers.*` or `parallel.*`; the security keys (and lifting runtime-mapped
- * forbids) need the owner, or the switch `allow_security_changes` on in the layers being changed (`before`).
+ * Who may write which paths: controllers never touch `controllers.*` or `host_root_setup`; `parallel.*` needs the owner
+ * or `allow_all`; the security keys (and lifting runtime-mapped forbids) need the owner, or `allow_security_changes`
+ * or `allow_all` on in the layers being changed (`before`). Returns the switch a controller's change needed (for the
+ * audit), else null.
  */
-function checkOwnerOnly(paths: readonly string[], writer: ConfigWriter, layers: () => [Layers, Layers], nowMs: number) {
-  if (writer.owner) return;
-  const denied = paths.filter((p) => underAny(p, STRICT_OWNER_PATHS));
+function checkOwnerOnly(
+  paths: readonly string[],
+  writer: ConfigWriter,
+  layers: () => [Layers, Layers],
+  nowMs: number,
+): DangerSwitch | null {
+  if (writer.owner) return null;
   const [before, after] = layers();
   const was = effectiveOf(before);
-  const open = was !== null && dangerActive(was, 'allow_security_changes', nowMs);
-  if (!open) {
-    denied.push(...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS)));
-    if (paths.some((p) => underAny(p, ['prompt_builder']))) denied.push(...liftedRuntimeForbids(before, after));
-  }
+  const all = was !== null && dangerActive(was, 'allow_all', nowMs);
+  const security = was !== null && dangerActive(was, 'allow_security_changes', nowMs);
+  const strict = paths.filter((p) => underAny(p, STRICT_OWNER_PATHS));
+  const opened = paths.filter((p) => underAny(p, ALLOW_ALL_PATHS));
+  const guarded = [...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS))];
+  if (paths.some((p) => underAny(p, ['prompt_builder']))) guarded.push(...liftedRuntimeForbids(before, after));
+  const denied = [...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))), ...(security || all ? [] : guarded)];
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
       paths: denied,
     });
   }
+  if (opened.length > 0) return 'allow_all';
+  if (guarded.length > 0) return security ? 'allow_security_changes' : 'allow_all';
+  return null;
 }
+
+/** ` (controller under allow_all)` for the audit summary of a change a danger switch allowed. */
+const underSwitch = (sw: DangerSwitch | null) => (sw ? ` (controller under ${sw})` : '');
 
 /**
  * A plain config patch may only turn danger switches off (or clear them): turning one on or setting its auto-revert
@@ -340,7 +357,7 @@ export class ConfigService {
         global: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      checkOwnerOnly(
+      const under = checkOwnerOnly(
         paths,
         writer,
         () => [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
@@ -356,8 +373,13 @@ export class ConfigService {
           actor,
           summary:
             danger?.summary ??
-            `global config changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
-          data: { layer: 'global', paths, ...(danger ? { danger: danger.data } : {}) },
+            `global config changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}${underSwitch(under)}`,
+          data: {
+            layer: 'global',
+            paths,
+            ...(danger ? { danger: danger.data } : {}),
+            ...(under ? { under_switch: under } : {}),
+          },
         });
       }
       const doc = this.global(view);
@@ -404,7 +426,7 @@ export class ConfigService {
         project: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      checkOwnerOnly(
+      const under = checkOwnerOnly(
         paths,
         writer,
         () => [
@@ -428,8 +450,13 @@ export class ConfigService {
           actor,
           summary:
             danger?.summary ??
-            `config of ${project.name} changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}`,
-          data: { layer: 'project', paths, ...(danger ? { danger: danger.data } : {}) },
+            `config of ${project.name} changed: ${paths.slice(0, 10).join(', ')}${paths.length > 10 ? ', …' : ''}${underSwitch(under)}`,
+          data: {
+            layer: 'project',
+            paths,
+            ...(danger ? { danger: danger.data } : {}),
+            ...(under ? { under_switch: under } : {}),
+          },
         });
       }
       const doc = this.project(updated, view);

@@ -1,6 +1,6 @@
 /**
- * Danger switches card (decision 51, tasks 319, 70, 326): turn `controllers.allow_approvals` /
- * `allow_security_changes` on (re-entered owner password, auto-revert 1 h / 8 h / until off) or off, in the global
+ * Danger switches card (decision 51, tasks 319, 70, 326, VM-264): turn `controllers.allow_approvals` /
+ * `allow_security_changes` / `allow_all` on (re-entered owner password, auto-revert 1 h / 8 h / until off) or off, in the global
  * layer or a project's. The state comes from the layer's effective config; the shell's red banner shows active ones.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,11 +21,23 @@ const SWITCHES = [
     label: 'Controllers may change security settings',
     hint: 'gates, gate hooks, network, run_as, docker_in_run and the package policy.',
   },
-] as const;
+  {
+    key: 'allow_all',
+    label: 'Controllers may do everything',
+    hint: 'Every owner-only setting, parallel lanes and the security keys included — never these switches or the host root setup.',
+    warn: 'This is the widest switch: a controller could raise parallel lanes, open the network and lift the gates at once.',
+  },
+] as const satisfies readonly { key: string; label: string; hint: string; warn?: string }[];
 export type SwitchKey = (typeof SWITCHES)[number]['key'];
 
 const DURATIONS = ['60', '480', 'off'] as const;
 const DURATION_LABELS = { '60': '1 hour', '480': '8 hours', off: 'Until turned off' } as const;
+
+/** The extra warning of a switch, shown before the general one when it is turned on. */
+function warnOf(key: SwitchKey): string {
+  const s = SWITCHES.find((x) => x.key === key);
+  return s && 'warn' in s ? s.warn : '';
+}
 
 /** "on · 52 min left" / "on · 3 h 10 min left" / "on until turned off". */
 export function onLabel(until: string | null, now = Date.now()): string {
@@ -128,7 +140,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
         <TurnOnDialog
           label={SWITCHES.find((s) => s.key === turningOn)!.label}
           duration={DURATION_LABELS[dur]}
-          warning={danger.data?.warning ?? ''}
+          warning={[warnOf(turningOn), danger.data?.warning ?? ''].filter(Boolean).join(' ')}
           pending={toggle.isPending}
           error={toggle.error ? errorMessage(toggle.error) : null}
           onClose={() => {
