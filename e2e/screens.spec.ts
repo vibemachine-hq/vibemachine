@@ -1181,6 +1181,20 @@ test('node detail: Settings — every group, a knob dialog with an error, save a
   expect(w.problems).toEqual([]);
 });
 
+test('settings: the host setup script field — multi-line, dangerous, readable on phones (VM-33)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?setting=host_setup`);
+  await settle(page);
+  const row = page.locator('[data-setting="host_setup"]');
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('Host setup script');
+  await expect(row).toContainText('dangerous');
+  await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-host-setup.png') });
+  await check(page, w, info, 'settings-host-setup-page');
+});
+
 test('node detail: Settings → Mounts & env — empty, add dialogs with errors, filled, remove (VM-135)', async ({
   page,
 }, info) => {
