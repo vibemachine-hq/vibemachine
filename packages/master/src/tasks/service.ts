@@ -18,6 +18,7 @@ import {
   TASK_KEY_PATTERN,
   TASK_LOOKUP_MAX,
 } from '@vibem/shared';
+import { NO_BROWSER_PREFIX } from './browser-gate.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -724,7 +725,9 @@ export class TaskService {
       }) ?? task;
     const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
 
-    this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})`, {
+    // A verify without a browser check names its reason in the summary the Activity page shows (task VM-161).
+    const reason = note?.startsWith(NO_BROWSER_PREFIX) ? ` — ${note.slice(0, 200)}` : '';
+    this.publish('task.updated', updated, who, `${task.key}: ${from} → ${updated.status} (${action})${reason}`, {
       action,
       from,
       to: updated.status,

@@ -1622,3 +1622,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   start, so the owner could not talk to its controller (a new or refreshed session) or open a chat. Pause now refuses
   only work runs (dev/test/merge/research, manual or scheduled; 409 as before); interactive controller and chat
   sessions start in a paused project. Archived, done and trashed projects still refuse every start.
+- **2026-12-01 — A test run verifies a UI task only with a screenshot, or says why not (task VM-161).** A test run
+  verified UI tasks on unit/e2e results only and attached no screenshots, although the prompt asks for a browser
+  pass. `verify` by a test run now needs a `screenshot` artifact of that run linked to the task (409
+  `browser_check_missing`), or `no_browser` with a reason that goes into the task history and the run summary's
+  "UI checks" line. A UI task is one with a label ui/web/frontend/e2e, or one named by a dev commit whose
+  conventional-commit scope is one of these. The master keeps no file list per commit, and computing the merged diff
+  at verify time would need a node and a checkout, so the commit scope stands in for "the diff touches
+  packages/web". Projects with `browser_checks: never` and owner/controller verifications are not gated.

@@ -219,6 +219,7 @@ import {
   Task,
   TaskActionBody,
   TaskCancelBody,
+  TaskVerifyBody,
   TaskBulkRequest,
   TaskLookupQuery,
   TaskLookupResult,
@@ -898,7 +899,7 @@ export const routes = defineRoutes({
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
-    body: TaskActionBody,
+    body: TaskVerifyBody,
     response: Task,
   },
   completeTask: {

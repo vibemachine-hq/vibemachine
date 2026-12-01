@@ -370,6 +370,15 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
   a test run then verifies it; grandparents follow. A parent whose subtasks are all cancelled stays as it is.
   Splitting a task therefore needs no `depends_on` from the parent to its subtasks.
+- **Browser check of UI tasks** (task VM-161): while the project's `prompt_builder.test.browser_checks` is `always`
+  (default), a test run's `verify` of a UI task needs at least one `screenshot` artifact of that run linked to the
+  task, else 409 `browser_check_missing` `{task, ui}`. A UI task is one with a label `ui`, `web`, `frontend` or
+  `e2e`, or one named by a commit of a dev run of the project whose conventional-commit scope is one of these
+  (`feat(web): … (KEY)`); the master keeps no file lists of run commits. `no_browser: true` with a reason in `note`
+  lets the verify through; the history note reads `no browser check: <reason>`. The owner, controllers and
+  `browser_checks: never` are not gated. A test run's summary (its own or the generated one) gets a line
+  `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
+  rejected.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.

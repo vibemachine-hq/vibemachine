@@ -10,6 +10,7 @@ import type { EventBus } from '../events/index.js';
 import { HttpError } from '../errors.js';
 import type { MemoryService } from '../memory/service.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
+import { NO_BROWSER_PREFIX, uiReason } from '../tasks/browser-gate.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 /** Characters of agent output a generated summary/handoff quotes. */
@@ -18,7 +19,7 @@ const UNFINISHED = new Set<Task['status']>(['ready', 'in_progress', 'blocked']);
 
 export interface RunSummaryOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'memory' | 'events'> &
-    Partial<Pick<Repositories, 'inbox' | 'milestones'>>;
+    Partial<Pick<Repositories, 'inbox' | 'milestones' | 'artifacts'>>;
   memory: Pick<MemoryService, 'create'>;
   tasks: Pick<TaskService, 'handoff'>;
   /** The last transcript entries of a run (oldest first). */
@@ -119,6 +120,53 @@ export class RunSummaries {
   }
 
   /**
+   * The "UI checks" line of a test run (task VM-161): the tasks it verified or rejected, split into checked in a
+   * browser (a screenshot of the run linked to the task), skipped (verified with `no_browser`, with the reason) and
+   * not UI. Null for other modes and when the run settled no task.
+   */
+  uiChecksLine(run: Run): string | null {
+    if (run.mode !== 'test') return null;
+    const actor = `run:${run.id}`;
+    const settled = new Map<string, { action: string; note?: string }>();
+    for (const e of this.opts.repos.events.list({
+      project_id: run.project_id,
+      type: 'task.updated',
+      since: run.created_at,
+      limit: 2000,
+    })) {
+      const data = e.data as { task?: { id?: string }; action?: string; note?: string };
+      if (e.actor !== actor || !data.task?.id || (data.action !== 'verify' && data.action !== 'reject')) continue;
+      settled.set(data.task.id, { action: data.action, ...(data.note ? { note: data.note } : {}) });
+    }
+    if (settled.size === 0) return null;
+    const shots = new Set(
+      (this.opts.repos.artifacts?.list({ run_id: run.id }) ?? [])
+        .filter((a) => a.kind === 'screenshot')
+        .flatMap((a) => a.task_ids),
+    );
+    // The project's recent dev runs: their commit scopes mark UI tasks (`feat(web): … (KEY)`).
+    const devRuns = this.opts.repos.runs.list({ project_id: run.project_id, mode: 'dev', limit: 500 });
+    const checked: string[] = [];
+    const skipped: string[] = [];
+    const other: string[] = [];
+    for (const [id, act] of settled) {
+      const task = this.opts.repos.tasks.get(id);
+      if (!task) continue;
+      if (shots.has(id)) checked.push(task.key);
+      else if (act.note?.startsWith(NO_BROWSER_PREFIX)) {
+        skipped.push(`${task.key} (${oneLine(act.note.slice(NO_BROWSER_PREFIX.length), 120)})`);
+      } else if (uiReason(task, devRuns)) skipped.push(`${task.key} (no screenshot)`);
+      else other.push(task.key);
+    }
+    const parts = [
+      `in a browser ${checked.length ? checked.join(', ') : 'none'}`,
+      ...(skipped.length ? [`skipped ${skipped.join(', ')}`] : []),
+      ...(other.length ? [`not UI ${other.join(', ')}`] : []),
+    ];
+    return `**UI checks:** ${parts.join(' · ')}.`;
+  }
+
+  /**
    * Post-run check (task VM-245): a "Needs you" section in the run's own summary or in a handoff it wrote, while the
    * run filed no inbox item or request, becomes one `owner_task` inbox item (scripted, no LLM) linked to the run and
    * its tasks — a request never lives only in prose. Once per run.
@@ -204,12 +252,13 @@ export class RunSummaries {
     const output = this.lastOutput(run.id);
     const handoffs = this.enforceHandoffs(run, output);
     const laneWarning = this.laneWarning(run);
+    const uiChecks = this.uiChecksLine(run);
     const own = this.find(run);
     if (own) {
-      // The run's own summary gets the out-of-lane warning appended (SPEC §17.35, task 475).
-      if (laneWarning && !own.body.includes(laneWarning)) {
-        this.opts.repos.memory.update(own.id, { body: `${own.body}\n\n${laneWarning}` });
-      }
+      // The run's own summary gets the out-of-lane warning (SPEC §17.35, task 475) and a test run's UI checks line
+      // (task VM-161) appended.
+      const add = [laneWarning, uiChecks].filter((l): l is string => !!l && !own.body.includes(l));
+      if (add.length) this.opts.repos.memory.update(own.id, { body: [own.body, ...add].join('\n\n') });
       return { summary: null, handoffs };
     }
     if (run.mode === 'chat' && this.opts.repos.projects.get(run.project_id)?.kind === 'workshop') {
@@ -229,6 +278,7 @@ export class RunSummaries {
       `Commits: ${(run.commits ?? []).length}${repos.length ? ` (${repos.join(', ')})` : ''}.`,
       ...(keys.length ? [`Tasks: ${keys.join(', ')}.`] : []),
       ...(handoffs.length ? [`Handoffs written by VibeMachine: ${handoffs.join(', ')}.`] : []),
+      ...(uiChecks ? [uiChecks] : []),
       ...(laneWarning ? ['', laneWarning] : []),
       '',
       output ? `Last output of the agent:\n\n${output}` : 'The agent left no output.',

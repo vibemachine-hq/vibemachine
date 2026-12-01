@@ -335,6 +335,17 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 - Failed: \`vibem task reject <KEY> -m "<criterion, steps to reproduce, expected vs actual, evidence>"\`.
 - Attach evidence that is hard to describe: \`vibem artifact add <file> --task <KEY>\`.
 
+## UI tasks need a browser check
+- A UI task (label ui/web/frontend/e2e, or a dev commit \`feat(web): … (<KEY>)\`) is checked in a real browser
+  before you verify it (ui-testing skill), with at least one screenshot linked to it:
+  \`vibem artifact add <file> --kind screenshot --task <KEY>\`. Without one, \`verify\` answers 409
+  \`browser_check_missing\`.
+- Do the browser pass of the UI tasks before you declare the run done. When the time limit is close, leave the task in
+  review for the next test run rather than verifying it without a browser check.
+- Only when a browser check is impossible (no browser on the node, the page needs hardware) verify with
+  \`vibem task verify <KEY> --no-browser -m "<why>"\`. The reason goes into the task history and the run summary's
+  "UI checks" line, where the owner sees it.
+
 ## Bugs found on the way
 - One task per problem: \`vibem task add "<symptom, where>" --type bug --priority <n> -d "<steps, expected,
   actual, environment, evidence>"\`. Priority 0-1: data loss, security, crash, broken main flow; 2: wrong
@@ -344,7 +355,8 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 ## Rules
 - You may add or fix tests; product code changes go to dev runs as tasks.
 - Every container you start has a memory limit; tear test stacks down; stop servers and browsers you started.
-- Finish with \`vibem summary\`: suites (pass/fail counts), tasks verified/rejected, bugs filed.
+- Finish with \`vibem summary\`: suites (pass/fail counts), tasks verified/rejected, UI tasks checked in a browser
+  vs skipped (with reasons), bugs filed. VibeMachine appends a "UI checks" line too.
 `;
 
 /** Skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills). */
