@@ -2,7 +2,7 @@
 // answers on it, clipped so the queue fits the budget.
 import type { InboxItem, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { assembleContext, deadlineLine } from './context.js';
+import { assembleContext, deadlineLine, reposBlock } from './context.js';
 
 const task = (key: string, over: Partial<Task> = {}): Task =>
   ({
@@ -99,5 +99,28 @@ describe('run deadline in the run context (task VM-84)', () => {
     const ctx = assembleContext({ ...base, task: null, budgetTokens: 4000, deadline });
     expect(ctx.prompt).toContain('this run ends at 2026-11-30T15:33Z');
     expect(assembleContext({ ...base, task: null, budgetTokens: 4000 }).prompt).not.toContain('Time limit:');
+  });
+});
+
+describe('repos in the run context (task VM-153)', () => {
+  const repos = [
+    { name: 'workspace', path: '.', role: 'workspace', merge_to: 'main', readonly: false },
+    { name: 'internal', path: 'internal', role: 'code', merge_to: 'main', readonly: false },
+    { name: 'design-kit', path: 'ref/design-kit', role: 'reference', merge_to: 'main', readonly: false },
+    { name: 'vendored', path: 'vendor/lib/', role: 'code', merge_to: 'develop', readonly: true },
+  ];
+
+  it('says push URLs are dead by design and which repos the platform merges after the run', () => {
+    expect(reposBlock(repos)).toBe(
+      'Repos (their push URL is `vibem-push-denied://…` by design: never ask for push access, push_allow changes or ' +
+        'hand-applied bundles — the platform merges your branch):\n' +
+        "- workspace `.` (workspace): commit on this run's branch; merged into main after the run\n" +
+        "- internal `internal/` (code): commit on this run's branch; merged into main after the run\n" +
+        '- design-kit `ref/design-kit/` (reference): not merged — changes here are lost; file a task or ask instead\n' +
+        '- vendored `vendor/lib/` (code, read-only): not merged — changes here are lost; file a task or ask instead',
+    );
+    const ctx = assembleContext({ ...base, task: null, budgetTokens: 4000, repos });
+    expect(ctx.prompt).toContain("- internal `internal/` (code): commit on this run's branch; merged into main");
+    expect(assembleContext({ ...base, task: null, budgetTokens: 4000 }).prompt).not.toContain('Repos (');
   });
 });

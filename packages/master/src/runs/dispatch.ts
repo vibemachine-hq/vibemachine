@@ -988,6 +988,10 @@ export class NodeRunDispatcher implements RunDispatcher {
           }
         : {}),
       project,
+      // Where each repo is and whether the platform merges it after the run (task VM-153).
+      repos: repos.repos
+        .list(project.id)
+        .map((r) => ({ name: r.name, path: r.path, role: r.role, merge_to: r.merge_to, readonly: r.readonly })),
       harness,
       mergeRules: mergeRules ?? null,
       state: memory.find((m) => m.kind === 'state') ?? null,

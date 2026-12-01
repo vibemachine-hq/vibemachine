@@ -51,6 +51,11 @@ export interface ContextInput {
    */
   deadline?: { at: string; limit_minutes: number; min_minutes_for_new_task: number } | undefined;
   project: { name: string; slug: string; kind?: 'product' | 'workshop' };
+  /**
+   * The session's repos (task VM-153): listed in the run context with where they are and whether the platform merges
+   * their agent branch after the run (code/workspace repos) or not (reference and read-only repos).
+   */
+  repos?: readonly { name: string; path: string; role: string; merge_to: string; readonly: boolean }[];
   /** Body of the mode's harness prompt; null → a minimal built-in instruction. */
   harness: string | null;
   mergeRules?: string | null;
@@ -161,6 +166,28 @@ export function relevantMemory(memory: readonly Memory[], task: Task | null): Me
     .map((x) => x.m);
 }
 
+/**
+ * The run context's repo list (task VM-153): push URLs are dead by design (`vibem-push-denied://…`); the platform
+ * merges the agent branch of every code repo after the run, never a reference or read-only one.
+ */
+export function reposBlock(repos: NonNullable<ContextInput['repos']>): string {
+  const lines = repos.map((r) => {
+    const where = r.path === '.' || r.path === '' ? '.' : `${r.path.replace(/\/+$/, '')}/`;
+    const merged = !r.readonly && r.role !== 'reference';
+    return (
+      `- ${r.name} \`${where}\` (${r.role}${r.readonly ? ', read-only' : ''}): ` +
+      (merged
+        ? `commit on this run's branch; merged into ${r.merge_to} after the run`
+        : 'not merged — changes here are lost; file a task or ask instead')
+    );
+  });
+  return (
+    'Repos (their push URL is `vibem-push-denied://…` by design: never ask for push access, push_allow changes or ' +
+    'hand-applied bundles — the platform merges your branch):\n' +
+    lines.join('\n')
+  );
+}
+
 /** The run context's deadline line (task VM-84). */
 export function deadlineLine(d: NonNullable<ContextInput['deadline']>): string {
   const at = d.at.replace(/:\d\d(\.\d+)?Z$/, 'Z');
@@ -196,6 +223,7 @@ export function assembleContext(input: ContextInput): AssembledContext {
   const run =
     `## Run context\n${input.run.mode} run ${input.run.id} of project "${input.project.name}" (${input.project.slug}).` +
     (input.deadline ? `\n${deadlineLine(input.deadline)}` : '') +
+    (input.repos?.length ? `\n${reposBlock(input.repos)}` : '') +
     (input.project.kind === 'workshop' ? `\n${WORKSHOP_NOTE}` : '');
   add('run', run);
   left -= estimateTokens(run);

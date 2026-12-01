@@ -9,6 +9,7 @@ if [ -n "${VIBEM_TERMINAL_ID:-}" ]; then
   echo "vibem: commit your work on the terminal branch; the node pushes it when the terminal ends." >&2
   exit 128
 fi
-echo "vibem: pushing '${repo:-this repo}' is not allowed in this run (not in push_allow, or read-only)." >&2
-echo "vibem: commit your work on the session branch; the node pushes vibem/* branches after the run." >&2
+# Runs (task VM-153): the dead push URL is by design — the platform merges the run branch, nobody needs to grant a push.
+echo "vibem: pushing '${repo:-this repo}' is not allowed in this run (vibem-push-denied, by design)." >&2
+echo "vibem: commit on this run's branch; the platform pushes and merges it after the run (reference/read-only repos are not merged). Do not ask for push access." >&2
 exit 128

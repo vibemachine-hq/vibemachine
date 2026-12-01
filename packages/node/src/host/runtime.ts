@@ -120,8 +120,8 @@ export const HOST_BIN = '/vibem/bin';
 export const PUSH_DENIED_HELPER = `#!/bin/sh
 repo=\${2#vibem-push-denied://}
 repo=\${repo%%/*}
-echo "vibem: pushing '\${repo:-this repo}' is not allowed in this run (not in push_allow, or read-only)." >&2
-echo "vibem: commit your work on the session branch; the node pushes vibem/* branches after the run." >&2
+echo "vibem: pushing '\${repo:-this repo}' is not allowed in this run (vibem-push-denied, by design)." >&2
+echo "vibem: commit on this run's branch; the platform pushes and merges it after the run (reference/read-only repos are not merged). Do not ask for push access." >&2
 exit 128
 `;
 

@@ -156,6 +156,8 @@ describe('WorkspaceManager (tasks 35, 154)', () => {
     const readable = await runGit(p.dir, { ...p.env, PATH: `${helperDir}:${process.env.PATH}` }, 'push');
     expect(readable.code).toBe(1);
     expect(readable.out).toContain("vibem: pushing 'workspace' is not allowed in this run");
+    // …and the right next step: commit on the branch, the platform merges it (task VM-153).
+    expect(readable.out).toContain("commit on this run's branch; the platform pushes and merges it after the run");
     // In a workspace terminal it names the terminal (task 499).
     const fromTerminal = await runGit(
       p.dir,

@@ -77,7 +77,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `io.vibemachine.versions`; the default user is `vibem` (uid 1000), workdir `/workspace`, but the node starts runs
   as **its own uid:gid** (owner of the session repos; the entrypoint gives an unknown uid a passwd entry via
   nss_wrapper and a writable `HOME`, task 207); a push to a repo outside `push_allow` ends in the image's
-  `git-remote-vibem-push-denied` helper with a readable message; one Chromium — the one the node's `playwright` tool
+  `git-remote-vibem-push-denied` helper with a readable message (task VM-153: no push from runs by design — commit on
+  the run's branch, the platform pushes and merges it after the run; reference/read-only repos are not merged; the
+  run prompt says so and lists the session's repos with role, path, `merge_to` and whether they are merged); one Chromium — the one the node's `playwright` tool
   downloaded, reached through the image's `/usr/local/bin/chromium` wrapper — serves Playwright and both browser MCPs
   (no Google Chrome on arm64).
 - `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
