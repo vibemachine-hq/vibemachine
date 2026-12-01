@@ -237,10 +237,13 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     });
     await watchdog.load();
     watchdog.start();
+    // Node deploy targets (task VM-231): the hello advertises their names.
+    const targets = await caps.deployTargets.load().catch(() => undefined);
+    if (targets?.targets.size) log(`deploy targets: ${caps.deployTargets.names().join(', ')}`);
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,
-      hello: () => ({ ...nodeHello(), active_runs: caps.runs.activeRuns() }),
+      hello: () => nodeHello({ active_runs: caps.runs.activeRuns() }, caps.deployTargets.names()),
       heartbeat: () => metrics.collect(),
       onAccountsChanged: () => metrics.invalidateAccounts(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),

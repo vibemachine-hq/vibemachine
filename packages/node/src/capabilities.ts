@@ -22,6 +22,7 @@ import { FileBrowser } from './files.js';
 import type { NodeAgentOptions } from './agent.js';
 import { containerLogFollower, dockerActions, type DockerActionHandler } from './docker/actions.js';
 import { DockerEngine } from './docker/engine.js';
+import { DeployTargetSource, ownComposeProject } from './docker/deploy-targets.js';
 import { collectInventory } from './docker/inventory.js';
 import { dockerTunnelResolver } from './docker/tunnel-target.js';
 import { containerNixRunner, NixManager, type NixRunner } from './nix.js';
@@ -97,6 +98,11 @@ export type NodeCapabilityOptions = Required<
   runs: RunExecutor;
   /** Nix packages (protocol 11, task 297). */
   packages: NonNullable<NodeAgentOptions['packages']>;
+  /**
+   * Node deploy targets (task VM-231): `await deployTargets.load()` before the agent starts; the hello lists
+   * `deployTargets.names()` as `capabilities.deploy_targets`.
+   */
+  deployTargets: DeployTargetSource;
 };
 
 /** Names of the capabilities in {@link NodeCapabilityOptions} (for tests that compare nodes). */
@@ -124,6 +130,7 @@ export const NODE_CAPABILITIES = [
   'allowInsecureSecrets',
   'runs',
   'packages',
+  'deployTargets',
 ] as const;
 
 export interface NodeCapabilitiesInput {
@@ -207,6 +214,25 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         })
       : undefined);
   const hostRunUser = hostMode?.enabled ? hostMode.user : undefined;
+  const dockerRuntime = input.runtime === undefined || input.runtime instanceof DockerRuntime;
+  // Deploy targets (task VM-231): the owner's file in the data dir; the instance the node runs in is never one.
+  const deployTargets = new DeployTargetSource({
+    dataDir: input.dataDir.root,
+    ...(dockerRuntime
+      ? {
+          ownProject: () =>
+            ownComposeProject((id) =>
+              engine(5000)
+                .json<{ Config?: { Labels?: Record<string, string> } }>(
+                  'GET',
+                  `/containers/${encodeURIComponent(id)}/json`,
+                )
+                .then((c) => c.Config?.Labels ?? {}),
+            ),
+        }
+      : {}),
+    ...(input.log ? { log: input.log } : {}),
+  });
   const runs = new RunExecutor({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
     ...(hostRuntime
@@ -225,9 +251,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
     // Docker-in-run (task 97): only with the Docker runtime, through the daemon socket the node itself uses.
-    ...(input.runtime === undefined || input.runtime instanceof DockerRuntime
-      ? { dockerInRun: { daemonSocket: engine(1000).socketPath } }
-      : {}),
+    ...(dockerRuntime ? { dockerInRun: { daemonSocket: engine(1000).socketPath } } : {}),
+    deployTargets,
     // Open workspace terminals survive a node restart as bookkeeping (task 498).
     terminalStateDir: input.dataDir.path('terminals'),
     // Live runs' checkouts survive a node restart as bookkeeping: their work is salvaged (task VM-155).
@@ -436,6 +461,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     accountProbe: (probe, secrets) => probeAccount(probe, secrets, probeOpts),
     setupToken,
     allowInsecureSecrets: /^(?:1|true|yes)$/i.test(input.env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? ''),
+    deployTargets,
   };
 }
 

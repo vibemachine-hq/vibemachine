@@ -2,7 +2,13 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEPLOY_TARGETS_FILE, loadDeployTargets, ownComposeProject, parseDeployTargets } from './deploy-targets.js';
+import {
+  DEPLOY_TARGETS_FILE,
+  DeployTargetSource,
+  loadDeployTargets,
+  ownComposeProject,
+  parseDeployTargets,
+} from './deploy-targets.js';
 
 const dev = {
   compose_project: 'vibem-dev',
@@ -73,5 +79,34 @@ describe('node deploy targets (VM-230)', () => {
     expect(await ownComposeProject(inspect, 'abc123')).toBe('vibem-prod');
     expect(await ownComposeProject(inspect, 'other')).toBeUndefined();
     expect(await ownComposeProject(inspect, undefined)).toBeUndefined();
+  });
+});
+
+describe('DeployTargetSource (VM-231)', () => {
+  it('names the loaded targets for the hello, re-reads the file per deployment and logs refused entries', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-dt-'));
+    try {
+      const logs: string[] = [];
+      const source = new DeployTargetSource({
+        dataDir: dir,
+        ownProject: () => Promise.resolve('vibem-prod'),
+        log: (m) => logs.push(m),
+      });
+      expect(source.names()).toEqual([]);
+      const write = (targets: unknown) => writeFileSync(join(dir, DEPLOY_TARGETS_FILE), JSON.stringify({ targets }));
+      write({ staging: { ...dev, compose_project: 'vibem-staging' }, dev, prod: { compose_project: 'vibem-prod' } });
+      await source.load();
+      expect(source.names()).toEqual(['dev', 'staging']);
+      expect(logs).toEqual([
+        'deploy target prod refused: compose_project vibem-prod is the instance this node runs in: an instance never deploys itself',
+      ]);
+      // An edit applies to the next deployment without a restart.
+      write({ dev: { ...dev, ports: [3100, 3101] } });
+      expect((await source.get('dev'))?.ports).toEqual([3100, 3101]);
+      expect(await source.get('staging')).toBeUndefined();
+      expect(source.names()).toEqual(['dev']);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

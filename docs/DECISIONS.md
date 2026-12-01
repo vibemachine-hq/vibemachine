@@ -1715,3 +1715,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `docker.io` would bring the daemon too. A plain-HTTP registry is the daemon's decision (`insecure-registries`), so
   VibeMachine only names it: verdict `insecure_registry`, a note under an `http://` URL in Settings › Registry and a
   hint in the join script.
+- **2026-12-01 — Environments run on node deploy targets; the node advertises them in its hello (task VM-231).**
+  Placement by target needs the master to know which node declares which target, but the targets file is the owner's
+  on the node and must stay there (VM-230: no master can widen a target). So the node only *names* its targets in the
+  hello (`capabilities.deploy_targets`, protocol 31) and re-reads the file for every deployment, refusing a target it
+  no longer declares; the master stores nothing (an offline or older node simply has none). The deploy container
+  needs the docker CLI and compose, which the run image does not ship: instead of a bigger run image it gets the
+  project's run tools like a workspace terminal (Nix profiles), so `docker-client` in the project's packages provides
+  both, pinned like every other Nix package. `vibem env set` now keeps deploy fields that are not given (before, a new
+  `--command` dropped timeout and memory), so `--target` can change alone.

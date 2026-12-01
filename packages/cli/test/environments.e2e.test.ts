@@ -65,6 +65,43 @@ describe('vibem env / deploy', () => {
     expect((await vibem(['env', 'rm', 'prod'])).out).toEqual(['removed prod']);
   });
 
+  it('--target names a node deploy target; set changes or clears it and keeps the rest (VM-231)', async () => {
+    m.db.repos.projects.create({ slug: 'deck', name: 'Deck' });
+    const run = (argv: string[]) => vibem([...argv, '-p', 'deck'], null);
+    const add = await run([
+      'env',
+      'add',
+      'dev',
+      '--command',
+      'docker compose up -d',
+      '--target',
+      'dev',
+      '--timeout',
+      '20',
+    ]);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect((await run(['env', 'ls'])).out.join('\n')).toMatch(/dev\s+target dev\s+docker compose up -d/);
+    expect((await run(['env', 'show', 'dev'])).out.join('\n')).toMatch(/target:\s+dev/);
+    expect((await run(['env', 'set', 'dev', '--target', 'staging'])).code).toBe(0);
+    const env = m.db.repos.environments.getByName(m.db.repos.projects.resolve('deck')!.id, 'dev')!;
+    expect(env.deploy).toEqual({
+      kind: 'script',
+      command: 'docker compose up -d',
+      timeout_minutes: 20,
+      target: 'staging',
+    });
+    expect((await run(['env', 'set', 'dev', '--target', ''])).code).toBe(0);
+    expect(m.db.repos.environments.get(env.id)!.deploy).toEqual({
+      kind: 'script',
+      command: 'docker compose up -d',
+      timeout_minutes: 20,
+    });
+    expect((await run(['env', 'show', 'dev'])).out.join('\n')).toMatch(/target:\s+— \(any node, no Docker\)/);
+    // An invalid name is the API's 400.
+    expect((await run(['env', 'set', 'dev', '--target', 'Dev Box'])).code).not.toBe(0);
+    expect((await run(['env', 'rm', 'dev'])).code).toBe(0);
+  });
+
   it('every env/deploy/controller command takes -p/--project without $VIBEM_PROJECT (task 408)', async () => {
     m.db.repos.projects.create({ slug: 'cafe', name: 'Cafe' });
     const run = (argv: string[]) => vibem(argv, null);

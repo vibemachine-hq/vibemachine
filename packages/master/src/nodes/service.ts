@@ -168,6 +168,8 @@ interface Connection {
   channel: NodeChannelInfo;
   /** Tunnel streams over this connection (protocol 5, task 158). */
   tunnel: TunnelClient;
+  /** Node deploy targets from `hello.capabilities.deploy_targets` (protocol 31, task VM-231). */
+  deployTargets: string[];
 }
 
 /** First protocol with `docker.action` (task 233). */
@@ -178,6 +180,8 @@ export const SECRETS_PROTOCOL = 5;
 export const RUNS_PROTOCOL = 7;
 /** First protocol with `script.run` (automation scripts, task 356). */
 export const SCRIPT_PROTOCOL = 17;
+/** First protocol with node deploy targets (`hello.capabilities.deploy_targets`, `script.run.deploy_target`; VM-231). */
+export const DEPLOY_TARGET_PROTOCOL = 31;
 /** Time a node gets beyond a script's own timeout: checkout before, the stop grace after. */
 export const SCRIPT_SLACK_MS = 5 * 60_000;
 /** The node accepts a run once it validated it (the session itself reports later). */
@@ -1259,6 +1263,15 @@ export class NodeService {
     this.connectionFor(nodeId, minProto, what);
   }
 
+  /**
+   * Deploy targets a connected node declared in its hello (task VM-231); empty for an offline node or one before
+   * protocol 31.
+   */
+  deployTargetsOf(nodeId: string): string[] {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted && conn.proto >= DEPLOY_TARGET_PROTOCOL ? [...conn.deployTargets] : [];
+  }
+
   /** Protocol of a connected, greeted node; null when it is not connected. */
   protocolOf(nodeId: string): number | null {
     const conn = this.connections.get(nodeId);
@@ -1585,6 +1598,7 @@ export class NodeService {
       pending: new Map(),
       channel,
       tunnel: new TunnelClient((msg) => this.send(socket, msg)),
+      deployTargets: [],
     };
     conn.helloTimer = setTimeout(() => {
       if (!conn.greeted) socket.close(NODE_WS_CLOSE.helloTimeout, 'no hello');
@@ -1754,6 +1768,7 @@ export class NodeService {
     }
     conn.greeted = true;
     conn.proto = hello.proto;
+    conn.deployTargets = hello.capabilities?.deploy_targets ?? [];
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
     if (hello.arch !== node.arch) patch.arch = hello.arch;

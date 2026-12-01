@@ -140,3 +140,40 @@ export async function ownComposeProject(
   const labels = await inspect(hostname).catch(() => null);
   return labels?.['com.docker.compose.project'] || undefined;
 }
+
+/**
+ * The node's deploy targets as the node uses them (task VM-231): loaded at start (the hello advertises the names) and
+ * again for every deployment, so an edited file applies to the next deployment; the hello lists the new names after
+ * the next reconnect (or restart).
+ */
+export class DeployTargetSource {
+  private last: DeployTargets = { targets: new Map(), refused: [] };
+
+  constructor(
+    private readonly opts: {
+      dataDir: string;
+      /** The compose project of the instance the node runs in (refused as a target). */
+      ownProject?: () => Promise<string | undefined>;
+      log?: (msg: string) => void;
+    },
+  ) {}
+
+  /** Reads the file again; logs refused entries. */
+  async load(): Promise<DeployTargets> {
+    const own = await this.opts.ownProject?.().catch(() => undefined);
+    const loaded = await loadDeployTargets(this.opts.dataDir, own);
+    for (const r of loaded.refused) this.opts.log?.(`deploy target ${r.name} refused: ${r.reason}`);
+    this.last = loaded;
+    return loaded;
+  }
+
+  /** Names of the targets of the last load (for the hello). */
+  names(): string[] {
+    return [...this.last.targets.keys()].sort();
+  }
+
+  /** A target, read fresh from the file. */
+  async get(name: string): Promise<DeployTarget | undefined> {
+    return (await this.load()).targets.get(name);
+  }
+}

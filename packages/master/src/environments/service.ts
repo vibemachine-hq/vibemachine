@@ -35,7 +35,7 @@ const ACTIVE: Deployment['status'][] = ['pending_approval', 'queued', 'running']
 export interface DeployExecutor {
   execute(
     ctx: JobContext,
-    params: { project_id: string; command: string; timeout_s: number; memory_mb: number },
+    params: { project_id: string; command: string; timeout_s: number; memory_mb: number; deploy_target?: string },
     /** What runs, for error messages (task 431). */
     what?: string,
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }>;
@@ -244,7 +244,8 @@ export class DeploymentService {
         title: `Deploy ${project.slug} to ${env.name}?`,
         context:
           `${actor} asks to deploy ${project.slug} to the gated environment \`${env.name}\`` +
-          `${env.url ? ` (${env.url})` : ''}: \`${env.deploy.command}\` in a fresh checkout of the project's repos. ` +
+          `${env.url ? ` (${env.url})` : ''}: \`${env.deploy.command}\` in a fresh checkout of the project's repos` +
+          `${env.deploy.target ? ` on a node with deploy target \`${env.deploy.target}\`` : ''}. ` +
           `Approve to deploy what is on the repos' merge branches when you approve; reject to cancel. ` +
           `(deployment ${d.id})`,
       });
@@ -318,6 +319,8 @@ export class DeploymentService {
             command: env.deploy.command,
             timeout_s: (env.deploy.timeout_minutes ?? DEFAULT_TIMEOUT_MINUTES) * 60,
             memory_mb: env.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
+            // A node deploy target (task VM-231): only a node that declares it runs the deployment.
+            ...(env.deploy.target ? { deploy_target: env.deploy.target } : {}),
           },
           'deployments',
         );

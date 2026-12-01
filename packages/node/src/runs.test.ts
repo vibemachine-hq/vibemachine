@@ -2233,6 +2233,88 @@ describe('automation scripts (task 356)', () => {
     expect(res.timed_out).toBe(true);
   });
 
+  it('a deploy target (VM-231): the scoped proxy is the docker.sock of the container and is gone after it', async () => {
+    const target = {
+      name: 'dev',
+      composeProject: 'vibem-dev',
+      ports: [3100],
+      binds: [],
+      volumes: [],
+      imageRepos: ['vibemachine'],
+      env: { VIBEM_DEV_HEALTH_URL: 'http://10.0.1.5:3100/api/v1/health', DOCKER_HOST: 'tcp://elsewhere:2375' },
+    };
+    const asked: string[] = [];
+    const sessionDir = join(tmp, 'sessions', SCRIPT);
+    const deploying = new RunExecutor({
+      ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve(void prepared.push(input)).then(() => ({
+            sessionId: input.sessionId,
+            dir: join(tmp, 'sessions', input.sessionId, 'ws'),
+            metaDir: join(tmp, 'sessions', input.sessionId, 'meta'),
+            mounts: [],
+            user: '1000:1000',
+            repos: [],
+            env: {},
+          })),
+      },
+      dockerInRun: { daemonSocket: join(tmp, 'no-daemon.sock') },
+      deployTargets: {
+        get: (name) => {
+          asked.push(name);
+          return Promise.resolve(name === 'dev' ? target : undefined);
+        },
+      },
+    });
+    deploying.attach(channel);
+    const socket = join(sessionDir, 'docker.sock');
+    let socketWhileRunning = false;
+    const start = runtime.start.bind(runtime);
+    runtime.start = (spec) => {
+      socketWhileRunning = existsSync(socket);
+      return start(spec);
+    };
+    runtime.script({ output: ['up'], exitCode: 0 });
+    const res = await deploying.script(spec({ deploy_target: 'dev', command: 'docker compose up -d' }));
+    expect(res).toMatchObject({ exit_code: 0, output: 'up' });
+    expect(asked).toEqual(['dev']);
+    const started = runtime.started[0]!;
+    expect(started.mounts).toContainEqual({ source: socket, target: '/var/run/docker.sock', readonly: false });
+    // The target's env, but the socket stays the proxy's.
+    expect(started.env).toMatchObject({
+      DOCKER_HOST: 'unix:///var/run/docker.sock',
+      DOCKER_BUILDKIT: '0',
+      COMPOSE_DOCKER_CLI_BUILD: '0',
+      VIBEM_DEPLOY_TARGET: 'dev',
+      VIBEM_DEV_HEALTH_URL: 'http://10.0.1.5:3100/api/v1/health',
+      VIBEM_SCRIPT_ID: SCRIPT,
+    });
+    expect(socketWhileRunning).toBe(true);
+    expect(existsSync(socket)).toBe(false);
+
+    // A failing container start still closes the proxy.
+    runtime.start = () => Promise.reject(new Error('no image'));
+    await expect(deploying.script(spec({ deploy_target: 'dev' }))).rejects.toThrow('no image');
+    expect(existsSync(socket)).toBe(false);
+
+    // A target this node does not declare: refused before any checkout; a script without one gets no socket.
+    runtime.start = start;
+    const checkouts = prepared.length;
+    await expect(deploying.script(spec({ deploy_target: 'prod' }))).rejects.toThrow(
+      'this node has no deploy target prod',
+    );
+    expect(checkouts).toBe(2);
+    expect(prepared.length).toBe(checkouts);
+    runtime.script({ output: [], exitCode: 0 });
+    await deploying.script(spec());
+    const plain = runtime.started.at(-1)!;
+    expect(plain.mounts?.some((m) => m.target === '/var/run/docker.sock')).toBe(false);
+    expect(plain.env.DOCKER_HOST).toBeUndefined();
+    // A node without a Docker socket (host runtime only) refuses deployments to a target.
+    await expect(executor.script(spec({ deploy_target: 'dev' }))).rejects.toThrow('no Docker socket');
+  });
+
   it('refuses without a channel and keeps only the output tail', async () => {
     const bare = new RunExecutor({ ...({} as RunExecutorOptions), runtime, image: 'x' } as RunExecutorOptions);
     await expect(bare.script(spec())).rejects.toThrow('channel');
