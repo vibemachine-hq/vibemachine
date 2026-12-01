@@ -665,6 +665,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
       example: 'set -e\ncommand -v jq || apt-get install -y jq',
     },
+    host_root_setup: {
+      label: 'Host root setup script',
+      description:
+        'System steps (apt, system users, …) the node runs as root once (per node and script version) before a ' +
+        'host-runtime run of this project, whatever user the run itself uses. Only the owner can change it — never ' +
+        'a controller or an agent, so a non-root project gets its system packages without root runs. It runs ' +
+        'without the run’s repos and secrets; every run of it is audited. Docker runs ignore it.',
+      control: { kind: 'text', multiline: true },
+      risk: 'dangerous',
+      example: 'set -e\napt-get install -y --no-install-recommends jq',
+    },
     'docker_in_run.enabled': {
       label: 'Docker inside runs',
       description:

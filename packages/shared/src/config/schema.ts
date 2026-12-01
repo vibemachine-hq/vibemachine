@@ -268,6 +268,12 @@ function build() {
      * file (repo content is agent-writable). null = none.
      */
     host_setup: z.string().max(20_000).nullable(),
+    /**
+     * Root setup of host runs (task VM-35, decision 66): system steps (apt, …) the node runs as root once per node and
+     * script hash before a host run, whatever the run user. Owner-only — no controller or run may change it, not
+     * even with the danger switch — and never a repo file. null = none.
+     */
+    host_root_setup: z.string().max(20_000).nullable(),
     docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
     network: byMode(
       obj({
@@ -820,6 +826,7 @@ export const DEFAULT_CONFIG: Config = {
     requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
   },
   host_setup: null,
+  host_root_setup: null,
   run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user' },
   runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },

@@ -111,9 +111,10 @@ const DANGER_PATH = 'controllers';
 
 /**
  * Owner-only keys the danger switch does not open either: `parallel.max_lanes` (decision 57 — only the owner decides
- * how many dev runs of a project may spend limits at once).
+ * how many dev runs of a project may spend limits at once); `host_root_setup` (decision 66, task VM-35 — it runs as
+ * root on the nodes, so no agent may change it).
  */
-const STRICT_OWNER_PATHS = [DANGER_PATH, 'parallel'] as const;
+const STRICT_OWNER_PATHS = [DANGER_PATH, 'parallel', 'host_root_setup'] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */
 interface DangerChange {

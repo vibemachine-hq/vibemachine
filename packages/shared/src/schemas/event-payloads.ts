@@ -269,6 +269,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Push on demand (task VM-154): the node pushed the run's branch now; per-repo results.
   .define(v1('run.pushed', loose({ repos: z.array(RunPushRepoResult) })))
+  // The owner's host root setup ran as root on the run's node (task VM-35): its version and how it ended.
+  .define(v1('run.root_setup', loose({ sha256: z.string(), ok: z.boolean(), exit_code: z.number().int().nullable() })))
   // A steer message into the running session (task 316).
   .define(v1('run.steer', loose({ text: z.string() })))
   // A controller session ended for a fresh one (task 78): why, and its approximate context size then.

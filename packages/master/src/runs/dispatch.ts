@@ -33,7 +33,7 @@ import { AUTO_LIMIT_UNKNOWN_NODE } from './resources.js';
 import { applyNodeCeilings } from './node-ceilings.js';
 import { runNodeMounts } from '../nodes/mounts.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
-import { ENDED_RUN_STATUSES, type RunDispatcher, type RunService } from './service.js';
+import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
 import { stampHash } from './stamps.js';
 import { sizeLabel } from './attachments.js';
@@ -379,6 +379,21 @@ export class NodeRunDispatcher implements RunDispatcher {
       detail: msg.detail ?? null,
       output: msg.output ?? null,
     });
+    // The owner's root setup ran as root on the node (task VM-35): audited, whether it worked or not.
+    if (msg.root_setup) {
+      const r = msg.root_setup;
+      this.opts.events?.publish({
+        type: 'run.root_setup',
+        actor: `node:${nodeId}`,
+        project_id: run.project_id,
+        run_id: run.id,
+        node_id: nodeId,
+        summary:
+          `${runLabel(run)}: host root setup ${r.sha256.slice(0, 12)} ran as root on the node: ` +
+          (r.ok ? 'ok' : `failed (exit ${r.exit_code ?? '?'})`),
+        data: { sha256: r.sha256, ok: r.ok, exit_code: r.exit_code },
+      });
+    }
   }
 
   /** `run.exit` from the run's node: final status, run tokens revoked. */
@@ -847,6 +862,15 @@ export class NodeRunDispatcher implements RunDispatcher {
             host_setup: {
               script: config.host_setup,
               sha256: createHash('sha256').update(config.host_setup).digest('hex'),
+            },
+          }
+        : {}),
+      // The owner's root setup (task VM-35): host runs only; the node runs it as root once per node and hash.
+      ...(run.runtime === 'host' && config.host_root_setup?.trim()
+        ? {
+            host_root_setup: {
+              script: config.host_root_setup,
+              sha256: createHash('sha256').update(config.host_root_setup).digest('hex'),
             },
           }
         : {}),
