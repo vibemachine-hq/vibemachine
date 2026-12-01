@@ -118,6 +118,7 @@ describe('controller settings coverage (task 147)', () => {
         'archiveProject',
         'createMcp',
         'deleteMcp',
+        'deleteNode',
         'deleteRepo',
         'nodeDiskGc',
         'patchMcp',
