@@ -15,6 +15,7 @@ import {
   type RegistryAccess,
   type RegistryTestRequest,
   type RegistryTestResult,
+  type RegistryTestVerdict,
   registryBaseImage,
   registryImagePrefix,
   VERSION,
@@ -63,6 +64,26 @@ export interface RegistryTarget {
   username: string;
   /** Vault secret name with the token or password. */
   secret: string;
+}
+
+const schemeOf = (origin: string): 'http' | 'https' => (origin.startsWith('http:') ? 'http' : 'https');
+
+/** Docker's answers when it speaks TLS to a registry that does not (or not with a certificate it trusts). */
+const TLS_FAILURE = /HTTP response to HTTPS client|tls:|x509|certificate/i;
+
+/**
+ * The verdict of a registry test, corrected for a plain-HTTP registry (task VM-291): Docker talks HTTPS to every
+ * registry outside its `insecure-registries`, so an `http://` registry fails with a TLS error ("server gave HTTP
+ * response to HTTPS client", or an x509 error when something on that port answers TLS) — the node only sees an
+ * unreachable registry; knowing the configured scheme, that is `insecure_registry` with its hint.
+ */
+export function plainHttpVerdict(
+  verdict: RegistryTestVerdict,
+  steps: readonly { status: string; error: string | null }[],
+  scheme: 'http' | 'https',
+): RegistryTestVerdict {
+  if (scheme !== 'http' || verdict !== 'unreachable') return verdict;
+  return steps.some((s) => s.status === 'failed' && TLS_FAILURE.test(s.error ?? '')) ? 'insecure_registry' : verdict;
 }
 
 const conflict = (message: string, reason: string) => HttpError.conflict(message, { reason });
@@ -155,10 +176,17 @@ export class RegistryService {
   nodeImagePull(
     arch: string,
     version: string = VERSION,
-  ): { image: string; registry: string; username: string | null; password: string | null } | null {
-    let where: ReturnType<RegistryService['location']>;
+  ): {
+    image: string;
+    registry: string;
+    username: string | null;
+    password: string | null;
+    /** `http` for a plain-HTTP registry: Docker refuses it unless trusted (VM-291), the join script then hints. */
+    scheme: 'http' | 'https';
+  } | null {
+    let where: ReturnType<RegistryService['locate']>;
     try {
-      where = this.location();
+      where = this.locate();
     } catch {
       return null;
     }
@@ -168,6 +196,7 @@ export class RegistryService {
       registry: where.registry,
       username: pull ? where.username : null,
       password: pull ? this.deps.vault!.reveal(pull) : null,
+      scheme: schemeOf(where.origin),
     };
   }
 
@@ -201,6 +230,7 @@ export class RegistryService {
   async test(req: RegistryTestRequest): Promise<RegistryTestResult> {
     const project = req.project ? this.project(req.project) : undefined;
     const target = this.target(project);
+    const scheme = schemeOf(this.locate(project).origin);
     const { nodes, vault } = this.deps;
     if (!nodes || !vault) throw new HttpError(503, 'unavailable', 'registry tests are not available on this master');
     const node = this.pickNode(nodes, req.node);
@@ -213,7 +243,7 @@ export class RegistryService {
       password: vault.reveal(target.secret),
     });
     return {
-      verdict: res.verdict,
+      verdict: plainHttpVerdict(res.verdict, res.steps, scheme),
       steps: res.steps,
       kind: target.kind,
       registry: target.registry,

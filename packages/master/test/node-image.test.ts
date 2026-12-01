@@ -103,7 +103,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     } as never);
     const anon = await reg('x86_64', join);
     expect(anon.statusCode).toBe(200);
-    expect(anon.body).toBe(`registry.example.com/vm/vibemachine:${VERSION}-amd64\nregistry.example.com\n\n\n`);
+    expect(anon.body).toBe(`registry.example.com/vm/vibemachine:${VERSION}-amd64\nregistry.example.com\n\n\nhttps\n`);
     // With a read-only pull token: its value, never the write token's.
     const put = await app.inject({
       method: 'POST',
@@ -124,7 +124,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     } as never);
     const withLogin = await reg('arm64', join);
     expect(withLogin.body).toBe(
-      `registry.example.com/vm/vibemachine:${VERSION}-arm64\nregistry.example.com\npuller\nread-only-pull-token\n`,
+      `registry.example.com/vm/vibemachine:${VERSION}-arm64\nregistry.example.com\npuller\nread-only-pull-token\nhttps\n`,
     );
     expect(withLogin.headers['cache-control']).toBe('no-store');
     expect(tokens.resolve(join)?.grant.kind).toBe('join');
@@ -265,6 +265,20 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     expect(res.out).toContain(
       'hint: 10.0.1.5:3000 answers plain HTTP; add it to insecure-registries in /etc/docker/daemon.json and restart Docker',
     );
+  });
+
+  it('an http:// registry that fails with a TLS/x509 error gets the hint too; an https:// one does not (VM-291)', () => {
+    const docker =
+      'case "$1" in image) exit 1 ;; load) cat >/dev/null; exit 1 ;; ' +
+      '--config) [ "$3" = login ] && { cat >/dev/null; echo "Error response from daemon: Get \\"https://10.0.1.5:8085/v2/\\": tls: failed to verify certificate: x509: certificate signed by unknown authority" >&2; exit 1; }; exit 0 ;; ' +
+      'pull) exit 1 ;; esac; exit 0';
+    const hint = 'hint: 10.0.1.5:8085 answers plain HTTP; add it to insecure-registries';
+    const http = runScript(docker, '10.0.1.5:8085/vm/vibemachine:0.4.0-amd64\n10.0.1.5:8085\npuller\npw\nhttp');
+    expect(http.out).toContain('x509: certificate signed by unknown authority');
+    expect(http.out).toContain(hint);
+    const https = runScript(docker, '10.0.1.5:8085/vm/vibemachine:0.4.0-amd64\n10.0.1.5:8085\npuller\npw\nhttps');
+    expect(https.out).toContain('x509');
+    expect(https.out).not.toContain(hint);
   });
 
   it('a machine of another architecture never builds the node image: without one anywhere it stops and says how to get one (task VM-181)', () => {

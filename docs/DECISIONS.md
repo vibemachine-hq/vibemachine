@@ -1718,7 +1718,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   100 MB but keep one code path (the CLI the unit tests fake) instead of a second Engine-API implementation; Debian's
   `docker.io` would bring the daemon too. A plain-HTTP registry is the daemon's decision (`insecure-registries`), so
   VibeMachine only names it: verdict `insecure_registry`, a note under an `http://` URL in Settings › Registry and a
-  hint in the join script.
+  hint in the join script. After the owner check (the daemon answered an `http://` URL with an x509 error, not "HTTP
+  response to HTTPS client") the scheme decides: for an `http://` URL any TLS/x509 failure is `insecure_registry`
+  (decided on the master, which knows the URL; the node protocol is unchanged) and the join script gets the scheme as
+  a fifth line of `/bootstrap/node-registry/<arch>` (older scripts read four).
 - **2026-12-01 — Environments run on node deploy targets; the node advertises them in its hello (task VM-231).**
   Placement by target needs the master to know which node declares which target, but the targets file is the owner's
   on the node and must stay there (VM-230: no master can widen a target). So the node only *names* its targets in the

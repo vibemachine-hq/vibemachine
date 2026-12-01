@@ -195,6 +195,38 @@ describe('registry test through a node (task VM-206)', () => {
     expect(JSON.stringify(r)).not.toContain('gitea-admin-token-xyz');
   });
 
+  it('an http:// registry whose login fails with a TLS/x509 error is insecure_registry, an https:// one unreachable (VM-291)', async () => {
+    vault.put({ name: 'REG', value: 'reg-pass' });
+    const x509 =
+      'Error response from daemon: Get "https://10.0.1.5:8085/v2/": tls: failed to verify certificate: x509: certificate signed by unknown authority';
+    const { nodes } = fakeNodes({
+      registryTest: () =>
+        Promise.resolve({
+          verdict: 'unreachable',
+          steps: [
+            { step: 'login', status: 'failed', ms: 30, error: x509 },
+            { step: 'push', status: 'skipped', ms: null, error: null },
+            { step: 'pull', status: 'skipped', ms: null, error: null },
+          ],
+        }),
+    });
+    const reg = (url: string) => ({ kind: 'external', url, namespace: 'vm', username: 'u', secret: 'REG' });
+    setGlobal(reg('http://10.0.1.5:8085'));
+    expect((await service(nodes).test({})).verdict).toBe('insecure_registry');
+    setGlobal(reg('https://10.0.1.5:8085'));
+    expect((await service(nodes).test({})).verdict).toBe('unreachable');
+    // Not a TLS failure (nothing listens): unreachable even for http://.
+    const refused = fakeNodes({
+      registryTest: () =>
+        Promise.resolve({
+          verdict: 'unreachable',
+          steps: [{ step: 'login', status: 'failed', ms: 30, error: 'dial tcp 10.0.1.5:8085: connection refused' }],
+        }),
+    });
+    setGlobal(reg('http://10.0.1.5:8085'));
+    expect((await service(refused.nodes).test({})).verdict).toBe('unreachable');
+  });
+
   it('a project override wins and is reported as its source', async () => {
     setGlobal({ kind: 'gitea' });
     vault.put({ name: 'SHOP_REG', value: 'shop-registry-pass' });

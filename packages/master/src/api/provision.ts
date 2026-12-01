@@ -86,9 +86,14 @@ export interface NodeImageRoute {
    * Where a joining machine pulls the node image of an architecture from the registry (task VM-268): the image and a
    * read-only login (null password = anonymous); null = no registry configured.
    */
-  registryPull?: (
-    arch: string,
-  ) => { image: string; registry: string; username: string | null; password: string | null } | null;
+  registryPull?: (arch: string) => {
+    image: string;
+    registry: string;
+    username: string | null;
+    password: string | null;
+    /** `http` = a plain-HTTP registry (task VM-291); absent = https. */
+    scheme?: 'http' | 'https';
+  } | null;
   events?: EventBus;
 }
 
@@ -100,8 +105,9 @@ export interface NodeImageRoute {
 function registerNodeImageRoute(app: FastifyInstance, route: NodeImageRoute, noStore: Record<string, string>): void {
   /**
    * `GET /bootstrap/node-registry/<arch>` (task VM-268): where the node image of the machine's architecture is in the
-   * registry, as four lines for the shell (image, registry host, username, password — the last two empty for an
-   * anonymous pull); bearer = its join token, not used up. 404 when no registry is configured.
+   * registry, as lines for the shell (image, registry host, username, password — those two empty for an anonymous
+   * pull — and the registry's scheme `http`/`https`, task VM-291); bearer = its join token, not used up. 404 when no
+   * registry is configured.
    */
   app.get<{ Params: { arch: string } }>('/bootstrap/node-registry/:arch', async (request, reply) => {
     const text = (code: number, msg: string) => reply.code(code).headers(noStore).type('text/plain').send(`${msg}\n`);
@@ -117,7 +123,10 @@ function registerNodeImageRoute(app: FastifyInstance, route: NodeImageRoute, noS
       summary: `registry location of the ${want} node image sent to a machine being provisioned`,
       data: { image: pull.image, arch: want, anonymous: pull.password === null },
     });
-    return text(200, [pull.image, pull.registry, pull.username ?? '', pull.password ?? ''].join('\n'));
+    return text(
+      200,
+      [pull.image, pull.registry, pull.username ?? '', pull.password ?? '', pull.scheme ?? 'https'].join('\n'),
+    );
   });
   app.get<{ Params: { arch: string } }>('/bootstrap/node-image/:arch', async (request, reply) => {
     const text = (code: number, msg: string) => reply.code(code).headers(noStore).type('text/plain').send(`${msg}\n`);

@@ -3069,13 +3069,16 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   and log out. It answers the three steps (`ok | failed | skipped`, ms, error with the password scrubbed) and a
   verdict: `ok`, `login_failed`, `push_denied`, `unreachable`, `insecure_registry` (the registry answers plain HTTP and
   the daemon refuses it: Settings › Registry warns for an `http://` URL and both name `insecure-registries`, task
-  VM-291) or `failed`. The API result adds kind, registry, image,
+  VM-291; for an `http://` URL the master also turns a TLS/x509 failure the node reported as `unreachable` into it,
+  since the daemon speaks HTTPS to every untrusted registry) or `failed`. The API result adds kind, registry, image,
   username, the setting's source (`default | global | project`), the node and the time; it never carries a
   credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
 - **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
   script of a provisioned machine first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used
-  up; pinned TLS) for four lines: image `<registry>/<namespace>/vibemachine:<version>-<arch>`, registry host, username
-  and password — the last two empty for an anonymous pull (no pull token); 404 when no registry is configured. It logs
+  up; pinned TLS) for five lines: image `<registry>/<namespace>/vibemachine:<version>-<arch>`, registry host, username
+  and password — those two empty for an anonymous pull (no pull token) — and the registry URL's scheme `http`/`https`
+  (VM-291: an `http://` registry failing with any TLS error prints the `insecure-registries` hint); 404 when no
+  registry is configured. It logs
   in with a throwaway Docker config (`--password-stdin`), pulls the image, tags it as `VIBEM_NODE_IMAGE` and removes
   the config. The credential is fetched at run time and never baked into the script; the write token never leaves the
   master for a join. When the registry has no image for the architecture, the script falls back to the master's own
