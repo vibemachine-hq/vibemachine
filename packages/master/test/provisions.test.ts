@@ -367,11 +367,16 @@ describe('provisioning sessions (task 509)', () => {
     const sent = await api('POST', `${path}/exec`, { step: 's1', command: { script: `echo ${secret}` } }, agent.secret);
     expect(sent.status).toBe(200);
     expect(ran.at(-1)).toBe(`echo ${secret}`);
-    const joined = app.nodes!.join({
-      token: secret!,
-      name: 'gpu-box',
-      hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' },
-    });
+    // Through the HTTP route, as the machine does (task VM-296): the redactor knows the token, the body must still
+    // reach the join check intact.
+    const joinRes = await api(
+      'POST',
+      '/nodes/join',
+      { token: secret!, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' } },
+      '',
+    );
+    expect(joinRes.status, JSON.stringify(joinRes.body)).toBe(201);
+    const joined = joinRes.body as { node: { id: string } };
     const linked = (await api('GET', path)).body as ProvisionSession;
     expect(linked).toMatchObject({ node_name: 'gpu-box', node_id: joined.node.id });
     // The name is taken now.

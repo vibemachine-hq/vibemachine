@@ -13,6 +13,7 @@ export {
   ownerKey,
   redactExceptSecretInputs,
   SECRET_INPUT_FIELDS,
+  CREDENTIAL_BODY_ROUTES,
   secretInputName,
   secretNameFrom,
   type SecretOwner,

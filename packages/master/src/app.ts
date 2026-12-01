@@ -196,6 +196,7 @@ import {
   InlineSecrets,
   redactExceptSecretInputs,
   SECRET_INPUT_FIELDS,
+  CREDENTIAL_BODY_ROUTES,
   secretRenamedTo,
   SecretVault,
   SessionSecrets,
@@ -1913,9 +1914,9 @@ export async function buildApp({
         if (request.body === undefined || request.body === null || typeof request.body !== 'object') return;
         const route = request.routeOptions.url ?? '';
         if (route.startsWith('/api/v1/secrets') || route.startsWith('/api/v1/auth/')) return;
-        // A provisioning command goes to the machine, not into stored text (its audit line passes the event bus'
-        // redactor): the node join token it carries must arrive intact (task 510).
-        if (route === '/api/v1/provisions/:id/exec') return;
+        // Credentials in the body (the provisioning command's join token, task 510; the join and probe tokens,
+        // task VM-296) go to the route that checks them, not into stored text: they must arrive intact.
+        if (CREDENTIAL_BODY_ROUTES.includes(route)) return;
         // Fields that take a pasted secret (`{"value"}`, task VM-65) are the one exemption: they go to the vault.
         const secretInputs = SECRET_INPUT_FIELDS[route];
         request.body = secretInputs

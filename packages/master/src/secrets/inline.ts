@@ -247,6 +247,19 @@ export function secretSettingPaths(doc: unknown): string[] {
   return out;
 }
 
+/**
+ * Routes whose body carries a credential the route itself checks or passes on, exempt from the request-body redaction:
+ * a registered value there must arrive intact. The provisioning exec command carries the node's join token to the
+ * machine (task 510); `/nodes/join` and `/probes/register` take their single-use token in the body — the provisioning
+ * join token is registered with the redactor so transcripts never show it, and redacting it here made every
+ * provisioned machine fail to join (task VM-296). Every public route with a body must be listed (guard test).
+ */
+export const CREDENTIAL_BODY_ROUTES: readonly string[] = [
+  '/api/v1/provisions/:id/exec',
+  '/api/v1/nodes/join',
+  '/api/v1/probes/register',
+];
+
 export const SECRET_INPUT_FIELDS: Readonly<Record<string, readonly string[]>> = {
   '/api/v1/config': SECRET_SETTING_PATHS,
   '/api/v1/projects/:id/config': SECRET_SETTING_PATHS,
