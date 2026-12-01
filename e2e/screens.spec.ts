@@ -393,6 +393,25 @@ test('task keys in the controller chat are links with a preview popover (VM-159)
   expect(w.problems).toEqual([]);
 });
 
+test('controller chat works on a paused project (VM-160)', async ({ page }, info) => {
+  const w = watch(page);
+  expect((await page.request.post(`${base()}/api/v1/projects/sync-music/pause`)).ok()).toBe(true);
+  try {
+    await page.goto(`${base()}/projects/sync-music/controller`);
+    await settle(page);
+    await expect(page.getByTestId('project-head')).toContainText('paused');
+    await page.getByRole('textbox', { name: 'Message' }).fill('What is still open before the release?');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    // The pause no longer refuses the session; this throwaway master has no connected node, so placement answers.
+    await expect(page.getByText(/No node can take the run/)).toBeVisible();
+    await expect(page.locator('#main')).not.toContainText(/is paused; resume it/);
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'controller-paused.png') });
+  } finally {
+    await page.request.post(`${base()}/api/v1/projects/sync-music/resume`);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('project header and tabs stay on screen while a tab scrolls (VM-71)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
