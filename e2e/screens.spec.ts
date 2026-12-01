@@ -2556,6 +2556,39 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   expect(w.problems).toEqual([]);
 });
 
+test('nodes: join tokens — empty, a long non-Latin name, revoke with a confirmation (VM-186)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Start from none (other tests create some); the secret never shows on the page.
+  const before = await api<{ items: { id: string }[] }>(page, '/tokens?filter[scope][eq]=join&limit=500');
+  for (const t of before.items) expect((await page.request.delete(`${base()}/api/v1/tokens/${t.id}`)).ok()).toBe(true);
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await expect(page.getByText('No unused join tokens.', { exact: false })).toBeVisible();
+  await check(page, w, info, 'nodes-join-tokens-empty');
+  const name = `garage nuc ${info.project.name} — запасной узел в мастерской на втором этаже`;
+  const created = await page.request.post(`${base()}/api/v1/nodes/tokens`, { data: { name } });
+  expect(created.ok()).toBe(true);
+  const secret = ((await created.json()) as { secret: string }).secret;
+  await page.reload();
+  await settle(page);
+  const list = page.getByRole('list', { name: 'Join tokens' });
+  await expect(list.getByText(name)).toBeVisible();
+  await expect(list).toContainText('expires in');
+  expect(await page.locator('body').innerText()).not.toContain(secret);
+  await list.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'nodes-join-tokens');
+  await list.getByRole('button', { name: `Revoke ${name}` }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('cannot join with this token any more');
+  await check(page, w, info, 'nodes-join-tokens-revoke');
+  await dialog.getByRole('button', { name: 'Revoke', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('No unused join tokens.', { exact: false })).toBeVisible();
+  expect((await api<{ items: unknown[] }>(page, '/tokens?filter[scope][eq]=join&limit=500')).items).toEqual([]);
+});
+
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({
   page,
 }, info) => {

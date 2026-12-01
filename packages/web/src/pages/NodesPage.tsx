@@ -18,6 +18,7 @@ import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
+import { JoinTokensCard } from './JoinTokensCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
 import {
@@ -276,6 +277,7 @@ function NodeList() {
           <span className="font-mono text-[12px]">vibem node provision</span> /{' '}
           <span className="font-mono text-[12px]">vibem node token create</span>).
         </EmptyState>
+        <JoinTokensCard />
       </div>
     );
   }
@@ -340,6 +342,7 @@ function NodeList() {
         ))}
       </ul>
       <ProvisionsCard />
+      <JoinTokensCard />
     </div>
   );
 }

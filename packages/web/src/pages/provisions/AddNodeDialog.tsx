@@ -284,12 +284,15 @@ function Autonomous({ onClose }: { onClose: () => void }) {
 }
 
 function Manual() {
+  const qc = useQueryClient();
   const [name, setName] = useState('');
   const create = useMutation({
     mutationFn: () =>
       api.ops.createNodeJoinToken({
         body: name.trim() ? { name: name.trim() } : {},
       }) as Promise<NodeJoinTokenCreated>,
+    // The Nodes page lists unused join tokens (task VM-186).
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['tokens'] }),
   });
   const created = create.data;
   const origin = typeof window === 'undefined' ? 'http://master:3100' : window.location.origin;
