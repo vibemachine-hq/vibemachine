@@ -43,7 +43,9 @@ function bearerRegistry(tags: Set<string>) {
     if (h.authorization !== 'Bearer registry-jwt') {
       return new Response('', {
         status: 401,
-        headers: { 'www-authenticate': 'Bearer realm="https://gitea.example.com/v2/token",service="container_registry"' },
+        headers: {
+          'www-authenticate': 'Bearer realm="https://gitea.example.com/v2/token",service="container_registry"',
+        },
       });
     }
     const tag = url.pathname.split('/manifests/')[1]!;
