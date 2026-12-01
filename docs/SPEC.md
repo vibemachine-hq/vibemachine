@@ -1813,6 +1813,19 @@ the gate-hook webhook of `deploy` is not called for it); the owner's approve que
 `rejected`. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
 (409). "compose"/"systemd" deploys are commands (`docker compose up -d`, `systemctl restart …`); they need Docker or
 host access in the container (task 97/140). Project-page UI: task 405.
+*Node deploy targets (VM-110/VM-230):* the host's Docker reaches a deploy only through a target the owner declares
+on the node, in `<node data dir>/deploy-targets.json` (never mounted into any container, so no run, script or master
+can widen it): `targets {<name>: {compose_project, ports, binds, volumes, image_repos, env}}`. A target whose compose
+project is the instance the node runs in (e.g. prod) is refused at load — an instance never deploys itself. A deploy
+container of a target gets its own Docker socket (`deploy-proxy.ts`, not the run proxy): listings and events filtered
+to the project's `com.docker.compose.project` label; containers, networks and volumes of other projects answer "not
+found"; creates must carry the project label and a `<project>-` name, a memory limit, host ports from `ports`, bind
+sources from `binds` (or below), volumes named `<project>_*` or listed; no exec/attach, prune, network connect,
+privileged, capabilities, devices or host namespaces; images: legacy build (never on the host network), pull,
+inspect, tag; `rmi` only for tags of `image_repos`. Nothing is labelled or removed at the end (what a deploy starts
+keeps running). Limit: a target that binds the Docker socket (a VibeMachine dev instance needs it) hands the
+deployed service host Docker by design; the boundary is the owner's target file and the deploy gate. Wiring into
+environments (`deploy.target`): VM-231; the dev instance end to end: VM-232.
 
 ### 17.13 Integration strategy
 Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) or `pull_request` (open a PR in the git
