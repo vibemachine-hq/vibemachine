@@ -440,7 +440,7 @@ describe('runs cancel duplicates a run created (task VM-243)', () => {
 
 describe('GET /tasks/lookup (task VM-159)', () => {
   it('previews tasks of any project by key in one call; unknown and malformed keys are left out; owner only', async () => {
-    const other = mdb.repos.projects.create({ slug: 'ao3', name: 'AO3', key_prefix: 'AO3' });
+    mdb.repos.projects.create({ slug: 'ao3', name: 'AO3', key_prefix: 'AO3' });
     const m = mdb.repos.milestones.create({ project_id: project.id, key: 'M1', title: 'Core' });
     const a = await add({
       title: 'First',
@@ -455,7 +455,10 @@ describe('GET /tasks/lookup (task VM-159)', () => {
     const run = mdb.repos.runs.list()[0]!;
     mdb.repos.runs.update(run.id, { status: 'running' });
 
-    const r = await call<{ items: Record<string, unknown>[] }>('GET', '/tasks/lookup?keys=sm-1,AO3-1,SM-404,not a key,SM-1');
+    const r = await call<{ items: Record<string, unknown>[] }>(
+      'GET',
+      '/tasks/lookup?keys=sm-1,AO3-1,SM-404,not a key,SM-1',
+    );
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.items.map((i) => i.key)).toEqual(['SM-1', 'AO3-1']);
     const first = r.body.items[0]!;
