@@ -70,7 +70,7 @@ describe('bootstrapUrl', () => {
   });
 
   it('isLoopbackHost', () => {
-    for (const h of ['localhost', '127.0.0.1', '127.1.2.3', '[::1]', '::1', 'app.localhost', '0.0.0.0'])
+    for (const h of ['localhost', '127.0.0.1', '127.1.2.3', '[::1]', '::1', 'app.localhost', '0.0.0.0', '0:0:0:0:0:0:0:1', '::ffff:127.0.0.1'])
       expect([h, isLoopbackHost(h)]).toEqual([h, true]);
     for (const h of ['10.0.1.140', 'vibem.lan', '192.0.2.1', '2001:db8::1'])
       expect([h, isLoopbackHost(h)]).toEqual([h, false]);

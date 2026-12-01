@@ -2531,7 +2531,9 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   const line = dialog.getByLabel('bootstrap line', { exact: true });
   await expect(line).toContainText('| sudo sh');
   const text = (await line.innerText()).trim();
-  expect(text).toMatch(/^curl -fsSL http:\/\/127\.0\.0\.1:\d+\/bootstrap\/\S+ \| sudo sh$/);
+  expect(text).toMatch(/^curl -fsSL http:\/\/\S+:\d+\/bootstrap\/\S+ \| sudo sh$/);
+  // Opened over loopback (VM-201): the master picks another address when it knows one, and says so either way.
+  await expect(dialog.getByText(/you reached the master over loopback|only a loopback address/)).toBeVisible();
   await expect(dialog.getByText('Waiting for the machine to run the line…')).toBeVisible();
   // The machine runs the line: its probe registers with the token (it never connects here, so it shows offline).
   const token = /\/bootstrap\/(\S+) /.exec(text)![1]!;

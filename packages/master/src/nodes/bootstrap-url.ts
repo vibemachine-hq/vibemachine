@@ -27,15 +27,22 @@ export interface BootstrapUrl {
 
 const LOOPBACK_NAMES = new Set(['localhost', 'ip6-localhost', 'ip6-loopback']);
 
+/** Lower case without brackets; IPv6 in its short form (certificates list `0:0:0:0:0:0:0:1` for `::1`). */
 function bare(host: string): string {
-  return host.replace(/^\[|\]$/g, '').toLowerCase();
+  const h = host.replace(/^\[|\]$/g, '').toLowerCase();
+  if (isIP(h) !== 6) return h;
+  try {
+    return new URL(`http://[${h}]`).hostname.replace(/^\[|\]$/g, '');
+  } catch {
+    return h;
+  }
 }
 
 export function isLoopbackHost(host: string): boolean {
   const h = bare(host);
   if (LOOPBACK_NAMES.has(h) || h.endsWith('.localhost')) return true;
   if (isIP(h) === 4) return h.startsWith('127.') || h === '0.0.0.0';
-  if (isIP(h) === 6) return h === '::1' || h === '::' || h.startsWith('::ffff:127.');
+  if (isIP(h) === 6) return h === '::1' || h === '::' || /^::ffff:(127\.|7f)/.test(h);
   return false;
 }
 
