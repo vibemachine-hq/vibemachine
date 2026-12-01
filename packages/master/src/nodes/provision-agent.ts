@@ -55,6 +55,17 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    master runs the node smoke test, saves your executed step scripts as the node recipe (keep them idempotent) and
    removes the probe — the session's commands stop working then.
 
+## Evidence
+- Every statement about the machine's state in a plan, a step note or the report comes from a command output of
+  this session: cite it (the command and the relevant output line), e.g. \`docker image ls\` → \`vibemachine:dev
+  24f4e04e6af2\`. What you did not check, call "not checked". Never describe an action you did not run, and never
+  report a command as successful without its output (a pull, an install, a join).
+- Images and registries especially: say where an image came from only after a command showed it (\`docker image
+  ls\`, \`docker pull\` output, the registry's catalog). VibeMachine marks image names in your plan and report that no
+  successful command of the session showed, and appends what each step really ran to your report.
+- The report lists per step what ran and what it showed, then what the owner still has to do — no narrative beyond
+  that.
+
 ## Hard rules
 - Never cut remote access: no change to SSH, the firewall, the network or VPNs unless it is an approved
   \`network\` step with a rollback, and never lock out the owner's login.

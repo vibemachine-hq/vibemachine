@@ -294,8 +294,23 @@ describe('provisioning sessions (task 509)', () => {
       status: 'joining',
       ended_at: null,
     });
-    const done = await api('POST', `${path}/finish`, { status: 'done', report: 'gpu-box joined' }, agent.secret);
-    expect(done.body).toMatchObject({ status: 'done', report: 'gpu-box joined', ended_at: expect.any(String) });
+    // The report claims an image pull no command of the session ran (task VM-295): marked, and what ran is appended.
+    const done = await api(
+      'POST',
+      `${path}/finish`,
+      { status: 'done', report: 'gpu-box joined; pulled 10.0.1.5:8085/agent/vibemachine:0.4.0-amd64' },
+      agent.secret,
+    );
+    expect(done.body).toMatchObject({ status: 'done', ended_at: expect.any(String) });
+    expect((done.body as ProvisionSession).report).toBe(
+      'gpu-box joined; pulled 10.0.1.5:8085/agent/vibemachine:0.4.0-amd64' +
+        '\n\n⚠ Not seen in any successful command of this session (checked by VibeMachine): ' +
+        '10.0.1.5:8085/agent/vibemachine:0.4.0-amd64. Treat these statements as unverified.' +
+        '\n\n## What ran (recorded by VibeMachine)\n' +
+        '- s1 Install Docker (done, 1 command):\n    apt-get install -y docker.io\n' +
+        '- s2 Allow the node port (done, 1 command):\n    ufw allow 3100/tcp\n' +
+        '- s3 Format the data disk (done, 1 command):\n    mkfs.ext4 /dev/sdb1',
+    );
     await until(async () => (await probes())[0]!.sessions.length === 0);
     expect((await api('POST', `${path}/exec`, { command: { argv: ['id'] } })).status).toBe(409);
     const types = mdb.repos.events
@@ -401,7 +416,9 @@ describe('provisioning sessions (task 509)', () => {
     expect(after.probe_name).toBe('gpu-box');
     expect(await probes()).toEqual([]);
     expect(mdb.repos.probes.get(probeId)).toBeUndefined();
-    expect(after.report).toMatch(/^ok\n\nSmoke test passed:\n- ok node: gpu-box is ready/);
+    expect(after.report).toMatch(
+      /^ok\n\n## What ran \(recorded by VibeMachine\)\n[\s\S]*\n\nSmoke test passed:\n- ok node: gpu-box is ready/,
+    );
     expect(after.report).toContain('The probe was removed from the machine.');
     // The recipe: a runbook of the global controller's project with the steps' scripts (the token redacted).
     expect(after.recipe_runbook_id).toBeTruthy();
@@ -467,6 +484,45 @@ describe('provisioning sessions (task 509)', () => {
       title: 'Node "gpu-box" provisioned — smoke test failed',
       urgency: 'normal',
     });
+    probe.stop();
+  });
+
+  it('a plan naming an image no command showed is marked unverified for the owner (VM-295)', async () => {
+    const ran: string[] = [];
+    // The fixture: the registry is empty, the machine only holds the owner's local build.
+    const { probe, id: probeId } = await connectedProbe(ran, (text) =>
+      text.includes('_catalog') ? ok('{"repositories":[]}\n') : ok('vibemachine:dev 24f4e04e6af2\n'),
+    );
+    const agent = runToken();
+    const session = (await api('POST', '/provisions', { probe_id: probeId })).body as ProvisionSession;
+    await until(async () => (await probes())[0]!.sessions.includes(session.id));
+    app.provisions!.attachRun(session.id, agent.id);
+    const path = `/provisions/${session.id}`;
+    await api('POST', `${path}/exec`, { command: { script: 'docker image ls' } }, agent.secret);
+    await api(
+      'POST',
+      `${path}/exec`,
+      { command: { script: 'curl -s http://10.0.1.5:8085/v2/_catalog' } },
+      agent.secret,
+    );
+    const plan = await api(
+      'POST',
+      `${path}/plan`,
+      {
+        summary: 'An amd64 node image is now there (10.0.1.5:8085/agent/vibemachine:0.4.0-amd64 and vibemachine:dev).',
+        steps: [{ title: 'Node service', why: 'Join.', changes: 'vibem-node container' }],
+      },
+      agent.secret,
+    );
+    expect(plan.status).toBe(200);
+    expect((plan.body as ProvisionSession).plan!.summary).toBe(
+      'An amd64 node image is now there (10.0.1.5:8085/agent/vibemachine:0.4.0-amd64 and vibemachine:dev).' +
+        '\n\n⚠ Not seen in any successful command of this session (checked by VibeMachine): ' +
+        '10.0.1.5:8085/agent/vibemachine:0.4.0-amd64. Treat these statements as unverified.',
+    );
+    // The owner's approval item carries the mark too.
+    const item = mdb.repos.inbox.list({ status: 'open' }).find((i) => i.title.includes('provisioning plan'));
+    expect(item?.context).toContain('Treat these statements as unverified.');
     probe.stop();
   });
 

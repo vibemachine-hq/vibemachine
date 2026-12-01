@@ -42,6 +42,7 @@ import type { EventBus } from '../events/index.js';
 import type { InboxService } from '../inbox/service.js';
 import { nodeServiceScript, NODE_SERVICE_MARK, PROBE_REMOVE_SCRIPT, recipePrompt } from './provision-agent.js';
 import { commandDangers, commandText, mutatesMachine } from './provision-guard.js';
+import { commandsSection, EVIDENCE_MAX_CHARS, unverifiedNote, unverifiedRefs } from './provision-evidence.js';
 import type { ProbeService } from './probes.js';
 
 export interface ProvisionSessionServiceOptions {
@@ -130,6 +131,11 @@ export class ProvisionSessionService {
   private readonly now: () => number;
   /** The after-join work (smoke test, recipe, probe removal) of sessions that ended `done` (task 511). */
   private readonly followUps = new Map<string, Promise<void>>();
+  /**
+   * What the session's successful commands showed (command text + output, task VM-295), newest last, capped. In
+   * memory: after a master restart a session has none, and its claims are not checked (no false alarms).
+   */
+  private readonly evidence = new Map<string, string>();
 
   constructor(private readonly opts: ProvisionSessionServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -253,6 +259,8 @@ export class ProvisionSessionService {
       });
     }
     const r = this.opts.repos.provisionSessions.create({ probe_id: probeId, created_by: actor });
+    // Its claims are checked against what its commands show (task VM-295).
+    this.evidence.set(r.id, '');
     this.opts.probes.openSession(probeId, r.id, actor);
     this.publish('created', r, actor, `provisioning of "${probe.name}" started`);
     return this.shown(r);
@@ -426,8 +434,13 @@ export class ProvisionSessionService {
       };
     });
     const steps = [...kept, ...fresh];
+    // Claims about images the session never saw are marked for the owner (task VM-295).
+    const claimed = this.unverified(
+      r,
+      [body.summary, ...fresh.map((s) => `${s.title}\n${s.why}\n${s.changes}`)].join('\n'),
+    );
     const plan: ProvisionPlan = {
-      summary: body.summary.trim(),
+      summary: `${body.summary.trim()}${claimed.length ? unverifiedNote(claimed) : ''}`,
       steps,
       proposed_at: this.iso(),
       approved_at: null,
@@ -746,6 +759,7 @@ export class ProvisionSessionService {
       timeout_s: body.timeout_s ?? 300,
       actor: body.step ? `${actor} [${r.id}/${body.step}]` : actor,
     });
+    if (result.ok && result.exit_code === 0) this.recordEvidence(r.id, command, result);
     // What a step ran successfully becomes the node recipe (task 511).
     const fresh = body.step ? this.opts.repos.provisionSessions.get(r.id) : undefined;
     if (fresh?.plan && result.ok && result.exit_code === 0) {
@@ -760,15 +774,41 @@ export class ProvisionSessionService {
     return result;
   }
 
+  private recordEvidence(id: string, command: ProbeCommand, result: ProbeExecResult): void {
+    const text = `${this.evidence.get(id) ?? ''}\n${commandText(command)}\n${result.stdout}\n${result.stderr}`;
+    this.evidence.set(id, text.length > EVIDENCE_MAX_CHARS ? text.slice(-EVIDENCE_MAX_CHARS) : text);
+  }
+
+  /**
+   * Image references of an agent's text that no successful command of the session showed (task VM-295); empty when
+   * the session has no evidence in this process (a restarted master does not know what ran before).
+   */
+  private unverified(r: ProvisionSessionRecord, text: string): string[] {
+    const seen = this.evidence.get(r.id);
+    if (seen === undefined) return [];
+    const inventory = JSON.stringify(this.probe(r.probe_id)?.inventory ?? {});
+    // The master's own node image name is known without a command (the join script names it).
+    return unverifiedRefs(text, `${seen}\n${inventory}\n${this.opts.nodeImage ?? 'vibemachine:dev'}`);
+  }
+
   /** The agent marks the machine joining, or ends the session (done/failed) with its report. */
   finish(id: string, body: ProvisionFinish, actor: string, grant?: Grant | null): ProvisionSession {
     const r = this.active(id, grant);
     if (body.status !== 'failed') this.executing(r);
     const at = this.iso();
     const final = body.status !== 'joining';
+    // A final report gets what each step really ran and a mark on claims no command showed (task VM-295).
+    const report =
+      body.report !== undefined && final
+        ? ((refs) =>
+            `${body.report!.trimEnd()}${refs.length ? unverifiedNote(refs) : ''}${commandsSection(r.plan?.steps ?? [])}`)(
+            this.unverified(r, body.report),
+          )
+        : body.report;
+    if (final) this.evidence.delete(r.id);
     const next = this.update(r, {
       status: body.status,
-      ...(body.report !== undefined ? { report: body.report } : {}),
+      ...(report !== undefined ? { report } : {}),
       ...(body.node_id || this.joinedNode(r) ? { node_id: body.node_id ?? this.joinedNode(r) } : {}),
       ...(body.status === 'failed' ? { error: body.report?.split('\n')[0]?.slice(0, 500) ?? 'failed' } : {}),
       ...(final ? { ended_at: at } : {}),
