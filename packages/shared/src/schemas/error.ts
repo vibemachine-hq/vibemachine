@@ -45,6 +45,11 @@ export const ERROR_CODES = [
    * `details {action, subtasks[{id, key, status}]}`; it completes on its own when its subtasks are finished.
    */
   'open_subtasks',
+  /**
+   * A test run verified a UI task without a screenshot of the run linked to it (409, task VM-161): `details {task, ui}`
+   * (`ui` = why it is a UI task); check it in a browser and attach one, or verify with `no_browser` and a reason.
+   */
+  'browser_check_missing',
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
 ] as const;

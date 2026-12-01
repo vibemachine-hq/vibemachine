@@ -1622,3 +1622,30 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   start, so the owner could not talk to its controller (a new or refreshed session) or open a chat. Pause now refuses
   only work runs (dev/test/merge/research, manual or scheduled; 409 as before); interactive controller and chat
   sessions start in a paused project. Archived, done and trashed projects still refuse every start.
+- **2026-12-01 — A test run verifies a UI task only with a screenshot, or says why not (task VM-161).** A test run
+  verified UI tasks on unit/e2e results only and attached no screenshots, although the prompt asks for a browser
+  pass. `verify` by a test run now needs a `screenshot` artifact of that run linked to the task (409
+  `browser_check_missing`), or `no_browser` with a reason that goes into the task history and the run summary's
+  "UI checks" line. A UI task is one with a label ui/web/frontend/e2e, or one named by a dev commit whose
+  conventional-commit scope is one of these. The master keeps no file list per commit, and computing the merged diff
+  at verify time would need a node and a checkout, so the commit scope stands in for "the diff touches
+  packages/web". Projects with `browser_checks: never` and owner/controller verifications are not gated.
+- **2026-12-01 — Registry setting and its test (task VM-206).** Config key `registry {kind none|gitea|external,
+  provider, url, namespace, username, secret}`, global with project override (SPEC §17.40). For `gitea` everything
+  unset falls back to the git provider: its host, its owner as namespace and username, and its token. A Gitea admin
+  token can read and write packages, so a fresh setup works with just `kind: gitea`; a scoped packages token can
+  replace it via `registry.secret`. The username is a plain setting next to the secret (GHCR, Docker Hub and Harbor
+  need one); open question 3 of the VM-248 design asks the owner whether it should move into the vault. The test
+  runs on a node (protocol 29, `registry.test`), because nodes are what push and pull. The node uses `docker` with a
+  throwaway `--config` dir and `--password-stdin`, so nothing is stored or visible in `ps`. The password travels only
+  over TLS/loopback, like session secrets. The test pushes one fixed tag (`vibem-registry-test:latest`) and leaves it
+  in the registry: deleting a package needs the registry's own API, and VM-209 brings the Gitea packages API. A
+  pasted token is stored as `REGISTRY_TOKEN`, not as a bare `SECRET`.
+- **2026-12-01 — Joining machines pull the node image from the registry with a read-only token (task VM-268).** The
+  write token (`registry.secret`) never goes to a machine being provisioned. A separate `registry.pull_secret` holds
+  a read-only token; without one the pull is anonymous (public packages). The script fetches the location and login
+  at run time from `GET /bootstrap/node-registry/<arch>`, authenticated by the join token it already holds, so
+  nothing is baked into the script that the audit and the probe keep. The answer is four plain text lines rather than
+  JSON: the script runs under plain `sh` on fresh machines that may lack `jq`/`python3`. Image names are per
+  architecture (`vibemachine:<version>-<arch>`); a multi-arch manifest tag may come with VM-269 but is not needed to
+  select by architecture.

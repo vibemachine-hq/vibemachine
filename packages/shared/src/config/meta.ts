@@ -775,6 +775,68 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('resources', {
+    'registry.kind': {
+      label: 'Registry kind',
+      description:
+        'Where built images live (run images, environment-deploy images, the node image per architecture). none = ' +
+        'each node keeps the images it builds (default); gitea = the Packages registry of a Gitea git provider; ' +
+        'external = any OCI registry (GHCR, Docker Hub, Harbor, …). Settings › Registry has a Test.',
+      control: sel(['none', 'gitea', 'external']),
+      effect: 'next_run',
+      risk: 'careful',
+      related: ['registry.*'],
+    },
+    'registry.provider': {
+      label: 'Registry: Gitea provider',
+      description:
+        'The git provider (a Gitea) whose Packages registry is used with kind gitea. Empty = the default provider.',
+      control: text,
+      effect: 'next_run',
+      nullLabel: 'default provider',
+    },
+    'registry.url': {
+      label: 'Registry URL',
+      description: 'Address of the OCI registry with kind external, e.g. https://ghcr.io.',
+      control: text,
+      effect: 'next_run',
+      example: 'https://ghcr.io',
+      nullLabel: 'not set',
+    },
+    'registry.namespace': {
+      label: 'Registry namespace',
+      description:
+        "User or organisation the images go under. Empty with gitea = each project's repo owner; required with external.",
+      control: text,
+      effect: 'next_run',
+      nullLabel: "each project's repo owner",
+    },
+    'registry.username': {
+      label: 'Registry username',
+      description: 'User for the registry login. Empty with gitea = the user the token belongs to.',
+      control: text,
+      effect: 'next_run',
+      nullLabel: 'from the token',
+    },
+    'registry.secret': {
+      label: 'Registry token',
+      description:
+        'Vault secret with the registry token or password (packages read/write). Nodes get it only for a login, never ' +
+        'inside a run.',
+      control: { kind: 'secret' },
+      effect: 'next_run',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'registry.pull_secret': {
+      label: 'Registry pull token',
+      description:
+        'Vault secret with a read-only token that machines joining as nodes use to pull the node image. Empty = they ' +
+        'pull anonymously (public packages); the write token never leaves the master for a join.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'anonymous pull',
+    },
     'resources.limits.cpus': {
       label: 'CPU limit per run',
       description:

@@ -167,11 +167,26 @@ export function nodeServiceScript(input: {
     `VIBEM_JOIN=${q(input.token)}`,
     'id -u vibem >/dev/null 2>&1 || useradd --system --create-home vibem',
     `mkdir -p ${data} && chown vibem: ${data}`,
-    // The image: present, else loaded from the master over the pinned TLS (task 514), else built here from the source
-    // at the master's commit (a machine of another architecture than the master's, task VM-181), else pulled.
+    // The image: present, else pulled for this architecture from the container registry (task VM-268: the location
+    // and a read-only login are fetched now, never baked in; a throwaway Docker config keeps the login off the
+    // machine), else loaded from the master over the pinned TLS (task 514), else built here from the source at the
+    // master's commit (a machine of another architecture than the master's, task VM-181), else pulled.
     `if ! docker image inspect ${q(input.image)} >/dev/null 2>&1; then`,
     '  case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) ARCH=$(uname -m) ;; esac',
-    `  if ! curl -fsS --max-time 1800 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
+    '  GOT=',
+    `  REG=$(curl -fsS --max-time 30 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
+    '    "$VIBEM_MASTER/bootstrap/node-registry/$ARCH" 2>/dev/null) || REG=',
+    '  if [ -n "$REG" ]; then',
+    '    R_IMG=$(printf \'%s\\n\' "$REG" | sed -n 1p); R_HOST=$(printf \'%s\\n\' "$REG" | sed -n 2p)',
+    '    R_USER=$(printf \'%s\\n\' "$REG" | sed -n 3p); R_PASS=$(printf \'%s\\n\' "$REG" | sed -n 4p); REG=',
+    '    DC=$(mktemp -d)',
+    '    if [ -z "$R_USER" ] || printf \'%s\\n\' "$R_PASS" | docker --config "$DC" login --username "$R_USER" --password-stdin "$R_HOST" >/dev/null; then',
+    `      docker --config "$DC" pull "$R_IMG" && docker tag "$R_IMG" ${q(input.image)} && GOT=1 || true`,
+    '    fi',
+    '    rm -rf "$DC"; R_PASS=',
+    '    if [ -n "$GOT" ]; then echo "node image pulled from the registry: $R_IMG"; fi',
+    '  fi',
+    `  if [ -z "$GOT" ] && ! curl -fsS --max-time 1800 --cacert "\${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" -H "Authorization: Bearer $VIBEM_JOIN" \\`,
     '    "$VIBEM_MASTER/bootstrap/node-image/$ARCH" | docker load; then',
     '    BUILT=',
     ...buildLines(input.image, input.source ?? null, q),

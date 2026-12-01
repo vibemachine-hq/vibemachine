@@ -4,6 +4,7 @@
  * master both build their agent from {@link nodeCapabilities}, so a new capability cannot be wired into one and missed
  * in the other (task 254).
  */
+import { dockerCliRegistry, runRegistryTest } from './registry-test.js';
 import { HostSetups } from './host/setup.js';
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
@@ -73,6 +74,7 @@ export type NodeCapabilityOptions = Required<
     | 'containerLogs'
     | 'wipeAccounts'
     | 'diskGc'
+    | 'registryTest'
     | 'purgeProject'
     | 'mcpCheck'
     | 'mcpInstall'
@@ -103,6 +105,7 @@ export const NODE_CAPABILITIES = [
   'containerLogs',
   'wipeAccounts',
   'diskGc',
+  'registryTest',
   'purgeProject',
   'mcpCheck',
   'mcpInstall',
@@ -127,6 +130,8 @@ export interface NodeCapabilitiesInput {
   /** Overrides for tests; defaults use the local Docker engine. */
   inventory?: () => Promise<NodeInventory>;
   dockerActions?: DockerActionHandler;
+  /** Registry test runner (task VM-206); default: the docker CLI. */
+  registryTest?: NodeCapabilityOptions['registryTest'];
   tunnel?: TunnelResolver;
   containerLogs?: NodeAgentOptions['containerLogs'];
   /** Terminals (tests); default: TTY execs through the local Docker engine (task 480). */
@@ -376,6 +381,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         enginePurgeDocker(engine(120_000)),
         p,
       ),
+    registryTest: input.registryTest ?? ((test) => runRegistryTest(test, dockerCliRegistry())),
     diskGc: (gc) =>
       runDiskGc(
         nodeDiskLayout(input.dataDir, nix),

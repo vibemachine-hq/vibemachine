@@ -226,6 +226,13 @@ export const TaskCancelBody = named(
   TaskActionBody.extend({ duplicate_of: z.string().min(1).max(64).optional() }),
 );
 export type TaskCancelBody = z.input<typeof TaskCancelBody>;
+
+/**
+ * Body of `verify` (task VM-161): a test run verifying a UI task without a browser check says so with `no_browser`
+ * and gives the reason in `note` (recorded in the task history as "no browser check: <reason>").
+ */
+export const TaskVerifyBody = named('TaskVerifyBody', TaskActionBody.extend({ no_browser: z.boolean().optional() }));
+export type TaskVerifyBody = z.input<typeof TaskVerifyBody>;
 export type TaskActionBody = z.input<typeof TaskActionBody>;
 
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */

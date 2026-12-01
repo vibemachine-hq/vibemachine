@@ -119,6 +119,7 @@ import {
   MilestoneView,
 } from '../schemas/milestone.js';
 import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
+import { RegistryTestRequest, RegistryTestResult } from '../schemas/container-registry.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
 import {
   Node,
@@ -219,6 +220,7 @@ import {
   Task,
   TaskActionBody,
   TaskCancelBody,
+  TaskVerifyBody,
   TaskBulkRequest,
   TaskLookupQuery,
   TaskLookupResult,
@@ -898,7 +900,7 @@ export const routes = defineRoutes({
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
-    body: TaskActionBody,
+    body: TaskVerifyBody,
     response: Task,
   },
   completeTask: {
@@ -2750,6 +2752,17 @@ export const routes = defineRoutes({
     scopes: [O],
     params: NodeParams,
     response: NodeAccountsWiped,
+  },
+  testRegistry: {
+    method: 'POST',
+    path: '/registry/test',
+    summary:
+      'Test the effective container registry through a node: login, push and pull of a tiny image (task VM-206); ' +
+      'the result is a verdict and the three steps, never a credential',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    body: RegistryTestRequest,
+    response: RegistryTestResult,
   },
   nodeDiskGc: {
     method: 'POST',

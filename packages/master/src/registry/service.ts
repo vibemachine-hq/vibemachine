@@ -1,0 +1,227 @@
+/**
+ * Container registry setting (task VM-206, SPEC §17.40): resolves the effective `registry` config of the platform or
+ * a project into a login target and tests it through a node (`registry.test`, protocol 29). Credentials come from the
+ * vault at the moment of the test and travel only to the node, over TLS or loopback; the result never carries them.
+ */
+import {
+  REGISTRY_TEST_PROTOCOL,
+  resolveConfig,
+  type Config,
+  type ConfigOverrides,
+  type GitProviderEntry,
+  type Node,
+  type NodeRegistryTestResult,
+  type Project,
+  type RegistryTestRequest,
+  type RegistryTestResult,
+  VERSION,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { SecretVault } from '../secrets/index.js';
+
+/** The node side of the test (NodeService; a fake in unit tests). */
+export interface RegistryNodes {
+  load(ref: string): Node;
+  connectedNodes(): Node[];
+  protocolOf(nodeId: string): number | null;
+  channelSecure(nodeId: string): boolean;
+  registryTest(
+    nodeId: string,
+    input: { registry: string; image: string; username: string; password: string },
+  ): Promise<NodeRegistryTestResult>;
+}
+
+export interface RegistryServiceDeps {
+  repos: Pick<Repositories, 'projects'> & Partial<Pick<Repositories, 'config'>>;
+  /** The configured git providers (Gitea kind: URL, owner and token). */
+  gitProviders: { list(): GitProviderEntry[] };
+  vault?: Pick<SecretVault, 'get' | 'reveal'>;
+  nodes?: RegistryNodes;
+  /** `VIBEM_NODE_SECRETS_INSECURE=1`: credentials may travel over plain ws:// (trusted network). */
+  allowInsecure?: boolean;
+  now?: () => number;
+}
+
+/** The node image of one architecture in the registry (task VM-268): `<registry>/<ns>/vibemachine:<version>-<arch>`. */
+export function nodeImageRef(registry: string, namespace: string, version: string, arch: string): string {
+  return `${registry}/${namespace}/vibemachine:${version}-${arch}`;
+}
+
+/** Name of the image the test pushes (one fixed tag, so tests never pile up versions). */
+export const REGISTRY_TEST_IMAGE = 'vibem-registry-test:latest';
+
+export interface RegistryTarget {
+  kind: Config['registry']['kind'];
+  source: 'default' | 'global' | 'project';
+  /** Host (and port), e.g. `gitea.example.com`. */
+  registry: string;
+  namespace: string;
+  username: string;
+  /** Vault secret name with the token or password. */
+  secret: string;
+}
+
+const conflict = (message: string, reason: string) => HttpError.conflict(message, { reason });
+
+export class RegistryService {
+  private readonly now: () => number;
+
+  constructor(private readonly deps: RegistryServiceDeps) {
+    this.now = deps.now ?? Date.now;
+  }
+
+  /** The effective registry setting of a project (or the platform's) and where it comes from. */
+  effective(project?: Project): { registry: Config['registry']; source: RegistryTarget['source'] } {
+    const global = (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides;
+    const own = (project?.config_overrides ?? {}) as ConfigOverrides;
+    const registry = resolveConfig({ global, ...(project ? { project: own } : {}) }).config.registry;
+    const has = (o: ConfigOverrides) => Object.keys((o as { registry?: object }).registry ?? {}).length > 0;
+    return { registry, source: project && has(own) ? 'project' : has(global) ? 'global' : 'default' };
+  }
+
+  /** Host, namespace and username of the effective setting (no credentials); 409 with a reason when incomplete. */
+  location(project?: Project): Omit<RegistryTarget, 'secret'> & { secret: string | null; pullSecret: string | null } {
+    const { registry: r, source } = this.effective(project);
+    if (r.kind === 'none') {
+      throw conflict(
+        'no container registry is configured (kind none): every node keeps its own images',
+        'not_configured',
+      );
+    }
+    let host: string;
+    let namespace: string | null;
+    let username: string | null;
+    let secret: string | null;
+    if (r.kind === 'gitea') {
+      const providers = this.deps.gitProviders.list();
+      const entry = r.provider
+        ? providers.find((p) => p.name === r.provider)
+        : (providers.find((p) => p.is_default && p.kind === 'gitea') ?? providers.find((p) => p.kind === 'gitea'));
+      if (!entry || entry.kind !== 'gitea' || !entry.url) {
+        throw conflict(
+          r.provider
+            ? `git provider ${r.provider} is not a Gitea with a URL (Settings › Git)`
+            : 'no Gitea git provider is configured (Settings › Git)',
+          'no_gitea_provider',
+        );
+      }
+      host = new URL(entry.url).host;
+      namespace = r.namespace ?? entry.owner;
+      username = r.username ?? entry.owner;
+      secret = r.secret ?? entry.token_secret;
+    } else {
+      if (!r.url) throw conflict('registry.url is not set', 'incomplete');
+      host = new URL(r.url).host;
+      namespace = r.namespace;
+      username = r.username;
+      secret = r.secret;
+    }
+    if (!namespace) throw conflict('registry.namespace is not set', 'incomplete');
+    if (!username) throw conflict('registry.username is not set', 'incomplete');
+    return { kind: r.kind, source, registry: host, namespace, username, secret, pullSecret: r.pull_secret };
+  }
+
+  /** Login target of the effective setting; 409 with a reason when it cannot be tested. */
+  target(project?: Project): RegistryTarget {
+    const { pullSecret: _p, secret, ...where } = this.location(project);
+    if (!secret) throw conflict('no registry token: set registry.secret', 'credentials_missing');
+    if (this.deps.vault && !this.deps.vault.get(secret)) {
+      throw conflict(`the vault has no secret ${secret} (registry.secret)`, 'credentials_missing');
+    }
+    return { ...where, secret };
+  }
+
+  /**
+   * Where a machine joining as a node pulls the node image of its architecture (task VM-268):
+   * `<registry>/<namespace>/vibemachine:<version>-<arch>`, with the read-only `registry.pull_secret` (null = an
+   * anonymous pull). Null when no registry is configured or the setting is incomplete; the write token is never
+   * handed out.
+   */
+  nodeImagePull(
+    arch: string,
+    version: string = VERSION,
+  ): { image: string; registry: string; username: string | null; password: string | null } | null {
+    let where: ReturnType<RegistryService['location']>;
+    try {
+      where = this.location();
+    } catch {
+      return null;
+    }
+    const pull = where.pullSecret && this.deps.vault?.get(where.pullSecret) ? where.pullSecret : null;
+    return {
+      image: nodeImageRef(where.registry, where.namespace, version, arch),
+      registry: where.registry,
+      username: pull ? where.username : null,
+      password: pull ? this.deps.vault!.reveal(pull) : null,
+    };
+  }
+
+  /** `POST /registry/test`: login, push and pull of a tiny image through a node. */
+  async test(req: RegistryTestRequest): Promise<RegistryTestResult> {
+    const project = req.project ? this.project(req.project) : undefined;
+    const target = this.target(project);
+    const { nodes, vault } = this.deps;
+    if (!nodes || !vault) throw new HttpError(503, 'unavailable', 'registry tests are not available on this master');
+    const node = this.pickNode(nodes, req.node);
+    const image = `${target.registry}/${target.namespace}/${REGISTRY_TEST_IMAGE}`;
+    const started = this.now();
+    const res = await nodes.registryTest(node.id, {
+      registry: target.registry,
+      image,
+      username: target.username,
+      password: vault.reveal(target.secret),
+    });
+    return {
+      verdict: res.verdict,
+      steps: res.steps,
+      kind: target.kind,
+      registry: target.registry,
+      image,
+      username: target.username,
+      source: target.source,
+      node_id: node.id,
+      node_name: node.name,
+      at: new Date(this.now()).toISOString(),
+      ms: Math.max(0, this.now() - started),
+    };
+  }
+
+  private project(ref: string): Project {
+    const p = this.deps.repos.projects.resolve(ref);
+    if (!p) throw HttpError.notFound('project not found');
+    return p;
+  }
+
+  /** The asked node, else a connected one that speaks the protocol over a secure channel (ready first). */
+  private pickNode(nodes: RegistryNodes, ref: string | undefined): Node {
+    const secure = (id: string) => this.deps.allowInsecure === true || nodes.channelSecure(id);
+    const insecure = (name: string) =>
+      conflict(
+        `node ${name} is connected over plain ws://; registry credentials only travel over TLS or loopback (connect ` +
+          'the node with an https:// master URL, or set VIBEM_NODE_SECRETS_INSECURE=1 on the master for a trusted ' +
+          'network)',
+        'insecure',
+      );
+    const able = (id: string) => (nodes.protocolOf(id) ?? 0) >= REGISTRY_TEST_PROTOCOL;
+    if (ref) {
+      const node = nodes.load(ref);
+      const proto = nodes.protocolOf(node.id);
+      if (proto === null) throw conflict(`node ${node.name} is not connected`, 'node_unavailable');
+      if (!able(node.id)) {
+        throw conflict(`node ${node.name} speaks protocol ${proto}; update it to test registries`, 'node_outdated');
+      }
+      if (!secure(node.id)) throw insecure(node.name);
+      return node;
+    }
+    const capable = nodes.connectedNodes().filter((n) => able(n.id));
+    const candidates = capable.filter((n) => secure(n.id));
+    const node = candidates.find((n) => n.status === 'ready') ?? candidates[0];
+    if (node) return node;
+    if (capable[0]) throw insecure(capable[0].name);
+    throw conflict(
+      `no connected node can test registries (protocol ${REGISTRY_TEST_PROTOCOL} or newer)`,
+      'node_unavailable',
+    );
+  }
+}

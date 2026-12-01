@@ -5,6 +5,7 @@ import type { InboxService } from '../inbox/service.js';
 import type { TaskService } from '../tasks/index.js';
 import { checkProjectPaused } from '../projects/pause-points.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
+import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkReviewGate } from '../tasks/review-gate.js';
 import { actorOf } from './actor.js';
 import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
@@ -121,9 +122,22 @@ export function registerTaskRoutes(
           checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
         }
       }
+      // A test run verifies a UI task only with a screenshot from the run, or says why not (task VM-161).
+      let note = body.note;
+      if (name === 'verify' && grant?.kind === 'run') {
+        const noBrowser = (body as { no_browser?: boolean }).no_browser;
+        const project = deps.repos.projects.get(task.project_id);
+        if (project) {
+          checkBrowserEvidence(deps.repos, project, deps.repos.runs.get(grant.run) ?? undefined, task, {
+            noBrowser,
+            note,
+          });
+        }
+        if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
+      }
       // Only `cancel` takes duplicate_of (task VM-243).
       const duplicateOf = (body as { duplicate_of?: string }).duplicate_of;
-      return service.act(task, name, who(principal), body.note, duplicateOf ? { duplicateOf } : {});
+      return service.act(task, name, who(principal), note, duplicateOf ? { duplicateOf } : {});
     });
   action(routes.startTask, 'start');
   action(routes.reviewTask, 'review');

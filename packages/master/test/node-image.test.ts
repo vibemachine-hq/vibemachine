@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
+import { VERSION } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -79,6 +80,57 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     expect(JSON.stringify(served)).not.toContain(join);
   });
 
+  it('GET /bootstrap/node-registry/<arch>: the registry location for a join token; read-only login or anonymous (task VM-268)', async () => {
+    const join = tokens.create({ scope: 'join', name: 'provision P2 deck' }).secret;
+    const owner = tokens.create({ scope: 'owner' }).secret;
+    const reg = (arch: string, token?: string) =>
+      app.inject({
+        method: 'GET',
+        url: `/bootstrap/node-registry/${arch}`,
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+      });
+    expect((await reg('amd64')).statusCode).toBe(401);
+    // No registry configured: 404, the script goes on with the master's image.
+    expect((await reg('amd64', join)).statusCode).toBe(404);
+    mdb.repos.config.put({
+      registry: {
+        kind: 'external',
+        url: 'https://registry.example.com',
+        namespace: 'vm',
+        username: 'puller',
+        secret: 'W',
+      },
+    } as never);
+    const anon = await reg('x86_64', join);
+    expect(anon.statusCode).toBe(200);
+    expect(anon.body).toBe(`registry.example.com/vm/vibemachine:${VERSION}-amd64\nregistry.example.com\n\n\n`);
+    // With a read-only pull token: its value, never the write token's.
+    const put = await app.inject({
+      method: 'POST',
+      url: '/api/v1/secrets',
+      headers: { authorization: `Bearer ${owner}` },
+      payload: { name: 'PULL_RO', value: 'read-only-pull-token' },
+    });
+    expect(put.statusCode, put.body).toBe(201);
+    mdb.repos.config.put({
+      registry: {
+        kind: 'external',
+        url: 'https://registry.example.com',
+        namespace: 'vm',
+        username: 'puller',
+        secret: 'W',
+        pull_secret: 'PULL_RO',
+      },
+    } as never);
+    const withLogin = await reg('arm64', join);
+    expect(withLogin.body).toBe(
+      `registry.example.com/vm/vibemachine:${VERSION}-arm64\nregistry.example.com\npuller\nread-only-pull-token\n`,
+    );
+    expect(withLogin.headers['cache-control']).toBe('no-store');
+    expect(tokens.resolve(join)?.grant.kind).toBe('join');
+    expect(JSON.stringify(mdb.repos.events.list())).not.toContain('read-only-pull-token');
+  });
+
   it('refuses without a live join token: none, an owner token, a used one', async () => {
     expect((await get('arm64')).statusCode).toBe(401);
     expect((await get('arm64', tokens.create({ scope: 'owner' }).secret)).statusCode).toBe(401);
@@ -125,7 +177,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
    * Runs the script under sh with fake `docker`, `curl` and system commands on PATH (the probe env from a temp file):
    * what it does on a machine whose architecture the master has no image for (task VM-181).
    */
-  function runScript(source: NodeImageBuild | null, docker: string, served = false) {
+  function runScript(source: NodeImageBuild | null, docker: string, served = false, registry: string | null = null) {
     const bin = join(dir, `bin-${Math.random().toString(36).slice(2)}`);
     mkdirSync(bin);
     const log = join(bin, 'calls.log');
@@ -135,7 +187,14 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     // The master has no image for this architecture (404); its build context is there when `served`.
     fake(
       'curl',
-      `echo "curl $*" >> '${log}'\ncase "$*" in *node-source.tar.gz*) ${served ? ': > /tmp/vibem-node-source.tar.gz; exit 0' : 'exit 22'} ;; esac\nexit 22`,
+      `echo "curl $*" >> '${log}'\ncase "$*" in *node-source.tar.gz*) ${served ? ': > /tmp/vibem-node-source.tar.gz; exit 0' : 'exit 22'} ;; *node-registry*) ${
+        registry === null
+          ? 'exit 22'
+          : `printf '%s\\n' ${registry
+              .split('\n')
+              .map((l) => `'${l}'`)
+              .join(' ')}; exit 0`
+      } ;; esac\nexit 22`,
     );
     for (const c of ['useradd', 'chown', 'mkdir']) fake(c, 'exit 0');
     fake('id', 'echo 1000');
@@ -156,6 +215,45 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
     return { code: res.status, out: res.stdout + res.stderr, calls };
   }
+
+  it('pulls the node image of its architecture from the registry first, with a throwaway login (task VM-268)', () => {
+    const lines = 'gitea.example.com/vibemachine/vibemachine:0.4.0-amd64\ngitea.example.com\nvibem-pull\npull-pass-123';
+    const docker = `case "$1" in image) exit 1 ;; load) cat >/dev/null; exit 1 ;; --config) [ "$3" = login ] && cat >/dev/null; exit 0 ;; esac; exit 0`;
+    const ok = runScript(null, docker, false, lines);
+    expect(ok.code, ok.out).toBe(0);
+    const calls = ok.calls;
+    const at = (re: RegExp) => calls.findIndex((c) => re.test(c));
+    expect(at(/^curl .*\/bootstrap\/node-registry\/amd64$/)).toBeGreaterThanOrEqual(0);
+    expect(
+      at(/^docker --config \S+ login --username vibem-pull --password-stdin gitea\.example\.com$/),
+    ).toBeGreaterThan(-1);
+    expect(
+      at(/^docker --config \S+ pull gitea\.example\.com\/vibemachine\/vibemachine:0\.4\.0-amd64$/),
+    ).toBeGreaterThan(-1);
+    expect(calls).toContain('docker tag gitea.example.com/vibemachine/vibemachine:0.4.0-amd64 vibemachine:dev');
+    // Neither the master's image nor a build: the registry had it. The password never is an argument.
+    expect(calls.some((c) => c.includes('/bootstrap/node-image/'))).toBe(false);
+    expect(calls.join('\n')).not.toContain('pull-pass-123');
+    expect(ok.out).toContain('node image pulled from the registry');
+    expect(calls.at(-1)).toMatch(/^docker run -d --name vibem-node .* vibemachine:dev$/);
+
+    // Anonymous (no username): no login, just the pull.
+    const anon = runScript(null, docker, false, 'r.example.com/ns/vibemachine:0.4.0-amd64\nr.example.com\n\n');
+    expect(anon.code, anon.out).toBe(0);
+    expect(anon.calls.some((c) => / login /.test(c))).toBe(false);
+    expect(
+      anon.calls.some((c) => /^docker --config \S+ pull r\.example\.com\/ns\/vibemachine:0\.4\.0-amd64$/.test(c)),
+    ).toBe(true);
+
+    // The registry has no image for it: the master's image is next (then build, then pull, as before).
+    const missing = runScript(
+      null,
+      `case "$1" in image) exit 1 ;; load) cat >/dev/null; exit 0 ;; --config) [ "$3" = pull ] && exit 1; [ "$3" = login ] && cat >/dev/null; exit 0 ;; esac; exit 0`,
+      false,
+      lines,
+    );
+    expect(missing.calls.some((c) => c.includes('/bootstrap/node-image/amd64'))).toBe(true);
+  });
 
   it('a machine of another architecture builds the node image itself: master sources, then git refs, then pull (task VM-181)', () => {
     const repo = 'https://github.com/vibemachine-hq/vibemachine.git';

@@ -1,0 +1,76 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import type { ConfigRow, PendingEdit } from '../../ui/config.js';
+import type { ConfigEditing } from '../../ui/ConfigEditor.js';
+import { RegistrySettings } from './RegistrySettings.js';
+
+const row = (path: string, value: unknown, source = 'default', overridden: ConfigRow['overridden'] = []): ConfigRow =>
+  ({ path, value, source, overridden }) as ConfigRow;
+
+function rows(kind: string, source = 'default', secret: string | null = null): ConfigRow[] {
+  return [
+    row('registry.kind', kind, source),
+    row('registry.provider', null),
+    row('registry.url', kind === 'external' ? 'https://ghcr.io' : null, source),
+    row('registry.namespace', null),
+    row('registry.username', null),
+    row('registry.secret', secret, secret ? source : 'default'),
+    row('registry.pull_secret', null),
+  ];
+}
+
+function editing(pending: [string, PendingEdit][] = []): ConfigEditing {
+  return {
+    pending: new Map(pending),
+    selected: null,
+    select: () => undefined,
+    edit: () => undefined,
+    undo: () => undefined,
+    discard: () => undefined,
+    submit: () => undefined,
+    saving: false,
+    error: null,
+    fieldErrors: new Map(),
+  };
+}
+
+function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'global') {
+  return renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <RegistrySettings rows={r} editing={e} layer={layer} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('Settings › Registry (task VM-206)', () => {
+  it('none (default): the Kind switcher, what a registry adds, no token and no Test', () => {
+    const html = render(rows('none'));
+    expect(html).toMatch(/role="radiogroup" aria-label="[^"]*"/);
+    expect(html).toMatch(/aria-checked="true"[^>]*>none</);
+    expect(html).toContain('What a registry adds');
+    expect(html).not.toContain('registry.secret');
+    expect(html).not.toContain('data-testid="registry-test"');
+  });
+
+  it('gitea: provider, namespace, username rows, the token field and Test', () => {
+    const html = render(rows('gitea', 'global', 'REGISTRY_TOKEN'));
+    for (const k of ['registry.provider', 'registry.namespace', 'registry.username', 'registry.secret']) {
+      expect(html).toContain(k);
+    }
+    expect(html).not.toContain('data-setting="registry.url"');
+    expect(html).toContain('REGISTRY_TOKEN');
+    expect(html).toContain('registry.pull_secret');
+    expect(html).toContain('data-testid="registry-test"');
+    expect(html).not.toContain('What a registry adds');
+  });
+
+  it('external with an unsaved kind change: URL row, and Test waits for the save', () => {
+    const html = render(rows('none'), editing([['registry.kind', { kind: 'set', value: 'external' }]]));
+    expect(html).toContain('data-setting="registry.url"');
+    expect(html).toContain('Save first: the test uses the saved setting.');
+  });
+});

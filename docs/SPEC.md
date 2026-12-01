@@ -370,6 +370,15 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
   a test run then verifies it; grandparents follow. A parent whose subtasks are all cancelled stays as it is.
   Splitting a task therefore needs no `depends_on` from the parent to its subtasks.
+- **Browser check of UI tasks** (task VM-161): while the project's `prompt_builder.test.browser_checks` is `always`
+  (default), a test run's `verify` of a UI task needs at least one `screenshot` artifact of that run linked to the
+  task, else 409 `browser_check_missing` `{task, ui}`. A UI task is one with a label `ui`, `web`, `frontend` or
+  `e2e`, or one named by a commit of a dev run of the project whose conventional-commit scope is one of these
+  (`feat(web): … (KEY)`); the master keeps no file lists of run commits. `no_browser: true` with a reason in `note`
+  lets the verify through; the history note reads `no browser check: <reason>`. The owner, controllers and
+  `browser_checks: never` are not gated. A test run's summary (its own or the generated one) gets a line
+  `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
+  rejected.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.
@@ -2857,3 +2866,41 @@ same. Today one preference exists: **pinned projects**.
   keyboard focus, always on touch) or the context menu (right-click, touch long press). The
   collapsed rail shows the pinned projects as initials with the name as tooltip. Phones: pinned projects come first
   in the Projects list (it has no sidebar).
+
+### 17.40 Container registry (task VM-206; decision 2026-11-29, VM-118)
+Where built images live: project run images, environment-deploy images and the node image `vibemachine` per
+architecture (VM-207, VM-208). No bundled registry container: the built-in one is Gitea's Packages registry.
+- **Setting** `registry` (global, project override like every key; group "Resources and parallelism"):
+  `kind` `none` (default: every node keeps the images it builds, today's behaviour) | `gitea` | `external`;
+  `provider` (gitea: the git provider whose Packages are used, null = the default provider, else the first Gitea);
+  `url` (external: the registry's http(s) address, e.g. `https://ghcr.io`); `namespace` (owner/org the images go under;
+  gitea: null = the provider's owner); `username` (registry login; gitea: null = the provider's owner); `secret` (the
+  vault secret with the token or password, packages read/write; gitea: null = the provider's token); `pull_secret` (a read-only token machines that join use to pull the node image;
+  null = anonymous, VM-268). Credentials
+  are only ever a vault secret name in config. A pasted value is stored as `REGISTRY_TOKEN` (inline secrets,
+  VM-65), and the setting is listed in that secret's `used_by`. They never appear in config dumps, logs, events, run
+  stamps or image layers.
+- **Test** `POST /registry/test {project?, node?}` (owner, global controller; `vibem registry test [--project]
+  [--node]`; the Test button of Settings › Registry). The master resolves the effective setting and refuses with 409
+  `{reason}`: `not_configured` (kind none), `incomplete` (url/namespace/username missing), `credentials_missing` (no
+  secret, or the vault lacks it), `no_gitea_provider`, `node_unavailable` / `node_outdated` (protocol < 29) /
+  `insecure` (a plain ws:// node channel; credentials travel only over TLS or loopback unless
+  `VIBEM_NODE_SECRETS_INSECURE=1`). Otherwise it sends `registry.test {registry, image, username, password}`
+  (protocol 29) to the asked node, else a connected capable node (ready first). The node runs `docker` with a throwaway
+  `--config` dir: `login --password-stdin`, build a 1-byte `FROM scratch` image tagged
+  `<registry>/<namespace>/vibem-registry-test:latest`, push it, remove the local copy, pull it back, then remove it
+  and log out. It answers the three steps (`ok | failed | skipped`, ms, error with the password scrubbed) and a
+  verdict: `ok`, `login_failed`, `push_denied`, `unreachable` or `failed`. The API result adds kind, registry, image,
+  username, the setting's source (`default | global | project`), the node and the time; it never carries a
+  credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
+- **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
+  script of a provisioned machine first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used
+  up; pinned TLS) for four lines: image `<registry>/<namespace>/vibemachine:<version>-<arch>`, registry host, username
+  and password — the last two empty for an anonymous pull (no pull token); 404 when no registry is configured. It logs
+  in with a throwaway Docker config (`--password-stdin`), pulls the image, tags it as `VIBEM_NODE_IMAGE` and removes
+  the config. The credential is fetched at run time and never baked into the script; the write token never leaves the
+  master for a join. When the registry has no image for the architecture, the script falls back to the master's own
+  image (task 514), a native build from source (VM-181) and `docker pull`. Pushing the per-architecture images is
+  VM-269.
+- Images going through the registry (VM-208), the node image per architecture (VM-207) and the cleanup job and usage
+  (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).

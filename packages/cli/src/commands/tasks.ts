@@ -282,15 +282,30 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           },
         }
       : {}),
+    ...(action === 'verify'
+      ? {
+          'no-browser': {
+            type: 'boolean' as const,
+            description:
+              'verify a UI task without a browser check (test runs, task VM-161); -m gives the reason, shown to the owner',
+          },
+        }
+      : {}),
   },
   async run(ctx) {
     const note = await textArg(ctx, ctx.str('message'));
     const duplicateOf = action === 'cancel' ? ctx.str('duplicate-of') : undefined;
+    const noBrowser = action === 'verify' && ctx.flag('no-browser');
+    if (noBrowser && !note?.trim()) throw new UsageError('--no-browser needs a reason: -m "<why>"', ctx.command);
     // Every action op shares params, body and response; one member keeps the generic call cheap to type-check.
     const op = ACTION_OPS[action] as 'startTask';
     const t = await ctx.call(op, {
       params: { id: ctx.arg('key') as string },
-      body: { ...(note !== undefined ? { note } : {}), ...(duplicateOf ? { duplicate_of: duplicateOf } : {}) },
+      body: {
+        ...(note !== undefined ? { note } : {}),
+        ...(duplicateOf ? { duplicate_of: duplicateOf } : {}),
+        ...(noBrowser ? { no_browser: true } : {}),
+      },
     });
     ctx.print(t, () => [taskLine(t)]);
   },
