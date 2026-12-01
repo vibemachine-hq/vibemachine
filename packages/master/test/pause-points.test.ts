@@ -1,7 +1,7 @@
 // Pause points (task VM-95): opt-in — without one nothing pauses; after tasks (done or review) or a milestone the
 // project pauses, a question asks to resume ("Resume now" resumes; resuming resolves it), a running run gets 409
 // project_paused for new tasks but finishes its own; focus gives out only the trigger's tasks (+ allow) while pending.
-import type { InboxItem, PausePoint, Project, Task, TaskNext } from '@vibem/shared';
+import type { InboxItem, NextModeView, PausePoint, Project, Task, TaskNext } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -154,5 +154,33 @@ describe('pause points (task VM-95)', () => {
     const offered = (await call<TaskNext>('GET', '/projects/pause/tasks/next', undefined, run.token)).body.task?.id;
     expect([a.id, c.id]).toContain(offered);
     expect(offered).not.toBe(b.id);
+  });
+
+  it('next-mode names pending points and, once fired, the point that paused the project (task VM-175)', async () => {
+    const [a, b] = [await create('A'), await create('B')];
+    const none = await call<NextModeView>('GET', '/projects/pause/next-mode');
+    expect(none.body.pause).toBeUndefined();
+    await call('POST', '/projects/pause/pause-points', { after_tasks: [a.key], focus: true });
+    await call('POST', '/projects/pause/pause-points', { after_tasks: [b.key] });
+    const pendingView = await call<NextModeView>('GET', '/projects/pause/next-mode');
+    expect(pendingView.body.pause).toMatchObject({
+      paused_by: null,
+      pending: [
+        { label: `after ${a.key} done`, focus: true },
+        { label: `after ${b.key} done`, focus: false },
+      ],
+    });
+    for (const s of ['start', 'review', 'verify']) await act(a, s);
+    expect(status()).toBe('paused');
+    const fired = await call<NextModeView>('GET', '/projects/pause/next-mode');
+    expect(fired.body.pause).toMatchObject({
+      paused_by: `after ${a.key} done`,
+      pending: [{ label: `after ${b.key} done` }],
+    });
+    // Paused by hand after a resume: no pause point named.
+    await call('POST', '/projects/pause/resume', {});
+    await call('POST', '/projects/pause/pause', {});
+    expect(status()).toBe('paused');
+    expect((await call<NextModeView>('GET', '/projects/pause/next-mode')).body.pause?.paused_by).toBeNull();
   });
 });

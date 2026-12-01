@@ -216,6 +216,30 @@ describe('Scheduler (task 48)', () => {
     expect((await s.tick()).started.map((x) => x.project)).toEqual(['fine']);
   });
 
+  it('names the pause point that paused a project and lists pending ones (task VM-175)', () => {
+    node('pi', 5);
+    const stopped = project('stopped');
+    const watched = project('watched');
+    project('plain');
+    mdb.repos.projects.update(stopped.id, { status: 'paused' } as never);
+    const s = scheduler({
+      pauseState: (p) =>
+        p.id === stopped.id
+          ? { paused_by: 'after milestone M5', pending: [] }
+          : p.id === watched.id
+            ? { paused_by: null, pending: [{ id: '01J00000000000000000000001', label: 'after VM-9 done', focus: true }] }
+            : null,
+    });
+    const state = (slug: string) => s.status().projects.find((p) => p.slug === slug);
+    expect(state('stopped')).toMatchObject({
+      state: 'waiting',
+      reason: 'the project is paused — pause point reached: after milestone M5 (resume to continue)',
+      pause: { paused_by: 'after milestone M5' },
+    });
+    expect(state('watched')).toMatchObject({ state: 'ready', pause: { pending: [{ label: 'after VM-9 done' }] } });
+    expect(state('plain')).not.toHaveProperty('pause');
+  });
+
   it('a daily budget breach stops the run and holds the project; the others keep running (task 55)', async () => {
     node('pi', 5);
     const shop = project('shop');

@@ -73,7 +73,7 @@ import { registerGitRoutes } from './api/git.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
-import { PausePointService } from './projects/pause-points.js';
+import { PausePointService, pauseState } from './projects/pause-points.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
 import { AccountProbes, AccountService, SetupTokens } from './accounts/index.js';
@@ -1460,6 +1460,7 @@ export async function buildApp({
           }
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
+      pauseState: (project: Project) => pauseState(db.repos, project),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
       // Runs that cannot start for a reason the owner must fix (task VM-117): one `health` item per episode (VM-125).
       stuck: {

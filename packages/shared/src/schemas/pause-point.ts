@@ -50,6 +50,20 @@ export const PausePoint = named(
 );
 export type PausePoint = z.infer<typeof PausePoint>;
 
+/**
+ * Why a project is paused and which pause points are pending (task VM-175): in `GET /scheduler` per project and in
+ * `GET /projects/:id/next-mode`; absent when the project has no pending point and was not paused by one.
+ */
+export const PauseState = named(
+  'PauseState',
+  z.object({
+    /** Label of the pause point that paused the project while its "Paused: …" question is open, else null. */
+    paused_by: z.string().nullable(),
+    pending: z.array(z.object({ id: Ulid, label: z.string(), focus: z.boolean() })),
+  }),
+);
+export type PauseState = z.infer<typeof PauseState>;
+
 /** `POST /projects/:id/pause-points`: exactly one of `after_tasks` / `after_milestone`. */
 export const PausePointCreate = named(
   'PausePointCreate',

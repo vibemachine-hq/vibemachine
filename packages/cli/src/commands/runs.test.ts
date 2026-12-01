@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '@vibem/shared';
-import { controlDetail, monitorLines, runState } from './runs.js';
+import { controlDetail, monitorLines, pauseLines, runState } from './runs.js';
 
 describe('vibem run top (task 183)', () => {
   it('prints header, agent, processes with background marks, ports with previews and children', () => {
@@ -298,5 +298,24 @@ describe('waiting state and background tasks (task VM-241)', () => {
     expect(lines).toContain(
       'background [running 8m00s] Run the full quality gate — scripts/gate.sh > /tmp/gate.log 2>&1',
     );
+  });
+});
+
+describe('pause points in run mode / run scheduler (VM-175)', () => {
+  it('names the point that paused the project and the pending ones', () => {
+    expect(pauseLines(undefined)).toEqual([]);
+    const pause = {
+      paused_by: 'after milestone M5',
+      pending: [
+        { id: '01J00000000000000000000001', label: 'after VM-12 done', focus: true },
+        { id: '01J00000000000000000000002', label: 'after VM-13 review', focus: false },
+      ],
+    };
+    expect(pauseLines(pause)).toEqual([
+      'paused by pause point: after milestone M5 (vibem project resume)',
+      'pause points: after VM-12 done [focus] · after VM-13 review',
+    ]);
+    // The scheduler's reason already names the point.
+    expect(pauseLines(pause, true)).toEqual(['pause points: after VM-12 done [focus] · after VM-13 review']);
   });
 });

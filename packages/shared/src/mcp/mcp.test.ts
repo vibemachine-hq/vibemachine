@@ -211,3 +211,19 @@ describe('push on demand over MCP (VM-154)', () => {
     expect(tools.filter((t) => t.group === 'runs').map((t) => t.name)).toEqual(['push_run']);
   });
 });
+
+describe('pause points over MCP (VM-175)', () => {
+  it("project and global controllers' default allowlists give the pause point tools; work runs do not", async () => {
+    const { mcpTools, parseToolFilter } = await import('./tools.js');
+    const { DEFAULT_CONFIG } = await import('../config/index.js');
+    const names = (list: readonly string[]) => mcpTools(parseToolFilter(list.join(','))).map((t) => t.name);
+    const want = ['list_pause_points', 'create_pause_point', 'delete_pause_point'];
+    const tools = DEFAULT_CONFIG.vibem_mcp.tools;
+    expect(names(tools.controller)).toEqual(expect.arrayContaining(want));
+    expect(names(tools.global_controller)).toEqual(expect.arrayContaining(want));
+    for (const t of want) expect(names(tools.dev)).not.toContain(t);
+    // Only those three of the projects group reach a project controller.
+    const projects = mcpTools(parseToolFilter(tools.controller.join(','))).filter((t) => t.group === 'projects');
+    expect(projects.map((t) => t.name).sort()).toEqual([...want].sort());
+  });
+});

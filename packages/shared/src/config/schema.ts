@@ -951,7 +951,21 @@ export const DEFAULT_CONFIG: Config = {
       test: ['tasks', 'memory', 'inbox', 'push_run'],
       merge: ['tasks', 'memory', 'inbox', 'push_run'],
       research: ['tasks', 'memory', 'inbox', 'push_run'],
-      controller: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts', 'lanes'],
+      // Pause points (task VM-175) live under `projects`, which project controllers do not get: by name.
+      controller: [
+        'tasks',
+        'milestones',
+        'inbox',
+        'memory',
+        'search',
+        'config',
+        'runs',
+        'prompts',
+        'lanes',
+        'list_pause_points',
+        'create_pause_point',
+        'delete_pause_point',
+      ],
       chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
       global_controller: [
         'tasks',

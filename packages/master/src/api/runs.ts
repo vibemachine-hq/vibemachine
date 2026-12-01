@@ -19,6 +19,7 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { runLogText, type RunLogService } from '../runs/run-log.js';
+import { pauseState } from '../projects/pause-points.js';
 
 const ACTIVE = new Set(['starting', 'running']);
 
@@ -87,7 +88,7 @@ export async function runMonitor(
 /** Run routes: list/show/start/stop (task 267), transcript (task 39), monitor (task 183). */
 export function registerRunRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox'> },
   transcripts: TranscriptService,
   nodes?: NodeService,
   runs?: RunService,
@@ -137,7 +138,8 @@ export function registerRunRoutes(
     registerRoute(api, routes.getNextMode, deps, ({ params }) => {
       const project = deps.repos.projects.resolve(params.id);
       if (!project) throw HttpError.notFound('project not found');
-      return runs.nextMode(project);
+      const pause = pauseState(deps.repos, project);
+      return { ...runs.nextMode(project), ...(pause ? { pause } : {}) };
     });
     registerRoute(api, routes.stopRun, deps, ({ params, body, principal }) =>
       runs.stop(runs.load(params.id), actorOf(principal), undefined, body.kill === true),

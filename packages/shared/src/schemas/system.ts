@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ROLES } from '../constants.js';
 import { Timestamp } from './common.js';
 import { named } from './registry.js';
+import { PauseState } from './pause-point.js';
 
 export const Health = named(
   'Health',
@@ -91,6 +92,8 @@ export const SchedulerStatus = named(
          * with the required labels/devices, no usable account; task VM-117), with the time it started; else absent.
          */
         cannot_start: z.object({ reason: z.string(), since: z.string() }).optional(),
+        /** Pending pause points and the one that paused the project (task VM-175); absent when there are none. */
+        pause: PauseState.optional(),
       }),
     ),
   }),

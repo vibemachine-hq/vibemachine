@@ -29,6 +29,7 @@ import {
   type Project,
   type Run,
   type RunStart,
+  type PauseState,
   type SchedulerProjectState,
   type SchedulerStatus,
   type SideMode,
@@ -74,6 +75,8 @@ export interface SchedulerOptions {
   cooldownUntil?: (project: Project) => number | null;
   /** The error that holds a project's loop after repeated identical setup failures (task VM-49), else null. */
   setupHold?: (project: Project) => string | null;
+  /** Pending pause points and the one that paused the project (task VM-175), shown in the status. */
+  pauseState?: (project: Project) => PauseState | null;
   now?: () => number;
   tickMs?: number;
   eventDelayMs?: number;
@@ -356,15 +359,21 @@ export class Scheduler {
       if (project.internal || project.kind === 'workshop' || ['archived', 'deleted', 'done'].includes(project.status)) {
         continue;
       }
+      const pause = this.opts.pauseState?.(project) ?? null;
       const entry = (state: SchedulerProjectState, reason: string) =>
-        projects.push({ project_id: project.id, slug: project.slug, state, reason });
+        projects.push({ project_id: project.id, slug: project.slug, state, reason, ...(pause ? { pause } : {}) });
       const running = active.filter((r) => r.project_id === project.id);
       if (running.length > 0) {
         entry('running', `${running.map((r) => `${r.mode} run`).join(', ')} running`);
         continue;
       }
       if (project.status === 'paused') {
-        entry('waiting', 'the project is paused');
+        entry(
+          'waiting',
+          pause?.paused_by
+            ? `the project is paused — pause point reached: ${pause.paused_by} (resume to continue)`
+            : 'the project is paused',
+        );
         continue;
       }
       if (takenOver.has(project.id)) {

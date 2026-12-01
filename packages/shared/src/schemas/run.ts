@@ -3,6 +3,7 @@ import { NonEmptyString, Provider, RUN_MODES, SCHEDULED_MODES, Timestamp, Ulid, 
 import { listQuery } from '../api/list.js';
 import { EFFORTS } from '../config/schema.js';
 import { named } from './registry.js';
+import { PauseState } from './pause-point.js';
 import { MessageAttachments } from './attachment.js';
 
 /** SPEC §4.6 */
@@ -554,6 +555,8 @@ export const NextModeView = named(
     /** null: no work in any mode (a manual start still runs dev). */
     mode: WorkMode.nullable(),
     reason: z.string(),
+    /** Pending pause points and the one that paused the project (task VM-175); absent when there are none. */
+    pause: PauseState.optional(),
     inputs: z
       .object({
         /** Actionable work per mode (`vibem next` would find a task). */

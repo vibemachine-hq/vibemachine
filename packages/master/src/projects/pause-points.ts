@@ -13,6 +13,7 @@ import type {
   PausePoint,
   PausePointCreate,
   PausePointTrigger,
+  PauseState,
   Project,
   Run,
 } from '@vibem/shared';
@@ -210,6 +211,31 @@ export class PausePointService {
       data: point as unknown as JsonObject,
     });
   }
+}
+
+/**
+ * Why a project is paused and its pending pause points (task VM-175, `GET /scheduler` and `vibem run mode`): the
+ * pause point that paused it while its "Paused: …" question is open (the latest fired one), else null; null overall
+ * when there is neither.
+ */
+export function pauseState(
+  repos: Pick<Repositories, 'pausePoints' | 'inbox'>,
+  project: Pick<Project, 'id' | 'status'>,
+): PauseState | null {
+  const points = repos.pausePoints.list(project.id);
+  const pendingPoints = points.filter(pending).map((p) => ({ id: p.id, label: p.label, focus: p.focus }));
+  let pausedBy: string | null = null;
+  if (project.status === 'paused') {
+    const key = pauseItemKey(project.id);
+    if (repos.inbox.list({ project_id: project.id, status: 'open' }).some((i) => i.dedup_key === key)) {
+      const last = points
+        .filter((p) => p.fired_at !== null)
+        .sort((a, b) => (b.fired_at ?? '').localeCompare(a.fired_at ?? ''))[0];
+      pausedBy = last?.label ?? null;
+    }
+  }
+  if (pendingPoints.length === 0 && pausedBy === null) return null;
+  return { paused_by: pausedBy, pending: pendingPoints };
 }
 
 /** Task ids `task next` may offer while a focused pause point is pending; null = no focus (task VM-95). */

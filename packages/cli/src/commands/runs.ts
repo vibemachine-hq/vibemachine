@@ -2,6 +2,7 @@
 // task 267: `vibem run start|ls|show|stop`.
 import type {
   MessageAttachment,
+  PauseState,
   Run,
   RunAgentActivity,
   RunControlAction,
@@ -275,6 +276,7 @@ export const runCommands: Command[] = [
                   `  last test: ${lastTest(i.last_test_at, i.ever_tested)} (max ${i.alternation.test_max_hours} h)`,
               ]
             : []),
+          ...pauseLines(r.pause),
         ];
       });
     },
@@ -288,7 +290,10 @@ export const runCommands: Command[] = [
         `scheduler ${r.enabled ? 'on' : 'off'}  setting: ${r.setting}` +
           (r.locked_by ? `  locked by ${r.locked_by}` : '') +
           (r.reason ? `  — ${r.reason}` : ''),
-        ...r.projects.map((p) => line(p.slug, p.state, p.reason)),
+        ...r.projects.flatMap((p) => [
+          line(p.slug, p.state, p.reason),
+          ...pauseLines(p.pause, true).map((l) => `  ${l}`),
+        ]),
       ]);
     },
   },
@@ -887,4 +892,18 @@ function compactedLine(r: { id: string; status: string }): string {
 function overcommitLines(r: { stamps?: { overcommit?: string | null } | null }): string[] {
   const o = r.stamps?.overcommit;
   return o ? [`warning: started anyway, the node is overcommitted — ${o}; the run may be OOM-killed`] : [];
+}
+
+/**
+ * Pause points in `vibem run mode` / `run scheduler` (task VM-175): the one that paused the project and the pending
+ * ones (`after VM-12 done [focus]`). `pendingOnly` skips "paused by" where the reason already says it.
+ */
+export function pauseLines(pause: PauseState | undefined, pendingOnly = false): string[] {
+  if (!pause) return [];
+  const out: string[] = [];
+  if (pause.paused_by && !pendingOnly) out.push(`paused by pause point: ${pause.paused_by} (vibem project resume)`);
+  if (pause.pending.length > 0) {
+    out.push(`pause points: ${pause.pending.map((p) => `${p.label}${p.focus ? ' [focus]' : ''}`).join(' · ')}`);
+  }
+  return out;
 }
