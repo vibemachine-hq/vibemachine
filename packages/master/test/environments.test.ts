@@ -31,6 +31,7 @@ function harness(opts: { fail?: string; health?: number[] } = {}) {
   const keys: string[] = [];
   const resolved: string[] = [];
   const executed: string[] = [];
+  const executedOpts: unknown[] = [];
   const statuses = [...(opts.health ?? [])];
   let t = Date.parse('2026-11-27T10:00:00.000Z');
   const service = new DeploymentService({
@@ -44,8 +45,10 @@ function harness(opts: { fail?: string; health?: number[] } = {}) {
       },
     },
     executor: {
-      execute: (_ctx, params) => {
+      execute: (_ctx, params, _what, how) => {
         executed.push(params.command);
+        // Deployments ask for the project's registry access (task VM-208).
+        executedOpts.push(how);
         return opts.fail
           ? Promise.reject(new Error(opts.fail))
           : Promise.resolve({ exit_code: 0, commits: { app: 'abc123' } });
@@ -74,7 +77,7 @@ function harness(opts: { fail?: string; health?: number[] } = {}) {
       progress: () => undefined,
       log: (l: string) => logs.push(l),
     }) as unknown as JobContext;
-  return { project, service, queued, asked, failures, keys, resolved, statuses, executed, ctx, logs };
+  return { project, service, queued, asked, failures, keys, resolved, statuses, executed, executedOpts, ctx, logs };
 }
 
 describe('DeploymentService (task 160)', () => {
@@ -97,6 +100,7 @@ describe('DeploymentService (task 160)', () => {
     expect(() => h.service.deploy(env.id, 'owner')).toThrow(/has a deployment queued/);
     await h.service.runner()(h.ctx(d.id));
     expect(h.executed).toEqual(['scripts/deploy.sh']);
+    expect(h.executedOpts).toEqual([{ registry: true }]);
     expect(h.service.deployment(d.id)).toMatchObject({ status: 'succeeded', commits: { app: 'abc123' } });
     expect(h.logs).toContain('health check passed: HTTP 200');
     // Duplicate names are refused; a deploy by name works for automations.

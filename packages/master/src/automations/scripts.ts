@@ -12,7 +12,16 @@
  * failure, a requeued attempt whose execution already ended does nothing, and {@link AutomationScripts.recover} fails
  * executions whose job a master restart ended.
  */
-import { JOB_TERMINAL, type JsonObject, type Node, type ScriptRunResult } from '@vibem/shared';
+import {
+  JOB_TERMINAL,
+  REGISTRY_AUTH_ENV,
+  REGISTRY_IMAGES_PROTOCOL,
+  type JsonObject,
+  type Node,
+  type Project,
+  type RegistryAccess,
+  type ScriptRunResult,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { JobContext, JobRunner } from '../jobs/index.js';
 import type { NodeService } from '../nodes/service.js';
@@ -59,6 +68,17 @@ export interface AutomationScriptsDeps {
   /** Reports the script's end to the automation (wired to `AutomationService.scriptEnded`). */
   onEnded?: (params: ScriptJobParams, jobId: string, outcome: ScriptOutcome) => void;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * The project's registry access (task VM-208, `RegistryService.imageAccess`): deployments get it node-only, so the
+   * deploy-target socket can push and pull the project's images; null with the reason when there is none.
+   */
+  registryAccess?: (project: Project) => { access: RegistryAccess | null; reason: string | null } | null;
+}
+
+/** Options of {@link AutomationScripts.execute}. */
+export interface ScriptExecuteOptions {
+  /** Hand the project's registry access to the node (deployments, task VM-208). */
+  registry?: boolean;
 }
 
 interface ActiveScript {
@@ -93,6 +113,29 @@ export class AutomationScripts {
     const node = nodes[0];
     if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol 17)`);
     return node;
+  }
+
+  /**
+   * {@link REGISTRY_AUTH_ENV} for a deployment's node (task VM-208): only a node that keeps it node-only (protocol 31)
+   * gets it; kind none adds nothing and says nothing (behaviour unchanged).
+   */
+  private registryEnv(ctx: JobContext, project: Project, node: Node): Record<string, string> {
+    const res = this.deps.registryAccess?.(project);
+    if (!res) return {};
+    if (!res.access) {
+      if (res.reason !== 'not_configured') ctx.log(`registry images: not available (${res.reason})`);
+      return {};
+    }
+    const proto = this.deps.nodes.protocolOf(node.id) ?? 0;
+    if (proto < REGISTRY_IMAGES_PROTOCOL) {
+      ctx.log(
+        `registry images: node ${node.name} speaks protocol ${proto}; update it to ${REGISTRY_IMAGES_PROTOCOL} to push ` +
+          'and pull through the registry',
+      );
+      return {};
+    }
+    ctx.log(`registry images: ${res.access.prefix}<image>:<tag> (login by the node)`);
+    return { [REGISTRY_AUTH_ENV]: JSON.stringify(res.access) };
   }
 
   /** The job runner; reports every end (also a throw or an abort) to `onEnded` once. */
@@ -141,6 +184,7 @@ export class AutomationScripts {
     params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'>,
     /** What runs, for messages (`deployments` for deploy actions, task 431). */
     what = 'automation scripts',
+    opts: ScriptExecuteOptions = {},
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }> {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
@@ -161,6 +205,7 @@ export class AutomationScripts {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    if (opts.registry) Object.assign(env, this.registryEnv(ctx, project, node));
     this.active.set(id, { id, project_id: project.id, node_id: node.id, env });
     let res: ScriptRunResult;
     try {

@@ -1677,6 +1677,8 @@ export async function buildApp({
       pending: (params) => automationsRef?.scriptPending(params) ?? false,
       onEnded: (params, jobId, outcome) => automationsRef?.scriptEnded(params, jobId, outcome),
       log: (msg, data) => app.log.warn(data ?? {}, msg),
+      // Deployments push and pull the project's images through its registry (task VM-208).
+      registryAccess: (project) => registryServiceRef?.imageAccess(project) ?? null,
     });
     jobs.register(AUTOMATION_SCRIPT_JOB, automationScripts.runner());
     // After `jobs.start()` (registered earlier) failed the jobs a restart interrupted: their executions end too.

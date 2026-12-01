@@ -38,6 +38,8 @@ export interface DeployExecutor {
     params: { project_id: string; command: string; timeout_s: number; memory_mb: number },
     /** What runs, for error messages (task 431). */
     what?: string,
+    /** `registry`: the node gets the project's registry access for its images (task VM-208). */
+    opts?: { registry?: boolean },
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }>;
 }
 
@@ -320,6 +322,7 @@ export class DeploymentService {
             memory_mb: env.deploy.memory_mb ?? DEFAULT_MEMORY_MB,
           },
           'deployments',
+          { registry: true },
         );
         this.deps.repos.environments.updateDeployment(d.id, { commits: res.commits });
         if (env.health) await this.healthCheck(ctx, env.health);
