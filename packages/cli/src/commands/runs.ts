@@ -3,6 +3,7 @@
 import type {
   MessageAttachment,
   Run,
+  RunAgentActivity,
   RunControlAction,
   RunLog,
   RunMonitor,
@@ -54,6 +55,50 @@ export async function messageOf(
   return { text, ...(attachments.length ? { attachments } : {}) };
 }
 const MODES = ['dev', 'test', 'merge', 'research'];
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+/** Local `HH:MM` of an ISO time. */
+const hhmm = (iso: string) => {
+  const d = new Date(iso);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+};
+/** `in 17 min`, `in 1h05`, `due now`. */
+function inText(iso: string, now: number): string {
+  const m = Math.round((Date.parse(iso) - now) / 60_000);
+  if (m <= 0) return 'due now';
+  return m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)}h${pad2(m % 60)}`;
+}
+const OPEN_BG = new Set(['started', 'running']);
+const bgName = (b: RunAgentActivity['background'][number]) =>
+  cut(oneLine(b.description ?? b.command ?? b.task_id ?? b.id), 60);
+
+/**
+ * The session's waiting state (task VM-241): `waiting · background: <task> · wakes at 23:05 (in 17 min) — <reason>`;
+ * undefined while it works.
+ */
+export function waitingText(a: RunAgentActivity, now = Date.now()): string | undefined {
+  if (!a.waiting) return undefined;
+  const open = a.background.filter((b) => OPEN_BG.has(b.status));
+  const parts = ['waiting'];
+  if (open.length) parts.push(`background: ${open.map(bgName).join(', ')}`);
+  if (a.wake) parts.push(`wakes at ${hhmm(a.wake.at)} (${inText(a.wake.at, now)})`);
+  return `${parts.join(' · ')}${a.wake?.reason ? ` — ${oneLine(a.wake.reason)}` : ''}`;
+}
+
+/** One line per background task (task VM-241): `[running 3m05s] Run the gate — scripts/gate.sh`, `[failed, exit 1] …`. */
+export function backgroundLines(a: RunAgentActivity, now = Date.now()): string[] {
+  return a.background.map((b) => {
+    const open = OPEN_BG.has(b.status);
+    const end = open ? now : Date.parse(b.ended_at ?? b.started_at);
+    const secs = Math.max(0, Math.round((end - Date.parse(b.started_at)) / 1000));
+    const state = open
+      ? `${b.status} ${duration(secs)}`
+      : `${b.status}${b.exit_code !== null ? `, exit ${b.exit_code}` : ''}, ${duration(secs)}`;
+    const what = b.description ?? b.command ?? b.task_id ?? b.id;
+    const cmd = b.description && b.command ? ` — ${cut(oneLine(b.command), 80)}` : '';
+    return `[${state}] ${cut(oneLine(what), 80)}${cmd}`;
+  });
+}
 
 /** `vibem run push` text (task VM-154): one line per repo. */
 export function pushLines(r: RunPushResult): string[] {
@@ -148,6 +193,10 @@ export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
     `agent: ${tool ? `last tool ${tool.name} (${duration(Math.max(0, Math.round((now - Date.parse(tool.at)) / 1000)))} ago)` : 'no tool calls yet'}` +
       (m.agent.subagent_calls ? `, ${m.agent.subagent_calls} subagent calls` : ''),
   );
+  // Waiting between turns and the session's background tasks (task VM-241).
+  const wait = waitingText(m.agent, now);
+  if (wait) out.push(wait);
+  for (const b of backgroundLines(m.agent, now)) out.push(`background ${b}`);
   if (m.error) out.push(`error: ${m.error}`);
   if (m.processes.length) {
     out.push('PID     PPID    CPU%   RSS MB  TIME     CMD');
@@ -260,13 +309,34 @@ export const runCommands: Command[] = [
         const v = ctx.str(k);
         if (v) extra[k] = v;
       }
+      // Running runs show when they wait for a wake-up or background task (task VM-241; text output only).
+      const waiting = new Map<string, string>();
       await ctx.list(
-        (query) => ctx.call('listRuns', { query: { ...(query as object), ...extra } as never }),
+        async (query) => {
+          const page = await ctx.call('listRuns', { query: { ...(query as object), ...extra } as never });
+          if (!ctx.json) {
+            await Promise.all(
+              page.items
+                .filter((r) => r.status === 'running')
+                .slice(0, 20)
+                .map((r) =>
+                  ctx
+                    .call('getRunActivity', { params: { id: r.id } })
+                    .then((a) => {
+                      const w = waitingText(a);
+                      if (w) waiting.set(r.id, w);
+                    })
+                    .catch(() => undefined),
+                ),
+            );
+          }
+          return page;
+        },
         (r) =>
           line(
             r.id,
             r.mode,
-            runState(r),
+            waiting.has(r.id) ? `${runState(r)}, ${waiting.get(r.id)}` : runState(r),
             `${r.provider} ${r.model}`,
             r.task_ids.length === 1 ? '1 task' : `${r.task_ids.length} tasks`,
             r.created_at,
@@ -329,6 +399,11 @@ export const runCommands: Command[] = [
               .then(pick)
               .catch(() => id)
           : Promise.resolve(id);
+      // The session's waiting state and background tasks (task VM-241), for live and idle runs.
+      const activity =
+        !ctx.json && ['starting', 'running', 'idle'].includes(r.status)
+          ? await ctx.call('getRunActivity', { params: { id: r.id } }).catch(() => undefined)
+          : undefined;
       const [project, node, account, tasks] = await Promise.all([
         name(
           r.project_id,
@@ -356,6 +431,8 @@ export const runCommands: Command[] = [
         detail([
           ['run', `${r.id} (${r.mode})`],
           ['status', runState(r)],
+          ['waiting', activity ? waitingText(activity) : undefined],
+          ['background', activity?.background.length ? backgroundLines(activity) : undefined],
           ['project', project],
           ['node', node],
           ['account', account],

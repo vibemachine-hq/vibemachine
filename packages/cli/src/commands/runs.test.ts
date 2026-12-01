@@ -156,3 +156,147 @@ describe('run show control state (task 318)', () => {
     ).toBeUndefined();
   });
 });
+
+describe('waiting state and background tasks (task VM-241)', () => {
+  const now = Date.parse('2026-12-01T22:48:00.000Z');
+  const wakeAt = '2026-12-01T23:05:00.000Z';
+  const local = (iso: string) => {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  };
+  const activity = {
+    last_tool: { name: 'ScheduleWakeup', at: '2026-12-01T22:41:00.000Z' },
+    subagent_calls: 0,
+    last_event_at: '2026-12-01T22:41:00.000Z',
+    background: [
+      {
+        id: 'toolu_1',
+        task_id: 'bzr7ncchj',
+        tool: 'Bash',
+        description: 'Run the full quality gate',
+        command: 'scripts/gate.sh > /tmp/gate.log 2>&1',
+        status: 'running' as const,
+        started_at: '2026-12-01T22:40:00.000Z',
+        ended_at: null,
+        exit_code: null,
+        output_path: '/tmp/x.output',
+        summary: null,
+      },
+      {
+        id: 'toolu_0',
+        task_id: 'a1',
+        tool: 'Bash',
+        description: null,
+        command: 'pnpm build',
+        status: 'failed' as const,
+        started_at: '2026-12-01T22:30:00.000Z',
+        ended_at: '2026-12-01T22:31:05.000Z',
+        exit_code: 2,
+        output_path: null,
+        summary: null,
+      },
+    ],
+    wake: { at: wakeAt, reason: 'waiting for the full gate' },
+    waiting: true,
+  };
+
+  it('formats the waiting line and one line per background task; nothing while the session works', async () => {
+    const { waitingText, backgroundLines } = await import('./runs.js');
+    expect(waitingText(activity, now)).toBe(
+      `waiting · background: Run the full quality gate · wakes at ${local(wakeAt)} (in 17 min) — waiting for the full gate`,
+    );
+    expect(waitingText({ ...activity, waiting: false }, now)).toBeUndefined();
+    expect(waitingText({ ...activity, wake: { at: '2026-12-02T00:20:00.000Z', reason: null } }, now)).toMatch(
+      /wakes at \d\d:\d\d \(in 1h32\)$/,
+    );
+    expect(backgroundLines(activity, now)).toEqual([
+      '[running 8m00s] Run the full quality gate — scripts/gate.sh > /tmp/gate.log 2>&1',
+      '[failed, exit 2, 1m05s] pnpm build',
+    ]);
+  });
+
+  it('vibem run show / run ls / run top show the waiting state and background tasks', async () => {
+    const { main } = await import('../index.js');
+    const { fakeIO } = await import('../../test/io.js');
+    const { monitorLines } = await import('./runs.js');
+    const run = {
+      id: '01M8Q7DF000000000000000000',
+      mode: 'dev',
+      status: 'running',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [],
+      project_id: null,
+      node_id: null,
+      account_id: null,
+      created_at: '2026-12-01T22:00:00.000Z',
+      started_at: new Date(Date.now() - 60_000).toISOString(),
+      ended_at: null,
+      branches: {},
+      commits: [],
+      usage: { input: 0, output: 0, cache_read: 0 },
+      stamps: { mcp: [] },
+      control: null,
+      session_ref: null,
+      as_root: false,
+    };
+    const live = {
+      ...activity,
+      wake: { at: new Date(Date.now() + 17 * 60_000 + 20_000).toISOString(), reason: 'gate' },
+    };
+    const urls: string[] = [];
+    const fetch = (url: string) => {
+      urls.push(url.replace('http://m/api/v1', ''));
+      const body = url.includes('/activity')
+        ? { run_id: run.id, status: 'running', ...live }
+        : url.includes('/runs?') || url.endsWith('/runs')
+          ? { items: [run], next_cursor: null }
+          : run;
+      return Promise.resolve({
+        status: 200,
+        ok: true,
+        statusText: 'OK',
+        text: () => Promise.resolve(JSON.stringify(body)),
+      });
+    };
+    const vibem = async (...argv: string[]) => {
+      const io = fakeIO({ env: { VIBEM_API: 'http://m', VIBEM_TOKEN: 't' }, fetch: fetch as never });
+      return { code: await main(argv, io), out: io.stdout.join('\n') };
+    };
+    const show = await vibem('run', 'show', run.id);
+    expect(show.code).toBe(0);
+    expect(show.out).toMatch(
+      /waiting: waiting · background: Run the full quality gate · wakes at \d\d:\d\d \(in 17 min\) — gate/,
+    );
+    expect(show.out).toContain('[failed, exit 2, 1m05s] pnpm build');
+    const ls = await vibem('run', 'ls');
+    expect(ls.code).toBe(0);
+    expect(ls.out).toMatch(/running \w+, waiting · background: Run the full quality gate · wakes at \d\d:\d\d/);
+    expect(urls).toContain(`/runs/${run.id}/activity`);
+    // run top: the monitor's agent carries the same activity.
+    const lines = monitorLines(
+      {
+        run_id: run.id,
+        node_id: 'N',
+        node_name: 'pi',
+        status: 'running',
+        collected_at: new Date(now).toISOString(),
+        container: null,
+        processes: [],
+        ports: [],
+        previews: [],
+        children: [],
+        agent: activity,
+        error: null,
+      },
+      now,
+    );
+    expect(lines).toContain(
+      `waiting · background: Run the full quality gate · wakes at ${local(wakeAt)} (in 17 min) — waiting for the full gate`,
+    );
+    expect(lines).toContain(
+      'background [running 8m00s] Run the full quality gate — scripts/gate.sh > /tmp/gate.log 2>&1',
+    );
+  });
+});
