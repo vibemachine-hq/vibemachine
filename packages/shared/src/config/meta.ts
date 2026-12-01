@@ -902,7 +902,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Memory limit per run',
       description:
         'Most memory one run may use; past it processes in the run are killed. Empty (the default) = the node’s ' +
-        'per-run max, shared with the limits of its other active runs (never below the reserved memory). A number ' +
+        'per-run max, whatever other runs hold (only the reserved memory counts for placement). A number ' +
         'caps the run; one above the node’s max is capped at the max. Under host memory pressure run processes are ' +
         'reclaimed and killed first.',
       control: { kind: 'slider', min: 256, max: 65_536, step: 256, initial: 4096 },
