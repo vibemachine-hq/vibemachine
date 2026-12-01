@@ -1,7 +1,7 @@
 # Proposal: deployment model for VibeMachine-managed projects (VM-111)
 
 Status: **proposal for owner discussion** — nothing here is decided or built. No implementation tasks exist yet; the
-candidate tasks in §5 are filed only after the owner and the project controller agree on the model.
+candidate tasks in §6 are filed only after the owner and the project controller agree on the model.
 Research run 01M8RJ00G36PKMTYSDTTFKX5YE, 2026-12-01.
 
 ## 1. Question
@@ -103,7 +103,54 @@ and GHCR images (VM-62) are queued. Without one model these pieces risk growing 
 
 ## 3. Comparable self-hosted tools (ideas only)
 
-COMPARABLES_PLACEHOLDER
+Docs read on 2026-12-01 (Kamal docs 2.12.0; Coolify v4 docs mentioning v4.7.7; Dokku docs current with 0.39.x;
+CapRover, Dokploy, Komodo pages unversioned). Only ideas are taken; no code is read or copied.
+
+| | Kamal | Dokku | Coolify v4 | CapRover |
+|---|---|---|---|---|
+| Target | `servers` grouped in roles; destinations (`-d staging`) merge their own config [K1]; agentless over SSH, root by default [K2] | one host, `docker-local` scheduler (k3s/Nomad optional) [D1] | servers = localhost or remote hosts over SSH, no agent; a destination = a Docker network on a server; one app may go to several servers [C1][C2][C3] | Docker Swarm; more than one node needs a push registry; apps with persistent data stay on one node [R1] |
+| Build | locally or on a remote builder per arch (amd64/arm64), from a clean git clone; push to a registry, pull on servers [K3][K4][K5] | on the host: buildpacks, CNB, Dockerfile, Nixpacks; or a prebuilt image (`git:from-image`, pinned by digest) [D2][D3] | Nixpacks, Dockerfile, Compose, Docker image, Static; on the target or an optional build-only server; registry optional [C4] | `captain-definition`: Dockerfile or image name; builds on the server, CI suggested for heavy images [R2][R3] |
+| Config/secrets | `clear` vs `secret` env, secrets per destination file [K6] | `config:set` global < group < app; build-time vs runtime differs by builder [D4] | build-time vs runtime scopes, shared variables per team/project/environment, locked secrets, log redaction; previews get their own set [C5][C6] | env on the service; build args via Dockerfile [R4] |
+| Environments/previews | destinations only; no approvals [K1] | none built in; review apps via the official GitHub Action [D5] | project → environments; PR previews `{{pr_id}}.{{domain}}`, deleted on close; no promotion/approval step [C7][C6] | none |
+| Health / switch | kamal-proxy checks `/up`, then switches traffic and stops the old container [K7][K4] | `app.json` healthchecks; failing checks → "the previous containers continue to serve traffic"; no checks → process uptime; old containers retire after 60 s [D6] | HTTP/CMD health checks in the container; rolling updates only without host ports/fixed names and not for Compose [C8][C9] | Swarm start-first updates [R5] |
+| Rollback / history | `kamal rollback <version>` starts the previous image, "nothing needs to be downloaded"; old containers pruned after 3 days; 5 retained [K8][K1] | no command; a failed deploy keeps the previous image; manual = redeploy an old digest or commit [D3] | older image **with the current configuration**; images to keep locally or the last 10 successful production builds in a registry; API [C10] | "Revert to this version" restores the image, not env/domains/data [R3] |
+| Routing/TLS | kamal-proxy on 80/443 by host name, Let's Encrypt (single server) [K7] | nginx default, Caddy/Traefik/HAProxy per app; letsencrypt plugin [D7] | Traefik on 80/443 + Let's Encrypt [C11] | nginx, `<app>.<root domain>` on a wildcard DNS name [R6] |
+| Limits | Docker `options` per role (memory, cpus) [K9] | `resource:limit`/`reserve` per process type, also for **builds** [D8] | CPU/memory per app [C12] | Swarm service override (`MemoryBytes`) [R7] |
+| Triggers | CLI, hooks, deploy lock [K4] | git push, `git:sync`, CLI, CI | git app/webhooks, API `POST /deploy` (`cancel_previous`), UI [C13][C14] | per-app webhook, CLI, tarball, image name [R8] |
+
+Also looked at: **Dokploy** (Docker + Traefik; remote servers over SSH; build servers push to a registry; PR previews
+capped at 3 per app; rollback via Swarm health or registry images [P1][P2][P3]), **Komodo** (a small stateless
+*Periphery agent* per server; stacks and builds; resource syncs from git shown as a diff and applied after confirmation
+[M1][M2]) and **Portainer** (git-backed stacks redeployed on webhook/poll [N1]).
+
+What fits VibeMachine:
+
+- **Agent on the target beats SSH** for us (Komodo's Periphery is the closest analogue): VibeMachine already has a
+  node agent with a pinned channel, telemetry and a bootstrap line; Kamal/Coolify/Dokploy's SSH model would add a
+  second transport and hand the whole host to a key. → targets are nodes (T2/T5).
+- **Owner-side boundary**: none of the four limits *what* a deploy may do on a host beyond Docker itself; our
+  `deploy-targets.json` + scoped proxy (VM-230) is stricter and stays.
+- **Keep N releases, roll back without rebuilding** (Kamal: previous image, no pull; Coolify: images to keep / last 10
+  in the registry; CapRover: version history). Dokku's "rebuild an old commit" is slow on a Pi. → keep 2 releases per
+  target, rollback = re-release a recorded artifact.
+- **Say what a rollback restores.** Coolify uses the old image with the *current* config; CapRover restores the image
+  only. VibeMachine has entity history (§17.18), so a deployment can record the environment version it used and a
+  rollback can re-apply both — or say plainly that it does not.
+- **Health gate before switching, old one keeps serving on failure** (Dokku, Kamal). On one Pi a true blue/green
+  doubles memory, so v1 is "stop-start + auto-rollback"; zero-downtime is an opt-in per environment, refused (not
+  silently degraded, as Coolify does) when a fixed host port makes it impossible.
+- **Build once on a capable node, targets only pull** (Coolify build server, Dokploy build servers, Kamal remote
+  builder per arch) → phase 3 with the Gitea registry; **limit builds too** (Dokku's `build` resource type) because
+  builds are what take a Pi down.
+- **Separate build-time and runtime values; previews never get prod secrets** (Coolify fixed exactly that in v4.7.7)
+  → environment-scoped secrets (S2).
+- **Previews on a URL template with a cap and cleanup on close** (Coolify, Dokploy) → our preview host names already
+  exist; preview environments later with a TTL and a per-project cap.
+- **Collapse bursts**: Coolify's `cancel_previous` — agents may trigger many deploys; queue at most one pending deploy
+  per environment (today: 409 while one is active).
+- **Avoid**: Swarm or another orchestrator (CapRover — registry mandatory, heavy for 1–3 small hosts); a bundled
+  proxy with ACME (TLS is out of scope for v1); host validation that installs or restarts Docker (Coolify) — it would
+  break "leave the host alone".
 
 ## 4. Options
 
@@ -233,6 +280,8 @@ environment:
   secrets: [DATABASE_URL]           # vault secrets scoped environment:<id>
   health: { on: target, url: http://127.0.0.1:8080/health, expect_status: 200, timeout_seconds: 60 }
   on_unhealthy: rollback            # rollback | keep
+  switch: stop_start                # stop_start (default, one copy in memory) | start_first (opt-in; refused with fixed host ports)
+  build_limits: { memory_mb: 1536 } # builds are capped like runs
   keep_releases: 2
   gate: approval                    # none | approval (+ standing approval until <time>, owner-set)
   runs_may_deploy: false            # runs of the project may trigger it (gate still applies)
@@ -241,11 +290,16 @@ environment:
 ```
 
 ```text
-deployment: { environment, source {branch|commit|tag|deployment}, commits {repo: sha},
+deployment: { environment, environment_version, source {branch|commit|tag|deployment}, commits {repo: sha},
   artifact {kind, ref, digest, arch}, node, target, strategy, release_id,
   status pending_approval|queued|building|releasing|verifying|succeeded|failed|rolled_back|rejected,
   rollback_of?, promoted_from?, triggered_by, job_id, health {checks[]}, logs }
 ```
+
+A rollback re-applies the old artifact **with the environment version that deployment recorded** (vars, secret names,
+strategy settings from entity history, §17.18); secret *values* are the current ones (the vault keeps no old values).
+This is stricter than Coolify (old image + current config) and CapRover (image only), and the deployment says which
+version it applied.
 
 CLI/API shape (additions to `docs/API.md` "Environments"):
 
@@ -286,7 +340,7 @@ a job), VM-27 (redeploy-dev automation template) after them.
 | # | Candidate task | Size |
 |---|---|---|
 | 1.1 | Deploy a chosen source: `script.run` (and the target job) checks out given commits; `deploy {source: branch\|commit\|tag\|deployment}`; deployment stores `source` | M |
-| 1.2 | Rollback = redeploy a previous succeeded deployment's commits (`POST /environments/:id/rollback`, `vibem rollback`), history fields `rollback_of` | S |
+| 1.2 | Rollback = redeploy a previous succeeded deployment's commits with its recorded environment version (`POST /environments/:id/rollback`, `vibem rollback`), history fields `rollback_of`, `environment_version` | S |
 | 1.3 | Target choice for every deploy: environments must name a target (or `any`, today's behaviour, for script); refuse when no node advertises it; node page lists its targets read-only | S |
 | 1.4 | Health on the target node (127.0.0.1 URLs, command checks) in addition to the master check; checks listed in the deployment | S |
 | 1.5 | Environment `vars` and environment-scoped secrets (vault scope `environment:<id>`, rename-safe); deploy containers stop getting all project secrets for gated environments | M |
@@ -345,6 +399,8 @@ a job), VM-27 (redeploy-dev automation template) after them.
 8. **VibeMachine prod**: keep it fully manual (recommended) with only a `deployment record` from the script, or
    allow a gated `prod` environment executed by the **dev** instance (a different instance, so not "self")?
 9. **Agent verification** after deploys: wanted at all, given it spends provider limits?
+10. **Zero-downtime**: is stop-start with auto-rollback enough for v1 (one copy in memory on the Pi), with start-first
+    as an opt-in per environment?
 
 ## 8. Sources
 
@@ -365,6 +421,49 @@ Inside (this repo, commit `6f2ea2a6` and the internal repo at this run's checkou
 - Tasks VM-12, VM-27, VM-62, VM-110 (+ its accepted assumption), VM-118, VM-206..209, VM-230, VM-231, VM-232, VM-250;
   memory: "Container registry: Gitea's built-in registry, no separate bundled registry" (owner decision 2026-11-29)
 
-Outside: see §3.
+Outside (all read 2026-12-01; facts marked in §3; spot-checked verbatim: K8, D6, C10):
 
-EXTERNAL_SOURCES_PLACEHOLDER
+- [K1] Kamal configuration overview — https://kamal-deploy.org/docs/configuration/overview/ (Kamal 2.12.0)
+- [K2] Kamal SSH — https://kamal-deploy.org/docs/configuration/ssh/
+- [K3] Kamal builders — https://kamal-deploy.org/docs/configuration/builders/
+- [K4] Kamal deploy command — https://kamal-deploy.org/docs/commands/deploy/
+- [K5] Kamal Docker registry — https://kamal-deploy.org/docs/configuration/docker-registry/
+- [K6] Kamal environment variables — https://kamal-deploy.org/docs/configuration/environment-variables/
+- [K7] Kamal proxy — https://kamal-deploy.org/docs/configuration/proxy/
+- [K8] Kamal rollback — https://kamal-deploy.org/docs/commands/rollback/
+- [K9] Kamal roles — https://kamal-deploy.org/docs/configuration/roles/
+- [D1] Dokku schedulers — https://dokku.com/docs/deployment/schedulers/scheduler-management/
+- [D2] Dokku builders — https://dokku.com/docs/deployment/builders/builder-management/
+- [D3] Dokku git / image deploys — https://dokku.com/docs/deployment/methods/git/, https://dokku.com/docs/deployment/methods/image/
+- [D4] Dokku environment variables — https://dokku.com/docs/configuration/environment-variables/
+- [D5] Dokku GitHub Action (review apps) — https://github.com/dokku/github-action
+- [D6] Dokku zero-downtime deploys — https://dokku.com/docs/deployment/zero-downtime-deploys/
+- [D7] Dokku proxy management — https://dokku.com/docs/networking/proxy-management/; letsencrypt plugin https://github.com/dokku/dokku-letsencrypt
+- [D8] Dokku resource management — https://dokku.com/docs/advanced-usage/resource-management/
+- [C1] Coolify servers — https://coolify.io/docs/knowledge-base/server/introduction
+- [C2] Coolify destinations — https://coolify.io/docs/core/networking/destinations/overview
+- [C3] Coolify multi-server deployments — https://coolify.io/docs/core/infrastructure/scaling/multi-server-deployments
+- [C4] Coolify build packs — https://coolify.io/docs/applications/build-packs/overview
+- [C5] Coolify environment variables — https://coolify.io/docs/knowledge-base/environment-variables
+- [C6] Coolify preview deployments — https://coolify.io/docs/applications/ci-cd/github/preview-deploy
+- [C7] Coolify concepts — https://coolify.io/docs/get-started/concepts
+- [C8] Coolify health checks — https://coolify.io/docs/knowledge-base/health-checks
+- [C9] Coolify rolling updates — https://coolify.io/docs/knowledge-base/rolling-updates
+- [C10] Coolify rollbacks — https://coolify.io/docs/applications/deployments/rollbacks
+- [C11] Coolify Traefik — https://coolify.io/docs/knowledge-base/proxy/traefik/overview
+- [C12] Coolify application configuration — https://coolify.io/docs/applications/configuration/overview
+- [C13] Coolify CI/CD — https://coolify.io/docs/applications/ci-cd/introduction
+- [C14] Coolify deploy API — https://coolify.io/docs/api-reference/api/operations/deploy-by-tag-or-uuid
+- [R1] CapRover cluster — https://caprover.com/docs/app-scaling-and-cluster
+- [R2] CapRover captain-definition — https://caprover.com/docs/deployments/captain-definition
+- [R3] CapRover builds and logs — https://caprover.com/docs/deployments/builds-logs
+- [R4] CapRover applications — https://caprover.com/docs/applications
+- [R5] CapRover scaling — https://caprover.com/docs/scaling
+- [R6] CapRover domains — https://caprover.com/docs/domains
+- [R7] CapRover advanced app config — https://caprover.com/docs/applications/advanced
+- [R8] CapRover deployments — https://caprover.com/docs/deployments, https://caprover.com/docs/deployments/git
+- [P1] Dokploy core — https://docs.dokploy.com/docs/core; [P2] remote servers https://docs.dokploy.com/docs/core/remote-servers;
+  [P3] previews / rollbacks https://docs.dokploy.com/docs/core/applications/preview-deployments,
+  https://docs.dokploy.com/docs/core/applications/rollbacks
+- [M1] Komodo intro — https://komo.do/docs/intro; [M2] resource syncs https://komo.do/docs/automate/sync-resources
+- [N1] Portainer stacks — https://docs.portainer.io/user/docker/stacks/add
