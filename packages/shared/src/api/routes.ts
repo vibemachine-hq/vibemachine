@@ -218,6 +218,7 @@ import {
   CrossProjectRequestResult,
   Task,
   TaskActionBody,
+  TaskCancelBody,
   TaskBulkRequest,
   TaskBulkResult,
   TaskCreate,
@@ -951,13 +952,11 @@ export const routes = defineRoutes({
   cancelTask: {
     method: 'POST',
     path: '/tasks/:id/cancel',
-    summary:
-      'Cancel a task. Runs (task VM-243): only a task a run of the project created, as a duplicate — `note` (why) and ' +
-      "`duplicate_of` (the task it duplicates) are required; other tasks stay the controller's or the owner's",
+    summary: 'Cancel a task (runs: only a duplicate a run filed, with note and duplicate_of; task VM-243)',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
-    body: TaskActionBody,
+    body: TaskCancelBody,
     response: Task,
   },
   waitOwner: {

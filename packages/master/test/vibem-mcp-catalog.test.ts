@@ -40,8 +40,9 @@ describe('vibem-mcp in sessions (task 350)', () => {
     expect(lean).toBeLessThan(toolsContextCost(allMcpTools()) / 2);
     // ≈ 13.5k with lanes (task 474), the unready action (task 542), wait_owner (VM-113), add_task_attachments (VM-149:
     // controllers attach the owner's screenshots to tasks by path), push_run (VM-154: the runs group, ≈ 80),
-    // get_run_activity (VM-240: is a run waiting for a wake-up or background task, ≈ 75).
-    expect(lean).toBeLessThan(13_800);
+    // get_run_activity (VM-240: is a run waiting for a wake-up or background task, ≈ 75), cancel_task's duplicate_of
+    // (VM-243, its own TaskCancelBody so the other task actions stay as they were).
+    expect(lean).toBeLessThan(13_900);
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).
