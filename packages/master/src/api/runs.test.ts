@@ -69,7 +69,14 @@ describe('runMonitor of a disconnected node (task 355)', () => {
     const m = await runMonitor(mdb.repos, offline, transcripts, run.id);
     expect(m).toMatchObject({ container: null, processes: [], ports: [], children: [], previews: [] });
     expect(m.error).toMatch(/not connected/);
-    expect(m.agent).toEqual({ last_tool: null, subagent_calls: 0, last_event_at: null, background: [], wake: null, waiting: false });
+    expect(m.agent).toEqual({
+      last_tool: null,
+      subagent_calls: 0,
+      last_event_at: null,
+      background: [],
+      wake: null,
+      waiting: false,
+    });
   });
 
   it('still fails on other node errors', async () => {
