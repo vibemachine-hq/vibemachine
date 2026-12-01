@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" class="vm-dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-219 · Project registry override</title><link rel="stylesheet" href="artboards.css"></head>
+<body>
+<div class="shell">
+  <aside class="side"><div class="logo">Vibe<b>Machine</b></div><nav class="nav"><a class=""><span class="dot"></span>Dashboard</a><a class=""><span class="dot"></span>Inbox</a><a class=""><span class="dot"></span>Activity</a><a class="on"><span class="dot"></span>Projects</a><a class=""><span class="dot"></span>Nodes</a><a class=""><span class="dot"></span>Accounts</a><a class=""><span class="dot"></span>Settings</a></nav></aside>
+  <div class="main">
+    <header class="top"><span class="crumb">Projects / sync-music / <b>Settings</b></span><div class="search">Search · Ctrl K</div></header>
+    
+<div class="phead"><h1>sync-music</h1><span class="pill green">active</span><span class="mono" style="color:var(--tx3)" >3 repos · 2 nodes</span></div>
+<div class="tabs"><a>Controller</a><a>Board</a><a>Runs</a><a>Containers</a><a>Memory</a><a>Repos</a><a class="on">Settings</a></div>
+
+    <div class="page"><nav class="subnav"><a class="">General</a><a class="">MCP</a><a class="">Skills</a><a class="">Prompts</a><a class="">Packages</a><a class="on">Registry</a><a class="">Secrets</a><a class="">Danger zone</a></nav><div class="content">
+<div><h2>Registry</h2><p class="lead">This project uses its own registry instead of the platform's. Reset to inherit <a>Settings → Registry</a>.</p></div>
+<div class="note err"><b>Credentials missing.</b> The secret <span class="mono">{{secret:SYNC_GHCR_TOKEN}}</span> is not in the vault any more, so nodes cannot push or pull.
+Builds fall back to the local Docker store of each node until it is fixed. <a>Add the secret</a> · <a>Use the platform registry</a></div>
+<section class="card">
+  <div class="row"><div class="k">Registry kind<small>registry.kind</small></div>
+      <div class="seg"><span class="">none</span><span class="">gitea</span><span class="on">external</span></div><div class="badges"><span class="prov project">overridden here</span></div></div>
+  <div class="row"><div class="k">Registry URL<small>registry.url</small></div><div class="input mono">ghcr.io</div><div class="badges"><span class="prov project">overridden here</span><button class="btn sm ghost">Reset</button></div></div>
+  <div class="row"><div class="k">Namespace<small>registry.namespace</small></div><div class="input mono">acme-music</div><div class="badges"><span class="prov project">overridden here</span><button class="btn sm ghost">Reset</button></div></div>
+  <div class="row"><div class="k">Credential<small>registry.secret</small></div><div class="secret"><div class="input mono" style="border-color:color-mix(in srgb,var(--red) 60%,transparent)">{{secret:SYNC_GHCR_TOKEN}}</div><span class="pill red">missing</span></div><div class="badges"><span class="prov project">overridden here</span></div></div>
+  <div class="row"><div class="k">Platform value<small>inherited</small></div><div class="mono" style="color:var(--tx3);text-decoration:line-through">gitea · gitea.example.com/vibemachine</div><div class="badges"><a>inherited from platform →</a></div></div>
+</section>
+<section class="card"><div class="card-h"><h3>Test</h3><span style="margin-left:auto"></span><button class="btn" disabled title="Add the credential first">Test</button></div>
+<div class="frame-note">Test needs the credential — add the secret first.</div></section>
+</div></div>
+  </div>
+</div>
+<nav class="bottombar"><a>Dashboard</a><a>Inbox</a><a>Projects</a><a>Nodes</a><a class="on">More</a></nav>
+
+</body></html>

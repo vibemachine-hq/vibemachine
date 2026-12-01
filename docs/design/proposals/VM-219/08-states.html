@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" class="vm-dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-219 · Registry states</title><link rel="stylesheet" href="artboards.css"></head>
+<body>
+<div class="shell">
+  <aside class="side"><div class="logo">Vibe<b>Machine</b></div><nav class="nav"><a class=""><span class="dot"></span>Dashboard</a><a class=""><span class="dot"></span>Inbox</a><a class=""><span class="dot"></span>Activity</a><a class=""><span class="dot"></span>Projects</a><a class=""><span class="dot"></span>Nodes</a><a class=""><span class="dot"></span>Accounts</a><a class="on"><span class="dot"></span>Settings</a></nav></aside>
+  <div class="main">
+    <header class="top"><span class="crumb">Settings / <b>Registry</b></span><div class="search">Search · Ctrl K</div></header>
+    
+    <div class="page"><nav class="subnav"><a class="">General</a><a class="">MCP</a><a class="">Skills</a><a class="">Prompt builder</a><a class="">Notifications</a><a class="">Network &amp; security</a><a class="">Git provider</a><a class="on">Registry<span class=new>NEW</span></a><a class="">Secrets</a><a class="">API tokens</a><a class="">Updates</a></nav><div class="content">
+<div><h1>Registry</h1><p class="lead">Where built images live: run images, environment-deploy images and the VibeMachine image per architecture. </p></div>
+<div class="label">Loading</div>
+<section class="card" aria-busy="true">
+  <div class="row"><div class="skel" style="width:140px"></div><div class="skel" style="width:60%"></div><div class="skel" style="width:60px"></div></div>
+  <div class="row"><div class="skel" style="width:110px"></div><div class="skel" style="width:45%"></div><div class="skel" style="width:60px"></div></div>
+  <div class="row"><div class="skel" style="width:160px"></div><div class="skel" style="width:70%"></div><div class="skel" style="width:60px"></div></div>
+</section>
+<div class="label">Error loading the usage</div>
+<div class="note err"><b>Could not read the registry usage.</b> Gitea packages API answered 503 at 01:42. Settings still work; usage shows again when it answers. <button class="btn sm" style="margin-left:6px">Retry</button></div>
+<div class="label">Gitea kind without a Gitea provider</div>
+<div class="note warn"><b>No Gitea provider is configured.</b> The Gitea registry uses the Git provider's Gitea. <a>Set up the Git provider</a> or choose external.</div>
+<div class="label">Long values</div>
+<section class="card">
+  <div class="row"><div class="k">Namespace<small>registry.namespace</small></div><div class="input mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">organisation-with-a-really-long-name/sub-namespace-for-vibemachine-images-2026</div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">Image names<small>preview</small></div><div class="mono" style="color:var(--tx2);overflow-wrap:anywhere">registry.internal.example.com:5443/organisation-with-a-really-long-name/sub-namespace-for-vibemachine-images-2026/home-dashboard-with-a-rather-long-project-name-run:7f3a2c1</div><div></div></div>
+  <div class="row"><div class="k">Project «Музыка»<small>non-Latin project</small></div><div class="mono" style="color:var(--tx2)">gitea.example.com/vibemachine/muzyka-run:7f3a2c1 <span style="color:var(--tx3)">(slug, never the display name)</span></div><div></div></div>
+</section></div></div>
+  </div>
+</div>
+<nav class="bottombar"><a>Dashboard</a><a>Inbox</a><a>Projects</a><a>Nodes</a><a class="on">More</a></nav>
+
+</body></html>

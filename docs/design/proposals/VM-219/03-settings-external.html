@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en" class="vm-dark">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM-219 · Registry · external</title><link rel="stylesheet" href="artboards.css"></head>
+<body>
+<div class="shell">
+  <aside class="side"><div class="logo">Vibe<b>Machine</b></div><nav class="nav"><a class=""><span class="dot"></span>Dashboard</a><a class=""><span class="dot"></span>Inbox</a><a class=""><span class="dot"></span>Activity</a><a class=""><span class="dot"></span>Projects</a><a class=""><span class="dot"></span>Nodes</a><a class=""><span class="dot"></span>Accounts</a><a class="on"><span class="dot"></span>Settings</a></nav></aside>
+  <div class="main">
+    <header class="top"><span class="crumb">Settings / <b>Registry</b></span><div class="search">Search · Ctrl K</div></header>
+    
+    <div class="page"><nav class="subnav"><a class="">General</a><a class="">MCP</a><a class="">Skills</a><a class="">Prompt builder</a><a class="">Notifications</a><a class="">Network &amp; security</a><a class="">Git provider</a><a class="on">Registry<span class=new>NEW</span></a><a class="">Secrets</a><a class="">API tokens</a><a class="">Updates</a></nav><div class="content">
+<div><h1>Registry</h1><p class="lead">Where built images live: run images, environment-deploy images and the VibeMachine image per architecture. </p></div>
+<section class="card">
+  <div class="card-h"><h3>Where images live</h3><span class="pill yellow">● not tested since the last change</span></div>
+  <div class="row"><div class="k">Registry kind<small>registry.kind</small></div>
+      <div class="seg"><span class="">none</span><span class="">gitea</span><span class="on">external</span></div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">Registry URL<small>registry.url</small></div><div class="input mono">registry.example.com</div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">Namespace<small>registry.namespace</small></div><div class="input mono">acme/vibem</div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">User<small>registry.user</small></div><div class="input mono">vibem-bot</div><div class="badges"><span class="prov global">global</span></div></div>
+  <div class="row"><div class="k">Password or token<small>stored in the vault</small></div>
+    <div class="secret"><div class="input ph">Paste the token — it goes straight to the vault</div><button class="btn">Save to vault</button></div>
+    <div class="badges"><span class="frame-note">or pick {{secret:…}}</span></div></div>
+</section>
+<section class="card">
+  <div class="card-h"><h3>Test result states</h3><span class="desc">One of these replaces the step list after "Test". Failed steps say what to fix; the next steps show as skipped.</span></div>
+  <div class="states"><div class="state"><div class="t"><span class="pill blue"><span class="spin"></span> Testing…</span><span class="frame-note">running</span></div><ul class="steps"><li><span class="ok">✓</span>login</li><li><span class="run">●</span>push vibem-registry-test:probe…</li><li><span class="skip">○</span>pull</li></ul><div style="color:var(--tx3);font-size:12px">Runs as a job on a ready node; leaving the page keeps it going.</div></div><div class="state"><div class="t"><span class="pill green">✓ Working</span><span class="frame-note">ok</span></div><ul class="steps"><li><span class="ok">✓</span>login 180 ms</li><li><span class="ok">✓</span>push 1.2 s</li><li><span class="ok">✓</span>pull 0.8 s</li></ul><div style="color:var(--tx3);font-size:12px">Timings are from the node that ran the test.</div></div><div class="state"><div class="t"><span class="pill red">✕ Login failed</span><span class="frame-note">login failed</span></div><ul class="steps"><li><span class="bad">✕</span>401 unauthorized for user vibem-bot</li><li><span class="skip">○</span>push skipped</li></ul><div style="color:var(--tx3);font-size:12px">Check the user and token in the secret.</div></div><div class="state"><div class="t"><span class="pill red">✕ Push denied</span><span class="frame-note">push denied</span></div><ul class="steps"><li><span class="ok">✓</span>login</li><li><span class="bad">✕</span>403 denied: token lacks write:packages</li></ul><div style="color:var(--tx3);font-size:12px">Give the token write access to the namespace.</div></div><div class="state"><div class="t"><span class="pill red">✕ Unreachable</span><span class="frame-note">unreachable</span></div><ul class="steps"><li><span class="bad">✕</span>registry.example.com:443 — connection timed out from pi-main (10 s)</li></ul><div style="color:var(--tx3);font-size:12px">Check the URL and the node's network policy / DNS.</div></div></div>
+</section>
+<div class="savebar"><span class="frame-note">3 changes</span><button class="btn">Discard</button><button class="btn">Test</button><button class="btn primary">Save</button></div>
+</div></div>
+  </div>
+</div>
+<nav class="bottombar"><a>Dashboard</a><a>Inbox</a><a>Projects</a><a>Nodes</a><a class="on">More</a></nav>
+
+</body></html>
