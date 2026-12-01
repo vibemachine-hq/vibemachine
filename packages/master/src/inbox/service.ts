@@ -55,11 +55,14 @@ export const AUTO_ACTOR = 'auto';
 const AUTO_RESOLVE_TYPES = ['question', 'decision', 'proposal', 'blocked'] as const;
 type AutoResolveType = (typeof AUTO_RESOLVE_TYPES)[number];
 
-/** Options of an agent decision item (task VM-97): OK confirms it (the default), Change asks for a revisit. */
+/**
+ * Options of an agent decision item (task VM-97): OK confirms it (the default; a text with it is a comment, task
+ * VM-254), Change asks for a revisit.
+ */
 export const ASSUMPTION_OK = 'ok';
 export const ASSUMPTION_CHANGE = 'change';
 const ASSUMPTION_OPTIONS = [
-  { key: ASSUMPTION_OK, label: 'OK', description: 'The assumption is fine.' },
+  { key: ASSUMPTION_OK, label: 'OK', description: 'The assumption is fine (a note with it is kept as a comment).' },
   {
     key: ASSUMPTION_CHANGE,
     label: 'Change',
@@ -496,9 +499,10 @@ export class InboxService {
   }
 
   /**
-   * An answer to an agent decision (task VM-97): OK (the default, no text) confirms it and resolves the item;
-   * auto-resolve confirms it too (the item stays `expired`, reviewable); anything else — Change, or a text — creates
-   * a "Revisit assumption" task. The task's assumption is marked answered with the outcome.
+   * An answer to an agent decision (task VM-97): OK confirms it and resolves the item — a text with OK is a comment,
+   * kept on the task's answered assumption and in the item thread (task VM-254: 'OK + note' used to file a revisit
+   * chore); auto-resolve confirms it too (the item stays `expired`, reviewable). Change — or a text with no option at
+   * all — creates a "Revisit assumption" task. The task's assumption is marked answered with the outcome.
    */
   private settleAssumption(
     item: InboxItem,
@@ -508,12 +512,13 @@ export class InboxService {
     auto: boolean,
   ): InboxItem {
     const system: TaskActor = { kind: 'controller', actor };
-    const confirms = auto || (answer.option !== ASSUMPTION_CHANGE && !answer.text);
+    const comment = answer.text?.trim() || null;
+    const confirms = auto || (answer.option ? answer.option !== ASSUMPTION_CHANGE : !comment);
     const followUp = confirms ? null : this.revisitAssumption(item, answer, linked, system);
     const outcome = auto
       ? 'auto-confirmed'
       : confirms
-        ? 'OK by the owner'
+        ? `OK by the owner${comment ? `: ${comment.replace(/\s+/g, ' ').slice(0, 500)}` : ''}`
         : `changed by the owner${answer.text ? `: ${answer.text.replace(/\s+/g, ' ').slice(0, 500)}` : ''}${
             followUp ? `; revisit in ${followUp.key}` : ''
           }`;
@@ -529,7 +534,19 @@ export class InboxService {
       const text = `${ANSWERED_ASSUMPTION_PREFIX}${said} ${marker} ${outcome})`;
       this.opts.tasks.answerAssumption(current, item.id, text.slice(0, TEXT_MAX), system);
     }
-    if (confirms && !auto) return this.resolveSilently(item, actor, 'assumption confirmed');
+    if (confirms && !auto) {
+      let current = this.repos.inbox.get(item.id) ?? item;
+      // The comment stays readable on the item too.
+      if (comment) {
+        const msg = { by: actor, text: comment.slice(0, TEXT_MAX), at: this.iso() };
+        current = this.repos.inbox.update(item.id, { thread: [...current.thread, msg] }) ?? current;
+      }
+      return this.resolveSilently(
+        current,
+        actor,
+        comment ? 'assumption confirmed with a comment' : 'assumption confirmed',
+      );
+    }
     return this.repos.inbox.get(item.id) ?? item;
   }
 
@@ -765,8 +782,8 @@ export function discussMessage(item: InboxItem): string {
   if (item.type === 'assumption') {
     lines.push(
       '',
-      'It is an agent decision (`vibem assume`): the agent made it on its own and went on. OK confirms it; Change ' +
-        '(with a text saying what instead) creates a "Revisit assumption" task.',
+      'It is an agent decision (`vibem assume`): the agent made it on its own and went on. OK confirms it (a note ' +
+        'with OK is kept as a comment); Change (with a text saying what instead) creates a "Revisit assumption" task.',
     );
   }
   if (item.context.trim()) lines.push('', 'Context:', item.context.trim());

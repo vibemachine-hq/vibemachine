@@ -162,6 +162,40 @@ describe('answers', () => {
     );
   });
 
+  it('OK with a note confirms with a comment: resolved, comment on the assumption and in the thread, no task (VM-254)', async () => {
+    const { task, item } = await assume();
+    const res = await call('POST', `/inbox/${item.id}/answer`, {
+      option: 'ok',
+      text: 'OK (owner, via controller) — keep WAL, but measure it',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('resolved');
+    const after = await getTask(task.key);
+    expect(after.assumptions[0]).toContain(
+      `(inbox ${item.id}; OK by the owner: OK (owner, via controller) — keep WAL, but measure it)`,
+    );
+    expect((await getItem(item.id)).thread.at(-1)).toMatchObject({
+      text: 'OK (owner, via controller) — keep WAL, but measure it',
+    });
+    const tasks = (await call<{ items: Task[] }>('GET', '/projects/sync-music/tasks')).body.items;
+    expect(tasks.filter((t) => t.title.startsWith('Revisit assumption'))).toHaveLength(0);
+  });
+
+  it('Change without a text, and a text with no option, each create exactly one revisit task (VM-254)', async () => {
+    const revisits = async () =>
+      (await call<{ items: Task[] }>('GET', '/projects/sync-music/tasks')).body.items.filter((t) =>
+        t.title.startsWith('Revisit assumption'),
+      );
+    const first = await assume();
+    expect((await call('POST', `/inbox/${first.item.id}/answer`, { option: 'change' })).status).toBe(200);
+    expect(await revisits()).toHaveLength(1);
+    const second = await assume();
+    const res = await call('POST', `/inbox/${second.item.id}/answer`, { text: 'Use a plain file cache' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('answered');
+    expect(await revisits()).toHaveLength(2);
+  });
+
   it('Discuss hands the item to the project controller', async () => {
     const { item } = await assume();
     const sent: { item: InboxItem; message: string }[] = [];

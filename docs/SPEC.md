@@ -447,8 +447,9 @@ thread (messages), created_by, created_at
   `low`, linked to the task and the run, title = the first line of the text, context = the text and the task. Options
   **OK** (`ok`, the default) and **Change** (`change`, with a text saying what instead); **Discuss** opens the project
   controller with the item, like any item. OK resolves it (the task's assumption becomes `Answered: … (OK by the
-  owner)`); Change (or any text) records the answer and creates a "Revisit assumption: <title>" task (chore, P1,
-  label `assumption`) naming the original task. Unanswered it auto-confirms after
+  owner)`); a text with OK is a comment — kept in that line (`OK by the owner: <comment>`) and in the item thread, no
+  task (VM-254); Change (with or without a text), or a text with no option at all, records the answer and creates a
+  "Revisit assumption: <title>" task (chore, P1, label `assumption`) naming the original task. Unanswered it auto-confirms after
   `inbox.auto_resolve_minutes.assumption` (default 2880 = 48 h, per project override, null = never; §17.24): status
   `expired`, `answer.by = auto`, still changeable from the archive. Agent decisions sort after every other open item,
   push only through `notifications.routes.inbox_assumption` (no channel by default: inbox and digest only), are never

@@ -358,7 +358,9 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
   The master sweeps every minute: the default is applied as answer `{option: default, by: "auto"}` (`inbox.answered`
   event), blocking items release their tasks, and the item becomes `expired` (listed with `?status=expired` for
   review). Answering an expired item with the default (no text) resolves it, any other answer is recorded and creates
-  a "Revisit assumption" task; `resolve` dismisses it.
+  a "Revisit assumption" task; `resolve` dismisses it. Agent decisions (`assumption`) follow their own rule (task VM-254):
+  `ok` confirms — with a `text` it is a comment, kept on the task's answered assumption and in the item thread, no
+  task —; `change`, or a `text` without an option, creates the "Revisit assumption" task.
 - Answer: option must be one of the item's options (400); only `open` items (else 409); `If-Match` on answer and
   resolve. Events `inbox.created|answered|resolved|message|discuss`.
 | GET | /activity `?project&type&since&until&actor&limit&cursor` (`before_seq` = older spelling of the cursor; `actor` = an exact actor or its kind — `controller` matches `controller:*`; task 385) | O C | `vibem activity` |

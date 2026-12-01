@@ -201,7 +201,7 @@ export function answerDestination(
       : `${who} Approve marks the task done; Reject sends it back to ready with your text as the rejection note.`;
   }
   if (item.type === 'assumption') {
-    return 'An agent decided this on its own and went on. OK confirms it; Change (say what instead) creates a "Revisit assumption" task; Discuss talks it over with the controller. Unanswered, it counts as confirmed.';
+    return 'An agent decided this on its own and went on. OK confirms it (a note with it is kept as a comment); Change (say what instead) creates a "Revisit assumption" task; Discuss talks it over with the controller. Unanswered, it counts as confirmed.';
   }
   if (item.blocking && tasks > 0) return `Your answer unblocks the ${linked}; the next run gets it with the task.`;
   if (item.default_option && tasks > 0) {
