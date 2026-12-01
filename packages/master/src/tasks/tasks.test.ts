@@ -437,3 +437,44 @@ describe('runs cancel duplicates a run created (task VM-243)', () => {
     expect((await act(original.key, 'done', dev)).status).toBe(403);
   });
 });
+
+describe('GET /tasks/lookup (task VM-159)', () => {
+  it('previews tasks of any project by key in one call; unknown and malformed keys are left out; owner only', async () => {
+    const other = mdb.repos.projects.create({ slug: 'ao3', name: 'AO3', key_prefix: 'AO3' });
+    const m = mdb.repos.milestones.create({ project_id: project.id, key: 'M1', title: 'Core' });
+    const a = await add({
+      title: 'First',
+      description: '```\ncode\n```\nLine one\n\nLine two\n' + 'x'.repeat(400),
+      milestone_id: m.id,
+      priority: 1,
+      type: 'bug',
+    });
+    await add({ title: 'Other side' }, owner, 'ao3');
+    const token = runToken('dev');
+    expect((await act('SM-1', 'start', token)).status).toBe(200);
+    const run = mdb.repos.runs.list()[0]!;
+    mdb.repos.runs.update(run.id, { status: 'running' });
+
+    const r = await call<{ items: Record<string, unknown>[] }>('GET', '/tasks/lookup?keys=sm-1,AO3-1,SM-404,not a key,SM-1');
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.items.map((i) => i.key)).toEqual(['SM-1', 'AO3-1']);
+    const first = r.body.items[0]!;
+    expect(first).toMatchObject({
+      id: a.id,
+      project_slug: 'sync-music',
+      title: 'First',
+      status: 'in_progress',
+      priority: 1,
+      type: 'bug',
+      milestone: { id: m.id, key: 'M1', title: 'Core' },
+      run_id: run.id,
+    });
+    expect(String(first.excerpt).startsWith('Line one\nLine two\nxxx')).toBe(true);
+    expect(String(first.excerpt).length).toBeLessThanOrEqual(240);
+    expect(r.body.items[1]).toMatchObject({ project_slug: 'ao3', run_id: null, milestone: null });
+
+    const many = Array.from({ length: 101 }, (_, i) => `SM-${i + 1}`).join(',');
+    expect((await call('GET', `/tasks/lookup?keys=${many}`)).status).toBe(400);
+    expect((await call('GET', '/tasks/lookup?keys=SM-1', undefined, token)).status).toBe(403);
+  });
+});

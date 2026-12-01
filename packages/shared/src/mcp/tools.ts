@@ -59,7 +59,7 @@ export function mcpCallerAllowed(caller: McpCaller, scopes: readonly RouteScope[
  */
 export const MCP_EXCLUDED_GROUPS: readonly string[] = ['auth', 'tokens', 'secrets'];
 /** Operations that take a raw body or stream, or are not meant for agents. */
-const EXCLUDED_OPS = new Set<string>(['uploadArtifact', 'setDangerSwitch']);
+const EXCLUDED_OPS = new Set<string>(['uploadArtifact', 'setDangerSwitch', 'lookupTasks']);
 
 export function snakeName(operationId: string): string {
   return operationId.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);

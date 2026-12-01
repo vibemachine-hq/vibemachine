@@ -13,7 +13,10 @@ import {
   type TaskCreate,
   type TaskListQuery,
   type TaskPatch,
+  type TaskPreview,
   type TaskStatus,
+  TASK_KEY_PATTERN,
+  TASK_LOOKUP_MAX,
 } from '@vibem/shared';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
@@ -296,6 +299,43 @@ export class TaskService {
     if (this.opts.sideModes) return this.opts.sideModes(projectId);
     const config = this.repos.config;
     return config ? sideRoutes(projectConfigOf({ config, projects: this.repos.projects }, projectId)) : [];
+  }
+
+  /**
+   * Previews of tasks by key for task-key links in rendered text (task VM-159): comma-separated keys,
+   * case-insensitive, de-duplicated; unknown or malformed keys are left out. Keys are unique across projects.
+   */
+  previews(rawKeys: string): TaskPreview[] {
+    const keys = [...new Set(rawKeys.split(',').map((k) => k.trim().toUpperCase()))].filter((k) =>
+      TASK_KEY_PATTERN.test(k),
+    );
+    if (keys.length > TASK_LOOKUP_MAX) {
+      throw new HttpError(400, 'validation_failed', `at most ${TASK_LOOKUP_MAX} keys`);
+    }
+    const found = keys.map((k) => this.repos.tasks.getByKey(k)).filter((t): t is Task => t !== undefined);
+    if (found.length === 0) return [];
+    const ids = new Set(found.map((t) => t.id));
+    const runOf = new Map<string, string>();
+    for (const run of this.repos.runs.list({ status: 'running' })) {
+      for (const id of run.task_ids) if (ids.has(id) && !runOf.has(id)) runOf.set(id, run.id);
+    }
+    return found.map((t) => {
+      const milestone = t.milestone_id ? this.repos.milestones.get(t.milestone_id) : undefined;
+      return {
+        id: t.id,
+        key: t.key,
+        project_id: t.project_id,
+        project_slug: this.repos.projects.get(t.project_id)?.slug ?? '',
+        title: t.title,
+        status: t.status,
+        priority: t.priority,
+        type: t.type,
+        milestone: milestone ? { id: milestone.id, key: milestone.key, title: milestone.title } : null,
+        run_id: t.status === 'in_progress' ? (runOf.get(t.id) ?? null) : null,
+        updated_at: t.updated_at,
+        excerpt: descriptionExcerpt(t.description),
+      };
+    });
   }
 
   /** Path lookup by ULID or key; 404 when missing. */
@@ -1129,4 +1169,26 @@ function defaultSource(who: TaskActor): string {
 /** Trimmed, non-empty, unique labels. */
 function normLabels(labels: string[]): string[] {
   return [...new Set(labels.map((l) => l.trim()).filter(Boolean))];
+}
+
+/** First non-empty lines of a description, at most ~240 characters (task-key previews, task VM-159). */
+export function descriptionExcerpt(text: string, max = 240): string {
+  const lines: string[] = [];
+  let fence: string | null = null;
+  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = raw.trim();
+    const mark = /^(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (mark && line.startsWith(fence)) fence = null;
+      continue;
+    }
+    if (mark) {
+      fence = mark;
+      continue;
+    }
+    if (line) lines.push(line);
+    if (lines.length === 4) break;
+  }
+  const joined = lines.join('\n');
+  return joined.length > max ? `${joined.slice(0, max - 1).trimEnd()}…` : joined;
 }

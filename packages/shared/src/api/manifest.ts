@@ -78,6 +78,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   waitOwner: { operationId: 'waitOwner', method: 'POST', path: '/tasks/:id/wait-owner', body: true },
   writeHandoff: { operationId: 'writeHandoff', method: 'POST', path: '/tasks/:id/handoff', body: true },
   addAssumption: { operationId: 'addAssumption', method: 'POST', path: '/tasks/:id/assumptions', body: true },
+  lookupTasks: { operationId: 'lookupTasks', method: 'GET', path: '/tasks/lookup', body: false },
   bulkTasks: { operationId: 'bulkTasks', method: 'POST', path: '/tasks/bulk', body: true },
   createRequest: { operationId: 'createRequest', method: 'POST', path: '/projects/:id/requests', body: true },
   listPausePoints: { operationId: 'listPausePoints', method: 'GET', path: '/projects/:id/pause-points', body: false },

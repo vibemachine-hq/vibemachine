@@ -128,6 +128,41 @@ export const Task = named(
 );
 export type Task = z.infer<typeof Task>;
 
+/** `GET /tasks/lookup?keys=A-1,B-2` (task VM-159): comma-separated task keys, at most 100 (case-insensitive). */
+export const TaskLookupQuery = z.object({
+  keys: z.string().min(1).max(2000),
+});
+export type TaskLookupQuery = z.input<typeof TaskLookupQuery>;
+export const TASK_LOOKUP_MAX = 100;
+
+/** A small task preview for task-key links in rendered text (task VM-159). */
+export const TaskPreview = named(
+  'TaskPreview',
+  z.object({
+    id: Ulid,
+    key: TaskKey,
+    project_id: Ulid,
+    /** Slug of the task's project (where the task drawer opens). */
+    project_slug: z.string(),
+    title: z.string(),
+    status: TaskStatus,
+    priority: TaskPriority,
+    type: TaskType,
+    milestone: z.object({ id: Ulid, key: z.string(), title: z.string() }).nullable(),
+    /** The running run working on it, if any. */
+    run_id: Ulid.nullable(),
+    updated_at: Timestamp,
+    /** First lines of the description (at most ~240 characters). */
+    excerpt: z.string(),
+  }),
+  'Task preview for task-key links (task VM-159)',
+);
+export type TaskPreview = z.infer<typeof TaskPreview>;
+
+/** Unknown keys are left out of `items`. */
+export const TaskLookupResult = named('TaskLookupResult', z.object({ items: z.array(TaskPreview) }));
+export type TaskLookupResult = z.infer<typeof TaskLookupResult>;
+
 /** `POST /projects/:id/tasks` */
 export const TaskCreate = named(
   'TaskCreate',
