@@ -686,6 +686,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
       example: 'set -e\napt-get install -y --no-install-recommends jq',
     },
+    full_access: {
+      label: 'Full machine access',
+      description:
+        'Gives every run of this project the whole machine: host-runtime runs get passwordless sudo (or run as root ' +
+        'with run_as root), Docker runs are container root with Docker’s default capabilities (apt works, but changes ' +
+        'vanish with each container unless you move them into the Dockerfile). Network full, every action allowed. ' +
+        'Runs only go to nodes where you allowed it (node setting Allow full machine access). Only the owner can ' +
+        'change it; every change and every such run is audited.',
+      control: sw,
+      risk: 'dangerous',
+    },
     'docker_in_run.enabled': {
       label: 'Docker inside runs',
       description:

@@ -1,0 +1,1 @@
+ALTER TABLE `runs` ADD `full_access` integer DEFAULT false NOT NULL;

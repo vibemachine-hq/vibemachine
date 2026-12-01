@@ -1522,3 +1522,103 @@ describe('node failure recovery (task VM-4)', () => {
     },
   );
 });
+
+describe('full machine access (decision 67, task VM-36)', () => {
+  const fullConfig = (runtime: 'docker' | 'host', extra: Record<string, unknown> = {}) => ({
+    config_overrides: {
+      modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+      runtime: { dev: runtime },
+      // Narrow on purpose: full access widens the run's network and lifts every forbidden action.
+      network: { dev: { policy: 'allowlist' } },
+      prompt_builder: { dev: { forbid: ['sudo', 'system_packages', 'network'] } },
+      full_access: true,
+      ...extra,
+    },
+  });
+
+  it('a node without allow_full_access refuses the mode; with it, Docker runs are root with default capabilities, audited', async () => {
+    const t = await setup();
+    t.db.repos.projects.update(t.project.id, fullConfig('docker') as never);
+    // Default off: placement refuses with the setting named.
+    const refused = await t.call<{ message: string; details: { placement?: string[] } }>(
+      'POST',
+      '/projects/demo/runs',
+      {
+        mode: 'dev',
+      },
+    );
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain('runtime.allow_full_access');
+    expect(t.runtime.started).toHaveLength(0);
+
+    // The owner allows it on the node: audited as node.full_access.
+    expect(
+      (await t.call('PATCH', `/nodes/${t.node.id}`, { settings: { 'runtime.allow_full_access': true } })).status,
+    ).toBe(200);
+    expect(t.db.repos.events.list({ type: 'node.full_access' } as never)).toEqual([
+      expect.objectContaining({ actor: 'owner', data: expect.objectContaining({ allowed: true }) }),
+    ]);
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const started = await t.call<Run>('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    expect(started.body).toMatchObject({ full_access: true, as_root: true, runtime: 'docker' });
+    await until(() => t.runtime.started.length === 1);
+    const spec = t.runtime.started[0]!;
+    expect(spec).toMatchObject({ fullAccess: true, user: '0:0' });
+    // Network full: no egress allowlist proxy.
+    expect(spec.egress).toBeUndefined();
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+    const audit = t.db.repos.events.list({ type: 'run.full_access' } as never) as unknown as {
+      run_id: string;
+      data: { runtime: string; as_root: boolean; sudo: boolean };
+    }[];
+    expect(audit).toEqual([
+      expect.objectContaining({ run_id: started.body.id, data: { runtime: 'docker', as_root: true, sudo: false } }),
+    ]);
+    // The prompt says so and forbids nothing.
+    const queued = t.db.repos.events.list({ type: 'run.queued' } as never).at(-1) as unknown as { summary: string };
+    expect(queued.summary).toContain('FULL MACHINE ACCESS');
+
+    // Turned off on the node after the run was queued: the dispatch refuses, never downgrades.
+    expect(
+      (await t.call('PATCH', `/nodes/${t.node.id}`, { settings: { 'runtime.allow_full_access': null } })).status,
+    ).toBe(200);
+    expect((await t.call('POST', '/projects/demo/runs', { mode: 'dev' })).status).toBe(409);
+  }, 20_000);
+
+  it('host runs keep the run user and get sudo (no NoNewPrivileges, drop-in on the node); setup.sh inherits it', async () => {
+    const host = new FakeRuntime();
+    const t = await setup({ hostRuntime: host, repoSetup: 'sudo apt-get install -y jq\n' });
+    await until(() => (t.db.repos.nodes.get(t.node.id)?.last_heartbeat?.runtimes ?? []).includes('host'));
+    t.db.repos.nodes.update(t.node.id, { settings: { 'runtime.allow_full_access': true } } as never);
+    t.db.repos.projects.update(t.project.id, fullConfig('host') as never);
+    host.script({ output: ['jq installed'], exitCode: 0 }).script({ output: fixture('recorded-tool-call') });
+    const started = await t.call<Run>('POST', '/projects/demo/runs', { mode: 'dev' });
+    // The narrow network would refuse a host run; full access makes it full.
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    expect(started.body).toMatchObject({ full_access: true, as_root: false, runtime: 'host' });
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
+    const [repo, session] = host.started;
+    expect(repo).toMatchObject({ fullAccess: true, argv: ['/bin/sh', '-e', '/tmp/vibem-repo-setup.sh'] });
+    expect(session).toMatchObject({ fullAccess: true });
+    expect(session!.user).not.toBe('0:0');
+    const audit = t.db.repos.events.list({ type: 'run.full_access' } as never) as unknown as {
+      data: { sudo: boolean };
+    }[];
+    expect(audit.map((e) => e.data.sudo)).toEqual([true]);
+  }, 20_000);
+
+  it('a project without the mode never sends it, even on a node that allows it', async () => {
+    const t = await setup();
+    t.db.repos.nodes.update(t.node.id, { settings: { 'runtime.allow_full_access': true } } as never);
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } } },
+    } as never);
+    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
+    const started = await t.call<Run>('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(started.body).toMatchObject({ full_access: false, as_root: false });
+    await until(() => t.runtime.started.length === 1);
+    expect(t.runtime.started[0]).not.toHaveProperty('fullAccess');
+    expect(t.db.repos.events.list({ type: 'run.full_access' } as never)).toEqual([]);
+  }, 20_000);
+});

@@ -87,6 +87,16 @@ describe('DockerRuntime.createBody (task 36)', () => {
     expect(root.HostConfig).toMatchObject({ CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges'] });
   });
 
+  it("full machine access (VM-36): a root run keeps Docker's default capabilities and may gain privileges (apt)", () => {
+    const full = rt.createBody({ ...spec, user: '0:0', fullAccess: true }) as unknown as CreateBody & { User: string };
+    expect(full.User).toBe('0:0');
+    expect(full.HostConfig).not.toHaveProperty('CapDrop');
+    expect(full.HostConfig).not.toHaveProperty('SecurityOpt');
+    expect(full.HostConfig).not.toHaveProperty('CapAdd');
+    // Still never the host network, still an init, still no restart.
+    expect(full.HostConfig).toMatchObject({ Init: true, NetworkMode: 'bridge', RestartPolicy: { Name: 'no' } });
+  });
+
   it('run pressure settings (task VM-130): OOM score, CPU shares, memory.high label; absent without them', () => {
     const body = rt.createBody({
       ...spec,

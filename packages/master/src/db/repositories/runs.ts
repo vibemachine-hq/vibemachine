@@ -37,6 +37,7 @@ export interface RunInput {
   takeover?: boolean;
   lane_id?: string | null;
   as_root?: boolean;
+  full_access?: boolean;
   runtime?: 'docker' | 'host';
   stamps?: Partial<RunStamps>;
   resources?: RunResources | null;
@@ -90,6 +91,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
             takeover: input.takeover ?? false,
             lane_id: input.lane_id ?? null,
             as_root: input.as_root ?? false,
+            full_access: input.full_access ?? false,
             runtime: input.runtime ?? 'docker',
             stamps: { ...EMPTY_RUN_STAMPS, ...input.stamps },
             resources: input.resources ?? null,

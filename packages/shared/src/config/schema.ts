@@ -283,6 +283,14 @@ function build() {
      * even with the danger switch — and never a repo file. null = none.
      */
     host_root_setup: z.string().max(20_000).nullable(),
+    /**
+     * Full machine access (decision 67, task VM-36): every run of the project gets the whole machine — host runs as the
+     * run user with passwordless sudo (a sudoers drop-in the node manages) or as root with `run_as: root`; Docker runs
+     * as container root with Docker's default capabilities. Network policy full and every prompt-builder action
+     * allowed. Runs only go to nodes whose owner set `runtime.allow_full_access`. Owner-only, like `host_root_setup`:
+     * no controller or run may change it, not even with a danger switch.
+     */
+    full_access: z.boolean(),
     docker_in_run: obj({ enabled: z.boolean(), mem_limit_mb: z.number().int().min(256) }),
     network: byMode(
       obj({
@@ -882,6 +890,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   host_setup: null,
   host_root_setup: null,
+  full_access: false,
   run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user' },
   runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },

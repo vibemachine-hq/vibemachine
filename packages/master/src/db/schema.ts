@@ -357,6 +357,8 @@ export const runs = sqliteTable(
     lane_id: text('lane_id'),
     /** The run's container runs as root (config `run_as`, task 139). */
     as_root: bool('as_root').notNull().default(false),
+    /** The project had full machine access when the run was created (decision 67, task VM-36). */
+    full_access: bool('full_access').notNull().default(false),
     /** `docker` or `host` (task 467). */
     runtime: text('runtime', { enum: ['docker', 'host'] })
       .notNull()

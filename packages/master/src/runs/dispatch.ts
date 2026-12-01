@@ -5,6 +5,8 @@ import {
   pathInGlobs,
   MCP_COMMAND_TOOLS,
   resolveConfig,
+  withFullAccess,
+  FULL_ACCESS_NOTE,
   taskAttachmentDir,
   type ConfigOverrides,
   type JsonObject,
@@ -182,6 +184,26 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     this.attachDevices(run, payload);
     const caps = this.nodeCeilings(run, payload);
+    if (payload.full_access) {
+      // Every full-access run is audited (decision 67, task VM-36) and says what it gets in its system log.
+      const sudo = payload.runtime === 'host' && !payload.as_root;
+      this.opts.events?.publish({
+        type: 'run.full_access',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        node_id: run.node_id,
+        summary:
+          `run ${run.id} starts with FULL MACHINE ACCESS on its node ` +
+          `(${run.runtime}${payload.as_root ? ', root' : ''}${sudo ? ', passwordless sudo' : ''})`,
+        data: { runtime: run.runtime, as_root: payload.as_root, sudo },
+      });
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'warn',
+        detail: `full machine access: ${FULL_ACCESS_NOTE[run.runtime]}`,
+      });
+    }
     if (caps.length) {
       // What the node's settings capped (task VM-134): on the run (stamps) and in its system log, never silent.
       this.opts.repos.runs.update(run.id, { stamps: { node_caps: caps } });
@@ -836,10 +858,12 @@ export class NodeRunDispatcher implements RunDispatcher {
     const { repos } = this.opts;
     const project = repos.projects.get(run.project_id);
     if (!project) throw new Error('the run has no project');
-    const config = resolveConfig({
+    // A full-access run (task VM-36) keeps its mode for its life: network full, every action allowed.
+    const resolved = resolveConfig({
       global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
     }).config;
+    const config = run.full_access ? withFullAccess({ ...resolved, full_access: true }) : resolved;
     const mode = run.mode === 'test' || run.mode === 'merge' ? run.mode : 'dev';
     const projectRepos = repos.repos.list(project.id);
     const workspace = projectRepos.find((r) => r.role === 'workspace');
@@ -878,6 +902,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       model: run.model,
       effort: run.effort,
       as_root: run.as_root,
+      ...(run.full_access ? { full_access: true as const } : {}),
       ...(run.runtime === 'host' ? { runtime: 'host' as const } : {}),
       // The project's host setup script (task VM-33): host runs only; the node runs it once per script hash.
       ...(run.runtime === 'host' && config.host_setup?.trim()

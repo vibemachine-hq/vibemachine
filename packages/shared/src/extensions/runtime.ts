@@ -77,6 +77,12 @@ export interface RuntimeSpec {
    * privileges (no `no-new-privileges`), so a root shell exec'd into it can run apt, dpkg and su. Never for agent runs.
    */
   rootShell?: boolean;
+  /**
+   * Full machine access (decision 67, task VM-36): Docker keeps its default capability set and allows privilege gains
+   * (as {@link rootShell}); the host runtime drops `NoNewPrivileges` and gives the run user passwordless sudo through a
+   * sudoers drop-in that lives exactly as long as the unit.
+   */
+  fullAccess?: boolean;
   /** DNS servers of the instance (node setting `runtime.dns`, task VM-134); absent = the runtime's default. */
   dns?: readonly string[];
   /** `host:ip` entries for the instance's `/etc/hosts` (node setting `runtime.extra_hosts`, task VM-134). */

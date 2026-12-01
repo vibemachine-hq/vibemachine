@@ -10,6 +10,8 @@
  *   container from them.
  *
  * CPU/memory/disk limits are capped at placement (`resolveRunResources`, per-run max and per-run default).
+ * A full-access run (task VM-36) is refused outright by a node without `runtime.allow_full_access` (the owner turned it
+ * off after the run was queued): never downgraded silently, never sent.
  */
 import { narrowNetwork, nodeSetting, type Node, type NodeRunStartMessage } from '@vibem/shared';
 
@@ -19,6 +21,12 @@ type Payload = NodeRunStartMessage['run'];
 export function applyNodeCeilings(node: Pick<Node, 'name' | 'settings'>, payload: Payload): string[] {
   const notes: string[] = [];
   const s = node.settings;
+  if (payload.full_access && !nodeSetting(s, 'runtime.allow_full_access')) {
+    throw new Error(
+      `${node.name} does not allow full machine access (node setting runtime.allow_full_access is off); ` +
+        'the run was not started',
+    );
+  }
   const ceiling = nodeSetting(s, 'runtime.network_ceiling');
   const policy = narrowNetwork(payload.network.policy, ceiling);
   if (policy !== payload.network.policy) {

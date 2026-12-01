@@ -79,3 +79,16 @@ describe('applyNodeCeilings (task VM-134)', () => {
     expect(p.devices).toBeUndefined();
   });
 });
+
+describe('full machine access at dispatch (task VM-36)', () => {
+  it('a node that no longer allows it refuses the run; one that does passes it unchanged', () => {
+    expect(() => applyNodeCeilings({ name: 'pi', settings: {} }, payload({ full_access: true }))).toThrow(
+      /pi does not allow full machine access \(node setting runtime\.allow_full_access is off\)/,
+    );
+    const p = payload({ full_access: true });
+    expect(applyNodeCeilings({ name: 'box', settings: { 'runtime.allow_full_access': true } }, p)).toEqual([]);
+    expect(p.full_access).toBe(true);
+    // Runs without the mode never care about the setting.
+    expect(applyNodeCeilings({ name: 'pi', settings: {} }, payload())).toEqual([]);
+  });
+});

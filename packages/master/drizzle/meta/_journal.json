@@ -470,6 +470,13 @@
       "when": 1796081190721,
       "tag": "0066_node_mounts",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1796153537535,
+      "tag": "0067_run_full_access",
+      "breakpoints": true
     }
   ]
 }

@@ -764,6 +764,12 @@ export const NodeRunStartMessage = z.object({
     model: z.string().min(1).max(200),
     effort: z.string().min(1).max(32),
     as_root: z.boolean(),
+    /**
+     * Full machine access (decision 67, task VM-36): a host run's user gets passwordless sudo (a sudoers drop-in the
+     * node writes for the run and removes when it ends; no NoNewPrivileges), a Docker run keeps Docker's default
+     * capabilities (with `as_root`). Absent = off; the master only sends it to nodes with `runtime.allow_full_access`.
+     */
+    full_access: z.literal(true).optional(),
     /** `host` = a systemd unit instead of a container (task 467); absent from older masters = `docker`. */
     runtime: z.enum(['docker', 'host']).optional(),
     /**

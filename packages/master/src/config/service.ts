@@ -116,9 +116,9 @@ const DANGER_PATH = 'controllers';
 /**
  * Owner-only keys the danger switch does not open either: `parallel.max_lanes` (decision 57 — only the owner decides
  * how many dev runs of a project may spend limits at once); `host_root_setup` (decision 66, task VM-35 — it runs as
- * root on the nodes, so no agent may change it).
+ * root on the nodes, so no agent may change it); `full_access` (decision 67, task VM-36 — sudo/root for every run).
  */
-const STRICT_OWNER_PATHS = [DANGER_PATH, 'parallel', 'host_root_setup'] as const;
+const STRICT_OWNER_PATHS = [DANGER_PATH, 'parallel', 'host_root_setup', 'full_access'] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */
 interface DangerChange {
@@ -338,6 +338,23 @@ export class ConfigService {
     };
   }
 
+  /**
+   * Audits a change of the effective `full_access` (decision 67, task VM-36) as `project.full_access` — its own event
+   * next to `config.changed`, so the activity log shows who gave the machine away and when.
+   */
+  private auditFullAccess([before, after]: [Layers, Layers], actor: string, where: string, projectId?: string): void {
+    const was = effectiveOf(before)?.full_access ?? false;
+    const now = effectiveOf(after)?.full_access ?? false;
+    if (was === now) return;
+    this.opts.events?.publish({
+      type: 'project.full_access',
+      ...(projectId ? { project_id: projectId } : {}),
+      actor,
+      summary: `full machine access ${now ? 'turned ON' : 'turned off'} for ${where}`,
+      data: { on: now, layer: projectId ? 'project' : 'global' },
+    });
+  }
+
   /** Applies a merge patch to the global layer; `ifMatch` against the config row version (0 = not yet stored). */
   patchGlobal(
     patch: JsonObject,
@@ -381,6 +398,11 @@ export class ConfigService {
             ...(under ? { under_switch: under } : {}),
           },
         });
+        this.auditFullAccess(
+          [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
+          actor,
+          'global config (every project without its own value)',
+        );
       }
       const doc = this.global(view);
       return warnings.length ? { ...doc, warnings } : doc;
@@ -458,6 +480,15 @@ export class ConfigService {
             ...(under ? { under_switch: under } : {}),
           },
         });
+        this.auditFullAccess(
+          [
+            { global: global as ConfigOverrides, project: before as ConfigOverrides },
+            { global: global as ConfigOverrides, project: next as ConfigOverrides },
+          ],
+          actor,
+          project.name,
+          project.id,
+        );
       }
       const doc = this.project(updated, view);
       return warnings.length ? { ...doc, warnings } : doc;

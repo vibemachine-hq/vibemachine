@@ -17,7 +17,8 @@
  *
  * Node settings (task VM-134) are a ceiling: `runtime.allowed_runtimes` and `runtime.allowed_modes` refuse other runs,
  * `max_runs_per_mode.<mode>` caps active runs of a mode, `thermal_policy: off` ignores the temperature, and
- * `preferred_projects` adds +8 for runs of those projects.
+ * `preferred_projects` adds +8 for runs of those projects. A run with full machine access (task VM-36) only goes to a
+ * node with `runtime.allow_full_access`.
  */
 import { inWorkWindows, nodeSetting, type Node, type NodeRunMode, type Run } from '@vibem/shared';
 
@@ -57,6 +58,8 @@ export interface PlacementInput<A> {
   mode?: NodeRunMode;
   /** The run's project slug (node setting `preferred_projects`). */
   projectSlug?: string;
+  /** The run has full machine access (task VM-36): only nodes with `runtime.allow_full_access` take it. */
+  fullAccess?: boolean;
 }
 
 export interface PlacementResult<A> {
@@ -118,6 +121,10 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
     }
     if (!nodeSetting(node.settings, 'runtime.allowed_runtimes').includes(input.runtime)) {
       refuse(`runtime ${input.runtime} not allowed (node setting runtime.allowed_runtimes)`);
+      continue;
+    }
+    if (input.fullAccess && !nodeSetting(node.settings, 'runtime.allow_full_access')) {
+      refuse('full machine access not allowed (node setting runtime.allow_full_access)');
       continue;
     }
     if (input.runtime === 'host' && nodeSetting(node.settings, 'runtime.network_ceiling') !== 'full') {

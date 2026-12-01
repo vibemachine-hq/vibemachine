@@ -201,6 +201,52 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/projects/shop/config', { host_root_setup: null }, ctl)).status).toBe(403);
   });
 
+  it("full_access is the owner's alone (403 for controllers, even under allow_all, and runs); audited (VM-36)", async () => {
+    await danger({ switch: 'allow_all', on: true, password: PASSWORD });
+    await danger({ switch: 'allow_all', on: true, password: PASSWORD, project: 'shop' });
+    const on = { full_access: true };
+    expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/config', on, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', on, runSecret)).status).toBe(403);
+    expect(mdb.repos.events.list({ type: 'project.full_access' } as never)).toEqual([]);
+    expect((await call('PATCH', '/projects/shop/config', on)).status).toBe(200);
+    // Turning it off is the owner's too.
+    expect((await call('PATCH', '/projects/shop/config', { full_access: false }, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', { full_access: null })).status).toBe(200);
+    // Newest first.
+    const audit = (
+      mdb.repos.events.list({ type: 'project.full_access' } as never) as unknown as ActivityEvent[]
+    ).reverse();
+    expect(audit.map((e) => [e.actor, e.project_id, e.data])).toEqual([
+      ['owner', project.id, { on: true, layer: 'project' }],
+      ['owner', project.id, { on: false, layer: 'project' }],
+    ]);
+    expect(audit[0]!.summary).toBe('full machine access turned ON for Shop');
+  });
+
+  it('a node allows full machine access only by the owner: controllers get 403 (VM-36)', async () => {
+    const node = mdb.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
+    const allow = { settings: { 'runtime.allow_full_access': true } };
+    await danger({ switch: 'allow_all', on: true, password: PASSWORD });
+    const denied = await call('PATCH', `/nodes/${node.id}`, allow, globalCtl);
+    expect(denied.status).toBe(403);
+    expect(JSON.stringify(denied.body)).toContain('only the owner can change runtime.allow_full_access');
+    // Other node settings stay open to the global controller, audited with its name.
+    expect((await call('PATCH', `/nodes/${node.id}`, { settings: { 'runs.swap_mb': 256 } }, globalCtl)).status).toBe(
+      200,
+    );
+    expect(mdb.repos.events.list({ type: 'node.updated' } as never).at(-1)).toMatchObject({
+      actor: 'controller:global',
+    });
+    expect((await call('PATCH', `/nodes/${node.id}`, allow)).status).toBe(200);
+    expect(mdb.repos.events.list({ type: 'node.full_access' } as never)).toEqual([
+      expect.objectContaining({ actor: 'owner', summary: 'node pi: full machine access ALLOWED' }),
+    ]);
+    expect(
+      (await call('PATCH', `/nodes/${node.id}`, { settings: { 'runtime.allow_full_access': null } }, globalCtl)).status,
+    ).toBe(403);
+  });
+
   it('allow_all opens parallel.* and the security keys, audited with the switch named; never controllers.*, host_root_setup or runs (VM-264)', async () => {
     const lanes = { parallel: { max_lanes: 1 } };
     // Off: parallel.* is the owner's (decision 57), and so are the security keys.

@@ -63,6 +63,8 @@ import {
   type WatchdogEvent,
   NodeDiskGcResult,
   NodeSettings,
+  nodeSetting,
+  OWNER_ONLY_NODE_SETTINGS,
   nodeSettingIssue,
   nodeSettingMeta,
   nodeSettingsProblems,
@@ -1327,9 +1329,16 @@ export class NodeService {
    * Resource and settings keys are merged; a key set to null returns to its default. Values are checked against the
    * catalog and the detected totals (task 224 pattern); every change is audited as `node.updated` with its fields.
    */
-  patch(ref: string, rawInput: NodePatch, ifMatch?: number[]): Node {
+  patch(ref: string, rawInput: NodePatch, ifMatch?: number[], actor = 'owner'): Node {
     const node = checkVersion(this.load(ref), ifMatch);
     const input = routeSettings(rawInput);
+    // Owner-only node settings (task VM-36): only the owner gives a machine away to full-access projects.
+    if (actor !== 'owner' && input.settings) {
+      const denied = OWNER_ONLY_NODE_SETTINGS.filter((k) => k in input.settings!);
+      if (denied.length > 0) {
+        throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, { paths: denied });
+      }
+    }
     const patch: NodeUpdate = {};
     if (input.name !== undefined && input.name !== node.name) {
       if (this.repos.nodes.getByName(input.name)) throw HttpError.conflict(`node name ${input.name} is taken`);
@@ -1436,10 +1445,20 @@ export class NodeService {
     if (Object.keys(changes).length > 0) {
       this.opts.events?.publish({
         type: 'node.updated',
-        actor: 'owner',
+        actor,
         node_id: node.id,
         summary: `node ${updated.name} settings: ${Object.keys(changes).join(', ')}`,
         data: { node_id: node.id, fields: Object.keys(changes), changes } as unknown as JsonObject,
+      });
+    }
+    const allowed = nodeSetting(updated.settings, 'runtime.allow_full_access');
+    if (allowed !== nodeSetting(node.settings, 'runtime.allow_full_access')) {
+      this.opts.events?.publish({
+        type: 'node.full_access',
+        actor,
+        node_id: node.id,
+        summary: `node ${updated.name}: full machine access ${allowed ? 'ALLOWED' : 'no longer allowed'}`,
+        data: { node_id: node.id, allowed },
       });
     }
     return updated;

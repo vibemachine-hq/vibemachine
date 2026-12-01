@@ -161,6 +161,7 @@ const run = {
   takeover: false,
   lane_id: null,
   as_root: false,
+  full_access: false,
   runtime: 'docker',
   stamps: {
     vibem_version: '0.0.0',

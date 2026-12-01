@@ -178,7 +178,9 @@ export function registerNodeRoutes(
   registerRoute(api, routes.rollbackNodeTool, deps, async ({ params, body, principal }) =>
     settleOffers(await nodes.changeTool(params.id, params.name, 'rollback', body, actorOf(principal))),
   );
-  registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch }) => nodes.patch(params.id, body, ifMatch));
+  registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch, principal }) =>
+    nodes.patch(params.id, body, ifMatch, actorOf(principal)),
+  );
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
   registerRoute(api, routes.deleteNode, deps, ({ params, principal }) => {
     const node = nodes.load(params.id);

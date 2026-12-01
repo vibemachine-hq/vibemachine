@@ -2,12 +2,20 @@
 // `systemctl` answers come from a table. The real systemd behaviour is covered by scripts/host-it.sh on the Pi.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { OOM_MARKER } from '../docker/runtime.js';
-import { HOST_HOME, HostRuntime, envFileLine, hostUnitArgs, hostUnitName, type HostCommands } from './runtime.js';
+import {
+  HOST_HOME,
+  HostRuntime,
+  envFileLine,
+  hostUnitArgs,
+  hostUnitName,
+  sudoersDropIn,
+  type HostCommands,
+} from './runtime.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -97,6 +105,19 @@ describe('hostUnitArgs', () => {
       /docker runtime/,
     );
     expect(() => hostUnitArgs({ ...base, env: { 'A-B': '1' } }, { files: [], envFile: null })).toThrow(/env name/);
+  });
+
+  it('full machine access (VM-36): a non-root run may gain privileges (sudo); the drop-in names its user', () => {
+    const full = hostUnitArgs({ ...base, user: '1000:1000', fullAccess: true }, { files: [], envFile: null });
+    expect(full).toContain('User=1000');
+    expect(full).not.toContain('NoNewPrivileges=yes');
+    expect(hostUnitArgs({ ...base, user: '1000:1000' }, { files: [], envFile: null })).toContain('NoNewPrivileges=yes');
+    expect(sudoersDropIn('01RUN', '1000')).toBe(
+      '# VibeMachine: full machine access of run 01RUN (task VM-36); removed when the run ends.\n' +
+        '#1000 ALL=(ALL:ALL) NOPASSWD: ALL\n',
+    );
+    expect(sudoersDropIn('01RUN', 'vibem')).toContain('\nvibem ALL=(ALL:ALL) NOPASSWD: ALL\n');
+    expect(() => sudoersDropIn('01RUN', 'x ALL=(ALL) ALL\n#')).toThrow(/invalid run user/);
   });
 
   it('unit names and env file quoting', () => {
@@ -382,5 +403,61 @@ describe('HostRuntime', () => {
     expect(fake.calls).toContainEqual(['systemctl', 'stop', 'vibem-run-gone.service']);
     expect((await rt.list()).map((u) => u.runId).sort()).toEqual(['ACTIVE', 'OTHER']);
     for (const h of handles) await h.wait();
+  });
+
+  it('full machine access (VM-36): the sudoers drop-in is checked, installed for the unit and removed when it ends', async () => {
+    const fake = fakeSystemd();
+    const sudoers = join(dir, 'sudoers.d');
+    await mkdir(sudoers);
+    const run = fake.commands.run;
+    fake.commands.run = async (argv) => {
+      if (argv[0] !== 'systemctl') fake.calls.push([...argv]);
+      if (argv[0] === 'visudo') return { code: 127, stdout: '', stderr: 'not installed' };
+      if (argv[0] === 'install') {
+        await copyFile(argv.at(-2)!, argv.at(-1)!);
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      if (argv[0] === 'rm') {
+        await rm(argv.at(-1)!, { force: true });
+        return { code: 0, stdout: '', stderr: '' };
+      }
+      if (argv[0] === 'ls') return { code: 0, stdout: (await readdir(argv.at(-1)!)).join('\n'), stderr: '' };
+      return run(argv);
+    };
+    const rt = new HostRuntime({ stateDir: dir, commands: fake.commands, sudoersDir: sudoers });
+    const h = await rt.start({ ...base, user: '1000:1000', fullAccess: true, argv: ['sh', '-c', 'sleep 0.2'] });
+    const file = join(sudoers, `vibem-full-${h.id}`);
+    expect(await readFile(file, 'utf8')).toContain('#1000 ALL=(ALL:ALL) NOPASSWD: ALL');
+    expect(fake.calls).toContainEqual(expect.arrayContaining(['visudo', '-cf']));
+    expect(fake.calls.find((c) => c[0] === 'install')).toEqual([
+      'install',
+      '-o',
+      'root',
+      '-g',
+      'root',
+      '-m',
+      '0440',
+      expect.stringMatching(/sudoers$/),
+      file,
+    ]);
+    await h.wait();
+    // The mode ends with the unit: no drop-in is left behind.
+    expect(await readdir(sudoers)).toEqual([]);
+
+    // A run without the mode gets none; a crashed node's leftover drop-in goes with reapOrphans.
+    const plain = await rt.start({ ...base, runId: 'PLAIN', user: '1000:1000', argv: ['true'] });
+    expect(await readdir(sudoers)).toEqual([]);
+    await plain.wait();
+    await writeFile(join(sudoers, 'vibem-full-vibem-run-crashed'), '#1000 ALL=(ALL:ALL) NOPASSWD: ALL\n');
+    await writeFile(join(sudoers, 'someone-else'), 'keep\n');
+    await rt.reapOrphans(new Set(), 'N1');
+    expect(await readdir(sudoers)).toEqual(['someone-else']);
+
+    // A drop-in visudo rejects is never installed and the run does not start.
+    fake.commands.run = async (argv) =>
+      argv[0] === 'visudo' ? { code: 1, stdout: '', stderr: 'syntax error' } : run(argv);
+    await expect(rt.start({ ...base, runId: 'BAD', user: '1000:1000', fullAccess: true })).rejects.toThrow(
+      /rejected by visudo: syntax error/,
+    );
   });
 });

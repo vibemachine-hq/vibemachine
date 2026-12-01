@@ -50,6 +50,7 @@ export interface NodeSettingValues {
   'runtime.extra_hosts': string[];
   'runtime.devices': boolean;
   'runtime.gpus': boolean;
+  'runtime.allow_full_access': boolean;
   preferred_projects: string[];
   'maintenance.auto_update': (typeof AUTO_UPDATE_CHANNELS)[number];
   'maintenance.prune_window': string | null;
@@ -97,6 +98,9 @@ export function nodeSettingsProblems(settings: Readonly<Record<string, unknown>>
     out.push(`disk.gc_target_pct (${target}) must be below disk.gc_threshold_pct (${threshold})`);
   return out;
 }
+
+/** Node settings only the owner changes (task VM-36): a controller's patch of one gets 403. */
+export const OWNER_ONLY_NODE_SETTINGS: readonly string[] = ['runtime.allow_full_access'];
 
 const STORED = new Set(NODE_SETTINGS.filter((s) => s.storage === 'settings').map((s) => s.key));
 

@@ -214,3 +214,18 @@ describe('node settings in placement (task VM-134)', () => {
     expect(placeRun(base([a, b], { projectSlug: 'other' })).chosen?.node.name).toBe('a');
   });
 });
+
+describe('full machine access (task VM-36)', () => {
+  it('a full-access run only goes to a node with runtime.allow_full_access; other runs ignore the setting', () => {
+    const pi = node('pi');
+    const box = node('box', { settings: { 'runtime.allow_full_access': true } } as never);
+    const full = placeRun(base([pi, box], { fullAccess: true }));
+    expect(full.chosen?.node.name).toBe('box');
+    expect(explainPlacement(full)).toContain(
+      'pi: full machine access not allowed (node setting runtime.allow_full_access)',
+    );
+    expect(placeRun(base([pi], { fullAccess: true })).chosen).toBeNull();
+    expect(placeRun(base([pi, box])).chosen?.node.name).toBe('box');
+    expect(placeRun(base([pi])).chosen?.node.name).toBe('pi');
+  });
+});

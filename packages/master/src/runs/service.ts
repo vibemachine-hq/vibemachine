@@ -4,6 +4,7 @@ import {
   VERSION,
   parseRunGroupBy,
   resolveConfig,
+  withFullAccess,
   type ChatStart,
   type ConfigOverrides,
   type Effort,
@@ -362,10 +363,14 @@ export class RunService {
     const attached = interactive?.attachments?.length ? this.validate(project, interactive.attachments) : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
-    const config = resolveConfig({
-      global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
-      project: project.config_overrides as ConfigOverrides,
-    }).config;
+    // Full machine access (task VM-36): network full and every prompt-builder action allowed for this project's runs.
+    const config = withFullAccess(
+      resolveConfig({
+        global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
+        project: project.config_overrides as ConfigOverrides,
+      }).config,
+    );
+    const fullAccess = config.full_access;
     const taskIds: string[] = [];
     let task: Task | undefined;
     if (body.task) {
@@ -491,6 +496,7 @@ export class RunService {
               windowsTz,
               force,
               interactive?.mode ?? mode,
+              fullAccess,
             );
             return true;
           } catch {
@@ -509,13 +515,16 @@ export class RunService {
       windowsTz,
       force,
       interactive?.mode ?? mode,
+      fullAccess,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) return undefined as unknown as Run;
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
+    // Full machine access (task VM-36): Docker runs are container root; host runs keep `run_as` (the run user gets sudo).
     const asRoot =
-      config.run_as[mode] === 'root' &&
-      !config.prompt_builder[mode].forbid.some((f) => f === 'sudo' || f === 'system_packages');
+      (fullAccess && runtime === 'docker') ||
+      (config.run_as[mode] === 'root' &&
+        !config.prompt_builder[mode].forbid.some((f) => f === 'sudo' || f === 'system_packages'));
     const runMode: Run['mode'] = interactive?.mode ?? mode;
     // A dormant workshop wakes with its next run or chat (task 441) — once one is placed, not on a refused start (445).
     project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
@@ -531,6 +540,7 @@ export class RunService {
         task_ids: taskIds,
         lane_id: lane?.id ?? null,
         as_root: asRoot,
+        full_access: fullAccess,
         runtime,
         resources,
         // Version stamps known at creation (SPEC §17.7); the dispatcher adds the prompt, the node image and CLI.
@@ -552,7 +562,8 @@ export class RunService {
         node_id: node.id,
         summary:
           `${runMode} run queued on ${node.name} (${profile.provider} ${profile.model}` +
-          `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}; ${choice.reason})` +
+          `${account ? `, account ${account.name}` : ''}${asRoot ? ', as root' : ''}` +
+          `${fullAccess ? ', FULL MACHINE ACCESS' : ''}; ${choice.reason})` +
           (overcommit ? `; started anyway by ${actor}, node overcommitted: ${overcommit}` : ''),
         data: {
           run: created,
@@ -1570,6 +1581,8 @@ export class RunService {
     force = false,
     /** The run's mode, for the node settings `runtime.allowed_modes` and `max_runs_per_mode` (task VM-134). */
     runMode?: Run['mode'],
+    /** Full machine access (task VM-36): only nodes with `runtime.allow_full_access`. */
+    fullAccess = false,
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -1627,6 +1640,7 @@ export class RunService {
         ...(windowsTimeZone ? { workWindows: { now: this.now(), timeZone: windowsTimeZone } } : {}),
         ...(runMode ? { mode: runMode } : {}),
         projectSlug: project.slug,
+        ...(fullAccess ? { fullAccess } : {}),
       });
     const result = attempt(force);
     const explain = explainPlacement(result);
