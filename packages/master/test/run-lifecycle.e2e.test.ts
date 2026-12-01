@@ -862,9 +862,10 @@ describe('provisioning agent requests (task VM-179)', () => {
     const light = await runs.startChat(project, { text: 'provision it' }, 'owner', {
       requests: PROVISION_AGENT_REQUESTS,
     });
-    // Placement reserved the small request; the automatic memory limit is what the node has left (request as floor, VM-130).
+    // Placement reserved the small request; the automatic memory limit is the node's per-run max whatever the other
+    // runs hold (VM-303: only requests reserve).
     expect(light.resources?.requests).toMatchObject({ cpus: 0.5, memory_mb: 512 });
-    expect(light.resources?.limits).toMatchObject({ memory_mb: 512 });
+    expect(light.resources?.limits).toMatchObject({ memory_mb: 6014 });
     expect(light.stamps.overcommit ?? null).toBeNull();
     await runs.stop(light, 'owner');
   });

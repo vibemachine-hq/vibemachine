@@ -570,9 +570,10 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   resolved for the chosen node at placement and recorded on the run (`Run.resources.limits`, `auto` = the keys that
   were automatic, `notes`): a limit above the node's `limits_per_run_max` is **capped** at it with a note (run log
   `placement` step, `warn`) — never a refusal or a silent wait; automatic CPU = the whole per-run max (CPU limits
-  only throttle); automatic memory = min(per-run max, allocatable − the memory limits of the node's other
-  queued/starting/running runs), never below the run's request; before a node's first heartbeat automatic limits are 2
-  CPUs / 3072 MB. Placement refuses a node whose allocatable minus the requests of its queued/starting/running runs
+  only throttle); automatic memory = the per-run max too (or the node's `per_run_default.memory_mb`), whatever the
+  node's other runs hold (task VM-303, owner 2026-12-01: only requests reserve; limits may sum above the node's RAM —
+  the hard per-run limit and the runs' OOM score protect the host); before a node's first heartbeat automatic limits
+  are 2 CPUs / 3072 MB. Placement refuses a node whose allocatable minus the requests of its queued/starting/running runs
   cannot hold the run's requests (`409 no_placement` lists the numbers per node; unknown amounts — no heartbeat — are
   not checked). **Host first under pressure** (VM-130): every run container still gets a hard memory limit (= its
   resolved limit, never unlimited) plus `OomScoreAdj` 800 (master, node and host services stay at 0, so the kernel

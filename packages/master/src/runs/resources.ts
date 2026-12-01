@@ -1,8 +1,9 @@
 /**
- * Run resources (SPEC §4.7.1, tasks 212, VM-130): requests/limits from the effective config, resolved per node. CPU
- * and memory limits that are null (the default) take the node's per-run max — memory shared with the limits of the
- * node's other active runs, the request as a floor; a configured limit above the per-run max is capped with a note,
- * never left waiting. Placement packs runs by their requests against the node's allocatable.
+ * Run resources (SPEC §4.7.1, tasks 212, VM-130, VM-303): requests/limits from the effective config, resolved per
+ * node. CPU and memory limits that are null (the default) take the node's per-run max (or its per-run default) — not
+ * shared with the node's other runs: limits may sum above the node's RAM (overcommit; the hard per-run limit and the
+ * runs' OOM score protect the host, owner decision 2026-12-01). A configured limit above the per-run max is capped
+ * with a note, never left waiting. Placement packs runs by their requests against the node's allocatable.
  */
 import { nodeSetting, RUN_REQUEST_FALLBACK, type Config, type Node, type Run, type RunResources } from '@vibem/shared';
 
@@ -53,15 +54,14 @@ export function requestedBy(runs: readonly Pick<Run, 'resources'>[]): Record<Key
 }
 
 /**
- * The resources a run gets on this node (task VM-130). Explicit limits above the node's per-run max are capped at it;
- * automatic ones take the per-run max — CPU whole (CPU only throttles; run containers have a low CPU weight), memory
- * at most what the node's allocatable leaves after the limits of `active` runs, never below the request. Requests
- * never exceed the limit. `notes` say what was capped or shared (run log, `resources.notes`).
+ * The resources a run gets on this node (tasks VM-130, VM-303). Explicit limits above the node's per-run max are
+ * capped at it; automatic ones take the per-run max (or the node's per-run default), whatever other runs hold — only
+ * requests reserve (placement). Requests never exceed the limit. `notes` say what was capped (run log,
+ * `resources.notes`).
  */
 export function resolveRunResources(
   node: Pick<Node, 'name' | 'effective_resources'> & Partial<Pick<Node, 'settings'>>,
   wanted: WantedResources,
-  active: readonly Pick<Run, 'resources'>[] = [],
 ): RunResources {
   const max = node.effective_resources.limits_per_run_max;
   const notes: string[] = [];
@@ -82,23 +82,6 @@ export function resolveRunResources(
     } else if (m !== null && want > m) {
       limits[k] = m;
       notes.push(`${LABEL[k]} limit ${fmt(k, want)} capped at ${node.name}'s per-run max ${fmt(k, m)}`);
-    }
-  }
-  // Memory of an automatic limit is shared with the other active runs (their limits, not just their requests).
-  const alloc = node.effective_resources.allocatable.memory_mb;
-  if (wanted.limits.memory_mb === null && alloc !== null && active.length > 0) {
-    const held = active.reduce(
-      (sum, r) => sum + (r.resources?.limits.memory_mb ?? r.resources?.requests.memory_mb ?? 0),
-      0,
-    );
-    const left = Math.max(wanted.requests.memory_mb, Math.floor(alloc - held));
-    if (left < limits.memory_mb!) {
-      notes.push(
-        `memory ${fmt('memory_mb', left)}: ${node.name}'s allocatable ${fmt('memory_mb', alloc)} minus ` +
-          `${fmt('memory_mb', held)} held by ${active.length} active run${active.length === 1 ? '' : 's'}` +
-          (left === wanted.requests.memory_mb && alloc - held < left ? ' (the request as a floor)' : ''),
-      );
-      limits.memory_mb = left;
     }
   }
   const resolved = limits as Record<Key, number>;
@@ -127,7 +110,7 @@ export function resourceRefusal(
   /** The owner starts it anyway (task VM-177): only the per-run max refuses, not the requests sum. */
   overcommit = false,
 ): string | null {
-  const resources = resolveRunResources(node, wanted, active);
+  const resources = resolveRunResources(node, wanted);
   return overcommit ? null : resourceShortfall(node, resources, active);
 }
 

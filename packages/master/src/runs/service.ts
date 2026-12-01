@@ -1646,18 +1646,14 @@ export class RunService {
     const explain = explainPlacement(result);
     if (result.chosen) {
       const { node } = result.chosen;
-      const resources = resolveRunResources(node, wanted, active(node.id));
+      const resources = resolveRunResources(node, wanted);
       const overcommit = force ? resourceShortfall(node, resources, active(node.id)) : null;
       return { node, account: result.chosen.account, explain, resources, overcommit };
     }
     // Only the requests sum refused (task VM-177): the owner may start it anyway; the answer says so and what is short.
     const forced = force ? null : attempt(true).chosen;
     const shortfall = forced
-      ? resourceShortfall(
-          forced.node,
-          resolveRunResources(forced.node, wanted, active(forced.node.id)),
-          active(forced.node.id),
-        )
+      ? resourceShortfall(forced.node, resolveRunResources(forced.node, wanted), active(forced.node.id))
       : null;
     throw new HttpError(
       409,

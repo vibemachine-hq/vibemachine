@@ -208,6 +208,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
     placement. **Concurrent runs**: a run with an automatic memory limit that starts next to others gets
     min(per-run max, allocatable − the memory limits of the node's other active runs), with its request as the
     floor; automatic CPU is not shared (all of the per-run max: throttling plus CPU weight keep runs fair).
+    **Superseded 2026-12-01 (owner, task VM-303):** placement blocks only the minimum — a run reserves its requests,
+    and its automatic memory limit is the node's per-run max like automatic CPU, never shared with other runs' limits;
+    limits may overcommit the node's RAM (the hard per-run limit and OOM score 800 keep the host safe). The concurrent
+    rule gave the first run on a node most of the memory and later ones the 2048 MB floor (a run was OOM-killed).
 
 ## Agent decisions
 
