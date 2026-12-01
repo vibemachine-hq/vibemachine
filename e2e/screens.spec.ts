@@ -1286,6 +1286,23 @@ test('settings: the host setup script field — multi-line, dangerous, readable 
   await check(page, w, info, 'settings-host-setup-page');
 });
 
+test('project settings: the host root setup field sits in Safety next to the host setup script (VM-35)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/settings?setting=host_root_setup`);
+  await settle(page);
+  const row = page.locator('[data-setting="host_root_setup"]');
+  await expect(row).toBeInViewport();
+  await expect(row).toContainText('Host root setup script');
+  await expect(row).toContainText('dangerous');
+  const section = page.getByRole('region', { name: 'Safety and isolation' });
+  await expect(section.locator('[data-setting="host_setup"]')).toBeVisible();
+  await expect(section.locator('[data-setting="host_root_setup"]')).toBeVisible();
+  await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-host-root-setup.png') });
+  await check(page, w, info, 'settings-host-root-setup-page');
+});
+
 test('node detail: Settings → Mounts & env — empty, add dialogs with errors, filled, remove (VM-135)', async ({
   page,
 }, info) => {
