@@ -192,7 +192,8 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
           </RowLink>
         </td>
         <td className="px-2 py-2">
-          <span className="flex items-center gap-1.5">
+          {/* The waiting chip (VM-242) goes under the status when the table is tight, never over the next column. */}
+          <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <StatusPill status={run.status} />
             {run.takeover ? <StatusPill status="takeover" /> : null}
             <RunPlacePills run={run} />

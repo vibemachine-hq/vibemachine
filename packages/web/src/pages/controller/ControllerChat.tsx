@@ -402,7 +402,7 @@ export function ControllerChat({
             controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
             filters and actions out, and a running step comes right after the state so it stays in view. */}
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
-            <span className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@3xl:inline'}` : ''}`}>
+            <span className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : ''}`}>
               {scope}
             </span>
             {run ? (
@@ -886,7 +886,7 @@ export function ContextMeter({
     .filter(Boolean)
     .join(' · ');
   return (
-    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 font-mono ${text}`}>
+    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 font-mono whitespace-nowrap ${text}`}>
       {pct !== null ? (
         <span aria-hidden="true" className="relative hidden h-1.5 w-12 rounded-full bg-s3 @xl:block">
           <span className={`block h-full rounded-full ${fill}`} style={{ width: `${reset ? 0 : pct}%` }} />
@@ -899,8 +899,8 @@ export function ContextMeter({
         {/* Narrow cards (phones) show the size only; the window is in the tooltip. */}
         {max ? <span className="hidden @md:inline">{` / ${kTokens(max)}`}</span> : null}
       </span>
-      {!window && threshold ? <span className="hidden text-tx3 @2xl:inline">(refresh)</span> : null}
-      {compacted ? <span className="hidden text-[11px] text-tx3 @2xl:inline">{`compacted ×${compacted}`}</span> : null}
+      {!window && threshold ? <span className="hidden text-tx3 @5xl:inline">(refresh)</span> : null}
+      {compacted ? <span className="hidden text-[11px] text-tx3 @5xl:inline">{`compacted ×${compacted}`}</span> : null}
     </span>
   );
 }

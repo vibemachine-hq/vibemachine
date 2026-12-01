@@ -189,7 +189,7 @@ export function ActivityButton({ activity }: { activity: RunActivityView | undef
               )}
             </span>
             {activity.wake ? (
-              <span className="hidden text-tx3 @xl:inline">{`(${inText(activity.wake.at, now)})`}</span>
+              <span className="hidden text-tx3 @5xl:inline">{`(${inText(activity.wake.at, now)})`}</span>
             ) : null}
           </>
         ) : (
@@ -230,7 +230,7 @@ export function WaitingChip({ activity }: { activity: RunActivityView | undefine
       data-testid="waiting-chip"
       title={full}
       aria-label={full}
-      className="inline-flex shrink-0 items-center gap-1 text-yellow"
+      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-yellow"
     >
       <AlarmClock size={13} aria-hidden="true" />
       <span className="font-mono text-[11px]">{activity.wake ? `wakes ${clock(activity.wake.at)}` : 'waiting'}</span>
