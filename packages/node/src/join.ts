@@ -85,6 +85,51 @@ export async function masterHttps(
 }
 
 /**
+ * Downloads `url` from the master to `dest` with the node token (task VM-277: the build context of the node image).
+ * `https://` trusts only the pinned internal CA when given (host name not checked, as for the node channel), else the
+ * system CAs; `http://` is plain. Non-2xx answers fail with the status and the first line of the body.
+ */
+export async function masterDownload(
+  url: string,
+  dest: string,
+  opts: { token: string; ca?: string; signal?: AbortSignal; timeoutMs?: number },
+): Promise<{ bytes: number }> {
+  const https = url.startsWith('https:');
+  const { request } = https ? await import('node:https') : await import('node:http');
+  const { createWriteStream } = await import('node:fs');
+  const { pipeline } = await import('node:stream/promises');
+  return new Promise((resolve, reject) => {
+    const req = request(
+      url,
+      {
+        method: 'GET',
+        headers: { 'user-agent': 'vibem-node', authorization: `Bearer ${opts.token}` },
+        ...(https && opts.ca ? { ca: opts.ca, checkServerIdentity: () => undefined } : {}),
+        timeout: opts.timeoutMs ?? 60_000,
+        agent: false,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        if (status < 200 || status >= 300) {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', (d: string) => (body = (body + d).slice(0, 500)));
+          res.on('end', () => reject(new Error(`HTTP ${status}: ${body.split('\n')[0]?.trim() ?? ''}`)));
+          return;
+        }
+        let bytes = 0;
+        res.on('data', (c: Buffer) => (bytes += c.length));
+        pipeline(res, createWriteStream(dest)).then(() => resolve({ bytes }), reject);
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`${url}: timed out`)));
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/**
  * The master's internal CA (task 260): fetched from `GET /nodes/ca` and accepted only when its fingerprint matches the
  * one of the join token, and when the master's own certificate is issued by it. Returns the PEM.
  */

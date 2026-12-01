@@ -1,0 +1,166 @@
+/**
+ * Node image build job (task VM-277, part 1 of VM-269; SPEC §17.40): a master job `node.image_build` asks a chosen
+ * node to build `images/vibemachine` natively from the master's own build context (`GET /api/v1/nodes/source.tar.gz`
+ * with its node token) and push `<registry>/<ns>/vibemachine:<version>-<arch>` to the platform registry; optionally
+ * the multi-arch manifest `<version>` once every architecture's image is there. The write token comes from the vault
+ * when the job runs and travels only to the node over TLS or loopback. Node progress lines become job log lines.
+ */
+import type { NodeImageBuildResult } from '@vibem/shared';
+import { IMAGE_BUILD_PROTOCOL, type JsonObject, type Node, type NodeImageBuildRequest, VERSION } from '@vibem/shared';
+import { HttpError } from '../errors.js';
+import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
+import type { ImageBuildInput } from '../nodes/service.js';
+import type { SecretVault } from '../secrets/index.js';
+import type { RegistryService } from './service.js';
+
+export const NODE_IMAGE_BUILD_JOB = 'node.image_build';
+/** Architectures the multi-arch manifest needs by default (the ones VibeMachine builds images for). */
+export const NODE_IMAGE_ARCHES = ['amd64', 'arm64'] as const;
+
+/** `job.params` of a node image build. */
+export interface NodeImageBuildParams {
+  node_id: string;
+  push: boolean;
+  manifest: boolean;
+  arches: string[];
+}
+
+export interface NodeImageBuildDeps {
+  registry: Pick<RegistryService, 'location' | 'target' | 'nodeFor'>;
+  nodes: {
+    imageBuild(
+      nodeId: string,
+      input: ImageBuildInput,
+      opts: { onProgress?: (percent: number | null, lines: string[]) => void; signal?: AbortSignal },
+    ): Promise<NodeImageBuildResult>;
+  };
+  vault?: Pick<SecretVault, 'reveal'>;
+  /** The master's build context on disk, or null (`VIBEM_NODE_SOURCE_TARBALL`, `/app/node-source.tar.gz`). */
+  sourceTarball: () => string | null;
+  /** Version and commit of the image (the master's own). */
+  build: { version?: string; commit: string | null };
+}
+
+const conflict = (message: string, reason: string) => HttpError.conflict(message, { reason });
+
+export class NodeImageBuilds {
+  constructor(private readonly deps: NodeImageBuildDeps) {}
+
+  private get version(): string {
+    return this.deps.build.version ?? VERSION;
+  }
+
+  /** The image repository without tag: `<registry>/<namespace>/vibemachine` (lower case, as Docker requires). */
+  repository(): string {
+    const where = this.deps.registry.location();
+    return `${where.registry}/${where.namespace}/vibemachine`.toLowerCase();
+  }
+
+  /**
+   * Checks everything a build needs before it is queued: the build context, the registry setting (with a token when
+   * pushing) and the node (connected, protocol 30+, a secure channel when the token travels). 409 with a reason.
+   */
+  prepare(nodeRef: string, body: NodeImageBuildRequest): { node: Node; params: NodeImageBuildParams } {
+    if (!this.deps.sourceTarball()) {
+      throw conflict(
+        'this master has no build context to send (it does not run from its image; set VIBEM_NODE_SOURCE_TARBALL)',
+        'no_source',
+      );
+    }
+    const push = body.push ?? true;
+    if (push) this.deps.registry.target();
+    else this.deps.registry.location();
+    const node = this.deps.registry.nodeFor(nodeRef, {
+      minProto: IMAGE_BUILD_PROTOCOL,
+      what: 'build node images',
+      credentials: push,
+    });
+    const arches = [...new Set(body.arches ?? NODE_IMAGE_ARCHES)];
+    return { node, params: { node_id: node.id, push, manifest: push && (body.manifest ?? true), arches } };
+  }
+
+  /** `POST /nodes/:id/image-build`: queues the job (one at a time per node). */
+  enqueue(jobs: JobService, nodeRef: string, body: NodeImageBuildRequest, actor: string) {
+    const { node, params } = this.prepare(nodeRef, body);
+    const { job } = jobs.enqueue(
+      {
+        kind: NODE_IMAGE_BUILD_JOB,
+        scope: 'node',
+        node_id: node.id,
+        params: params as unknown as JsonObject,
+        max_attempts: 1,
+        created_by: actor,
+      },
+      { reuseActive: true },
+    );
+    return { job_id: job.id, job };
+  }
+
+  /** The job runner: resolves the registry and token now, sends `image.build` and relays the node's progress. */
+  runner(): JobRunner {
+    return async (ctx: JobContext) => {
+      const p = ctx.params as unknown as NodeImageBuildParams;
+      const fail = (err: unknown): never => {
+        if (ctx.signal.aborted) throw err;
+        throw new Error(err instanceof Error ? err.message : String(err));
+      };
+      let input: ImageBuildInput;
+      let node: Node;
+      try {
+        if (!this.deps.sourceTarball()) throw new Error('this master has no build context to send');
+        const where = this.deps.registry.location();
+        let username: string | null = null;
+        let password: string | null = null;
+        if (p.push) {
+          const target = this.deps.registry.target();
+          if (!this.deps.vault) throw new Error('the secrets vault is not available on this master');
+          username = target.username;
+          password = this.deps.vault.reveal(target.secret);
+        }
+        node = this.deps.registry.nodeFor(p.node_id, {
+          minProto: IMAGE_BUILD_PROTOCOL,
+          what: 'build node images',
+          credentials: password !== null,
+        });
+        input = {
+          image: this.repository(),
+          version: this.version,
+          commit:
+            this.deps.build.commit && /^[A-Za-z0-9._/-]{1,100}$/.test(this.deps.build.commit)
+              ? this.deps.build.commit
+              : '',
+          push: p.push,
+          registry: where.registry,
+          username,
+          password,
+          manifest_arches: p.push && p.manifest ? p.arches : null,
+        };
+      } catch (err) {
+        return fail(err);
+      }
+      ctx.log(
+        `node ${node.name}: building ${input.image}:${input.version}-<arch>${p.push ? ` and pushing to ${input.registry}` : ''}`,
+      );
+      ctx.progress(0, `building on ${node.name}`);
+      let result: NodeImageBuildResult;
+      try {
+        result = await this.deps.nodes.imageBuild(node.id, input, {
+          signal: ctx.signal,
+          onProgress: (percent, lines) => {
+            for (const line of lines) ctx.log(line);
+            if (percent !== null) ctx.progress(percent, lines.at(-1));
+          },
+        });
+      } catch (err) {
+        return fail(err);
+      }
+      ctx.log(
+        `${result.pushed ? 'pushed' : 'built'} ${result.image}` +
+          (result.manifest.status === 'not_requested'
+            ? ''
+            : `; manifest ${result.manifest.status}${result.manifest.reason ? `: ${result.manifest.reason}` : ''}`),
+      );
+      return { ...result, node_id: node.id, node_name: node.name, registry: input.registry } as unknown as JsonObject;
+    };
+  }
+}

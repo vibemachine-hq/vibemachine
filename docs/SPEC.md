@@ -2916,5 +2916,27 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   master for a join. When the registry has no image for the architecture, the script falls back to the master's own
   image (task 514), a native build from source (VM-181) and `docker pull`. Pushing the per-architecture images is
   VM-269.
+- **Node image build job** (task VM-277, part 1 of VM-269): `POST /nodes/:id/image-build {push?, manifest?, arches?}`
+  (owner, global controller) queues the master job `node.image_build` (one active per node, no retry). Before queueing
+  the master refuses with 409 `{reason}`: `no_source` (it has no build context: not running from its image and no
+  `VIBEM_NODE_SOURCE_TARBALL`), the registry reasons of the test above (`credentials_missing` only when pushing), and
+  `node_unavailable` / `node_outdated` (protocol < 30) / `insecure` (only when a token travels). The job resolves the
+  write token from the vault when it runs and sends `image.build {image, version, commit, push, registry, username,
+  password, manifest_arches}` (protocol 30) to the node; `image` is `<registry>/<namespace>/vibemachine` in lower
+  case, `version` the master's. The node runs this in its agent, never inside a run (the run's Docker proxy forces the
+  classic builder; the Dockerfile needs BuildKit): it downloads the master's build context `GET
+  /api/v1/nodes/source.tar.gz` (bearer = its node token; pinned internal CA; audited `node.source_served`), unpacks
+  it to a temp dir (not a tarball on stdin, VM-181), reads its Docker's architecture, builds
+  `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1 --progress plain` tagged `<image>:<version>-<arch>`
+  (label `vibem.node-image=<version>`), checks the built image's architecture, then logs in with a throwaway config
+  (`--password-stdin`) and pushes. With `manifest` (default true when pushing) and every architecture of `arches`
+  (default `amd64`, `arm64`) present in the registry (`docker manifest inspect`), it creates and pushes the
+  multi-arch manifest `<image>:<version>`; otherwise the result says `skipped` with the missing architectures. Build
+  output reaches the job as `command.progress {request_id, percent, lines[]}` (at most 1500 lines, password
+  scrubbed); cancelling the job sends `image.build_cancel` and stops the build; a closed node connection stops it too.
+  Result (= `job.result`): `{image, arch, pushed, digest, manifest {status pushed|skipped|failed|not_requested,
+  image, reason}, build_ms, push_ms, node_id, node_name, registry}`. Error codes from the node: `docker_unavailable`,
+  `source_failed`, `build_failed`, `arch_mismatch`, `login_failed`, `push_failed`, `cancelled`. The node needs the
+  `docker` CLI with BuildKit.
 - Images going through the registry (VM-208), the node image per architecture (VM-207) and the cleanup job and usage
   (VM-209) build on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).

@@ -298,18 +298,22 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 29 (task VM-206) only adds `registry.test`; a 28 node gets a clear conflict instead of the message.
-    expect(PROTOCOL_VERSION - 1).toBe(28);
+    // Protocol 30 (task VM-277) only adds `image.build`; a 29 node gets a clear conflict instead of the message.
+    expect(PROTOCOL_VERSION - 1).toBe(29);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
-    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(28);
+    expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(PROTOCOL_VERSION - 1);
     await expect(
-      t.app.nodes!.registryTest(t.nodeId, {
+      t.app.nodes!.imageBuild(t.nodeId, {
+        image: 'r.example.com/a/vibemachine',
+        version: '0.4.0',
+        commit: '',
+        push: false,
         registry: 'r.example.com',
-        image: 'r.example.com/a/b:c',
-        username: 'u',
-        password: 'p',
+        username: null,
+        password: null,
+        manifest_arches: null,
       }),
-    ).rejects.toMatchObject({ statusCode: 409 });
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'node_outdated' } });
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
     await expect(t.app.nodes!.browser(t.nodeId, { type: 'browser.list' })).rejects.toMatchObject({ statusCode: 502 });
   });

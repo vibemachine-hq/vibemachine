@@ -119,7 +119,7 @@ import {
   MilestoneView,
 } from '../schemas/milestone.js';
 import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
-import { RegistryTestRequest, RegistryTestResult } from '../schemas/container-registry.js';
+import { NodeImageBuildRequest, RegistryTestRequest, RegistryTestResult } from '../schemas/container-registry.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
 import {
   Node,
@@ -2752,6 +2752,20 @@ export const routes = defineRoutes({
     scopes: [O],
     params: NodeParams,
     response: NodeAccountsWiped,
+  },
+  buildNodeImage: {
+    method: 'POST',
+    path: '/nodes/:id/image-build',
+    summary:
+      "Build the node image natively on this node from the master's build context and push " +
+      '<registry>/<ns>/vibemachine:<version>-<arch> to the platform registry, as a job (task VM-277); optionally the ' +
+      'multi-arch manifest <version> once every architecture is there. 409 node_outdated for nodes before protocol 30',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    body: NodeImageBuildRequest,
+    response: JobAccepted,
+    status: 202,
   },
   testRegistry: {
     method: 'POST',

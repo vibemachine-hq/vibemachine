@@ -42,16 +42,18 @@ import {
   type NodeWatchdogConfigMessage,
   WATCHDOG_PROTOCOL,
   type WatchdogEvent,
+  API_PREFIX,
 } from '@vibem/shared';
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
-import { nodeChannelUrl } from './join.js';
+import { masterDownload, nodeChannelUrl } from './join.js';
+import type { ImageBuildContext, ImageBuildInput } from './image-build.js';
 import type { TranscriptSpool } from './spool.js';
 import type { Readable } from 'node:stream';
 import type { TerminalManager } from './terminals.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
-import type { NodeRegistryTestResult, RunMonitorSnapshot } from '@vibem/shared';
+import type { NodeImageBuildResult, NodeRegistryTestResult, RunMonitorSnapshot } from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
@@ -153,6 +155,13 @@ export interface NodeAgentOptions {
   diskGc?: (input: GcInput) => Promise<GcResult>;
   /** `registry.test` (protocol 29, task VM-206): login, push and pull through a registry; else `unsupported`. */
   registryTest?: (input: RegistryTestInput) => Promise<NodeRegistryTestResult>;
+  /**
+   * `image.build` (protocol 30, task VM-277): builds and pushes the node image; progress goes out as
+   * `command.progress`. Else `unsupported`.
+   */
+  imageBuild?: (input: ImageBuildInput, ctx: ImageBuildContext) => Promise<NodeImageBuildResult>;
+  /** The master's pinned internal CA (PEM) for HTTPS downloads from the master (task VM-277); absent = system CAs. */
+  masterCa?: string;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /**
@@ -299,6 +308,8 @@ export class NodeAgent {
   /** Protocol agreed in the last `welcome` (`run.step` needs {@link RUN_STEP_PROTOCOL}). */
   private proto = 0;
   private tunnel: TunnelHandler | undefined;
+  /** Running `image.build`s by request id (task VM-277): cancelled by the master or when the connection closes. */
+  private readonly imageBuilds = new Map<string, AbortController>();
 
   constructor(private readonly opts: NodeAgentOptions) {}
 
@@ -655,6 +666,38 @@ export class NodeAgent {
       void this.command(ws, msg.request_id, test && (() => test(input)), 'this node cannot test registries');
       return;
     }
+    if (msg.type === 'image.build') {
+      const build = this.opts.imageBuild;
+      const { type: _t, request_id: requestId, ...input } = msg;
+      const abort = new AbortController();
+      const ctx: ImageBuildContext = {
+        signal: abort.signal,
+        progress: (percent, lines) => {
+          if (this.ws === ws && ws.readyState === OPEN) {
+            this.send({ type: 'command.progress', request_id: requestId, percent, lines });
+          }
+        },
+        fetchSource: (dest, signal) =>
+          masterDownload(`${this.opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/source.tar.gz`, dest, {
+            token: this.opts.token,
+            ...(this.opts.masterCa ? { ca: this.opts.masterCa } : {}),
+            signal,
+            timeoutMs: 120_000,
+          }).then(() => undefined),
+      };
+      if (build) this.imageBuilds.set(requestId, abort);
+      void this.command(
+        ws,
+        requestId,
+        build && (() => build(input, ctx).finally(() => this.imageBuilds.delete(requestId))),
+        'this node cannot build images',
+      );
+      return;
+    }
+    if (msg.type === 'image.build_cancel') {
+      this.imageBuilds.get(msg.request_id)?.abort('cancel');
+      return;
+    }
     if (msg.type === 'disk.gc') {
       const gc = this.opts.diskGc;
       const { type: _t, request_id: _r, ...input } = msg;
@@ -961,6 +1004,9 @@ export class NodeAgent {
     // Tunnel streams belong to one connection: the master fails its side when the socket closes.
     this.tunnel?.closeAll();
     this.tunnel = undefined;
+    // Image builds answer on their connection only: the master's job has failed with it, so stop the work too.
+    for (const build of this.imageBuilds.values()) build.abort('disconnected');
+    this.imageBuilds.clear();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.inventoryTimer) clearInterval(this.inventoryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);

@@ -3,7 +3,14 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
-import { NodeRegistryTestResult, REGISTRY_TEST_PROTOCOL, type NodeRegistryTestMessage } from '@vibem/shared';
+import {
+  IMAGE_BUILD_PROTOCOL,
+  NodeImageBuildResult,
+  NodeRegistryTestResult,
+  REGISTRY_TEST_PROTOCOL,
+  type NodeImageBuildMessage,
+  type NodeRegistryTestMessage,
+} from '@vibem/shared';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeUpdateMonitor } from './updates.js';
 import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
@@ -146,6 +153,8 @@ interface Pending {
   resolve: (msg: any) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
+  /** `command.progress` of a long command (protocol 30, task VM-277). */
+  progress?: (percent: number | null, lines: string[]) => void;
 }
 
 interface Connection {
@@ -183,6 +192,12 @@ export const MCP_CHECK_TIMEOUT_MS = 90_000;
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
 /** Login + build + push + pull of a 1-byte image (task VM-206). */
 export const REGISTRY_TEST_TIMEOUT_MS = 8 * 60_000;
+
+/** A full node image build on a small board (BuildKit, npm install, tsc, web build) plus the push (task VM-277). */
+export const IMAGE_BUILD_TIMEOUT_MS = 2 * 60 * 60_000;
+
+/** What `image.build` sends besides type and request id. */
+export type ImageBuildInput = Omit<NodeImageBuildMessage, 'type' | 'request_id'>;
 
 /** What `registry.test` sends besides type and request id. */
 export type RegistryTestInput = Omit<NodeRegistryTestMessage, 'type' | 'request_id'>;
@@ -374,6 +389,50 @@ export class NodeService {
     }
     const parsed = NodeRegistryTestResult.safeParse(res.result);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid registry test result');
+    return parsed.data;
+  }
+
+  /**
+   * `image.build` (protocol 30, task VM-277): the node builds the node image natively and pushes it. Progress lines
+   * arrive through `onProgress`; aborting `signal` sends `image.build_cancel` and the call rejects as cancelled. The
+   * caller checks the channel is secure when a password travels. 409 `node_outdated` for an older node.
+   */
+  async imageBuild(
+    nodeId: string,
+    input: ImageBuildInput,
+    opts: { onProgress?: (percent: number | null, lines: string[]) => void; signal?: AbortSignal } = {},
+  ): Promise<NodeImageBuildResult> {
+    let requestId: string | undefined;
+    const onAbort = () => {
+      const conn = this.connections.get(nodeId);
+      if (conn && requestId) this.send(conn.socket, { type: 'image.build_cancel', request_id: requestId });
+    };
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    let res: NodeCommandResultMessage;
+    try {
+      res = await this.request<NodeCommandResultMessage>(
+        nodeId,
+        IMAGE_BUILD_PROTOCOL,
+        'node image builds',
+        IMAGE_BUILD_TIMEOUT_MS,
+        (request_id) => {
+          requestId = request_id;
+          return { type: 'image.build', request_id, ...input };
+        },
+        opts.onProgress,
+      );
+    } finally {
+      opts.signal?.removeEventListener('abort', onAbort);
+    }
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      if (code === 'unsupported') throw HttpError.conflict(res.error!.message, { reason: 'node_unsupported' });
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not build the image', {
+        reason: code,
+      });
+    }
+    const parsed = NodeImageBuildResult.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid image build result');
     return parsed.data;
   }
 
@@ -1225,6 +1284,7 @@ export class NodeService {
     what: string,
     timeoutMs: number,
     message: (requestId: string) => MasterToNodeMessage,
+    progress?: Pending['progress'],
   ): Promise<R> {
     let conn: Connection;
     try {
@@ -1239,7 +1299,7 @@ export class NodeService {
         reject(new HttpError(504, 'unavailable', 'the node did not answer in time', { reason: 'node_timeout' }));
       }, timeoutMs);
       timer.unref?.();
-      conn.pending.set(request_id, { resolve, reject, timer });
+      conn.pending.set(request_id, { resolve, reject, timer, ...(progress ? { progress } : {}) });
       this.send(conn.socket, message(request_id));
     });
   }
@@ -1617,6 +1677,10 @@ export class NodeService {
     }
     if (msg.type === 'secrets.request') {
       this.onSecretsRequest(nodeId, conn, msg.request_id, msg.run_id);
+      return;
+    }
+    if (msg.type === 'command.progress') {
+      conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines);
       return;
     }
     if (msg.type === 'docker.result' || msg.type === 'command.result') {

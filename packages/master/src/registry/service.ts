@@ -193,9 +193,27 @@ export class RegistryService {
     return p;
   }
 
+  /**
+   * The node for a registry operation (task VM-277): connected, at least `minProto`, and — when credentials travel —
+   * on a TLS or loopback channel. 409 with `node_unavailable`, `node_outdated` or `insecure` otherwise.
+   */
+  nodeFor(ref: string, opts: { minProto: number; what: string; credentials: boolean }): Node {
+    const nodes = this.deps.nodes;
+    if (!nodes) throw new HttpError(503, 'unavailable', 'nodes are not available on this master');
+    return this.pickNode(nodes, ref, opts);
+  }
+
   /** The asked node, else a connected one that speaks the protocol over a secure channel (ready first). */
-  private pickNode(nodes: RegistryNodes, ref: string | undefined): Node {
-    const secure = (id: string) => this.deps.allowInsecure === true || nodes.channelSecure(id);
+  private pickNode(
+    nodes: RegistryNodes,
+    ref: string | undefined,
+    opts: { minProto: number; what: string; credentials: boolean } = {
+      minProto: REGISTRY_TEST_PROTOCOL,
+      what: 'test registries',
+      credentials: true,
+    },
+  ): Node {
+    const secure = (id: string) => !opts.credentials || this.deps.allowInsecure === true || nodes.channelSecure(id);
     const insecure = (name: string) =>
       conflict(
         `node ${name} is connected over plain ws://; registry credentials only travel over TLS or loopback (connect ` +
@@ -203,13 +221,13 @@ export class RegistryService {
           'network)',
         'insecure',
       );
-    const able = (id: string) => (nodes.protocolOf(id) ?? 0) >= REGISTRY_TEST_PROTOCOL;
+    const able = (id: string) => (nodes.protocolOf(id) ?? 0) >= opts.minProto;
     if (ref) {
       const node = nodes.load(ref);
       const proto = nodes.protocolOf(node.id);
       if (proto === null) throw conflict(`node ${node.name} is not connected`, 'node_unavailable');
       if (!able(node.id)) {
-        throw conflict(`node ${node.name} speaks protocol ${proto}; update it to test registries`, 'node_outdated');
+        throw conflict(`node ${node.name} speaks protocol ${proto}; update it to ${opts.what}`, 'node_outdated');
       }
       if (!secure(node.id)) throw insecure(node.name);
       return node;
@@ -219,9 +237,6 @@ export class RegistryService {
     const node = candidates.find((n) => n.status === 'ready') ?? candidates[0];
     if (node) return node;
     if (capable[0]) throw insecure(capable[0].name);
-    throw conflict(
-      `no connected node can test registries (protocol ${REGISTRY_TEST_PROTOCOL} or newer)`,
-      'node_unavailable',
-    );
+    throw conflict(`no connected node can ${opts.what} (protocol ${opts.minProto} or newer)`, 'node_unavailable');
   }
 }

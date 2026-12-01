@@ -28,6 +28,7 @@ import {
   type ConfigRefKind,
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
+import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-build.js';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo } from './build-info.js';
@@ -205,7 +206,8 @@ import {
   scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import { registerDeviceRoutes, registerNodeRoutes } from './api/nodes.js';
+import { registerDeviceRoutes, registerNodeRoutes, registerNodeSourceRoute } from './api/nodes.js';
+import { actorOf } from './api/actor.js';
 import { runNodeMounts } from './nodes/mounts.js';
 import {
   registerBootstrapRoutes,
@@ -2411,6 +2413,23 @@ export async function buildApp({
         });
         registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
+        if (nodeService) {
+          // Node image build job (task VM-277): build on a node, push to the registry.
+          const sourceTarball = () => nodeSourceTarball(process.env);
+          const imageBuilds = new NodeImageBuilds({
+            registry: registryService,
+            nodes: nodeService,
+            ...(secretVault ? { vault: secretVault } : {}),
+            sourceTarball,
+            build: loadBuildInfo(),
+          });
+          if (jobs) jobs.register(NODE_IMAGE_BUILD_JOB, imageBuilds.runner());
+          registerNodeSourceRoute(api, sourceTarball, bus);
+          registerRoute(api, routes.buildNodeImage, { repos: db.repos }, ({ params, body, principal }) => {
+            if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+            return imageBuilds.enqueue(jobs, params.id, body, actorOf(principal));
+          });
+        }
       }
       if (db && nodeService) {
         registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);

@@ -66,3 +66,47 @@ export const RegistryTestResult = named(
   }),
 );
 export type RegistryTestResult = z.infer<typeof RegistryTestResult>;
+
+/**
+ * `POST /nodes/:id/image-build` (task VM-277): build the node image `images/vibemachine` natively on the node from the
+ * master's own build context and push `<registry>/<ns>/vibemachine:<version>-<arch>` to the platform registry.
+ */
+export const NodeImageBuildRequest = named(
+  'NodeImageBuildRequest',
+  z.strictObject({
+    /** Push the image (default true); false only builds and tags it on the node. */
+    push: z.boolean().optional(),
+    /**
+     * Also push the multi-arch manifest `<version>` when the images of every architecture in `arches` are in the
+     * registry (default true; skipped with a reason otherwise).
+     */
+    manifest: z.boolean().optional(),
+    /** Architectures the manifest needs (default `amd64`, `arm64`). */
+    arches: z
+      .array(z.string().regex(/^[a-z0-9]{1,20}$/))
+      .min(1)
+      .max(8)
+      .optional(),
+  }),
+);
+export type NodeImageBuildRequest = z.infer<typeof NodeImageBuildRequest>;
+
+/** What a node reports for `image.build` (protocol 30, task VM-277); also the job's result. */
+export const NodeImageBuildResult = z.object({
+  /** The full reference built, `<registry>/<ns>/vibemachine:<version>-<arch>`. */
+  image: z.string().max(500),
+  /** The node's architecture (`amd64`, `arm64`, …). */
+  arch: z.string().max(20),
+  pushed: z.boolean(),
+  /** The pushed digest (`sha256:…`), null when not pushed or not reported. */
+  digest: z.string().max(100).nullable(),
+  /** The multi-arch manifest: pushed, skipped (with the reason) or not asked. */
+  manifest: z.object({
+    status: z.enum(['pushed', 'skipped', 'not_requested', 'failed']),
+    image: z.string().max(500).nullable(),
+    reason: z.string().max(2000).nullable(),
+  }),
+  build_ms: z.int().min(0),
+  push_ms: z.int().min(0).nullable(),
+});
+export type NodeImageBuildResult = z.infer<typeof NodeImageBuildResult>;

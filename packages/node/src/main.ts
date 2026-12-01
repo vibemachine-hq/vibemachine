@@ -222,6 +222,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // the in-process node of a master+node master (task 254).
       ...caps,
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
+      ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
       log: (msg) => {
         if (/^(disconnected|connect failed|master refused)/.test(msg)) watchdog.noteReason(msg);
