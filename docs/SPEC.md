@@ -279,6 +279,8 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
 - **Status actions**: `pause` (active → paused), `resume` (paused|archived|done → active), `archive`
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
+  Paused stops work: no work runs start (scheduler or manual, 409), while the owner's controller and chat sessions
+  start and resume as usual (task VM-160); archived/done projects start nothing.
 - **Delete** (decision 65, task 452; owner only, API.md "Projects"): the owner types the slug or name and sees a plan
   first (repos VibeMachine created → deleted on the provider unless kept; external remotes → unlinked, never deleted;
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)

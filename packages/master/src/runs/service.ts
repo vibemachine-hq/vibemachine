@@ -324,7 +324,8 @@ export class RunService {
     if (force && actor !== 'owner') throw new HttpError(403, 'forbidden', 'only the owner starts a run anyway (force)');
     const interactive = opts.interactive;
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
-    if (project.status !== 'active') {
+    // Pause stops work (scheduler, dev/test/merge runs), not the owner's controller or chats (task VM-160).
+    if (project.status !== 'active' && !(interactive && project.status === 'paused')) {
       throw HttpError.conflict(`project ${project.slug} is ${project.status}; resume it before starting runs`);
     }
     // Attachments are checked before anything is created (task 537).

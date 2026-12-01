@@ -1618,3 +1618,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the branch on top of their handoff and raises one `node` inbox item (scripted). (6) `run.salvaged` shares protocol 28
   with `run.push` (VM-154, same release). Not covered: a run the master marks lost while its node stays alive and keeps
   the session (a network partition): the node still runs it and post-run git pushes it when it ends.
+- **2026-12-01 — Pause stops work, not the owner's conversations (task VM-160).** A paused project refused every run
+  start, so the owner could not talk to its controller (a new or refreshed session) or open a chat. Pause now refuses
+  only work runs (dev/test/merge/research, manual or scheduled; 409 as before); interactive controller and chat
+  sessions start in a paused project. Archived, done and trashed projects still refuse every start.

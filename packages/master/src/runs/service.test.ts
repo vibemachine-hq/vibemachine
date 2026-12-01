@@ -220,6 +220,28 @@ describe('RunService.start', () => {
   });
 });
 
+describe('paused projects (task VM-160)', () => {
+  it('a paused project refuses work runs but starts the controller and chats; archived refuses all', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
+    mdb.repos.projects.update(project.id, { status: 'paused' } as never);
+    const paused = mdb.repos.projects.get(project.id)!;
+    for (const mode of [undefined, 'dev', 'test', 'merge'] as const) {
+      await expect(svc.start(paused, mode ? { mode } : {}, 'owner')).rejects.toThrow(/is paused; resume it/);
+    }
+    const controller = await svc.controllerSay(paused, 'What is open?', 'owner');
+    expect(controller).toMatchObject({ mode: 'controller' });
+    const chat = await svc.startChat(paused, { text: 'Explain the build' }, 'owner');
+    expect(chat).toMatchObject({ mode: 'chat' });
+
+    mdb.repos.projects.update(project.id, { status: 'archived' } as never);
+    const archived = mdb.repos.projects.get(project.id)!;
+    await expect(svc.startChat(archived, { text: 'hi' }, 'owner')).rejects.toThrow(/is archived/);
+    await expect(svc.start(archived, {}, 'owner')).rejects.toThrow(/is archived/);
+  });
+});
+
 describe('manual chats (task 80)', () => {
   it('start a chat session with the first message; provider/model/effort as chosen, the rest from config', async () => {
     const pi = node('pi');
