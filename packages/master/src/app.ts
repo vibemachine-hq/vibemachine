@@ -27,6 +27,7 @@ import {
   CONFIG_REFS,
   type ConfigRefKind,
 } from '@vibem/shared';
+import { RegistryService } from './registry/service.js';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo } from './build-info.js';
@@ -2389,6 +2390,18 @@ export async function buildApp({
       if (db && secretVault) registerSecretRoutes(api, { repos: db.repos }, secretVault, bus, inlineSecrets);
       if (db && accountService) {
         registerAccountRoutes(api, { repos: db.repos }, accountService, nodeService, bus, accountProbes, setupTokens);
+      }
+      if (db) {
+        // Container registry test through a node (task VM-206).
+        const registryService = new RegistryService({
+          repos: db.repos,
+          gitProviders: gitProviders ?? { list: () => [] },
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(nodeService ? { nodes: nodeService } : {}),
+          allowInsecure: env.nodeSecretsInsecure === true,
+          now,
+        });
+        registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
       }
       if (db && nodeService) {
         registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);

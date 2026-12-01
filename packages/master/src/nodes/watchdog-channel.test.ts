@@ -3,7 +3,7 @@
  * `welcome` (with what the channel may carry) and again on `refreshWatchdog`; a protocol-26 node gets nothing it would
  * reject. Reported outages go to the hook and are acknowledged.
  */
-import { WATCHDOG_PROTOCOL, type WatchdogEvent } from '@vibem/shared';
+import { PROTOCOL_VERSION, WATCHDOG_PROTOCOL, type WatchdogEvent } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { TokenService } from '../auth/tokens.js';
@@ -71,13 +71,14 @@ describe('watchdog on the node channel (task VM-144)', () => {
     const node = mdb.repos.nodes.create({ name: 'n27', arch: 'arm64' });
     const s = new FakeSocket();
     svc.attach(node.id, s, { secure: true });
-    s.emit({ type: 'hello', proto: WATCHDOG_PROTOCOL, vibem_version: '0.4.0', arch: 'arm64' });
+    s.emit({ type: 'hello', proto: PROTOCOL_VERSION, vibem_version: '0.4.0', arch: 'arm64' });
     expect(s.types().slice(0, 2)).toEqual(['welcome', 'watchdog.config']);
     expect(channels).toEqual([{ secure: true }]);
 
     const old = mdb.repos.nodes.create({ name: 'n26', arch: 'arm64' });
     const s26 = new FakeSocket();
     svc.attach(old.id, s26);
+    // A protocol-26 node is refused today (N-1 only); either way it never gets the watchdog settings.
     s26.emit({ type: 'hello', proto: WATCHDOG_PROTOCOL - 1, vibem_version: '0.4.0', arch: 'arm64' });
     svc.refreshWatchdog();
     expect(s.types().filter((t) => t === 'watchdog.config')).toHaveLength(2);
@@ -98,7 +99,7 @@ describe('watchdog on the node channel (task VM-144)', () => {
     const node = mdb.repos.nodes.create({ name: 'n27', arch: 'arm64' });
     const s = new FakeSocket();
     svc.attach(node.id, s);
-    s.emit({ type: 'hello', proto: WATCHDOG_PROTOCOL, vibem_version: '0.4.0', arch: 'arm64' });
+    s.emit({ type: 'hello', proto: PROTOCOL_VERSION, vibem_version: '0.4.0', arch: 'arm64' });
     expect(s.types()).toEqual(['welcome']); // config null: nothing sent
     s.emit({ type: 'watchdog.events', events: [EVENT] });
     expect(s.types()).not.toContain('watchdog.ack');

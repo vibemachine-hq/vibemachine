@@ -1630,3 +1630,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   conventional-commit scope is one of these. The master keeps no file list per commit, and computing the merged diff
   at verify time would need a node and a checkout, so the commit scope stands in for "the diff touches
   packages/web". Projects with `browser_checks: never` and owner/controller verifications are not gated.
+- **2026-12-01 — Registry setting and its test (task VM-206).** Config key `registry {kind none|gitea|external,
+  provider, url, namespace, username, secret}`, global with project override (SPEC §17.40). For `gitea` everything
+  unset falls back to the git provider: its host, its owner as namespace and username, and its token. A Gitea admin
+  token can read and write packages, so a fresh setup works with just `kind: gitea`; a scoped packages token can
+  replace it via `registry.secret`. The username is a plain setting next to the secret (GHCR, Docker Hub and Harbor
+  need one); open question 3 of the VM-248 design asks the owner whether it should move into the vault. The test
+  runs on a node (protocol 29, `registry.test`), because nodes are what push and pull. The node uses `docker` with a
+  throwaway `--config` dir and `--password-stdin`, so nothing is stored or visible in `ps`. The password travels only
+  over TLS/loopback, like session secrets. The test pushes one fixed tag (`vibem-registry-test:latest`) and leaves it
+  in the registry: deleting a package needs the registry's own API, and VM-209 brings the Gitea packages API. A
+  pasted token is stored as `REGISTRY_TOKEN`, not as a bare `SECRET`.

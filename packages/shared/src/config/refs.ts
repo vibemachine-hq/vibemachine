@@ -22,6 +22,7 @@ export const CONFIG_REFS: readonly ConfigRefSpec[] = [
   { path: 'notifications.telegram.bot_token_secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'notifications.ntfy.token_secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'gate_hooks.*.secret', kind: 'secret', onUnknown: 'warn' },
+  { path: 'registry.secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'mcp.*', kind: 'mcp', onUnknown: 'reject' },
   { path: 'skills.*', kind: 'skill', onUnknown: 'reject' },
 ];

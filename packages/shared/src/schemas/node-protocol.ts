@@ -259,6 +259,24 @@ export const NodeDiskGcMessage = z.object({
 });
 export type NodeDiskGcMessage = z.infer<typeof NodeDiskGcMessage>;
 
+/** First protocol with `registry.test` (task VM-206). */
+export const REGISTRY_TEST_PROTOCOL = 29;
+
+/**
+ * Master → node (protocol 29, task VM-206): log in to `registry` as `username` with `password`, push a tiny image as
+ * `image` and pull it back. Answered by `command.result` with {@link NodeRegistryTestResult}. The node uses a throwaway
+ * Docker config dir, so the login is never stored; it never logs or echoes the password.
+ */
+export const NodeRegistryTestMessage = z.object({
+  type: z.literal('registry.test'),
+  request_id: z.string().min(1).max(64),
+  registry: z.string().min(1).max(300),
+  image: z.string().min(1).max(500),
+  username: z.string().min(1).max(200),
+  password: z.string().min(1).max(10_000),
+});
+export type NodeRegistryTestMessage = z.infer<typeof NodeRegistryTestMessage>;
+
 /**
  * Master → node (protocol 20, decision 65, task 452): remove everything of a purged project on this node (containers,
  * images and volumes labelled with it, workspace, cache, browser profile, Nix profile). Answered by `command.result`
@@ -1330,6 +1348,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeSecretsResultMessage,
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
+  NodeRegistryTestMessage,
   NodeProjectPurgeMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,

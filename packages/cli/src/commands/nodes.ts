@@ -262,6 +262,37 @@ export const nodeCommands: Command[] = [
     },
   },
   {
+    path: ['registry', 'test'],
+    summary: 'test the container registry setting through a node: login, push and pull of a tiny image (task VM-206)',
+    options: {
+      project: {
+        type: 'string',
+        value: '<id|slug>',
+        description: "the project's effective registry (default: the platform setting)",
+      },
+      node: { type: 'string', value: '<node>', description: 'node to test through (default: a connected one)' },
+    },
+    async run(ctx) {
+      const project = ctx.str('project');
+      const node = ctx.str('node');
+      const res = await ctx.call('testRegistry', {
+        body: { ...(project ? { project } : {}), ...(node ? { node } : {}) },
+      });
+      ctx.print(res, () => [
+        ...res.steps.map((s) =>
+          line(
+            s.step,
+            s.status,
+            s.ms === null ? '' : `${(s.ms / 1000).toFixed(1)} s`,
+            s.error ? oneLine(s.error, 160) : '',
+          ),
+        ),
+        `${res.verdict.replace('_', ' ')}  ${res.kind} ${res.registry} as ${res.username} (${res.source} setting) ` +
+          `through ${res.node_name} · ${res.image}`,
+      ]);
+    },
+  },
+  {
     path: ['node', 'settings'],
     summary: "a node's settings: effective value, default and whether the owner set it, per group (task VM-134)",
     args: [{ name: 'node', required: true }],

@@ -41,3 +41,4 @@ export * from './push.js';
 export * from './preferences.js';
 export * from './probe.js';
 export * from './provision-session.js';
+export * from './container-registry.js';

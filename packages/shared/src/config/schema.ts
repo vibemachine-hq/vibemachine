@@ -63,6 +63,10 @@ const TIME_RANGE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
 export const AUTO_RESOLVE_MAX_MINUTES = 90 * 24 * 60;
 
 const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
+
+/** Where built images live (task VM-206). */
+export const REGISTRY_KINDS = ['none', 'gitea', 'external'] as const;
+export type RegistryKind = (typeof REGISTRY_KINDS)[number];
 const channelList = z.array(z.enum(NOTIFICATION_CHANNELS));
 /** Free-text prompt block ("additional instructions"), null = none. */
 const extraText = z.string().max(8000).nullable();
@@ -459,6 +463,34 @@ function build() {
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
         extra: extraText,
       }),
+    }),
+    /**
+     * Container registry for built images (task VM-206, SPEC §17.40): `none` = each node keeps its own images (today);
+     * `gitea` = Gitea Packages of a git provider (`provider`, null = the default provider); `external` = any OCI
+     * registry at `url`. `namespace` = owner/org the images go under (null with gitea = each project's repo owner),
+     * `username` for the registry login (gitea: null = the provider token's user), `secret` = the vault secret with
+     * the token or password (packages read/write). Credentials never go in config, only the secret's name.
+     */
+    registry: obj({
+      kind: z.enum(REGISTRY_KINDS),
+      provider: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, 'a git provider name')
+        .nullable(),
+      url: z
+        .url()
+        .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
+        .nullable(),
+      namespace: z
+        .string()
+        .regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/, 'a lower-case registry namespace')
+        .max(128)
+        .nullable(),
+      username: z.string().min(1).max(128).regex(/^\S+$/, 'no spaces').nullable(),
+      secret: z
+        .string()
+        .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+        .nullable(),
     }),
     /** Owner UI preferences (task 529). */
     ui: obj({
@@ -939,6 +971,7 @@ export const DEFAULT_CONFIG: Config = {
     merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
     research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
+  registry: { kind: 'none', provider: null, url: null, namespace: null, username: null, secret: null },
   ui: { send_with: 'enter' },
   attachments: {
     max_files: 10,

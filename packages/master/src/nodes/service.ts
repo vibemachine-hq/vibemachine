@@ -3,6 +3,7 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
+import { NodeRegistryTestResult, REGISTRY_TEST_PROTOCOL, type NodeRegistryTestMessage } from '@vibem/shared';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeUpdateMonitor } from './updates.js';
 import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
@@ -180,6 +181,11 @@ export const RUN_MONITOR_TIMEOUT_MS = 20_000;
 export const MCP_CHECK_TIMEOUT_MS = 90_000;
 /** `du` and image removal on a big node take a while. */
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
+/** Login + build + push + pull of a 1-byte image (task VM-206). */
+export const REGISTRY_TEST_TIMEOUT_MS = 8 * 60_000;
+
+/** What `registry.test` sends besides type and request id. */
+export type RegistryTestInput = Omit<NodeRegistryTestMessage, 'type' | 'request_id'>;
 /** `project.purge` (task 452). */
 export const PROJECT_PURGE_PROTOCOL = 20;
 /** First protocol with `tools.*` (task 211). */
@@ -344,6 +350,31 @@ export class NodeService {
   /** The container with the master's orphan flag (a node-sent `orphan` is never trusted). */
   private flag<C extends InventoryContainer>(nodeId: string, c: C): C {
     return { ...c, orphan: this.orphans?.orphanOf(nodeId, c.id) ?? null };
+  }
+
+  /**
+   * `registry.test` (protocol 29, task VM-206): the node logs in to the registry, pushes a tiny image and pulls it back.
+   * The caller checks the channel is secure (the password travels in the message). 409 for an older node.
+   */
+  async registryTest(nodeId: string, input: RegistryTestInput): Promise<NodeRegistryTestResult> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      REGISTRY_TEST_PROTOCOL,
+      'registry test',
+      REGISTRY_TEST_TIMEOUT_MS,
+      (request_id) => ({ type: 'registry.test', request_id, ...input }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not run the registry test', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeRegistryTestResult.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid registry test result');
+    return parsed.data;
   }
 
   /** Managed containers, images and volumes labelled with the project (`vibem.project`) on every node. */

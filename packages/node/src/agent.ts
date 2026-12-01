@@ -5,6 +5,7 @@
  * Protocol 5 (task 214): `requestSecrets(runId)` fetches a session's env over the channel (kept in memory, redacted
  * from the run's spool) and `accounts.wipe` removes node-local logins.
  */
+import type { RegistryTestInput } from './registry-test.js';
 import { createRequire } from 'node:module';
 import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
 import {
@@ -50,7 +51,7 @@ import type { TerminalManager } from './terminals.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
-import type { RunMonitorSnapshot } from '@vibem/shared';
+import type { NodeRegistryTestResult, RunMonitorSnapshot } from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
@@ -150,6 +151,8 @@ export interface NodeAgentOptions {
   mcpInstall?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean }>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
   diskGc?: (input: GcInput) => Promise<GcResult>;
+  /** `registry.test` (protocol 29, task VM-206): login, push and pull through a registry; else `unsupported`. */
+  registryTest?: (input: RegistryTestInput) => Promise<NodeRegistryTestResult>;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /**
@@ -644,6 +647,12 @@ export class NodeAgent {
       const purge = this.opts.purgeProject;
       const input = { project_id: msg.project_id, slug: msg.slug };
       void this.command(ws, msg.request_id, purge && (() => purge(input)), 'this node cannot purge projects');
+      return;
+    }
+    if (msg.type === 'registry.test') {
+      const test = this.opts.registryTest;
+      const { type: _t, request_id: _r, ...input } = msg;
+      void this.command(ws, msg.request_id, test && (() => test(input)), 'this node cannot test registries');
       return;
     }
     if (msg.type === 'disk.gc') {
