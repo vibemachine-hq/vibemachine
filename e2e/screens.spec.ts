@@ -4022,6 +4022,137 @@ test('node detail: auto-update state in the header — channel, available, updat
   }
 });
 
+test('node update: list pill, banner, dialog and the update job with its log (VM-464)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const nodeId = nodes.items[0]!.id;
+  const jobId = '01KUPDATEJ0B0000000000000A';
+  // The seeded master has no node refused for its protocol: the update state is stubbed on the node views.
+  let update: Record<string, unknown> = {
+    available: true,
+    reason: 'cordoned: protocol 30 ≠ 33',
+    node: { from: '0.3.9 (aaaaaaaa, protocol 30)', to: '0.4.0 (bbbbbbbb, protocol 33)' },
+    run_image: { from: null, to: 'prod-bbbbbbbbbbbb' },
+    protocol_mismatch: { proto: 30, master_proto: 33, at: new Date().toISOString() },
+    in_process: false,
+    job: null,
+  };
+  await page.route('**/api/v1/nodes**', async (r) => {
+    const url = new URL(r.request().url());
+    if (r.request().method() !== 'GET') return r.fallback();
+    const list = url.pathname.endsWith('/api/v1/nodes');
+    const one = url.pathname.endsWith(`/api/v1/nodes/${nodeId}`);
+    if (!list && !one) return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items?: { id: string }[] } & Record<string, unknown>;
+    if (one) return r.fulfill({ response: res, json: { ...body, update } });
+    return r.fulfill({
+      response: res,
+      json: { ...body, items: body.items!.map((n) => (n.id === nodeId ? { ...n, update } : n)) },
+    });
+  });
+  const posted: unknown[] = [];
+  await page.route(`**/api/v1/nodes/${nodeId}/image-update`, async (r) => {
+    posted.push(r.request().postDataJSON());
+    const job = {
+      id: jobId,
+      version: 1,
+      kind: 'node.update',
+      scope: 'node',
+      project_id: null,
+      node_id: nodeId,
+      runs_on: 'master',
+      status: 'queued',
+      params: {},
+      progress: { percent: 0, message: null },
+      result: null,
+      error: null,
+      attempt: 0,
+      max_attempts: 1,
+      key: null,
+      created_by: 'owner',
+      cancel_requested: false,
+      next_attempt_at: null,
+      created_at: new Date().toISOString(),
+      started_at: null,
+      ended_at: null,
+    };
+    await r.fulfill({ status: 202, json: { job_id: jobId, job } });
+  });
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await expect(page.getByTestId('update-pill').first()).toHaveText('update available');
+  await check(page, w, info, 'nodes-update-available');
+  await page.goto(`${base()}/nodes/${nodeId}`);
+  await settle(page);
+  const banner = page.getByTestId('update-banner');
+  await expect(banner).toContainText('Update available');
+  await expect(banner).toContainText('node 0.3.9 (aaaaaaaa, protocol 30) → 0.4.0 (bbbbbbbb, protocol 33)');
+  await check(page, w, info, 'node-update-banner');
+  await banner.getByRole('button', { name: 'Update node' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('The master refused this node (protocol 30 ≠ 33)');
+  await check(page, w, info, 'node-update-dialog');
+  await dialog.getByRole('button', { name: 'Update node' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posted).toEqual([{}]);
+  // Running: the banner links the job; the System tab shows its log.
+  update = {
+    ...update,
+    available: false,
+    reason: 'an update is in progress',
+    job: { id: jobId, status: 'running', created_at: new Date().toISOString(), ended_at: null },
+  };
+  await page.route(`**/api/v1/jobs/${jobId}`, async (r) => {
+    await r.fulfill({
+      json: {
+        id: jobId,
+        version: 2,
+        kind: 'node.update',
+        scope: 'node',
+        project_id: null,
+        node_id: nodeId,
+        runs_on: 'master',
+        status: 'running',
+        params: {},
+        progress: { percent: 60, message: 'waiting for the node to come back' },
+        result: null,
+        error: null,
+        attempt: 1,
+        max_attempts: 1,
+        key: null,
+        created_by: 'owner',
+        cancel_requested: false,
+        next_attempt_at: null,
+        created_at: new Date().toISOString(),
+        started_at: new Date().toISOString(),
+        ended_at: null,
+      },
+    });
+  });
+  await page.route(`**/api/v1/jobs/${jobId}/logs**`, async (r) => {
+    const lines = [
+      'updating deck from 0.3.9 (aaaaaaaa, protocol 30) to 0.4.0 (bbbbbbbb, protocol 33): 192.0.2.10:3100/vibemachine/vibemachine:0.4.0-amd64 and run image 192.0.2.10:3100/vibemachine/vibemachine-run:prod-bbbbbbbbbbbb-amd64',
+      'node image 192.0.2.10:3100/vibemachine/vibemachine:0.4.0-amd64 is in the registry',
+      'deck was refused for protocol 30: the update offer goes out when it connects again (its restart policy brings it back within a minute)',
+      'the update offer went out: the node pulls the images and replaces its container',
+    ];
+    await r.fulfill({
+      json: {
+        items: lines.map((line, i) => ({ seq: i + 1, at: new Date().toISOString(), attempt: 1, line })),
+        next_cursor: null,
+      },
+    });
+  });
+  await page.goto(`${base()}/nodes/${nodeId}/system`);
+  await settle(page);
+  await expect(page.getByTestId('update-banner')).toContainText('Updating');
+  await expect(page.getByTestId('update-log')).toContainText('the update offer went out');
+  await expect(page.getByText('60% · waiting for the node to come back')).toBeVisible();
+  await check(page, w, info, 'node-update-running');
+  expect(w.problems).toEqual([]);
+});
+
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({
   page,
 }, info) => {
