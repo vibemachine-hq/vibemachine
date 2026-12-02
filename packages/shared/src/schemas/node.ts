@@ -32,6 +32,36 @@ export * from './node-reserve.js';
 export * from './node-settings.js';
 export * from './node-mounts.js';
 
+export const NODE_PROBLEM_CODES = [
+  'protocol_mismatch',
+  'unreachable',
+  'cordoned_by_owner',
+  'cordoned_for_update',
+  'cordoned',
+  'draining',
+  'docker_unavailable',
+  'disk_low',
+  'too_hot',
+  'node_image_outdated',
+] as const;
+
+/**
+ * One problem of a node (task VM-469): `title` is short (the Nodes list pill), `message` says what it means and what to
+ * do, `since` when it started if known, `fix` an action the UI/CLI offers directly (`uncordon`).
+ */
+export const NodeProblem = named(
+  'NodeProblem',
+  z.object({
+    code: z.enum(NODE_PROBLEM_CODES),
+    severity: z.enum(['error', 'warning', 'info']),
+    title: z.string(),
+    message: z.string(),
+    since: Timestamp.nullable(),
+    fix: z.object({ action: z.enum(['uncordon']), label: z.string() }).nullable(),
+  }),
+);
+export type NodeProblem = z.infer<typeof NodeProblem>;
+
 /** SPEC §4.7 */
 export const NODE_STATUSES = ['ready', 'cordoned', 'draining', 'unreachable'] as const;
 export const NodeStatus = named('NodeStatus', z.enum(NODE_STATUSES));
@@ -487,6 +517,11 @@ export const Node = named(
       .optional(),
     /** Auto-update state (task VM-438): computed on read; absent from older masters. */
     auto_update: NodeAutoUpdate.optional(),
+    /**
+     * What is wrong with the node, most serious first (task VM-469): computed on read from its status, cordon reason,
+     * last heartbeat, effective resources and auto-update state. Absent from older masters.
+     */
+    problems: z.array(NodeProblem).optional(),
     /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests
      * against `allocatable`, and per run its requests, limits and live usage from the last heartbeat (`run_stats`,

@@ -245,6 +245,8 @@ function nodeLine(n: Node): string {
     hb?.ram ? `ram ${hb.ram.free_mb}/${hb.ram.total_mb}MB free` : '',
     hb?.temperature !== undefined && hb.temperature !== null ? `${hb.temperature}°C` : '',
     `beat ${age(hb?.at)}`,
+    // The most serious problem (task VM-469).
+    n.problems?.[0] ? `! ${n.problems[0].title}${n.problems.length > 1 ? ` (+${n.problems.length - 1})` : ''}` : '',
   );
 }
 
@@ -291,6 +293,18 @@ export const nodeCommands: Command[] = [
         detail([
           ['node', `${oneLine(n.name)} (${n.id})`],
           ['status', n.status === 'cordoned' && n.cordon_reason ? `cordoned (${n.cordon_reason})` : n.status],
+          // What is wrong, most serious first (task VM-469).
+          [
+            'problems',
+            (n.problems ?? []).length
+              ? n
+                  .problems!.map(
+                    (p) =>
+                      `${p.severity.toUpperCase()} ${p.title}${p.since ? ` (since ${p.since})` : ''}: ${p.message}${p.fix ? ` → vibem node ${p.fix.action} ${n.name}` : ''}`,
+                  )
+                  .join('\n')
+              : undefined,
+          ],
           ['arch', n.arch],
           ['vibem version', n.vibem_version],
           // Auto-update (task VM-438): channel, the build it runs, the target and why.

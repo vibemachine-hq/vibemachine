@@ -330,6 +330,40 @@ describe('NodesPage (task 71)', () => {
     expect(deviceProjectsText({ all_projects: false, allowed_projects: ['P1', 'P2'] })).toBe('2 projects');
   });
 
+  it('the list shows the main problem; the overview lists every problem with its fix (VM-469)', () => {
+    const problems = [
+      {
+        code: 'protocol_mismatch',
+        severity: 'error',
+        title: 'Protocol mismatch — update needed',
+        message: 'deck runs VibeMachine 0.3.9 …',
+        since: '2026-12-02T09:00:00.000Z',
+        fix: { action: 'uncordon', label: 'Uncordon' },
+      },
+      {
+        code: 'node_image_outdated',
+        severity: 'info',
+        title: 'Update available',
+        message: '0.4.1',
+        since: null,
+        fix: null,
+      },
+    ] as Node['problems'];
+    const list = render('/nodes', (c) =>
+      c.setQueryData(NODES_KEYS.list, [node({ status: 'cordoned', cordon_reason: 'protocol_mismatch', problems })]),
+    );
+    expect(list).toContain('Protocol mismatch — update needed');
+    expect(list).toContain('+1 more');
+    const detail = render('/nodes/01N1', (c) =>
+      c.setQueryData(NODES_KEYS.detail('01N1'), node({ status: 'cordoned', problems })),
+    );
+    expect(detail).toContain('aria-label="Problems"');
+    expect(detail).toContain('Update available');
+    expect(detail).toContain('deck runs VibeMachine 0.3.9');
+    const healthy = render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), node({ problems: [] })));
+    expect(healthy).not.toContain('aria-label="Problems"');
+  });
+
   it('a cordoned node offers Uncordon and says why it is cordoned (VM-450)', () => {
     expect(NODE_ACTIONS_OFFERED).toBe(true);
     const html = render('/nodes/01N1', (c) =>

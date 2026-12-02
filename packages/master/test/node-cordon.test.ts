@@ -47,6 +47,22 @@ describe('POST /nodes/:id/cordon|uncordon (task VM-450)', () => {
       headers: { authorization: `Bearer ${owner}` },
     });
     expect((got.json() as Node).cordon_reason).toBe('owner');
+    // Problems (task VM-469): never connected comes first (error), then the owner's cordon with its fix, since the event.
+    const problems = (got.json() as Node).problems!;
+    expect(problems.map((p) => [p.code, p.fix?.action ?? null])).toEqual([
+      ['unreachable', null],
+      ['cordoned_by_owner', 'uncordon'],
+    ]);
+    expect(problems[1]!.since).toEqual(expect.any(String));
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/v1/nodes',
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    expect((list.json() as { items: Node[] }).items[0]!.problems!.map((p) => p.code)).toEqual([
+      'unreachable',
+      'cordoned_by_owner',
+    ]);
     const ctl = tokens.create({ scope: 'controller:global' }).secret;
     const u = await post(`/nodes/${node.id}/uncordon`, ctl);
     expect(u.status).toBe(200);

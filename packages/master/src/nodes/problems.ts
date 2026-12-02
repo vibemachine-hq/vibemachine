@@ -1,0 +1,140 @@
+/**
+ * What is wrong with a node, in words (task VM-469): derived on read from what the master already stores — status,
+ * cordon reason (VM-450), last heartbeat, effective resources and the auto-update state — most serious first, so the
+ * Nodes list shows the first one and the node page and `vibem node show` all of them.
+ */
+import { PROTOCOL_VERSION, type Node, type NodeProblem } from '@vibem/shared';
+
+/** A heartbeat older than this counts as unreachable (as the web's `HEARTBEAT_STALE_MS`). */
+export const PROBLEM_STALE_MS = 120_000;
+
+export interface NodeProblemsContext {
+  now: number;
+  /** When the node entered its current status (its last `node.status` event), if known. */
+  statusSince?: string | null;
+}
+
+const ORDER: Record<NodeProblem['severity'], number> = { error: 0, warning: 1, info: 2 };
+const UNCORDON = { action: 'uncordon', label: 'Uncordon' } as const;
+
+export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
+  const out: NodeProblem[] = [];
+  const since = ctx.statusSince ?? null;
+  const hb = n.last_heartbeat;
+  const beat = hb?.at ? Date.parse(hb.at) : NaN;
+  const add = (p: Omit<NodeProblem, 'since' | 'fix'> & Partial<Pick<NodeProblem, 'since' | 'fix'>>) =>
+    out.push({ since: null, fix: null, ...p });
+
+  if (n.status === 'cordoned') {
+    switch (n.cordon_reason) {
+      case 'protocol_mismatch':
+        add({
+          code: 'protocol_mismatch',
+          severity: 'error',
+          title: 'Protocol mismatch — update needed',
+          message:
+            `${n.name} runs VibeMachine ${n.vibem_version || '(unknown version)'}, which does not speak this master's ` +
+            `node protocol (${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): update the node. It is uncordoned by itself ` +
+            'once it reconnects with a compatible version.',
+          since,
+          fix: UNCORDON,
+        });
+        break;
+      case 'owner':
+        add({
+          code: 'cordoned_by_owner',
+          severity: 'warning',
+          title: 'Cordoned by the owner',
+          message: 'It takes no new runs until it is uncordoned; active runs go on.',
+          since,
+          fix: UNCORDON,
+        });
+        break;
+      case 'auto_update':
+      case 'update_plan':
+        add({
+          code: 'cordoned_for_update',
+          severity: 'info',
+          title: 'Cordoned for an update',
+          message:
+            n.cordon_reason === 'auto_update'
+              ? 'An automatic update is in progress: it is uncordoned when the node is back on the new build.'
+              : 'An update plan is running on the machine: it is uncordoned when the plan ends.',
+          since,
+          fix: UNCORDON,
+        });
+        break;
+      default:
+        add({
+          code: 'cordoned',
+          severity: 'warning',
+          title: n.cordon_reason === 'drain' ? 'Cordoned after a drain' : 'Cordoned',
+          message: 'It takes no new runs until it is uncordoned; active runs go on.',
+          since,
+          fix: UNCORDON,
+        });
+    }
+  } else if (n.status === 'draining') {
+    add({
+      code: 'draining',
+      severity: 'warning',
+      title: 'Draining',
+      message: 'It takes no new runs; active runs finish first.',
+      since,
+      fix: UNCORDON,
+    });
+  }
+
+  if (n.status === 'unreachable' || !Number.isFinite(beat) || ctx.now - beat > PROBLEM_STALE_MS) {
+    add({
+      code: 'unreachable',
+      severity: 'error',
+      title: Number.isFinite(beat) ? 'Offline — no heartbeat' : 'Never connected',
+      message: Number.isFinite(beat)
+        ? `No heartbeat since ${hb!.at}: new runs go to other nodes; check the machine and the node service.`
+        : 'The node has not sent a heartbeat yet: start the node on the machine (vibem-node).',
+      since: Number.isFinite(beat) ? hb!.at : null,
+    });
+  }
+  if (hb?.docker_ok === false) {
+    add({
+      code: 'docker_unavailable',
+      severity: 'error',
+      title: 'Docker unavailable',
+      message: 'The node cannot reach Docker, so container runs cannot start: start Docker on the machine.',
+      since: hb.at ?? null,
+    });
+  }
+  const disk = n.effective_resources.disk;
+  if (disk && (disk.below_floor || disk.pressure || !disk.accepting_runs)) {
+    add({
+      code: 'disk_low',
+      severity: disk.accepting_runs ? 'warning' : 'error',
+      title: disk.accepting_runs ? 'Disk almost full' : 'Disk full — no new runs',
+      message:
+        `${disk.below_floor ? `Only ${disk.host_free_pct ?? '?'} % of the host disk is free. ` : ''}` +
+        `${disk.pressure ? 'VibeMachine data uses more than 90 % of its budget. ' : ''}` +
+        'Clean up (vibem node gc) or raise the disk budget in the node settings.',
+      since: hb?.at ?? null,
+    });
+  }
+  const temp = hb?.temperature;
+  if (typeof temp === 'number' && temp >= n.capacity.max_temp_c) {
+    add({
+      code: 'too_hot',
+      severity: 'warning',
+      title: `Too hot — ${Math.round(temp)} °C`,
+      message: `${Math.round(temp)} °C reaches the node's limit of ${n.capacity.max_temp_c} °C: it takes no new runs until it cools down.`,
+      since: hb?.at ?? null,
+    });
+  }
+  if (n.auto_update?.update_available) {
+    add({
+      code: 'node_image_outdated',
+      severity: 'info',
+      title: 'Update available',
+      message: n.auto_update.reason,
+    });
+  }
+  return out.sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
+}

@@ -465,6 +465,13 @@ describe('vibem device set --projects (task VM-39)', () => {
     expect((await vibem(['node', 'cordon', 'cordon-me'])).out).toEqual(['cordon-me: cordoned (owner)']);
     const show = await vibem(['node', 'show', 'cordon-me']);
     expect(show.out).toContain('status: cordoned (owner)');
+    // Problems (task VM-469): every one in show, the main one in ls.
+    expect(show.out).toContain('problems:');
+    expect(show.out.join('\n')).toMatch(
+      / {2}WARNING Cordoned by the owner \(since .+\): .* → vibem node uncordon cordon-me/,
+    );
+    const ls = await vibem(['node', 'ls']);
+    expect(ls.out.find((l) => l.startsWith('cordon-me'))).toMatch(/! Never connected \(\+1\)$/);
     expect((await vibem(['node', 'uncordon', 'cordon-me'])).out).toEqual(['cordon-me: ready']);
     expect((await vibem(['node', 'uncordon'])).code).toBe(2);
   });

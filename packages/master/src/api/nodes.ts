@@ -26,11 +26,12 @@ import {
 import { toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
+import { nodeProblems } from '../nodes/problems.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs' | 'events'> },
   nodes: NodeService,
   events?: EventBus,
   jobs?: JobService,
@@ -118,11 +119,19 @@ export function registerNodeRoutes(
     act(principal, { node: params.id, action: 'volume.rm', target: params.volume, ...force(query) }),
   );
   // Requests and live usage of the node's active runs (task 277), computed on read.
-  const withRuns = (node: Node): Node => {
+  // When each node entered its current status (its newest `node.status` event): the problems' `since` (task VM-469).
+  const statusSince = (): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const e of deps.repos.events.list({ types: ['node.status'], limit: 500 })) {
+      if (e.node_id && !out.has(e.node_id)) out.set(e.node_id, e.ts);
+    }
+    return out;
+  };
+  const withRuns = (node: Node, since: Map<string, string> = statusSince()): Node => {
     const active = (['queued', 'starting', 'running'] as const).flatMap((status) =>
       deps.repos.runs.list({ node_id: node.id, status }),
     );
-    return {
+    const full: Node = {
       ...node,
       runs_resources: nodeRunResources(node, active),
       // Live from the node's hello (VM-257): the master stores no deploy targets.
@@ -142,12 +151,21 @@ export function registerNodeRoutes(
           }
         : {}),
     };
+    return { ...full, problems: nodeProblems(full, { now: Date.now(), statusSince: since.get(node.id) ?? null }) };
   };
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>
-    pageList(nodes.list().map(withRuns), query, principal, {
-      filters: filtersOf(routes.listNodes),
-      sort: (n) => [n.name, n.id],
-    }),
+    pageList(
+      (() => {
+        const since = statusSince();
+        return nodes.list().map((n) => withRuns(n, since));
+      })(),
+      query,
+      principal,
+      {
+        filters: filtersOf(routes.listNodes),
+        sort: (n) => [n.name, n.id],
+      },
+    ),
   );
   registerRoute(api, routes.getNode, deps, ({ params }) => withRuns(nodes.load(params.id)));
   registerRoute(api, routes.getNodeInventory, deps, ({ params }) => nodes.inventory(params.id));

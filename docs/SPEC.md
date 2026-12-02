@@ -523,6 +523,11 @@ cordon`; survives reconnects and mismatches), `drain`, `auto_update` and `update
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
+*Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
+derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
+disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix
+(Uncordon). The Nodes list shows the first under the state pill, the node page a Problems card, `vibem node ls` the
+first and `vibem node show` all of them. The node's own log (VM-470) is separate.
 *Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
 "Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. By default
 the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
