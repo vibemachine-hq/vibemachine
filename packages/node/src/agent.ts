@@ -60,6 +60,8 @@ import type {
   NodeSessionsPruneMessage,
   NodeSessionsPruneResult,
   NodeRemoveResult,
+  NodeSelfUpdateMessage,
+  NodeSelfUpdateResult,
   RunMonitorSnapshot,
 } from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
@@ -186,6 +188,11 @@ export interface NodeAgentOptions {
    * it — never the master's in-process node.
    */
   removeSelf?: (input: { wipe: boolean }) => Promise<NodeRemoveResult>;
+  /**
+   * `node.self_update` (protocol 33, task VM-439): pulls the image and starts the helper that swaps the node container;
+   * resolves before the swap. Only the `vibem-node` daemon sets it.
+   */
+  selfUpdate?: (input: Omit<NodeSelfUpdateMessage, 'type' | 'request_id'>) => Promise<NodeSelfUpdateResult>;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /** `sessions.prune` (protocol 31, task VM-7): deletes provider session files of runs past transcript retention. */
@@ -696,6 +703,12 @@ export class NodeAgent {
       const remove = this.opts.removeSelf;
       const input = { wipe: msg.wipe };
       void this.command(ws, msg.request_id, remove && (() => remove(input)), 'this node cannot remove itself');
+      return;
+    }
+    if (msg.type === 'node.self_update') {
+      const update = this.opts.selfUpdate;
+      const { type: _t, request_id: _r, ...input } = msg;
+      void this.command(ws, msg.request_id, update && (() => update(input)), 'this node cannot update itself');
       return;
     }
     if (msg.type === 'sessions.prune') {

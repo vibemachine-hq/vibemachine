@@ -33,6 +33,7 @@ import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
+import { SelfUpdater } from './self-update.js';
 import type { RunExecutor } from './runs.js';
 import type { PushTransport } from '@vibem/shared/webpush';
 
@@ -286,6 +287,13 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       dockerSocket: (io.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock',
       log,
     });
+    // Self-update (task VM-439): a helper container of the new image swaps this container.
+    const updater = new SelfUpdater({
+      selfContainer: containerised ? hostname() : null,
+      docker: new DockerEngine(),
+      dockerSocket: (io.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock',
+      log,
+    });
     let removal: { plan: SelfRemovePlan; wipe: boolean } | null = null;
     let removed: () => void = () => undefined;
     const removeRequested = new Promise<void>((resolve) => (removed = resolve));
@@ -305,6 +313,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
       ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
+      selfUpdate: (input) => updater.start(input),
       removeSelf: async ({ wipe }) => {
         if (removal) return publicPlan(removal.plan);
         const plan = await remover.plan(wipe);

@@ -13,7 +13,12 @@ import {
 } from '@vibem/shared';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeUpdateMonitor } from './updates.js';
-import { MasterToNodeMessage as MasterToNodeMessageSchema, NodeRemoveResult } from '@vibem/shared';
+import {
+  MasterToNodeMessage as MasterToNodeMessageSchema,
+  NodeRemoveResult,
+  NodeSelfUpdateResult,
+  type NodeSelfUpdateMessage,
+} from '@vibem/shared';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
@@ -188,6 +193,10 @@ interface Connection {
 
 /** First protocol with `node.remove` (wipe the machine on removal, task VM-275). */
 export const NODE_REMOVE_PROTOCOL = 33;
+/** First protocol with `node.self_update` (task VM-439). */
+export const NODE_SELF_UPDATE_PROTOCOL = 33;
+/** A self-update answers after the pull (15 min at most on the node) and the helper's start. */
+const NODE_SELF_UPDATE_TIMEOUT_MS = 17 * 60_000;
 /** The node acknowledges a removal before it starts deleting. */
 const NODE_REMOVE_TIMEOUT_MS = 30_000;
 /** First protocol with `docker.action` (task 233). */
@@ -425,6 +434,35 @@ export class NodeService {
     }
     const parsed = NodeRegistryTestResult.safeParse(res.result);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid registry test result');
+    return parsed.data;
+  }
+
+  /**
+   * `node.self_update` (protocol 33, task VM-439): the node pulls `image` and hands over to a helper that recreates its
+   * container on it (rolling back on failure). Resolves once the helper started; the node then reconnects on the new
+   * build. The caller checks the channel is secure when a password travels. 409 `node_outdated` / `node_unsupported`
+   * (not in a container), 409 `up_to_date`, else 502 with the node's code.
+   */
+  async selfUpdate(
+    nodeId: string,
+    input: Omit<NodeSelfUpdateMessage, 'type' | 'request_id'>,
+  ): Promise<NodeSelfUpdateResult> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      NODE_SELF_UPDATE_PROTOCOL,
+      'node self-updates',
+      NODE_SELF_UPDATE_TIMEOUT_MS,
+      (request_id) => ({ type: 'node.self_update', request_id, ...input }),
+    );
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      const message = res.error?.message ?? 'the node could not update itself';
+      if (code === 'unsupported') throw HttpError.conflict(message, { reason: 'node_unsupported' });
+      if (code === 'up_to_date') throw HttpError.conflict(message, { reason: 'up_to_date' });
+      throw new HttpError(502, 'unavailable', message, { reason: code });
+    }
+    const parsed = NodeSelfUpdateResult.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid self-update result');
     return parsed.data;
   }
 

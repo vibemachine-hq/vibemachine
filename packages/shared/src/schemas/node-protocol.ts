@@ -395,6 +395,32 @@ export const NodeRemoveResult = z.object({
 export type NodeRemoveResult = z.infer<typeof NodeRemoveResult>;
 
 /**
+ * Master → node (protocol 33, task VM-439, part B of VM-199): update this node to `image` (`<registry>/<ns>/
+ * vibemachine:<version>-<arch>`). The node pulls it (with the registry's read-only credentials; they travel only over
+ * TLS/loopback), then starts a short-lived helper container of the new image that recreates the node container with the
+ * same settings on the new image and rolls back to the old one when the new one does not stay up. Answered by
+ * `command.result` once the helper started (`NodeSelfUpdateResult`); the channel then drops and the node comes back on
+ * the new build. Error codes: `unsupported` (not in a container), `no_socket`, `up_to_date`, `pull_failed`, `failed`.
+ */
+export const NodeSelfUpdateMessage = z.object({
+  type: z.literal('node.self_update'),
+  request_id: z.string().min(1).max(64),
+  image: z.string().min(1).max(300),
+  registry: z.string().max(300).nullable(),
+  username: z.string().max(200).nullable(),
+  password: z.string().max(4096).nullable(),
+});
+export type NodeSelfUpdateMessage = z.infer<typeof NodeSelfUpdateMessage>;
+
+export const NodeSelfUpdateResult = z.object({
+  container: z.string(),
+  from_image: z.string(),
+  to_image: z.string(),
+  helper: z.string(),
+});
+export type NodeSelfUpdateResult = z.infer<typeof NodeSelfUpdateResult>;
+
+/**
  * Master → node (protocol 31, task VM-7): delete the provider session files the platform created for runs whose
  * transcripts retention removed — the CLI's conversation under the account dir (`accounts/<id>/claude/projects/<cwd>/
  * <session>.jsonl` and its `<session>/` dir, `todos/<session>-agent-<x>.json`; `accounts/<id>/codex/sessions/<y>/<m>/<d>/
@@ -1576,6 +1602,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeImageBuildCancelMessage,
   NodeProjectPurgeMessage,
   NodeRemoveMessage,
+  NodeSelfUpdateMessage,
   NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,

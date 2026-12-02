@@ -1,5 +1,5 @@
 // Removing a node with a wipe (task VM-275): what the master does with each kind of answer — protocol, plan, silence.
-// Also the hello's build commit kept per connection (task VM-438).
+// Also the hello's build commit kept per connection (task VM-438) and the self-update answers (task VM-439).
 import { PROTOCOL_VERSION } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TokenService } from '../auth/tokens.js';
@@ -14,9 +14,15 @@ class FakeSocket implements NodeSocket {
   private msg: ((d: unknown) => void)[] = [];
   /** The answer to `node.remove`; null = silence. */
   answer: object | null = { ok: true, result: { container: 'vibem-node', volumes: [], data_dir: '/d', notes: [] } };
+  /** The answer to `node.self_update` (task VM-439). */
+  update: object | null = null;
   send(data: string): void {
     const m = JSON.parse(data) as Record<string, unknown>;
     this.sent.push(m);
+    if (m.type === 'node.self_update' && this.update) {
+      const reply = { type: 'command.result', request_id: m.request_id, ...this.update };
+      queueMicrotask(() => this.emit(reply));
+    }
     if (m.type === 'node.remove' && this.answer) {
       const reply = { type: 'command.result', request_id: m.request_id, ...this.answer };
       queueMicrotask(() => this.emit(reply));
@@ -130,5 +136,38 @@ describe('the build a node runs (task VM-438)', () => {
     expect(svc.liveBuild(node.id)).toEqual({ commit: 'abc1234' });
     const old = await connect(PROTOCOL_VERSION - 1, 'old');
     expect(svc.liveBuild(old.node.id)).toEqual({ commit: null });
+  });
+});
+
+describe('NodeService.selfUpdate (task VM-439)', () => {
+  const input = { image: 'reg/vibemachine:0.4.1-arm64', registry: 'reg', username: 'pull', password: 'pw' };
+  it('sends node.self_update and returns the plan; maps the node codes; older nodes are outdated', async () => {
+    const { node, sock } = await connect(PROTOCOL_VERSION);
+    const plan = { container: 'vibem-node', from_image: 'vibemachine:dev', to_image: input.image, helper: 'h' };
+    sock.update = { ok: true, result: plan };
+    expect(await svc.selfUpdate(node.id, input)).toEqual(plan);
+    expect(sock.sent.find((m) => m.type === 'node.self_update')).toMatchObject({
+      ...input,
+      request_id: expect.any(String),
+    });
+    sock.update = { ok: false, error: { code: 'unsupported', message: 'not in a container' } };
+    await expect(svc.selfUpdate(node.id, input)).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'node_unsupported' },
+    });
+    sock.update = { ok: false, error: { code: 'up_to_date', message: 'same image' } };
+    await expect(svc.selfUpdate(node.id, input)).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'up_to_date' },
+    });
+    sock.update = { ok: false, error: { code: 'pull_failed', message: 'unauthorized' } };
+    await expect(svc.selfUpdate(node.id, input)).rejects.toMatchObject({
+      statusCode: 502,
+      details: { reason: 'pull_failed' },
+    });
+    sock.update = { ok: true, result: { odd: 1 } };
+    await expect(svc.selfUpdate(node.id, input)).rejects.toThrow(/invalid self-update result/);
+    const old = await connect(PROTOCOL_VERSION - 1, 'old');
+    await expect(svc.selfUpdate(old.node.id, input)).rejects.toMatchObject({ details: { reason: 'node_outdated' } });
   });
 });

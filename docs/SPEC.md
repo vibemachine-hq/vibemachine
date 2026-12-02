@@ -562,7 +562,15 @@ commit, image} | null, update_available, reason}`: `latest` targets the master's
 it is a release; no target while the master runs from sources or an uncommitted build, or until a node image build job
 (VM-277) pushed that commit's image for the node's arch (the job result records the commit). An update is available
 when the connected node's version or commit differs (an unknown commit counts as different). `vibem node show` prints
-it. Nothing is applied yet: the node's self-update (VM-439) and the idle/window trigger (VM-440) follow.
+it.
+*Node self-update (task VM-439, part B):* `node.self_update {image, registry credentials}` (protocol 33; the master's
+`NodeService.selfUpdate`, driven by the trigger of VM-440). A containerised node pulls the image, then starts a helper
+container of the new image (Docker socket only, no network, no capabilities, 64 MB, auto-removed) and answers. The
+helper renames the node container aside (`<name>-old`), stops it, creates `<name>` on the new image with the same
+settings — env, labels, command, user, mounts and volumes (the node token in `vibem-node-data` carries over), restart
+policy, limits, networks, minus what the old image set so the new image's defaults apply — starts it and, after a
+settle time (20 s), removes the old one only if the new one still runs without restarts; otherwise it removes the new
+one and renames and starts the old one (rollback). Native installs answer `unsupported`; the same image `up_to_date`.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what
