@@ -442,6 +442,55 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
     },
   );
 
+  it(
+    'remove --wipe: the node answers its plan, then deletes its data and config and exits (VM-275)',
+    { timeout: 300_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-wipe' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const container = startNode('wipe', { token: created.body.secret, ca: created.body.ca_fingerprint! });
+      await until(
+        async () => {
+          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+          return r.body.items.find((n) => n.name === 'it-wipe' && n.status === 'ready');
+        },
+        () => logs(container),
+      );
+      const res = JSON.parse(vibem('node', 'rm', 'it-wipe', '--confirm-name', 'it-wipe', '--wipe', '--json')) as {
+        wiped: boolean;
+        wipe: { container: string | null; data_dir: string; volumes: string[] };
+        notes: string[];
+      };
+      expect(res.wiped).toBe(true);
+      // The cluster's nodes have no Docker socket: the node cannot inspect or remove its container, says so and exits.
+      expect(res.wipe.container).toBeNull();
+      expect(res.notes.join('\n')).toMatch(/its own container was not found/);
+      const state = await until(
+        () => {
+          const s = execFileSync('docker', ['inspect', '-f', '{{.State.Status}} {{.State.ExitCode}}', container], {
+            encoding: 'utf8',
+          }).trim();
+          return s.startsWith('exited') ? s : undefined;
+        },
+        () => logs(container),
+        60_000,
+      );
+      expect(state).toBe('exited 0');
+      const log = logs(container);
+      expect(log).toMatch(/node removed by the master with a wipe/);
+      expect(log).toMatch(/node removal: data wiped/);
+      // Its config (the node token) is gone; the data dir is empty.
+      expect(() => execFileSync('docker', ['cp', `${container}:/data/node.json`, '-'], { stdio: 'ignore' })).toThrow();
+      const listing = execFileSync('sh', ['-c', `docker cp ${container}:${res.wipe.data_dir} - | tar -t`], {
+        encoding: 'utf8',
+      })
+        .split('\n')
+        .filter((l) => l.trim() && l.replace(/\/$/, '').split('/').length > 1);
+      expect(listing).toEqual([]);
+      expect((await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items.map((n) => n.name)).not.toContain('it-wipe');
+    },
+  );
+
   // Cordon/drain (VM-5): the node actions (POST /nodes/:id/cordon|uncordon|drain) are not served yet.
   it.todo('cordon/drain: a cordoned node takes no new runs; a drained one empties (VM-5)');
 });
