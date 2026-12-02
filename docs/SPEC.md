@@ -661,6 +661,15 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   run container in the heartbeat (`run_stats`, Docker one-shot stats at most every 30 s; CPU 100 = one core, memory
   without page cache) next to `run_disk_mb`; `GET /nodes[/:id]` adds `runs_resources` (summed requests of the
   queued/starting/running runs against `allocatable`, per run requests, limits and usage) (task 277).
+- **Peak memory per run** (task VM-441, owner 2026-12-01: limits from data): each run-stats measurement also reads the
+  container cgroup's high-water mark (`memory.peak` of cgroup v2 under `system.slice/docker-<id>.scope` or
+  `docker/<id>`, v1 `memory.max_usage_in_bytes`) when the node can see it, else keeps the highest sample; the heartbeat's
+  `run_stats` carries `peak_mb`, `vibem run top` shows it, and `run.exit` reports `peak_memory_mb` (the limit for a
+  run killed for memory) and `limit_mb`. The master stores `run.resources_used {peak_memory_mb, limit_mb, oom}` (null
+  from older nodes and while the run is active; peak null = not measured, e.g. a run shorter than one sample on a node
+  without cgroup access, or a host run — the unit's cgroup is not sampled yet). Shown on the run page ("peak memory
+  3.9 GB of 4 GB"), in the runs list (tooltip on the duration; phone cards) and `vibem run show`. Per-project
+  p50/p95 stats and suggested limits: VM-442.
 
 #### 4.7.2 Node mounts and env (task VM-135, owner 2026-11-29)
 Per node, host paths and env vars passed into runs automatically. Node fields `mounts[]` and `env[]` (`GET /nodes/:id`).
