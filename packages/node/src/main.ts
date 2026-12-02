@@ -38,6 +38,7 @@ import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
 import { SelfUpdater } from './self-update.js';
 import { testUpdateKnobs } from './test-update.js';
 import type { RunExecutor } from './runs.js';
+import { NodeLogBuffer } from './node-log.js';
 import type { PushTransport } from '@vibem/shared/webpush';
 
 export interface NodeMainIO {
@@ -175,6 +176,17 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(`vibem-node: no node config at ${configPath}; run \`vibem-node join\` first`);
       return 1;
     }
+    // The node's own log (task VM-470): everything it writes to stderr from here on also goes into a redacted rolling
+    // buffer that the master keeps and shows (Logs tab, `vibem node logs`).
+    const nodeLog = new NodeLogBuffer({ secrets: [cfg.token] });
+    const writeErr = io.err.bind(io);
+    io = {
+      ...io,
+      err: (line) => {
+        nodeLog.push(line);
+        writeErr(line);
+      },
+    };
     const spoolProblem = await spoolUnwritable(io.env);
     if (spoolProblem) {
       io.err(spoolProblem);
@@ -348,6 +360,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
       ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
+      nodeLog,
       selfUpdate: (input) => updater.start(input),
       updateFinish: (ok) => updater.finish(ok),
       onUpdateOffer: (offer) => {
