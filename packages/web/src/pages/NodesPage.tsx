@@ -39,7 +39,7 @@ import {
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
-import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
+import { nodesRunSummary, runKpi, runSlots, useGlobalEffectiveConfig, useRunsOverview } from '../ui/slots.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
@@ -287,6 +287,7 @@ function AddNodeButton() {
 function NodeList() {
   const q = useNodeList();
   const config = useGlobalEffectiveConfig();
+  const runs = useRunsOverview();
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (q.isPending) return <Note>Loading…</Note>;
   const nodes = [...q.data].sort((a, b) => a.name.localeCompare(b.name));
@@ -312,7 +313,8 @@ function NodeList() {
   const slots = config.data
     ? runSlots(nodes, (n) => nodeState(n) === 'ready', config.data.cluster?.max_parallel_runs)
     : null;
-  const running = nodes.reduce((sum, n) => sum + (n.runs_resources?.active_runs ?? 0), 0);
+  // Work runs against work slots, sessions apart: the Dashboard's Runs KPI from the same query (VM-358).
+  const runLine = runs.data ? nodesRunSummary(runKpi(runs.data), ready === 0 ? 0 : slots) : null;
   const versions = [...new Set(nodes.map((n) => n.vibem_version))];
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
@@ -322,16 +324,13 @@ function NodeList() {
           <span>
             <b className="font-mono text-tx">{`${ready}/${nodes.length}`}</b> ready
           </span>
-          {ready === 0 ? (
+          {runLine ? (
             // No ready node = no capacity right now; "2/0 slots" read like a bug (task 410).
-            <span>
-              <b className="font-mono text-tx">{running}</b> running · no run slots while no node is ready
+            <span data-testid="nodes-run-summary">
+              <b className="font-mono text-tx">{runLine.value}</b>
+              {runLine.text}
             </span>
-          ) : (
-            <span>
-              <b className="font-mono text-tx">{`${running}/${slots ?? '–'}`}</b> run slots in use
-            </span>
-          )}
+          ) : null}
           <span>
             {versions.length === 1 ? 'vibem ' : 'versions '}
             <b className="font-mono text-tx">{versions.join(', ')}</b>

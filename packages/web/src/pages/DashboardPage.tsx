@@ -30,35 +30,25 @@ import {
 } from '../ui/kit.js';
 import { runHref, useProjectMap } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
-import { GLOBAL_EFFECTIVE_KEY, runSlots, useGlobalEffectiveConfig, type EffectiveConfig } from '../ui/slots.js';
+import {
+  ACTIVE_RUN,
+  GLOBAL_EFFECTIVE_KEY,
+  RUNS_OVERVIEW_KEY,
+  runKpi,
+  runSlots,
+  sessionsNote,
+  useGlobalEffectiveConfig,
+  useRunsOverview,
+  type EffectiveConfig,
+} from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeState } from './NodesPage.js';
 import { providerWindow, shownState } from '../ui/limits.js';
 
-const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
-/** Run modes that take a run slot (SPEC §7): controller and chat sessions do not (task 432). */
-const WORK_MODES = new Set(['dev', 'test', 'merge']);
-
-/** The Runs KPI (task 432): work runs running / waiting against the slots, plus live controller/chat sessions. */
-export function runKpi(active: readonly Pick<Run, 'mode' | 'status'>[]): {
-  running: number;
-  waiting: number;
-  sessions: number;
-} {
-  const work = active.filter((r) => WORK_MODES.has(r.mode));
-  const running = work.filter((r) => r.status === 'running').length;
-  return {
-    running,
-    waiting: work.length - running,
-    sessions: active.filter((r) => !WORK_MODES.has(r.mode) && r.status === 'running').length,
-  };
-}
-
-/** Short enough for the KPI sub line at 1280 px (test session 43); the full meaning is in the title. */
-export const sessionsNote = (n: number) => (n ? ` · ${n} session${n === 1 ? '' : 's'}` : '');
+export { runKpi, sessionsNote } from '../ui/slots.js';
 
 export const DASH_KEYS = {
-  runs: ['runs', 'dashboard'],
+  runs: RUNS_OVERVIEW_KEY,
   inbox: ['inbox', 'dashboard-top'],
   nodes: ['nodes', 'dashboard'],
   accounts: ['accounts', 'dashboard'],
@@ -88,11 +78,7 @@ export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMi
 }
 
 function useDashboard() {
-  const runs = useQuery({
-    queryKey: DASH_KEYS.runs,
-    queryFn: async () => (await api.ops.listRuns({ query: { limit: 50 } })).items as Run[],
-    refetchInterval: 30_000,
-  });
+  const runs = useRunsOverview();
   const inbox = useQuery({
     queryKey: DASH_KEYS.inbox,
     queryFn: async () => {

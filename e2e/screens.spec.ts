@@ -1677,6 +1677,41 @@ test('screen node detail', async ({ page }, info) => {
   }
 });
 
+test('nodes: the run slot summary counts like the Dashboard KPI, controller sessions apart (VM-358)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The seed runs the global controller beside the work runs: it must not take a work-run slot.
+  const runs = await api<{ items: { mode: string; status: string }[] }>(page, '/runs?limit=50');
+  const work = new Set(['dev', 'test', 'merge']);
+  const running = runs.items.filter((r) => work.has(r.mode) && r.status === 'running').length;
+  const sessions = runs.items.filter((r) => !work.has(r.mode) && r.status === 'running').length;
+  expect(sessions).toBeGreaterThan(0);
+  const note = ` · ${sessions} session${sessions === 1 ? '' : 's'}`;
+
+  await page.goto(`${base()}/nodes`);
+  const summary = page.getByTestId('nodes-run-summary');
+  await expect(summary).toContainText(note);
+  const m = /^(\d+)\/(\S+) run slots in use/.exec((await summary.innerText()).trim());
+  expect(m, 'summary reads "<running>/<slots> run slots in use"').not.toBeNull();
+  expect(Number(m![1])).toBe(running);
+  const pair = `${m![1]}/${m![2]}`;
+  await check(page, w, info, 'nodes-run-summary');
+
+  await page.goto(`${base()}/`);
+  if (info.project.name === 'phone') {
+    await expect(page.getByLabel('Today at a glance')).toContainText(`${pair} slots · ${sessions} sess.`);
+  } else {
+    const kpi = page
+      .locator('section')
+      .filter({ has: page.locator('div', { hasText: /^Runs$/ }) })
+      .first();
+    await expect(kpi).toContainText(pair);
+    await expect(kpi).toContainText(note);
+  }
+  await check(page, w, info, 'dashboard-run-kpi');
+});
+
 test('settings registry: a plain-HTTP registry URL shows the insecure-registries note (VM-291)', async ({
   page,
 }, info) => {

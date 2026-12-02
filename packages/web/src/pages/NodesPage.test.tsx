@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { GLOBAL_EFFECTIVE_KEY, RUNS_OVERVIEW_KEY } from '../ui/slots.js';
 import {
   NODES_KEYS,
   NODE_ACTIONS_OFFERED,
@@ -216,11 +217,26 @@ describe('NodesPage (task 71)', () => {
   });
 
   it('cluster summary without a ready node shows no 2/0 slot count (task 410)', () => {
-    const html = render('/nodes', (c) =>
-      c.setQueryData(NODES_KEYS.list, [node({ last_heartbeat: { at: iso(600_000) } } as Partial<Node>)]),
-    );
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, [node({ last_heartbeat: { at: iso(600_000) } } as Partial<Node>)]);
+      c.setQueryData(RUNS_OVERVIEW_KEY, []);
+    });
     expect(html).toContain('no run slots while no node is ready');
     expect(html).not.toContain('run slots in use');
+  });
+
+  it('cluster summary counts work runs against work slots, the controller session apart (VM-358)', () => {
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, [node({ last_heartbeat: { at: iso(1_000) } } as Partial<Node>)]);
+      c.setQueryData(GLOBAL_EFFECTIVE_KEY, { cluster: { max_parallel_runs: 8 } });
+      c.setQueryData(RUNS_OVERVIEW_KEY, [
+        { mode: 'dev', status: 'running' },
+        { mode: 'test', status: 'running' },
+        { mode: 'controller', status: 'running' },
+      ]);
+    });
+    // max_runs 2: the old count (every active run) read 3/2.
+    expect(html).toContain('>2/2</b> run slots in use · 1 session');
   });
 
   it('empty list explains how to join a node', () => {
