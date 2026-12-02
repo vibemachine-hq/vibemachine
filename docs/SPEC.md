@@ -3266,6 +3266,17 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   and until then the helper raises nothing for that key (no item, no push; `raise` returns the muted item); the next
   failure after the mute opens a new episode. `minutes: 0` (Unmute) lifts it at once. `vibem inbox ls --type health`
   lists them.
+- **Got it** (task VM-447, owner request 2026-12-02): health items are resolved by code (recovered) or acknowledged by
+  the owner. Every open health item has a **Got it** button (inbox list row and phone card, item page, Dashboard
+  "Needs you"); `POST /inbox/:id/acknowledge` (owner and the global controller) resolves it with `answer.option
+  acknowledged` and shows it under Archive as "acknowledged by owner". Several at once: "Got it for all N like this"
+  (open health items of the same check family, the `dedup_key` before its first `:`, e.g. every `guard:*`) or `POST
+  /inbox/acknowledge {ids}` (all or nothing); CLI `vibem inbox ack <id…>`. A check whose condition still holds does
+  not nag: the acknowledged item keeps its key quiet (`muted_until`) until the condition clears — the helper's
+  `resolve(key)` lifts it, so the next failure is a new episode — and at most 24 h; an owner's longer mute stays.
+  One-shot items with no recovery condition (a run a guard stopped: `HealthRaise.oneShot`) auto-resolve after 7 days as
+  resolved with `answer.option expired` by `auto` (pill "expired"); everything else waits for recovery, Got it or a
+  mute.
 
 ### 17.38 Schedules (task 104)
 Cron-like recurring actions, per project or global: "every night at 3 start a test run", "every Monday create a task to

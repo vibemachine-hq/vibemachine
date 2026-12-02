@@ -6,7 +6,7 @@
  * Live: events invalidate their domain (`runs`, `inbox`, `nodes`, `accounts`, `tasks`, `activity`); node heartbeats
  * and the usage total are also polled, as they change without domain events the UI listens for.
  */
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, InboxItem, Node, Run, UsageReport } from '@vibem/shared';
 import { ChevronRight, Cpu, GitCommitHorizontal, Wrench } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -464,8 +464,12 @@ function NeedsYou({
         ) : (
           <ul className="divide-y divide-bd">
             {top.map((i) => (
-              <li key={i.id}>
-                <Link to={`/inbox?item=${i.id}`} className="block px-4 py-2.5 hover:bg-s2">
+              <li key={i.id} className="relative">
+                {i.type === 'health' ? <GotItButton id={i.id} /> : null}
+                <Link
+                  to={`/inbox?item=${i.id}`}
+                  className={`block px-4 py-2.5 hover:bg-s2 ${i.type === 'health' ? 'pr-20 max-md:pr-24' : ''}`}
+                >
                   <div className="flex flex-wrap items-center gap-1.5">
                     <Pill tone={inboxTone(i)}>{i.urgency === 'urgent' ? `urgent ${i.type}` : i.type}</Pill>
                     {i.blocking && <Pill tone="ac">blocking</Pill>}
@@ -481,6 +485,26 @@ function NeedsYou({
         )}
       </Loading>
     </Card>
+  );
+}
+
+/** "Got it" on a health item from the Dashboard (task VM-447): resolves it as acknowledged. */
+function GotItButton({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const ack = useMutation({
+    mutationFn: () => api.ops.acknowledgeInboxItem({ params: { id } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['inbox'] }),
+  });
+  return (
+    <button
+      type="button"
+      disabled={ack.isPending}
+      onClick={() => ack.mutate()}
+      title={ack.isError ? errorMessage(ack.error) : 'Resolve as acknowledged'}
+      className="absolute top-2 right-3 z-[1] h-7 rounded-md border border-bd bg-s1 px-2.5 text-[12px] font-semibold hover:bg-s2 disabled:opacity-50 max-md:h-9"
+    >
+      {ack.isPending ? '…' : 'Got it'}
+    </button>
   );
 }
 

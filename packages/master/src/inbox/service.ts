@@ -5,6 +5,10 @@
  * Answering an owner-review approval completes or rejects its verified task.
  */
 import {
+  HEALTH_ACK_OPTION,
+  HEALTH_ACK_QUIET_MINUTES,
+  HEALTH_EXPIRED_OPTION,
+  HEALTH_ONE_SHOT_DAYS,
   ANSWERED_ASSUMPTION_PREFIX,
   addActiveMinutes,
   DEFAULT_CONFIG,
@@ -416,6 +420,27 @@ export class InboxService {
     for (const due of this.repos.inbox.listDue(this.iso())) {
       this.atomic(() => {
         const item = this.repos.inbox.get(due.id);
+        // One-shot health items (task VM-447): no recovery condition, so they expire after a week as resolved.
+        if (item && item.status === 'open' && item.type === 'health' && !item.default_option) {
+          const at = this.iso();
+          const updated =
+            this.repos.inbox.update(item.id, {
+              status: 'resolved',
+              answer: { option: HEALTH_EXPIRED_OPTION, text: null, by: AUTO_ACTOR, at },
+              thread: [
+                ...item.thread,
+                { by: AUTO_ACTOR, text: `Expired after ${HEALTH_ONE_SHOT_DAYS} days without an answer.`, at },
+              ],
+            }) ?? item;
+          this.publish(
+            'inbox.resolved',
+            updated,
+            AUTO_ACTOR,
+            `${item.title} (expired after ${HEALTH_ONE_SHOT_DAYS} days)`,
+          );
+          count++;
+          return;
+        }
         // Re-checked inside the transaction: answered in the meantime → nothing to do.
         if (!item || item.status !== 'open' || !item.default_option || item.type === 'approval') return;
         const answer = { option: item.default_option, text: null, by: AUTO_ACTOR, at: this.iso() };
@@ -692,6 +717,52 @@ export class InboxService {
       else this.publish('inbox.message', updated, actor, messageSummary(item.title, text), { id: item.id });
       return updated;
     });
+  }
+
+  /**
+   * "Got it" (task VM-447): resolves a health item as acknowledged (`answer.option` `acknowledged`). Its check stays
+   * quiet until the condition clears (`HealthItems.resolve` lifts it) and at most `HEALTH_ACK_QUIET_MINUTES`, so a
+   * still-failing check does not raise a new item at once. An already resolved item is returned unchanged.
+   */
+  acknowledge(item: InboxItem, actor: string): InboxItem {
+    if (item.type !== 'health') {
+      throw new HttpError(400, 'validation_failed', 'only system health items are acknowledged ("Got it")');
+    }
+    if (item.status === 'resolved') return item;
+    return this.atomic(() => {
+      const at = this.iso();
+      const quiet = new Date(this.now() + HEALTH_ACK_QUIET_MINUTES * 60_000).toISOString();
+      // A longer mute the owner set stays.
+      const muted_until = item.dedup_key
+        ? item.muted_until && item.muted_until > quiet
+          ? item.muted_until
+          : quiet
+        : null;
+      const who = actor === 'owner' ? 'owner' : actor;
+      const text = `Acknowledged by ${who}${item.dedup_key ? ': no new item for this check until it recovers (at most 24 h)' : ''}.`;
+      const updated =
+        this.repos.inbox.update(item.id, {
+          status: 'resolved',
+          answer: { option: HEALTH_ACK_OPTION, text: null, by: actor, at },
+          ...(item.dedup_key ? { muted_until } : {}),
+          thread: [...item.thread, { by: actor, text, at }],
+        }) ?? item;
+      this.publish('inbox.resolved', updated, actor, `${item.title} (acknowledged by ${who})`);
+      return updated;
+    });
+  }
+
+  /** "Got it" for several health items (task VM-447): all or nothing — any id that is not a health item → 400. */
+  acknowledgeMany(items: InboxItem[], actor: string): InboxItem[] {
+    const bad = items.filter((i) => i.type !== 'health');
+    if (bad.length) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `only system health items are acknowledged: ${bad.map((i) => i.id).join(', ')}`,
+      );
+    }
+    return this.atomic(() => items.map((i) => this.acknowledge(i, actor)));
   }
 
   /** Appends a message to the item's thread. */

@@ -308,4 +308,14 @@ describe('system health items (VM-145)', () => {
     expect(lifted.out[0]).toMatch(/^unmuted /);
     expect(lifted.out[0]).not.toMatch(/muted until/);
   });
+
+  it('ack: "Got it" on one or several health items (VM-447)', async () => {
+    const health = new HealthItems({ repos: m.db.repos });
+    const a = health.raise({ key: 'guard:RA', title: 'Run stopped by the guard', context: '' }).item;
+    const b = health.raise({ key: 'guard:RB', title: 'Run stopped by the guard', context: '' }).item;
+    const res = await vibem(['inbox', 'ack', a.id, b.id]);
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out).toHaveLength(2);
+    expect(res.out[0]).toMatch(new RegExp(`^acknowledged ${a.id} {2}health {2}resolved `));
+  });
 });

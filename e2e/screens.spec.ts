@@ -2695,6 +2695,94 @@ test('inbox: system health — shell badge, recovered and muted in the archive, 
   await check(page, w, info, 'inbox-health-muted');
 });
 
+test('inbox: Got it on health items — one, all like this, the archive pill and the Dashboard (VM-447)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Two one-shot guard items (stubbed: the seeded health items stay open for the other specs).
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&type=health&limit=1');
+  const at = new Date().toISOString();
+  const fake = (n: number) => ({
+    ...seeded.items[0],
+    id: `01KGOTITGUARD00000000000${n}A`,
+    type: 'health',
+    status: 'open',
+    urgency: 'urgent',
+    project_id: null,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    options: [],
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    dedup_key: `guard:01KRUN00000000000000000${n}0`,
+    title: 'Run stopped by the tasks_created guard (limit 10)',
+    context: `The run exceeded its tasks_created guard and was stopped.\n\nCounts: tasks_created ${10 + n}`,
+    thread: [],
+    created_at: at,
+    updated_at: at,
+  });
+  const items = new Map([1, 2].map((n) => [fake(n).id as string, fake(n) as Record<string, unknown>]));
+  const acked = (id: string) => ({
+    ...items.get(id)!,
+    status: 'resolved',
+    answer: { option: 'acknowledged', text: null, by: 'owner', at },
+    thread: [
+      { by: 'owner', text: 'Acknowledged by owner: no new item for this check until it recovers (at most 24 h).', at },
+    ],
+  });
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const status = url.searchParams.get('status');
+    const type = url.searchParams.get('type');
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const extra = [...items.values()].filter((i) => (!type || type === 'health') && i.status === status);
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  for (const id of items.keys()) {
+    await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: items.get(id) }));
+  }
+  const posted: unknown[] = [];
+  await page.route('**/api/v1/inbox/acknowledge', async (r) => {
+    const { ids } = r.request().postDataJSON() as { ids: string[] };
+    posted.push(ids);
+    for (const id of ids) items.set(id, acked(id));
+    await r.fulfill({ json: { items: ids.map((id) => items.get(id)) } });
+  });
+
+  await page.goto(`${base()}/inbox?type=health`);
+  await settle(page);
+  const first = page
+    .locator('article')
+    .filter({ has: page.getByTestId('got-it') })
+    .first();
+  await expect(first.getByRole('button', { name: 'Got it', exact: true })).toBeVisible();
+  await expect(first.getByRole('button', { name: 'Got it for all 2 like this' })).toBeVisible();
+  await check(page, w, info, 'inbox-health-got-it');
+  // The item page has it too, with what it does.
+  await page.goto(`${base()}/inbox?type=health&item=${[...items.keys()][0]}`);
+  await settle(page);
+  const section = page.locator('section:has(> h3:text-is("Got it"))');
+  await expect(section).toContainText('The check stays quiet until it recovers');
+  await check(page, w, info, 'inbox-health-got-it-detail');
+  await section.getByRole('button', { name: 'Got it for all 2 like this' }).click();
+  await expect.poll(() => posted).toEqual([[...items.keys()]]);
+  await page.goto(`${base()}/inbox?type=health&view=archive`);
+  await settle(page);
+  await expect(page.getByText('acknowledged by owner').first()).toBeVisible();
+  await check(page, w, info, 'inbox-health-acknowledged');
+  // Dashboard: the Needs you card offers Got it on health items.
+  for (const id of items.keys()) items.set(id, { ...fake(id.endsWith('1A') ? 1 : 2) });
+  await page.goto(`${base()}/`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Got it' }).first()).toBeVisible();
+  await check(page, w, info, 'dashboard-got-it');
+  expect(w.problems).toEqual([]);
+});
+
 test('inbox: a Re-login account item offers Re-login with the credential dialog (task 555)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = await api<{ items: { id: string; name: string; secret: string | null }[] }>(page, '/accounts');

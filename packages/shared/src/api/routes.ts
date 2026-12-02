@@ -109,6 +109,8 @@ import {
   InboxListQuery,
   InboxMessageCreate,
   InboxMuteRequest,
+  InboxAcknowledgeRequest,
+  InboxAcknowledged,
 } from '../schemas/inbox.js';
 import {
   Memory,
@@ -1275,6 +1277,27 @@ export const routes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     response: InboxItem,
+  },
+  acknowledgeInboxItem: {
+    method: 'POST',
+    path: '/inbox/:id/acknowledge',
+    summary:
+      '"Got it" on a health item (task VM-447): resolves it as acknowledged; its check stays quiet until the ' +
+      'condition clears, at most 24 h (only health items: 400 otherwise; an item already resolved is returned as is)',
+    tags: ['inbox'],
+    scopes: [O, CG],
+    params: IdParams,
+    response: InboxItem,
+  },
+  acknowledgeInboxItems: {
+    method: 'POST',
+    path: '/inbox/acknowledge',
+    summary:
+      '"Got it" on several health items at once (task VM-447); ids that are not health items → 400, nothing changed',
+    tags: ['inbox'],
+    scopes: [O, CG],
+    body: InboxAcknowledgeRequest,
+    response: InboxAcknowledged,
   },
   muteInboxItem: {
     method: 'POST',
