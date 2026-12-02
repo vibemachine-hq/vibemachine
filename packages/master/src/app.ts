@@ -296,6 +296,8 @@ const WORKSHOP_SWEEP_MS = 3600_000;
 /** The daily gc job (task VM-7): first an hour after the start, then every 24 h. */
 const GC_FIRST_MS = 3600_000;
 const GC_INTERVAL_MS = 24 * 3600_000;
+/** How often a closing server ends connections that went idle after closing started (VM-331). */
+const CLOSE_REAP_MS = 50;
 
 export interface AppDeps {
   env: MasterEnv;
@@ -453,6 +455,19 @@ export async function buildApp({
       return parent.child({ ...rest, request_id: reqId, trace_id: correlationOf.get(rawReq)?.trace_id }, opts);
     },
   });
+  // Graceful close (VM-331): Fastify and Node reap idle keep-alive connections once, when closing starts. A response
+  // still in flight then leaves its connection open for the keep-alive timeout (72 s) after it finishes — close
+  // would hang that long. Keep reaping until the server has closed.
+  let reaper: NodeJS.Timeout | undefined;
+  app.addHook('preClose', (done) => {
+    if (app.server.listening) {
+      reaper = setInterval(() => app.server.closeIdleConnections(), CLOSE_REAP_MS);
+      reaper.unref();
+      app.server.once('close', () => clearInterval(reaper));
+    }
+    done();
+  });
+  app.addHook('onClose', async () => clearInterval(reaper));
   // PATCH bodies are JSON Merge Patches (RFC 7396): accept their own media type as JSON (task 473).
   app.addContentTypeParser(
     'application/merge-patch+json',

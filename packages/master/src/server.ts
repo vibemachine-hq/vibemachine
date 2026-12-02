@@ -63,6 +63,7 @@ export async function startMaster(
   logger.info({ dbPath: env.dbPath }, 'database ready');
   let app: FastifyInstance;
   let url: string;
+  let built: FastifyInstance | undefined;
   try {
     const vault = new SecretVault({ repos: db.repos, key, redactor });
     const { loaded, unreadable } = vault.loadRedactions();
@@ -92,8 +93,11 @@ export async function startMaster(
       webRoot: findWebRoot(),
       ...(transcripts ? { transcripts } : {}),
     });
+    built = app;
     url = await app.listen({ port: env.port, host: env.host });
   } catch (err) {
+    // `listen` runs the ready hooks first: a failed bind (port taken) must stop the services they started (VM-331).
+    await built?.close().catch(() => undefined);
     db.close();
     for (const lock of locks) lock.release();
     throw err;

@@ -54,13 +54,24 @@ export function polyglotServer(handler: RequestHandler, tls: SecureContextOption
   });
   const plain = server.listeners('connection') as ((socket: Socket) => void)[];
   server.removeAllListeners('connection');
+  // Connections that have not sent their first byte yet: neither server tracks them, so `close` would wait for them
+  // (up to the first-byte timeout) — e.g. the in-process node's WebSocket aborted while connecting (VM-331).
+  const silent = new Set<Socket>();
   server.on('connection', (socket: Socket) => {
     // Until the first byte neither server's timeouts apply: a silent connection is closed after a while.
     const idle = () => socket.destroy();
+    // The HTTP server allows half-open sockets, so a client hanging up before its first byte would linger.
+    const hungUp = () => socket.destroy();
+    if (closing) return void socket.destroy();
+    silent.add(socket);
+    socket.once('close', () => silent.delete(socket));
     socket.setTimeout(FIRST_BYTE_TIMEOUT_MS, idle);
+    socket.once('end', hungUp);
     socket.once('data', (first: Buffer) => {
+      silent.delete(socket);
       socket.setTimeout(0);
       socket.off('timeout', idle);
+      socket.off('end', hungUp);
       socket.pause();
       socket.unshift(first);
       if (first[0] === TLS_HANDSHAKE) {
@@ -99,6 +110,8 @@ export function polyglotServer(handler: RequestHandler, tls: SecureContextOption
     // TLS connections without a response in flight (stuck handshakes; idle ones are gone already) end now.
     const busy = new Set([...active].map((res) => (res.socket as { _parent?: Socket } | null)?._parent));
     for (const raw of handed) if (!busy.has(raw)) raw.destroy();
+    // Connections that never said anything have no request to finish.
+    for (const socket of silent) socket.destroy();
     return close(cb);
   };
   return { server, setContext: (ctx) => secure.setSecureContext({ ...ctx }) };

@@ -1,4 +1,5 @@
 import { ConfigValidationError, PROTOCOL_VERSION, VERSION } from '@vibem/shared';
+import { Agent as HttpAgent, get as httpGet } from 'node:http';
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -9,6 +10,7 @@ import { HttpError } from './errors.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
 import { memoryDb } from '../test/db.js';
+import { listenOnTestPort } from '../test/ports.js';
 
 let app: FastifyInstance | undefined;
 afterEach(async () => {
@@ -191,3 +193,45 @@ describe('master app', () => {
     expect(logged).toContain('odd 7');
   });
 });
+
+describe('graceful close (VM-331)', () => {
+  it('ends a keep-alive connection whose response was still in flight when closing started', async () => {
+    const a = await make();
+    let release = () => {};
+    let entered = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const inHandler = new Promise<void>((resolve) => (entered = resolve));
+    a.get('/slow-close-test', async () => {
+      entered();
+      await held;
+      return { ok: true };
+    });
+    await listenOnTestPort((port) => a.listen({ port, host: '127.0.0.1' }));
+    const agent = new HttpAgent({ keepAlive: true });
+    const response = new Promise<number>((resolve, reject) => {
+      const req = httpGet(`${baseUrl(a)}/slow-close-test`, { agent }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode ?? 0));
+      });
+      req.on('error', reject);
+    });
+    // The request is in flight when closing starts.
+    await inHandler;
+    const started = Date.now();
+    const closed = a.close();
+    app = undefined;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    expect(await response).toBe(200);
+    await closed;
+    // Without reaping, the connection would stay for the keep-alive timeout (72 s).
+    expect(Date.now() - started).toBeLessThan(3_000);
+    agent.destroy();
+  });
+});
+
+function baseUrl(a: FastifyInstance): string {
+  const address = a.server.address();
+  if (!address || typeof address !== 'object') throw new Error('not listening');
+  return `http://127.0.0.1:${address.port}`;
+}

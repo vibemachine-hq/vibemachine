@@ -2,7 +2,7 @@ import { appendFile, chmod, mkdir, mkdtemp, rm, stat, symlink } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { freeTestPort } from '../test/ports.js';
+import { freeTestPort, listenOnTestPort } from '../test/ports.js';
 import { loadEnv } from './env.js';
 import { installShutdown, startMaster, type RunningMaster } from './server.js';
 
@@ -17,14 +17,18 @@ afterEach(async () => {
 describe('startMaster', () => {
   it('creates the data dir, listens and shuts down gracefully', async () => {
     dir = await mkdtemp(join(tmpdir(), 'vibem-master-'));
-    const port = await freeTestPort();
-    const env = loadEnv({
-      VIBEM_PORT: String(port),
-      VIBEM_HOST: '127.0.0.1',
-      VIBEM_DATA_DIR: join(dir, 'data'),
-      VIBEM_LOG_LEVEL: 'silent',
+    const data = join(dir, 'data');
+    // Another worker may take the port between the check and the bind: retry on EADDRINUSE.
+    const port = await listenOnTestPort(async (p) => {
+      const env = loadEnv({
+        VIBEM_PORT: String(p),
+        VIBEM_HOST: '127.0.0.1',
+        VIBEM_DATA_DIR: data,
+        VIBEM_LOG_LEVEL: 'silent',
+      });
+      master = await startMaster(env);
     });
-    master = await startMaster(env);
+    if (!master) throw new Error('master did not start');
     expect((await stat(join(dir, 'data'))).isDirectory()).toBe(true);
     // The database is created and migrated at startup.
     expect((await stat(join(dir, 'data', 'vibemachine.db'))).isFile()).toBe(true);
