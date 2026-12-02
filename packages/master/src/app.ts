@@ -189,6 +189,7 @@ import {
 import { GuardService } from './guards/index.js';
 import { PROJECT_PURGE_JOB, ProjectTrash } from './projects/trash.js';
 import { ConfirmationService } from './confirmations/service.js';
+import { AllowAll } from './auth/allow-all.js';
 import { HistoryService } from './history/index.js';
 import { ProjectService, RepoService } from './projects/index.js';
 import {
@@ -377,6 +378,8 @@ declare module 'fastify' {
     provisions: ProvisionSessionService | undefined;
     /** Owner confirmations of destructive controller calls (task 147); undefined until the inbox exists. */
     confirmations?: ConfirmationService | undefined;
+    /** `controllers.allow_all` for owner-only routes and actions (task VM-290); undefined without a database. */
+    allowAll: AllowAll | undefined;
     /** Node registry and node channel (SPEC §3.3); undefined without a database. */
     nodes: NodeService | undefined;
     /** Orphaned-container tracker (task 234). */
@@ -547,6 +550,7 @@ export async function buildApp({
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
+  app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
   let registryServiceRef: RegistryService | undefined;
   if (provision) {
     // The node image for provisioned machines without a registry (task 514).

@@ -72,6 +72,8 @@ export interface ScheduleCaller {
   actor: string;
   /** Project a controller token is confined to; null = owner or global controller. */
   project: string | null;
+  /** A controller under `controllers.allow_all` (task VM-290): may add global schedules like the owner. */
+  trusted?: boolean;
 }
 
 const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_run', 'deploy', 'runbook']);
@@ -169,7 +171,7 @@ export class ScheduleService {
     if (caller.project && project?.id !== caller.project) {
       throw new HttpError(403, 'forbidden', "controllers add schedules to their own project ('project')");
     }
-    if (!project && caller.actor !== 'owner') {
+    if (!project && caller.actor !== 'owner' && !caller.trusted) {
       throw new HttpError(403, 'forbidden', 'global schedules are owner-only');
     }
     if (project?.status === 'deleted') throw HttpError.conflict('the project is in the trash');

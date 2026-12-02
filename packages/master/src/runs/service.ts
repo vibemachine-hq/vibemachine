@@ -327,6 +327,8 @@ export class RunService {
     opts: {
       /** Scheduler starts respect each node's `capacity.max_runs` (SPEC §7); manual starts do not (task 48). */
       nodeCaps?: boolean;
+      /** A controller under `controllers.allow_all` (task VM-290): may start anyway (`force`) like the owner. */
+      trusted?: boolean;
       /**
        * An interactive controller/chat session (task 360) instead of a work run: dev config (model, resources,
        * network), no task, and the first user message after the assembled context.
@@ -353,7 +355,9 @@ export class RunService {
     const nodeCaps = opts.nodeCaps === true;
     // Start anyway on taken resources (task VM-177): the owner's call only.
     const force = body.force === true;
-    if (force && actor !== 'owner') throw new HttpError(403, 'forbidden', 'only the owner starts a run anyway (force)');
+    if (force && actor !== 'owner' && !opts.trusted) {
+      throw new HttpError(403, 'forbidden', 'only the owner starts a run anyway (force)');
+    }
     const interactive = opts.interactive;
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
     // Pause stops work (scheduler, dev/test/merge runs), not the owner's controller or chats (task VM-160).

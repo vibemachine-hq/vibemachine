@@ -79,8 +79,10 @@ function registerIn(api: FastifyInstance, filter: ReturnType<typeof parseToolFil
     }
     const client = clientFor(api, request);
     const ops = client.ops as unknown as Record<string, (input: unknown, o?: unknown) => Promise<unknown>>;
+    // Under controllers.allow_all the owner-only tools it opens are listed too (task VM-290).
+    const allowAll = request.server.allowAll?.active(request.principal.grant) ?? false;
     const handler = new McpHandler({
-      filter: { ...filter, caller },
+      filter: { ...filter, caller, ...(allowAll ? { allowAll } : {}) },
       version: VERSION,
       execute: (operationId, input, extra) => {
         if (!(operationId in routes)) return Promise.reject(new Error(`unknown operation ${operationId}`));

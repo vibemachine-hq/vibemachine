@@ -224,6 +224,18 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  // An owner-only call or action a controller made under controllers.allow_all (task VM-290): the audit trail.
+  .define(
+    v1(
+      'controller.allow_all',
+      loose({
+        switch: z.literal('allow_all'),
+        what: z.string(),
+        operation: z.string().optional(),
+        target_project: Ulid.optional(),
+      }),
+    ),
+  )
   // Full machine access (decision 67, task VM-36): the project mode turned on/off, a node allowed it or not.
   .define(v1('project.full_access', loose({ on: z.boolean(), layer: z.enum(['global', 'project']) })))
   .define(v1('node.full_access', loose({ allowed: z.boolean() })))

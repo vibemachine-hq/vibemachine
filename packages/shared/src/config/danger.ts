@@ -63,3 +63,71 @@ export function dangerActive(config: Pick<Config, 'controllers'>, sw: DangerSwit
   const until = c[`${sw}_until`];
   return until === null || Date.parse(until) > nowMs;
 }
+
+/*
+ * The never-list of `controllers.allow_all` for API routes (task VM-290, SPEC §10 "Danger switches"): owner-only routes
+ * a controller never gets, even with the switch on. Everything else owner-only is opened (project controllers only
+ * for their own project); the master's route guard and the vibem MCP tool list both use it.
+ */
+
+/** Route tags never opened by `allow_all`. */
+export const ALLOW_ALL_NEVER_TAGS: ReadonlySet<string> = new Set([
+  // Owner sign-in, sessions and password; API tokens; secret values.
+  'auth',
+  'tokens',
+  'secrets',
+  // Provider accounts: credentials and logins.
+  'accounts',
+  // Owner shells and browser sessions run as the owner.
+  'terminals',
+  'browsers',
+  // The owner's devices and notification channels (approvals are answerable from them, decision 66).
+  'push',
+  'preferences',
+]);
+
+/** Single operations never opened by `allow_all` (tags of their own are opened otherwise). */
+export const ALLOW_ALL_NEVER_OPS: ReadonlySet<string> = new Set([
+  // No self-extension: the switches stay the owner's.
+  'setDangerSwitch',
+  // Credentials on nodes.
+  'wipeNodeAccounts',
+  // Provisioning: root on new machines and join tokens (VM-290 handoff: never, not partly opened).
+  'createNodeJoinToken',
+  'createProvisionToken',
+  'listProbes',
+  'deleteProbe',
+  'createProvision',
+  'listProvisions',
+  'getProvision',
+  'deleteProvision',
+  'clearProvisions',
+  'proposeProvisionPlan',
+  'approveProvision',
+  'rejectProvision',
+  'retryProvisionStep',
+  'updateProvisionStep',
+  'execProvision',
+  'finishProvision',
+  'startProvisionAgent',
+  'createProvisionJoinToken',
+  'cancelProvision',
+  // The owner's conversation with sessions: a controller must not speak as the owner.
+  'takeoverRun',
+  'releaseRun',
+  'inputRun',
+  'getProjectController',
+  'sayProjectController',
+  'getGlobalController',
+  'sayGlobalController',
+  'refreshProjectController',
+  'refreshGlobalController',
+  'compactRun',
+  'compactGlobalController',
+  'startChat',
+]);
+
+/** Whether `allow_all` can open this owner-only route at all (not on the never-list). */
+export function allowAllOpens(route: { operationId: string; tags: readonly string[] }): boolean {
+  return !ALLOW_ALL_NEVER_OPS.has(route.operationId) && !route.tags.some((t) => ALLOW_ALL_NEVER_TAGS.has(t));
+}

@@ -13,6 +13,7 @@ import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
+import { ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
 import { actorOf } from './actor.js';
@@ -132,10 +133,15 @@ export function registerRunRoutes(
       }
       return runs.load(params.id);
     });
-    registerRoute(api, routes.startRun, deps, ({ params, body, principal }) => {
+    registerRoute(api, routes.startRun, deps, ({ params, body, principal, request }) => {
       const project = deps.repos.projects.resolve(params.id);
       if (!project) throw HttpError.notFound('project not found');
-      return runs.start(project, body, actorOf(principal));
+      // Start anyway on taken resources: the owner's, or a controller's under allow_all (VM-290, audited).
+      const trusted =
+        body.force === true &&
+        principal?.grant.kind === 'controller' &&
+        ownerOrAllowAll(request, 'run started anyway (force)');
+      return runs.start(project, body, actorOf(principal), trusted ? { trusted } : {});
     });
     registerRoute(api, routes.getNextMode, deps, ({ params }) => {
       const project = deps.repos.projects.resolve(params.id);

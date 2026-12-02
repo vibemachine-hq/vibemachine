@@ -116,7 +116,8 @@ export class RepoService {
     return repo;
   }
 
-  async create(project: Project, input: RepoCreateInput, actor: string): Promise<Repo> {
+  /** `trusted`: a controller under `controllers.allow_all` adds it like the owner (task VM-290). */
+  async create(project: Project, input: RepoCreateInput, actor: string, trusted = false): Promise<Repo> {
     const role = input.role ?? 'code';
     const existing = this.repos.list(project.id);
     if (role === 'workspace') {
@@ -131,7 +132,7 @@ export class RepoService {
     checkRepoCredential(input.credential, input.remote, this.opts.secrets);
     checkMirrorCredentials(input.mirrors, this.opts.secrets);
     const git = this.git(project.id);
-    await refuseProviderRemote(input.remote, actor, git);
+    await refuseProviderRemote(input.remote, actor, git, trusted);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
     const given = input.remote;
     if (input.remote) input = { ...input, remote: await resolveProviderRef(input.remote, this.refProvider(project)) };
@@ -146,7 +147,7 @@ export class RepoService {
     const repo = this.repos.create({
       ...stripUndefined({ ...input, role, path }),
       project_id: project.id,
-      provider_access: provision || (Boolean(input.remote) && trustedRepoActor(actor)),
+      provider_access: provision || (Boolean(input.remote) && trustedRepoActor(actor, trusted)),
     });
     let remote = input.remote ?? '';
     if (provision) {
@@ -190,7 +191,13 @@ export class RepoService {
     return this.opts.inspectRemote({ projectId: project.id, remote, credential, provider }).catch(() => null);
   }
 
-  async update(project: Project, repo: Repo, patch: ResolvedRepoInput<RepoPatch>, actor: string): Promise<Repo> {
+  async update(
+    project: Project,
+    repo: Repo,
+    patch: ResolvedRepoInput<RepoPatch>,
+    actor: string,
+    trusted = false,
+  ): Promise<Repo> {
     const others = this.repos.list(project.id).filter((r) => r.id !== repo.id);
     const values = stripUndefined(patch);
     // Provider refs become the provider's clone URL before anything is saved (task VM-48).
@@ -219,7 +226,7 @@ export class RepoService {
     );
     if (fields.length === 0) return repo;
     // A new remote is the owner's (controllers cannot change it, task 337): it carries provider access (task 414).
-    const access = fields.includes('remote') ? { provider_access: trustedRepoActor(actor) } : {};
+    const access = fields.includes('remote') ? { provider_access: trustedRepoActor(actor, trusted) } : {};
     const result = this.atomic(() => {
       const updated = this.repos.update(repo.id, { ...values, ...access }) ?? repo;
       this.opts.events?.publish({

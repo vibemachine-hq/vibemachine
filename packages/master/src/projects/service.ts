@@ -69,9 +69,12 @@ export function checkRepoCredential(
   if (secrets && !secrets.get(credential)) throw HttpError.notFound(`secret ${credential} not found`);
 }
 
-/** Actors whose repo remotes are trusted with git-provider access (task 414): the owner and internal calls. */
-export function trustedRepoActor(actor: string): boolean {
-  return actor === 'owner' || actor === 'system';
+/**
+ * Actors whose repo remotes are trusted with git-provider access (task 414): the owner and internal calls, and a
+ * controller under `controllers.allow_all` (`trusted`, task VM-290).
+ */
+export function trustedRepoActor(actor: string, trusted = false): boolean {
+  return trusted || actor === 'owner' || actor === 'system';
 }
 
 /**
@@ -83,8 +86,9 @@ export async function refuseProviderRemote(
   remote: string | undefined,
   actor: string,
   git: Pick<GitProvider, 'capabilities' | 'getRepo'>,
+  trusted = false,
 ): Promise<void> {
-  if (!remote || trustedRepoActor(actor)) return;
+  if (!remote || trustedRepoActor(actor, trusted)) return;
   const forbidden = () =>
     new HttpError(
       403,
@@ -152,7 +156,11 @@ interface PlannedRepo extends ResolvedRepoCreate {
 export class ProjectService {
   constructor(private readonly opts: ProjectServiceOptions) {}
 
-  async create(input: ProjectCreateInput, actor: string, opts: { internal?: boolean } = {}): Promise<Project> {
+  async create(
+    input: ProjectCreateInput,
+    actor: string,
+    opts: { internal?: boolean; trusted?: boolean } = {},
+  ): Promise<Project> {
     const template = input.template ?? 'default';
     if (!isProjectTemplate(template)) {
       throw new HttpError(400, 'validation_failed', `unknown template "${template.slice(0, 64)}"`, {
@@ -165,14 +173,14 @@ export class ProjectService {
       checkRepoCredential(r.credential, r.remote, this.opts.secrets);
       checkMirrorCredentials(r.mirrors, this.opts.secrets);
     }
-    const trusted = trustedRepoActor(actor);
+    const trusted = trustedRepoActor(actor, opts.trusted);
     // The provider is chosen (and validated) before anything is reserved.
     const provider = this.opts.gitFor?.forNewProject(input.git_provider) ?? {
       name: input.git_provider ?? this.opts.git.name,
       git: this.opts.git,
     };
     for (const r of planned) {
-      await refuseProviderRemote(r.remote, actor, provider.git);
+      await refuseProviderRemote(r.remote, actor, provider.git, trusted);
       // Provider refs become the provider's clone URL before anything is saved (task VM-48).
       if (r.remote) r.remote = await resolveProviderRef(r.remote, provider);
     }

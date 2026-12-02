@@ -1,5 +1,6 @@
 import { filtersOf, routes } from '@vibem/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { ownerOrAllowAll } from '../auth/allow-all.js';
 import type { Principal } from '../auth/routes.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { ScheduleCaller, ScheduleService } from '../schedules/service.js';
@@ -9,6 +10,13 @@ import { registerRoute, type RegisterDeps } from './register.js';
 
 function callerOf(principal: Principal | null): ScheduleCaller {
   return { actor: actorOf(principal), project: principal ? projectRestriction(principal.grant) : null };
+}
+
+/** For creating: global schedules are the owner's, or a controller's under allow_all (VM-290, audited). */
+function creatorOf(request: FastifyRequest, body: { project?: string | undefined }): ScheduleCaller {
+  const caller = callerOf(request.principal);
+  const global = body.project === undefined && caller.project === null && caller.actor !== 'owner';
+  return global && ownerOrAllowAll(request, 'global schedule added') ? { ...caller, trusted: true } : caller;
 }
 
 /** `/schedules`, `/schedules/:id`, `/schedules/:id/run` (task 104). */
@@ -22,7 +30,9 @@ export function registerScheduleRoutes(api: FastifyInstance, deps: RegisterDeps,
   registerRoute(api, routes.getSchedule, deps, ({ params, principal }) =>
     schedules.get(params.id, callerOf(principal)),
   );
-  registerRoute(api, routes.createSchedule, deps, ({ body, principal }) => schedules.create(body, callerOf(principal)));
+  registerRoute(api, routes.createSchedule, deps, ({ body, request }) =>
+    schedules.create(body, creatorOf(request, body)),
+  );
   registerRoute(api, routes.patchSchedule, deps, ({ params, body, ifMatch, principal }) =>
     schedules.patch(params.id, body, ifMatch, callerOf(principal)),
   );

@@ -102,15 +102,16 @@ export function scopeAllows(grant: Grant, scopes: RouteDef['scopes']): boolean {
 
 /**
  * Authorises a request (SPEC §12, API.md scope letters). `grant` is null for anonymous callers; `target` is only
- * consulted for project-confined grants. Throws 401/403/404 HttpErrors.
+ * consulted for project-confined grants. Throws 401/403/404 HttpErrors. `allowAll` (task VM-290) decides whether a
+ * controller passes an owner-only route under `controllers.allow_all`; returns true when the call passed that way.
  */
 export function authorize(
   grant: Grant | null,
   route: Pick<RouteDef, 'scopes'>,
   target: () => AccessTarget,
-  opts: { invalidToken?: boolean } = {},
-): void {
-  if (route.scopes.includes('public')) return;
+  opts: { invalidToken?: boolean; allowAll?: () => boolean } = {},
+): boolean {
+  if (route.scopes.includes('public')) return false;
   if (!grant) {
     throw new HttpError(
       401,
@@ -118,15 +119,20 @@ export function authorize(
       opts.invalidToken ? 'invalid or expired API token' : 'authentication required',
     );
   }
+  let viaAllowAll = false;
   if (!scopeAllows(grant, route.scopes)) {
-    throw new HttpError(403, 'forbidden', `this endpoint is not available to ${grant.kind} tokens`);
+    viaAllowAll = grant.kind === 'controller' && route.scopes.includes('owner') && (opts.allowAll?.() ?? false);
+    if (!viaAllowAll) {
+      throw new HttpError(403, 'forbidden', `this endpoint is not available to ${grant.kind} tokens`);
+    }
   }
   const own = projectRestriction(grant);
-  if (own === null) return;
+  if (own === null) return viaAllowAll;
   const t = target();
-  if (t.kind === 'none') return;
+  if (t.kind === 'none') return viaAllowAll;
   if (t.kind === 'missing') throw HttpError.notFound();
   if (t.kind === 'global' || t.id !== own) {
     throw new HttpError(403, 'forbidden', 'this token is confined to another project');
   }
+  return viaAllowAll;
 }

@@ -1,5 +1,6 @@
 import { filtersOf, routes, type Project, type ProjectAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
+import { ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
 import { resolveRepoSecrets, slugify, type ProjectService } from '../projects/index.js';
@@ -36,9 +37,14 @@ export function registerProjectRoutes(
       sort: (p) => [p.created_at, p.id],
     });
   });
-  registerRoute(api, routes.createProject, deps, ({ body, principal }) => {
-    // Repo credentials and mirrors send vault secrets to a remote: owner only (tasks 335, 337).
-    if (principal?.grant?.kind !== 'owner') {
+  registerRoute(api, routes.createProject, deps, ({ body, principal, request }) => {
+    // Repo credentials and mirrors send vault secrets to a remote: owner only (tasks 335, 337), or a global controller
+    // under allow_all (VM-290; the route itself is global-controller scope).
+    const restricted =
+      body.git_provider !== undefined ||
+      (body.repos ?? []).some((r) => r.credential || r.mirrors !== undefined || r.remote);
+    const trusted = principal?.grant?.kind !== 'owner' && restricted && ownerOrAllowAll(request, 'project created');
+    if (principal?.grant?.kind !== 'owner' && !trusted) {
       for (const r of body.repos ?? []) {
         if (r.credential)
           throw new HttpError(403, 'forbidden', 'only the owner binds a vault secret as repo credential');
@@ -53,7 +59,7 @@ export function registerProjectRoutes(
     const slug = slugify(body.name);
     const { repos: input, ...rest } = body;
     const repos = input?.map((r) => resolveRepoSecrets(r, { inline, project: slug, actor: actorOf(principal) }));
-    return service.create({ ...rest, ...(repos ? { repos } : {}) }, actorOf(principal));
+    return service.create({ ...rest, ...(repos ? { repos } : {}) }, actorOf(principal), { trusted });
   });
   registerRoute(api, routes.getProject, deps, ({ params }) => load(params.id));
   registerRoute(api, routes.updateProject, deps, ({ params, body, principal, expectVersion }) =>

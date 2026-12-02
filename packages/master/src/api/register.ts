@@ -125,7 +125,12 @@ export function registerRoute<R extends RouteDef>(
       const raw = { params: request.params, query: request.query, body: request.body };
       let target: AccessTarget | undefined;
       const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
-      authorize(request.principal?.grant ?? null, route, lazyTarget, { invalidToken: request.invalidToken });
+      const grant = request.principal?.grant ?? null;
+      const allowAll = request.server.allowAll;
+      const viaAllowAll = authorize(grant, route, lazyTarget, {
+        invalidToken: request.invalidToken,
+        allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
+      });
       annotateRequest(request.principal, lazyTarget());
       // Idempotency lookup first, so a replay (or a key reused for another request) is not counted against the run's
       // content guards (tasks_created, …); it still counts as an API call and against the rate (bug 188).
@@ -172,15 +177,25 @@ export function registerRoute<R extends RouteDef>(
         // A request the handler would refuse anyway must not ask the owner first (task VM-30).
         options.validate?.(call);
         // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
-        const confirmation = request.server.confirmations?.check(
-          request.principal?.grant,
-          route,
-          raw,
-          request.headers[CONFIRM_HEADER],
-          t.kind === 'project' ? t.id : null,
-        );
+        // Under allow_all they still do, unless allow_approvals is on too (task VM-290).
+        const confirmation =
+          allowAll?.active(grant) && allowAll.active(grant, 'allow_approvals')
+            ? undefined
+            : request.server.confirmations?.check(
+                grant,
+                route,
+                raw,
+                request.headers[CONFIRM_HEADER],
+                t.kind === 'project' ? t.id : null,
+              );
         result = await handler(call);
         confirmation?.commit();
+        if (viaAllowAll && grant) {
+          allowAll?.audit(grant, `${route.operationId} (${route.method} ${route.path})`, {
+            operation: route.operationId,
+            ...(t.kind === 'project' ? { target_project: t.id } : {}),
+          });
+        }
         // Only successes are stored: a failed request may be retried with the same key and run again.
         idem?.store(route.status ?? 200, result);
       } finally {

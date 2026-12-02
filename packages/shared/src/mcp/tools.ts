@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { routes, type OperationId } from '../api/routes.js';
 import type { RouteDef, RouteScope } from '../api/route.js';
 import { parseTokenScope } from '../schemas/token.js';
+import { allowAllOpens } from '../config/danger.js';
 
 export interface McpTool {
   name: string;
@@ -122,6 +123,17 @@ export interface McpToolFilter {
   tools?: readonly string[];
   /** Only the tools this caller kind may call (SPEC §13.1 "same scopes as the API"); absent = no scope filter. */
   caller?: McpCaller;
+  /**
+   * A controller with `controllers.allow_all` on (task VM-290): its list also has the owner-only tools the switch
+   * opens (not the never-list). The API decides each call (a project controller only for its own project).
+   */
+  allowAll?: boolean;
+}
+
+/** Whether `allow_all` opens this owner-only tool to a controller caller. */
+function openedByAllowAll(caller: McpCaller, tool: McpTool): boolean {
+  if (caller !== 'controller' && caller !== 'global_controller') return false;
+  return tool.scopes.includes('owner') && allowAllOpens(routes[tool.operationId]);
 }
 
 let cache: McpTool[] | undefined;
@@ -154,7 +166,11 @@ export function mcpTools(filter: McpToolFilter = {}): McpTool[] {
   const groups = filter.groups?.filter(Boolean) ?? [];
   const names = filter.tools?.filter(Boolean) ?? [];
   const caller = filter.caller;
-  const all = caller ? allMcpTools().filter((t) => mcpCallerAllowed(caller, t.scopes)) : allMcpTools();
+  const all = caller
+    ? allMcpTools().filter(
+        (t) => mcpCallerAllowed(caller, t.scopes) || (filter.allowAll === true && openedByAllowAll(caller, t)),
+      )
+    : allMcpTools();
   if (groups.length === 0 && names.length === 0) return all;
   return all.filter((t) => groups.includes(t.group) || names.includes(t.name));
 }
