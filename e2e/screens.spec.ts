@@ -5779,6 +5779,46 @@ test('set and clear the node deploy target of an environment (VM-301)', async ({
   expect(w.problems).toEqual([]);
 });
 
+test('environment card shows the health checks; the edit dialog edits node checks (VM-334)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  const section = page.getByRole('region', { name: 'Environments' });
+  // The seeded dev: the master's URL check and a node command check, the command under its own label.
+  await expect(section.getByText('http://10.0.1.140:8080/healthz → 200')).toBeVisible();
+  await expect(section.getByText('node $ docker compose -p shop-dev ps --status running')).toBeVisible();
+  await expect(section.getByText('Command', { exact: true }).first()).toBeVisible();
+  const open = async () => {
+    await page.getByRole('button', { name: 'Edit prod' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Edit prod' });
+    await expect(dialog).toBeVisible();
+    return dialog;
+  };
+  let dialog = await open();
+  const input = dialog.getByRole('textbox', { name: /^Node checks/ });
+  await expect(input).toHaveValue('');
+  await input.fill('http://bad url');
+  await expect(dialog.getByText(/^Node checks, line 1/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await input.fill('http://127.0.0.1:8080/healthz\n./deploy/smoke.sh --quick');
+  await check(page, w, info, 'environment-checks-edit');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(section.getByText('node GET http://127.0.0.1:8080/healthz')).toBeVisible();
+  await expect(section.getByText('node $ ./deploy/smoke.sh --quick')).toBeVisible();
+  await check(page, w, info, 'environment-checks-card');
+  // Cleared again (other screens use the seeded prod): no health check at all.
+  dialog = await open();
+  await expect(dialog.getByRole('textbox', { name: /^Node checks/ })).toHaveValue(
+    'http://127.0.0.1:8080/healthz\n./deploy/smoke.sh --quick',
+  );
+  await dialog.getByRole('textbox', { name: /^Node checks/ }).fill('');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(section.getByText('node $ ./deploy/smoke.sh --quick')).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
 test('rename an MCP server in its drawer and a skill through its SKILL.md name (VM-104)', async ({ page }, info) => {
   const w = watch(page);
   const tag = info.project.name === 'phone' ? 'p' : 'd';

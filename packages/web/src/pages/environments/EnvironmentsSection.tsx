@@ -1,10 +1,20 @@
 /**
  * Project › Automations › Environments (SPEC §17.12, task 405; backend task 160): `EnvironmentCard`s — name, state of
- * the last deployment, approval gate, Deploy / Request deploy, node target (VM-301), URL, command, last deploy, Edit / Remove — and the
+ * the last deployment, approval gate, Deploy / Request deploy, node target (VM-301), URL, command, health checks (VM-334),
+ * last deploy, Edit / Remove — and the
  * project's deployments with links to their job log. A gated deploy waits for the owner's approval in the inbox.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Deployment, DeploymentSource, DeploySource, Environment, Node, Project, Repo } from '@vibem/shared';
+import type {
+  Deployment,
+  DeploymentSource,
+  DeploySource,
+  Environment,
+  Node,
+  NodeHealthCheck,
+  Project,
+  Repo,
+} from '@vibem/shared';
 import { ExternalLink, Pencil, Plus, RotateCcw, Rocket, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -18,6 +28,8 @@ import { reposKey } from '../repos/ReposPage.js';
 
 export const envKey = (projectId: string) => ['projects', projectId, 'environments'] as const;
 export const deploymentsKey = (projectId: string) => ['projects', projectId, 'deployments'] as const;
+
+const HTTP_URL = /^https?:\/\/\S+$/;
 
 const ACTIVE: ReadonlySet<string> = new Set(['pending_approval', 'queued', 'running']);
 
@@ -40,9 +52,12 @@ export function envState(last: Pick<Deployment, 'status'> | undefined): { label:
 }
 
 /** `workspace@1a2b3c4` per repo. */
-/** The health of a save (VM-258): the form's URL (keeping its other settings) plus the node checks it does not edit. */
-export function healthBody(url: string, current: Environment['health']): Environment['health'] {
-  const checks = current?.checks ?? [];
+/** The health of a save (VM-258): the form's URL (keeping its other settings) plus the node checks (VM-334). */
+export function healthBody(
+  url: string,
+  current: Environment['health'],
+  checks: NodeHealthCheck[] = current?.checks ?? [],
+): Environment['health'] {
   if (!url && !checks.length) return null;
   const same = current?.url === url ? current : null;
   return {
@@ -60,6 +75,44 @@ export function healthTitle(results: Deployment['health']): string {
         `${h.ok ? '✓' : '✗'} ${h.by === 'node' ? 'node' : 'master'} ${h.kind} ${h.target}: ${h.detail} (${h.duration_ms} ms)`,
     )
     .join('\n');
+}
+
+/** One check as a form line (VM-334): a URL = the node GETs it, anything else = a command in the deploy container. */
+export function checkLine(c: NodeHealthCheck): string {
+  return c.kind === 'http' ? c.url : c.command;
+}
+
+/** The form lines of an environment's node checks. */
+export function checksText(checks: readonly NodeHealthCheck[] | undefined): string {
+  return (checks ?? []).map(checkLine).join('\n');
+}
+
+/**
+ * The form's node check lines, or the first problem: an `http(s)://` line is an http check, any other line a command.
+ * A line equal to an existing check keeps that check's `expect_status` / `timeout_seconds` (set by CLI/API).
+ */
+export function parseChecks(
+  text: string,
+  current: readonly NodeHealthCheck[] | undefined,
+): { checks: NodeHealthCheck[] } | { error: string } {
+  const checks: NodeHealthCheck[] = [];
+  for (const [i, raw] of text.split('\n').entries()) {
+    const line = raw.trim();
+    if (!line) continue;
+    const kept = current?.find((c) => checkLine(c) === line);
+    if (kept) {
+      checks.push(kept);
+    } else if (/^https?:\/\//i.test(line)) {
+      if (!HTTP_URL.test(line) || line.length > 2000) {
+        return { error: `Node checks, line ${i + 1}: a URL without spaces, at most 2000 characters` };
+      }
+      checks.push({ kind: 'http', url: line });
+    } else {
+      if (line.length > 4000) return { error: `Node checks, line ${i + 1}: at most 4000 characters` };
+      checks.push({ kind: 'command', command: line });
+    }
+  }
+  return checks.length > 10 ? { error: 'Node checks: at most 10' } : { checks };
 }
 
 /** `NAME=value` lines of an environment's variables (VM-259). */
@@ -323,6 +376,30 @@ function EnvironmentCard({
         </span>
       ) : (
         <span className="text-tx3">any node, no Docker</span>
+      ),
+    },
+    {
+      // The master's URL check and the deploying node's checks (VM-258/VM-334).
+      k: 'Health',
+      v: env.health ? (
+        <span className="flex min-w-0 flex-col">
+          {env.health.url ? (
+            <span className="truncate text-tx" title={`The master GETs ${env.health.url}`}>
+              {`${env.health.url} → ${env.health.expect_status ?? 200}`}
+            </span>
+          ) : null}
+          {(env.health.checks ?? []).map((c, i) => (
+            <span
+              key={i}
+              className="truncate font-mono text-tx2"
+              title={c.kind === 'http' ? `The node GETs ${c.url}` : `The node runs: ${c.command}`}
+            >
+              {c.kind === 'http' ? `node GET ${c.url}` : `node $ ${c.command}`}
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="text-tx3">none</span>
       ),
     },
     {
@@ -689,8 +766,6 @@ function DeployDialog({
   );
 }
 
-const HTTP_URL = /^https?:\/\/\S+$/;
-
 /** What keeps the environment form from saving, in words (the API's checks, before sending). */
 export function formProblem(f: {
   name: string;
@@ -738,6 +813,7 @@ function EnvironmentDialog({
   const [timeout, setTimeoutMin] = useState(String(env?.deploy.timeout_minutes ?? ''));
   const [vars, setVars] = useState(varsText(env?.vars ?? {}));
   const [target, setTarget] = useState(env?.deploy.target ?? '');
+  const [checks, setChecks] = useState(checksText(env?.health?.checks));
   // Suggestions from connected nodes' deploy targets (VM-257); a name no node lists yet is allowed.
   const nodes = useQuery({
     queryKey: ['nodes', 'list'],
@@ -746,6 +822,7 @@ function EnvironmentDialog({
   });
   const suggestions = targetSuggestions(nodes.data ?? []);
   const parsedVars = parseVars(vars);
+  const parsedChecks = parseChecks(checks, env?.health?.checks);
   // The environment's vault secrets by name (VM-259): set with `vibem secret set NAME --env <name>`.
   const secrets = useQuery({
     queryKey: ['secrets', 'environment', env?.id ?? 'new'],
@@ -756,7 +833,9 @@ function EnvironmentDialog({
         .map((s) => s.name),
   });
   const problem =
-    formProblem({ name, url, health, timeout, target }) ?? ('error' in parsedVars ? parsedVars.error : null);
+    formProblem({ name, url, health, timeout, target }) ??
+    ('error' in parsedVars ? parsedVars.error : null) ??
+    ('error' in parsedChecks ? parsedChecks.error : null);
   const renamed = env !== null && name.trim() !== env.name;
   const save = useMutation({
     mutationFn: async () => {
@@ -772,8 +851,12 @@ function EnvironmentDialog({
         url: url.trim() || null,
         gate: gated ? ('approval' as const) : ('none' as const),
         deploy,
-        // Node checks (VM-258) are set by CLI/API for now: a save keeps them.
-        health: healthBody(health.trim(), env?.health ?? null),
+        // Node checks (VM-258/VM-334): one per line.
+        health: healthBody(
+          health.trim(),
+          env?.health ?? null,
+          'checks' in parsedChecks ? parsedChecks.checks : env?.health?.checks,
+        ),
         vars: 'vars' in parsedVars ? parsedVars.vars : (env?.vars ?? {}),
       };
       // Renaming (task VM-103): the project's automations and schedules that deploy to it follow the new name.
@@ -886,6 +969,22 @@ function EnvironmentDialog({
             className={INPUT}
           />
         </label>
+        <label className="flex flex-col gap-1">
+          Node checks
+          <textarea
+            value={checks}
+            rows={2}
+            onChange={(e) => setChecks(e.target.value)}
+            placeholder={'optional, one per line: http://127.0.0.1:8080/health or a command'}
+            className={`${INPUT} h-auto py-2 font-mono`}
+            spellCheck={false}
+            autoCapitalize="off"
+          />
+          <span className="text-tx3">
+            Run by the deploying node after the deploy command: a URL must answer 200 from the node, a command runs in a
+            container like the deploy&apos;s and must exit 0.
+          </span>
+        </label>
         <div className="grid grid-cols-2 items-end gap-3 max-md:grid-cols-1">
           <label className="flex flex-col gap-1">
             Timeout (minutes)
@@ -934,7 +1033,7 @@ function EnvironmentDialog({
             </span>
           ) : null}
         </label>
-        {problem && (name || url || health || timeout || vars || target) ? (
+        {problem && (name || url || health || timeout || vars || target || checks) ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
           <p className="text-red">{errorMessage(save.error)}</p>
