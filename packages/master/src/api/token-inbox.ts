@@ -49,8 +49,8 @@ export function sendJoinTokenToInbox(
     title: `Node join token "${token.name}" for you`.slice(0, 200),
     context: [
       `The ${actor === 'controller:global' ? 'global controller' : actor} created a single-use node join token ` +
-        `("${token.name}", expires ${token.expires_at ?? 'never'}). Copy the join line below and run it on the ` +
-        'new node; only you can see it.',
+        `("${token.name}", expires ${token.expires_at ?? 'never'}). Copy the join line from "Only for you" in ` +
+        'this item and run it on the new node; only you can see it.',
       ...(created.master_url_warning ? [`Note: ${created.master_url_warning}`] : []),
     ].join('\n\n'),
     entries: joinTokenEntries(created, created.master_url),
@@ -77,7 +77,7 @@ export function sendProvisionTokenToInbox(
     title: `Bootstrap line for "${created.name}" for you`.slice(0, 200),
     context: [
       `The ${actor === 'controller:global' ? 'global controller' : actor} created a one-time provisioning token ` +
-        `("${created.name}", expires ${created.expires_at}). Run the line below on the new machine (Linux with ` +
+        `("${created.name}", expires ${created.expires_at}). Copy the line from "Only for you" in this item and run it on the new machine (Linux with ` +
         `systemd, arm64/amd64); it checks the master CA ${created.ca_fingerprint} and installs the provisioning ` +
         'probe. Only you can see it.',
       ...(created.bootstrap_warning ? [`Note: ${created.bootstrap_warning}`] : []),
