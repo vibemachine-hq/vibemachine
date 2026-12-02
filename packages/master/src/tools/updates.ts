@@ -261,8 +261,8 @@ export const UPDATE_ALL_OPTION = 'update_all';
 export const UPDATED_ITEM_DAYS = 3;
 const failedKey = (nodeId: string) => `tool-update-failed@${nodeId}`;
 const updatedKey = (pass: string) => `tool-updates:${pass}`;
-/** One line per node in the grouped items: `- **<node>**: <what>`. */
-const NODE_LINE = /^- \*\*(.+?)\*\*: (.*)$/;
+/** One line per node in the grouped items (plain text: the inbox shows contexts as is): `- <node>: <what>`. */
+const NODE_LINE = /^- ([^:\s]+): (.*)$/;
 
 function nodeLines(context: string): Map<string, string> {
   const out = new Map<string, string>();
@@ -273,7 +273,7 @@ function nodeLines(context: string): Map<string, string> {
   return out;
 }
 
-const linesText = (lines: Map<string, string>) => [...lines].map(([node, what]) => `- **${node}**: ${what}`).join('\n');
+const linesText = (lines: Map<string, string>) => [...lines].map(([node, what]) => `- ${node}: ${what}`).join('\n');
 
 /** A new item is announced (notifications); rewriting an open one in place is quiet. */
 function publishCreated(events: EventBus | undefined, item: InboxItem): void {
@@ -402,7 +402,7 @@ function reportAvailable(deps: ToolUpdateDeps, node: Node, available: string[]):
   const count = [...lines.values()].reduce((n, l) => n + l.split(', ').length, 0);
   const title = `Tool updates available: ${count} on ${[...lines.keys()].join(', ')}`.slice(0, 200);
   const context =
-    `${linesText(lines)}\n\nThese tools have the update policy \`notify\`. **Update all** installs every update ` +
+    `${linesText(lines)}\n\nThese tools have the update policy \`notify\`. Update all installs every update ` +
     `listed here (smoke-tested; running sessions keep their version). One tool: \`vibem tool update <tool> --node ` +
     `<node>\`. Set \`tools.policy.<tool>: auto\` (\`vibem config set --global\`) to update automatically.`;
   if (existing) {

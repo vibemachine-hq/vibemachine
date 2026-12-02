@@ -351,6 +351,44 @@ function GotIt({ item, similar, mutations }: { item: InboxItem; similar: InboxIt
     </div>
   );
 }
+/**
+ * Node/info items (task VM-488): their options (e.g. "Update all" on the tool updates item) and Resolve, right in the
+ * list row — information needs no answer, only closing.
+ */
+function InfoActions({ item, mutations }: { item: InboxItem; mutations: Mutations }) {
+  const { answer, resolve } = mutations;
+  const busy =
+    (answer.isPending && answer.variables?.id === item.id) || (resolve.isPending && resolve.variables === item.id);
+  const failed =
+    (answer.isError && answer.variables?.id === item.id ? answer.error : null) ??
+    (resolve.isError && resolve.variables === item.id ? resolve.error : null);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        {item.options.map((o) => (
+          <button
+            key={o.key}
+            type="button"
+            disabled={busy}
+            onClick={() => answer.mutate({ id: item.id, option: o.key })}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
+          >
+            {o.label}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => resolve.mutate(item.id)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s1 px-3 text-[13px] text-tx2 hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
+        >
+          <Check size={14} aria-hidden /> Resolve
+        </button>
+      </div>
+      {failed ? <ActionError error={failed} /> : null}
+    </div>
+  );
+}
 type Mutations = ReturnType<typeof useInboxMutations>;
 
 /** Phone quick filter: sets `focus` (urgent/blocking) and keeps the type; "All" clears both. */
@@ -672,6 +710,8 @@ function InboxCard({
 }) {
   const quick = showsQuickOptions(item);
   const pending = mutations.answer.isPending && mutations.answer.variables?.id === item.id;
+  // Open node/info items carry their options as buttons in the row (task VM-488).
+  const infoActions = item.type === 'node' && item.status === 'open' && !quick;
   return (
     <article
       {...rowProps()}
@@ -687,7 +727,7 @@ function InboxCard({
       >
         <Pills item={item} project={project} />
         <span className="text-[13px] leading-[1.45] font-semibold break-words max-md:text-[14px]">{item.title}</span>
-        {item.options.length > 0 && !quick ? (
+        {item.options.length > 0 && !quick && !infoActions ? (
           <span className="flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
             {item.options.map((o, i) => (
               <span key={o.key} className="min-w-0 break-words">
@@ -705,6 +745,11 @@ function InboxCard({
       {item.type === 'health' && item.status === 'open' ? (
         <div className="px-3 pb-2.5" data-testid="got-it">
           <GotIt item={item} similar={similar} mutations={mutations} />
+        </div>
+      ) : null}
+      {infoActions ? (
+        <div className="px-3 pb-2.5" data-testid="info-actions">
+          <InfoActions item={item} mutations={mutations} />
         </div>
       ) : null}
       {quick ? (

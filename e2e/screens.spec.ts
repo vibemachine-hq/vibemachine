@@ -6686,3 +6686,121 @@ test('board: Start run on a task — drawer button, confirm with the preview, er
   await check(page, w, info, 'start-run-list-menu-dark');
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
+
+test('inbox: tool updates are gray info items — Update all and Resolve in the row, no Got it (VM-488)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&limit=1');
+  const at = new Date().toISOString();
+  const base0 = {
+    ...seeded.items[0],
+    type: 'node',
+    status: 'open',
+    urgency: 'low',
+    blocking: false,
+    project_id: null,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    task_ids: [],
+    gate: null,
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    auto_resolve_after: null,
+    auto_resolve_at: null,
+    thread: [],
+    created_by: 'system',
+    created_at: at,
+    updated_at: at,
+  };
+  const items = new Map<string, Record<string, unknown>>([
+    [
+      '01KT00XXPDATES0000000000A1',
+      {
+        ...base0,
+        id: '01KT00XXPDATES0000000000A1',
+        title: 'Tool updates available: 3 on master, steamdeck',
+        context:
+          '- master: playwright 1.65.1 → 1.65.2, playwright-firefox 1.65.1 → 1.65.2\n- steamdeck: playwright-webkit 1.65.1 → 1.65.2\n\nThese tools have the update policy `notify`. Update all installs every update listed here (smoke-tested; running sessions keep their version).',
+        options: [{ key: 'update_all', label: 'Update all' }],
+        dedup_key: 'tool-updates-available',
+      },
+    ],
+    [
+      '01KT00XXPDATES0000000000A2',
+      {
+        ...base0,
+        id: '01KT00XXPDATES0000000000A2',
+        title: 'Tools updated on master, steamdeck: 4 updates',
+        context:
+          '- master: claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0\n- steamdeck: claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0\n\nInstalled and smoke-tested by the scheduled tool check (policy `auto`). Nothing to do — this note resolves on its own.',
+        options: [],
+        dedup_key: 'tool-updates:2026-12-02T03:00:00.000Z',
+        auto_resolve_after: 4320,
+        auto_resolve_at: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+      },
+    ],
+  ]);
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const status = url.searchParams.get('status');
+    const type = url.searchParams.get('type');
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const extra = [...items.values()].filter((i) => (!type || type === 'node') && i.status === status);
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  const posted: unknown[] = [];
+  for (const id of items.keys()) {
+    await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: items.get(id) }));
+    await page.route(`**/api/v1/inbox/${id}/answer`, (r) => {
+      posted.push(['answer', id, r.request().postDataJSON()]);
+      items.set(id, {
+        ...items.get(id)!,
+        status: 'resolved',
+        answer: { option: 'update_all', text: null, by: 'owner', at },
+      });
+      return r.fulfill({ json: items.get(id) });
+    });
+    await page.route(`**/api/v1/inbox/${id}/resolve`, (r) => {
+      posted.push(['resolve', id]);
+      items.set(id, { ...items.get(id)!, status: 'resolved' });
+      return r.fulfill({ json: items.get(id) });
+    });
+  }
+  const row = (title: string) => page.locator('article').filter({ hasText: title }).first();
+  const available = row('Tool updates available: 3 on master, steamdeck');
+  const updated = row('Tools updated on master, steamdeck: 4 updates');
+  for (const theme of ['light', 'dark'] as const) {
+    if (theme === 'dark') await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+    await page.goto(`${base()}/inbox?type=node`);
+    await settle(page);
+    await expect(available).toBeVisible();
+    // Not red: the gray edge of info items, no Got it.
+    const edge = await available.evaluate((el) => getComputedStyle(el).borderLeftColor);
+    const red = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--red').trim());
+    expect(edge).not.toBe(red);
+    await expect(available.getByTestId('got-it')).toHaveCount(0);
+    await expect(available.getByRole('button', { name: 'Update all', exact: true })).toBeVisible();
+    await expect(updated.getByRole('button', { name: 'Resolve', exact: true })).toBeVisible();
+    await check(page, w, info, `inbox-tool-updates${theme === 'dark' ? '-dark' : ''}`);
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  // The detail reads as a note with one line per node.
+  await updated.getByRole('button').first().click();
+  await expect(page.getByText('claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0').first()).toBeVisible();
+  await check(page, w, info, 'inbox-tool-updates-detail');
+  await page.goto(`${base()}/inbox?type=node`);
+  await settle(page);
+  await available.getByRole('button', { name: 'Update all', exact: true }).click();
+  await expect(available).toHaveCount(0);
+  await updated.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await expect(updated).toHaveCount(0);
+  expect(posted).toEqual([
+    ['answer', '01KT00XXPDATES0000000000A1', { option: 'update_all' }],
+    ['resolve', '01KT00XXPDATES0000000000A2'],
+  ]);
+});

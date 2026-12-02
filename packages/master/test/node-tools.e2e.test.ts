@@ -209,7 +209,7 @@ describe('tool updates over the node channel (task 211)', () => {
     expect(updatedItem).toMatchObject({
       title: 'Tools updated on pi: 1 update',
       urgency: 'low',
-      context: expect.stringContaining('- **pi**: codex 0.172.0 → 0.175.0'),
+      context: expect.stringContaining('- pi: codex 0.172.0 → 0.175.0'),
     });
     expect(updatedItem!.auto_resolve_at).not.toBeNull();
     expect(items('health')).toEqual([]);
@@ -248,7 +248,7 @@ describe('tool updates over the node channel (task 211)', () => {
       title: 'Tool updates available: 1 on pi',
       urgency: 'low',
       options: [{ key: 'update_all', label: 'Update all' }],
-      context: expect.stringContaining('- **pi**: codex 0.175.0 → 0.176.0'),
+      context: expect.stringContaining('- pi: codex 0.175.0 → 0.176.0'),
     });
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
 
@@ -256,7 +256,7 @@ describe('tool updates over the node channel (task 211)', () => {
     setLatest('0.177.0');
     await check();
     expect(offer()).toHaveLength(1);
-    expect(offer()[0]!.context).toContain('- **pi**: codex 0.175.0 → 0.177.0');
+    expect(offer()[0]!.context).toContain('- pi: codex 0.175.0 → 0.177.0');
 
     // Update all: a check per node that installs the notify tools; the item resolves, the update is reported.
     const answered = await call('POST', `/inbox/${offer()[0]!.id}/answer`, { option: 'update_all' });

@@ -431,6 +431,28 @@ describe('agent decisions (VM-97)', () => {
     expect(answerDestination({ ...question, type: 'assumption', blocking: false })).toMatch(/^An agent decided this/);
   });
 
+  it('info items (VM-488): gray, not health; the row offers their option and Resolve', () => {
+    const updates = item({
+      id: '01JITEM0000000000000000077',
+      type: 'node',
+      project_id: null,
+      urgency: 'low',
+      title: 'Tool updates available: 2 on master, steamdeck',
+      context: '- master: playwright 1.65.1 → 1.65.2\n- steamdeck: playwright 1.65.1 → 1.65.2',
+      options: [{ key: 'update_all', label: 'Update all' }],
+      dedup_key: 'tool-updates-available',
+      created_by: 'system',
+    });
+    expect(edgeTone('node', 'low')).toBe('gray');
+    const html = render('/inbox', [updates]);
+    expect(html).toContain('data-testid="info-actions"');
+    expect(html).toMatch(/<button[^>]*>Update all<\/button>/);
+    expect(html).toContain('Resolve');
+    expect(html).not.toContain('data-testid="got-it"');
+    // Answered or resolved items have nothing to act on.
+    expect(render('/inbox', [{ ...updates, status: 'answered' }])).not.toContain('data-testid="info-actions"');
+  });
+
   it('renders the Agent decisions filter', () => {
     const html = renderToString(
       <QueryClientProvider client={new QueryClient()}>
