@@ -3,7 +3,7 @@ import { RunPeaks } from './run-peaks.js';
 import { execFileSync } from 'node:child_process';
 import { createServer, request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
@@ -1930,6 +1930,145 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     await until(() => exitReport() !== undefined, 2000);
     expect(exitReport()).toMatchObject({ outcome: 'stopped' });
     expect(released).toEqual([RUN]);
+  });
+});
+
+describe('idle sessions survive a node restart (VM-288)', () => {
+  const result = (text: string) =>
+    JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: 'S1' });
+  const sessions = () => join(tmp, 'sessions');
+  const keptFile = () => join(tmp, 'run-state', 'kept', `${RUN}.json`);
+  let released: string[];
+  let reaped: string[];
+  /** One node process: a workspace on real session dirs, reaping like WorkspaceManager.reapSessions. */
+  function nodeProcess(rt: FakeRuntime, extra: Partial<RunExecutorOptions> = {}): RunExecutor {
+    const ex = new RunExecutor({
+      runtime: rt,
+      workspace: {
+        prepare: async (input) => {
+          const dir = join(sessions(), input.sessionId);
+          await mkdir(join(dir, 'meta'), { recursive: true });
+          return {
+            sessionId: input.sessionId,
+            dir: join(dir, 'ws'),
+            metaDir: join(dir, 'meta'),
+            mounts: [],
+            user: '1000:1000',
+            repos: [],
+            env: {},
+          };
+        },
+        release: async (_slug, id) => {
+          released.push(id);
+          await rm(join(sessions(), id), { recursive: true, force: true });
+        },
+        reapSessions: async (keep) => {
+          const gone: string[] = [];
+          for (const id of await readdir(sessions()).catch(() => [] as string[])) {
+            if (keep.has(id)) continue;
+            await rm(join(sessions(), id), { recursive: true, force: true });
+            gone.push(id);
+          }
+          reaped.push(...gone);
+          return gone;
+        },
+      },
+      dataDir: data,
+      locks,
+      adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
+      image: 'vibemachine-run:dev',
+      masterUrl: 'http://master:3100',
+      nodeId: 'NODE1',
+      runStateDir: join(tmp, 'run-state'),
+      stopGraceMs: 10,
+      inputQuietMs: 20,
+      interactiveIdleMs: 60,
+      ...extra,
+    });
+    ex.attach(channel);
+    return ex;
+  }
+  const chat = (extra: Partial<RunStart> = {}) =>
+    run({ provider: 'claude', model: 'claude-haiku-5-5', mode: 'chat', interactive: { idle_minutes: 5 }, ...extra });
+  const configDir = () => join(sessions(), RUN, 'claude-config');
+  /** A chat that answered and went idle in the first node process, which then stops. */
+  async function idleChat(): Promise<void> {
+    const before = new FakeRuntime();
+    before.script({ hang: true, output: [result('hello')], echo: () => [] });
+    const first = nodeProcess(before);
+    await first.start(chat());
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle' });
+    expect(before.started[0]!.env.CLAUDE_CONFIG_DIR).toBe(configDir());
+    // The CLI wrote its conversation into the per-session config dir.
+    writeFileSync(join(configDir(), 'conversation.jsonl'), '{"session":"S1"}\n');
+    await first.drain();
+    expect(existsSync(keptFile())).toBe(true);
+    reports = [];
+  }
+  beforeEach(() => {
+    released = [];
+    reaped = [];
+  });
+
+  it('a restarted node keeps the idle session dir and config: the resume uses the same ones', async () => {
+    await idleChat();
+    // A stale session of a run that died long ago still goes.
+    await mkdir(join(sessions(), '01M8A0000000000000000000L1'), { recursive: true });
+    const after = new FakeRuntime();
+    after.script({ hang: true, output: [result('again')], echo: () => [] });
+    const second = nodeProcess(after);
+    await second.reapOrphans();
+    expect(reaped).toEqual(['01M8A0000000000000000000L1']);
+    expect(readFileSync(join(configDir(), 'conversation.jsonl'), 'utf8')).toContain('S1');
+    // Session shells work on it again (task 490).
+    expect(second.hasKeptSession(RUN)).toBe(true);
+    // The next message resumes the CLI's session with the same config dir.
+    await second.start(chat({ resume_session: 'S1' }));
+    await until(() => after.started.length === 1);
+    expect(after.started[0]!.env.CLAUDE_CONFIG_DIR).toBe(configDir());
+    expect(after.started[0]!.mounts).toEqual(
+      expect.arrayContaining([{ source: configDir(), target: configDir(), readonly: false }]),
+    );
+    expect(after.started[0]!.argv).toEqual(expect.arrayContaining(['--resume', 'S1']));
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).toMatchObject({ outcome: 'idle' });
+    expect(existsSync(keptFile())).toBe(true);
+    // The master ends the idle run: the kept session goes, on disk too.
+    await second.stop(RUN, 'stopped by owner');
+    expect(released).toEqual([RUN]);
+    expect(existsSync(keptFile())).toBe(false);
+    expect(second.hasKeptSession(RUN)).toBe(false);
+  });
+
+  it('a resumed session that ends (not idle) drops its kept state', async () => {
+    await idleChat();
+    const after = new FakeRuntime();
+    after.script({ exitCode: 1, output: [JSON.stringify({ type: 'error', message: 'boom' })] });
+    const second = nodeProcess(after);
+    await second.reapOrphans();
+    await second.start(chat({ resume_session: 'S1' }));
+    await until(() => exitReport() !== undefined, 2000);
+    expect(exitReport()).not.toMatchObject({ outcome: 'idle' });
+    expect(existsSync(keptFile())).toBe(false);
+    expect(released).toEqual([RUN]);
+    // The next start has nothing to keep.
+    await nodeProcess(new FakeRuntime()).reapOrphans();
+    expect(existsSync(join(sessions(), RUN))).toBe(false);
+  });
+
+  it('kept sessions past their time to live and unreadable ones are reaped', async () => {
+    await idleChat();
+    mkdirSync(join(tmp, 'run-state', 'kept'), { recursive: true });
+    const broken = '01M8A0000000000000000000B1';
+    writeFileSync(join(tmp, 'run-state', 'kept', `${broken}.json`), '{oops');
+    await mkdir(join(sessions(), broken), { recursive: true });
+    const later = nodeProcess(new FakeRuntime(), { now: () => Date.now() + 15 * 24 * 3600_000 });
+    await later.reapOrphans();
+    expect(reaped.sort()).toEqual([broken, RUN].sort());
+    expect(later.hasKeptSession(RUN)).toBe(false);
+    expect(existsSync(keptFile())).toBe(false);
+    expect(existsSync(join(tmp, 'run-state', 'kept', `${broken}.json`))).toBe(false);
   });
 });
 

@@ -223,6 +223,12 @@ export interface RunExecutorOptions {
    * push of the run branch) instead of removing it. Without it leftover session dirs are only reaped.
    */
   runStateDir?: string;
+  /**
+   * How long the kept session of an idle run survives node restarts (task VM-288; default 14 days since it went idle):
+   * `<runStateDir>/kept/<id>.json` brings it back at the next start, so the resume finds its worktree and the CLI's
+   * conversation; older ones (the master may have ended the run while the node was away) are reaped.
+   */
+  keptSessionTtlMs?: number;
   /** Delays between push attempts of a salvaged terminal while the master is unreachable (tests; default 5 s … 5 min). */
   salvageRetryMs?: readonly number[];
   /** How long a run waits for its node-login account (default 60 s). */
@@ -423,6 +429,14 @@ export class RunExecutor {
           (s) => !active.has(s.run.id) && !running.includes(s.run.id) && !this.salvaging.has(s.run.id),
         )
       : [];
+    // Idle sessions of the previous node process (task VM-288): kept, so their next message resumes the same worktree
+    // and CLI conversation. A run with run state too died during a resumed turn: its salvage decides.
+    const lost = new Set(lostRuns.map((s) => s.run.id));
+    for (const k of await this.loadKeptStates()) {
+      if (active.has(k.id) || lost.has(k.id) || this.kept.has(k.id)) continue;
+      this.kept.set(k.id, k.kept);
+      this.opts.log?.(`run ${k.id}: idle session kept from the previous node process`);
+    }
     const sessions = running
       ? await this.opts.workspace
           .reapSessions?.(
@@ -430,7 +444,8 @@ export class RunExecutor {
               ...active,
               ...running,
               ...leftovers.map((t) => t.spec.id),
-              ...lostRuns.map((s) => s.run.id),
+              ...lost,
+              ...this.kept.keys(),
               ...this.salvaging,
             ]),
           )
@@ -473,6 +488,63 @@ export class RunExecutor {
   private async dropRunState(id: string): Promise<void> {
     const file = this.runStateFile(id);
     if (file) await rm(file, { force: true }).catch(() => undefined);
+  }
+
+  private keptStateFile(id: string): string | undefined {
+    const dir = this.opts.runStateDir;
+    return dir && TERMINAL_ID.test(id) ? join(dir, 'kept', `${id}.json`) : undefined;
+  }
+
+  /** Records an idle run's kept session (task VM-288): a later node process keeps its dir and session shells work. */
+  private async saveKeptState(id: string, kept: KeptSession): Promise<void> {
+    const file = this.keptStateFile(id);
+    if (!file) return;
+    const state: KeptState = { id, at: new Date(this.now()).toISOString(), kept };
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+    await writeFile(`${file}.tmp`, JSON.stringify(state), { mode: 0o600 });
+    await rename(`${file}.tmp`, file);
+  }
+
+  private async dropKeptState(id: string): Promise<void> {
+    const file = this.keptStateFile(id);
+    if (file) await rm(file, { force: true }).catch(() => undefined);
+  }
+
+  /** Kept sessions of idle runs a previous node process left; unreadable and expired ones are dropped. */
+  private async loadKeptStates(): Promise<KeptState[]> {
+    const dir = this.opts.runStateDir && join(this.opts.runStateDir, 'kept');
+    if (!dir) return [];
+    const ttl = this.opts.keptSessionTtlMs ?? KEPT_SESSION_TTL_MS;
+    const out: KeptState[] = [];
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      const id = name.endsWith('.json') ? name.slice(0, -5) : '';
+      if (!TERMINAL_ID.test(id)) continue;
+      let why: string;
+      try {
+        const state = JSON.parse(await readFile(join(dir, name), 'utf8')) as KeptState;
+        const k = state?.kept;
+        const at = Date.parse(state?.at ?? '');
+        if (
+          state?.id !== id ||
+          !Number.isFinite(at) ||
+          !k?.projectSlug ||
+          !k.dir ||
+          !Array.isArray(k.repos) ||
+          !Array.isArray(k.mounts)
+        )
+          throw new Error('incomplete');
+        if (this.now() - at <= ttl) {
+          out.push(state);
+          continue;
+        }
+        why = `idle since ${state.at}, its session dir is removed`;
+      } catch (err) {
+        why = `unreadable kept session (${(err as Error).message}), dropped`;
+      }
+      this.opts.log?.(`run ${id}: ${why}`);
+      await rm(join(dir, name), { force: true }).catch(() => undefined);
+    }
+    return out;
   }
 
   /** The bookkeeping of runs a previous node process left (unreadable files are dropped). */
@@ -627,6 +699,7 @@ export class RunExecutor {
       .release?.(state.run.project_slug, state.run.id, state.run.repos)
       .catch((err: Error) => this.opts.log?.(`run ${state.run.id}: releasing the workspace failed: ${err.message}`));
     await this.dropRunState(state.run.id);
+    await this.dropKeptState(state.run.id);
     this.salvaging.delete(state.run.id);
   }
 
@@ -1414,6 +1487,7 @@ export class RunExecutor {
     const kept = this.kept.get(runId);
     if (!kept || this.active.has(runId)) return;
     this.kept.delete(runId);
+    await this.dropKeptState(runId);
     await this.closeSessionShells(runId);
     await this.opts.workspace
       .release?.(kept.projectSlug, runId, kept.repos)
@@ -2425,7 +2499,7 @@ export class RunExecutor {
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
       // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
       if (exit.outcome === 'idle' && ws && !entry.host) {
-        this.kept.set(run.id, {
+        const kept: KeptSession = {
           projectId: run.project_id,
           projectSlug: run.project_slug,
           provider: run.provider,
@@ -2436,9 +2510,15 @@ export class RunExecutor {
           mounts: ws.mounts,
           env: ws.env,
           repos: run.repos,
-        });
+        };
+        this.kept.set(run.id, kept);
+        // On disk too (task VM-288): a node restart would otherwise reap the dir, and with it the CLI's conversation.
+        await this.saveKeptState(run.id, kept).catch((err: Error) =>
+          this.opts.log?.(`run ${run.id}: recording the kept session failed: ${err.message}`),
+        );
       } else {
         this.kept.delete(run.id);
+        await this.dropKeptState(run.id);
         await this.closeSessionShells(run.id);
       }
       if (this.opts.workspace.release && exit.outcome !== 'idle') {
@@ -2751,6 +2831,16 @@ interface KeptSession {
   /** The run's repos (releasing the session dir, task 493). */
   repos: RunStart['repos'];
 }
+
+/** An idle run's kept session on disk (task VM-288): `<runStateDir>/kept/<id>.json`, never secrets. */
+interface KeptState {
+  id: string;
+  /** When the run went idle (ISO). */
+  at: string;
+  kept: KeptSession;
+}
+
+const KEPT_SESSION_TTL_MS = 14 * 24 * 3600_000;
 
 export interface WorkspaceShellEnd {
   pushed: { repo: string; branch: string; commits: number }[];
