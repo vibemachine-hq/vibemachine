@@ -27,6 +27,7 @@ import { Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
+import { DangerModeStrip } from './DangerModeStrip.js';
 import { EarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
@@ -389,6 +390,8 @@ export function ControllerChat({
       style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
       className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
     >
+      {/* Danger mode (task VM-471): only the global controller has it. */}
+      {scope === 'controller:global' ? <DangerModeStrip /> : null}
       {/* The query container is this sticky block, not the card: a container contains its fixed descendants, and the
           card's dialogs (Fresh context, End chat) must cover the page. */}
       {/* Task VM-76: one slim bar that stays on screen below the project header (VM-71): session, state (what the next

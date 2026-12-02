@@ -203,6 +203,8 @@ export class GuardService {
         run_id: runId,
         title: `Run stopped by the ${guard} guard (limit ${limit})`,
         context: `The run exceeded its ${guard} guard and was stopped.\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
+        // Nothing ever "recovers" a stopped run (task VM-447): it expires after a week unless acknowledged sooner.
+        oneShot: true,
       });
     };
     const tx = this.opts.transaction;

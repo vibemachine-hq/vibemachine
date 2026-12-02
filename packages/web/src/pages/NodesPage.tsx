@@ -46,6 +46,7 @@ import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
+import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
 import { Button, Dialog, Segmented, Tag } from './controls.js';
 
 export const NODES_KEYS = {
@@ -433,6 +434,7 @@ function NodeRow({ node: n }: { node: Node }) {
         <span className="flex flex-wrap items-center gap-1">
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <UpdatePill node={n} />
         </span>
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
@@ -465,6 +467,7 @@ function NodeCard({ node: n }: { node: Node }) {
           </RowLink>
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <UpdatePill node={n} />
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
         </div>
         <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
@@ -535,6 +538,7 @@ function NodeDetail() {
         <NodeHeader node={n} nav={<NodeTabs node={n} tab={tab} />} />
       </div>
       <StateBanner node={n} />
+      <NodeUpdateBanner node={n} />
       {tab === 'overview' ? (
         <OverviewTab node={n} />
       ) : tab === 'resources' ? (
@@ -563,6 +567,7 @@ function NodeDetail() {
             </section>
           </div>
           <div className="flex min-w-0 flex-col gap-4">
+            <NodeUpdateCard node={n} />
             <NodeImageCard node={n} />
             <NodeDeployTargetsCard node={n} />
           </div>

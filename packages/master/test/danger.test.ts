@@ -11,6 +11,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
+import { EventBus } from '../src/events/index.js';
 import { memoryDb } from './db.js';
 
 const fakeHasher: PasswordHasher = {
@@ -338,6 +339,73 @@ describe('danger switches (task 319)', () => {
     nowMs += 3 * 60 * 60_000;
     expect(svc.revertExpiredDanger()).toBe(1);
     expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({});
+  });
+});
+
+describe('danger mode (task VM-471)', () => {
+  it('owner only, global only, timed ≤ 24 h (default 2 h), with its host node; events danger.started/ended', async () => {
+    const node = mdb.repos.nodes.create({ name: 'pi5-master', arch: 'arm64' });
+    // Controllers and runs never turn it on, not even under allow_all.
+    await danger({ switch: 'allow_all', on: true, password: PASSWORD });
+    expect((await danger({ switch: 'danger_mode', on: true, password: PASSWORD }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { controllers: { danger_mode: true } }, globalCtl)).status).toBe(403);
+    await danger({ switch: 'allow_all', on: false });
+    // A plain config patch, even the owner's, never turns it on or picks its node.
+    expect((await call('PATCH', '/config', { controllers: { danger_mode: true } })).status).toBe(403);
+    expect((await call('PATCH', '/config', { controllers: { danger_mode_node: node.id } })).status).toBe(403);
+    // Global only, always timed, at most 24 h, a known node.
+    expect((await danger({ switch: 'danger_mode', on: true, password: PASSWORD, project: 'shop' })).status).toBe(400);
+    expect(
+      (await danger({ switch: 'danger_mode', on: true, password: PASSWORD, revert_after_minutes: null })).status,
+    ).toBe(400);
+    expect(
+      (await danger({ switch: 'danger_mode', on: true, password: PASSWORD, revert_after_minutes: 24 * 60 + 1 })).status,
+    ).toBe(400);
+    expect((await danger({ switch: 'danger_mode', on: true, password: PASSWORD, node: 'nope' })).status).toBe(404);
+    expect((await danger({ switch: 'allow_all', on: true, password: PASSWORD, node: 'pi5-master' })).status).toBe(400);
+    expect((await danger({ switch: 'danger_mode', on: true })).status).toBe(400);
+
+    const on = await danger({ switch: 'danger_mode', on: true, password: PASSWORD, node: 'pi5-master' });
+    expect(on.status).toBe(200);
+    expect(on.body.active).toEqual([
+      expect.objectContaining({
+        switch: 'danger_mode',
+        layer: 'global',
+        until: new Date(nowMs + 120 * 60_000).toISOString(),
+        node: { id: node.id, name: 'pi5-master' },
+        banner: 'Danger mode: the global controller acts as you on the host (node pi5-master)',
+      }),
+    ]);
+    const cfg = await call<{ effective: { controllers: Record<string, unknown> } }>('GET', '/config?effective=1');
+    expect(cfg.body.effective.controllers).toMatchObject({ danger_mode: true, danger_mode_node: node.id });
+    const started = mdb.repos.events.list({ type: 'danger.started' } as never) as unknown as ActivityEvent[];
+    expect(started.map((e) => e.data)).toEqual([
+      expect.objectContaining({ switch: 'danger_mode', node: { id: node.id, name: 'pi5-master' } }),
+    ]);
+    // Stop now: off at once; ended, its node cleared.
+    expect((await danger({ switch: 'danger_mode', on: false })).body.active).toEqual([]);
+    const ended = mdb.repos.events.list({ type: 'danger.ended' } as never) as unknown as ActivityEvent[];
+    expect(ended.map((e) => e.data)).toEqual([expect.objectContaining({ reason: 'off' })]);
+    const after = await call<{ data: { controllers?: object } }>('GET', '/config');
+    expect(after.body.data.controllers ?? {}).toEqual({});
+  });
+
+  it("implies allow_all for the global controller only, for the same window; the sweep ends it ('expired')", async () => {
+    const lanes = { parallel: { max_lanes: 1 } };
+    expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
+    const on = await danger({ switch: 'danger_mode', on: true, password: PASSWORD, revert_after_minutes: 60 });
+    expect(on.body.active[0]?.node).toBeNull();
+    expect(on.body.active[0]?.banner).toMatch(/\(the master's host\)$/);
+    expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
+    // A project controller gets nothing from it.
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_lanes: 2 } }, ctl)).status).toBe(403);
+    nowMs += 61 * 60_000;
+    expect((await call('PATCH', '/config', { parallel: { max_lanes: 3 } }, globalCtl)).status).toBe(403);
+    const svc = new ConfigService({ db: mdb, now: () => nowMs, events: new EventBus({ repos: mdb.repos }) });
+    expect(svc.revertExpiredDanger()).toBe(1);
+    const ended = mdb.repos.events.list({ type: 'danger.ended' } as never) as unknown as ActivityEvent[];
+    expect(ended.map((e) => e.data)).toEqual([expect.objectContaining({ switch: 'danger_mode', reason: 'expired' })]);
+    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({ parallel: { max_lanes: 1 } });
   });
 });
 

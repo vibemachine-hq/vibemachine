@@ -11,6 +11,8 @@ import { createRequire } from 'node:module';
 import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
 import {
   MasterToNodeMessage,
+  NodeUpdateOffer,
+  type NodeUpdateFinishResult,
   type LogsOpenMessage,
   type NodeAttachment,
   type FilesRequest,
@@ -193,6 +195,13 @@ export interface NodeAgentOptions {
    * resolves before the swap. Only the `vibem-node` daemon sets it.
    */
   selfUpdate?: (input: Omit<NodeSelfUpdateMessage, 'type' | 'request_id'>) => Promise<NodeSelfUpdateResult>;
+  /**
+   * The master refused this node's protocol and offers an update (task VM-448, `NodeUpdateOffer` on the
+   * `protocol_mismatch` error): the node pulls the images and replaces its container. Called before the 4426 close.
+   */
+  onUpdateOffer?: (offer: NodeUpdateOffer) => void;
+  /** `node.update_finish` (task VM-465): confirm (remove the kept old container) or restore it. */
+  updateFinish?: (ok: boolean) => Promise<NodeUpdateFinishResult>;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /** `sessions.prune` (protocol 31, task VM-7): deletes provider session files of runs past transcript retention. */
@@ -438,6 +447,16 @@ export class NodeAgent {
       raw = JSON.parse(typeof data === 'string' ? data : String(data));
     } catch {
       return;
+    }
+    // The update offer (task VM-448) is read from the raw message, never through the union: it must reach a node of
+    // any protocol, whatever else changed in the messages.
+    const r = raw as { type?: unknown; code?: unknown; update?: unknown } | null;
+    if (r?.type === 'error' && r.code === 'protocol_mismatch' && r.update !== undefined) {
+      const offer = NodeUpdateOffer.safeParse(r.update);
+      if (offer.success && this.opts.onUpdateOffer) {
+        this.opts.log?.(`master: protocol mismatch; it offers an update to ${offer.data.image}`);
+        this.opts.onUpdateOffer(offer.data);
+      }
     }
     const parsed = MasterToNodeMessage.safeParse(raw);
     if (!parsed.success) return;
@@ -709,6 +728,12 @@ export class NodeAgent {
       const update = this.opts.selfUpdate;
       const { type: _t, request_id: _r, ...input } = msg;
       void this.command(ws, msg.request_id, update && (() => update(input)), 'this node cannot update itself');
+      return;
+    }
+    if (msg.type === 'node.update_finish') {
+      const finish = this.opts.updateFinish;
+      const ok = msg.ok;
+      void this.command(ws, msg.request_id, finish && (() => finish(ok)), 'this node cannot finish an update');
       return;
     }
     if (msg.type === 'sessions.prune') {

@@ -4,7 +4,7 @@
  * <duration>". One open item per `dedup_key` (the episode), kept in the database so restarts neither duplicate nor
  * forget it. Sessions may raise or enrich items through the same helper (same key → no duplicate).
  */
-import type { InboxItem, JsonObject, Urgency } from '@vibem/shared';
+import { HEALTH_ACK_OPTION, HEALTH_ONE_SHOT_DAYS, type InboxItem, type JsonObject, type Urgency } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 
@@ -25,6 +25,11 @@ export interface HealthRaise {
   account_id?: string | null;
   /** Who raises it (default `system`). */
   by?: string;
+  /**
+   * A one-shot report with no recovery condition (task VM-447: e.g. a run a guard stopped): resolved as expired after
+   * `HEALTH_ONE_SHOT_DAYS` unless answered sooner.
+   */
+  oneShot?: boolean;
 }
 
 export interface HealthItemsOptions {
@@ -86,6 +91,12 @@ export class HealthItems {
       ...(input.account_id ? { account_id: input.account_id } : {}),
       dedup_key: input.key,
       created_by: input.by ?? 'system',
+      ...(input.oneShot
+        ? {
+            auto_resolve_after: HEALTH_ONE_SHOT_DAYS * 24 * 60,
+            auto_resolve_at: new Date(this.now() + HEALTH_ONE_SHOT_DAYS * 86_400_000).toISOString(),
+          }
+        : {}),
     });
     this.opts.events?.publish({
       type: 'inbox.created',
@@ -102,7 +113,10 @@ export class HealthItems {
   /** Ends the episode: the open item is resolved with "recovered after <duration>" (null when none was open). */
   resolve(key: string, note?: string): InboxItem | null {
     const item = this.open(key);
-    if (!item) return null;
+    if (!item) {
+      this.clearAcknowledged(key);
+      return null;
+    }
     const after = durationText(this.now() - Date.parse(item.created_at));
     const line = `Recovered after ${after}${note ? `: ${note}` : ''}.`;
     const resolved =
@@ -118,6 +132,16 @@ export class HealthItems {
       summary: `${item.title} (recovered after ${after})`,
       data: resolved as unknown as JsonObject,
     });
+    this.clearAcknowledged(key);
     return resolved;
+  }
+
+  /**
+   * The condition cleared (task VM-447): an item the owner acknowledged ("Got it") kept its check quiet until now — the
+   * next failure is a new episode and raises again. Mutes the owner set on purpose stay.
+   */
+  private clearAcknowledged(key: string): void {
+    const quiet = this.muted(key);
+    if (quiet?.answer?.option === HEALTH_ACK_OPTION) this.opts.repos.inbox.update(quiet.id, { muted_until: null });
   }
 }

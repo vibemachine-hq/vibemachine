@@ -33,6 +33,40 @@ const ACTIVE = new Set(['queued', 'running']);
 export class NodeImageStatus {
   constructor(private readonly deps: NodeImageStatusDeps) {}
 
+  /**
+   * Does `<registry>/<ns>/<repo>:<tag>` exist (task VM-448: a node update checks its images)? `info` null = missing;
+   * `error` set when the lookup itself failed (no registry, unreachable, unauthorized).
+   */
+  async exists(repo: 'vibemachine' | 'vibemachine-run', tag: string): Promise<Lookup> {
+    let where: ReturnType<RegistryService['locate']>;
+    try {
+      where = this.deps.registry.locate();
+    } catch (err) {
+      return { info: null, error: err instanceof Error ? err.message : String(err) };
+    }
+    return this.lookupIn(where, repo, tag);
+  }
+
+  private async lookupIn(where: ReturnType<RegistryService['locate']>, repo: string, tag: string): Promise<Lookup> {
+    const name = `${where.namespace}/${repo}`.toLowerCase();
+    const secret = [where.pullSecret, where.secret].find((s): s is string => !!s && !!this.deps.vault?.get(s));
+    const password = secret ? this.deps.vault!.reveal(secret) : null;
+    try {
+      const info = await this.deps.lookup.manifest({
+        origin: where.origin,
+        name,
+        tag,
+        username: password !== null ? where.username : null,
+        password,
+      });
+      return { info, error: null };
+    } catch (err) {
+      const message = err instanceof TagLookupError ? err.message : `lookup failed: ${(err as Error).message}`;
+      // Never echo a credential back, whatever the registry or the client put in a message.
+      return { info: null, error: password ? message.split(password).join('***') : message };
+    }
+  }
+
   /** `target: 'run'` (VM-314): the master's run image `vibemachine-run:<tag>` instead of the node image. */
   async status(target: 'node' | 'run' = 'node'): Promise<NodeImagesStatus> {
     const run = target === 'run';
@@ -107,25 +141,7 @@ export class NodeImageStatus {
 
     const repo = run ? 'vibemachine-run' : 'vibemachine';
     const repository = `${where.registry}/${where.namespace}/${repo}`.toLowerCase();
-    const name = `${where.namespace}/${repo}`.toLowerCase();
-    const secret = [where.pullSecret, where.secret].find((s): s is string => !!s && !!this.deps.vault?.get(s));
-    const password = secret ? this.deps.vault!.reveal(secret) : null;
-    const lookup = async (tag: string): Promise<Lookup> => {
-      try {
-        const info = await this.deps.lookup.manifest({
-          origin: where.origin,
-          name,
-          tag,
-          username: password !== null ? where.username : null,
-          password,
-        });
-        return { info, error: null };
-      } catch (err) {
-        const message = err instanceof TagLookupError ? err.message : `lookup failed: ${(err as Error).message}`;
-        // Never echo a credential back, whatever the registry or the client put in a message.
-        return { info: null, error: password ? message.split(password).join('***') : message };
-      }
-    };
+    const lookup = (tag: string) => this.lookupIn(where, repo, tag);
     const [manifest, ...found] = await Promise.all([
       lookup(version),
       ...arches.map((arch) => lookup(`${version}-${arch}`)),

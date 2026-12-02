@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { recreateBody, SelfUpdater, UPDATE_HELPER_SCRIPT, type SelfInspect } from './self-update.js';
+import { recreateBody, SelfUpdater, splitRef, UPDATE_HELPER_SCRIPT, type SelfInspect } from './self-update.js';
 
 const ID = 'aaaabbbbcccc1111222233334444555566667777888899990000aaaabbbbcccc';
 
@@ -178,8 +178,44 @@ describe('SelfUpdater (VM-439)', () => {
   });
 });
 
+describe('SelfUpdater run image (VM-448)', () => {
+  const input = {
+    image: 'reg.example/vibemachine/vibemachine:0.4.1-amd64',
+    registry: 'reg.example',
+    username: 'pull',
+    password: 's3cret',
+    run_image: 'reg.example/vibemachine/vibemachine-run:prod-bbbb-amd64',
+    run_image_local: 'vibemachine-run:prod-bbbb',
+  };
+
+  it('pulls the run image too and tags it under the master run image name, also when the node image is current', async () => {
+    const docker = fakeDocker();
+    await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker }).start(input);
+    expect(docker.pulls.map((p) => p.ref)).toEqual([input.image, input.run_image]);
+    expect(docker.calls).toContainEqual(
+      expect.objectContaining({
+        method: 'POST',
+        path: `/images/${encodeURIComponent(input.run_image)}/tag?repo=vibemachine-run&tag=prod-bbbb`,
+      }),
+    );
+    const current = fakeDocker({ newId: 'sha256:old' });
+    await expect(new SelfUpdater({ selfContainer: 'x', docker: current }).start(input)).rejects.toMatchObject({
+      code: 'up_to_date',
+    });
+    expect(current.pulls.map((p) => p.ref)).toEqual([input.image, input.run_image]);
+  });
+
+  it('splits image references', () => {
+    expect(splitRef('reg.example:5000/ns/vibemachine-run:prod-b')).toEqual({
+      repo: 'reg.example:5000/ns/vibemachine-run',
+      tag: 'prod-b',
+    });
+    expect(splitRef('reg.example:5000/ns/img')).toEqual({ repo: 'reg.example:5000/ns/img', tag: 'latest' });
+  });
+});
+
 /** A fake Docker API on a unix socket for the helper script: records calls, answers per the scenario. */
-function dockerServer(newState: { Running: boolean; RestartCount?: number }) {
+function dockerServer(newState: { Running: boolean; RestartCount?: number }, oldRunning = true) {
   const dir = mkdtempSync(join(tmpdir(), 'vibem-upd-'));
   const sock = join(dir, 'docker.sock');
   const calls: string[] = [];
@@ -208,6 +244,16 @@ function dockerServer(newState: { Running: boolean; RestartCount?: number }) {
         );
         return;
       }
+      if (req.method === 'GET' && req.url === '/containers/vibem-node/json') {
+        // The restored old container (rollback mode, VM-465).
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            State: { Running: oldRunning, Restarting: false, Status: oldRunning ? 'running' : 'exited' },
+            RestartCount: 0,
+          }),
+        );
+        return;
+      }
       res.writeHead(req.method === 'DELETE' ? 204 : 204).end();
     });
   });
@@ -223,7 +269,7 @@ function dockerServer(newState: { Running: boolean; RestartCount?: number }) {
   };
 }
 
-function runHelper(sock: string): Promise<{ code: number | null; out: string }> {
+function runHelper(sock: string, extra: Record<string, string> = {}): Promise<{ code: number | null; out: string }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['-e', UPDATE_HELPER_SCRIPT], {
       env: {
@@ -233,6 +279,7 @@ function runHelper(sock: string): Promise<{ code: number | null; out: string }> 
         VIBEM_CREATE: JSON.stringify({ Image: 'new:1', HostConfig: {} }),
         VIBEM_DELAY_MS: '1',
         VIBEM_SETTLE_MS: '1',
+        ...extra,
       },
     });
     let out = '';
@@ -276,5 +323,102 @@ describe('the update helper script (VM-439)', () => {
       'POST /containers/OLD/start',
     ]);
     expect(out).toMatch(/update failed: the new container did not stay up \(exited, exit 1\); rolling back/);
+  });
+});
+
+describe('the update helper script: keep and restore the old container (VM-465)', () => {
+  let srv: ReturnType<typeof dockerServer> | undefined;
+  afterEach(() => srv?.close());
+
+  it('keeps the old container (stopped, renamed) after the swap with VIBEM_KEEP_OLD=1', async () => {
+    srv = dockerServer({ Running: true });
+    await srv.listen();
+    const { code, out } = await runHelper(srv.sock, { VIBEM_KEEP_OLD: '1' });
+    expect(code, out).toBe(0);
+    expect(srv.calls.at(-1)).toBe('GET /containers/NEW/json');
+    expect(srv.calls).not.toContain('DELETE /containers/OLD?force=1');
+    expect(out).toMatch(/vibem-node-old is kept until the update is confirmed/);
+  });
+
+  it('restores: the new container steps aside, the old one gets its name back, starts and stays up', async () => {
+    srv = dockerServer({ Running: true }, true);
+    await srv.listen();
+    const { code, out } = await runHelper(srv.sock, { VIBEM_MODE: 'rollback', VIBEM_SELF: 'NEW' });
+    expect(code, out).toBe(0);
+    expect(srv.calls).toEqual([
+      'DELETE /containers/vibem-node-failed?force=1',
+      'POST /containers/NEW/rename?name=vibem-node-failed',
+      'POST /containers/NEW/stop?t=40',
+      'POST /containers/vibem-node-old/rename?name=vibem-node',
+      'POST /containers/vibem-node/start',
+      'GET /containers/vibem-node/json',
+      'DELETE /containers/NEW?force=1',
+    ]);
+    expect(out).toMatch(/restored: vibem-node runs its old container again/);
+  });
+
+  it('keeps the new container when the old one does not stay up', async () => {
+    srv = dockerServer({ Running: true }, false);
+    await srv.listen();
+    const { code, out } = await runHelper(srv.sock, { VIBEM_MODE: 'rollback', VIBEM_SELF: 'NEW' });
+    expect(code).toBe(1);
+    expect(srv.calls.slice(-4)).toEqual([
+      'POST /containers/vibem-node/stop?t=10',
+      'POST /containers/vibem-node/rename?name=vibem-node-old',
+      'POST /containers/NEW/rename?name=vibem-node',
+      'POST /containers/NEW/start',
+    ]);
+    expect(out).toMatch(/restore failed: the old container did not stay up/);
+  });
+});
+
+describe('SelfUpdater.finish (VM-465)', () => {
+  const withOld = (hasOld: boolean) => {
+    const d = fakeDocker();
+    const json = d.json;
+    d.json = (<T>(method: string, path: string, body?: unknown): Promise<T> => {
+      if (path === '/containers/vibem-node-old/json') {
+        d.calls.push({ method, path });
+        return hasOld ? Promise.resolve({ Id: 'OLDID' } as T) : Promise.reject(new Error('404 no such container'));
+      }
+      return json<T>(method, path, body);
+    }) as typeof d.json;
+    return d;
+  };
+
+  it('confirm removes the kept old container; restore starts a helper of the current image; nothing without one', async () => {
+    const ok = withOld(true);
+    expect(await new SelfUpdater({ selfContainer: 'x', docker: ok }).finish(true)).toMatchObject({
+      action: 'removed_old',
+    });
+    expect(ok.calls).toContainEqual({ method: 'DELETE', path: '/containers/vibem-node-old?force=1' });
+    const bad = withOld(true);
+    expect(
+      await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker: bad, delayMs: 3 }).finish(false),
+    ).toMatchObject({
+      action: 'restoring',
+    });
+    const create = bad.calls.find((c) => c.path.startsWith('/containers/create?name=vibem-node-restore-'))!;
+    expect(create.body).toMatchObject({ Image: 'vibemachine:dev', HostConfig: { NetworkMode: 'none' } });
+    expect(create.body!.Env).toEqual(expect.arrayContaining(['VIBEM_MODE=rollback', 'VIBEM_NAME=vibem-node']));
+    expect(await new SelfUpdater({ selfContainer: 'x', docker: withOld(false) }).finish(true)).toMatchObject({
+      action: 'nothing',
+    });
+    expect(await new SelfUpdater({ selfContainer: null, docker: withOld(true) }).finish(true)).toMatchObject({
+      action: 'nothing',
+    });
+  });
+
+  it('passes VIBEM_KEEP_OLD to the swap helper when asked', async () => {
+    const d = fakeDocker();
+    await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker: d }).start({
+      image: 'reg/ns/vibemachine:0.4.1-amd64',
+      registry: null,
+      username: null,
+      password: null,
+      keep_old: true,
+    });
+    const create = d.calls.find((c) => c.path.startsWith('/containers/create?name=vibem-node-update-'))!;
+    expect(create.body!.Env).toContain('VIBEM_KEEP_OLD=1');
   });
 });

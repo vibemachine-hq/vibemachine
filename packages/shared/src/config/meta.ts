@@ -817,6 +817,32 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: 'until turned off',
     },
+    'controllers.danger_mode': {
+      label: 'Danger mode',
+      description:
+        'Danger switch: the global controller acts as you on a host — owner-equivalent rights, its session on the ' +
+        'host runtime with full machine access. Only turned on with your password (vibem danger on), for at most ' +
+        '24 hours; it implies "Controllers may do everything" for the global controller.',
+      control: sw,
+      risk: 'dangerous',
+      effect: 'immediate',
+    },
+    'controllers.danger_mode_until': {
+      label: 'Danger mode until',
+      description: 'When danger mode turns itself off again (always set: at most 24 hours after it was turned on).',
+      control: { kind: 'datetime' },
+      risk: 'careful',
+      effect: 'immediate',
+      nullLabel: 'off',
+    },
+    'controllers.danger_mode_node': {
+      label: 'Danger mode host node',
+      description: "The node whose host the danger-mode session runs on. Empty = the master's own host.",
+      control: { kind: 'text' },
+      risk: 'careful',
+      effect: 'immediate',
+      nullLabel: "the master's host",
+    },
     ...guardEntries(),
     'guards.rate.*.per_minute': {
       label: 'Request rate ({1})',

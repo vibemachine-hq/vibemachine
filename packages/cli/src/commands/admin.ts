@@ -299,8 +299,18 @@ function dangerLines(st: DangerState): string[] {
       a.switch,
       a.project_name ? `project ${a.project_name}` : 'global',
       a.until ? `until ${a.until}` : 'until turned off',
+      ...(a.switch === 'danger_mode' ? [a.node ? `node ${a.node.name}` : "the master's host"] : []),
     ),
   );
+}
+
+/** `2h`, `90m`, `1h30m`, `45` (minutes) → minutes; null when unparsable (task VM-471). */
+export function parseDuration(text: string): number | null {
+  const t = text.trim().toLowerCase();
+  if (/^\d+$/.test(t)) return Number(t);
+  const m = /^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m(?:in)?)?$/.exec(t);
+  if (!m || (!m[1] && !m[2])) return null;
+  return Number(m[1] ?? 0) * 60 + Number(m[2] ?? 0);
 }
 
 async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promise<void> {
@@ -1033,6 +1043,61 @@ export const adminCommands: Command[] = [
       const st = await ctx.call('setDangerSwitch', {
         body: { switch: dangerSwitchArg(ctx), on: false, ...(ctx.flag('global') ? {} : { project: ctx.project() }) },
       });
+      ctx.print(st, () => dangerLines(st));
+    },
+  },
+
+  // ── Danger mode (task VM-471) ───────────────────────────────────────────
+  {
+    path: ['danger'],
+    summary: 'danger mode and the other danger switches that are on now, with the time left',
+    async run(ctx) {
+      const st = await ctx.call('getDangerSwitches', {});
+      ctx.print(st, () => dangerLines(st));
+    },
+  },
+  {
+    path: ['danger', 'on'],
+    summary:
+      'turn danger mode on: the global controller acts as you on a host (owner password on stdin; --for 2h by ' +
+      "default, at most 24h; --node <node> = its host, default the master's)",
+    write: true,
+    options: {
+      for: { type: 'string', value: '<2h|90m>', description: 'how long (default 2h, at most 24h)' },
+      node: {
+        type: 'string',
+        value: '<node>',
+        description: "the node whose host the session runs on (default: the master's)",
+      },
+    },
+    async run(ctx) {
+      const text = ctx.str('for');
+      const minutes = text === undefined ? undefined : parseDuration(text);
+      if (minutes === null || (minutes !== undefined && (minutes < 1 || minutes > 24 * 60))) {
+        throw new UsageError('--for takes a duration up to 24h, e.g. 2h, 90m, 1h30m', ctx.command);
+      }
+      const password = (await ctx.io.readStdin()).replace(/\r?\n$/, '');
+      if (!password)
+        throw new UsageError('pipe the owner password on stdin: vibem danger on < password-file', ctx.command);
+      const node = ctx.str('node');
+      const st = await ctx.call('setDangerSwitch', {
+        body: {
+          switch: 'danger_mode',
+          on: true,
+          password,
+          ...(minutes !== undefined ? { revert_after_minutes: minutes } : {}),
+          ...(node ? { node } : {}),
+        },
+      });
+      ctx.print(st, () => [...dangerLines(st), st.warning]);
+    },
+  },
+  {
+    path: ['danger', 'off'],
+    summary: 'stop danger mode now',
+    write: true,
+    async run(ctx) {
+      const st = await ctx.call('setDangerSwitch', { body: { switch: 'danger_mode', on: false } });
       ctx.print(st, () => dangerLines(st));
     },
   },

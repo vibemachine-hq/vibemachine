@@ -155,3 +155,48 @@ describe('mount sources in the heartbeat (task VM-226)', () => {
     agent.stop();
   });
 });
+
+describe('NodeAgent update offer (task VM-448)', () => {
+  it('acts on the update offer of a protocol_mismatch error, read from the raw message, then stops on 4426', () => {
+    const sockets: FakeSocket[] = [];
+    const offers: unknown[] = [];
+    const states: string[] = [];
+    const agent = new NodeAgent({
+      master: 'http://127.0.0.1:3117',
+      token: 'vbm_x',
+      hello: () => ({}) as never,
+      heartbeat: () => ({}) as never,
+      connect: () => {
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+      onState: (s) => states.push(s),
+      onUpdateOffer: (o) => offers.push(o),
+    });
+    agent.start();
+    const ws = sockets[0]!;
+    ws.readyState = 1;
+    ws.onopen?.({});
+    const offer = {
+      v: 2,
+      image: 'reg.example/ns/vibemachine:0.5.0-amd64',
+      registry: 'reg.example',
+      username: 'u',
+      password: 'p',
+      future: true,
+    };
+    // A later master may add fields to the offer and to the error: the node still acts on what it knows.
+    ws.onmessage?.({
+      data: JSON.stringify({ type: 'error', code: 'protocol_mismatch', message: 'm', extra: 1, update: offer }),
+    });
+    ws.onmessage?.({ data: JSON.stringify({ type: 'error', code: 'other', message: 'm', update: offer }) });
+    ws.onmessage?.({
+      data: JSON.stringify({ type: 'error', code: 'protocol_mismatch', message: 'm', update: { v: 1 } }),
+    });
+    expect(offers).toEqual([offer]);
+    ws.onclose?.({ code: 4426, reason: 'protocol mismatch' });
+    expect(agent.state).toBe('incompatible');
+    agent.stop();
+  });
+});

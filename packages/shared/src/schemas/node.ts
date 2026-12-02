@@ -28,6 +28,59 @@ export const NodeAutoUpdate = named(
 );
 export type NodeAutoUpdate = z.infer<typeof NodeAutoUpdate>;
 
+/**
+ * Manual node update (task VM-448; `GET /nodes`, `GET /nodes/:id`, computed on read): whether the node runs something
+ * else than the master — its build (version/commit), its protocol (incl. a node cordoned for a protocol mismatch) or
+ * the master's run image (`VIBEM_RUN_IMAGE` tag) — and what `POST /nodes/:id/image-update` would move it to. `node`/`run_image`
+ * are `{from, to}` labels (null = no change or unknown); `job` = the latest node update job of the node.
+ */
+export const NodeUpdateState = named(
+  'NodeUpdateState',
+  z.object({
+    available: z.boolean(),
+    reason: z.string(),
+    node: z.object({ from: z.string(), to: z.string() }).nullable(),
+    run_image: z.object({ from: z.string().nullable(), to: z.string() }).nullable(),
+    /** The node's protocol when the master refused it (closed with 4426); null = no mismatch seen. */
+    protocol_mismatch: z.object({ proto: z.int(), master_proto: z.int(), at: Timestamp }).nullable(),
+    /** The master's in-process node: never updated (it is the master's image). */
+    in_process: z.boolean(),
+    job: z.object({ id: Ulid, status: z.string(), created_at: Timestamp, ended_at: Timestamp.nullable() }).nullable(),
+  }),
+);
+export type NodeUpdateState = z.infer<typeof NodeUpdateState>;
+
+/** `POST /nodes/:id/image-update` (task VM-448). */
+export const NodeUpdateRequest = named(
+  'NodeUpdateRequest',
+  z.strictObject({
+    /** Update even when nothing differs, and without waiting for running runs to end (they are lost). */
+    force: z.boolean().optional(),
+  }),
+);
+export type NodeUpdateRequest = z.infer<typeof NodeUpdateRequest>;
+
+/** One check of the after-update smoke (task VM-448). */
+export const NodeUpdateCheck = z.object({ name: z.string(), ok: z.boolean(), detail: z.string() });
+export type NodeUpdateCheck = z.infer<typeof NodeUpdateCheck>;
+
+/** The `node.update` job's result (task VM-448); also the audit event `node.update`. */
+export const NodeUpdateResult = named(
+  'NodeUpdateResult',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    result: z.enum(['updated', 'no_op']),
+    from: z.object({ version: z.string(), commit: z.string().nullable(), proto: z.int().nullable() }),
+    to: z.object({ version: z.string(), commit: z.string().nullable(), proto: z.int() }),
+    images: z.object({ node: z.string().nullable(), run: z.string().nullable() }),
+    /** Images the job had to build first (`<ref>` per target). */
+    built: z.array(z.object({ target: z.enum(['node', 'run']), image: z.string(), on: z.string() })),
+    smoke: z.array(NodeUpdateCheck),
+  }),
+);
+export type NodeUpdateResult = z.infer<typeof NodeUpdateResult>;
+
 export * from './node-reserve.js';
 export * from './node-settings.js';
 export * from './node-mounts.js';
@@ -476,6 +529,8 @@ export const Node = named(
       .optional(),
     /** Auto-update state (task VM-438): computed on read; absent from older masters. */
     auto_update: NodeAutoUpdate.optional(),
+    /** Manual update offer (task VM-448): computed on read; absent from older masters. */
+    update: NodeUpdateState.optional(),
     /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests
      * against `allocatable`, and per run its requests, limits and live usage from the last heartbeat (`run_stats`,

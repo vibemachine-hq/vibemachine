@@ -234,6 +234,26 @@ export const InboxDiscussResult = named(
 );
 export type InboxDiscussResult = z.infer<typeof InboxDiscussResult>;
 
+/**
+ * "Got it" on a health item (task VM-447): the owner acknowledged it. The item is resolved with the answer option
+ * `acknowledged`, and its check stays quiet until the condition clears (code resolves the key) — at most this long;
+ * then a still-failing check raises a new item.
+ */
+export const HEALTH_ACK_OPTION = 'acknowledged';
+export const HEALTH_ACK_QUIET_MINUTES = 24 * 60;
+/** One-shot health items (no recovery condition, e.g. a run a guard stopped) resolve as expired after 7 days. */
+export const HEALTH_ONE_SHOT_DAYS = 7;
+export const HEALTH_EXPIRED_OPTION = 'expired';
+
+/** `POST /inbox/acknowledge` (task VM-447): "Got it" for several health items at once. */
+export const InboxAcknowledgeRequest = named(
+  'InboxAcknowledgeRequest',
+  z.object({ ids: z.array(Ulid).min(1).max(200) }),
+);
+export type InboxAcknowledgeRequest = z.infer<typeof InboxAcknowledgeRequest>;
+export const InboxAcknowledged = named('InboxAcknowledged', z.object({ items: z.array(InboxItem) }));
+export type InboxAcknowledged = z.infer<typeof InboxAcknowledged>;
+
 /** Longest mute of a health check (task VM-145): 30 days. */
 export const HEALTH_MUTE_MAX_MINUTES = 43_200;
 

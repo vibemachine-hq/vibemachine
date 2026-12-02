@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { argon2idHasher } from '../../master/src/auth/index.js';
 import { main } from '../src/index.js';
+import { parseDuration } from '../src/commands/admin.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
@@ -175,6 +176,29 @@ describe('vibem config danger (task 319)', () => {
     expect((await vibem(['config', 'danger', 'off', 'allow_approvals', '--global'])).out).toEqual([
       'no danger switch is on',
     ]);
+  });
+});
+
+describe('vibem danger (task VM-471)', () => {
+  it('on for a duration on a node, status, off; usage errors', async () => {
+    m.db.repos.owner.initialize(await argon2idHasher.hash('cli-owner-pw'));
+    m.db.repos.nodes.create({ name: 'deck', arch: 'amd64' });
+    expect((await vibem(['danger', 'on', '--for', '25h'], { stdin: 'cli-owner-pw\n' })).code).toBe(2);
+    expect((await vibem(['danger', 'on', '--for', 'soon'], { stdin: 'cli-owner-pw\n' })).code).toBe(2);
+    expect((await vibem(['danger', 'on'], { stdin: '' })).code).toBe(2);
+    const on = await vibem(['danger', 'on', '--for', '1h30m', '--node', 'deck'], { stdin: 'cli-owner-pw\n' });
+    expect(on.code, on.err.join('\n')).toBe(0);
+    expect(on.out[0]).toMatch(/^DANGER\s+danger_mode\s+global\s+until \S+\s+node deck$/);
+    expect((await vibem(['danger'])).out).toHaveLength(1);
+    expect((await vibem(['danger', 'off'])).out).toEqual(['no danger switch is on']);
+  });
+
+  it('parses durations', () => {
+    expect(parseDuration('2h')).toBe(120);
+    expect(parseDuration('90m')).toBe(90);
+    expect(parseDuration('1h30m')).toBe(90);
+    expect(parseDuration('45')).toBe(45);
+    expect(parseDuration('soon')).toBeNull();
   });
 });
 

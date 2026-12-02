@@ -22,6 +22,8 @@ export function nodeHello(
     arch: dockerArch(arch()),
     capabilities: {
       providers: [...PROVIDERS],
+      // It answers `node.update_finish` (task VM-465): an update job keeps its old container until the smoke passed.
+      update_finish: true,
       ...(deployTargets.length ? { deploy_targets: deployTargets } : {}),
       ...(refused.length
         ? {

@@ -172,6 +172,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
       ...hello,
       capabilities: {
         ...hello.capabilities,
+        // It runs the master's own image (task VM-448): never offered a node update.
+        in_process: true,
         deploy_targets: caps.deployTargets.names(),
         // Entries it refused, with why (VM-257), e.g. a target naming this instance's own compose project.
         ...(caps.deployTargets.refused().length

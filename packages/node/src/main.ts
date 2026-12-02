@@ -36,6 +36,7 @@ import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
 import { SelfUpdater } from './self-update.js';
+import { testUpdateKnobs } from './test-update.js';
 import type { RunExecutor } from './runs.js';
 import type { PushTransport } from '@vibem/shared/webpush';
 
@@ -299,12 +300,31 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       log,
     });
     // Self-update (task VM-439): a helper container of the new image swaps this container.
-    const updater = new SelfUpdater({
+    const realUpdater = new SelfUpdater({
       selfContainer: containerised ? hostname() : null,
       docker: new DockerEngine(),
       dockerSocket: (io.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock',
       log,
     });
+    // Test-only update knobs (task VM-466): an old protocol in the hello, a fake container swap.
+    const knobs = testUpdateKnobs(io.env, dataDir.root);
+    if (knobs instanceof Error) {
+      io.err(`vibem-node: ${knobs.message}`);
+      return 1;
+    }
+    if (knobs.protocol() !== null || knobs.selfUpdate) {
+      io.err(`${new Date().toISOString()} TEST MODE: node update knobs (protocol ${knobs.protocol() ?? 'real'})`);
+    }
+    const updater = knobs.selfUpdate
+      ? {
+          start: knobs.selfUpdate,
+          finish: () =>
+            Promise.resolve({ action: 'nothing' as const, container: 'test-node', detail: 'test mode: no containers' }),
+        }
+      : realUpdater;
+    // An update the master offered when it refused this node's protocol (task VM-448): the node exits only after the
+    // images are pulled and the helper started (it then replaces this container).
+    let offered: Promise<void> | null = null;
     let removal: { plan: SelfRemovePlan; wipe: boolean } | null = null;
     let removed: () => void = () => undefined;
     const removeRequested = new Promise<void>((resolve) => (removed = resolve));
@@ -312,7 +332,11 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       master: cfg.master,
       token: cfg.token,
       hello: () =>
-        nodeHello({ active_runs: caps.runs.activeRuns() }, caps.deployTargets.names(), caps.deployTargets.refused()),
+        nodeHello(
+          { active_runs: caps.runs.activeRuns(), ...(knobs.protocol() !== null ? { proto: knobs.protocol()! } : {}) },
+          caps.deployTargets.names(),
+          caps.deployTargets.refused(),
+        ),
       heartbeat: () => metrics.collect(),
       // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
       mountCheck: (source) => mountSourceProblem(source, { dataDir: dataDir.root }),
@@ -325,6 +349,27 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
       selfUpdate: (input) => updater.start(input),
+      updateFinish: (ok) => updater.finish(ok),
+      onUpdateOffer: (offer) => {
+        if (offered) return;
+        offered = updater
+          .start({
+            image: offer.image,
+            registry: offer.registry,
+            username: offer.username,
+            password: offer.password,
+            run_image: offer.run_image ?? null,
+            run_image_local: offer.run_image_local ?? null,
+            ...(offer.keep_old ? { keep_old: true } : {}),
+          })
+          .then(
+            (r) => log(`update offer: helper ${r.helper} replaces ${r.container} with ${r.to_image}`),
+            (err: Error) => {
+              log(`update offer failed: ${err.message}`);
+              offered = null;
+            },
+          );
+      },
       removeSelf: async ({ wipe }) => {
         if (removal) return publicPlan(removal.plan);
         const plan = await remover.plan(wipe);
@@ -372,6 +417,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       await removeNode(caps.runs, remover, plan, wipe, log);
       return 0;
     }
+    if (offered) await offered;
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
     watchdog.stop();

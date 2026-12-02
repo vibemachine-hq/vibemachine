@@ -10,6 +10,8 @@ import {
   ConfigValidationError,
   DANGER_BANNER,
   DANGER_DEFAULT_MINUTES,
+  DANGER_MODE_DEFAULT_MINUTES,
+  DANGER_MODE_MAX_MINUTES,
   DANGER_SWITCHES,
   DANGER_WARNING,
   dangerActive,
@@ -65,6 +67,8 @@ export interface ConfigServiceOptions {
   checkRunLimits?: (effective: Config) => string | null;
   /** Settings that name other entities (task VM-120): a patch writing an unknown name there is refused (400). */
   refs?: () => readonly ConfigRef[];
+  /** A node by id or name (danger mode's host node, task VM-471). */
+  resolveNode?: (ref: string) => { id: string; name: string } | null;
 }
 
 /** `?force=1` on a config patch (task VM-117): save run limits no node fits, with a warning. */
@@ -203,7 +207,11 @@ function checkOwnerOnly(
   if (writer.owner) return null;
   const [before, after] = layers();
   const was = effectiveOf(before);
-  const all = was !== null && dangerActive(was, 'allow_all', nowMs);
+  // Danger mode implies allow_all for the global controller (task VM-471).
+  const all =
+    was !== null &&
+    (dangerActive(was, 'allow_all', nowMs) ||
+      (writer.globalController === true && dangerActive(was, 'danger_mode', nowMs)));
   const security = was !== null && dangerActive(was, 'allow_security_changes', nowMs);
   const strict = paths.filter((p) => underAny(p, STRICT_OWNER_PATHS));
   const opened = paths.filter((p) => underAny(p, ALLOW_ALL_PATHS));
@@ -242,6 +250,13 @@ function checkDangerPatch(before: JsonObject, next: JsonObject): void {
     if (now[until] !== undefined && now[until] !== null && now[until] !== was[until])
       raised.push(`controllers.${until}`);
   }
+  // The danger mode's host node is chosen with the switch (task VM-471).
+  if (
+    now.danger_mode_node !== undefined &&
+    now.danger_mode_node !== null &&
+    now.danger_mode_node !== was.danger_mode_node
+  )
+    raised.push('controllers.danger_mode_node');
   if (raised.length > 0) {
     throw new HttpError(
       403,
@@ -527,6 +542,25 @@ export class ConfigService {
   async setDanger(req: DangerSwitchRequest, actor: string, ip?: string): Promise<DangerState> {
     const project = req.project ? this.repos.projects.resolve(req.project) : null;
     if (req.project && !project) throw HttpError.notFound('project not found');
+    const mode = req.switch === 'danger_mode';
+    let node: { id: string; name: string } | null = null;
+    if (mode || req.node !== undefined) {
+      // Danger mode (task VM-471): global only, always timed (≤ 24 h), the host node chosen with it.
+      const bad = (path: string, message: string) =>
+        new HttpError(400, 'validation_failed', message, [{ path, message }]);
+      if (!mode) throw bad('body.node', 'node is only for danger_mode');
+      if (project) throw bad('body.project', 'danger mode is global only');
+      if (req.on && req.revert_after_minutes === null) {
+        throw bad('body.revert_after_minutes', 'danger mode always turns itself off: at most 24 hours');
+      }
+      if (req.on && (req.revert_after_minutes ?? 0) > DANGER_MODE_MAX_MINUTES) {
+        throw bad('body.revert_after_minutes', `danger mode lasts at most ${DANGER_MODE_MAX_MINUTES / 60} hours`);
+      }
+      if (req.on && req.node !== undefined) {
+        node = this.opts.resolveNode?.(req.node) ?? null;
+        if (!node) throw HttpError.notFound(`node ${req.node} not found`);
+      }
+    }
     if (req.on) {
       if (!req.password) {
         throw new HttpError(400, 'validation_failed', 'turning a danger switch on needs the owner password', [
@@ -537,17 +571,49 @@ export class ConfigService {
         throw new HttpError(401, 'unauthorized', 'wrong password');
       }
     }
-    const minutes = req.revert_after_minutes === undefined ? DANGER_DEFAULT_MINUTES : req.revert_after_minutes;
+    const fallback = mode ? DANGER_MODE_DEFAULT_MINUTES : DANGER_DEFAULT_MINUTES;
+    const minutes = req.revert_after_minutes === undefined ? fallback : req.revert_after_minutes;
     const until = req.on && minutes !== null ? new Date(this.now() + minutes * 60_000).toISOString() : null;
     const where = project ? `project ${project.name}` : 'all projects';
     const summary = req.on
-      ? `DANGER ON (${where}): ${DANGER_BANNER[req.switch]}${until ? ` until ${until}` : ' until turned off'}`
+      ? `DANGER ON (${where}): ${DANGER_BANNER[req.switch]}${until ? ` until ${until}` : ' until turned off'}` +
+        (mode ? ` on ${node ? `node ${node.name}` : "the master's host"}` : '')
       : `danger switch off (${where}): controllers.${req.switch}`;
-    const patch = { [DANGER_PATH]: { [req.switch]: req.on ? true : null, [`${req.switch}_until`]: until } };
+    const wasOn = mode && this.dangerState().active.some((a) => a.switch === 'danger_mode');
+    const patch = {
+      [DANGER_PATH]: {
+        [req.switch]: req.on ? true : null,
+        [`${req.switch}_until`]: until,
+        ...(mode ? { danger_mode_node: req.on ? (node?.id ?? null) : null } : {}),
+      },
+    };
     const change: DangerChange = { summary, data: { switch: req.switch, on: req.on, until, auto_reverted: false } };
     if (project) this.patchProject(project, patch, actor, undefined, {}, { owner: true }, change);
     else this.patchGlobal(patch, actor, undefined, {}, { owner: true }, change);
+    if (mode && req.on) {
+      this.publishDanger(
+        'danger.started',
+        actor,
+        `danger mode ON until ${until} on ${node ? `node ${node.name}` : "the master's host"}`,
+        {
+          until,
+          node,
+        },
+      );
+    } else if (mode && wasOn) {
+      this.publishDanger('danger.ended', actor, 'danger mode turned off', { reason: 'off' });
+    }
     return this.dangerState();
+  }
+
+  /** `danger.started` / `danger.ended` (task VM-471): the audit trail of danger mode, beside `config.changed`. */
+  private publishDanger(
+    type: 'danger.started' | 'danger.ended',
+    actor: string,
+    summary: string,
+    data: JsonObject,
+  ): void {
+    this.opts.events?.publish({ type, actor, summary, data: { switch: 'danger_mode', ...data } });
   }
 
   /** Every switch that is on now, per layer where it is set (for the UI banner). */
@@ -567,13 +633,19 @@ export class ConfigService {
         if (c[sw] !== true) continue;
         const until = typeof c[`${sw}_until`] === 'string' ? (c[`${sw}_until`] as string) : null;
         if (until !== null && Date.parse(until) <= nowMs) continue;
+        if (sw === 'danger_mode' && l.layer !== 'global') continue;
+        const nodeId = sw === 'danger_mode' && typeof c.danger_mode_node === 'string' ? c.danger_mode_node : null;
+        const node = nodeId ? (this.opts.resolveNode?.(nodeId) ?? { id: nodeId, name: nodeId }) : null;
         active.push({
           switch: sw,
           layer: l.layer,
           project_id: l.project?.id ?? null,
           project_name: l.project?.name ?? null,
           until,
-          banner: `${DANGER_BANNER[sw]}${l.project ? ` (${l.project.name})` : ''}`,
+          banner:
+            `${DANGER_BANNER[sw]}${l.project ? ` (${l.project.name})` : ''}` +
+            (sw === 'danger_mode' ? ` (${node ? `node ${node.name}` : "the master's host"})` : ''),
+          ...(sw === 'danger_mode' ? { node } : {}),
         });
       }
     }
@@ -592,7 +664,13 @@ export class ConfigService {
       });
     };
     const off = (sw: DangerSwitch, where: string): [JsonObject, DangerChange] => [
-      { [DANGER_PATH]: { [sw]: null, [`${sw}_until`]: null } },
+      {
+        [DANGER_PATH]: {
+          [sw]: null,
+          [`${sw}_until`]: null,
+          ...(sw === 'danger_mode' ? { danger_mode_node: null } : {}),
+        },
+      },
       {
         summary: `danger switch auto-reverted (${where}): controllers.${sw}`,
         data: { switch: sw, on: false, until: null, auto_reverted: true },
@@ -600,6 +678,8 @@ export class ConfigService {
     ];
     for (const sw of expired(this.globalData())) {
       this.patchGlobal(...withActor(off(sw, 'all projects')));
+      if (sw === 'danger_mode')
+        this.publishDanger('danger.ended', 'system', 'danger mode expired', { reason: 'expired' });
       count++;
     }
     for (const p of this.repos.projects.list()) {

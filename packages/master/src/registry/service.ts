@@ -261,6 +261,8 @@ export class RegistryService {
     version: string = VERSION,
     /** The `host:port` the machine reached the master by (the built-in registry is served there). */
     requestHost?: string,
+    /** Repositories the built-in registry's pull token covers (a node update pulls the run image too, VM-448). */
+    repos: string[] = ['vibemachine'],
   ): {
     image: string;
     registry: string;
@@ -286,7 +288,7 @@ export class RegistryService {
         image: nodeImageRef(registry, where.namespace, version, arch),
         registry,
         username: BUILTIN_USERNAME,
-        password: this.password(target, { sub: 'join', repos: ['vibemachine'], ttlMs: 3_600_000, pullOnly: true }),
+        password: this.password(target, { sub: 'join', repos, ttlMs: 3_600_000, pullOnly: true }),
         scheme: 'https',
         ca: true,
       };

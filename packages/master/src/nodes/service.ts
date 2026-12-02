@@ -17,7 +17,9 @@ import {
   MasterToNodeMessage as MasterToNodeMessageSchema,
   NodeRemoveResult,
   NodeSelfUpdateResult,
+  NodeUpdateFinishResult,
   type NodeSelfUpdateMessage,
+  type NodeUpdateOffer,
 } from '@vibem/shared';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
@@ -189,6 +191,29 @@ interface Connection {
   deployTargetsRefused: { name: string; reason: string }[];
   /** The build commit from the hello (task VM-438); null = unknown. */
   buildCommit?: string | null;
+  /** The master's in-process node (`hello.capabilities.in_process`, task VM-448). */
+  inProcess?: boolean;
+  /** When its hello was accepted (ms). */
+  greetedAt?: number;
+  /** It answers `node.update_finish` (`hello.capabilities.update_finish`, task VM-465). */
+  updateFinish?: boolean;
+}
+
+/** What the master saw of a node it refused for a protocol mismatch (task VM-448); kept until a compatible hello. */
+export interface ProtocolMismatch {
+  proto: number;
+  vibem_version: string;
+  commit: string | null;
+  arch: string;
+  at: string;
+}
+
+/** An update offer waiting for the node's next (refused) hello (task VM-448). */
+interface PendingOffer {
+  offer: NodeUpdateOffer;
+  allowInsecure: boolean;
+  resolve: () => void;
+  reject: (err: Error) => void;
 }
 
 /** First protocol with `node.remove` (wipe the machine on removal, task VM-275). */
@@ -300,6 +325,8 @@ export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 export class NodeService {
   private readonly now: () => number;
   private readonly connections = new Map<string, Connection>();
+  private readonly mismatches = new Map<string, ProtocolMismatch>();
+  private readonly offers = new Map<string, PendingOffer>();
   /** Last inventory report per node (task 180; in memory — nodes report again within a minute of a restart). */
   private readonly inventories = new Map<string, { received_at: string; inventory: NodeInventory }>();
   private timer: NodeJS.Timeout | undefined;
@@ -472,6 +499,39 @@ export class NodeService {
     }
     const parsed = NodeSelfUpdateResult.safeParse(res.result);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid self-update result');
+    return parsed.data;
+  }
+
+  /** Whether the connected node answers `node.update_finish` (task VM-465). */
+  canFinishUpdate(nodeId: string): boolean {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted === true && conn.updateFinish === true;
+  }
+
+  /**
+   * `node.update_finish` (task VM-465): `ok` = the smoke passed, the node removes its kept old container; else it
+   * restores it (a helper stops the new container). 409 `node_unsupported` for a node without the capability.
+   */
+  async updateFinish(nodeId: string, ok: boolean): Promise<NodeUpdateFinishResult> {
+    if (!this.canFinishUpdate(nodeId)) {
+      throw HttpError.conflict('the node cannot finish an update (it keeps no old container)', {
+        reason: 'node_unsupported',
+      });
+    }
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      NODE_SELF_UPDATE_PROTOCOL,
+      'node update finish',
+      60_000,
+      (request_id) => ({ type: 'node.update_finish', request_id, ok }),
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not finish the update', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeUpdateFinishResult.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid update finish result');
     return parsed.data;
   }
 
@@ -1388,6 +1448,42 @@ export class NodeService {
     return { names: [...conn.deployTargets], refused: conn.deployTargetsRefused.map((r) => ({ ...r })) };
   }
 
+  /** The protocol mismatch the master last refused the node for (task VM-448); null after a compatible hello. */
+  mismatchOf(nodeId: string): ProtocolMismatch | null {
+    return this.mismatches.get(nodeId) ?? null;
+  }
+
+  /** When the node's current connection was greeted (ms); null while it is not connected (task VM-448). */
+  helloAt(nodeId: string): number | null {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted ? (conn.greetedAt ?? null) : null;
+  }
+
+  /** The master's own in-process node (task VM-448), while connected. */
+  inProcess(nodeId: string): boolean {
+    return this.connections.get(nodeId)?.inProcess === true;
+  }
+
+  /**
+   * Puts an update offer on the node's next refused hello (task VM-448, the protocol-independent update path):
+   * resolves once it went out, rejects when the credentials cannot travel (plain ws://) or the offer is withdrawn.
+   * A newer offer replaces an older one.
+   */
+  offerUpdate(nodeId: string, offer: NodeUpdateOffer, opts: { allowInsecure?: boolean } = {}): Promise<void> {
+    this.offers.get(nodeId)?.reject(new Error('replaced by a newer update offer'));
+    return new Promise<void>((resolve, reject) => {
+      this.offers.set(nodeId, { offer, allowInsecure: opts.allowInsecure === true, resolve, reject });
+    });
+  }
+
+  /** Drops a pending update offer (the job ended or was cancelled). */
+  withdrawOffer(nodeId: string, why = 'the update was cancelled'): void {
+    const pending = this.offers.get(nodeId);
+    if (!pending) return;
+    this.offers.delete(nodeId);
+    pending.reject(new Error(why));
+  }
+
   /** The build a connected node runs, from its hello (task VM-438); null while it is not connected. */
   liveBuild(nodeId: string): { commit: string | null } | null {
     const conn = this.connections.get(nodeId);
@@ -1948,6 +2044,13 @@ export class NodeService {
     if (conn.helloTimer) clearTimeout(conn.helloTimer);
     if (!isCompatibleProtocol(hello.proto)) {
       // SPEC §3.3: an incompatible node is cordoned; the UI offers "update node". N-1 stays connected (§17.27).
+      this.mismatches.set(nodeId, {
+        proto: hello.proto,
+        vibem_version: hello.vibem_version,
+        commit: hello.build_commit ?? null,
+        arch: normalArch(hello.arch),
+        at: new Date(this.now()).toISOString(),
+      });
       const updated = this.repos.nodes.update(nodeId, { status: 'cordoned', vibem_version: hello.vibem_version });
       if (updated && node.status !== 'cordoned') {
         this.publish(
@@ -1956,10 +2059,28 @@ export class NodeService {
           `node ${node.name} cordoned: protocol ${hello.proto} ≠ ${PROTOCOL_VERSION}`,
         );
       }
+      // The owner started an update (task VM-448): the offer rides on the error, whatever the node's protocol.
+      const pending = this.offers.get(nodeId);
+      let offer: NodeUpdateOffer | undefined;
+      if (pending) {
+        this.offers.delete(nodeId);
+        if (pending.offer.password && !pending.allowInsecure && !conn.channel.secure) {
+          pending.reject(
+            new Error(
+              'the node connects over plain ws://: registry credentials only travel over TLS or loopback ' +
+                '(connect it with https:// or set VIBEM_NODE_SECRETS_INSECURE=1)',
+            ),
+          );
+        } else {
+          offer = pending.offer;
+          pending.resolve();
+        }
+      }
       this.send(conn.socket, {
         type: 'error',
         code: 'protocol_mismatch',
-        message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION} (accepts ${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): update the node`,
+        message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION} (accepts ${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): ${offer ? 'updating the node to ' + offer.image : 'update the node'}`,
+        ...(offer ? { update: offer } : {}),
       });
       conn.socket.close(NODE_WS_CLOSE.protocolMismatch, 'protocol mismatch');
       return;
@@ -1969,6 +2090,10 @@ export class NodeService {
     conn.deployTargets = hello.capabilities?.deploy_targets ?? [];
     conn.deployTargetsRefused = hello.capabilities?.deploy_targets_refused ?? [];
     conn.buildCommit = hello.build_commit ?? null;
+    conn.inProcess = hello.capabilities?.in_process === true;
+    conn.updateFinish = hello.capabilities?.update_finish === true;
+    conn.greetedAt = this.now();
+    this.mismatches.delete(nodeId);
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
     // Nodes report Node's `os.arch()` (`x64`); the master keeps the Docker/release name (`amd64`, VM-198).
