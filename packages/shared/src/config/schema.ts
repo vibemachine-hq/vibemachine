@@ -271,6 +271,11 @@ function build() {
         pids: z.number().int().positive().nullable(),
         disk_gb: z.number().positive().nullable(),
       }),
+      /**
+       * A work run killed for its memory limit is started again once with 1.5× the limit (capped at the node's per-run
+       * max) when a node has room (task VM-322); `off` leaves it to the owner.
+       */
+      oom_retry: z.enum(['on', 'off']),
     }),
     /**
      * User of the run container per mode (task 139): `user` = the node user's uid (never root, even when the node
@@ -926,6 +931,7 @@ export const DEFAULT_CONFIG: Config = {
   resources: {
     limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null },
     requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
+    oom_retry: 'on',
   },
   host_setup: null,
   host_root_setup: null,
@@ -1019,6 +1025,9 @@ export const DEFAULT_CONFIG: Config = {
         'list_pause_points',
         'create_pause_point',
         'delete_pause_point',
+        // A controller removes or replaces a task's artifacts (task VM-344).
+        'list_task_attachments',
+        'delete_artifact',
       ],
       chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
       global_controller: [
@@ -1033,6 +1042,11 @@ export const DEFAULT_CONFIG: Config = {
         'projects',
         'nodes',
         'doctor',
+        // Standing rights of the global controller (task VM-346): automations and account metadata.
+        'automations',
+        'accounts',
+        'list_task_attachments',
+        'delete_artifact',
       ],
     },
   },

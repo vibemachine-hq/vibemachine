@@ -407,8 +407,20 @@ describe('NodeRunDispatcher', () => {
       killed: false,
       at: '2026-11-25T18:05:00.000Z',
     };
-    dispatcher.onExit(nodeId, { ...exit, outcome: 'succeeded', reason: 'agent finished' });
-    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'succeeded', reason: 'agent finished' });
+    // An older node reports no peak: the run keeps null (task VM-441).
+    expect(mdb.repos.runs.get(run.id)?.resources_used).toBeNull();
+    dispatcher.onExit(nodeId, {
+      ...exit,
+      outcome: 'succeeded',
+      reason: 'agent finished',
+      peak_memory_mb: 3900.5,
+      limit_mb: 4096,
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'succeeded',
+      reason: 'agent finished',
+      resources_used: { peak_memory_mb: 3900.5, limit_mb: 4096, oom: false },
+    });
     expect(tokens.resolve(env.VIBEM_TOKEN)).toBeUndefined();
     // A late duplicate exit changes nothing.
     dispatcher.onExit(nodeId, { ...exit, outcome: 'failed', reason: 'dup' });

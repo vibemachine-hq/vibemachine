@@ -464,10 +464,22 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
     // A stop the owner asked for keeps its reason (`stopped by owner`); the node's text is the fallback.
     const reason = msg.outcome === 'stopped' && run.reason ? run.reason : msg.reason;
-    if (msg.branches || msg.commits) {
+    // What the run used (task VM-441): nodes before it send no peak, the run keeps null.
+    const used =
+      msg.peak_memory_mb !== undefined || msg.limit_mb !== undefined
+        ? {
+            resources_used: {
+              peak_memory_mb: msg.peak_memory_mb ?? null,
+              limit_mb: msg.limit_mb ?? run.resources?.limits.memory_mb ?? null,
+              oom: msg.oom,
+            },
+          }
+        : {};
+    if (msg.branches || msg.commits || used.resources_used) {
       this.opts.repos.runs.update(run.id, {
         ...(msg.branches ? { branches: msg.branches } : {}),
         ...(msg.commits ? { commits: msg.commits } : {}),
+        ...used,
       });
     }
     const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;

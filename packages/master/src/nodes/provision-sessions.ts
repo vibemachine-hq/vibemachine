@@ -9,6 +9,7 @@
  *   needs its own approval, the plan approval covers the rest).
  * The agent is the session's run (`run_id`, task 510); everyone else with a run token sees no session.
  */
+import { normalArch } from './node-image.js';
 import {
   PROVISION_ENDED,
   ProvisionStepInput,
@@ -874,7 +875,7 @@ export class ProvisionSessionService {
         ? { name: 'node', ok: false, detail: 'the node is not registered' }
         : node.status !== 'ready'
           ? { name: 'node', ok: false, detail: `the node is ${node.status}` }
-          : probe && node.arch !== probe.arch
+          : probe && normalArch(node.arch) !== normalArch(probe.arch)
             ? { name: 'node', ok: false, detail: `the node reports ${node.arch}, the machine is ${probe.arch}` }
             : { name: 'node', ok: true, detail: `${node.name} is ready (${node.arch}, vibem ${node.vibem_version})` },
     );

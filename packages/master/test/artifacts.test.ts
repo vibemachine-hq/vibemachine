@@ -181,13 +181,17 @@ describe('artifacts (task 155)', () => {
     expect(((await get('/artifacts', otherCtl)).json() as { items: Artifact[] }).items).toEqual([]);
     const ownCtl = tokens.create({ scope: `controller:${t.project.id}` }).secret;
     expect(((await get('/artifacts', ownCtl)).json() as { items: Artifact[] }).items).toHaveLength(2);
-    // Only the owner deletes.
-    const del = await app.inject({
-      method: 'DELETE',
-      url: `/api/v1/artifacts/${mine.body.id}`,
-      headers: { authorization: `Bearer ${ownCtl}` },
+    // The owner and the project's controller remove artifacts (task VM-344); run tokens and other controllers do not.
+    const del = (id: string, token: string) =>
+      app.inject({ method: 'DELETE', url: `/api/v1/artifacts/${id}`, headers: { authorization: `Bearer ${token}` } });
+    expect((await del(mine.body.id, runToken)).statusCode).toBe(403);
+    expect((await del(mine.body.id, otherCtl)).statusCode).toBe(403);
+    expect((await del(mine.body.id, ownCtl)).statusCode).toBe(200);
+    expect((await get(`/artifacts/${mine.body.id}`)).statusCode).toBe(404);
+    expect(db.repos.events.list({ type: 'artifact.deleted' })[0]).toMatchObject({
+      actor: expect.stringMatching(/^controller/),
+      project_id: t.project.id,
     });
-    expect(del.statusCode).toBe(403);
   });
 
   it('enforces the per-object and per-run size caps without keeping partial files', async () => {
@@ -338,7 +342,7 @@ describe('task attachments (task VM-147)', () => {
     expect((await get(`/artifacts/${id}/content`)).body).not.toContain(key);
   });
 
-  it('run tokens attach only to their run’s tasks; controllers only in their project; delete is owner-only', async () => {
+  it('run tokens attach only to their run’s tasks; controllers only in their project, where they replace one', async () => {
     const t = fixture();
     const file = [{ name: 'note.txt', data: b64('hi') }];
     const runToken = tokens.create({ scope: `run:${t.run.id}` }).secret;
@@ -351,12 +355,20 @@ describe('task attachments (task VM-147)', () => {
     expect((await attach(t.extra.id, file, otherCtl)).statusCode).toBe(403);
     expect((await get(`/tasks/${t.extra.id}/attachments`, otherCtl)).statusCode).toBe(403);
     expect((await get(`/tasks/${t.extra.id}/attachments`, ownCtl)).statusCode).toBe(200);
-    const del = await app.inject({
-      method: 'DELETE',
-      url: `/api/v1/artifacts/${(made.json() as { items: Artifact[] }).items[0]!.id}`,
-      headers: { authorization: `Bearer ${ownCtl}` },
-    });
-    expect(del.statusCode).toBe(403);
+    // Replace (task VM-344): the controller removes the wrong file and attaches the right one; a run cannot remove.
+    const wrong = (made.json() as { items: Artifact[] }).items[0]!.id;
+    const del = (token: string) =>
+      app.inject({
+        method: 'DELETE',
+        url: `/api/v1/artifacts/${wrong}`,
+        headers: { authorization: `Bearer ${token}` },
+      });
+    expect((await del(runToken)).statusCode).toBe(403);
+    expect((await del(otherCtl)).statusCode).toBe(403);
+    expect((await del(ownCtl)).statusCode).toBe(200);
+    expect((await attach(t.extra.id, [{ name: 'right.txt', data: b64('ok') }], ownCtl)).statusCode).toBe(201);
+    const left = (await get(`/tasks/${t.extra.id}/attachments`, ownCtl)).json() as { items: Artifact[] };
+    expect(left.items.map((a) => a.name.replace(/^\d{6}-/, ''))).toEqual(['right.txt']);
     const missing = await attach('DEMO-999', file);
     expect(missing.statusCode, missing.body).toBe(404);
   });

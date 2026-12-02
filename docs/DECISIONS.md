@@ -1942,3 +1942,44 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   "Runs cannot start" health item (owner-fixable reasons, VM-117) with a mount-specific fix line instead of a second
   item kind; it resolves when a run starts after the node reports the path. A start-time refusal (race) counts no task
   attempt: the release step skips attempts for `placement refused on this node: …` reasons.
+
+- **2026-12-02 — Controllers edit tasks freely (task VM-344, owner request 2026-12-02).** Extends task 19's rule
+  "owner/controller `done` from any open status": the owner and controllers set any status through `PATCH /tasks/:id`
+  (`status` + a required `reason` of ≥ 10 characters), and every field incl. `source` (controllers may write `owner`
+  for relayed owner requests; runs still cannot, they keep their own source) and `attempts`; they remove and replace
+  task artifacts of their project (`DELETE /artifacts/:id`, project-confined like every controller call). Choices:
+  the status set is one PATCH rather than a new action, so the MCP `update_task` and `vibem task set --status -m`
+  carry it with no new tool; the bookkeeping is the target status's (an inbox item for `blocked`/`verified`, waiters
+  of a request released) so a moved task looks like one that got there by the actions. A run holding the task is
+  steered off it through the existing steer path (fire and forget after the commit; a steer failure never fails the
+  change), never stopped — ending runs properly means steering them (owner feedback 2026-12-02); a run not running
+  yet loses the task from its `task_ids` instead. The task text calls task delete "a confirmed destructive call as
+  today", but today it is not: the 2026-11-27 decision (task 147) keeps deleting tasks unconfirmed, so it stays as it
+  is (assumption recorded on VM-344; flag `deleteTask` destructive if the owner wants a confirmation). Approvals,
+  security keys and danger switches stay owner-only unless `controllers.allow_all` (decisions 51/57, VM-264).
+
+- **2026-12-02 — Global controller standing rights (task VM-346, owner request 2026-12-02).** Extends decisions 51,
+  60 and 61: the global controller manages nodes and server settings like the owner, without a danger switch. Built as
+  route scopes (`global_controller` added to the owner-only routes it needs) plus field guards where a route mixes
+  metadata with credentials (account `secret`/`credential`; git provider `url`/`token_secret`; automation `deploy`
+  rules, pasted secret values and `delete_secret`), and a `globalController` config writer that passes the security
+  keys on the global layer only. Where "every key" meets an approval or credential boundary it stays the owner's:
+  `gates` and `gate_hooks` (which actions need the owner), the notification destinations and `allow_approvals`
+  (channels carry approve buttons and approve links, decision 66; redirecting them would hand approvals away), adding
+  a git provider or changing its URL or token (pointing a stored admin token at another host would leak it), deploy
+  automations (deploys sit behind the owner's gate), `parallel.*` (decision 57 is not among the extended ones) and
+  the strict keys. New destructive routes for controllers: package GC, MCP import and git provider delete. The
+  devices' project allow-list (task 521: owner only) is now the global controller's too, as the task lists devices.
+  Join and provision tokens need a delivery path that keeps the value out of the controller's transcript: split into
+  VM-437. Project controllers and runs are unchanged.
+
+- **2026-12-02 — Automatic retry after an OOM kill (task VM-322, owner request 2026-12-01).** The master, not the
+  node, decides and starts the retry: it knows every node's per-run max and the requests its runs hold, and the
+  normal start path keeps placement, accounts, lanes and the run log as for any run. The decision is made before the
+  killed run's tasks are released, so a retried run costs its task no attempt; a run that is not retried counts as
+  before (the crash-loop and OOM items catch a loop). The raised limit is a run option stamped on the run
+  (`resources.limit_source: oom_retry`, `oom_retry_of`), never written into the project config; one retry per chain
+  is read from that stamp. Choices the task left open: the retry takes the killed run's first open task (runs work on
+  one task at a time; others go back to ready and `vibem next` gives them out), skips the node's `max_runs` like a
+  manual start (it replaces the killed run's slot), and other nodes are tried by name after the same node. Research
+  runs count as work runs here too.

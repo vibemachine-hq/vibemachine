@@ -184,8 +184,8 @@ export class ArtifactService {
     return data;
   }
 
-  async delete(id: string, actor: string): Promise<void> {
-    const a = this.load(id);
+  async delete(id: string, actor: string, ownProject: string | null = null): Promise<void> {
+    const a = this.load(id, ownProject);
     await this.opts.store.delete(a.store_ref);
     this.repos.artifacts.delete(a.id);
     this.opts.events?.publish({

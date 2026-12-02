@@ -202,6 +202,17 @@ const projectOpt = {
 
 const TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
 const MODES = ['dev', 'test', 'any'] as const;
+const STATUSES = [
+  'backlog',
+  'ready',
+  'in_progress',
+  'review',
+  'verified',
+  'done',
+  'blocked',
+  'waiting',
+  'cancelled',
+] as const;
 
 /** Fields shared by `task add` and `task set`. */
 const taskFieldOptions: Record<string, OptionSpec> = {
@@ -216,6 +227,11 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   parent: { type: 'string', value: '<KEY>', description: 'parent task' },
   'owner-review': { type: 'boolean', description: 'the owner approves after verification' },
   'max-attempts': { type: 'string', value: '<n>', description: 'attempts before the task blocks' },
+  source: {
+    type: 'string',
+    value: '<source>',
+    description: 'owner|controller|agent|test|project:<id>|external:<kind> (owner/controllers; runs keep theirs)',
+  },
 };
 
 /** Body fields from the shared task options (only the given ones). */
@@ -240,6 +256,8 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   if (ctx.flag('no-owner-review')) body.owner_review = false;
   const maxAttempts = intOpt(ctx, 'max-attempts', 1);
   if (maxAttempts !== undefined) body.max_attempts = maxAttempts;
+  const source = ctx.str('source');
+  if (source !== undefined) body.source = source;
   return body;
 }
 
@@ -534,19 +552,36 @@ export const taskCommands: Command[] = [
   },
   {
     path: ['task', 'set'],
-    summary: 'change task fields (lists replace; --milestone/--parent none detaches); status via the actions',
+    summary:
+      'change task fields (lists replace; --milestone/--parent none detaches); owner/controllers also set --status with -m',
     args: [{ name: 'key', required: true }],
     write: true,
     options: {
       title: { type: 'string', value: '<title>', description: 'new title' },
       ...taskFieldOptions,
       'no-owner-review': { type: 'boolean', description: 'no owner approval' },
+      status: {
+        type: 'string',
+        value: `<${STATUSES.join('|')}>`,
+        description: 'owner/controllers: any status; a running run holding the task is steered off it',
+      },
+      message: { type: 'string', short: 'm', value: '<reason>', description: 'why the status is set (≥ 10 chars)' },
+      attempts: { type: 'string', value: '<n>', description: 'owner/controllers: reset or set the attempt count' },
     },
     async run(ctx) {
       const key = ctx.arg('key') as string;
       const project = async () => (await ctx.call('getTask', { params: { id: key } })).project_id;
       const body = await taskFields(ctx, project);
       if (ctx.str('title') !== undefined) body.title = ctx.str('title');
+      const status = oneOf(ctx, 'status', STATUSES);
+      if (status) {
+        const reason = ctx.str('message')?.trim();
+        if (!reason) throw new UsageError('--status needs a reason: -m "<why>"', ctx.command);
+        body.status = status;
+        body.reason = reason;
+      } else if (ctx.str('message') !== undefined) throw new UsageError('-m goes with --status', ctx.command);
+      const attempts = intOpt(ctx, 'attempts', 0);
+      if (attempts !== undefined) body.attempts = attempts;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const t = await ctx.call('updateTask', { params: { id: key }, body: body as never });
       ctx.print(t, () => [taskLine(t)]);

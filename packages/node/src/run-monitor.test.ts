@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { RunPeaks } from './run-peaks.js';
 import { parseProcSnapshot, RunMonitor, type MonitorEngine } from './run-monitor.js';
 
 const RUN = '01KAVJ5Y3M8Q2S7T4W6X9Z0B1C';
@@ -111,6 +112,11 @@ describe('run monitor (task 183)', () => {
       memory_limit_mb: 3072,
       pids: 42,
     });
+    // With the recorded peaks (task VM-441): the run's highest memory so far, at least this sample.
+    const peaks = new RunPeaks();
+    peaks.observe(RUN, 900);
+    const withPeak = new RunMonitor(fakeEngine([procText(500)]), { now: () => t, peaks });
+    expect((await withPeak.snapshot(RUN)).container).toMatchObject({ memory_mb: 500, memory_peak_mb: 900 });
     expect(first.children).toEqual([
       { id: 'bbbbbbbbbbbb', name: 'vibem-test-shop-db', image: 'postgres:16', state: 'running', kind: 'test_stack' },
     ]);

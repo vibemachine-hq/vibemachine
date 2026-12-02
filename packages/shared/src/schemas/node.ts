@@ -181,7 +181,13 @@ export const NodeHeartbeat = named(
      * Per run: live CPU (100 = one core, since the previous measurement; null on the first) and memory without page
      * cache, MB (task 277), measured at most every 30 s.
      */
-    run_stats: z.record(z.string(), z.object({ cpu_pct: z.number().nullable(), memory_mb: z.number() })).optional(),
+    run_stats: z
+      .record(
+        z.string(),
+        // `peak_mb` (task VM-441): the run's highest memory so far; absent from older nodes.
+        z.object({ cpu_pct: z.number().nullable(), memory_mb: z.number(), peak_mb: z.number().optional() }),
+      )
+      .optional(),
     /** Devices discovered on the node (task 518); the master keeps them as `Device`s, not in the stored heartbeat. */
     devices: z.array(DiscoveredDevice).max(200).optional(),
     /** System facts (task VM-133), at most once a minute; older nodes send none. */

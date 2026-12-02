@@ -1,4 +1,5 @@
 import { mountSourceProblem } from './node-mounts.js';
+import { RunPeaks } from './run-peaks.js';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -229,11 +230,13 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
     });
+    // Peak memory per run (task VM-441): the heartbeat's run stats record it, the run's exit reports it.
+    const runPeaks = new RunPeaks();
     const metrics = new MetricsCollector({
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
       dataAccountsDir: `${dataDir.root}/accounts`,
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
-      runStats: io.runStats ?? nodeRunStats(cfg.node_id),
+      runStats: io.runStats ?? nodeRunStats(cfg.node_id, runPeaks),
       runtimes: () => caps.runs.runtimes(),
       // GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an NVIDIA GPU is present.
       devices: io.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),
@@ -251,6 +254,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const caps = nodeCapabilities({
       ...replay,
       dataDir,
+      runPeaks,
       env: io.env,
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       masterUrl: runMasterUrl(cfg),

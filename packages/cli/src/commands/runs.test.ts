@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { Run } from '@vibem/shared';
-import { controlDetail, monitorLines, pauseLines, runState } from './runs.js';
+import { controlDetail, memoryUsed, monitorLines, pauseLines, runState } from './runs.js';
+
+describe('vibem run show memory (task VM-441)', () => {
+  const limits = { cpus: 2, memory_mb: 4096, pids: 1024, disk_gb: 20 };
+  it('peak of the limit after the run, killed for memory, a dash from older nodes, nothing while it runs', () => {
+    const ended = { ended_at: '2026-12-02T08:00:00.000Z', resources: { limits, requests: limits } };
+    expect(memoryUsed({ ...ended, resources_used: { peak_memory_mb: 3900.4, limit_mb: 4096, oom: false } })).toBe(
+      'peak 3900 MB of 4096 MB',
+    );
+    expect(memoryUsed({ ...ended, resources_used: { peak_memory_mb: 4096, limit_mb: 4096, oom: true } })).toBe(
+      'peak 4096 MB of 4096 MB (killed for memory)',
+    );
+    expect(memoryUsed({ ...ended, resources_used: null })).toBe('peak — of 4096 MB');
+    expect(memoryUsed({ ...ended, ended_at: null, resources_used: null })).toBeUndefined();
+  });
+});
 
 describe('vibem run top (task 183)', () => {
   it('prints header, agent, processes with background marks, ports with previews and children', () => {
@@ -11,7 +26,15 @@ describe('vibem run top (task 183)', () => {
         node_name: 'pi',
         status: 'running',
         collected_at: '2026-11-25T12:01:00.000Z',
-        container: { id: 'a', name: 'vibem-run-r1', state: 'running', memory_mb: 300, memory_limit_mb: 1024, pids: 9 },
+        container: {
+          id: 'a',
+          name: 'vibem-run-r1',
+          state: 'running',
+          memory_mb: 300,
+          memory_limit_mb: 1024,
+          memory_peak_mb: 700,
+          pids: 9,
+        },
         processes: [
           {
             pid: 7,
@@ -50,7 +73,7 @@ describe('vibem run top (task 183)', () => {
       Date.parse('2026-11-25T12:01:00.000Z'),
     );
     expect(lines).toEqual([
-      'run R1 on pi  running  container running, 300/1024 MB, 9 pids',
+      'run R1 on pi  running  container running, 300/1024 MB (peak 700 MB), 9 pids',
       'agent: last tool Bash (10s ago), 2 subagent calls',
       'PID     PPID    CPU%   RSS MB  TIME     CMD',
       '7       1       12.5   200     1h02m    claude -p',

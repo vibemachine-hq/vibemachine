@@ -33,6 +33,7 @@ import type {
   AccountNodeState,
   RunControlState,
   RunResources,
+  RunResourcesUsed,
   GpuInfo,
   GpuShare,
   RunStamps,
@@ -374,6 +375,8 @@ export const runs = sqliteTable(
     resources: json<RunResources>('resources'),
     /** Manual control state (SPEC §17.29, task 184); null = never controlled. */
     control: json<RunControlState>('control'),
+    /** Peak memory, limit and OOM from the node's `run.exit` (task VM-441); null while running and from older nodes. */
+    resources_used: json<RunResourcesUsed>('resources_used'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

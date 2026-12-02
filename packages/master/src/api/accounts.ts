@@ -5,6 +5,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { actorOf } from './actor.js';
+import { ownerOnlyFields } from './owner-only.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -69,9 +70,11 @@ export function registerAccountRoutes(
   );
   registerRoute(api, routes.createAccount, deps, ({ body, principal }) => service.create(body, actorOf(principal)));
   registerRoute(api, routes.getAccount, deps, ({ params }) => service.load(params.id));
-  registerRoute(api, routes.updateAccount, deps, ({ params, body, principal, expectVersion }) =>
-    service.update(expectVersion(service.load(params.id)), body, actorOf(principal)),
-  );
+  registerRoute(api, routes.updateAccount, deps, ({ params, body, principal, expectVersion }) => {
+    // The global controller edits an account's metadata (task VM-346); its credential stays the owner's.
+    if (principal?.grant.kind !== 'owner') ownerOnlyFields(body, ['secret', 'credential']);
+    return service.update(expectVersion(service.load(params.id)), body, actorOf(principal));
+  });
   registerRoute(api, routes.deleteAccount, deps, ({ params, principal, expectVersion }) => {
     service.delete(expectVersion(service.load(params.id)), actorOf(principal));
     return { ok: true as const };

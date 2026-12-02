@@ -84,6 +84,7 @@ describe('defaults', () => {
     expect(c.resources).toEqual({
       limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }, // null = node per-run max (VM-130)
       requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
+      oom_retry: 'on',
     });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
     expect(c.tools).toEqual({
@@ -117,14 +118,22 @@ describe('defaults', () => {
       'list_pause_points',
       'create_pause_point',
       'delete_pause_point',
+      'list_task_attachments',
+      'delete_artifact',
     ]);
     // Lanes are per project (task 474): the global controller keeps decision 61's set, plus the self-test (VM-30); it
-    // has the pause point tools through its `projects` group (VM-175).
+    // has the pause point tools through its `projects` group (VM-175). Both remove task artifacts (VM-344).
+    const artifactTools = ['list_task_attachments', 'delete_artifact'];
     expect(c.vibem_mcp.tools.global_controller).toEqual([
-      ...c.vibem_mcp.tools.controller.filter((g) => g !== 'lanes' && !g.includes('pause_point')),
+      ...c.vibem_mcp.tools.controller.filter(
+        (g) => g !== 'lanes' && !g.includes('pause_point') && !artifactTools.includes(g),
+      ),
       'projects',
       'nodes',
       'doctor',
+      'automations',
+      'accounts',
+      ...artifactTools,
     ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox', 'push_run']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
@@ -217,6 +226,7 @@ describe('resolveConfig layering and provenance', () => {
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20, gpu: null },
       requests: DEFAULT_CONFIG.resources.requests,
+      oom_retry: 'on',
     });
     expect(config.gates).toEqual(['deploy']);
     expect(config.modes.test).toEqual(DEFAULT_CONFIG.modes.test);

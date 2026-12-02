@@ -46,6 +46,8 @@ describe('vibem-mcp in sessions (task 350)', () => {
         'list_pause_points',
         'create_pause_point',
         'delete_pause_point',
+        'list_task_attachments',
+        'delete_artifact',
       ],
       'controller',
     );
@@ -57,8 +59,9 @@ describe('vibem-mcp in sessions (task 350)', () => {
     // get_run_activity (VM-240: is a run waiting for a wake-up or background task, ≈ 75), cancel_task's duplicate_of
     // (VM-243, its own TaskCancelBody so the other task actions stay as they were), the run inputs tools (VM-172,
     // ≈ 14.1k), the three pause point tools (VM-175, ≈ 400) and a task's GPU requirement (`requirements.gpu` in the
-    // task tools, VM-271, ≈ 150).
-    expect(lean).toBeLessThan(14_900);
+    // task tools, VM-271, ≈ 150), status/reason/source/attempts in update_task and bulk_tasks (VM-344, ≈ 175) and the
+    // artifact removal tools list_task_attachments + delete_artifact (VM-344, ≈ 540).
+    expect(lean).toBeLessThan(15_700);
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).

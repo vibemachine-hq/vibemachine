@@ -15,13 +15,16 @@ import { Card, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
+import { OomRetryPills } from './OomRetry.js';
 import { useRunActivity, WaitingChip } from '../../ui/activity.js';
 import { useNodeList } from '../NodesPage.js';
 import {
   activeTestSessions,
   LIST_MODES,
+  oomRetries,
   parseRunFilter,
   runDuration,
+  peakMemoryText,
   runListQuery,
   runsListKey,
   shortRun,
@@ -87,6 +90,7 @@ export function RunsPage({ project }: { project: Project }) {
     setParams(next, { replace: true });
   };
   const runs = q.data?.pages.flatMap((p) => p.items) ?? [];
+  const retries = oomRetries(runs);
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   const filtered = filter.group !== 'all' || filter.mode !== null;
   // Parallel test sessions (task VM-333) read as one group above the list.
@@ -165,7 +169,7 @@ export function RunsPage({ project }: { project: Project }) {
                 </thead>
                 <tbody className="divide-y divide-bd">
                   {runs.map((r) => (
-                    <RunRow key={r.id} run={r} href={`${base}/${r.id}`} names={names} />
+                    <RunRow key={r.id} run={r} href={`${base}/${r.id}`} names={names} retry={retries.get(r.id)} />
                   ))}
                 </tbody>
               </table>
@@ -173,7 +177,7 @@ export function RunsPage({ project }: { project: Project }) {
           </Card>
           <ul className="flex flex-col gap-2 md:hidden">
             {runs.map((r) => (
-              <RunCard key={r.id} run={r} href={`${base}/${r.id}`} names={names} />
+              <RunCard key={r.id} run={r} href={`${base}/${r.id}`} names={names} retry={retries.get(r.id)} />
             ))}
           </ul>
           {q.hasNextPage ? (
@@ -189,7 +193,7 @@ export function RunsPage({ project }: { project: Project }) {
   );
 }
 
-function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames }) {
+function RunRow({ run, href, names, retry }: { run: Run; href: string; names: RunNames; retry?: Run | undefined }) {
   const [why, setWhy] = useState(false);
   return (
     <>
@@ -209,6 +213,7 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
             <StatusPill status={run.status} />
             {run.takeover ? <StatusPill status="takeover" /> : null}
             <RunPlacePills run={run} />
+            <OomRetryPills run={run} retry={retry} />
             <RunWaiting run={run} />
             {run.status === 'failed' ? (
               <button
@@ -233,7 +238,9 @@ function RunRow({ run, href, names }: { run: Run; href: string; names: RunNames 
         <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
           {run.task_ids.length || '–'}
         </td>
-        <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2">{runDuration(run) ?? '–'}</td>
+        <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={peakMemoryText(run) ?? undefined}>
+          {runDuration(run) ?? '–'}
+        </td>
         <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
           {`${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
         </td>
@@ -269,7 +276,7 @@ function RunWaiting({ run }: { run: Run }) {
   return <WaitingChip activity={activity} />;
 }
 
-function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames }) {
+function RunCard({ run, href, names, retry }: { run: Run; href: string; names: RunNames; retry?: Run | undefined }) {
   const dur = runDuration(run);
   return (
     <li>
@@ -279,6 +286,7 @@ function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames
           <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
           <StatusPill status={run.status} />
           <RunPlacePills run={run} />
+          <OomRetryPills run={run} retry={retry} />
           <RunWaiting run={run} />
           <span className="ml-auto text-[12px] text-tx3">
             {run.started_at ? ago(run.started_at) : `queued ${ago(run.created_at)}`}
@@ -290,6 +298,7 @@ function RunCard({ run, href, names }: { run: Run; href: string; names: RunNames
         <span className="flex gap-3 font-mono text-[11px] text-tx3">
           {dur ? <span>{dur}</span> : null}
           {run.task_ids.length ? <span>{taskCountLabel(run)}</span> : null}
+          {peakMemoryText(run) ? <span>{peakMemoryText(run)}</span> : null}
           <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>
           {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
           {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}

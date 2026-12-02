@@ -391,6 +391,14 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
 - `attempts >= max_attempts` → `blocked` + inbox item with the diagnosis.
 - The owner or a controller moves a `ready` task back to `backlog` with `unready` (task 542; on the board: drag it
   below the To do column's backlog divider); runs cannot.
+- **Free edits by the owner and controllers** (task VM-344, owner 2026-12-02): besides the actions they may set any
+  status directly (`PATCH /tasks/:id {status, reason}`, any transition, a reason of ≥ 10 characters) and every field,
+  incl. `source` (`owner` for relayed owner requests), `attempts` and `max_attempts`. The status bookkeeping follows the
+  target (timestamps, `waiting_on`, `blocked`/`approval` inbox items, request waiters, parent settling); the change is
+  recorded in the task history and Activity as "controller set status X → Y: <reason>". A run holding the task is
+  never orphaned: a running one is steered off it (or told to check it, when set to `in_progress`), one that has not
+  started yet loses it from its `task_ids`. Runs keep the action rules above. Deleting a task stays unconfirmed
+  (decision 2026-11-27); cancelling needs no approval.
 - Links: task ↔ runs, task ↔ commits (per repo), task ↔ inbox items, task ↔ memory entries.
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
   task 532 — the dependency's run branch is already merged, so work goes on and one test run verifies both; merge
@@ -638,7 +646,19 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   for a non-zero exit; task 368) → run `failed`, reason `oom: …` — unless the agent finished anyway: a container that
   exits 0 with an ok result after an earlier OOM kill (a build or test child killed while the agent went on) ends
   `succeeded` and is merged, `exit.oom` stays true, the reason says a process was killed for memory and the run log's
-  end step warns (task VM-313). Still open: the node's
+  end step warns (task VM-313).
+  **Automatic retry after an OOM kill** (task VM-322, owner 2026-12-01; config `resources.oom_retry` `on` (default) |
+  `off`, project override): a dev/test/merge/research run that ends `failed` with reason `oom…` starts again once —
+  same mode, its first open task, handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
+  goes to: the same node when its per-run max is above the old limit and its free allocatable memory (allocatable −
+  requests of its queued/starting/running runs) covers the new limit, else the first other ready node that fits (by
+  name). The retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`; the project setting is not changed.
+  A retried run's tasks keep their `attempts` (the limit failed, not the work). No retry when the setting is off, the
+  run was itself such a retry (one per chain), or no node can give more (e.g. `resources.limits.memory_mb: null` =
+  already at the node max and no bigger node); the OOM health item then says why, and otherwise mentions the retry
+  and its limits. Event `run.oom_retry {run_id, retry_run_id, old_limit_mb, new_limit_mb, node}`; `run.ended` of the
+  killed run carries `oom_retry {retry, node?, old_limit_mb, new_limit_mb? | reason}`. The runs list and run page show
+  "OOM retry" on the retry and "retried after OOM" on the killed run, linked to each other. Still open: the node's
   summed requests and live usage per run in the API/heartbeat (task 277).
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,
   `--memory-swap` = limit (no swap), OOM-kill reported as run failure reason `oom`. **PIDs**: `--pids-limit`.
@@ -677,6 +697,15 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   run container in the heartbeat (`run_stats`, Docker one-shot stats at most every 30 s; CPU 100 = one core, memory
   without page cache) next to `run_disk_mb`; `GET /nodes[/:id]` adds `runs_resources` (summed requests of the
   queued/starting/running runs against `allocatable`, per run requests, limits and usage) (task 277).
+- **Peak memory per run** (task VM-441, owner 2026-12-01: limits from data): each run-stats measurement also reads the
+  container cgroup's high-water mark (`memory.peak` of cgroup v2 under `system.slice/docker-<id>.scope` or
+  `docker/<id>`, v1 `memory.max_usage_in_bytes`) when the node can see it, else keeps the highest sample; the heartbeat's
+  `run_stats` carries `peak_mb`, `vibem run top` shows it, and `run.exit` reports `peak_memory_mb` (the limit for a
+  run killed for memory) and `limit_mb`. The master stores `run.resources_used {peak_memory_mb, limit_mb, oom}` (null
+  from older nodes and while the run is active; peak null = not measured, e.g. a run shorter than one sample on a node
+  without cgroup access, or a host run — the unit's cgroup is not sampled yet). Shown on the run page ("peak memory
+  3.9 GB of 4 GB"), in the runs list (tooltip on the duration; phone cards) and `vibem run show`. Per-project
+  p50/p95 stats and suggested limits: VM-442.
 
 #### 4.7.2 Node mounts and env (task VM-135, owner 2026-11-29)
 Per node, host paths and env vars passed into runs automatically. Node fields `mounts[]` and `env[]` (`GET /nodes/:id`).
@@ -880,7 +909,7 @@ network:                         # §17.26 run network policy: full | allowlist 
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31)
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
-vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller: [tasks, milestones, inbox, memory, search, config, runs, prompts, lanes, list_pause_points, create_pause_point, delete_pause_point], chat: [tasks, milestones, inbox, memory, search, config, runs, prompts], global_controller: [chat's + projects, nodes] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350, decision 61)
+vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller: [tasks, milestones, inbox, memory, search, config, runs, prompts, lanes, list_pause_points, create_pause_point, delete_pause_point, list_task_attachments, delete_artifact], chat: [tasks, milestones, inbox, memory, search, config, runs, prompts], global_controller: [chat's + projects, nodes, doctor, automations, accounts, list_task_attachments, delete_artifact] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350, decision 61)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
@@ -1355,6 +1384,18 @@ event's `data.placement`.
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58),
   environments (their actions run scripts on the master) and deleting a project (65). Coverage matrix:
   `packages/master/test/controller-settings.test.ts`.
+  **Global controller standing rights** (task VM-346, owner 2026-12-02; extends decisions 51, 60, 61): the global
+  controller manages nodes (every field and setting, devices, mounts, env with secret names, tools and the tool
+  catalog, packages, updates; destructive node calls through the confirmation above) and server settings (the global
+  config layer incl. the security keys, global prompts, MCP catalog, skills, account metadata, git provider name/
+  owner/default/test/delete, preview settings, automations without deploy rules or pasted secret values) without a
+  switch. Still the owner's: secret and credential values, tokens, logins, the danger switches and `controllers.*`,
+  `parallel.*` (decision 57), approvals and where they are answered (`gates`, `gate_hooks`, notification
+  destinations, `allow_approvals`), `host_root_setup`, `full_access`, a node's `runtime.allow_full_access`, adding a
+  git provider or changing its URL/token, join and provision tokens (VM-437). Every change is audited with the actor
+  `controller:global`. API tests: `packages/master/test/global-controller-rights.test.ts`. Tasks are fully the controller's (task VM-344, §4.3 "Free
+  edits"): any status with a reason, every field incl. `source: owner`, and removing or replacing the artifacts and
+  attachments of tasks in its project (`DELETE /artifacts/:id`; MCP `list_task_attachments`, `delete_artifact`).
 - **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
   owner's switch is on (password, auto-revert like the others) for a controller — its project's effective config, or
   the global config for the global controller — the controller also passes owner-only API routes and the opened inline

@@ -163,6 +163,18 @@ describe('vibem task', () => {
     expect(stale.err.join('\n')).toMatch(/version_conflict[\s\S]*current version: \d+/);
 
     expect((await vibem(['task', 'set', k1])).code).toBe(2);
+    // Status with a reason, source and attempts (task VM-344).
+    expect((await vibem(['task', 'set', k1, '--status', 'done'])).code).toBe(2);
+    expect((await vibem(['task', 'set', k1, '-m', 'a reason alone'])).code).toBe(2);
+    expect((await vibem(['task', 'set', k1, '--status', 'finished', '-m', 'not a status at all'])).code).toBe(2);
+    const moved = await vibem(
+      ['task', 'set', k1, '--status', 'review', '-m', 'the owner checked it by hand', '--source', 'controller'],
+      { env },
+    );
+    expect(moved.code, moved.err.join('\n')).toBe(0);
+    const after = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
+    expect(after).toMatchObject({ status: 'review', source: 'controller' });
+    expect((await vibem(['task', 'set', k1, '--attempts', '0', '--source', 'owner'])).code).toBe(0);
     expect((await vibem(['task', 'show'])).code).toBe(2);
     expect((await vibem(['task', 'ls'])).code).toBe(2); // no project
     expect((await vibem(['task', 'add', 'x', '--type', 'epic'], { env })).code).toBe(2);

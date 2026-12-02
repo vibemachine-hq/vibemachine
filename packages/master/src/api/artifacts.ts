@@ -132,7 +132,8 @@ export async function registerArtifactRoutes(
     return reply.send(data) as never;
   });
   registerRoute(api, routes.deleteArtifact, deps, async ({ params, principal }) => {
-    await artifacts.delete(params.id, actorOf(principal));
+    // Controllers remove (and so replace) artifacts of their own project only (task VM-344); others get a 404.
+    await artifacts.delete(params.id, actorOf(principal), own(principal?.grant));
     return { ok: true as const };
   });
 }

@@ -180,3 +180,34 @@ export function activeTestSessions(runs: readonly Pick<Run, 'mode' | 'status'>[]
   const active: readonly string[] = STATUS_GROUPS.find((g) => g.key === 'active')!.statuses;
   return runs.filter((r) => r.mode === 'test' && active.includes(r.status)).length;
 }
+
+/**
+ * Automatic OOM retries (task VM-322): the killed run's id → the run that retried it with a raised memory limit,
+ * from the runs at hand (a retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`).
+ */
+export function oomRetries<R extends Pick<Run, 'id' | 'resources'>>(runs: readonly R[]): Map<string, R> {
+  const out = new Map<string, R>();
+  for (const r of runs) {
+    const of = r.resources?.limit_source === 'oom_retry' ? r.resources.oom_retry_of : undefined;
+    if (of) out.set(of, r);
+  }
+  return out;
+}
+
+/** `900 MB`, `3.9 GB` (task VM-441). */
+export function memoryText(mb: number): string {
+  return mb < 1024 ? `${Math.round(mb)} MB` : `${(Math.round((mb / 1024) * 10) / 10).toString()} GB`;
+}
+
+/**
+ * "peak 3.9 GB of 4 GB" for an ended run (task VM-441): its node's measurement against its limit; "peak — of 4 GB"
+ * when the node did not measure it (older nodes); null while it runs or without a known limit.
+ */
+export function peakMemoryText(run: Pick<Run, 'status' | 'resources' | 'resources_used'>): string | null {
+  if (LIVE_STATUSES.has(run.status)) return null;
+  const used = run.resources_used ?? null;
+  const limit = used?.limit_mb ?? run.resources?.limits.memory_mb ?? null;
+  const peak = used?.peak_memory_mb ?? null;
+  if (peak === null && limit === null) return null;
+  return `peak ${peak === null ? '—' : memoryText(peak)}${limit === null ? '' : ` of ${memoryText(limit)}`}`;
+}

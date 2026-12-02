@@ -303,7 +303,7 @@ describe('git providers API (task 411)', () => {
       ...(payload !== undefined ? { payload: payload as never } : {}),
     });
 
-  it('owner adds a Gitea and makes it the default; controllers read but cannot manage or pick providers', async () => {
+  it('owner adds a Gitea; the global controller picks the default, renames, tests and deletes, never URL or token (VM-346)', async () => {
     const list = (await api('GET', '/git/providers', 'ctl')).json().items as GitProviderEntry[];
     expect(list.map((p) => p.name)).toEqual(['none', 'builtin']);
     expect(list.find((p) => p.is_default)?.name).toBe('builtin');
@@ -311,9 +311,16 @@ describe('git providers API (task 411)', () => {
     expect((await api('POST', '/git/providers', 'ctl', body)).statusCode).toBe(403);
     const added = await api('POST', '/git/providers', 'owner', body);
     expect(added.statusCode, added.body).toBe(201);
-    expect((await api('POST', '/git/providers/gitea-home/default', 'ctl')).statusCode).toBe(403);
-    const def = await api('POST', '/git/providers/gitea-home/default', 'owner');
+    const def = await api('POST', '/git/providers/gitea-home/default', 'ctl');
+    expect(def.statusCode, def.body).toBe(200);
     expect(def.json()).toMatchObject({ name: 'gitea-home', is_default: true });
+    // Where the admin token goes stays the owner's: no URL or secret changes, no secret deletion.
+    for (const patch of [{ url: 'http://elsewhere.example.com' }, { token_secret: 'OTHER' }]) {
+      expect((await api('PATCH', '/git/providers/gitea-home', 'ctl', patch)).statusCode).toBe(403);
+    }
+    const owned = await api('PATCH', '/git/providers/gitea-home', 'ctl', { owner: 'team' });
+    expect(owned.statusCode, owned.body).toBe(200);
+    expect(db.repos.events.list({}).find((e) => e.actor === 'controller:global')).toBeDefined();
     expect((await api('GET', '/git/provider', 'owner')).json().kind).toBe('gitea');
     // A controller creating a project cannot choose the provider.
     expect((await api('POST', '/projects', 'ctl', { name: 'X', git_provider: 'builtin' })).statusCode).toBe(403);
@@ -323,6 +330,11 @@ describe('git providers API (task 411)', () => {
     expect(p.json().git_provider).toBe('builtin');
     expect((await api('DELETE', '/git/providers/gitea-home', 'owner')).statusCode).toBe(409); // the default
     await api('POST', '/git/providers/builtin/default', 'owner');
+    // The global controller's delete is destructive: the owner confirms it first (task 147); even then the handler
+    // refuses `delete_secret` from a controller.
+    const asked = await api('DELETE', '/git/providers/gitea-home', 'ctl');
+    expect(asked.statusCode, asked.body).toBe(409);
+    expect(asked.json().error.code).toBe('confirmation_required');
     expect((await api('DELETE', '/git/providers/gitea-home', 'owner')).statusCode).toBe(200);
     expect((await api('DELETE', '/git/providers/builtin', 'owner')).statusCode).toBe(409);
   });

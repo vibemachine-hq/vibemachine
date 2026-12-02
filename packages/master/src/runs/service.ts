@@ -37,6 +37,7 @@ import {
   refreshThreshold,
   ownerTimeZone,
 } from '@vibem/shared';
+import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
 import type { AccountService } from '../accounts/index.js';
@@ -355,6 +356,8 @@ export class RunService {
        * reserves; capped at the limits, which stay as configured.
        */
       requests?: Partial<RunResources['requests']>;
+      /** The automatic retry of a run killed for memory (task VM-322): its raised memory limit, stamped on the run. */
+      oomRetry?: { of: string; memoryMb: number };
     } = {},
   ): Promise<Run> {
     const nodeCaps = opts.nodeCaps === true;
@@ -436,7 +439,10 @@ export class RunService {
         { reason: 'repo_unresolved_ref', repos: unresolved.map((x) => x.name) },
       );
     }
-    const configured = runResources(config);
+    const fromConfig = runResources(config);
+    const configured: WantedResources = opts.oomRetry
+      ? { ...fromConfig, limits: { ...fromConfig.limits, memory_mb: opts.oomRetry.memoryMb } }
+      : fromConfig;
     const wantedResources: WantedResources = opts.requests
       ? {
           limits: configured.limits,
@@ -568,7 +574,11 @@ export class RunService {
         as_root: asRoot,
         full_access: fullAccess,
         runtime,
-        resources: gpu ? { ...resources, gpu } : resources,
+        resources: {
+          ...resources,
+          ...(gpu ? { gpu } : {}),
+          ...(opts.oomRetry ? { limit_source: 'oom_retry' as const, oom_retry_of: opts.oomRetry.of } : {}),
+        },
         // Version stamps known at creation (SPEC §17.7); the dispatcher adds the prompt, the node image and CLI.
         stamps: {
           vibem_version: VERSION,
@@ -1469,7 +1479,11 @@ export class RunService {
     if (lost && pending && status === 'failed' && (run.mode === 'controller' || run.mode === 'chat') && !run.takeover) {
       return this.continueLost(run, pending, actor);
     }
-    const ended = this.endRecord(run, status, reason, actor);
+    // A work run killed for its memory limit starts again with more (task VM-322): decided before its tasks are
+    // released, so a retried run's tasks keep their attempts.
+    const oomPlan = this.oomRetryPlan({ ...run, status, reason });
+    const ended = this.endRecord(run, status, reason, actor, oomPlan);
+    if (oomPlan?.retry) void this.startOomRetry(ended, oomPlan);
     // A run that never got past setup keeps the hint on the step that failed (task VM-54).
     this.opts.runLog?.record(run.id, {
       step: 'end',
@@ -1569,7 +1583,82 @@ export class RunService {
     return ended;
   }
 
-  private endRecord(run: Run, status: Run['status'], reason: string, actor: string): Run {
+  /** Whether and where a run that ends now is retried after an OOM kill (task VM-322); null when it is no OOM kill. */
+  private oomRetryPlan(run: Run): OomRetryPlan | null {
+    if (!isOomFailure(run)) return null;
+    try {
+      const project = this.projectOf(run);
+      const setting = this.config(project).resources.oom_retry;
+      const active = (nodeId: string) =>
+        (['queued', 'starting', 'running'] as const).flatMap((s) =>
+          this.opts.repos.runs.list({ node_id: nodeId, status: s }),
+        );
+      return planOomRetry(run, setting, this.opts.repos.nodes.list(), active);
+    } catch (err) {
+      this.opts.log?.('OOM retry not planned', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  }
+
+  /** Starts the planned retry: same mode and open task, the raised limit, on the planned node; `run.oom_retry`. */
+  private async startOomRetry(run: Run, plan: Extract<OomRetryPlan, { retry: true }>): Promise<Run | null> {
+    try {
+      const project = this.projectOf(run);
+      const open = run.task_ids
+        .map((id) => this.opts.repos.tasks.get(id))
+        .find((t) => t && t.status !== 'done' && t.status !== 'cancelled');
+      const retry = await this.start(
+        project,
+        {
+          mode: run.mode as ScheduledMode,
+          node: plan.node.id,
+          ...(open ? { task: open.id } : {}),
+        },
+        'system',
+        { oomRetry: { of: run.id, memoryMb: plan.newLimitMb } },
+      );
+      this.opts.events?.publish({
+        type: 'run.oom_retry',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        node_id: plan.node.id,
+        summary:
+          `${runLabel(run)} was killed for memory at ${plan.oldLimitMb} MB: retried as ${retry.id} with ` +
+          `${plan.newLimitMb} MB on ${plan.node.name}`,
+        data: {
+          run_id: run.id,
+          retry_run_id: retry.id,
+          old_limit_mb: plan.oldLimitMb,
+          new_limit_mb: plan.newLimitMb,
+          node: plan.node.name,
+        },
+      });
+      this.opts.runLog?.record(retry.id, {
+        step: 'queued',
+        state: 'info',
+        detail: `automatic retry of ${run.id} (killed for memory at ${plan.oldLimitMb} MB) with ${plan.newLimitMb} MB`,
+      });
+      return retry;
+    } catch (err) {
+      this.opts.log?.('OOM retry could not start', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+  }
+
+  private endRecord(
+    run: Run,
+    status: Run['status'],
+    reason: string,
+    actor: string,
+    oomPlan: OomRetryPlan | null = null,
+  ): Run {
     // Messages the session never got (task VM-172): dropped with it.
     const held = this.queuedInput.get(run.id);
     this.queuedInput.delete(run.id);
@@ -1587,6 +1676,8 @@ export class RunService {
         ended,
         reason,
         actor,
+        // The limit, not the work, failed it: a retried run costs its tasks no attempt (task VM-322).
+        oomPlan?.retry ? { countAttempts: false } : {},
       );
       this.opts.events?.publish({
         type: 'run.ended',
@@ -1595,7 +1686,22 @@ export class RunService {
         run_id: run.id,
         ...(run.node_id ? { node_id: run.node_id } : {}),
         summary: `run ${status}: ${reason}`,
-        data: { run: ended, reason } as unknown as JsonObject,
+        data: {
+          run: ended,
+          reason,
+          ...(oomPlan
+            ? {
+                oom_retry: oomPlan.retry
+                  ? {
+                      retry: true,
+                      node: oomPlan.node.name,
+                      old_limit_mb: oomPlan.oldLimitMb,
+                      new_limit_mb: oomPlan.newLimitMb,
+                    }
+                  : { retry: false, reason: oomPlan.reason, old_limit_mb: oomPlan.oldLimitMb },
+              }
+            : {}),
+        } as unknown as JsonObject,
       });
       return ended;
     });

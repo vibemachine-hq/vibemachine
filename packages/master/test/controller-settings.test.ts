@@ -65,16 +65,12 @@ const MATRIX: Record<string, { controller: string[]; global: string[] }> = {
 /** Settings the UI edits that stay owner-only, with the decision that says so. */
 const OWNER_ONLY: Record<string, string> = {
   create_account: 'task 427',
-  update_account: 'task 427',
   delete_account: 'task 427',
   login_account: 'task 427',
-  create_automation: 'decision 60',
-  patch_automation: 'decision 60',
-  delete_automation: 'decision 60',
+  // VM-346: the global controller edits account metadata, automations (no deploys, no secret values) and git providers
+  // (no URL/token changes); adding a provider binds a credential to a URL and stays the owner's.
+  create_automation_from_template: 'decision 60 (its templates deploy)',
   add_git_provider: 'decision 59',
-  patch_git_provider: 'decision 59',
-  delete_git_provider: 'decision 59',
-  set_default_git_provider: 'decision 59',
   accept_known_host: 'decision 58 (repo credentials)',
   delete_known_host: 'decision 58 (repo credentials)',
   rotate_deploy_key: 'decision 58 (repo credentials)',
@@ -118,8 +114,11 @@ describe('controller settings coverage (task 147)', () => {
         'archiveProject',
         'cleanupRegistry',
         'createMcp',
+        'deleteGitProvider',
         'deleteMcp',
         'deleteNode',
+        'gcPackages',
+        'importMcp',
         'deleteRepo',
         'nodeDiskGc',
         'patchMcp',

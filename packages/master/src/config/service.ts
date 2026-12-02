@@ -129,7 +129,27 @@ interface DangerChange {
 /** Who writes a config patch; internal callers (setup, deploy) act as the owner. */
 export interface ConfigWriter {
   owner: boolean;
+  /**
+   * The global controller writing the global layer (task VM-346, owner 2026-12-02): it passes the security keys
+   * without a switch, except those {@link GLOBAL_CONTROLLER_KEPT} keeps for the owner; the strict keys stay closed.
+   */
+  globalController?: boolean;
 }
+
+/**
+ * Security keys the global controller's standing rights leave to the owner (task VM-346): which actions need the
+ * owner's approval and where approvals are answered (decision 51; channels carry approve buttons, decision 66), and
+ * where channel credentials and approve links go (the ntfy/Telegram destinations and secrets, the UI URL in links).
+ */
+const GLOBAL_CONTROLLER_KEPT = [
+  'gates',
+  'gate_hooks',
+  'notifications.allow_approvals',
+  'notifications.allow_approvals_channels',
+  'notifications.ntfy',
+  'notifications.telegram',
+  'notifications.ui_url',
+] as const;
 
 type Layers = { global: ConfigOverrides; project?: ConfigOverrides };
 
@@ -189,6 +209,11 @@ function checkOwnerOnly(
   const opened = paths.filter((p) => underAny(p, ALLOW_ALL_PATHS));
   const guarded = [...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS))];
   if (paths.some((p) => underAny(p, ['prompt_builder']))) guarded.push(...liftedRuntimeForbids(before, after));
+  if (writer.globalController) {
+    // Standing rights (task VM-346): only the approval keys stay guarded; switches still widen them as before.
+    const kept = guarded.filter((p) => underAny(p, GLOBAL_CONTROLLER_KEPT));
+    guarded.splice(0, guarded.length, ...kept);
+  }
   const denied = [...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))), ...(security || all ? [] : guarded)];
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {

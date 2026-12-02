@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { activeTestSessions, canSteer, canStop, parseRunFilter, runDuration, runListQuery, shortRun } from './model.js';
+import {
+  activeTestSessions,
+  canSteer,
+  canStop,
+  oomRetries,
+  peakMemoryText,
+  parseRunFilter,
+  runDuration,
+  runListQuery,
+  shortRun,
+} from './model.js';
 
 describe('runs list model (task 66)', () => {
   it('parses filters from the URL, ignoring unknown values', () => {
@@ -43,5 +53,33 @@ describe('runs list model (task 66)', () => {
       activeTestSessions([r('test', 'running'), r('test', 'queued'), r('test', 'succeeded'), r('dev', 'running')]),
     ).toBe(2);
     expect(activeTestSessions([])).toBe(0);
+  });
+});
+
+describe('oomRetries (task VM-322)', () => {
+  it('maps a run killed for memory to the run that retried it', () => {
+    const limits = { cpus: 2, memory_mb: 6144, pids: 1024, disk_gb: 20 };
+    const retry = {
+      id: 'R2',
+      resources: { limits, requests: limits, limit_source: 'oom_retry' as const, oom_retry_of: 'R1' },
+    };
+    const plain = { id: 'R3', resources: { limits, requests: limits } };
+    const map = oomRetries([retry, plain, { id: 'R1', resources: null }]);
+    expect([...map.entries()]).toEqual([['R1', retry]]);
+  });
+});
+
+describe('peakMemoryText (task VM-441)', () => {
+  const limits = { cpus: 2, memory_mb: 4096, pids: 1024, disk_gb: 20 };
+  const resources = { limits, requests: limits };
+  it('peak of the limit after the run; a dash from older nodes; nothing while it runs', () => {
+    const used = { peak_memory_mb: 3993.6, limit_mb: 4096, oom: false };
+    expect(peakMemoryText({ status: 'succeeded', resources, resources_used: used })).toBe('peak 3.9 GB of 4 GB');
+    expect(peakMemoryText({ status: 'failed', resources, resources_used: { ...used, peak_memory_mb: 900 } })).toBe(
+      'peak 900 MB of 4 GB',
+    );
+    expect(peakMemoryText({ status: 'succeeded', resources, resources_used: null })).toBe('peak — of 4 GB');
+    expect(peakMemoryText({ status: 'running', resources, resources_used: null })).toBeNull();
+    expect(peakMemoryText({ status: 'succeeded', resources: null, resources_used: null })).toBeNull();
   });
 });

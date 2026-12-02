@@ -977,6 +977,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'GB',
       nullLabel: 'same as the limit',
     },
+    'resources.oom_retry': {
+      label: 'Retry runs killed for memory',
+      description:
+        'A dev, test or merge run killed for its memory limit starts again once with 1.5× the limit (at most the ' +
+        'node’s per-run max) when a node has room; the task keeps its attempts. The project setting is not changed: ' +
+        'raise the memory limit when it keeps happening.',
+      control: sel(['on', 'off']),
+    },
     'placement.*.require': {
       label: 'Required node labels ({1} runs)',
       description:

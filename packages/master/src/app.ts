@@ -2193,6 +2193,20 @@ export async function buildApp({
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
           taskSettled: (projectId, actor) => lanes.refresh(projectId, actor),
           laneScope,
+          // A status set by the owner or a controller steers the running run holding the task (task VM-344); after
+          // the transaction, never failing the change.
+          ...(runService
+            ? {
+                steerRun: (runId: string, text: string) =>
+                  setImmediate(() => {
+                    const run = db.repos.runs.get(runId);
+                    if (!run) return;
+                    runService
+                      .steer(run, text, 'system')
+                      .catch((err: unknown) => app.log.warn({ err, run: runId }, 'status change not steered to run'));
+                  }),
+              }
+            : {}),
           // Effective per project (task 51): off lets a dev run's review complete the task without a test run.
           requireTestVerification: (projectId) => {
             const project = db.repos.projects.get(projectId);

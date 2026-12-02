@@ -38,6 +38,15 @@ export const limitWaitKey = (projectId: string, provider: string) => `limit-wait
 
 const WORK = new Set<string>(WORK_MODES);
 
+/** `run.ended` data of a run killed for memory: whether the automatic retry started (task VM-322). */
+interface OomRetryNote {
+  retry: boolean;
+  reason?: string;
+  node?: string;
+  old_limit_mb: number | null;
+  new_limit_mb?: number;
+}
+
 export interface HealthEventsDeps {
   repos: Pick<Repositories, 'inbox'> & Partial<Pick<Repositories, 'runs' | 'projects' | 'accounts'>>;
   events?: Pick<EventBus, 'publish'> | undefined;
@@ -59,7 +68,10 @@ export class HealthEvents {
 
   /** A bus event; returns the item raised or resolved, if any. */
   onEvent(event: { type: string; data?: unknown }): InboxItem | null {
-    if (event.type === 'run.ended') return this.runEnded((event.data as { run?: Run } | undefined)?.run);
+    if (event.type === 'run.ended') {
+      const data = event.data as { run?: Run; oom_retry?: OomRetryNote } | undefined;
+      return this.runEnded(data?.run, data?.oom_retry);
+    }
     if (event.type === 'job.finished') return this.jobFinished((event.data as { job?: Job } | undefined)?.job);
     if (event.type !== 'node.status') return null;
     const node = event.data as Partial<Node> & { node_id?: string };
@@ -87,7 +99,7 @@ export class HealthEvents {
     return this.deps.repos.projects?.get(projectId)?.name ?? projectId;
   }
 
-  private runEnded(run: Run | undefined): InboxItem | null {
+  private runEnded(run: Run | undefined, oomRetry?: OomRetryNote): InboxItem | null {
     if (!run?.project_id || !WORK.has(run.mode)) return null;
     const p = run.project_id;
     if (run.status === 'succeeded') {
@@ -106,6 +118,18 @@ export class HealthEvents {
     if (run.status !== 'failed') return null;
     if (/^oom\b/i.test(run.reason ?? '')) {
       const name = this.projectName(p);
+      const limit = oomRetry?.old_limit_mb ?? run.resources?.limits.memory_mb ?? null;
+      const earlier =
+        run.resources?.limit_source === 'oom_retry'
+          ? ` It was already the automatic retry of ${run.resources.oom_retry_of ?? 'a run'} with a raised limit.`
+          : '';
+      // The automatic retry (task VM-322): started with a raised limit, or why not.
+      const retry = !oomRetry
+        ? ''
+        : oomRetry.retry
+          ? `\n\nRetried automatically with ${oomRetry.new_limit_mb} MB (was ${limit} MB) on ${oomRetry.node}; the ` +
+            'project setting is unchanged.'
+          : `\n\nNot retried automatically: ${oomRetry.reason}.`;
       return this.health.raise({
         key: oomKey(p),
         project_id: p,
@@ -113,10 +137,12 @@ export class HealthEvents {
         run_id: run.id,
         title: `${name}: a run was killed for using too much memory`,
         context:
-          `Run ${run.id} (${run.mode}) exceeded its memory limit and the kernel killed it (${run.reason}).\n\n` +
-          `Fix: raise the project's \`resources.limits.memory_mb\` (\`vibem config set -p ` +
-          `${this.deps.repos.projects?.get(p)?.slug ?? '<project>'} resources.limits.memory_mb <MB>\`; at most the node's per-run maximum), or make the work use less memory (fewer test ` +
-          'workers, smaller builds).\n\nThis item resolves itself when a run of the project succeeds.',
+          `Run ${run.id} (${run.mode}) exceeded its memory limit${limit !== null ? ` of ${limit} MB` : ''} and the ` +
+          `kernel killed it (${run.reason}).${earlier}${retry}\n\n` +
+          `Fix when it keeps happening: raise the project's \`resources.limits.memory_mb\` (\`vibem config set -p ` +
+          `${this.deps.repos.projects?.get(p)?.slug ?? '<project>'} resources.limits.memory_mb <MB>\`, or \`null\` = up to ` +
+          "the node's per-run maximum), or make the work use less memory (fewer test workers, smaller builds).\n\n" +
+          'This item resolves itself when a run of the project succeeds.',
       }).item;
     }
     return this.crashLoop(run);

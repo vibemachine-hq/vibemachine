@@ -161,6 +161,33 @@ describe('openDatabase', () => {
     }
   });
 
+  it('migration 0075 renames Node.js and uname arch names of nodes to the Docker ones (task VM-304)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0075_node_arch');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    // 0075 changes data only, so the old database has today's tables: rows come from the repository.
+    const old = createMasterDatabase({ path, migrationsDir: migrations });
+    const ids: string[] = [];
+    for (const arch of ['x64', 'arm64', 'aarch64', 'amd64', 'X86_64']) {
+      const node = old.repos.nodes.create({ name: `node-${ids.length}`, arch });
+      old.sqlite.prepare('UPDATE nodes SET arch = ? WHERE id = ?').run(arch, node.id);
+      ids.push(node.id);
+    }
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      expect(ids.map((id) => fresh.repos.nodes.get(id)?.arch)).toEqual(['amd64', 'arm64', 'arm64', 'amd64', 'amd64']);
+    } finally {
+      fresh.close();
+    }
+  });
+
   it('backs the database up before pending migrations (on a copy of real data), keeps the newest 5 (task 179)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });

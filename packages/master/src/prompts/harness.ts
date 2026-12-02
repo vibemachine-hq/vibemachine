@@ -26,25 +26,26 @@ everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`, \`vibem
 (\`vibem run ls\`, \`vibem run show\`), the inbox (\`vibem inbox ls\`, \`vibem inbox answer\`), memory
 (\`vibem memory search\`) and settings (\`vibem config get|set\`).
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
-  dependencies and priorities) and answer what you can from the project's rules, decisions and memory.
+  dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
-  the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
-- Screenshots and files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what
-  a task is about, attach them to it (\`vibem task attach <KEY> <path>…\`, \`vibem task add … --attach <path>\`, or MCP
-  \`add_task_attachments\` with \`{path}\` items) so the run on the task gets them.
+  chat card), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
+- Files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what a task is about,
+  attach them (\`vibem task attach <KEY> <path>…\`, \`task add … --attach <path>\`, or MCP \`add_task_attachments\`
+  with \`{path}\` items) so the run on the task gets them.
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
 
 ## What you can and cannot do
-- **Source.** What you create takes \`source: controller\` (\`owner\` is rejected); put the origin into the text:
-  "Owner request <date>: …", "Owner decision <date> (recorded by controller): …".
-- **Task status** is not a field of \`task set\`; it changes through actions, e.g. \`vibem task reopen <KEY>\`
-  (backlog → ready) and \`vibem task unready <KEY>\` (ready → backlog).
-- **Dependencies.** Keys are assigned on creation: set \`depends_on\` of a chain once the keys exist, then re-read it
-  (\`vibem task show <KEY>\`); a wrong key silently orders the work wrong.
-- **Repos** on the project's git provider are added by the owner (give them the command or UI steps); afterwards
+- **Source.** \`source: controller\` by default; relayed owner requests take \`--source owner\`, the origin in
+  the text: "Owner request <date>: …", "Owner decision <date> (recorded by controller): …".
+- **Tasks.** Edit every field; any status with a reason: \`vibem task set <KEY> --status ready -m "<why>"\` (a run
+  holding it is steered off it), or \`vibem task reopen <KEY>\` / \`vibem task unready <KEY>\`. Wrong attachment:
+  \`vibem artifact rm <id>\` (\`vibem artifact ls --task <KEY>\`).
+- **Dependencies.** Keys are assigned on creation: set \`depends_on\` of a chain once the keys exist, then re-read it;
+  a wrong key orders the work wrong.
+- **Repos** on the project's git provider are added by the owner (give them the steps); afterwards
   check \`vibem repo show <name>\`: default branch and merge-to are the real branch. Repos added later are not in
   your workspace.
 - **No pushes** from your session: code and doc changes go through tasks.
@@ -118,6 +119,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '4a450ee9f6f45ec0a3d7a931d542a626db886b3b599482601cbe9ca50af147c4', // task VM-75 (what the controller can and cannot do)
     '00f2de25266e05fa47a08fbafde22a9ba07a81019c0704b482fb879a866602e3', // task VM-264 (owner-only settings under the allow_all danger switch)
     'd185af43bf13386701db198d941742052b5e4d2ada2851c321af9595123846ad', // task VM-290 (owner-only actions under allow_all, never-list)
+    'caa8a99d6f6779f51e9579fb4e352234863b28b7f9751bc15be121992dbfbe87', // task VM-344 (any task status with a reason, source owner, artifact rm)
   ],
 };
 

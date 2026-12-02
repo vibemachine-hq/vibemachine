@@ -145,17 +145,23 @@ describe('node devices (task 518)', () => {
     expect((await list()).map((d) => d.dev_path)).toEqual(['/dev/ttyUSB0', '/dev/ttyUSB1']);
   });
 
-  it('only the owner changes settings; a device of another node is not found; bad values are refused', async () => {
+  it('the owner and the global controller change settings; a device of another node is not found; bad values are refused', async () => {
     heartbeat([STICK]);
     const [stick] = await list();
     const other = db.repos.nodes.create({ name: 'x86', arch: 'amd64' });
     expect((await call('PATCH', `/nodes/${other.id}/devices/${stick!.id}`, { expose: true })).status).toBe(404);
     expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { protect: 'wipe' })).status).toBe(400);
     expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { label: 'x'.repeat(101) })).status).toBe(400);
-    const ctl = tokens.create({ scope: 'controller:global' }).secret;
-    expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { expose: true }, ctl)).status).toBe(403);
+    // A project controller cannot; the global controller can (standing right, VM-346), audited as itself.
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const projectCtl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { expose: true }, projectCtl)).status).toBe(403);
     expect((await call('GET', '/nodes/nope/devices')).status).toBe(404);
     expect((await list())[0]!.expose).toBe(false);
+    const ctl = tokens.create({ scope: 'controller:global' }).secret;
+    expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { label: 'stick' }, ctl)).status).toBe(200);
+    expect((await list())[0]!.label).toBe('stick');
+    expect(events('device.updated').at(-1)?.actor).toBe('controller:global');
   });
 
   it('runs get the exposed devices their task requires; exclusive ones are locked until the run ends (task 519)', async () => {
@@ -231,13 +237,9 @@ describe('node devices (task 518)', () => {
     await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { all_projects: true });
     expect(svc.acquire(run(beta), node.id, ['backup'], beta.id)).toHaveLength(1);
     expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { allowed_projects: ['nope'] })).status).toBe(404);
-    // Only the owner picks: a project controller and the global controller are refused.
-    for (const scope of [`controller:${beta.id}`, 'controller:global']) {
-      const t = tokens.create({ scope }).secret;
-      expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { allowed_projects: ['beta'] }, t)).status).toBe(
-        403,
-      );
-    }
+    // A project controller never picks; the global controller may (standing right, VM-346) — checked last below.
+    const t = tokens.create({ scope: `controller:${beta.id}` }).secret;
+    expect((await call('PATCH', `/nodes/pi/devices/${stick!.id}`, { allowed_projects: ['beta'] }, t)).status).toBe(403);
     // The change is audited with the list.
     const ev = db.repos.events.list({ type: 'device.updated', limit: 1 })[0]!;
     expect(ev.summary).toMatch(/for all projects/);
