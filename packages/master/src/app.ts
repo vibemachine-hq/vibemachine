@@ -2914,11 +2914,12 @@ export async function buildApp({
             certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
           },
           nodeLogService,
+          () => inboxService,
         );
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }
       if (provision && db) {
-        registerProvisionApi(api, { repos: db.repos }, provision, bus);
+        registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);
         registerProbeRoutes(
           api,
           { repos: db.repos },

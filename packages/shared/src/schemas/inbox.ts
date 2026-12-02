@@ -124,6 +124,11 @@ export const InboxItem = named(
      * `dedup_key` (and nothing pushes) before it. Absent/null = not muted.
      */
     muted_until: Timestamp.nullable().optional(),
+    /**
+     * The item holds an owner-only value (task VM-437: a node join token or bootstrap line the global controller
+     * created): only the owner reads it, with `GET /inbox/:id/secret`, while the item is open. Absent/false = none.
+     */
+    has_owner_value: z.boolean().optional(),
     status: InboxStatus,
     /**
      * Minutes after which the default option applies on its own (SPEC §17.24); null = never. Quiet hours pause the
@@ -299,3 +304,26 @@ export const ControllerRequestResult = named(
   }),
 );
 export type ControllerRequestResult = z.infer<typeof ControllerRequestResult>;
+
+/** One copyable value of an owner-only inbox secret (task VM-437), e.g. the token or the line to run. */
+export const InboxSecretEntry = named(
+  'InboxSecretEntry',
+  z.object({
+    label: z.string(),
+    value: z.string(),
+  }),
+);
+export type InboxSecretEntry = z.infer<typeof InboxSecretEntry>;
+
+/**
+ * `GET /inbox/:id/secret` (owner only, task VM-437): the value a global controller had the master create for the owner
+ * — never in the controller's response, the item, events or notifications. Gone once the item is closed.
+ */
+export const InboxSecret = named(
+  'InboxSecret',
+  z.object({
+    item_id: Ulid,
+    entries: z.array(InboxSecretEntry),
+  }),
+);
+export type InboxSecret = z.infer<typeof InboxSecret>;

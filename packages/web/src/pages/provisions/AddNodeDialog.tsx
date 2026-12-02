@@ -110,7 +110,8 @@ export function manualCommand(browserOrigin: string, created: JoinCreated) {
   ].join('\n');
 }
 
-function CommandBlock({ text, label }: { text: string; label: string }) {
+/** A command in a code block with a Copy button (also the inbox's owner-only values, task VM-437). */
+export function CommandBlock({ text, label }: { text: string; label: string }) {
   const [copied, copy] = useCopied();
   const id = useId();
   return (

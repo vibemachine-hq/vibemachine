@@ -99,6 +99,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   createInboxItem: { operationId: 'createInboxItem', method: 'POST', path: '/inbox', body: true },
   requestController: { operationId: 'requestController', method: 'POST', path: '/runs/:id/controller-request', body: true },
   getInboxItem: { operationId: 'getInboxItem', method: 'GET', path: '/inbox/:id', body: false },
+  getInboxSecret: { operationId: 'getInboxSecret', method: 'GET', path: '/inbox/:id/secret', body: false },
   addInboxMessage: { operationId: 'addInboxMessage', method: 'POST', path: '/inbox/:id/messages', body: true },
   answerInboxItem: { operationId: 'answerInboxItem', method: 'POST', path: '/inbox/:id/answer', body: true },
   resolveInboxItem: { operationId: 'resolveInboxItem', method: 'POST', path: '/inbox/:id/resolve', body: false },

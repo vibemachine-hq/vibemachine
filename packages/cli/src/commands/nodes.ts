@@ -32,6 +32,17 @@ import { execLines, parseStep } from './doctor.js';
 import { follow } from './ops.js';
 import { raw } from '../raw.js';
 
+/** A token the global controller created (task VM-437): where the owner finds it; the value never reaches us. */
+function sentToInboxLines(
+  what: string,
+  sent: { id: string; name: string; expires_at: string | null; inbox_item_id: string },
+): string[] {
+  return [
+    line(sent.id, `"${sent.name}" expires ${sent.expires_at ?? 'never'}`),
+    `the ${what} went to the owner's inbox (item ${sent.inbox_item_id}); only the owner can read it there`,
+  ];
+}
+
 /** `vibem node logs` (task VM-470): the stored lines, or -f a live follow that falls back to them. */
 async function nodeLogs(ctx: Context): Promise<void> {
   const node = ctx.arg('node') as string;
@@ -1080,6 +1091,11 @@ export const nodeCommands: Command[] = [
           ...(ttl !== undefined ? { expires_in_s: ttl } : {}),
         },
       });
+      // A global controller gets no token (task VM-437): it went to the owner's inbox.
+      if ('sent_to' in created) {
+        ctx.print(created, () => sentToInboxLines('join token', created));
+        return;
+      }
       // With the master's internal CA (task 260) the node joins over TLS and pins the CA by its fingerprint.
       // The master picks an address another machine reaches (task VM-408); older masters: the CLI's own.
       const master =
@@ -1188,6 +1204,10 @@ export const nodeCommands: Command[] = [
           ...(ttl !== undefined ? { expires_in_s: ttl } : {}),
         },
       });
+      if ('sent_to' in created) {
+        ctx.print(created, () => sentToInboxLines('bootstrap line', created));
+        return;
+      }
       // The script is fetched over plain HTTP; everything after it is pinned to the CA. The master picks an address
       // another machine can reach (task VM-201: this CLI often talks to it over loopback); older masters: ours.
       const url =

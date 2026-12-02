@@ -30,6 +30,8 @@ export function registerInboxRoutes(
     }),
   );
   registerRoute(api, routes.getInboxItem, deps, ({ params, principal }) => inbox.load(params.id, grantOf(principal)));
+  // Owner only by its scope and never opened by allow_all (task VM-437).
+  registerRoute(api, routes.getInboxSecret, deps, ({ params }) => inbox.secret(params.id));
   registerRoute(api, routes.createInboxItem, deps, ({ body, principal }) =>
     inbox.create(body, grantOf(principal), who(principal)),
   );
