@@ -871,6 +871,28 @@ export const nodePurges = sqliteTable(
 );
 
 /**
+ * The node agents' own logs (task VM-470): the last lines each node shipped (on hello and with heartbeats), redacted;
+ * the service keeps at most 500 lines / 24 h per node. `(node_id, boot, seq)` is stored once; a deleted node drops
+ * its lines.
+ */
+export const nodeLogLines = sqliteTable(
+  'node_log_lines',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    node_id: text('node_id')
+      .notNull()
+      .references(() => nodes.id, { onDelete: 'cascade' }),
+    boot: text('boot').notNull(),
+    seq: integer('seq').notNull(),
+    at: text('at').notNull(),
+    level: text('level').$type<'error' | 'warn' | 'info'>().notNull(),
+    text: text('text').notNull(),
+    received_at: text('received_at').notNull(),
+  },
+  (t) => [index('node_log_lines_node_idx').on(t.node_id, t.id)],
+);
+
+/**
  * Pinned SSH host keys of git remotes (SPEC §17.33, task 323), one row per known_hosts host pattern (`host` or
  * `[host]:port`). `keys` = `type base64` lines pinned at the first connect; a different key the remote offers later is
  * kept in `pending_keys` until the owner accepts it (pushes fail meanwhile).

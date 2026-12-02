@@ -7,11 +7,13 @@ import type {
   Node,
   NodeCapacity,
   NodeHeartbeat,
+  NodeLogLevel,
+  NodeLogLine,
   NodeStatus,
 } from '@vibem/shared';
 import { effectiveNodeResources, effectiveNodeSettings } from '@vibem/shared';
-import { and, asc, eq, sql } from 'drizzle-orm';
-import { devices, nodePurges, nodes } from '../schema.js';
+import { and, asc, desc, eq, gt, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import { devices, nodeLogLines, nodePurges, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 /** Conservative defaults for a new node (Pi-sized); the owner tunes them in node settings. */
@@ -254,6 +256,80 @@ export function nodePurgeRepository({ db, now }: RepoContext) {
   };
 }
 
+/** The node agents' own logs (task VM-470): appended once per `(boot, seq)`, pruned by count and age. */
+export function nodeLogRepository({ db }: RepoContext) {
+  return {
+    /** The newest stored line's process and seq (dedupe of re-sent buffers). */
+    last(nodeId: string): { boot: string; seq: number; received_at: string } | null {
+      return (
+        db
+          .select({ boot: nodeLogLines.boot, seq: nodeLogLines.seq, received_at: nodeLogLines.received_at })
+          .from(nodeLogLines)
+          .where(eq(nodeLogLines.node_id, nodeId))
+          .orderBy(desc(nodeLogLines.id))
+          .limit(1)
+          .get() ?? null
+      );
+    },
+
+    /** The seqs stored of one node process (`boot`). */
+    seqs(nodeId: string, boot: string): Set<number> {
+      const rows = db
+        .select({ seq: nodeLogLines.seq })
+        .from(nodeLogLines)
+        .where(and(eq(nodeLogLines.node_id, nodeId), eq(nodeLogLines.boot, boot)))
+        .all();
+      return new Set(rows.map((r) => r.seq));
+    },
+
+    append(nodeId: string, boot: string, lines: readonly NodeLogLine[], receivedAt: string): void {
+      if (lines.length === 0) return;
+      db.insert(nodeLogLines)
+        .values(lines.map((l) => ({ node_id: nodeId, boot, ...l, received_at: receivedAt })))
+        .run();
+    },
+
+    /** Keeps the newest `keep` lines received since `notBefore` (ISO). */
+    prune(nodeId: string, keep: number, notBefore: string): void {
+      const cut = db
+        .select({ id: nodeLogLines.id })
+        .from(nodeLogLines)
+        .where(eq(nodeLogLines.node_id, nodeId))
+        .orderBy(desc(nodeLogLines.id))
+        .limit(1)
+        .offset(keep)
+        .get();
+      db.delete(nodeLogLines)
+        .where(
+          and(
+            eq(nodeLogLines.node_id, nodeId),
+            or(lt(nodeLogLines.received_at, notBefore), cut ? lte(nodeLogLines.id, cut.id) : sql`0`),
+          ),
+        )
+        .run();
+    },
+
+    /** The newest `tail` lines (of `levels`, all by default) received since `notBefore`, oldest first. */
+    list(nodeId: string, opts: { tail: number; notBefore: string; levels?: readonly NodeLogLevel[] }): NodeLogLine[] {
+      const rows = db
+        .select({ seq: nodeLogLines.seq, at: nodeLogLines.at, level: nodeLogLines.level, text: nodeLogLines.text })
+        .from(nodeLogLines)
+        .where(
+          and(
+            eq(nodeLogLines.node_id, nodeId),
+            gt(nodeLogLines.received_at, opts.notBefore),
+            opts.levels ? inArray(nodeLogLines.level, [...opts.levels]) : undefined,
+          ),
+        )
+        .orderBy(desc(nodeLogLines.id))
+        .limit(opts.tail)
+        .all();
+      return rows.reverse();
+    },
+  };
+}
+
 export type NodeRepository = ReturnType<typeof nodeRepository>;
+export type NodeLogRepository = ReturnType<typeof nodeLogRepository>;
 export type NodePurgeRepository = ReturnType<typeof nodePurgeRepository>;
 export type DeviceRepository = ReturnType<typeof deviceRepository>;

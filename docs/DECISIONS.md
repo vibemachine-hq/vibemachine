@@ -2078,3 +2078,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   answering, protocol refused (`incompatible`), or not connected to the master for more than 5 min — short master
   restarts and the agent's reconnect backoff stay healthy, a lasting outage shows. The self-update swap keeps no
   healthcheck of its own, so an updated container gets the new image's check.
+
+- **2026-12-02 — The node's own log: stored on the master, shipped on hello, live follow as a `logs.open` source (task
+  VM-470, part 2 of VM-449).** Choices the task left open: the buffer rides on the **hello** (and heartbeats) rather
+  than a message of its own, because a master refuses an incompatible node at the hello and closes the channel — the
+  hello's log is stored before that check, so exactly the node the owner needs to understand (protocol mismatch)
+  still shows its last lines; extra hello/heartbeat fields are ignored by older masters, so no gating is needed on
+  the hello. Lines are kept in a table (not in memory) so a disconnected node's lines survive a master restart; dedupe
+  by `(boot, seq)` (a reconnect re-sends the whole buffer). The 24 h window counts from receipt (the node's clock may
+  be off). Levels come from the words of a line: the node writes plain sentences, not structured logs. Live follow
+  reuses `logs.open` with `source: node` (same tunnel stream, credit window and abort as a container follow, task
+  258) behind protocol 36 plus the `node_log` capability; the stream is NDJSON so the master can redact and filter it
+  line by line. `vibem node logs -f` on a node that cannot be followed prints the stored lines and why, exit 0
+  (reading the log is the point; the reason is on stderr).

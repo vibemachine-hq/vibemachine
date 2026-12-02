@@ -4,11 +4,17 @@ import type {
   Device,
   DevicePatch,
   Node,
+  NodeLogLine,
+  NodeLogs,
   NodeImagesStatus,
   NodeSystemInfo,
   RegistryUsage,
 } from '@vibem/shared';
 import {
+  ApiError,
+  formatNodeLogLine,
+  NODE_LOG_KEEP_LINES,
+  NODE_LOG_LEVELS,
   formatNodeSetting,
   NODE_BUILTIN_MOUNTS,
   nodeMountPresence,
@@ -24,6 +30,62 @@ import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
 import { follow } from './ops.js';
+import { raw } from '../raw.js';
+
+/** `vibem node logs` (task VM-470): the stored lines, or -f a live follow that falls back to them. */
+async function nodeLogs(ctx: Context): Promise<void> {
+  const node = ctx.arg('node') as string;
+  const tail = ctx.int('tail', { min: 1, max: NODE_LOG_KEEP_LINES });
+  const level = ctx.str('level');
+  if (level !== undefined && !(NODE_LOG_LEVELS as readonly string[]).includes(level)) {
+    throw new UsageError(`--level must be one of ${NODE_LOG_LEVELS.join(', ')}`, ctx.command);
+  }
+  const query = {
+    ...(tail !== undefined ? { tail: String(tail) } : {}),
+    ...(level ? { level } : {}),
+  };
+  const stored = async () => {
+    const r = (await ctx.call('getNodeLogs', { params: { id: node }, query: query as never })) as NodeLogs;
+    if (ctx.json) ctx.io.out(JSON.stringify(r, null, 2));
+    else for (const l of r.lines) ctx.io.out(formatNodeLogLine(l));
+    return r;
+  };
+  if (!ctx.flag('follow')) {
+    const r = await stored();
+    if (!ctx.json && r.lines.length === 0) {
+      ctx.io.err(r.received_at ? 'no lines of that level' : `no log lines from ${r.node_name} yet`);
+    }
+    return;
+  }
+  if (ctx.json) throw new UsageError('--follow prints lines as they come; drop --json', ctx.command);
+  const q = new URLSearchParams({ ...query, follow: 'true' });
+  let res: Response;
+  try {
+    res = await raw(ctx, 'GET', `/nodes/${encodeURIComponent(node)}/logs?${q.toString()}`);
+  } catch (err) {
+    // Not connected or an older node: what it sent last, and why it is not live.
+    if (!(err instanceof ApiError) || err.status !== 409) throw err;
+    const r = await stored();
+    ctx.io.err(`not following: ${err.message}${r.received_at ? ` (last lines received ${r.received_at})` : ''}`);
+    return;
+  }
+  if (!res.body) return;
+  const dec = new TextDecoder();
+  let rest = '';
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    const parts = (rest + dec.decode(chunk, { stream: true })).split('\n');
+    rest = parts.pop() ?? '';
+    for (const p of parts) {
+      if (!p.trim()) continue;
+      try {
+        ctx.io.out(formatNodeLogLine(JSON.parse(p) as NodeLogLine));
+      } catch {
+        ctx.io.out(p);
+      }
+    }
+  }
+  ctx.io.err('the follow ended (the node disconnected or the master restarted)');
+}
 
 /** Prefixes of a node command's output lines in its job log (`NODE_EXEC_LOG_PREFIX`; the CLI keeps zod out). */
 const EXEC_PREFIX = { stdout: 'out| ', stderr: 'err| ' } as const;
@@ -424,6 +486,26 @@ export const nodeCommands: Command[] = [
         ]),
       );
     },
+  },
+  {
+    path: ['node', 'logs'],
+    summary:
+      "the node agent's own log (last 200 lines, redacted; also of a disconnected or cordoned node: what it sent last); -f follows it live (task VM-470)",
+    args: [{ name: 'node', required: true }],
+    options: {
+      tail: { type: 'string', value: '<n>', description: `last n lines (default 200, max ${NODE_LOG_KEEP_LINES})` },
+      level: {
+        type: 'string',
+        value: '<level>',
+        description: `only lines of this level or worse: ${NODE_LOG_LEVELS.join(', ')}`,
+      },
+      follow: {
+        type: 'boolean',
+        short: 'f',
+        description: 'keep printing new lines (Ctrl-C ends); a node that cannot be followed prints its stored lines',
+      },
+    },
+    run: nodeLogs,
   },
   {
     path: ['node', 'cordon'],

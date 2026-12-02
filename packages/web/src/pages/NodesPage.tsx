@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node } from '@vibem/shared';
 import { MAX_SHARED_RUNS_LIMIT, reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
-import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
@@ -44,6 +44,7 @@ import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
+import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
@@ -527,6 +528,7 @@ export const NODE_TABS = [
   { path: 'devices', label: 'Devices & GPUs' },
   { path: 'settings', label: 'Settings' },
   { path: 'system', label: 'System' },
+  { path: 'logs', label: 'Logs' },
 ] as const;
 export type NodeTab = (typeof NODE_TABS)[number]['path'];
 
@@ -579,6 +581,8 @@ function NodeDetail() {
         <DevicesCard node={n} />
       ) : tab === 'settings' ? (
         <NodeSettingsCard node={n} actions={{ cordon: NODE_ACTIONS_OFFERED, drain: NODE_DRAIN_OFFERED }} />
+      ) : tab === 'logs' ? (
+        <NodeLogsCard node={n} />
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">
@@ -604,6 +608,14 @@ function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
   const updates = n.last_heartbeat?.system?.updates?.count ?? 0;
   const count = (path: NodeTab): number | null =>
     path === 'runs' ? (n.runs_resources?.runs.length ?? 0) : path === 'devices' ? n.devices.length : null;
+  // On a phone the strip scrolls: keep the open tab (System, Logs) in view.
+  const active = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const el = active.current;
+    const strip = el?.parentElement;
+    if (!el || !strip || strip.scrollWidth <= strip.clientWidth) return;
+    strip.scrollLeft = Math.max(0, el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2);
+  }, [tab]);
   return (
     <nav
       aria-label="Node sections"
@@ -615,6 +627,7 @@ function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
         return (
           <Link
             key={t.path}
+            ref={on ? active : undefined}
             to={`/nodes/${encodeURIComponent(n.id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
             aria-current={on ? 'page' : undefined}
             className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap ${

@@ -2,7 +2,7 @@
 // master from this tree and passes its URL, an owner token and how to start node containers (base image, overlay of
 // this tree's build, network, label). Skipped unless VIBEM_IT_CLUSTER=1. Node containers are memory-capped, labelled
 // and removed by the script's EXIT trap (and here after each test).
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -257,6 +257,45 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const after = vibem('node', 'token', 'ls');
       expect(after).not.toContain('it-node-1');
       expect(after).not.toContain('it-node-2');
+    },
+  );
+
+  it(
+    "the node agent's own log (VM-470): stored from hello/heartbeats, redacted, and followed live with vibem node logs -f",
+    { timeout: 120_000 },
+    async () => {
+      // What the node wrote since `run` started reached the master with its hello.
+      const stored = await until(
+        () => {
+          const out = vibem('node', 'logs', 'it-1', '--tail', '500');
+          return /state connected/.test(out) ? out : undefined;
+        },
+        () => logs(`${started.find((n) => n.endsWith('-1')) ?? ''}`),
+        30_000,
+      );
+      expect(stored).toMatch(/^\S+Z {2}INFO {3}data dir /m);
+      expect(stored).not.toMatch(/vbm_[A-Za-z0-9_-]{16,}/);
+      const json = JSON.parse(vibem('node', 'logs', 'it-1', '--tail', '1', '--json')) as {
+        connected: boolean;
+        live: boolean;
+        lines: unknown[];
+      };
+      expect(json).toMatchObject({ connected: true, live: true });
+      expect(json.lines).toHaveLength(1);
+
+      // -f: the node's last lines arrive over the node channel; Ctrl-C (kill) ends it.
+      const follow = spawn(process.execPath, [CLI, 'node', 'logs', 'it-1', '-f', '--tail', '3'], {
+        env: { ...env, VIBEM_API: url, VIBEM_TOKEN: token },
+      });
+      let out = '';
+      follow.stdout.on('data', (c: Buffer) => (out += String(c)));
+      await until(
+        () => (out.split('\n').filter(Boolean).length >= 3 ? true : undefined),
+        () => out,
+        30_000,
+      );
+      follow.kill('SIGINT');
+      expect(out.split('\n').filter(Boolean)[0]).toMatch(/^\S+Z {2}(INFO|WARN|ERROR) +\S/);
     },
   );
 
@@ -535,6 +574,12 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           // removal finds it offline and keeps its data.
           return r.body.items.find((n) => n.name === 'it-wipe' && n.status === 'ready' && n.last_heartbeat);
         },
+        () => logs(container),
+      );
+      // `ready` comes with the join; the wipe needs the node channel (its hello), else the master removes it offline.
+      await until(
+        async () =>
+          (await api<{ connected: boolean }>('GET', '/nodes/it-wipe/logs')).body.connected ? true : undefined,
         () => logs(container),
       );
       const res = JSON.parse(vibem('node', 'rm', 'it-wipe', '--confirm-name', 'it-wipe', '--wipe', '--json')) as {

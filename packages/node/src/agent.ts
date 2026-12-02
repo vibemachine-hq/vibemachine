@@ -45,6 +45,8 @@ import {
   type NodeToMasterMessage,
   type NodeWatchdogConfigMessage,
   WATCHDOG_PROTOCOL,
+  NODE_LOG_PROTOCOL,
+  type NodeLogBatch,
   type WatchdogEvent,
   API_PREFIX,
 } from '@vibem/shared';
@@ -291,6 +293,11 @@ export interface NodeAgentOptions {
   /** Followed container logs over the tunnel (protocol 10, task 258); without it `logs.open` is refused. */
   containerLogs?: (msg: LogsOpenMessage) => Promise<Readable>;
   /**
+   * The node's own log (protocol 36, task VM-470): its buffer goes out on `hello` (with the `node_log` capability), new
+   * lines with every heartbeat, and `logs.open` with `source: node` follows it live.
+   */
+  nodeLog?: { batch(afterSeq?: number): NodeLogBatch; readonly lastSeq: number; follow(tail: number): Readable };
+  /**
    * Run sessions (protocol 7, task 268): `start` resolves once the node accepted the run (the session continues in
    * the background and reports through {@link NodeAgent.reportRun}); `stop` resolves false for an unknown run.
    * Without it `run.start`/`run.stop` are answered `unsupported`.
@@ -366,6 +373,8 @@ export class NodeAgent {
   )[] = [];
   /** Protocol agreed in the last `welcome` (`run.step` needs {@link RUN_STEP_PROTOCOL}). */
   private proto = 0;
+  /** The newest node log line the master got on this connection (task VM-470). */
+  private logSent = 0;
   private tunnel: TunnelHandler | undefined;
   /** Running `image.build`s by request id (task VM-277): cancelled by the master or when the connection closes. */
   private readonly imageBuilds = new Map<string, AbortController>();
@@ -448,7 +457,7 @@ export class NodeAgent {
     ws.onopen = () => {
       if (this.connectTimer) clearTimeout(this.connectTimer);
       this.connectTimer = undefined;
-      this.send({ type: 'hello', ...this.opts.hello() });
+      this.send(this.helloMessage());
     };
     ws.onmessage = (ev) => this.onMessage(ws, ev.data);
     ws.onerror = () => {
@@ -854,7 +863,8 @@ export class NodeAgent {
       const t = msg;
       if (
         (t.type === 'tunnel.open' && !this.opts.tunnel) ||
-        (t.type === 'logs.open' && !this.opts.containerLogs) ||
+        (t.type === 'logs.open' && t.source !== 'node' && !this.opts.containerLogs) ||
+        (t.type === 'logs.open' && t.source === 'node' && !this.opts.nodeLog) ||
         (t.type === 'terminal.attach' && !this.opts.terminals)
       ) {
         this.send({
@@ -863,7 +873,9 @@ export class NodeAgent {
           code: 'unsupported',
           message:
             t.type === 'logs.open'
-              ? 'this node does not follow container logs'
+              ? t.source === 'node'
+                ? 'this node does not keep its own log'
+                : 'this node does not follow container logs'
               : t.type === 'terminal.attach'
                 ? 'this node has no terminals'
                 : 'no tunnel on this node',
@@ -873,7 +885,7 @@ export class NodeAgent {
       const resolve = this.opts.tunnel;
       this.tunnel ??= new TunnelHandler({
         resolve: resolve ?? (() => Promise.reject(new Error('no tunnel on this node'))),
-        ...(this.opts.containerLogs ? { logs: this.opts.containerLogs } : {}),
+        ...(this.opts.containerLogs || this.opts.nodeLog ? { logs: (m: LogsOpenMessage) => this.openLogs(m) } : {}),
         ...(this.opts.terminals ? { terminal: this.opts.terminals.attach.bind(this.opts.terminals) } : {}),
         send: (m) => {
           if (this.ws === ws) this.send(m);
@@ -1107,13 +1119,43 @@ export class NodeAgent {
     );
   }
 
+  /** `hello` with the node's log buffer and the `node_log` capability (task VM-470). */
+  private helloMessage(): NodeToMasterMessage {
+    const hello = this.opts.hello();
+    if (!this.opts.nodeLog) return { type: 'hello', ...hello };
+    const log = this.opts.nodeLog.batch();
+    this.logSent = log.lines.at(-1)?.seq ?? this.opts.nodeLog.lastSeq;
+    return { type: 'hello', ...hello, capabilities: { ...hello.capabilities, node_log: true }, log };
+  }
+
+  /** `logs.open`: the node's own log (`source: node`, task VM-470) or a container's (task 258). */
+  private openLogs(msg: LogsOpenMessage): Promise<Readable> {
+    if (msg.source === 'node') {
+      if (!this.opts.nodeLog) return Promise.reject(Object.assign(new Error('no node log'), { code: 'unsupported' }));
+      return Promise.resolve(this.opts.nodeLog.follow(msg.tail));
+    }
+    if (!this.opts.containerLogs) {
+      return Promise.reject(Object.assign(new Error('this node does not follow container logs'), { code: 'unsupported' }));
+    }
+    return this.opts.containerLogs(msg);
+  }
+
+  /** The node log lines the master has not had yet (protocol 36), as the heartbeat's `log`. */
+  private logSince(): { log?: NodeLogBatch } {
+    if (!this.opts.nodeLog || this.proto < NODE_LOG_PROTOCOL) return {};
+    const log = this.opts.nodeLog.batch(this.logSent);
+    if (log.lines.length === 0) return {};
+    this.logSent = log.lines.at(-1)!.seq;
+    return { log };
+  }
+
   private async beat(ws: WebSocketLike): Promise<void> {
     try {
       const heartbeat = await this.opts.heartbeat();
       if (this.mountSources.length) heartbeat.mount_sources = await this.mountPresence();
       // The node's clock: the master derives the clock skew from it (self-test, task VM-121).
       if (this.ws === ws && ws.readyState === OPEN) {
-        this.send({ type: 'heartbeat', heartbeat: { ...heartbeat, at: new Date().toISOString() } });
+        this.send({ type: 'heartbeat', heartbeat: { ...heartbeat, at: new Date().toISOString() }, ...this.logSince() });
       }
     } catch (err) {
       this.opts.log?.(`heartbeat failed: ${(err as Error).message}`);

@@ -241,6 +241,7 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerDeviceRoutes, registerNodeRoutes, registerNodeSourceRoute } from './api/nodes.js';
+import { NodeLogService } from './nodes/node-log.js';
 import { actorOf } from './api/actor.js';
 import { runNodeMounts } from './nodes/mounts.js';
 import {
@@ -1163,12 +1164,17 @@ export async function buildApp({
   // Limits refresh probes (task 541); built once the node service exists, read lazily by its secrets hook.
   let accountProbes: AccountProbes | undefined;
   let setupTokens: SetupTokens | undefined;
+  // The node agents' own logs (task VM-470): stored redacted, 500 lines / 24 h per node.
+  const nodeLogService = db
+    ? new NodeLogService({ repo: db.repos.nodeLogs, redact: (text) => redactor.redactString(text), now })
+    : undefined;
   const nodeService =
     db && tokenService
       ? new NodeService({
           db,
           tokens: tokenService,
           now,
+          ...(nodeLogService ? { nodeLogs: nodeLogService } : {}),
           registryCaHost: () => registryServiceRef?.builtinHost() ?? null,
           mountForbidden: [env.dataDir],
           ...(env.nodeLostAfterMs ? { lostAfterMs: env.nodeLostAfterMs } : {}),
@@ -2907,6 +2913,7 @@ export async function buildApp({
             listenPort: env.port,
             certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
           },
+          nodeLogService,
         );
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }

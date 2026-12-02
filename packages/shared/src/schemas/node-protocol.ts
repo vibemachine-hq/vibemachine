@@ -30,6 +30,7 @@ import { RunSkill } from './skill.js';
 import { TerminalKind } from './terminal.js';
 import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
 import { ProbeCommand } from './probe.js';
+import { NodeLogBatch } from './node-log.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -111,6 +112,11 @@ export const NodeHelloInfo = named(
      * `starting`/`running` runs as `lost` (their session died with a node restart). Absent = not reported.
      */
     active_runs: z.array(Ulid).max(1000).optional(),
+    /**
+     * The node's own log buffer (protocol 36, task VM-470): the master keeps it, also when it refuses the hello (a
+     * protocol mismatch), so a cordoned node still shows why. Older masters ignore it.
+     */
+    log: NodeLogBatch.optional(),
   }),
 );
 export type NodeHelloInfo = z.infer<typeof NodeHelloInfo>;
@@ -163,7 +169,12 @@ export type NodeJoined = z.infer<typeof NodeJoined>;
 // ── WS messages ────────────────────────────────────────────────────────────
 
 export const NodeHelloMessage = NodeHelloInfo.extend({ type: z.literal('hello') });
-export const NodeHeartbeatMessage = z.object({ type: z.literal('heartbeat'), heartbeat: NodeHeartbeat });
+export const NodeHeartbeatMessage = z.object({
+  type: z.literal('heartbeat'),
+  heartbeat: NodeHeartbeat,
+  /** New lines of the node's own log since the last heartbeat (protocol 36, task VM-470). */
+  log: NodeLogBatch.optional(),
+});
 /** Most transcript entries per `run.event` message (the node batches its spool). */
 export const RUN_EVENT_BATCH = 200;
 /** Longest provider output line kept in a transcript (longer lines are cut). */
@@ -1558,6 +1569,12 @@ export const LogsOpenMessage = z.object({
   /** Last lines before following (Docker's `tail`). */
   tail: z.int().min(0).max(5000),
   allow_unmanaged: z.boolean().optional(),
+  /**
+   * `node` (protocol 36, task VM-470, only to nodes with the `node_log` capability): follow the node agent's own log
+   * instead of a container (`container` is ignored); the stream carries NDJSON `NodeLogLine`s, the last `tail` of its
+   * buffer first.
+   */
+  source: z.enum(['container', 'node']).optional(),
 });
 export type LogsOpenMessage = z.infer<typeof LogsOpenMessage>;
 

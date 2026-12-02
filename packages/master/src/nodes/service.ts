@@ -3,8 +3,11 @@
  * token), `hello`/`heartbeat` on `/nodes/ws`, protocol version check (incompatible → cordoned) and the
  * `unreachable` sweep (no heartbeat for 60 s). Connected sockets are kept so later tasks can send `run.start` etc.
  */
+import type { Readable } from 'node:stream';
 import {
   IMAGE_BUILD_PROTOCOL,
+  NODE_LOG_PROTOCOL,
+  type NodeLogBatch,
   NodeImageBuildResult,
   NodeRegistryTestResult,
   REGISTRY_TEST_PROTOCOL,
@@ -163,6 +166,8 @@ export interface NodeServiceOptions {
   onError?: (err: unknown) => void;
   /** The built-in registry's `host:port` for `welcome` (task VM-292), null when another kind is configured. */
   registryCaHost?: () => string | null;
+  /** Stores the node's own log lines from `hello` and heartbeats (task VM-470); without it they are dropped. */
+  nodeLogs?: { ingest(nodeId: string, batch: NodeLogBatch): number };
 }
 
 /** How a node channel reached the master (decides whether secrets may travel over it; task 214). */
@@ -203,6 +208,8 @@ interface Connection {
   greetedAt?: number;
   /** It answers `node.update_finish` (`hello.capabilities.update_finish`, task VM-465). */
   updateFinish?: boolean;
+  /** Its own log can be followed (`hello.capabilities.node_log`, task VM-470). */
+  nodeLog?: boolean;
 }
 
 /** What the master saw of a node it refused for a protocol mismatch (task VM-448); kept until a compatible hello. */
@@ -2155,7 +2162,41 @@ export class NodeService {
       this.inventories.set(nodeId, { received_at: new Date(this.now()).toISOString(), inventory: msg.inventory });
       return;
     }
+    if (msg.log) this.ingestLog(nodeId, msg.log);
     this.onHeartbeat(nodeId, msg.heartbeat);
+  }
+
+  private ingestLog(nodeId: string, batch: NodeLogBatch): void {
+    try {
+      this.opts.nodeLogs?.ingest(nodeId, batch);
+    } catch (err) {
+      // a storage problem must not break the channel
+      this.opts.onError?.(err);
+    }
+  }
+
+  /**
+   * Why the node's own log cannot be followed live now (task VM-470): not connected, an older protocol or no
+   * `node_log` capability; null = it can.
+   */
+  nodeLogUnavailable(nodeId: string): string | null {
+    const conn = this.connections.get(nodeId);
+    if (!conn?.greeted) return 'the node is not connected';
+    if (conn.proto < NODE_LOG_PROTOCOL || !conn.nodeLog) {
+      return `the node speaks protocol ${conn.proto} without a live log; update it to follow its log`;
+    }
+    return null;
+  }
+
+  /** Follows a connected node's own log (NDJSON lines from the node; 409 when {@link nodeLogUnavailable}). */
+  followNodeLog(nodeId: string, tail: number): Promise<Readable> {
+    const why = this.nodeLogUnavailable(nodeId);
+    if (why) {
+      return Promise.reject(
+        HttpError.conflict(why, { reason: this.connected(nodeId) ? 'node_outdated' : 'node_unavailable' }),
+      );
+    }
+    return this.connections.get(nodeId)!.tunnel.logs({ container: 'vibem-node', tail, source: 'node' });
   }
 
   /** Answers `secrets.request`: the run's session env, or an error code — never a partial env. */
@@ -2188,6 +2229,8 @@ export class NodeService {
       return;
     }
     if (conn.helloTimer) clearTimeout(conn.helloTimer);
+    // The node's own log (task VM-470), also from a node refused below: its last lines say why.
+    if (hello.log) this.ingestLog(nodeId, hello.log);
     if (!isCompatibleProtocol(hello.proto)) {
       // SPEC §3.3: an incompatible node is cordoned; the UI offers "update node". N-1 stays connected (§17.27).
       this.mismatches.set(nodeId, {
@@ -2244,6 +2287,7 @@ export class NodeService {
     conn.buildCommit = hello.build_commit ?? null;
     conn.inProcess = hello.capabilities?.in_process === true;
     conn.updateFinish = hello.capabilities?.update_finish === true;
+    conn.nodeLog = hello.capabilities?.node_log === true;
     conn.greetedAt = this.now();
     this.mismatches.delete(nodeId);
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};

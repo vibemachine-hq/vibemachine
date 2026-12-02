@@ -176,6 +176,7 @@ import {
   NodeInventoryView,
   ProjectContainers,
 } from '../schemas/inventory.js';
+import { NodeLogs, NodeLogsQuery } from '../schemas/node-log.js';
 import {
   DeletionPlan,
   PROJECT_KINDS,
@@ -2837,6 +2838,18 @@ export const routes = defineRoutes({
     scopes: [O, CG, R],
     params: NodeParams,
     response: Node,
+  },
+  getNodeLogs: {
+    method: 'GET',
+    path: '/nodes/:id/logs',
+    summary:
+      "The node agent's own log as the master kept it (last 500 lines / 24 h, redacted; also of a disconnected or " +
+      'cordoned node); `follow=true` streams NDJSON lines live from the connected node (protocol ≥ 36, task VM-470)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    query: NodeLogsQuery,
+    response: NodeLogs,
   },
   getNodeInventory: {
     method: 'GET',
