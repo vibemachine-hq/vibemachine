@@ -578,7 +578,7 @@ function NodeDetail() {
       ) : tab === 'devices' ? (
         <DevicesCard node={n} />
       ) : tab === 'settings' ? (
-        <NodeSettingsCard node={n} />
+        <NodeSettingsCard node={n} actions={{ cordon: NODE_ACTIONS_OFFERED, drain: NODE_DRAIN_OFFERED }} />
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">

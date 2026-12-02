@@ -9,7 +9,17 @@ import {
 } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { isSettingSet, NodeSettingsCard, parseSettingInput, settingText } from './NodeSettingsCard.js';
+import {
+  cordonHint,
+  isSettingSet,
+  NODE_SETTING_SECTIONS,
+  nodeSettingSection,
+  NodeSettingsCard,
+  parseSettingInput,
+  settingMatches,
+  settingSource,
+  settingText,
+} from './NodeSettingsCard.js';
 
 function node(settings: Record<string, unknown> = {}): Node {
   const base = {
@@ -32,30 +42,67 @@ function node(settings: Record<string, unknown> = {}): Node {
     effective_settings: effectiveNodeSettings({ ...base, effective_resources }),
   } as unknown as Node;
 }
-const render = (n: Node, group: 'resources' | 'runtime' | 'scheduling' | 'maintenance' | 'mounts') =>
+const render = (n: Node, _section?: string, actions?: { cordon: boolean; drain: boolean }) =>
   renderToString(
     <QueryClientProvider client={new QueryClient()}>
-      <NodeSettingsCard node={n} initialGroup={group} />
+      <NodeSettingsCard node={n} {...(actions ? { actions } : {})} />
     </QueryClientProvider>,
   );
 
 describe('NodeSettingsCard (task VM-134)', () => {
-  it('each group lists all its knobs with description, effective value and default', () => {
+  it('every section in order with all its knobs: description, effective value, default and source (VM-363)', () => {
     const n = node({ 'runs.swap_mb': 512, 'runtime.network_ceiling': 'allowlist' });
-    for (const group of ['resources', 'runtime', 'scheduling', 'maintenance'] as const) {
-      const html = render(n, group);
-      for (const m of NODE_SETTINGS.filter((s) => s.group === group)) expect(html, m.key).toContain(m.key);
-      expect(html).not.toContain('undefined');
-    }
-    const resources = render(n, 'resources');
-    expect(resources).toContain('512 MB');
-    expect(resources).toContain('max(768 MB, 10 % of RAM), at most 4 GB');
-    expect(render(n, 'runtime')).toContain('allowlist');
-    const scheduling = render(n, 'scheduling');
-    expect(scheduling).toContain('gpu=none');
-    expect(scheduling).toContain('Mon-Fri 09:00-18:00');
-    expect(scheduling).toContain('Cordon / Drain above');
-    expect(render(n, 'maintenance')).toContain('latest = the master&#x27;s own build, stable = tagged releases only');
+    const html = render(n);
+    for (const m of NODE_SETTINGS) expect(html, m.key).toContain(`data-key="${m.key}"`);
+    expect(html).not.toContain('undefined');
+    const order = NODE_SETTING_SECTIONS.map((s) => html.indexOf(`id="node-settings-${s.key}"`));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).toContain('aria-label="Settings sections"');
+    expect(html).toContain('Find a setting');
+    expect(html).toContain('512 MB');
+    expect(html).toContain('max(768 MB, 10 % of RAM), at most 4 GB');
+    expect(html).toContain('allowlist');
+    expect(html).toContain('gpu=none');
+    expect(html).toContain('Mon-Fri 09:00-18:00');
+    expect(html).toContain('latest = the master&#x27;s own build, stable = tagged releases only');
+    // The sources: set here, measured, built in; "Reset section" only where something is set.
+    expect(html).toContain('>node<');
+    expect(html).toContain('>detected<');
+    expect(html).toContain('>default<');
+    expect(html.match(/Reset section/g)?.length).toBe(5); // capacity (reserve memory), per-run, concurrency, placement, health
+    expect(html).not.toMatch(/VM-\d+/);
+    expect(html).not.toMatch(/(Cordon|Drain)[^<]*above/);
+  });
+
+  it('maps every catalog key to a section and searches label, key and description', () => {
+    const used = new Set(NODE_SETTINGS.map((m) => nodeSettingSection(m.key)));
+    for (const s of NODE_SETTING_SECTIONS) if (s.key !== 'mounts') expect(used.has(s.key), s.key).toBe(true);
+    expect(nodeSettingSection('reserve.memory_mb')).toBe('capacity');
+    expect(nodeSettingSection('runs.swap_mb')).toBe('per_run');
+    expect(nodeSettingSection('max_runs_per_mode.dev')).toBe('concurrency');
+    expect(nodeSettingSection('status')).toBe('placement');
+    expect(nodeSettingSection('runtime.dns')).toBe('runtime');
+    expect(nodeSettingSection('maintenance.prune_window')).toBe('disk');
+    expect(nodeSettingSection('thermal_policy')).toBe('health');
+    expect(nodeSettingSection('maintenance.auto_update')).toBe('maintenance');
+    const swap = nodeSettingMeta('runs.swap_mb')!;
+    expect(settingMatches(swap, 'SWAP')).toBe(true);
+    expect(settingMatches(swap, 'runs.swap')).toBe(true);
+    expect(settingMatches(swap, 'oom-killed')).toBe(true);
+    expect(settingMatches(swap, 'thermal')).toBe(false);
+    expect(settingMatches(swap, '  ')).toBe(true);
+    const n = node();
+    expect(settingSource(n, nodeSettingMeta('reserve.memory_mb')!)).toBe('node');
+    expect(settingSource(n, nodeSettingMeta('allocatable.memory_mb')!)).toBe('detected');
+    expect(settingSource(n, nodeSettingMeta('runs.swap_mb')!)).toBe('default');
+  });
+
+  it('the Cordon / drain row points where the actions are, never to buttons that are missing (VM-350)', () => {
+    expect(cordonHint({ cordon: false, drain: false })).toBe('Change it with vibem node cordon | drain | uncordon.');
+    expect(cordonHint({ cordon: true, drain: false })).toBe('Cordon is in the header; drain with vibem node drain.');
+    expect(cordonHint({ cordon: true, drain: true })).toBe('Cordon and Drain are in the header.');
+    expect(render(node(), undefined, { cordon: true, drain: false })).toContain('Cordon is in the header');
   });
 
   it('marks what the owner set', () => {
