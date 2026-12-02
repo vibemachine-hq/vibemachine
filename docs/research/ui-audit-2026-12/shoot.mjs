@@ -7,7 +7,7 @@
 // heuristics (console/page errors, HTTP >= 400, horizontal overflow, hard-clipped text, overlapping controls) to
 // <out-dir>/<theme>-<vp>/report.json. Chromium: $VIBEM_E2E_CHROMIUM or the newest headless shell under /vibem/tools.
 import { chromium } from '@playwright/test';
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [base, password, outRoot, theme, vp, filter] = process.argv.slice(2);
@@ -102,7 +102,8 @@ for (const r of runs) {
 
 const dir = join(outRoot, `${theme}-${vp}`);
 mkdirSync(dir, { recursive: true });
-const report = {};
+const reportFile = join(dir, 'report.json');
+const report = filter && existsSync(reportFile) ? JSON.parse(readFileSync(reportFile, 'utf8')) : {};
 const page = await ctx.newPage();
 let current;
 page.on('console', (m) => m.type() === 'error' && current?.console.push(m.text().slice(0, 300)));
@@ -110,7 +111,7 @@ page.on('pageerror', (e) => current?.console.push(`pageerror: ${String(e).slice(
 page.on('response', (r) => r.status() >= 400 && current?.http.push(`${r.status()} ${r.request().method()} ${r.url()}`));
 
 for (const [name, path] of screens) {
-  if (filter && !name.includes(filter)) continue;
+  if (filter && !new RegExp(filter).test(name)) continue;
   current = { path, console: [], http: [] };
   try {
     await page.goto(`${base}${path}`, { waitUntil: 'load', timeout: 20000 });
@@ -174,6 +175,7 @@ for (const [name, path] of screens) {
     current.error = String(e).slice(0, 300);
   }
   report[name] = current;
+  writeFileSync(join(dir, 'report.json'), JSON.stringify(report, null, 1));
   process.stdout.write(`${name} `);
 }
 writeFileSync(join(dir, 'report.json'), JSON.stringify(report, null, 1));
