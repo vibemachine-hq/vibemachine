@@ -181,7 +181,7 @@ describe('POST /nodes/:id/exec (task VM-347)', () => {
     expect(audit2.sort()).toEqual(['controller:global', 'owner']);
   });
 
-  it('project controllers and run tokens get 403; an older node answers node_outdated; an offline one node_unavailable', async () => {
+  it('project controllers and run tokens get 403; an offline node answers node_unavailable', async () => {
     let calls = 0;
     await connectNode('pi', () => {
       calls++;
@@ -204,9 +204,7 @@ describe('POST /nodes/:id/exec (task VM-347)', () => {
     }
     expect(calls).toBe(0);
 
-    await connectNode('old', () => Promise.resolve(done()), 34);
-    const old = await api('POST', '/nodes/old/exec', { command: 'id' }, ctl);
-    expect([old.status, old.body.error?.details?.reason]).toEqual([409, 'node_outdated']);
+    // No older node case: since protocol 36 (VM-470) every node the master accepts (N-1 = 35) has `node.exec`.
     mdb.repos.nodes.create({ name: 'gone', arch: 'arm64' });
     const gone = await api('POST', '/nodes/gone/exec', { command: 'id' });
     expect([gone.status, gone.body.error?.details?.reason]).toEqual([409, 'node_unavailable']);
