@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # M0 acceptance smoke: builds the vibemachine image, starts the master profile as a throwaway compose project
 # (vibem-test-compose, port 3119 by default), waits for /api/v1/health, then tears everything down (incl. volumes).
+# Task VM-292: pushes and pulls a tiny image through the master's built-in registry with the host's Docker.
 # Task 232: the in-process node gets the Docker socket and a host node data dir at the identical path; the smoke starts
 # a short run (mock `claude`, scenario happy, vibemachine-run:dev, memory-capped) through it and waits for its end.
 # VIBEM_SMOKE_RUN=0 skips the run (e.g. when vibemachine-run:dev is not built: scripts/run-image-smoke.sh).
@@ -29,8 +30,14 @@ compose=(docker compose -p "$project" --profile master)
 git_port="${VIBEM_TEST_GIT_PORT:-3117}"
 git_pid=
 run_id=
+reg_config=
+reg_certs=
+reg_images=()
 cleanup() {
   [[ -z $git_pid ]] || kill "$git_pid" 2>/dev/null || true
+  for img in "${reg_images[@]}"; do docker rmi -f "$img" >/dev/null 2>&1 || true; done
+  [[ -z $reg_config ]] || rm -rf "$reg_config"
+  [[ -z $reg_certs ]] || sudo -n rm -rf "$reg_certs" || true
   rm -rf "${node_dir}-git"
   [[ -z ${run_id:-} ]] || docker ps -aq --filter "label=vibem.run=${run_id}" | xargs -r docker rm -f >/dev/null 2>&1 || true
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
@@ -95,8 +102,39 @@ arch=$(docker image inspect vibemachine:dev --format '{{.Architecture}}')
 size=$(docker image inspect vibemachine:dev --format '{{.Size}}')
 echo "image: vibemachine:dev arch=${arch} size=$((size / 1024 / 1024)) MB"
 
+token=$("${compose[@]}" exec -T master vibem-master token create --name compose-smoke | tail -n1)
+
+# Built-in registry (task VM-292): push and pull a tiny image through the master with the real Docker client. By
+# default at 127.0.0.1:<port> (Docker's loopback exemption: no host change); VIBEM_SMOKE_REGISTRY_CERTS=1 uses the
+# LAN address with the master's CA in /etc/docker/certs.d/<host:port>/ca.crt (needs sudo -n; removed afterwards), the
+# way joining machines trust it.
+registry="127.0.0.1:${port}"
+if [[ ${VIBEM_SMOKE_REGISTRY_CERTS:-0} == 1 ]]; then
+  registry="${host_ip}:${port}"
+  reg_certs="/etc/docker/certs.d/${registry}"
+  sudo -n install -d "$reg_certs"
+  curl -sf "http://127.0.0.1:${port}/bootstrap/ca.pem" | sudo -n tee "$reg_certs/ca.crt" >/dev/null
+fi
+reg_config=$(mktemp -d)
+mkdir "$reg_config/ctx"
+printf 'built-in registry smoke %s\n' "$VIBEM_BUILD_TIME" >"$reg_config/ctx/smoke.txt"
+printf 'FROM scratch\nCOPY smoke.txt /smoke.txt\n' >"$reg_config/ctx/Dockerfile"
+smoke_image="${registry}/vibemachine/vibem-smoke:1"
+reg_images+=("$smoke_image")
+printf '%s\n' "$token" | docker --config "$reg_config" login --username vibem --password-stdin "$registry" >/dev/null
+docker build -q -t "$smoke_image" "$reg_config/ctx" >/dev/null
+docker --config "$reg_config" push -q "$smoke_image" >/dev/null || { echo "push to the built-in registry failed" >&2; exit 1; }
+pushed=$(docker image inspect --format '{{.Id}}' "$smoke_image")
+docker rmi -f "$smoke_image" >/dev/null
+docker --config "$reg_config" pull -q "$smoke_image" >/dev/null || { echo "pull from the built-in registry failed" >&2; exit 1; }
+[[ $(docker image inspect --format '{{.Id}}' "$smoke_image") == "$pushed" ]] || { echo "pulled image differs" >&2; exit 1; }
+# No anonymous access.
+anon=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/v2/vibemachine/vibem-smoke/tags/list")
+[[ $anon == 401 ]] || { echo "the registry answered ${anon} without credentials" >&2; exit 1; }
+docker --config "$reg_config" logout "$registry" >/dev/null 2>&1 || true
+echo "built-in registry: pushed and pulled ${smoke_image}"
+
 if [[ $run_check == 1 ]]; then
-  token=$("${compose[@]}" exec -T master vibem-master token create --name compose-smoke | tail -n1)
   api() {
     local method=$1 path=$2 body=${3:-}
     curl -sf -X "$method" "http://127.0.0.1:${port}/api/v1${path}" -H "authorization: Bearer ${token}" \
