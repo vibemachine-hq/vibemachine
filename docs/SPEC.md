@@ -610,7 +610,19 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   for a non-zero exit; task 368) → run `failed`, reason `oom: …` — unless the agent finished anyway: a container that
   exits 0 with an ok result after an earlier OOM kill (a build or test child killed while the agent went on) ends
   `succeeded` and is merged, `exit.oom` stays true, the reason says a process was killed for memory and the run log's
-  end step warns (task VM-313). Still open: the node's
+  end step warns (task VM-313).
+  **Automatic retry after an OOM kill** (task VM-322, owner 2026-12-01; config `resources.oom_retry` `on` (default) |
+  `off`, project override): a dev/test/merge/research run that ends `failed` with reason `oom…` starts again once —
+  same mode, its first open task, handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
+  goes to: the same node when its per-run max is above the old limit and its free allocatable memory (allocatable −
+  requests of its queued/starting/running runs) covers the new limit, else the first other ready node that fits (by
+  name). The retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`; the project setting is not changed.
+  A retried run's tasks keep their `attempts` (the limit failed, not the work). No retry when the setting is off, the
+  run was itself such a retry (one per chain), or no node can give more (e.g. `resources.limits.memory_mb: null` =
+  already at the node max and no bigger node); the OOM health item then says why, and otherwise mentions the retry
+  and its limits. Event `run.oom_retry {run_id, retry_run_id, old_limit_mb, new_limit_mb, node}`; `run.ended` of the
+  killed run carries `oom_retry {retry, node?, old_limit_mb, new_limit_mb? | reason}`. The runs list and run page show
+  "OOM retry" on the retry and "retried after OOM" on the killed run, linked to each other. Still open: the node's
   summed requests and live usage per run in the API/heartbeat (task 277).
 - **CPU**: `--cpus` (CFS quota) = limit; optional `cpuset` pinning per node. **Memory**: `--memory` = limit,
   `--memory-swap` = limit (no swap), OOM-kill reported as run failure reason `oom`. **PIDs**: `--pids-limit`.

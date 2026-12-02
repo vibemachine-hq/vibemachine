@@ -1972,3 +1972,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   devices' project allow-list (task 521: owner only) is now the global controller's too, as the task lists devices.
   Join and provision tokens need a delivery path that keeps the value out of the controller's transcript: split into
   VM-437. Project controllers and runs are unchanged.
+
+- **2026-12-02 — Automatic retry after an OOM kill (task VM-322, owner request 2026-12-01).** The master, not the
+  node, decides and starts the retry: it knows every node's per-run max and the requests its runs hold, and the
+  normal start path keeps placement, accounts, lanes and the run log as for any run. The decision is made before the
+  killed run's tasks are released, so a retried run costs its task no attempt; a run that is not retried counts as
+  before (the crash-loop and OOM items catch a loop). The raised limit is a run option stamped on the run
+  (`resources.limit_source: oom_retry`, `oom_retry_of`), never written into the project config; one retry per chain
+  is read from that stamp. Choices the task left open: the retry takes the killed run's first open task (runs work on
+  one task at a time; others go back to ready and `vibem next` gives them out), skips the node's `max_runs` like a
+  manual start (it replaces the killed run's slot), and other nodes are tried by name after the same node. Research
+  runs count as work runs here too.
