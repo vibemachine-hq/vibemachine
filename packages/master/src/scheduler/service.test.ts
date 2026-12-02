@@ -1193,6 +1193,35 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
     expect(ids.has(task.id)).toBe(true);
   });
 
+  it('every review task claimed by other sessions: next returns nothing, never ready work (VM-467)', () => {
+    mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'feature',
+      type: 'feature',
+      priority: 0,
+      status: 'ready',
+    } as never);
+    mdb.repos.tasks.create({ project_id: p.id, title: 'bug', type: 'bug', priority: 0, status: 'ready' } as never);
+    mdb.repos.tasks.create({ project_id: p.id, title: 'check', type: 'test', mode: 'test', status: 'ready' } as never);
+    const [a, b] = [testRun(), testRun()];
+    const svc = new TaskService({ db: mdb });
+    // a holds the whole queue of nine; b gets nothing — not the ready tasks.
+    const queue = mdb.repos.tasks.list(p.id, { status: 'review' });
+    expect(queue).toHaveLength(9);
+    mdb.repos.runs.update(a.id, { task_ids: queue.map((t) => t.id) } as never);
+    expect(svc.next(p.id, 'test', { runId: b.id }).task).toBeNull();
+    // a can finish every task it is handed (verify from review), then it gets nothing either.
+    let handed = 0;
+    for (let t = svc.next(p.id, 'test', { runId: a.id }).task; t; t = svc.next(p.id, 'test', { runId: a.id }).task) {
+      expect(t.status).toBe('review');
+      svc.act(t, 'verify', actor(a));
+      handed += 1;
+    }
+    expect(handed).toBe(9);
+    expect(mdb.repos.tasks.list(p.id, { status: 'ready' })).toHaveLength(3);
+    expect(svc.next(p.id, 'test', { runId: b.id }).task).toBeNull();
+  });
+
   it('max_test_sessions 1: next does not claim and two test runs may see the same task (unchanged)', () => {
     setGlobal({});
     const [a, b] = [testRun(), testRun()];

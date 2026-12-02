@@ -241,7 +241,7 @@ export class TaskService {
 
   /**
    * Next-task selection (SPEC §4.3): candidates are actionable for the mode — dev: `ready` tasks with mode dev|any;
-   * test: `review` tasks to verify (any mode and type, merge tasks too) and `ready` tasks with mode test|any; merge:
+   * test: `review` tasks to verify only (any mode and type, merge tasks too; never `ready` work, VM-467); merge:
    * `ready` merge tasks — with every dependency `done` (dev/test: `done` or `review`, task 532; missing dependencies
    * block) and requirements satisfiable.
    * Ready merge tasks only go to merge runs; a merge task in review is verified by a test run like any other. Order: priority, milestone order (tasks without a milestone last), `source=owner` first, age, key.
