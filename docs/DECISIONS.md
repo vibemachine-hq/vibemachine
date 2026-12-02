@@ -2115,3 +2115,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `ALLOW_ALL_NEVER_OPS`: the global controller passes by scope, so the never-list only keeps project controllers out
   under `allow_all`. The node image build line (`createNodeImageBootstrap`) is unchanged and stays owner-only until
   the owner asks for it.
+- **2026-12-02 — Tool updates are information, not health problems (task VM-488, owner feedback).** The per-tool
+  "Tool update: X is available" `health` items (one per tool, version and node) read as problems and piled up. Now an
+  automatic update pass reports once: one low `node` info item per scheduler tick listing every node's updates
+  (resolves after 3 days); policy `notify` keeps one open "Tool updates available" `node` item rewritten by each check,
+  with an **Update all** option (a check per node that installs `notify` tools too); only failed updates are a
+  `health` item, one per node, resolved by the next check without failures. The open per-tool items are resolved on
+  the master's start and by each check. The reported "policy says notify while the config says auto" was not a lookup
+  bug (the global `tools.policy` resolves correctly): those items kept the text of the policy at the time they were
+  raised and nothing re-checked them after the policy changed; the rewritten items now follow the current policy.
