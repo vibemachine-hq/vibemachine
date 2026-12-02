@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import type { McpServer, Run, RunGroup, RunGroupField, RunMcpStamp, RunStats } from '@vibem/shared';
 import { ENDED_RUN_STATUSES } from './service.js';
+import { peakMemory } from './memory-stats.js';
 
 /** JSON with object keys sorted at every level (arrays keep their order). */
 export function canonicalJson(value: unknown): string {
@@ -55,6 +56,7 @@ const MAX_GROUPS = 500;
 /** Groups runs by the fields: counts per outcome and summed usage, largest groups first (at most 500). */
 export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): RunStats {
   const groups = new Map<string, RunGroup>();
+  const members = new Map<string, Run[]>();
   for (const run of runs) {
     // Every combination of the run's values (a run of several tasks counts once per task with `task_id`).
     let keys: Record<string, string | null>[] = [{}];
@@ -82,7 +84,9 @@ export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): R
           timed: 0,
         };
         groups.set(id, g);
+        members.set(id, []);
       }
+      members.get(id)!.push(run);
       g.runs++;
       if (run.status === 'succeeded') g.succeeded++;
       else if (run.status === 'failed') g.failed++;
@@ -99,6 +103,8 @@ export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): R
       }
     }
   }
+  // Peak memory per group (task VM-442).
+  for (const [id, g] of groups) g.peak_memory = peakMemory(members.get(id)!);
   const sorted = [...groups.values()].sort(
     (a, b) => b.runs - a.runs || JSON.stringify(a.key).localeCompare(JSON.stringify(b.key)),
   );

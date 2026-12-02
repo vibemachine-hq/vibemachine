@@ -718,6 +718,10 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   without cgroup access, or a host run — the unit's cgroup is not sampled yet). Shown on the run page ("peak memory
   3.9 GB of 4 GB"), in the runs list (tooltip on the duration; phone cards) and `vibem run show`. Per-project
   p50/p95 stats and suggested limits: VM-442.
+  *Memory from data (task VM-442):* `GET /projects/:id/memory-stats` sums the recorded peaks of the project's last runs
+  per mode (p50/p95/max, OOM kills) and suggests a memory request (p50 × 1.25) and limit (p95 × 1.25), rounded up to
+  128 MB, from 5 measured runs on; project Settings › General shows it with an Apply button (a project config patch),
+  `vibem run memory` prints it with the `vibem config set` lines, and `vibem run stats` groups carry `peak_memory`.
 
 #### 4.7.2 Node mounts and env (task VM-135, owner 2026-11-29)
 Per node, host paths and env vars passed into runs automatically. Node fields `mounts[]` and `env[]` (`GET /nodes/:id`).

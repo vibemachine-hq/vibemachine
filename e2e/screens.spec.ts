@@ -4020,6 +4020,44 @@ test('nodes: the main problem in the list, every problem on the node page (VM-46
   expect(w.problems).toEqual([]);
 });
 
+test('project settings: Memory from data — peaks per mode, the suggestion, Apply (VM-442)', async ({ page }, info) => {
+  const w = watch(page);
+  const stats = {
+    last: 50,
+    modes: [
+      { mode: 'dev', runs: 31, p50_mb: 1180, p95_mb: 2950, max_mb: 3420, oom: 1 },
+      { mode: 'test', runs: 12, p50_mb: 2300, p95_mb: 4100, max_mb: 4400, oom: 0 },
+      { mode: 'controller', runs: 4, p50_mb: 420, p95_mb: 610, max_mb: 610, oom: 0 },
+    ],
+    overall: { runs: 47, p50_mb: 1350, p95_mb: 4100, max_mb: 4400, oom: 1 },
+    suggestion: { request_mb: 1792, limit_mb: 5248 },
+    reason: null,
+  };
+  await page.route(/\/api\/v1\/projects\/[^/]+\/memory-stats(\?.*)?$/, (r) => r.fulfill({ json: stats }));
+  // Apply is captured (the seeded project's config stays as it is for the other tests).
+  const patches: unknown[] = [];
+  const current = await api<unknown>(page, '/projects/shop/config?effective=1&explain=1');
+  await page.route(/\/api\/v1\/projects\/[^/]+\/config(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'PATCH') return r.fallback();
+    patches.push(r.request().postDataJSON());
+    await r.fulfill({ json: current });
+  });
+  await page.goto(`${base()}/projects/shop/settings`);
+  await settle(page);
+  const table = page.getByRole('table', { name: 'Peak memory per mode' });
+  await expect(table.getByRole('row')).toHaveCount(5);
+  await expect(page.getByTestId('memory-suggestion')).toContainText('request 1.8 GB');
+  await check(page, w, info, 'project-memory-stats');
+  await page
+    .getByText('Memory from data', { exact: true })
+    .locator('xpath=ancestor::*[.//table][1]')
+    .screenshot({ path: `${SHOTS}/${info.project.name}/project-memory-stats-card.png` });
+  await page.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect.poll(() => patches.length).toBe(1);
+  expect(patches[0]).toEqual({ resources: { requests: { memory_mb: 1792 }, limits: { memory_mb: 5248 } } });
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Remove node… — Wipe the machine, then what stays (VM-275)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');

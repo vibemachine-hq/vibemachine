@@ -387,7 +387,7 @@ export const runCommands: Command[] = [
       }
       const s = await ctx.call('getRunStats', { query: query as never });
       ctx.print(s, () => [
-        line(...s.group_by, 'runs', 'ok', 'failed', 'other', 'active', 'tokens out', 'cost $'),
+        line(...s.group_by, 'runs', 'ok', 'failed', 'other', 'active', 'tokens out', 'cost $', 'peak MB p50/p95/max'),
         ...s.groups.map((g) =>
           line(
             ...s.group_by.map((f) => g.key[f] ?? '-'),
@@ -398,9 +398,51 @@ export const runCommands: Command[] = [
             String(g.active),
             String(g.output),
             g.cost_usd.toFixed(4),
+            // Peak memory of the runs that measured it (task VM-442).
+            g.peak_memory
+              ? `${Math.round(g.peak_memory.p50_mb)}/${Math.round(g.peak_memory.p95_mb)}/${Math.round(g.peak_memory.max_mb)} (${g.peak_memory.runs})`
+              : '-',
           ),
         ),
         `${s.total} run${s.total === 1 ? '' : 's'}`,
+      ]);
+    },
+  },
+  {
+    path: ['run', 'memory'],
+    summary:
+      "peak memory of a project's last runs per mode (p50/p95/max) and a suggested memory request/limit to apply with vibem config set",
+    options: {
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
+      last: { type: 'string', value: '<n>', description: 'newest ended runs to look at (default 50, max 500)' },
+    },
+    async run(ctx) {
+      const project = ctx.str('project') ?? ctx.project();
+      const last = ctx.int('last', { min: 1, max: 500 });
+      const m = await ctx.call('getProjectMemoryStats', {
+        params: { id: project },
+        ...(last ? { query: { last } as never } : {}),
+      });
+      const row = (label: string, p: { runs: number; p50_mb: number; p95_mb: number; max_mb: number; oom: number }) =>
+        line(
+          label,
+          String(p.runs),
+          String(Math.round(p.p50_mb)),
+          String(Math.round(p.p95_mb)),
+          String(Math.round(p.max_mb)),
+          p.oom ? `${p.oom} OOM` : '-',
+        );
+      ctx.print(m, () => [
+        line('mode', 'measured', 'p50 MB', 'p95 MB', 'max MB', 'oom'),
+        ...m.modes.map((x) => row(x.mode, x)),
+        ...(m.overall ? [row('all', m.overall)] : ['no run measured its peak memory yet']),
+        ...(m.suggestion
+          ? [
+              `suggested: request ${m.suggestion.request_mb} MB (p50 × 1.25), limit ${m.suggestion.limit_mb} MB (p95 × 1.25)`,
+              `apply: vibem config set resources.requests.memory_mb ${m.suggestion.request_mb} -p ${project}`,
+              `       vibem config set resources.limits.memory_mb ${m.suggestion.limit_mb} -p ${project}`,
+            ]
+          : [`no suggestion: ${m.reason ?? 'too few measured runs'}`]),
       ]);
     },
   },

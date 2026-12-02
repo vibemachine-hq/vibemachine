@@ -237,6 +237,41 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect((await vibem(['run', 'stats', '--by', 'colour'])).code).toBe(1);
   });
 
+  it('run memory and the peak column of run stats (task VM-442)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'mem-cli', name: 'Mem CLI' });
+    for (const peak of [800, 1000, 1200, 1400, 1600]) {
+      const r = m.db.repos.runs.create({
+        project_id: project.id,
+        mode: 'test',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'succeeded',
+      });
+      m.db.repos.runs.update(r.id, {
+        ended_at: new Date().toISOString(),
+        resources_used: { peak_memory_mb: peak, limit_mb: 4096, oom: false },
+      } as never);
+    }
+    const mem = await vibem(['run', 'memory', '-p', 'mem-cli']);
+    expect(mem.code).toBe(0);
+    expect(mem.out).toEqual([
+      'mode  measured  p50 MB  p95 MB  max MB  oom',
+      'test  5  1200  1600  1600  -',
+      'all  5  1200  1600  1600  -',
+      'suggested: request 1536 MB (p50 × 1.25), limit 2048 MB (p95 × 1.25)',
+      'apply: vibem config set resources.requests.memory_mb 1536 -p mem-cli',
+      '       vibem config set resources.limits.memory_mb 2048 -p mem-cli',
+    ]);
+    const few = await vibem(['run', 'memory', '-p', 'mem-cli', '--last', '2']);
+    expect(few.out.at(-1)).toBe(
+      'no suggestion: 2 of the last 2 ended runs measured their peak memory; a suggestion needs 5',
+    );
+    const stats = await vibem(['run', 'stats', '--by', 'mode', '-p', 'mem-cli']);
+    expect(stats.out[0]).toMatch(/peak MB p50\/p95\/max$/);
+    expect(stats.out[1]).toMatch(/ 1200\/1600\/1600 \(5\)$/);
+  });
+
   it('show names project, node, account and tasks; a running run says stopping; short image digest (task 275)', async () => {
     const project = m.db.repos.projects.create({ slug: 'names-cli', name: 'Names CLI' });
     const node = m.db.repos.nodes.create({ name: 'pi-names', arch: 'arm64', vibem_version: '0.0.0' } as never);

@@ -2002,3 +2002,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cordons are migrated to `protocol_mismatch` (before this the master only cordoned for mismatches and updates, and
   updates lift their own), so the cordoned Steam Deck comes back by itself on its next compatible hello; `POST
   /nodes/:id/cordon` ships too (an owner cordon is needed to test that it survives); drain stays with VM-5.
+
+- **2026-12-02 — Memory suggestion from recorded peaks (task VM-442, part 2 of VM-323).** Resources are project-wide
+  config, so the per-mode peaks are shown and one suggestion is made from all measured runs: request = p50 × 1.25,
+  limit = p95 × 1.25 (the task named p95 × 1.25 for both; a request at p95 would reserve far more than a typical run
+  uses), rounded up to 128 MB, at least 256 MB, from 5 measured runs on, over the newest 50 ended runs by default.
+  Apply writes both project overrides; owner decision 2026-12-01 (automatic limits) stays the default until the owner
+  applies a suggestion.

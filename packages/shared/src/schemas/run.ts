@@ -544,6 +544,13 @@ export function parseRunGroupBy(value: string): { fields: RunGroupField[]; unkno
   return { fields: names.filter(known), unknown: names.filter((f) => !known(f)) };
 }
 
+/** Peak memory of a set of runs (task VM-442): measured runs, p50/p95 (nearest rank), max, OOM kills. */
+export const PeakMemoryStats = named(
+  'PeakMemoryStats',
+  z.object({ runs: z.int(), p50_mb: z.number(), p95_mb: z.number(), max_mb: z.number(), oom: z.int() }),
+);
+export type PeakMemoryStats = z.infer<typeof PeakMemoryStats>;
+
 /** One group of `GET /runs/stats`: counts per outcome and summed usage. */
 export const RunGroup = named(
   'RunGroup',
@@ -566,9 +573,33 @@ export const RunGroup = named(
     duration_ms: z.number(),
     /** Ended runs counted in `duration_ms` (average = duration_ms / timed). */
     timed: z.int(),
+    /** Peak memory of the group's runs that measured it (`resources_used`, task VM-442); null when none did. */
+    peak_memory: PeakMemoryStats.nullable().optional(),
   }),
 );
 export type RunGroup = z.infer<typeof RunGroup>;
+
+/** Fewest measured runs before a memory suggestion is made (task VM-442). */
+export const MEMORY_SUGGESTION_MIN_RUNS = 5;
+
+/**
+ * `GET /projects/:id/memory-stats` (task VM-442): peak memory of the project's last runs per mode and overall, and a
+ * suggested `resources.requests.memory_mb` (p50 × 1.25) / `resources.limits.memory_mb` (p95 × 1.25), each rounded up to
+ * 128 MB; null with fewer than `MEMORY_SUGGESTION_MIN_RUNS` measured runs.
+ */
+export const ProjectMemoryStats = named(
+  'ProjectMemoryStats',
+  z.object({
+    /** How many of the newest ended runs were looked at. */
+    last: z.int(),
+    modes: z.array(PeakMemoryStats.extend({ mode: z.string() })),
+    overall: PeakMemoryStats.nullable(),
+    suggestion: z.object({ request_mb: z.int(), limit_mb: z.int() }).nullable(),
+    /** Why there is no suggestion (too few measured runs). */
+    reason: z.string().nullable(),
+  }),
+);
+export type ProjectMemoryStats = z.infer<typeof ProjectMemoryStats>;
 
 export const RunStats = named(
   'RunStats',

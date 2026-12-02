@@ -6,6 +6,7 @@ import {
   type ConfigOverrides,
   type RunMonitor,
   type RunMonitorSnapshot,
+  type Run,
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
@@ -21,6 +22,7 @@ import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { runLogText, type RunLogService } from '../runs/run-log.js';
 import { pauseState } from '../projects/pause-points.js';
+import { projectMemoryStats } from '../runs/memory-stats.js';
 
 const ACTIVE = new Set(['starting', 'running']);
 
@@ -126,6 +128,14 @@ export function registerRunRoutes(
     registerRoute(api, routes.getRunStats, deps, ({ query, principal }) =>
       runs.stats(query, principal ? projectRestriction(principal.grant) : null),
     );
+    // Peak memory per mode and a suggested request/limit (task VM-442); controllers: their own project only.
+    registerRoute(api, routes.getProjectMemoryStats, deps, ({ params, query, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      const restrict = principal ? projectRestriction(principal.grant) : null;
+      if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
+      return projectMemoryStats(deps.repos.runs.list({ project_id: project.id }) as Run[], query.last);
+    });
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
       // A run token reads only its own run (project confinement alone would show its siblings).
       if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {
