@@ -418,8 +418,12 @@ export class NodeUpdates {
       }
       if (swapped) await this.confirm(ctx, node);
       const now = repos.nodes.get(node.id);
-      // Only the update's own cordon lifts (task VM-450): the owner's or a protocol cordon stays.
-      if (now?.status === 'cordoned' && now.cordon_reason === 'image_update') {
+      // Only the update's own cordon and the protocol cordon (the node is back on a compatible build) lift (task
+      // VM-450); the owner's or a drain's cordon stays.
+      if (
+        now?.status === 'cordoned' &&
+        (now.cordon_reason === 'image_update' || now.cordon_reason === 'protocol_mismatch')
+      ) {
         repos.nodes.update(node.id, { status: 'ready' });
       }
       this.report(node, result, null);

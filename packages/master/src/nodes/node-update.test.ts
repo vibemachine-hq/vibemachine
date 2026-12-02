@@ -305,7 +305,7 @@ describe('NodeUpdates job', () => {
     builtNodeImage();
     conn = null;
     mismatch = { proto: 30, vibem_version: '0.3.9', commit: C_OLD, arch: 'amd64', at: 'x' };
-    mdb.repos.nodes.update(node.id, { status: 'cordoned' });
+    mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'protocol_mismatch' });
     const updates = new NodeUpdates(deps());
     expect(updates.state(mdb.repos.nodes.get(node.id)!).available).toBe(true);
     const result = (await updates.runner()(ctx({ node_id: node.id }))) as { from: unknown; result: string };
@@ -316,6 +316,14 @@ describe('NodeUpdates job', () => {
     expect(result).toMatchObject({ result: 'updated', from: { version: '0.3.9', proto: 30 } });
     expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
     expect(mdb.repos.inbox.list({})[0]?.title).toBe(`deck updated 30 → ${PROTOCOL_VERSION}, smoke ok`);
+  });
+
+  it("keeps the owner's cordon: the update lifts only its own (VM-450)", async () => {
+    builtNodeImage();
+    mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' });
+    const updates = new NodeUpdates(deps());
+    expect(await updates.runner()(ctx({ node_id: node.id, force: true }))).toMatchObject({ result: 'updated' });
+    expect(mdb.repos.nodes.get(node.id)).toMatchObject({ status: 'cordoned', cordon_reason: 'owner' });
   });
 
   it('fails when a forced update does not bring the node back, and uncordons it', async () => {
