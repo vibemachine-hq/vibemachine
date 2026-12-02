@@ -4270,7 +4270,7 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
 
 test('nodes: the main problem in the list, every problem on the node page (VM-469)', async ({ page }, info) => {
   const w = watch(page);
-  const real = (await api<{ items: Record<string, unknown>[] }>(page, '/nodes')).items[0]!;
+  const real = freshNode((await api<{ items: Record<string, unknown>[] }>(page, '/nodes')).items[0]!);
   const mismatch = {
     code: 'protocol_mismatch',
     severity: 'error',
