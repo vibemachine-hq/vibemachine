@@ -101,7 +101,13 @@ describe('controller settings coverage (task 147)', () => {
       expect(all, name).toContain(name);
       expect(ctl.has(name) || global.has(name), name).toBe(false);
     }
-    for (const t of [...ctl, ...global]) expect(t).not.toMatch(/secret|token(?!s?_)|set_danger|password/);
+    // Join and provisioning tokens (task VM-437): the global controller creates them, the value goes to the owner's
+    // inbox only (packages/master/test/token-inbox.test.ts).
+    const viaInbox = new Set(['create_node_join_token', 'create_provision_token']);
+    expect([...ctl].filter((t) => viaInbox.has(t))).toEqual([]);
+    for (const t of [...ctl, ...global].filter((n) => !viaInbox.has(n))) {
+      expect(t).not.toMatch(/secret|token(?!s?_)|set_danger|password/);
+    }
     expect(global.has('set_danger_switch')).toBe(false);
   });
 
