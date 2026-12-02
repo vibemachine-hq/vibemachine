@@ -4,7 +4,14 @@ import type { Run } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Block } from '../../transcript/model.js';
-import { ContextMeter, ControllerChat, mergeByTime, ownerBlocks, sessionHint } from './ControllerChat.js';
+import {
+  ContextMeter,
+  ControllerChat,
+  mergeByTime,
+  ownerBlocks,
+  replacedSession,
+  sessionHint,
+} from './ControllerChat.js';
 
 const run = (over: Partial<Run>): Run =>
   ({ id: 'R1', status: 'running', provider: 'claude', model: 'claude-haiku-5-5', ...over }) as Run;
@@ -24,6 +31,36 @@ describe('controller chat (task 406)', () => {
       'Node pi is not connected — messages reach the session once it is back.',
     );
     expect(sessionHint(run({ status: 'stopped' }), 'pi')).toMatch(/starts a new one/);
+  });
+
+  it('follows a session the platform started in place of the shown one (VM-453)', () => {
+    // The provider lost the session and VibeMachine started a new one: the old one is revealed with its divider.
+    expect(replacedSession('01OLD', '01NEW')).toBe('01OLD');
+    // The session ended with no new one yet (the next message starts it): the ended one stays in view.
+    expect(replacedSession('01OLD', null)).toBe('01OLD');
+    // First load, a reload or a session that only changed its state: nothing to reveal.
+    expect(replacedSession(null, '01NEW')).toBeNull();
+    expect(replacedSession(null, null)).toBeNull();
+    expect(replacedSession('01OLD', '01OLD')).toBeNull();
+    // The new session's transcript is the one rendered (keyed by its id), with its state in the bar.
+    const c = new QueryClient();
+    c.setQueryData(['controller', 'p'], run({ id: '01NEW', status: 'queued', model: 'claude-opus-5-5' }));
+    c.setQueryData(['runs', '01NEW', 'inputs'], []);
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <ControllerChat
+          queryKey={['controller', 'p']}
+          load={() => Promise.reject(new Error('unused'))}
+          send={() => Promise.reject(new Error('unused'))}
+          scope="controller:shop"
+          intro={<p>Intro</p>}
+          placeholder="Message"
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('The session is starting');
+    expect(html).toContain('claude-opus-5-5');
+    expect(html).not.toContain('Intro');
   });
 
   it("places the owner's messages before the replies that came after them", () => {
