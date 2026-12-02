@@ -61,6 +61,11 @@ export interface MergeServiceOptions {
   /** A conflict created (or found) a merge task: parallel lanes involved pause until it is finished (task 475). */
   onConflict?: (run: Run, task: string, files: readonly string[]) => void;
   /**
+   * Every branch of the run reached its merge branch (no conflict, no error; VM-480): lanes paused on a merge task the
+   * run worked on resume now, not when a test run verifies the task. `bases` = the merge branches, e.g. `main`.
+   */
+  onMerged?: (run: Run, bases: readonly string[]) => void;
+  /**
    * Node-side merge (task 333) for repos with their own credential (generic remotes, SPEC §17.33): merges in the
    * mirror of the run's node and pushes `base` with the remote credential. Without it those repos are not merged.
    */
@@ -180,6 +185,17 @@ export class MergeService {
       }
     }
     this.publishIntegrated(fresh, out);
+    const ok = (m: RepoMerge) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status);
+    if (out.length > 0 && out.every(ok) && !this.terminals.has(run.id)) {
+      try {
+        this.opts.onMerged?.(fresh, [...new Set(out.map((m) => m.base))]);
+      } catch (err) {
+        this.opts.log?.('resuming lanes after a merge failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     return out;
   }
 

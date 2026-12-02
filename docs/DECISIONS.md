@@ -2155,3 +2155,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   false = the threshold only picks the next work run. The gate check and the dev prompt both read it, so a run is never
   told to end by its prompt while the master would still hand it tasks (or the reverse). The switch sits next to the
   threshold in Settings (Basic).
+- **2026-12-02 — A lane paused for a merge conflict resumes when the merge run's branch lands, not when the merge task
+  is verified (task VM-480, owner request).** Once the merge run's branch is merged into `merge_to`, main already has
+  the resolved code; waiting for the test run that verifies the merge task (25+ minutes observed) only idled the lanes.
+  The post-run merge calls `onMerged` when every repo of the run reached its merge branch (fast-forward, merge commit
+  or up to date; never on a conflict, provider error or a workspace terminal), and lanes paused on a merge task the run
+  holds in `task_ids` resume with "<KEY> merged into <base>". The merge task's review/verification is unchanged, and
+  "merge task done or cancelled" stays as a fallback for branches merged by hand and cancelled tasks. If the merge task
+  is later rejected, the lane does not pause again: main is consistent either way, and the rejected task goes back to
+  the merge queue like any other.

@@ -3067,8 +3067,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   test session starts only once no other run of the project is active, and nothing starts beside it. Manual starts
   may name a lane (`POST /projects/:id/runs {lane}`, dev only); a task of an open lane implies it. A lane's `node` is
   the run's default node, its `model` applies like a task `model_override` (which still wins). A merge conflict
-  pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the merge task is done or
-  cancelled (`lane.resumed`). When dev is the chosen mode but its work only waits in streams that cannot start
+  pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the branch of the run that
+  worked on the merge task lands in its merge branch — every repo merged, no conflict or error — (`lane.resumed`
+  "<KEY> merged into main", VM-480; the merge task keeps its review and test verification), or, as a fallback (branch
+  merged by hand, task cancelled), until the merge task is done or cancelled. A merge run whose own merge conflicts
+  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). When dev is the chosen mode but its work only waits in streams that cannot start
   (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node serialize their git operations on the shared repo mirror (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths

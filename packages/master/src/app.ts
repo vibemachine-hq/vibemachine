@@ -1596,6 +1596,7 @@ export async function buildApp({
               ? {
                   onConflict: (run: Run, task: string, files: readonly string[]) =>
                     void laneService.pauseForConflict(run, task, files),
+                  onMerged: (run: Run, bases: readonly string[]) => void laneService.resumeMerged(run, bases),
                 }
               : {}),
             ...(bus ? { events: bus } : {}),
