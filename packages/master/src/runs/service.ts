@@ -28,6 +28,7 @@ import {
   type RunListQuery,
   type RunMcpStamp,
   type RunResources,
+  type RunPreview,
   type RunStart,
   type RunStats,
   type RunStatsParams,
@@ -351,6 +352,8 @@ export class RunService {
       lane?: Lane | null;
       /** Only the checks and the placement, nothing is created (see {@link preflight}). */
       dryRun?: boolean;
+      /** With `dryRun`: receives what the start would have done (see {@link preview}, task VM-499). */
+      onDryRun?: (preview: RunPreview) => void;
       /**
        * Smaller requests than the config's for a light session (the provisioning agent, task VM-179): what placement
        * reserves; capped at the limits, which stay as configured.
@@ -550,7 +553,22 @@ export class RunService {
       gpu,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
-    if (opts.dryRun) return undefined as unknown as Run;
+    if (opts.dryRun) {
+      opts.onDryRun?.({
+        mode,
+        mode_reason: choice.reason,
+        provider: profile.provider,
+        model: profile.model,
+        effort: profile.effort,
+        model_reason: profile.reason,
+        node: { id: node.id, name: node.name },
+        lane: lane ? { id: lane.id, key: lane.key, name: lane.name } : null,
+        runtime,
+        overcommit: overcommit ?? null,
+        placement: explain,
+      });
+      return undefined as unknown as Run;
+    }
     // "No sudo / system packages" in the prompt builder keeps the run's user non-root (task 309).
     // Full machine access (task VM-36): Docker runs are container root; host runs keep `run_as` (the run user gets sudo).
     const asRoot =
@@ -1176,6 +1194,22 @@ export class RunService {
    * Throws what {@link start} would throw for this start right now (project state, budget, repos, placement) without
    * creating anything (task 543).
    */
+  /**
+   * `POST /projects/:id/runs/preview` (task VM-499): what {@link start} would do with this body — the same checks,
+   * mode, model and placement, nothing created; a refusal throws the start's own error.
+   */
+  async preview(
+    project: Project,
+    body: RunStart,
+    actor: string,
+    opts: { trusted?: boolean } = {},
+  ): Promise<RunPreview> {
+    let out: RunPreview | undefined;
+    await this.start(project, body, actor, { ...opts, dryRun: true, onDryRun: (p) => (out = p) });
+    if (!out) throw new Error('run preview produced nothing');
+    return out;
+  }
+
   async preflight(
     project: Project,
     opts: { interactive: { mode: 'controller' | 'chat'; message?: string } },

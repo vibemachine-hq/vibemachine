@@ -2183,3 +2183,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   so it never asks for a decision) and the run page. The raise lives in the run's stamps, not the guard's in-memory
   counters, so a master restart keeps the raised limit. Only the run's own token may raise it: a sibling run, a
   controller or the owner raising it would defeat the point of a self-declared count (the owner changes the config).
+- **2026-12-02 — Tool updates are information, not health problems (task VM-488, owner feedback).** The per-tool
+  "Tool update: X is available" `health` items (one per tool, version and node) read as problems and piled up. VM-488
+  was built in parallel with VM-486 (the `update` digest above); when the two were merged (merge task VM-501) the
+  digest was kept for what both did — offers (policy `notify`), Update all (`POST /updates/apply`) and the summary of
+  successful automatic updates — and VM-488's own "Tools updated" / "Tool updates available" `node` items and its
+  `update_all` inbox option were dropped as superseded. Kept from VM-488: failed updates are one `health` item per
+  node (`tool-update-failed@<node>`) listing what failed, rewritten by each check and resolved by the next check
+  without failures (the per-version failure items of earlier versions are resolved on start and by each check), and
+  open `node`/info items get their options and Resolve in the inbox row. The reported "policy says notify while the
+  config says auto" was not a lookup bug (the global `tools.policy` resolves correctly): those items kept the text of
+  the policy at the time they were raised and nothing re-checked them after the policy changed.

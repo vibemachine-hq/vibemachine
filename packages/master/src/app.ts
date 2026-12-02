@@ -124,7 +124,13 @@ import {
   ToolPreinstallTrigger,
   toolPreinstallRunner,
 } from './tools/preinstall.js';
-import { TOOL_UPDATE_JOB, ToolUpdateScheduler, toolUpdateJob, toolUpdateRunner } from './tools/updates.js';
+import {
+  retireToolItems,
+  TOOL_UPDATE_JOB,
+  ToolUpdateScheduler,
+  toolUpdateJob,
+  toolUpdateRunner,
+} from './tools/updates.js';
 import { npmRegistry, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
@@ -1978,6 +1984,9 @@ export async function buildApp({
     }
     const toolUpdates = new ToolUpdateScheduler({ jobs, nodes: nodeService, repos: db.repos, now });
     app.decorate('toolUpdates', toolUpdates);
+    // Task VM-488: the per-version "Tool update failed" health items of earlier versions are retired once; one item
+    // per node replaces them (the offers are folded into the updates digest, VM-486; Update all is POST /updates/apply).
+    retireToolItems(db.repos, bus);
     app.addHook('onReady', async () => toolUpdates.start());
     app.addHook('onClose', async () => toolUpdates.stop());
   }

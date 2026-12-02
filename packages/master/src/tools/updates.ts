@@ -6,9 +6,10 @@
  * - `notify`: the version is a line of the updates digest (one `update` inbox item for everything due, VM-486), with
  *   the command to install it; the job param `apply` ("Update all") installs it like `auto`;
  * - `manual`: nothing (the owner runs `vibem tool update`).
- * Successful automatic updates go into the day's summary item (VM-486). A failed automatic update keeps the old version
- * and raises one `health` item per version. Tools that are not installed
- * on the node are left to their first use (task 259).
+ * Successful automatic updates go into the day's summary item (VM-486). An available update is information, never a
+ * health problem: failed updates are the only problem (task VM-488) — the node keeps the old versions and one `health`
+ * item per node lists what failed, rewritten by each check and resolved by a check without failures. Tools that are
+ * not installed on the node are left to their first use (task 259).
  *
  * With `tools.conformance: on` (default) every update asks the node for the format-drift check of the new claude/codex
  * version (task 217, SPEC §17.31); drift opens one `node` inbox item per tool, version and node
@@ -137,6 +138,9 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
     // "Update all" of the updates digest (VM-486): offered (`notify`) versions are installed like `auto`.
     const apply = params.apply === true;
     const updated: string[] = [];
+    const failures: string[] = [];
+    // The per-version failure items of earlier versions are replaced by the per-node one (task VM-488).
+    retireToolItems(deps.repos, deps.events, node.id);
     for (const [i, name] of names.entries()) {
       signal.throwIfAborted();
       progress(Math.round((i / names.length) * 100), name);
@@ -201,9 +205,10 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
       } catch (err) {
         const message = (err as Error).message;
         record('failed', latest, message);
-        failed(deps, node, name, current, latest, message);
+        failures.push(`${name} ${latest} (kept ${current}): ${message.slice(0, 500)}`);
       }
     }
+    reportFailures(deps, node, failures);
     progress(100, 'done');
     try {
       deps.digest?.applied(node, updated);
@@ -255,23 +260,57 @@ export function resolveToolOffers(
   return resolved;
 }
 
-/** One open inbox item per title (tool, version, node): repeated checks do not pile them up. */
-function openItem(repos: Repos, title: string): boolean {
-  return repos.inbox.list({ status: 'open' }).some((i) => i.title === title);
+const failedKey = (nodeId: string) => `tool-update-failed@${nodeId}`;
+
+/**
+ * Resolves the per-version failure items of earlier versions (keys `tool-update-failed:<tool>@<version>@<node>`, task
+ * VM-488): the per-node item replaces them. Called by every check (one node) and once on start (every node). The
+ * per-tool offers (`tool-update:…`) are folded into the updates digest instead (VM-486, `UpdateDigest.foldLegacy`).
+ */
+export function retireToolItems(
+  repos: Pick<Repositories, 'inbox'>,
+  events: EventBus | undefined,
+  nodeId?: string,
+): number {
+  let resolved = 0;
+  for (const item of repos.inbox.list({ status: 'open', type: 'health' })) {
+    if (!(item.dedup_key ?? '').startsWith('tool-update-failed:')) continue;
+    if (nodeId && item.node_id !== nodeId) continue;
+    const updated = repos.inbox.update(item.id, {
+      status: 'resolved',
+      context: `${item.context}\n\nReplaced by the node's grouped tool update failure item.`,
+    });
+    if (!updated) continue;
+    resolved++;
+    events?.publish({
+      type: 'inbox.resolved',
+      actor: 'system',
+      ...(item.node_id ? { node_id: item.node_id } : {}),
+      summary: `${item.title} (replaced by the grouped tool update failure item)`,
+      data: updated as unknown as JsonObject,
+    });
+  }
+  return resolved;
 }
 
-function failed(deps: ToolUpdateDeps, node: Node, name: string, current: string, latest: string, why: string): void {
-  const title = `Tool update failed: ${name} ${latest} on ${node.name} (kept ${current})`;
-  if (openItem(deps.repos, title)) return;
-  new HealthItems({ repos: deps.repos, events: deps.events }).raise({
-    key: `tool-update-failed:${name}@${latest}@${node.id}`,
-    node_id: node.id,
-    title,
-    context:
-      `The automatic update of ${name} to ${latest} failed and the node keeps ${current}: ${why.slice(0, 1500)}. ` +
-      `Retry with \`vibem tool update ${name} --node ${node.name} --version ${latest}\`, or set ` +
-      `\`tools.policy.${name}: manual\` to stop automatic updates.`,
-  });
+/** Failed updates are the only problem (task VM-488): one health item per node, rewritten by each check. */
+function reportFailures(deps: ToolUpdateDeps, node: Node, failures: string[]): void {
+  const health = new HealthItems({ repos: deps.repos, events: deps.events });
+  const key = failedKey(node.id);
+  if (failures.length === 0) {
+    health.resolve(key, 'the last tool check updated everything it tried');
+    return;
+  }
+  const title = `Tool updates failed on ${node.name}: ${failures.map((f) => f.split(' ')[0]).join(', ')}`.slice(0, 200);
+  const context =
+    `The tool check could not update these tools on ${node.name}; the node keeps the old versions:\n` +
+    failures.map((f) => `- ${f}`).join('\n') +
+    `\n\nRetry one with \`vibem tool update <tool> --node ${node.name}\`, or set \`tools.policy.<tool>: manual\` ` +
+    `(\`vibem config set --global\`) to stop automatic updates of it.`;
+  const { item, created } = health.raise({ key, node_id: node.id, title, context, urgency: 'normal' });
+  if (!created && (item.title !== title || item.context !== context) && item.status === 'open') {
+    deps.repos.inbox.update(item.id, { title, context });
+  }
 }
 
 export interface ToolUpdateSchedulerOptions {

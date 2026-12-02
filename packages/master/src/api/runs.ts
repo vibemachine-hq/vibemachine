@@ -14,7 +14,7 @@ import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
-import { ownerOrAllowAll } from '../auth/allow-all.js';
+import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
 import { actorOf } from './actor.js';
@@ -152,6 +152,14 @@ export function registerRunRoutes(
         principal?.grant.kind === 'controller' &&
         ownerOrAllowAll(request, 'run started anyway (force)');
       return runs.start(project, body, actorOf(principal), trusted ? { trusted } : {});
+    });
+    // What a start with this body would do (task VM-499: the task drawer's Start run confirm); same rules as the start.
+    registerRoute(api, routes.previewRun, deps, ({ params, body, principal, request }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      // Nothing starts, so no audit: the start itself audits a forced start.
+      const trusted = body.force === true && principal?.grant.kind === 'controller' && controllerUnderAllowAll(request);
+      return runs.preview(project, body, actorOf(principal), trusted ? { trusted } : {});
     });
     registerRoute(api, routes.getNextMode, deps, ({ params }) => {
       const project = deps.repos.projects.resolve(params.id);
