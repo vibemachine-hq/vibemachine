@@ -152,6 +152,8 @@ export const NodeImagesStatus = named(
   'NodeImagesStatus',
   z.object({
     configured: z.boolean(),
+    /** The platform registry's kind when configured (`builtin` offers the owner's build line, VM-292). */
+    kind: z.enum(REGISTRY_KINDS).nullable().optional(),
     /** Why the setting is not usable (`not_configured`, `incomplete`, `no_gitea_provider`), null when configured. */
     reason: z.string().nullable(),
     message: z.string().nullable(),
