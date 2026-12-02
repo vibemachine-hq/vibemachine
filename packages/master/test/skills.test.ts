@@ -194,7 +194,13 @@ describe('skills API (task 145)', () => {
     const history = await api('GET', `/history?entity=skill&id=${skill.id}`, 'owner');
     expect(history.json().items).toHaveLength(2);
     const project = (await api('GET', '/projects/shop/skills', 'owner')).json().items as ProjectSkill[];
-    expect(project.find((s) => s.name === 'vibem-protocol')?.modes).toEqual(['dev', 'test', 'merge', 'research', 'design']);
+    expect(project.find((s) => s.name === 'vibem-protocol')?.modes).toEqual([
+      'dev',
+      'test',
+      'merge',
+      'research',
+      'design',
+    ]);
     expect(project.find((s) => s.name === 'notes')?.modes).toEqual([]);
     expect((await api('DELETE', `/skills/${skill.id}`, 'owner')).statusCode).toBe(200);
     expect((await api('GET', `/skills/${skill.id}`, 'owner')).statusCode).toBe(404);
