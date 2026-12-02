@@ -22,8 +22,8 @@ export const NodeCapacity = named(
     max_runs: z.int().min(0),
     min_free_ram_mb: z.int().min(0),
     max_temp_c: z.number(),
-    cpu_limit: z.number().positive(),
-    mem_limit_mb: z.int().min(0),
+    // The legacy per-node `cpu_limit` / `mem_limit_mb` are gone (task VM-187): run limits come from the config's
+    // `resources.limits` and the node's per-run max (§4.7.1). Stored rows may still carry them; the repository drops them.
   }),
 );
 export type NodeCapacity = z.infer<typeof NodeCapacity>;

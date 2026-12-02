@@ -36,7 +36,7 @@ const node = (over: Partial<Node> = {}): Node =>
     status: 'ready',
     labels: { role: 'master', gpu: 'none' },
     taints: ['slow=true:PreferNoSchedule'],
-    capacity: { max_runs: 2, min_free_ram_mb: 1024, max_temp_c: 80, cpu_limit: 3, mem_limit_mb: 6144 },
+    capacity: { max_runs: 2, min_free_ram_mb: 1024, max_temp_c: 80 },
     work_windows: ['Mon-Fri 09:00-18:00'],
     vibem_version: '0.9.1',
     last_heartbeat: {

@@ -20,7 +20,7 @@ function node(settings: Record<string, unknown> = {}): Node {
     labels: { gpu: 'none' },
     taints: [],
     work_windows: ['Mon-Fri 09:00-18:00'],
-    capacity: { max_runs: 2, min_free_ram_mb: 1024, max_temp_c: 80, cpu_limit: 2, mem_limit_mb: 3072 },
+    capacity: { max_runs: 2, min_free_ram_mb: 1024, max_temp_c: 80 },
     resources: { reserve: { memory_mb: 1024 } },
     settings,
     last_heartbeat: { cpus: 4, ram: { total_mb: 8000, free_mb: 4000 }, disk: { total_mb: 100_000, free_mb: 50_000 } },

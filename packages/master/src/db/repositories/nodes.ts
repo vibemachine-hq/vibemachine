@@ -19,9 +19,13 @@ export const DEFAULT_NODE_CAPACITY: NodeCapacity = {
   max_runs: 1,
   min_free_ram_mb: 1024,
   max_temp_c: 80,
-  cpu_limit: 2,
-  mem_limit_mb: 3072,
 };
+
+/** The node's capacity without the legacy `cpu_limit` / `mem_limit_mb` older rows still store (task VM-187). */
+function currentCapacity(stored: NodeCapacity): NodeCapacity {
+  const { max_runs, min_free_ram_mb, max_temp_c } = stored;
+  return { max_runs, min_free_ram_mb, max_temp_c };
+}
 
 export interface NodeInput {
   name: string;
@@ -63,6 +67,7 @@ export function nodeRepository({ db, newId }: RepoContext) {
     const effective_resources = effectiveNodeResources(row.resources, row.last_heartbeat, row.settings);
     return {
       ...row,
+      capacity: currentCapacity(row.capacity),
       effective_resources,
       effective_settings: effectiveNodeSettings({ ...row, effective_resources }),
       devices: nodeDevices,

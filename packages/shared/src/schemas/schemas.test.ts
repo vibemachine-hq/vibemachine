@@ -214,7 +214,7 @@ const node = {
   status: 'ready',
   labels: { arch: 'arm64' },
   taints: [],
-  capacity: { max_runs: 1, min_free_ram_mb: 1024, max_temp_c: 80, cpu_limit: 3, mem_limit_mb: 4096 },
+  capacity: { max_runs: 1, min_free_ram_mb: 1024, max_temp_c: 80 },
   work_windows: [],
   last_heartbeat: { cpu: 12.5, temperature: 55, docker_ok: true, extra_field: 'kept' },
   vibem_version: '0.0.0',

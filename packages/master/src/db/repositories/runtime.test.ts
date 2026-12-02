@@ -126,7 +126,11 @@ describe('nodes and devices', () => {
     const { nodes, devices } = mdb.repos;
     const node = nodes.create({ name: 'pi5', arch: 'arm64', labels: { gpu: 'none' }, capacity: { max_runs: 2 } });
     expect(Node.parse(node)).toEqual(node);
-    expect(node.capacity).toMatchObject({ max_runs: 2, mem_limit_mb: 3072 });
+    expect(node.capacity).toEqual({ max_runs: 2, min_free_ram_mb: 1024, max_temp_c: 80 });
+    // Rows from before task VM-187 still store the legacy cpu_limit / mem_limit_mb: they are not shown any more.
+    nodes.update(node.id, { capacity: { ...node.capacity, cpu_limit: 2, mem_limit_mb: 3072 } as never });
+    expect(nodes.get(node.id)!.capacity).toEqual({ max_runs: 2, min_free_ram_mb: 1024, max_temp_c: 80 });
+    expect(nodes.list()[0]!.capacity).not.toHaveProperty('cpu_limit');
     expect(node).toMatchObject({ status: 'ready', devices: [], last_heartbeat: null, taints: [] });
 
     const heartbeat = { at: '2026-11-24T10:00:00.000Z', cpu: 12.5, load: [0.1, 0.2, 0.3], extra: { x: 1 } };

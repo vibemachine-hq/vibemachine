@@ -12,7 +12,7 @@ function node(name: string, extra: Partial<Node> = {}, hb: Record<string, unknow
     status: 'ready',
     labels: {},
     taints: [],
-    capacity: { max_runs: 2, min_free_ram_mb: 512, max_temp_c: 80, cpu_limit: 4, mem_limit_mb: 4096 },
+    capacity: { max_runs: 2, min_free_ram_mb: 512, max_temp_c: 80 },
     work_windows: [],
     last_heartbeat: { cpus: 4, load: [0, 0, 0], ram: { total_mb: 8000, free_mb: 4000 }, temperature: 50, ...hb },
     vibem_version: '0.4.0',
