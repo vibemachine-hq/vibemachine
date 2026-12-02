@@ -8,6 +8,15 @@ this run.
 > and `docs/proposals/**`, so the report lives here. A later dev run can move it next to `CLICK-QA.md` and
 > `CONFORMANCE.md` if the owner wants it there.
 
+> **Run guard (found by run 01M8TB1F, 2026-12-02 03:21Z)**: a research run may create at most **10 tasks**
+> (`guard_exceeded: run guard tasks_created exceeded (limit 10)`); right after the 11th attempt the run's API token
+> stops working (`unauthorized: invalid or expired API token`) and the run is effectively over. This is why runs
+> 01M8T5NM, 01M8T7ST and 01M8TA32 each ended after ~10 tasks. Each run of this audit must therefore file at most 10
+> tasks (group cosmetics more, attach evidence to existing tasks) and commit before the 10th. Unfiled findings of
+> run 01M8TB1F are in `docs/research/ui-audit-2026-12/pending/` (`tasks-*.json` = ready-to-file items for
+> `file.py`, items without `key` are not filed; `findings-*.json` = raw reviewer findings; screenshot paths under
+> `/tmp` and `/var/tmp` are gone with the run — reshoot with `shoot.mjs`).
+
 ## Method
 
 - Tree at `6b537cb1` (main + VM-290), `pnpm build`, seeded with `scripts/seed-ui.mjs` into a throwaway data dir, master
@@ -63,6 +72,9 @@ this run.
 | 35 | run-test-running (default + Live) | Run past its time limit: time bar says '107 / 60 min · ends 02:20' with the end time already in the past | bug P3 | VM-392 |
 | 36 | Run page | Run page: cosmetics — Details numbers in Inter, zero stats over empty transcript, chat/controller runs dead end, Stop dialog without Cancel, compare panes unmarked, no lane badge | cosmetics P3 | VM-393 |
 | 37 | Runs tab of a workshop | Runs tab: workshop empty state names the scheduler and Run now | cosmetics P3 | VM-394 |
+| 38 | board-lanes | Lanes view drops blocked, waiting, verified and backlog tasks; with the 'Blocked / waiting' chip on, the swimlane grid is empty | bug P2 | VM-395 |
+| 39 | board | Kanban with the Cancelled column or the Classic column set scrolls sideways: the 5th+ columns are cut off at the board's right edge | bug P2 | VM-396 |
+| 40 | board | Kanban and List cards do not show that a run is working on the task (no run/live marker or meta line) | bug P2 | VM-397 |
 
 ## Coverage
 

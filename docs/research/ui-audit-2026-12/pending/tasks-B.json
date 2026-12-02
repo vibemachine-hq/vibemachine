@@ -1,0 +1,208 @@
+[
+ {
+  "title": "Lanes view drops blocked, waiting, verified and backlog tasks; with the 'Blocked / waiting' chip on, the swimlane grid is empty",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "board",
+   "lanes"
+  ],
+  "description": "Screen: board-lanes — `/projects/sync-music/board?view=lanes` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: The swimlane only has the columns ready / in progress / review / done and filters each cell by exact status. On a throwaway copy of the seed I blocked SM-2 (lane A). SM-2 then shows nowhere in the Lanes view (page text has no 'SM-2'), but Kanban shows it in In progress with the blocked badge. With ?view=lanes&stuck=1 the toolbar reads '1 of 6' and the 'Blocked / waiting 1' chip is active, yet every lane row is blank.\n\n**Expected**: Every task of a lane is visible in its row. DESIGN §5 Kanban: blocked/waiting cards stay in In progress with their badge and verified cards stay in Review with a green badge. The Lanes view should do the same (and show backlog in or before ready), so the board filters still work in this view.\n\n**Likely cause**: packages/web/src/pages/board/Lanes.tsx:420-425 (SWIM_COLUMNS) and :495-496 (filter t.status === c.status)\n\nAcceptance: e2e at 1280 and 390 (light and dark) of the Lanes view with a blocked, a waiting, a verified and a backlog task in a lane: each shows in its lane row with its badge; with the Blocked / waiting chip on, the matching tasks are shown.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of the Lanes view with a blocked, a waiting, a verified and a backlog task in a lane: each shows in its lane row with its badge; with the Blocked / waiting chip on, the matching tasks are shown."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/B/shots/lanes-blocked-stuck-light-d.png",
+    "lanes-view-drops-blocked-waiti-lanes-blocked-stuck-light-d-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/kanban-blocked-light-d.png",
+    "lanes-view-drops-blocked-waiti-kanban-blocked-light-d-shots"
+   ]
+  ],
+  "key": "VM-395",
+  "shots_done": true
+ },
+ {
+  "title": "Kanban with the Cancelled column or the Classic column set scrolls sideways: the 5th+ columns are cut off at the board's right edge",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "board"
+  ],
+  "description": "Screen: board — `/projects/shop/board?cancelled=1` (UI audit VM-350). Seen at: 1280 light, 1280 dark.\n\n**What is wrong**: At 1280 px, with the Cancelled chip on, the Cancelled column is cut off at x=1241: its source tag reads 'own…' and its collapse button is not visible. With Classic columns (8 columns) only Backlog, Ready, In progress and Review plus half of Verified are visible. The board element is 1684 px wide (scrollWidth) inside a 985 px box (clientWidth), and nothing shows that more columns sit to the right.\n\n**Expected**: DESIGN §5 Board, 'Fit the screen': columns share the width (flex 1 1 200px, min 200 px) and 'wrap to a second row instead of scrolling sideways'.\n\n**Likely cause**: packages/web/src/pages/board/BoardPage.tsx:658 (board row is 'flex … overflow-x-auto' with no flex-wrap)\n\nAcceptance: e2e at 1280 and 390 (light and dark): with ?cancelled=1 and with the Classic column set the Kanban has no horizontal scroll at 1280 (columns wrap to a second row); every column header and its collapse button are visible.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): with ?cancelled=1 and with the Classic column set the Kanban has no horizontal scroll at 1280 (columns wrap to a second row); every column header and its collapse button are visible."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/B/shots/cancelled-light-d.png",
+    "kanban-with-the-cancelled-colu-cancelled-light-d-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/classic-light-d-ERR.png",
+    "kanban-with-the-cancelled-colu-classic-light-d-ERR-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/cancelled-dark-d.png",
+    "kanban-with-the-cancelled-colu-cancelled-dark-d-shots"
+   ]
+  ],
+  "key": "VM-396",
+  "shots_done": true
+ },
+ {
+  "title": "Kanban and List cards do not show that a run is working on the task (no run/live marker or meta line)",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "board"
+  ],
+  "description": "Screen: board — `/projects/sync-music/board` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: SM-1 was being worked on by the live lane-A dev run ('dev · running 35 min' on the lane card; 'live' plus an accent border in the Lanes view). In Kanban its card has only key, P1, lane badge and source, with no run, node or live indicator; the List row is the same. Shop SHO-1 (the 'Running: dev run running' task) looks the same. The card meta line only renders milestone, mode, type, deps, attachments, attempts and labels.\n\n**Expected**: DESIGN §4 TaskCard: 'meta line (run, node, attempts)'. DESIGN §5 Lanes: 'live cards with accent border'. Kanban should mark the live task the same way the Lanes view does.\n\n**Likely cause**: packages/web/src/pages/board/BoardPage.tsx:1014-1031 (TaskCard meta line has no run/node); Lanes.tsx:441 computes 'live' only for the swimlane\n\nAcceptance: e2e at 1280 and 390 (light and dark): a task with a live run shows the run/node meta and the live accent border on its Kanban card and a live marker in the List row, like the Lanes view.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): a task with a live run shows the run/node meta and the live accent border on its Kanban card and a live marker in the List row, like the Lanes view."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/music-board.png",
+    "kanban-and-list-cards-do-not-s-music-board-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/music-board-view-lanes.png",
+    "kanban-and-list-cards-do-not-s-music-board-view-lanes-light-d"
+   ]
+  ],
+  "key": "VM-397",
+  "shots_done": true
+ },
+ {
+  "title": "New task: submitting without a title shows the error at the bottom only; the Title field is not marked or focused",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "board"
+  ],
+  "description": "Screen: new-task-dialog — `/projects/shop/board?new=1` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: Clicking 'Create task' with an empty title adds a red 'The title is required.' above the buttons. The Title input stays unstyled (no aria-invalid, no red border) and focus stays on the button. On the phone (full-screen form) and at 800 px height the Title field is scrolled out of view.\n\n**Expected**: Field errors at the field: red border, aria-invalid and focus moved to Title (compare the OwnerCheckCard rule 'red border + alert when empty', DESIGN §4).\n\n**Likely cause**: packages/web/src/pages/board/TaskForm.tsx:290\n\nAcceptance: e2e at 1280 and 390 (light and dark): submitting the New task form without a title marks Title invalid (red border, aria-invalid), focuses it and scrolls it into view.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): submitting the New task form without a title marks Title invalid (red border, aria-invalid), focuses it and scrolls it into view."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/B/shots/newtask-empty-submit-light-d.png",
+    "new-task-submitting-without-a-newtask-empty-submit-light-d-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/newtask-submit-top-light-p.png",
+    "new-task-submitting-without-a-newtask-submit-top-light-p-shots"
+   ]
+  ]
+ },
+ {
+  "title": "Board (phone and lanes projects): lanes panel fills the first screen, + Task on its own row, no empty state in Lanes, keyboard-only hints on touch (cosmetics)",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "board",
+   "polish"
+  ],
+  "description": "Screen: Board — `/projects/:slug/board (Kanban / Lanes / List)` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **Phone: the Lanes panel fills the whole first screen above every board view, so the Kanban starts below the fold** (390 light, 390 dark): At 390 px on sync-music, the LANES chip, the hint, 'Change max lanes…' / '+ Lane (limit reached)' and the two lane cards stack to about 470 CSS px (y≈313 to 782). The board toolbar only starts at y≈796 CSS px, right at the bottom of the 844 px viewport, and the first card at y≈1060. This happens in Kanban, List and Lanes alike. The full-page shot is 3304 device px tall where shop's is 1688. Expected: Board fills the rest of the page; phone keeps the screen height for its columns (task VM-73, DESIGN §5 Board/Phone). On phones the lane cards could collapse into a one-line summary, or show only in the Lanes view. Cause: packages/web/src/pages/board/BoardPage.tsx:209-216 (LanesPanel rendered above every view).\n- [ ] **Phone: '+ Task' wraps onto a row of its own (left-aligned) in projects with lanes** (390 light, 390 dark): With the three-option switcher (Kanban / Lanes / List), the count '6 tasks' and Filters, the primary '+ Task' button drops to a second row by itself at the left edge, above the search field. In shop (two options) it sits at the right end of the first row. Expected: A consistent toolbar: '+ Task' right-aligned on the first row, or the count moved, as in the two-option layout. Cause: packages/web/src/pages/board/BoardPage.tsx:364 and :402 (flex-wrap row; ml-auto only at md+).\n- [ ] **Lanes view with no matching task shows a blank grid with no 'No task matches' message** (1280 light, 1280 dark, 390 light, 390 dark): With a search that matches nothing ('0 of 6'), the List view shows 'No task matches · Try other filters' and Kanban shows 'Empty' per column. The Lanes view shows only empty lane rows with no text. Expected: The same empty state as the List view (EmptyState 'No task matches'). Cause: packages/web/src/pages/board/BoardPage.tsx:252-260 (lanes branch has no shown.length === 0 case).\n- [ ] **Phone: Board settings popover shows keyboard-only hints (Alt+←/→, Alt+↑) on a touch screen** (390 light, 390 dark): On a 390 px touch device the Board popover ends with 'Move a focused card with Alt+←/→ (next column) and Alt+↑ (backlog → ready), or with its ⋮ menu.' It names no touch gesture (long-press drag, switcher tabs as drop targets). Expected: On phones, hint at the touch moves from DESIGN §5 Board 'Moving cards' (long-press 350 ms, drop on switcher tabs, ⋮ menu) instead of the keyboard shortcuts. Cause: packages/web/src/pages/board/BoardPage.tsx (BoardSettings hint text, ~line 540).\n\nReference: DESIGN.md §5 Board (Fit the screen, Moving cards, phone) and §5 Board with lanes; §6 empty states.\nAcceptance: e2e at 1280 and 390 (light and dark) of sync-music Board (Kanban, Lanes, List) and the Board popover: the first card is visible in the first screen at 390, + Task sits right on the first toolbar row, Lanes shows \"No task matches\" for an empty search, the popover names touch moves on touch screens.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of sync-music Board (Kanban, Lanes, List) and the Board popover: the first card is visible in the first screen at 390, + Task sits right on the first toolbar row, Lanes shows \"No task matches\" for an empty search, the popover names touch moves on touch screens."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-p/music-board.png",
+    "phone-the-lanes-panel-fi-music-board-light-p"
+   ],
+   [
+    "/tmp/audit/B/shots/s-lanes-light-p.png",
+    "phone-the-lanes-panel-fi-s-lanes-light-p-shots"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/dark-p/music-board-view-lanes.png",
+    "phone-task-wraps-onto-a-music-board-view-lanes-dark-p"
+   ],
+   [
+    "/tmp/audit/B/shots/s-lanes-search-light-d.png",
+    "lanes-view-with-no-match-s-lanes-search-light-d-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/settings-pop-light-p.png",
+    "phone-board-settings-pop-settings-pop-light-p-shots"
+   ]
+  ]
+ },
+ {
+  "title": "Project header: \"Running: dev run running\" and rename/pin icons far from a wrapped long name (cosmetics)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "projects",
+   "polish"
+  ],
+  "description": "Screen: Project header (every project tab) — `/projects/:slug/*` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **Project scheduler line repeats the word: 'Running: dev run running'** (1280 light, 1280 dark, 390 light, 390 dark): Under the project header on Board/Milestones (all project tabs): 'Running: dev run running' (shop, sync-music) and 'Running: test run running' (kvartyrna-bukhhalteriia). The UI label 'Running:' is put in front of a master reason that already ends in 'running'. Expected: One verb, e.g. 'Running: dev run' or 'Running: dev run · SHO-1'. Cause: packages/master/src/scheduler/service.ts:428 (reason `${parts} running`) + packages/web/src/ui/scheduler.tsx:82 (label 'Running').\n- [ ] **Long project name: the rename/pin icons float far from the wrapped title** (1280 light, 1280 dark): 'Квартирна бухгалтерія — облік комунальних платежів і лічильників' wraps onto 2 lines (the first ends at x≈822). The pencil and pin icons sit at x≈960-1000, about 140 px to the right of the text, next to Pause instead of next to the name. Expected: Icons right after the end of the title text (inline), as for short names ('Shop ✎ 📌').\n\nAcceptance: e2e at 1280 and 390 (light and dark) of shop and kvartyrna-bukhhalteriia: the running line says it once; the icons follow the end of the title text.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of shop and kvartyrna-bukhhalteriia: the running line says it once; the icons follow the end of the title text."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/shop-board.png",
+    "project-scheduler-line-r-shop-board-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/long-board.png",
+    "project-scheduler-line-r-long-board-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/dark-d/long-board-view-list.png",
+    "long-project-name-the-re-long-board-view-list-dark-d"
+   ]
+  ]
+ },
+ {
+  "title": "Milestones and dialogs: progress bars do not line up, two different Cancel button styles (cosmetics)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "milestones",
+   "polish"
+  ],
+  "description": "Screen: Milestones, New milestone / New task dialogs — `/projects/:slug/milestones` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **Milestone cards: progress bars end at different x positions depending on the width of the 'n/m pct' label** (1280 light, 1280 dark, 390 light, 390 dark): On a throwaway copy with 3 milestones, the M0 bar ('0/0 0%') and the M2 bar ('0/1 0%') end at x≈1171, but the M1 bar ('12/14 86%') ends at x≈1150. The bars in the stacked cards do not line up. Expected: Aligned bars: a fixed-width, right-aligned tabular label (mono) after a bar of equal width (DESIGN §4 MilestoneCard / SegmentedProgress). Cause: packages/web/src/pages/milestones/MilestonesPage.tsx (card progress row: flex-1 bar + auto-width label).\n- [ ] **Dialog Cancel buttons differ: New milestone uses a grey filled Cancel, New task an outlined transparent one** (1280 light, 1280 dark): 'New milestone' footer: Cancel on s2 fill next to the orange 'Create milestone'. 'New task' footer: Cancel with border only and no fill. Same role, two looks. Expected: One secondary Button style for dialog Cancel (DESIGN §4 Button / Dialog). Cause: packages/web/src/pages/board/TaskForm.tsx:304 (hand-rolled class instead of the shared secondary Button).\n\nAcceptance: e2e at 1280 and 390 (light and dark) of the milestones page with 3 milestones and both dialogs: bars end at the same x; both Cancel buttons use the shared secondary Button.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of the milestones page with 3 milestones and both dialogs: bars end at the same x; both Cancel buttons use the shared secondary Button."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/B/shots/milestones-light-d.png",
+    "milestone-cards-progress-milestones-light-d-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/milestones-dark-p.png",
+    "milestone-cards-progress-milestones-dark-p-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/ms-new-light-d.png",
+    "dialog-cancel-buttons-di-ms-new-light-d-shots"
+   ],
+   [
+    "/tmp/audit/B/shots/newtask-bottom-light-d.png",
+    "dialog-cancel-buttons-di-newtask-bottom-light-d-shots"
+   ]
+  ]
+ }
+]
