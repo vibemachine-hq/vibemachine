@@ -2900,6 +2900,13 @@ export async function buildApp({
                 redact: (text) => redactor.redactString(text),
               })
             : undefined,
+          // The join command's address (task VM-408): like the bootstrap line, never a loopback one when another is known.
+          {
+            runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
+            publicHosts: env.publicHosts,
+            listenPort: env.port,
+            certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
+          },
         );
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }

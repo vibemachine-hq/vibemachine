@@ -96,7 +96,17 @@ export type ApiTokenCreated = z.infer<typeof ApiTokenCreated>;
  */
 export const NodeJoinTokenCreated = named(
   'NodeJoinTokenCreated',
-  ApiTokenCreated.extend({ ca_fingerprint: z.string().nullable() }),
+  ApiTokenCreated.extend({
+    ca_fingerprint: z.string().nullable(),
+    /**
+     * The address a new machine joins by (task VM-408, picked like the bootstrap line of task VM-201): the request's
+     * own unless that is loopback (an SSH tunnel), then VIBEM_RUN_MASTER_URL, VIBEM_PUBLIC_HOSTS or a certificate
+     * address; `https:` when the master serves TLS. Absent on masters before VM-408.
+     */
+    master_url: z.string().optional(),
+    /** Why the owner should check `master_url` (it is not the address they reached the master by), else null. */
+    master_url_warning: z.string().nullable().optional(),
+  }),
 );
 export type NodeJoinTokenCreated = z.infer<typeof NodeJoinTokenCreated>;
 

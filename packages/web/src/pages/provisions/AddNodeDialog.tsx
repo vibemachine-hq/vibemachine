@@ -62,9 +62,45 @@ export function certWarning(origin: string, certHosts: readonly string[] | undef
   );
 }
 
+/** Loopback hosts (`localhost`, `127.x`, `::1`): an address another machine can never use. */
+export function isLoopbackOrigin(origin: string): boolean {
+  let host: string;
+  try {
+    host = new URL(origin).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  } catch {
+    return false;
+  }
+  return (
+    host === 'localhost' || host.endsWith('.localhost') || /^127\./.test(host) || host === '::1' || host === '0.0.0.0'
+  );
+}
+
+type JoinCreated = Pick<NodeJoinTokenCreated, 'secret' | 'ca_fingerprint' | 'master_url'>;
+
+/** The master address of the manual join: the one the master picked (task VM-408, like VM-201), else the browser's. */
+export function joinMasterUrl(browserOrigin: string, created: JoinCreated): string {
+  if (created.master_url) return created.master_url;
+  return created.ca_fingerprint ? browserOrigin.replace(/^http:/i, 'https:') : browserOrigin;
+}
+
+/**
+ * Why the owner should check the join command's address: the master's own note (it picked another address than the
+ * browser's), else — on a master that did not pick one — a loopback browser origin. Null when nothing to say.
+ */
+export function joinWarning(
+  browserOrigin: string,
+  created: Pick<NodeJoinTokenCreated, 'secret' | 'master_url' | 'master_url_warning'>,
+): string | null {
+  if (created.master_url) return created.master_url_warning ?? null;
+  return isLoopbackOrigin(browserOrigin)
+    ? 'you reached the master over loopback (e.g. an SSH tunnel): another machine cannot use this address — replace ' +
+        'it by the master’s LAN address, or set VIBEM_PUBLIC_HOSTS / VIBEM_RUN_MASTER_URL'
+    : null;
+}
+
 /** The Docker command of a manual node (docs/INSTALL-NODE.md), with the internal TLS when the master has it. */
-export function manualCommand(origin: string, created: Pick<NodeJoinTokenCreated, 'secret' | 'ca_fingerprint'>) {
-  const master = created.ca_fingerprint ? origin.replace(/^http:/i, 'https:') : origin;
+export function manualCommand(browserOrigin: string, created: JoinCreated) {
+  const master = joinMasterUrl(browserOrigin, created);
   return [
     'sudo install -d -o 1000 -g 1000 /var/lib/vibemachine/node',
     'export VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)',
@@ -342,6 +378,7 @@ function Manual() {
       {created ? (
         <Section n={2} title="Run on the new machine">
           <CommandBlock text={manualCommand(origin, created)} label="join command" />
+          {joinWarning(origin, created) ? <Note tone="yellow">{joinWarning(origin, created)}</Note> : null}
           <p className="text-[12px] text-tx3">
             The node shows up in the list within seconds of its first start; the token is used up then.
           </p>

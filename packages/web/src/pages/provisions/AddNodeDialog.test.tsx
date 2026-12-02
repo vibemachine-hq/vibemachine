@@ -3,7 +3,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { AddNodeDialog, bootstrapLine, certWarning, lineOrigin, manualCommand, OWNER_STEPS } from './AddNodeDialog.js';
+import {
+  AddNodeDialog,
+  bootstrapLine,
+  certWarning,
+  isLoopbackOrigin,
+  joinWarning,
+  lineOrigin,
+  manualCommand,
+  OWNER_STEPS,
+} from './AddNodeDialog.js';
 
 describe('Add node dialog (task 422)', () => {
   it('the bootstrap line is fetched over plain HTTP from the master address', () => {
@@ -43,6 +52,33 @@ describe('Add node dialog (task 422)', () => {
     const plain = manualCommand('http://10.0.1.140:3100', { secret: 'vbm_join', ca_fingerprint: null });
     expect(plain).toContain('VIBEM_MASTER_URL=http://10.0.1.140:3100 VIBEM_JOIN_TOKEN=vbm_join \\');
     expect(plain).not.toContain('CA_SHA256');
+  });
+
+  it('the manual command never uses a loopback origin when the master offers an address (VM-408)', () => {
+    const created = {
+      secret: 'vbm_join',
+      ca_fingerprint: 'sha256:ab',
+      master_url: 'https://10.0.1.140:3113',
+      master_url_warning: 'you reached the master over loopback; this line uses 10.0.1.140 from VIBEM_PUBLIC_HOSTS',
+    };
+    const cmd = manualCommand('http://127.0.0.1:3113', created);
+    expect(cmd).toContain('VIBEM_MASTER_URL=https://10.0.1.140:3113 VIBEM_JOIN_TOKEN=vbm_join');
+    expect(cmd).not.toContain('127.0.0.1');
+    expect(joinWarning('http://127.0.0.1:3113', created)).toMatch(/over loopback/);
+    // Reached over the LAN: the master keeps that address and has nothing to say.
+    expect(joinWarning('http://10.0.1.140:3113', { ...created, master_url_warning: null })).toBeNull();
+    // An older master picks nothing: the browser's origin, with a loopback warning when it is one.
+    const old = { secret: 'vbm_join', ca_fingerprint: null };
+    expect(manualCommand('http://localhost:3100', old)).toContain('VIBEM_MASTER_URL=http://localhost:3100 ');
+    expect(joinWarning('http://localhost:3100', old)).toMatch(/over loopback.*LAN address/);
+    expect(joinWarning('http://vm.lan:3100', old)).toBeNull();
+  });
+
+  it('recognises loopback origins', () => {
+    for (const o of ['http://localhost:3100', 'http://127.0.0.1:3113', 'https://[::1]:3100', 'http://a.localhost'])
+      expect(isLoopbackOrigin(o)).toBe(true);
+    for (const o of ['http://10.0.1.140:3100', 'http://vm.lan', 'http://128.0.0.1', 'nonsense'])
+      expect(isLoopbackOrigin(o)).toBe(false);
   });
 
   it('opens on the autonomous method with the owner steps and the bootstrap form', () => {
