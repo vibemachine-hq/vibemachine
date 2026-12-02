@@ -227,7 +227,10 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(vibem('node', 'token', 'ls')).toContain('it-node-2');
 
       // The right pin: both join over https and show ready.
-      startNode('1', { token: t1.secret, ca: t1.ca_fingerprint! });
+      // Node 1 reads a fixture binfmt_misc with QEMU entries (task VM-509: the platforms report); node 2 has none.
+      startNode('1', { token: t1.secret, ca: t1.ca_fingerprint! }, undefined, [
+        'VIBEM_BINFMT_DIR=/app/test-fixtures/binfmt',
+      ]);
       startNode('2', { token: t2.secret, ca: t2.ca_fingerprint! });
       const nodes = await until(
         async () => {
@@ -257,6 +260,49 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const after = vibem('node', 'token', 'ls');
       expect(after).not.toContain('it-node-1');
       expect(after).not.toContain('it-node-2');
+    },
+  );
+
+  it(
+    'nodes report their container platforms: native + QEMU-emulated, or why none (VM-509)',
+    { timeout: 180_000 },
+    async () => {
+      interface Platforms {
+        native: string;
+        emulated: string[];
+        source: string;
+        note: string | null;
+      }
+      const platformsOf = async (name: string) => {
+        const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+        const row = r.body.items.find((n) => n.name === name);
+        if (!row) return undefined;
+        const one = await api<{ last_heartbeat?: { system?: { platforms?: Platforms } } | null }>(
+          'GET',
+          `/nodes/${row.id}`,
+        );
+        const p = one.body.last_heartbeat?.system?.platforms;
+        return p ? { arch: row.arch, p } : undefined;
+      };
+      const one = await until(
+        () => platformsOf('it-1'),
+        () => started.map((n) => `${n}:\n${logs(n)}`).join('\n'),
+      );
+      // The fixture registers both qemu-x86_64 and qemu-aarch64 (F flag): the foreign one is emulated, the native skipped.
+      expect(one.p.native).toBe(`linux/${one.arch}`);
+      expect(one.p.source).toBe('binfmt');
+      expect(one.p.emulated).toEqual([one.arch === 'amd64' ? 'linux/arm64' : 'linux/amd64']);
+      expect(one.p.note).toBeNull();
+      // Node 2: no binfmt_misc in its container and no Docker for a host inspection — unknown, and it says why.
+      const two = await until(() => platformsOf('it-2'));
+      expect(two.p.native).toBe(`linux/${two.arch}`);
+      expect(two.p.emulated).toEqual([]);
+      expect(two.p.note).toBeTruthy();
+      const show = vibem('node', 'show', 'it-1');
+      expect(show).toMatch(new RegExp(`platforms: linux/${one.arch} \\(native\\), linux/\\w+ \\(QEMU\\)`));
+      expect(vibem('node', 'show', 'it-2')).toMatch(
+        /platforms: linux\/\w+ \(native\) · (emulation unknown|no emulation)/,
+      );
     },
   );
 

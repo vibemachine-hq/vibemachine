@@ -245,7 +245,9 @@ export function reposBlock(repos: NonNullable<ContextInput['repos']>): string {
 /** The run context's node line (task VM-509): which container platforms the run's node runs. */
 export function nodeLine(node: NonNullable<ContextInput['node']>): string {
   const p = node.platforms;
-  const check = 'check one with `docker run --rm --platform <platform> alpine uname -m`';
+  const check =
+    'check one with `docker run --rm --platform <platform> alpine uname -m`, then `docker pull -q alpine` (the ' +
+    'classic image store replaces the native tag with the foreign image)';
   if (!p) return `Node: ${node.name} — container platforms not reported (an older node): ${check}.`;
   if (p.source === 'unknown' && !p.emulated.length) {
     return `Node: ${node.name} — runs containers for ${p.native} (native); emulation unknown (${p.note ?? 'not checked'}): ${check}.`;

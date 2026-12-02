@@ -33,6 +33,9 @@
 #   scripts/cluster-it.sh                  # build, start, test, tear down
 #   VIBEM_IT_CLUSTER_NO_BUILD=1 scripts/cluster-it.sh   # reuse the current dist/ dirs
 #   VIBEM_IT_FOREIGN_ARCH=amd64 scripts/cluster-it.sh   # plus the amd64 node (QEMU on an arm64 host)
+# Platforms (task VM-509): node 1 reads a fixture binfmt_misc (VIBEM_BINFMT_DIR) and reports the foreign platform as
+# QEMU-emulated; node 2 (no binfmt_misc, no Docker) reports its native platform and why emulation is unknown.
+#
 #   VIBEM_IT_CLUSTER_FILTER=foreign …      # only the tests whose name matches (vitest -t)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -137,6 +140,13 @@ cp images/vibemachine/healthcheck.sh "$work/root/usr/local/bin/vibem-healthcheck
 # The recorded provider transcript the nodes' runs replay (VIBEM_TEST_FAKE_RUNTIME, task VM-266).
 mkdir -p "$work/root/app/test-fixtures"
 cp packages/agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl "$work/root/app/test-fixtures/codex.jsonl"
+# A binfmt_misc fixture with QEMU entries (VIBEM_BINFMT_DIR of node 1: the platforms report, task VM-509).
+mkdir -p "$work/root/app/test-fixtures/binfmt"
+printf 'enabled\n' >"$work/root/app/test-fixtures/binfmt/status"
+for cpu in x86_64 aarch64; do
+  printf 'enabled\ninterpreter /usr/libexec/qemu-binfmt/%s-binfmt-P\nflags: POCF\noffset 0\n' "$cpu" \
+    >"$work/root/app/test-fixtures/binfmt/qemu-$cpu"
+done
 chmod 755 "$work/root/usr/local/bin/vibem-entrypoint" "$work/root/usr/local/bin/vibem-healthcheck"
 tar -C "$work/root" -cf "$work/overlay.tar" .
 

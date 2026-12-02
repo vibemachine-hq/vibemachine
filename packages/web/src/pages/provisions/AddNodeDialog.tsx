@@ -325,6 +325,7 @@ export const QEMU_INSTALL = 'sudo apt-get install -y qemu-user-binfmt   # older 
 export const QEMU_CHECK = [
   "grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-*",
   'docker run --rm --platform linux/amd64 alpine uname -m   # on arm64; on amd64: linux/arm64',
+  'docker pull -q alpine   # restores the native alpine tag',
 ].join('\n');
 
 function Manual() {

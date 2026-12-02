@@ -71,7 +71,8 @@ step never builds or runs images for another architecture beyond the check.
 - Verify in the same step and cite the output: \`grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-x86_64
   /proc/sys/fs/binfmt_misc/qemu-aarch64\` (the foreign one needs \`F\` in its flags: only those work inside
   containers), then, with Docker installed, \`docker run --rm --platform linux/<foreign> alpine uname -m\` (prints
-  \`x86_64\` / \`aarch64\`). The node reports its platforms on its page once it joined.
+  \`x86_64\` / \`aarch64\`), and \`docker pull -q alpine\` afterwards (the classic image store replaced the native
+  tag with the foreign image). The node reports its platforms on its page once it joined.
 
 ## Evidence
 - Every statement about the machine's state in a plan, a step note or the report comes from a command output of

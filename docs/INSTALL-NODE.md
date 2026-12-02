@@ -53,7 +53,11 @@ Check (the foreign entry needs `F` in its flags: only those work inside containe
 ```sh
 grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-*          # e.g. .../qemu-x86_64:flags: POCF
 docker run --rm --platform linux/amd64 alpine uname -m     # x86_64 (on an arm64 host; linux/arm64 → aarch64)
+docker pull -q alpine                                     # restores the native tag (see below)
 ```
+
+On Docker's classic image store (no containerd snapshotter) a `--platform` pull replaces the native tag of that
+image, so pull it again afterwards, or check with an image of its own.
 
 The node reports what it runs within 10 minutes (no restart needed): `platforms` in `vibem node show <name>` and
 "Platforms" in the node page's System card, e.g. `linux/arm64 (native), linux/amd64 (QEMU)`, or `no emulation` with
