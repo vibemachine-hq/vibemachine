@@ -10,7 +10,7 @@
  * moves are refused before any request, with the reason shown.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { InboxItem, MilestoneView, Project, Task, TaskAction, TaskStatus } from '@vibem/shared';
+import type { InboxItem, MilestoneView, Project, Run, Task, TaskAction, TaskStatus } from '@vibem/shared';
 import {
   ChevronsLeft,
   ChevronsRight,
@@ -18,6 +18,7 @@ import {
   EllipsisVertical,
   Inbox,
   Paperclip,
+  Play,
   Plus,
   Search,
   SlidersHorizontal,
@@ -45,6 +46,7 @@ import { milestonesKey } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
 import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
 import { TaskFormDialog } from './TaskForm.js';
+import { heldIndex, runPath, startOffer, StartedNote, StartRunContext, StartRunDialog } from './StartRun.js';
 import {
   LaneBadge,
   LaneContext,
@@ -182,6 +184,14 @@ export function BoardPage({ project }: { project: Project }) {
   const openKey = params.get('task');
   const [form, setForm] = useState<{ task: Task | null } | null>(null);
   const [pending, setPending] = useState<{ task: Task; to: TaskStatus; action: TaskAction } | null>(null);
+  // Start run from a card's ⋮ menu (task VM-499): the confirm dialog, then a note with the new run's link.
+  const [startFor, setStartFor] = useState<Task | null>(null);
+  const [started, setStarted] = useState<Run | null>(null);
+  useEffect(() => {
+    if (!started) return;
+    const t = setTimeout(() => setStarted(null), 10_000);
+    return () => clearTimeout(t);
+  }, [started]);
   const tasks = useBoardTasks(project.id);
   const milestones = useMilestones(project.id);
   const move = useMoveTask(project.id);
@@ -230,115 +240,131 @@ export function BoardPage({ project }: { project: Project }) {
     else move.mutate({ task, to: zone.target });
   };
 
+  const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
+
   return (
     <LaneContext.Provider value={laneIndex(openLanes)}>
       <OwnerWaits.Provider value={waits}>
         <AttachmentCounts.Provider value={attachmentCounts}>
-          <div className="flex flex-col gap-3">
-            <LanesPanel
-              project={project}
-              lanes={openLanes}
-              maxLanes={maxLanes}
-              runs={runs.data ?? []}
-              tasks={all}
-              milestones={ms}
-            />
-            <Toolbar
-              view={view}
-              hasLanes={openLanes.length > 0}
-              filter={filter}
-              set={set}
-              clear={() => setParams(clearedFilters(params), { replace: true })}
-              milestones={ms}
-              labels={allLabels(all)}
-              count={shown.length}
-              total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
-              stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
-              prefs={prefs}
-              setPrefs={setPrefs}
-              onNew={() => setForm({ task: null })}
-            />
-            {refusal ? (
-              <p role="alert" className="text-[13px] text-red">
-                {refusal}
-              </p>
-            ) : move.error ? (
-              <p role="alert" className="text-[13px] text-red">
-                {errorMessage(move.error)}
-              </p>
-            ) : null}
-            {tasks.error ? (
-              <Note tone="red">{errorMessage(tasks.error)}</Note>
-            ) : tasks.isPending ? (
-              <Note>Loading tasks…</Note>
-            ) : all.length === 0 ? (
-              <EmptyState title="No tasks yet">
-                Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the
-                work.
-              </EmptyState>
-            ) : view === 'lanes' ? (
-              <>
-                <SwimlaneBoard
-                  lanes={openLanes}
-                  tasks={shown}
-                  runs={runs.data ?? []}
-                  onOpen={(t) => set('task', t.key)}
-                />
-                <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
-              </>
-            ) : view === 'kanban' ? (
-              <Kanban
-                tasks={shown}
+          <StartRunContext.Provider value={startRun}>
+            <div className="flex flex-col gap-3">
+              <LanesPanel
+                project={project}
+                lanes={openLanes}
+                maxLanes={maxLanes}
+                runs={runs.data ?? []}
+                tasks={all}
+                milestones={ms}
+              />
+              <Toolbar
+                view={view}
+                hasLanes={openLanes.length > 0}
                 filter={filter}
+                set={set}
+                clear={() => setParams(clearedFilters(params), { replace: true })}
+                milestones={ms}
+                labels={allLabels(all)}
+                count={shown.length}
+                total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+                stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
                 prefs={prefs}
                 setPrefs={setPrefs}
-                msKey={msKey}
-                projectName={projectName}
-                onOpen={(t) => set('task', t.key)}
-                onDrop={drop}
+                onNew={() => setForm({ task: null })}
               />
-            ) : shown.length === 0 ? (
-              <EmptyState title="No task matches">Try other filters.</EmptyState>
-            ) : (
-              <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
-            )}
-            {openKey ? (
-              <TaskDrawer
-                project={project}
-                taskRef={openKey}
-                listed={open}
-                all={all}
-                milestones={ms}
-                onClose={() => set('task', null)}
-                onOpen={(key) => set('task', key)}
-                onEdit={(t) => setForm({ task: t })}
-              />
-            ) : null}
-            {form ? (
-              <TaskFormDialog
-                project={project}
-                task={form.task}
-                all={all}
-                milestones={ms}
-                onClose={() => setForm(null)}
-                onSaved={(t) => {
-                  setForm(null);
-                  set('task', t.key);
-                }}
-              />
-            ) : null}
-            {pending ? (
-              <NotePrompt
-                task={pending.task}
-                action={pending.action}
-                onCancel={() => setPending(null)}
-                onConfirm={(note) => {
-                  move.mutate({ task: pending.task, to: pending.to, note });
-                  setPending(null);
-                }}
-              />
-            ) : null}
-          </div>
+              {refusal ? (
+                <p role="alert" className="text-[13px] text-red">
+                  {refusal}
+                </p>
+              ) : move.error ? (
+                <p role="alert" className="text-[13px] text-red">
+                  {errorMessage(move.error)}
+                </p>
+              ) : null}
+              {started ? <StartedNote project={project} run={started} /> : null}
+              {tasks.error ? (
+                <Note tone="red">{errorMessage(tasks.error)}</Note>
+              ) : tasks.isPending ? (
+                <Note>Loading tasks…</Note>
+              ) : all.length === 0 ? (
+                <EmptyState title="No tasks yet">
+                  Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the
+                  work.
+                </EmptyState>
+              ) : view === 'lanes' ? (
+                <>
+                  <SwimlaneBoard
+                    lanes={openLanes}
+                    tasks={shown}
+                    runs={runs.data ?? []}
+                    onOpen={(t) => set('task', t.key)}
+                  />
+                  <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+                </>
+              ) : view === 'kanban' ? (
+                <Kanban
+                  tasks={shown}
+                  filter={filter}
+                  prefs={prefs}
+                  setPrefs={setPrefs}
+                  msKey={msKey}
+                  projectName={projectName}
+                  onOpen={(t) => set('task', t.key)}
+                  onDrop={drop}
+                />
+              ) : shown.length === 0 ? (
+                <EmptyState title="No task matches">Try other filters.</EmptyState>
+              ) : (
+                <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
+              )}
+              {openKey ? (
+                <TaskDrawer
+                  project={project}
+                  taskRef={openKey}
+                  listed={open}
+                  all={all}
+                  milestones={ms}
+                  onClose={() => set('task', null)}
+                  onOpen={(key) => set('task', key)}
+                  onEdit={(t) => setForm({ task: t })}
+                />
+              ) : null}
+              {form ? (
+                <TaskFormDialog
+                  project={project}
+                  task={form.task}
+                  all={all}
+                  milestones={ms}
+                  onClose={() => setForm(null)}
+                  onSaved={(t) => {
+                    setForm(null);
+                    set('task', t.key);
+                  }}
+                />
+              ) : null}
+              {startFor ? (
+                <StartRunDialog
+                  project={project}
+                  task={startFor}
+                  onClose={() => setStartFor(null)}
+                  onStarted={(r) => {
+                    setStartFor(null);
+                    setStarted(r);
+                  }}
+                />
+              ) : null}
+              {pending ? (
+                <NotePrompt
+                  task={pending.task}
+                  action={pending.action}
+                  onCancel={() => setPending(null)}
+                  onConfirm={(note) => {
+                    move.mutate({ task: pending.task, to: pending.to, note });
+                    setPending(null);
+                  }}
+                />
+              ) : null}
+            </div>
+          </StartRunContext.Provider>
         </AttachmentCounts.Provider>
       </OwnerWaits.Provider>
     </LaneContext.Provider>
@@ -1109,9 +1135,25 @@ function OwnerWaitNote({ wait, compact = false }: { wait: OwnerWait; compact?: b
   );
 }
 
-/** "Move to…" on a card: every legal destination (the same status actions a drop runs); keyboard and touch friendly. */
-function MoveMenu({ task, onMove, className }: { task: Task; onMove: (to: TaskStatus) => void; className: string }) {
+/**
+ * The ⋮ menu of a card or list row: "Move to…" every legal destination (the same status actions a drop runs; cards
+ * only) and Start run… / the run holding the task (task VM-499); keyboard and touch friendly.
+ */
+const MENU_ITEM =
+  'flex h-8 w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11';
+
+function MoveMenu({
+  task,
+  onMove,
+  className,
+}: {
+  task: Task;
+  onMove?: ((to: TaskStatus) => void) | undefined;
+  className: string;
+}) {
   const [at, setAt] = useState<{ top: number; right: number; up: boolean } | null>(null);
+  const run = useContext(StartRunContext);
+  const offer = run ? startOffer(task, run.project, run.held.get(task.id)) : null;
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const targets = at ? moveTargets(task) : [];
@@ -1142,15 +1184,17 @@ function MoveMenu({ task, onMove, className }: { task: Task; onMove: (to: TaskSt
     const up = r.bottom + 260 > window.innerHeight;
     setAt({ top: up ? r.top - 4 : r.bottom + 4, right: window.innerWidth - r.right, up });
   };
+  // A list row without a run to offer has nothing in its menu.
+  if (!onMove && !offer) return null;
   return (
     <span className={`shrink-0 ${className}`}>
       <button
         ref={button}
         type="button"
-        aria-label={`Move ${task.key} to…`}
+        aria-label={onMove ? `Move ${task.key} to…` : `Actions for ${task.key}`}
         aria-haspopup="menu"
         aria-expanded={at !== null}
-        title="Move to…"
+        title={onMove ? 'Move to… / Start run' : 'Start run'}
         onClick={() => (at ? setAt(null) : open())}
         className="-my-1 -mr-1 inline-flex size-7 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-tx max-md:size-9"
       >
@@ -1160,7 +1204,7 @@ function MoveMenu({ task, onMove, className }: { task: Task; onMove: (to: TaskSt
         <div
           ref={menu}
           role="menu"
-          aria-label={`Move ${task.key} to`}
+          aria-label={`${task.key} actions`}
           className="fixed z-50 w-48 rounded-lg border border-bd bg-s1 py-1 shadow-xl"
           style={{ right: at.right, ...(at.up ? { bottom: window.innerHeight - at.top } : { top: at.top }) }}
           onKeyDown={(e) => {
@@ -1171,30 +1215,69 @@ function MoveMenu({ task, onMove, className }: { task: Task; onMove: (to: TaskSt
             items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
           }}
         >
-          <p className="px-3 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">Move to</p>
-          {targets.length === 0 ? (
-            <p className="px-3 py-1.5 text-[12px] text-tx3">No moves from {STATUS_LABEL[task.status].toLowerCase()}.</p>
-          ) : (
-            targets.map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setAt(null);
-                  onMove(s);
-                }}
-                className="flex h-8 w-full items-center gap-2 px-3 text-left text-[13px] hover:bg-s2 focus-visible:bg-s2 focus-visible:outline-none max-md:h-11"
-              >
-                <span
-                  className="size-2 shrink-0 rounded-[2px]"
-                  style={{ background: toneVar(statusTone(s)) }}
-                  aria-hidden="true"
-                />
-                {STATUS_LABEL[s]}
-              </button>
-            ))
-          )}
+          {onMove ? (
+            <>
+              <p className="px-3 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">Move to</p>
+              {targets.length === 0 ? (
+                <p className="px-3 py-1.5 text-[12px] text-tx3">
+                  No moves from {STATUS_LABEL[task.status].toLowerCase()}.
+                </p>
+              ) : (
+                targets.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAt(null);
+                      onMove(s);
+                    }}
+                    className={MENU_ITEM}
+                  >
+                    <span
+                      className="size-2 shrink-0 rounded-[2px]"
+                      style={{ background: toneVar(statusTone(s)) }}
+                      aria-hidden="true"
+                    />
+                    {STATUS_LABEL[s]}
+                  </button>
+                ))
+              )}
+            </>
+          ) : null}
+          {offer ? (
+            <>
+              {onMove ? <div className="my-1 border-t border-bd" /> : null}
+              <p className="px-3 pt-1 pb-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">Run</p>
+              {offer.kind === 'held' ? (
+                <Link
+                  role="menuitem"
+                  to={runPath(run!.project, offer.run.id)}
+                  onClick={() => setAt(null)}
+                  className={MENU_ITEM}
+                >
+                  <Play size={12} aria-hidden="true" className="shrink-0 text-blue" />
+                  {`Open the ${offer.run.mode} run`}
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={offer.kind === 'refused'}
+                  title={offer.kind === 'refused' ? offer.reason : undefined}
+                  onClick={() => {
+                    setAt(null);
+                    run!.start(task);
+                  }}
+                  className={`${MENU_ITEM} disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <Play size={12} aria-hidden="true" className="shrink-0 text-blue" />
+                  Start run…
+                </button>
+              )}
+              {offer.kind === 'refused' ? <p className="px-3 pb-1.5 text-[12px] text-tx3">{offer.reason}</p> : null}
+            </>
+          ) : null}
         </div>
       ) : null}
     </span>
@@ -1218,7 +1301,7 @@ function TaskList({
   return (
     <Card>
       <div
-        className={`${grid} border-b border-bd px-4 py-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
+        className={`${grid} border-b border-bd py-2 pr-12 pl-4 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
       >
         <span>Key</span>
         <span>Title</span>
@@ -1235,43 +1318,48 @@ function TaskList({
           const wait = waits.get(t.id);
           return (
             <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
-              <button
-                type="button"
-                onClick={() => onOpen(t)}
-                className={`${grid} w-full px-4 py-2.5 text-left text-[13px] hover:bg-s2 max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
-              >
-                <span className="font-mono text-[12px] text-tx3 max-lg:order-1">{t.key}</span>
-                <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
-                  <span className="line-clamp-2 break-words">{t.title}</span>
-                  {flags.length || lane ? (
-                    <span className="mt-0.5 flex flex-wrap gap-1">
-                      {lane ? <LaneBadge lane={lane} /> : null}
-                      {flags.map((f) => (
-                        <Pill key={f.label} tone={f.tone}>
-                          {f.label}
-                        </Pill>
-                      ))}
-                    </span>
-                  ) : null}
+              <div className="flex min-w-0 items-start hover:bg-s2">
+                <button
+                  type="button"
+                  onClick={() => onOpen(t)}
+                  className={`${grid} min-w-0 flex-1 py-2.5 pl-4 text-left text-[13px] max-lg:grid-cols-[minmax(0,1fr)_auto] max-lg:gap-y-1`}
+                >
+                  <span className="font-mono text-[12px] text-tx3 max-lg:order-1">{t.key}</span>
+                  <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
+                    <span className="line-clamp-2 break-words">{t.title}</span>
+                    {flags.length || lane ? (
+                      <span className="mt-0.5 flex flex-wrap gap-1">
+                        {lane ? <LaneBadge lane={lane} /> : null}
+                        {flags.map((f) => (
+                          <Pill key={f.label} tone={f.tone}>
+                            {f.label}
+                          </Pill>
+                        ))}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="max-lg:order-2 max-lg:justify-self-end">
+                    <StatusPill status={t.status} />
+                  </span>
+                  <span className="max-lg:order-4">
+                    <Pill tone={priorityTone(t.priority)} mono>
+                      {`P${t.priority}`}
+                    </Pill>
+                  </span>
+                  <span className="font-mono text-[12px] text-tx3 max-lg:hidden">
+                    {(t.milestone_id && msKey.get(t.milestone_id)) || '—'}
+                  </span>
+                  <span className="min-w-0 truncate max-lg:hidden">
+                    <Tag>{sourceLabel(t.source, projectName)}</Tag>
+                  </span>
+                  <span className="text-right text-[12px] text-tx3 max-lg:order-5 max-lg:text-right">
+                    {ago(t.updated_at)}
+                  </span>
+                </button>
+                <span className="flex w-12 shrink-0 justify-center pt-2.5 max-md:pt-1.5">
+                  <MoveMenu task={t} className="" />
                 </span>
-                <span className="max-lg:order-2 max-lg:justify-self-end">
-                  <StatusPill status={t.status} />
-                </span>
-                <span className="max-lg:order-4">
-                  <Pill tone={priorityTone(t.priority)} mono>
-                    {`P${t.priority}`}
-                  </Pill>
-                </span>
-                <span className="font-mono text-[12px] text-tx3 max-lg:hidden">
-                  {(t.milestone_id && msKey.get(t.milestone_id)) || '—'}
-                </span>
-                <span className="min-w-0 truncate max-lg:hidden">
-                  <Tag>{sourceLabel(t.source, projectName)}</Tag>
-                </span>
-                <span className="text-right text-[12px] text-tx3 max-lg:order-5 max-lg:text-right">
-                  {ago(t.updated_at)}
-                </span>
-              </button>
+              </div>
               {wait ? (
                 <div className="px-4 pb-2.5 -mt-1">
                   <OwnerWaitNote wait={wait} />
