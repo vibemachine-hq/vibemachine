@@ -93,6 +93,20 @@ describe('/runs', () => {
     expect((await call('POST', '/projects/nope/runs', owner, {})).status).toBe(404);
   });
 
+  it('previews a start with the same refusals and scopes (task VM-499)', async () => {
+    const pre = await call<{ error: { details: { reason: string } } }>(
+      'POST',
+      '/projects/alpha/runs/preview',
+      owner,
+      {},
+    );
+    expect([pre.status, pre.body.error.details.reason]).toEqual([409, 'no_placement']);
+    expect((await call('POST', '/projects/nope/runs/preview', owner, {})).status).toBe(404);
+    const ctl = tokens.create({ scope: `controller:${beta.id}` }).secret;
+    expect((await call('POST', '/projects/alpha/runs/preview', ctl, {})).status).toBe(403);
+    expect(mdb.repos.runs.list({ project_id: alpha.id })).toHaveLength(0);
+  });
+
   it('a repo without a remote (no git provider) refuses the start before placement (task 276)', async () => {
     mdb.repos.repos.create({ project_id: alpha.id, name: 'workspace', role: 'workspace' });
     const start = await call<{ error: { message: string; details: { reason: string; repos: string[] } } }>(

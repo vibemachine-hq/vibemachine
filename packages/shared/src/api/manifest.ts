@@ -151,6 +151,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRunActivity: { operationId: 'getRunActivity', method: 'GET', path: '/runs/:id/activity', body: false },
   getRunMonitor: { operationId: 'getRunMonitor', method: 'GET', path: '/runs/:id/monitor', body: false },
   startRun: { operationId: 'startRun', method: 'POST', path: '/projects/:id/runs', body: true },
+  previewRun: { operationId: 'previewRun', method: 'POST', path: '/projects/:id/runs/preview', body: true },
   getNextMode: { operationId: 'getNextMode', method: 'GET', path: '/projects/:id/next-mode', body: false },
   getSchedulerStatus: { operationId: 'getSchedulerStatus', method: 'GET', path: '/scheduler', body: false },
   getProjectContainers: { operationId: 'getProjectContainers', method: 'GET', path: '/projects/:id/containers', body: false },

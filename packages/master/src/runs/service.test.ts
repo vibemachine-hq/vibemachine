@@ -103,6 +103,39 @@ describe('RunService.start', () => {
     expect(auto.nextMode(project)).toEqual({ mode: null, reason: 'no work in any mode' });
   });
 
+  it('preview (task VM-499): mode and why, profile, node and lane of the start; nothing created; same refusals', async () => {
+    await expect(svc.preview(project, {}, 'owner')).rejects.toThrow(/no nodes have joined/);
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'o');
+    const review = mdb.repos.tasks.create({ project_id: project.id, title: 'R', status: 'review' } as never);
+    const p = await svc.preview(project, { task: review.key }, 'owner');
+    expect(p).toMatchObject({
+      mode: 'test',
+      mode_reason: 'task in review',
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'low',
+      model_reason: 'mode profile',
+      node: { id: pi.id, name: 'pi' },
+      lane: null,
+      runtime: 'docker',
+      overcommit: null,
+    });
+    expect(p.placement.join('\n')).toMatch(/pi/);
+    const merge = mdb.repos.tasks.create({ project_id: project.id, title: 'M', type: 'merge' } as never);
+    expect((await svc.preview(project, { task: merge.key }, 'owner')).mode_reason).toBe('merge task');
+    const ready = mdb.repos.tasks.create({ project_id: project.id, title: 'D', status: 'ready' } as never);
+    expect(await svc.preview(project, { task: ready.key }, 'owner')).toMatchObject({
+      mode: 'dev',
+      mode_reason: 'task',
+    });
+    await expect(svc.preview(project, { task: 'NOPE-1' }, 'owner')).rejects.toThrow(/task not found/);
+    await expect(svc.preview(project, { force: true }, 'controller:x')).rejects.toThrow(/only the owner/);
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+    expect(mdb.repos.events.list({ type: 'run.queued' })).toHaveLength(0);
+  });
+
   it('honours project config (provider/model, run_as root) and project status', async () => {
     const pi = node('pi');
     connected.add(pi.id);
