@@ -1189,8 +1189,9 @@ await put(musicTest.id, 'junit.xml', 'test_report', 'application/xml', Buffer.fr
 await put(musicTest.id, 'pytest.log', 'log', 'text/plain', Buffer.from('collected 505 items\n'.repeat(400)));
 await shots(musicTest.id, [252, 228, 214], 3);
 
-// Parallel lanes (task 476): Sync Music allows 2, both open; lane A has a live dev run, lane B paused by a conflict.
-r.projects.update(music.id, { config_overrides: { parallel: { max_lanes: 2 } } });
+// Parallel lanes (task 476): Sync Music allows 3, all open; lane A has a live dev run, lane B paused by a conflict,
+// lane C idle: its task waits for an owner check (VM-505 idle reason).
+r.projects.update(music.id, { config_overrides: { parallel: { max_lanes: 3 } } });
 const laneTask = (title, status = 'ready', priority = 2) =>
   r.tasks.create({ project_id: music.id, title, status, priority });
 const la1 = laneTask('Playlist sync: resume after network loss', 'in_progress', 1);
@@ -1218,6 +1219,23 @@ const laneB = r.lanes.create({
   created_by: 'controller:music',
 });
 r.lanes.update(laneB.id, { paused: { reason: 'merge conflict: SM-12', task_id: null, at: iso(30) } });
+const lcWait = laneTask('Hardware check on the owner’s DAC', 'waiting', 2);
+const lc1 = r.tasks.create({
+  project_id: music.id,
+  title: 'Exclusive-mode output on USB DACs',
+  status: 'ready',
+  priority: 2,
+  depends_on: [lcWait.id],
+});
+r.lanes.create({
+  project_id: music.id,
+  name: 'Audio output',
+  task_ids: [lc1.id],
+  filter: null,
+  owned_paths: ['src/audio/**'],
+  justification: 'controller: output backends only',
+  created_by: 'controller:music',
+});
 const laneRun = run(music, 'dev', 'running', 31, la1, 42_000);
 r.runs.update(laneRun.id, { lane_id: laneA.id });
 const laneDone = run(music, 'dev', 'succeeded', 120, la3, 30_000);
