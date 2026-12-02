@@ -3441,6 +3441,36 @@ test('accounts: Today column, 14-day token bars and the + Account dialog (task 3
   await expect(dialog).toHaveCount(0);
 });
 
+test('accounts: a limited account shows ok once its reset passed, until HH:MM while inside it (VM-452)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Two accounts the master has not re-read since: one reset an hour ago, one still inside its window.
+  await page.route(/\/api\/v1\/accounts(\?.*)?$/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const [first, second] = body.items;
+    const at = (ms: number) => new Date(Date.now() + ms).toISOString();
+    const items = body.items.map((a) =>
+      a === first
+        ? { ...a, state: 'limited', limited_until: at(-3_600_000), state_reason: null }
+        : a === second
+          ? { ...a, state: 'limited', limited_until: at(2 * 3_600_000), state_reason: null }
+          : a,
+    );
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  await page.goto(`${base()}/accounts`);
+  await settle(page);
+  await expect(page.getByText('limited', { exact: true }).filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByText(/^until \d\d?:\d\d( [AP]M)?$/).filter({ visible: true })).toHaveCount(1);
+  await check(page, w, info, 'accounts-limit-reset');
+  await page.goto(`${base()}/`);
+  await settle(page);
+  await expect(page.getByText('limited', { exact: true }).filter({ visible: true })).toHaveCount(1);
+  await check(page, w, info, 'dashboard-limit-reset');
+});
+
 test('settings: add a secret in the dialog, see it in the table, delete it (task 386)', async ({ page }, info) => {
   const w = watch(page);
   const name = `E2E_${info.project.name.toUpperCase()}_TOKEN`;
