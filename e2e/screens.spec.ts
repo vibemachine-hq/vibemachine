@@ -2528,6 +2528,72 @@ test('project settings: the host root setup field sits in Safety next to the hos
   await check(page, w, info, 'settings-host-root-setup-page');
 });
 
+test('node detail: Allowed modes keeps a mode the page does not know; unticking dev/test saves (VM-342)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const key = 'runtime.allowed_modes';
+  const sent: { settings?: Record<string, unknown> }[] = [];
+  // A newer master: the node's value holds a mode this page's bundle has never heard of ('warp').
+  await page.route(new RegExp(`/api/v1/nodes/${id}(\\?.*)?$`), async (route) => {
+    const request = route.request();
+    if (request.method() === 'PATCH') {
+      // The master of this build does not know 'warp' either: record what the page sent, store the rest.
+      const body = request.postDataJSON() as { settings?: Record<string, unknown> };
+      sent.push(structuredClone(body));
+      const modes = body.settings?.[key];
+      if (Array.isArray(modes)) body.settings![key] = modes.filter((m) => m !== 'warp');
+      return route.continue({ postData: JSON.stringify(body) });
+    }
+    if (request.method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const node = (await response.json()) as {
+      settings: Record<string, unknown>;
+      effective_settings: Record<string, unknown>;
+    };
+    const modes = [...((node.effective_settings[key] as string[]) ?? []), 'warp'];
+    node.settings[key] = modes;
+    node.effective_settings[key] = modes;
+    return route.fulfill({ response, json: node });
+  });
+  try {
+    await page.goto(`${base()}/nodes/${id}/settings`);
+    await settle(page);
+    const card = page.getByTestId('node-settings');
+    await card.locator(`[data-key="${key}"]`).getByRole('button', { name: 'Edit Allowed modes' }).click();
+    const dialog = page.getByRole('dialog');
+    const group = dialog.getByRole('group', { name: 'Allowed modes' });
+    await expect(group.getByRole('checkbox')).toHaveCount(8);
+    const warp = group.locator('[data-unknown-option]');
+    await expect(warp).toContainText('warp');
+    await expect(warp).toContainText('unknown to this page');
+    await expect(warp.getByRole('checkbox')).toBeChecked();
+    await check(page, w, info, 'node-settings-modes-unknown');
+    await dialog.screenshot({ path: join(SHOTS, info.project.name, 'node-settings-modes-unknown-dialog.png') });
+    // Removable: unticked it stays in the list, ticked again it is kept.
+    await warp.getByRole('checkbox').uncheck();
+    await expect(warp).toBeVisible();
+    await warp.getByRole('checkbox').check();
+    await group.getByRole('checkbox', { name: 'dev', exact: true }).uncheck();
+    await group.getByRole('checkbox', { name: 'test', exact: true }).uncheck();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(sent).toHaveLength(1);
+    const saved = sent[0]!.settings![key] as string[];
+    expect(saved).toContain('warp');
+    expect(saved).not.toContain('dev');
+    expect(saved).not.toContain('test');
+    const after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
+    expect(after.settings[key]).toEqual(saved.filter((m) => m !== 'warp'));
+    expect(w.problems).toEqual([]);
+  } finally {
+    await page.unroute(new RegExp(`/api/v1/nodes/${id}(\\?.*)?$`));
+    await page.request.patch(`${base()}/api/v1/nodes/${id}`, { data: { settings: { [key]: null } } });
+  }
+});
+
 test('node detail: Settings → Mounts & env — empty, add dialogs with errors, filled, remove (VM-135)', async ({
   page,
 }, info) => {

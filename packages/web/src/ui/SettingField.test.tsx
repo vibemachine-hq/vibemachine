@@ -72,6 +72,24 @@ describe('SettingInput over the metadata registry', () => {
   });
 });
 
+describe('chips with options (VM-342)', () => {
+  it('keeps values the page does not know as pressed chips marked "unknown to this page"', () => {
+    const path = 'prompt_builder.dev.forbid';
+    const html = wrap(
+      <SettingInput
+        path={path}
+        meta={resolveSetting(path, ['sudo', 'teleport'])}
+        value={['sudo', 'teleport']}
+        onChange={() => undefined}
+        ctx={{ valueOf: () => undefined }}
+      />,
+    );
+    expect(html).toMatch(/aria-pressed="true"[^>]*>sudo</);
+    expect(html).toMatch(/aria-pressed="true"[^>]*data-unknown-option=""[^>]*>teleport<span[^>]*>unknown to this page/);
+    expect(html.match(/data-unknown-option/g)).toHaveLength(1);
+  });
+});
+
 describe('SettingField', () => {
   const row = (r: Partial<ConfigRow> & { path: string; value: unknown }): ConfigRow => ({
     source: 'default',

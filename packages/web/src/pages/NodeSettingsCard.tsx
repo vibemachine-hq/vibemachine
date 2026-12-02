@@ -111,10 +111,35 @@ export function settingText(meta: NodeSettingMeta, value: unknown): string {
 }
 
 /**
- * The value a dialog's text means for a key, or an error. Empty text is null (the default) for keys whose default is
- * "none"/"no limit"; `enum_list` values come from the checkboxes, booleans and enums from their controls.
+ * Problems of a list setting the owner edited, judged on the items they added (task VM-342): items already in the
+ * stored value are left to the server, so a value this page's option list or pattern does not know (a newer master,
+ * e.g. a run mode added after the page loaded) never blocks a save. The item count is checked only when it grew.
  */
-export function parseSettingInput(meta: NodeSettingMeta, text: string): { value: unknown } | { error: string } {
+export function editedListIssue(meta: NodeSettingMeta, list: readonly string[], original: unknown): string | null {
+  const before = Array.isArray(original) ? (original as unknown[]) : [];
+  const added = list.filter((v) => !before.includes(v));
+  if (meta.maxItems !== undefined && list.length > meta.maxItems && list.length > before.length) {
+    return `${meta.key} takes at most ${meta.maxItems} items`;
+  }
+  return nodeSettingIssue(meta.key, added);
+}
+
+/** Items of a stored list value that the page's option list does not know (shown as "unknown to this page"). */
+export function unknownOptions(meta: NodeSettingMeta, value: unknown): string[] {
+  if (!meta.options || !Array.isArray(value)) return [];
+  return (value as unknown[]).filter((v): v is string => typeof v === 'string' && !meta.options!.includes(v));
+}
+
+/**
+ * The value a dialog's text means for a key, or an error. Empty text is null (the default) for keys whose default is
+ * "none"/"no limit"; `enum_list` values come from the checkboxes, booleans and enums from their controls. `original`
+ * (the stored value) limits list checks to the items the owner added (see editedListIssue).
+ */
+export function parseSettingInput(
+  meta: NodeSettingMeta,
+  text: string,
+  original?: unknown,
+): { value: unknown } | { error: string } {
   const t = text.trim();
   let value: unknown;
   switch (meta.type) {
@@ -143,7 +168,10 @@ export function parseSettingInput(meta: NodeSettingMeta, text: string): { value:
     default:
       value = t;
   }
-  const problem = nodeSettingIssue(meta.key, value);
+  const problem =
+    meta.type === 'string_list' && Array.isArray(value)
+      ? editedListIssue(meta, value as string[], original)
+      : nodeSettingIssue(meta.key, value);
   return problem ? { error: problem } : { value };
 }
 
@@ -643,18 +671,20 @@ function SettingDialog({
     m.type === 'boolean' ? String(current ?? m.default) : set || m.default !== null ? settingText(m, current) : '',
   );
   const [list, setList] = useState<string[]>(() => (Array.isArray(current) ? (current as string[]) : []));
+  // Values of the stored setting this page does not know stay as checkboxes even once unticked (VM-342).
+  const [unknownValues] = useState(() => unknownOptions(m, current));
   const [problem, setProblem] = useState<string | null>(null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (busy) return;
     if (m.type === 'enum_list') {
-      const issue = nodeSettingIssue(m.key, list);
+      const issue = editedListIssue(m, list, current);
       if (issue) return setProblem(issue);
       setProblem(null);
       void save(list).catch(() => undefined);
       return;
     }
-    const parsed = parseSettingInput(m, text);
+    const parsed = parseSettingInput(m, text, current);
     if ('error' in parsed) return setProblem(parsed.error);
     setProblem(null);
     void save(parsed.value).catch(() => undefined);
@@ -686,6 +716,21 @@ function SettingDialog({
                 onChange={(e) => setList(e.target.checked ? [...list, o] : list.filter((x) => x !== o))}
               />
               {o}
+            </label>
+          ))}
+          {unknownValues.map((o) => (
+            <label
+              key={o}
+              className="inline-flex items-center gap-1.5 text-[13px] text-tx max-md:h-11"
+              data-unknown-option=""
+            >
+              <input
+                type="checkbox"
+                checked={list.includes(o)}
+                onChange={(e) => setList(e.target.checked ? [...list, o] : list.filter((x) => x !== o))}
+              />
+              {o}
+              <span className="text-[11px] text-tx3">unknown to this page</span>
             </label>
           ))}
         </div>

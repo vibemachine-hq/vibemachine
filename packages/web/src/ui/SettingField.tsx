@@ -595,17 +595,22 @@ function ChipsInput({
   disabled?: boolean | undefined;
 }) {
   const [draft, setDraft] = useState('');
+  // Values this page's option list does not know (a newer master) stay as chips, even once switched off (VM-342).
+  const [unknownValues] = useState(() => (options ? value.filter((v) => !options.includes(String(v))) : []));
   if (options) {
     return (
       <span className="flex flex-wrap gap-1.5" role="group" aria-label={label}>
-        {options.map((o) => {
+        {[...options, ...unknownValues].map((o) => {
+          const unknownOption = !options.includes(String(o));
           const on = value.includes(o);
           return (
             <button
-              key={o}
+              key={String(o)}
               type="button"
               aria-pressed={on}
               disabled={disabled}
+              title={unknownOption ? 'unknown to this page' : undefined}
+              data-unknown-option={unknownOption ? '' : undefined}
               onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}
               className={`h-7 rounded-md border px-2 font-mono text-[11px] max-md:h-9 ${
                 on
@@ -614,6 +619,7 @@ function ChipsInput({
               }`}
             >
               {o}
+              {unknownOption ? <span className="ml-1 font-sans text-tx3">unknown to this page</span> : null}
             </button>
           );
         })}

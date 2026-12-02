@@ -11,6 +11,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   cordonHint,
+  editedListIssue,
   isSettingSet,
   NODE_SETTING_SECTIONS,
   nodeSettingSection,
@@ -19,6 +20,7 @@ import {
   settingMatches,
   settingSource,
   settingText,
+  unknownOptions,
 } from './NodeSettingsCard.js';
 
 function node(settings: Record<string, unknown> = {}): Node {
@@ -132,6 +134,29 @@ describe('NodeSettingsCard (task VM-134)', () => {
     expect(parseSettingInput(meta('runtime.docker_in_run'), 'false')).toEqual({ value: false });
     expect(parseSettingInput(meta('runtime.run_image'), '')).toEqual({ value: null });
     expect(settingText(meta('runtime.dns'), ['a', 'b'])).toBe('a\nb');
+  });
+
+  it('list editors judge only the items the owner added; stored values the page does not know pass (VM-342)', () => {
+    const meta = (k: string) => nodeSettingMeta(k)!;
+    const modes = meta('runtime.allowed_modes');
+    const stored = ['dev', 'test', 'merge', 'chat', 'warp'];
+    expect(unknownOptions(modes, stored)).toEqual(['warp']);
+    expect(unknownOptions(modes, null)).toEqual([]);
+    // Unticking dev/test keeps the unknown 'warp': no client error, the server decides.
+    expect(editedListIssue(modes, ['merge', 'chat', 'warp'], stored)).toBeNull();
+    // An unknown value the owner adds is still refused.
+    expect(editedListIssue(modes, ['merge', 'bogus'], stored)).toContain('bogus is not one of');
+    // string_list: an untouched item outside the page's pattern passes, a new bad one does not.
+    const dns = meta('runtime.dns');
+    expect(parseSettingInput(dns, 'dns.example\n10.0.1.53', ['dns.example'])).toEqual({
+      value: ['dns.example', '10.0.1.53'],
+    });
+    expect(parseSettingInput(dns, 'dns.example\n10.0.1.53', [])).toHaveProperty('error');
+    // The item count is checked when the list grows past the maximum.
+    const max = dns.maxItems!;
+    const many = Array.from({ length: max + 1 }, (_, i) => `10.0.1.${i + 1}`);
+    expect(editedListIssue(dns, many, many.slice(0, max))).toContain(`at most ${max}`);
+    expect(editedListIssue(dns, many.slice(1), many)).toBeNull();
   });
 
   it("Mounts & env (task VM-135): built-in mounts read-only, the owner's mounts and env with mode, scope, secret refs", () => {
