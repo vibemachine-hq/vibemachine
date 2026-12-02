@@ -242,4 +242,37 @@ describe('loop scenarios (task 218)', () => {
       expect(listed.sort()).toEqual([...keys].sort());
     },
   );
+  it(
+    'test loop (task VM-511): a test run that ends after one task is nudged once and verifies the whole queue',
+    { timeout: 180_000 },
+    async () => {
+      world = await createWorld();
+      world.byMode = { dev: 'loop-dev-batch', test: 'loop-test-early-end' };
+      const keys: string[] = [];
+      for (let i = 1; i <= 4; i++) keys.push((await world.addTask(`Queued task ${i}`)).key);
+
+      const [dev] = await world.tick();
+      expect(dev, world.diagnose(dev)).toMatchObject({ mode: 'dev', status: 'succeeded' });
+      for (const key of keys) expect(world.task(key), key).toMatchObject({ status: 'review' });
+
+      const [test] = await world.tick();
+      expect(test, world.diagnose(test)).toMatchObject({ mode: 'test', status: 'succeeded' });
+      // One session verified every queued task (not only the first), after exactly one nudge.
+      for (const key of keys) expect(world.task(key), key).toMatchObject({ status: 'done' });
+      const nudges = world.db.repos.events.list({ type: 'run.continue_nudge', run_id: test!.id });
+      expect(nudges).toHaveLength(1);
+      expect(nudges[0]!.data).toMatchObject({ waiting: 3, settled: 1 });
+      const summary = world.db.repos.memory
+        .list(world.project.id, { kind: 'run_summary', current_only: true })
+        .find((m) => m.tags.includes(`run:${test!.id.toLowerCase()}`));
+      expect(summary?.body).toContain('Ended: vibem next has no task');
+
+      // Run stats: tasks verified per test run.
+      const stats = await world.api<{ groups: { key: Record<string, string>; test_tasks?: object }[] }>(
+        'GET',
+        '/runs/stats?group_by=mode',
+      );
+      expect(stats.body.groups.find((g) => g.key.mode === 'test')?.test_tasks).toEqual({ runs: 1, tasks: 4 });
+    },
+  );
 });

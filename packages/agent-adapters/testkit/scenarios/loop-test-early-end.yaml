@@ -1,0 +1,23 @@
+# Test runs loop `vibem next` (task VM-511): a test run that behaves like the Sonnet test runs of 2026-12-02 — it
+# verifies one task, then writes its summary to end. The summary answers that tasks still wait (the one continuation
+# nudge); the run goes on with `vibem next` until it has no task and writes the summary again, saying why it ended.
+name: loop-test-early-end
+turns:
+  - steps:
+      - text: Verifying the task in review.
+      - shell: >-
+          key=$(vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task?.key ?? ""');
+          sh test.sh && vibem task verify "$key" -m "test.sh passes."
+      - shell: >-
+          vibem summary "Verified one task." | tee "$HOME/.vibem-summary-1"
+      - shell: >-
+          n=0;
+          if grep -q 'Continue with `vibem next`' "$HOME/.vibem-summary-1"; then
+          while key=$(vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task?.key ?? ""') && [ -n "$key" ]; do
+          vibem task verify "$key" -m "test.sh passes." >/dev/null || exit 1; n=$((n+1));
+          done; fi; echo "continued: $n"
+      - shell: >-
+          vibem summary "Ended: vibem next has no task. Verified every task in review." | tee "$HOME/.vibem-summary-2"
+      - shell: >-
+          if grep -q 'Continue with' "$HOME/.vibem-summary-2"; then echo "nudged twice"; exit 1; fi
+    usage: { input: 1500, output: 200, cost_usd: 0.03 }

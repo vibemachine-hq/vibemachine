@@ -1174,7 +1174,11 @@ the choice and its inputs; the reason is recorded in the `run.queued` event (dec
 whose dependencies are in review is ready) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
 done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
 `prompt_builder.test.max_tasks` (default 10), each with its latest handoff (≤ 800 chars) and the owner's answered
-inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. With the count trigger
+inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. The test
+prompt states the loop (task VM-511): take a task with `vibem next`, verify or reject it, call `vibem next` again; end
+only when it has no task, `max_tasks` are settled or it answers `too_late_in_run`, and say which in the summary. A test
+run that writes its summary while tasks still wait for it and time is left is told once to continue (the `continue`
+answer of `POST /runs/:id/summary`, event `run.continue_nudge`); run stats count the tasks per test run (`test_tasks`). With the count trigger
 off, a test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
 `test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
 list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`). **Review-queue gate (task

@@ -2230,3 +2230,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   their own). A subtask explicitly listed in another lane would make the lanes overlap and is refused by the usual
   independence check. Why nothing is actionable is reported where it is asked (`tasks/next` `reason`, lane
   `idle_reason`) instead of only in the master log.
+- **2026-12-02 — Test runs loop `vibem next`; one continuation nudge at an early summary (task VM-511).** Sonnet/low
+  test runs ended after one verified task (35 of 39 on 2026-12-02) although the queue held many, paying setup, install
+  and build again per task. The test prompt now spells out the loop (take a task with `vibem next`, verify or reject,
+  call it again; end only when it has no task, `prompt_builder.test.max_tasks` are settled or it answers
+  `too_late_in_run`; the summary says which). The guard sits on `POST /runs/:id/summary` rather than on the session's
+  last turn: it reaches the agent as tool output inside its turn, works for Claude and Codex alike (Codex exec takes
+  no live input) and needs no node change. A running test run whose summary arrives while `vibem next` would still
+  give it a task, at least `min_minutes_for_new_task` (≥ 1) minutes are left and fewer than `max_tasks` are settled
+  gets `continue {waiting, message}` once (event `run.continue_nudge`); the summary is stored either way. A run that
+  ends without writing a summary is not nudged. `GET /runs/stats` groups carry `test_tasks {runs, tasks}` (ended test
+  runs and the tasks they verified or rejected) so a regression shows on the Usage page and in `vibem run stats`.
