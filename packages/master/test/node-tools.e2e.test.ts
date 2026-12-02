@@ -17,7 +17,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { startLocalNode } from '../src/nodes/local.js';
-import { ToolUpdateScheduler } from '../src/tools/updates.js';
+import { TOOL_UPDATES_AVAILABLE_KEY, ToolUpdateScheduler } from '../src/tools/updates.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
@@ -185,7 +185,7 @@ describe('tool updates over the node channel (task 211)', () => {
     );
   });
 
-  it('scheduled tool_update jobs act on tools.policy: auto installs, notify asks once, failures keep the old version', async () => {
+  it('scheduled tool_update jobs act on tools.policy: auto installs and reports per pass, notify lists in one item with Update all, failures keep the old version (VM-488)', async () => {
     const { call, app, db, dataDir, setLatest } = await setup();
     await call('POST', '/nodes/pi/tools/codex/update', {}); // 0.172.0 installed; claude stays uninstalled
     const check = async () => {
@@ -195,7 +195,6 @@ describe('tool updates over the node channel (task 211)', () => {
       await until(() => ['succeeded', 'failed'].includes(db.repos.jobs.get(id)!.status));
       return db.repos.jobs.get(id)!.result as { tools: Record<string, { outcome: string; current: string | null }> };
     };
-    const open = () => db.repos.inbox.list({ status: 'open' }).map((i) => i.title);
 
     // auto (default for codex): the new version is installed; claude is left to its first use.
     setLatest('0.175.0');
@@ -204,29 +203,72 @@ describe('tool updates over the node channel (task 211)', () => {
     expect(auto.tools.claude).toMatchObject({ outcome: 'not_installed' });
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
 
-    // A broken release: the old version stays, one inbox item per version.
+    // Task VM-488: the update is one low `node` info item of the pass, not a health problem; it resolves on its own.
+    const items = (type: 'node' | 'health') => db.repos.inbox.list({ status: 'open', type });
+    const [updatedItem] = items('node');
+    expect(updatedItem).toMatchObject({
+      title: 'Tools updated on pi: 1 update',
+      urgency: 'low',
+      context: expect.stringContaining('- **pi**: codex 0.172.0 → 0.175.0'),
+    });
+    expect(updatedItem!.auto_resolve_at).not.toBeNull();
+    expect(items('health')).toEqual([]);
+    db.repos.inbox.update(updatedItem!.id, { status: 'resolved' });
+
+    // A broken release: the old version stays; one health item per node lists the failures, however many passes.
     setLatest('0.180.0');
     expect((await check()).tools.codex?.outcome).toBe('failed');
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
     await check();
-    expect(open().filter((t) => t.startsWith('Tool update failed: codex 0.180.0 on pi'))).toHaveLength(1);
+    const failedItems = items('health').filter((i) => i.title.startsWith('Tool updates failed on pi'));
+    expect(failedItems.map((i) => i.title)).toEqual(['Tool updates failed on pi: codex']);
+    expect(failedItems[0]!.context).toContain('- codex 0.180.0 (kept 0.175.0): ');
 
-    // notify: one inbox item with the command, nothing installed.
+    // Per-tool items of earlier versions are retired by the next check.
+    const node = db.repos.nodes.list().find((n) => n.name === 'pi')!;
+    const legacy = db.repos.inbox.create({
+      type: 'health',
+      node_id: node.id,
+      title: 'Tool update: playwright 1.65.2 is available on pi (running 1.65.1)',
+      context: 'The tool policy for playwright is `notify`.',
+      dedup_key: `tool-update:playwright@1.65.2@${node.id}`,
+    });
+
+    // notify: one "Tool updates available" item (not health) with Update all, nothing installed; the failure item
+    // resolves (this pass updated nothing that failed).
     expect((await call('PATCH', '/config', { tools: { policy: { codex: 'notify' } } })).status).toBe(200);
     setLatest('0.176.0');
     expect((await check()).tools.codex?.outcome).toBe('notified');
-    expect((await check()).tools.codex?.outcome).toBe('already_notified');
-    expect(open()).toContain('Tool update: codex 0.176.0 is available on pi (running 0.175.0)');
+    expect(db.repos.inbox.get(legacy.id)?.status).toBe('resolved');
+    expect(items('health')).toEqual([]);
+    await check();
+    const offer = () => items('node').filter((i) => i.dedup_key === TOOL_UPDATES_AVAILABLE_KEY);
+    expect(offer()).toHaveLength(1);
+    expect(offer()[0]).toMatchObject({
+      title: 'Tool updates available: 1 on pi',
+      urgency: 'low',
+      options: [{ key: 'update_all', label: 'Update all' }],
+      context: expect.stringContaining('- **pi**: codex 0.175.0 → 0.176.0'),
+    });
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
 
-    // A newer offer replaces the older one; installing it by hand resolves it; the old failure notice goes too (task 286).
+    // A newer version rewrites the line of the same item.
     setLatest('0.177.0');
-    expect((await check()).tools.codex?.outcome).toBe('notified');
-    const offers = () => open().filter((t) => t.startsWith('Tool update: codex'));
-    expect(offers()).toEqual(['Tool update: codex 0.177.0 is available on pi (running 0.175.0)']);
-    expect((await call('POST', '/nodes/pi/tools/codex/update', { version: '0.177.0' })).status).toBe(200);
-    expect(offers()).toEqual([]);
-    expect(open().filter((t) => t.startsWith('Tool update failed: codex 0.180.0'))).toHaveLength(1); // not reached yet
+    await check();
+    expect(offer()).toHaveLength(1);
+    expect(offer()[0]!.context).toContain('- **pi**: codex 0.175.0 → 0.177.0');
+
+    // Update all: a check per node that installs the notify tools; the item resolves, the update is reported.
+    const answered = await call('POST', `/inbox/${offer()[0]!.id}/answer`, { option: 'update_all' });
+    expect(answered.status).toBe(200);
+    await until(() =>
+      db.repos.jobs
+        .list({ kind: 'tool_update' })
+        .some((j) => (j.params as { update_all?: boolean }).update_all === true && j.status === 'succeeded'),
+    );
+    expect(await dataDir.currentTool('codex')).toBe('0.177.0');
+    expect(offer()).toEqual([]);
+    expect(items('node').map((i) => i.title)).toContain('Tools updated on pi: 1 update');
     await call('POST', '/nodes/pi/tools/codex/rollback', { version: '0.175.0' });
 
     // manual: only the owner updates.
@@ -249,6 +291,8 @@ describe('tool updates over the node channel (task 211)', () => {
     expect(queued.map((j) => [j.kind, j.node_id, j.created_by])).toEqual([
       ['tool_update', expect.any(String), 'system'],
     ]);
+    // The jobs of one tick share a pass: their updates go into one info item (task VM-488).
+    expect(queued[0]!.params).toMatchObject({ pass: new Date(clock).toISOString() });
     expect(scheduler.tick()).toEqual([]);
   });
 });

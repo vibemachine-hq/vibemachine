@@ -124,7 +124,13 @@ import {
   ToolPreinstallTrigger,
   toolPreinstallRunner,
 } from './tools/preinstall.js';
-import { TOOL_UPDATE_JOB, ToolUpdateScheduler, toolUpdateRunner } from './tools/updates.js';
+import {
+  onUpdateAll,
+  retireToolItems,
+  TOOL_UPDATE_JOB,
+  ToolUpdateScheduler,
+  toolUpdateRunner,
+} from './tools/updates.js';
 import { npmRegistry, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
@@ -1949,6 +1955,16 @@ export async function buildApp({
     }
     const toolUpdates = new ToolUpdateScheduler({ jobs, nodes: nodeService, repos: db.repos, now });
     app.decorate('toolUpdates', toolUpdates);
+    // Task VM-488: the per-tool "Tool update: … available" health items of earlier versions are retired once; the
+    // grouped items replace them. The owner's "Update all" queues a check per node that installs `notify` tools too.
+    retireToolItems(db.repos, bus);
+    if (bus) {
+      const off = bus.subscribe((event) => {
+        if (event.type !== 'inbox.answered') return;
+        onUpdateAll({ jobs, nodes: nodeService, repos: db.repos, events: bus }, event.data as unknown as InboxItem);
+      });
+      app.addHook('onClose', async () => void off());
+    }
     app.addHook('onReady', async () => toolUpdates.start());
     app.addHook('onClose', async () => toolUpdates.stop());
   }
