@@ -1108,6 +1108,97 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
   expect(w.problems, 'controller-queued: errors').toEqual([]);
 });
 
+test('controller chat: a message sent mid-turn shows once — queued, then delivered, after a reload; Enter + double click send once (VM-299)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const global = await api<Item>(page, '/controller');
+  const TEXT = 'Open the second lane again — відкрий знову другу лінію';
+  const INPUT = '01JDUPL1CATE00000000000001';
+  const sentAt = new Date(Date.now() + 1_000).toISOString();
+  const deliveredAt = new Date(Date.now() + 3_000).toISOString();
+  let posts = 0;
+  let delivered = false;
+  // The session is mid-turn (running); the send is mocked and counted (a slow answer, as on a busy master).
+  await page.route('**/api/v1/controller', async (r) => {
+    const res = await page.request.get(`${base()}/api/v1/controller`);
+    const run = { ...((await res.json()) as object), status: 'running' };
+    if (r.request().method() === 'POST') {
+      posts++;
+      await new Promise((ok) => setTimeout(ok, 400));
+    }
+    await r.fulfill({ status: 200, json: run });
+  });
+  // The activity list as the master returns it for `type=run.input` (a type prefix): the message and its delivery.
+  await page.route('**/api/v1/activity?**', async (r) => {
+    const url = new URL(r.request().url());
+    if (url.searchParams.get('type') !== 'run.input' || url.searchParams.get('run') !== global.id) return r.fallback();
+    const ev = (id: string, type: string, ts: string, data: object, actor = 'owner') => ({
+      id,
+      seq: 1,
+      ts,
+      type,
+      actor,
+      project_id: null,
+      summary: '',
+      data,
+      run_id: global.id,
+      task_id: null,
+      node_id: null,
+      schema_version: 1,
+      request_id: null,
+      trace_id: null,
+    });
+    const items =
+      posts === 0
+        ? []
+        : [
+            ev('01JDUPLEV00000000000000002', 'run.input.delivered', deliveredAt, { input_id: INPUT }, 'system'),
+            ev('01JDUPLEV00000000000000001', 'run.input', sentAt, { input_id: INPUT, text: TEXT }),
+          ];
+    return r.fulfill({ json: { items, next_cursor: null } });
+  });
+  await page.route(`**/api/v1/runs/${global.id}/inputs`, async (r) => {
+    const item = {
+      id: INPUT,
+      run_id: global.id,
+      text: TEXT,
+      actor: 'owner',
+      state: delivered ? 'delivered' : 'queued',
+      created_at: sentAt,
+      delivered_at: delivered ? deliveredAt : null,
+      dropped_at: null,
+      drop_reason: null,
+    };
+    return r.fulfill({ json: { busy: !delivered, items: posts ? [item] : [] } });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const composer = page.getByRole('textbox', { name: 'Message' });
+  await composer.fill(TEXT);
+  // Enter, then two clicks on Send while the first POST is still on its way: one input.
+  await composer.press('Enter');
+  await page.getByRole('button', { name: 'Send', exact: true }).dblclick({ force: true });
+  await expect(composer).toHaveValue('');
+  await page.waitForTimeout(800);
+  expect(posts, 'one POST for Enter + double click').toBe(1);
+  // Queued: only in the Queued block.
+  const block = page.getByRole('region', { name: 'Queued messages' });
+  await expect(block.getByText(TEXT)).toHaveCount(1);
+  await expect(page.getByText(TEXT)).toHaveCount(1);
+  await check(page, w, info, 'controller-dup-queued');
+  // Delivered: once, in the transcript (the delivery event in the activity list is not another message).
+  delivered = true;
+  await expect(block).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByText(TEXT)).toHaveCount(1);
+  await check(page, w, info, 'controller-dup-delivered');
+  // A reload shows the same list.
+  await page.reload();
+  await settle(page);
+  await expect(page.getByText(TEXT)).toHaveCount(1);
+  await check(page, w, info, 'controller-dup-reloaded');
+});
+
 test('screen global controller with a long transcript opens at the end above the pinned composer (VM-41)', async ({
   page,
 }, info) => {
