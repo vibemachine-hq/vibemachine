@@ -52,10 +52,24 @@ export function shortDuration(ms: number | null): string {
   return `${s}s`;
 }
 
-/** Share of ended runs that succeeded, `—` when none ended. */
+/**
+ * Share of ended unattended runs that succeeded, `—` when none ended. Chat/controller sessions are counted apart
+ * (`sessions`, task VM-410): ending a session is not a failure.
+ */
 export function successRate(g: Pick<RunGroup, 'succeeded' | 'failed' | 'other'>): string {
-  const ended = g.succeeded + g.failed + g.other;
+  const ended = endedRuns(g);
   return ended === 0 ? '—' : `${Math.round((g.succeeded / ended) * 100)} %`;
+}
+
+/** Ended unattended runs (dev, test, merge, research): the base of the success rate (VM-410). */
+export function endedRuns(g: Pick<RunGroup, 'succeeded' | 'failed' | 'other'>): number {
+  return g.succeeded + g.failed + g.other;
+}
+
+/** Sub line of the Runs tile: the success rate and what it is taken over (VM-410). */
+export function runsSub(g: Pick<RunGroup, 'succeeded' | 'failed' | 'other'>): string {
+  const ended = endedRuns(g);
+  return ended === 0 ? 'none ended' : `${successRate(g)} of ${ended} succeeded`;
 }
 
 /** The groups summed into one (KPI tiles). */
@@ -66,6 +80,7 @@ export function sumGroups(groups: readonly RunGroup[]): Omit<RunGroup, 'key'> {
     failed: 0,
     other: 0,
     active: 0,
+    sessions: 0,
     input: 0,
     output: 0,
     cache_read: 0,
@@ -245,12 +260,24 @@ export function UsagePage() {
         <Kpi
           label="Runs"
           value={sum ? sum.runs : '…'}
-          sub={sum ? (sum.runs - sum.active > 0 ? `${successRate(sum)} succeeded` : 'none ended') : null}
+          sub={
+            sum ? (
+              <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
+                {runsSub(sum)}
+              </span>
+            ) : null
+          }
         />
         <Kpi
           label="Average run"
           value={sum ? shortDuration(sum.timed ? sum.duration_ms / sum.timed : null) : '…'}
-          sub={sum ? `${sum.timed} ended runs` : null}
+          sub={
+            sum ? (
+              <span title="Ended runs and sessions with a start and an end time">
+                {`${sum.timed} timed run${sum.timed === 1 ? '' : 's'}`}
+              </span>
+            ) : null
+          }
         />
       </div>
       <UsageChart

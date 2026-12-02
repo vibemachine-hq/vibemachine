@@ -51,6 +51,7 @@ describe('version stamp helpers (task 156)', () => {
         failed: 1,
         other: 0,
         active: 0,
+        sessions: 0,
         input: 20,
         output: 10,
         cache_read: 0,
@@ -66,6 +67,7 @@ describe('version stamp helpers (task 156)', () => {
         failed: 0,
         other: 0,
         active: 1,
+        sessions: 0,
         input: 10,
         output: 5,
         cache_read: 0,
@@ -81,6 +83,7 @@ describe('version stamp helpers (task 156)', () => {
         failed: 0,
         other: 1,
         active: 0,
+        sessions: 0,
         input: 10,
         output: 5,
         cache_read: 0,
@@ -94,6 +97,22 @@ describe('version stamp helpers (task 156)', () => {
       { model: 'm1', status: 'succeeded' },
       { model: 'm2', status: 'succeeded' },
     ]);
+  });
+
+  it('counts chat/controller sessions apart: an ended or idle session is no failure, a running one is active (VM-410)', () => {
+    const stats = groupRuns(
+      [
+        run({ mode: 'dev' }),
+        run({ mode: 'dev', status: 'failed' }),
+        run({ mode: 'research', status: 'stopped' }),
+        run({ mode: 'chat', status: 'stopped' }),
+        run({ mode: 'controller', status: 'failed' }),
+        run({ mode: 'controller', status: 'idle' }),
+        run({ mode: 'chat', status: 'running' }),
+      ],
+      [],
+    );
+    expect(stats.groups[0]).toMatchObject({ runs: 7, succeeded: 1, failed: 1, other: 1, active: 1, sessions: 3 });
   });
 
   it('sums the duration of ended runs and groups by task, a run of two tasks counting in both (task VM-8)', () => {

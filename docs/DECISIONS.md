@@ -1990,3 +1990,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   renders only those as `<mark>` and drops paired Markdown bold markers from the shown text, the CLI prints hits as
   `**hit**` as before. Chosen over stripping Markdown before indexing: no reindex migration, and the index keeps the
   text as written. API.md changed with it.
+
+- **2026-12-02 — Run stats count chat/controller sessions apart (task VM-410).** Usage showed "0 % succeeded" for a
+  project whose only ended runs were a stopped chat and controller sessions: `GET /runs/stats` put every ended status
+  that was not `succeeded`/`failed` into `other`, and the success rate divided by all of them; `idle` sessions even
+  counted as active. `RunGroup` gains `sessions` (ended or idle `chat`/`controller` runs); `succeeded`, `failed` and
+  `other` now count unattended runs only (dev, test, merge, research) and `active` only queued/starting/running.
+  A failed controller session counts as a session too: interactive runs end by the owner's or controller's hand, so
+  they are left out of every success rate rather than judged. The Usage Runs tile says what the rate is taken over
+  ("67 % of 6 succeeded"); the Average run tile, whose base is runs with both timestamps (sessions included), says
+  "N timed runs" instead of "ended runs".

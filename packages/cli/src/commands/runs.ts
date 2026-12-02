@@ -387,7 +387,7 @@ export const runCommands: Command[] = [
       }
       const s = await ctx.call('getRunStats', { query: query as never });
       ctx.print(s, () => [
-        line(...s.group_by, 'runs', 'ok', 'failed', 'other', 'active', 'tokens out', 'cost $'),
+        line(...s.group_by, 'runs', 'ok', 'failed', 'other', 'active', 'sessions', 'tokens out', 'cost $'),
         ...s.groups.map((g) =>
           line(
             ...s.group_by.map((f) => g.key[f] ?? '-'),
@@ -396,6 +396,7 @@ export const runCommands: Command[] = [
             String(g.failed),
             String(g.other),
             String(g.active),
+            String(g.sessions),
             String(g.output),
             g.cost_usd.toFixed(4),
           ),

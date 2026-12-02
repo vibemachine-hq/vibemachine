@@ -52,6 +52,10 @@ function fieldOf(run: Run, field: Exclude<RunGroupField, 'task_id'>): string | n
 
 const MAX_GROUPS = 500;
 
+/** Interactive modes: their runs are sessions an owner or controller ends, not work that succeeds or fails (VM-410). */
+const SESSION_MODES: ReadonlySet<Run['mode']> = new Set(['controller', 'chat']);
+const ACTIVE_RUN_STATUSES: ReadonlySet<Run['status']> = new Set(['queued', 'starting', 'running']);
+
 /** Groups runs by the fields: counts per outcome and summed usage, largest groups first (at most 500). */
 export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): RunStats {
   const groups = new Map<string, RunGroup>();
@@ -73,6 +77,7 @@ export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): R
           failed: 0,
           other: 0,
           active: 0,
+          sessions: 0,
           input: 0,
           output: 0,
           cache_read: 0,
@@ -84,10 +89,11 @@ export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): R
         groups.set(id, g);
       }
       g.runs++;
-      if (run.status === 'succeeded') g.succeeded++;
+      if (ACTIVE_RUN_STATUSES.has(run.status)) g.active++;
+      else if (SESSION_MODES.has(run.mode)) g.sessions++;
+      else if (run.status === 'succeeded') g.succeeded++;
       else if (run.status === 'failed') g.failed++;
-      else if (ENDED_RUN_STATUSES.has(run.status)) g.other++;
-      else g.active++;
+      else g.other++;
       g.input += run.usage.input;
       g.output += run.usage.output;
       g.cache_read += run.usage.cache_read;

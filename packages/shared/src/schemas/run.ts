@@ -551,12 +551,18 @@ export const RunGroup = named(
     /** Group field → value (`null` = not stamped). */
     key: z.record(z.string(), z.string().nullable()),
     runs: z.int(),
+    /** `succeeded`, `failed` and `other` count unattended runs only (dev, test, merge, research; task VM-410). */
     succeeded: z.int(),
     failed: z.int(),
     /** Other ended outcomes (stopped, limited, lost, …). */
     other: z.int(),
-    /** Queued/starting/running. */
+    /** Queued/starting/running (every mode). */
     active: z.int(),
+    /**
+     * Ended or idle chat/controller sessions (task VM-410): ending a session is not a failure, so they count in no
+     * success rate. `runs` = succeeded + failed + other + active + sessions.
+     */
+    sessions: z.int(),
     input: z.number(),
     output: z.number(),
     cache_read: z.number(),

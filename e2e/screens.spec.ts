@@ -5290,6 +5290,34 @@ test('usage: the Tokens tile sub line adds up to its value, cache included (VM-3
   await check(page, w, info, 'usage-tokens-subline');
 });
 
+test('usage: Runs and Average run tiles agree with the runs list; sessions are no failures (VM-410)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const since = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 7 * 86_400_000).toISOString();
+  type R = { mode: string; status: string; started_at: string | null; ended_at: string | null };
+  const runs = await api<R[] | { items: R[] }>(page, `/runs?since=${encodeURIComponent(since)}&limit=500`);
+  const list = Array.isArray(runs) ? runs : runs.items;
+  const ended = ['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited'];
+  const work = list.filter((r) => !['chat', 'controller'].includes(r.mode) && ended.includes(r.status));
+  const ok = work.filter((r) => r.status === 'succeeded').length;
+  const timed = list.filter(
+    (r) => ended.includes(r.status) && r.started_at && r.ended_at && r.ended_at >= r.started_at,
+  ).length;
+  // The seed has stopped/failed chat and controller sessions: they must not drag the rate down.
+  expect(list.some((r) => ['chat', 'controller'].includes(r.mode) && r.status !== 'running')).toBe(true);
+  await page.goto(`${base()}/usage`);
+  const tile = (label: string) => page.locator(`section:has(> div:text-is("${label}"))`);
+  await expect(tile('Runs')).toContainText(`${Math.round((ok / work.length) * 100)} % of ${work.length} succeeded`);
+  await expect(tile('Average run')).toContainText(`${timed} timed run`);
+  await check(page, w, info, 'usage-kpis-sessions');
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  await expect(tile('Runs')).toContainText(`of ${work.length} succeeded`);
+  await check(page, w, info, 'usage-kpis-sessions-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
 test('search: only query hits are marked, never Markdown bold of a memory body (VM-359)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/search?q=cart`);
