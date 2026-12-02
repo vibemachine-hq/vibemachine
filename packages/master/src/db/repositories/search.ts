@@ -1,4 +1,4 @@
-import type { SearchHit, SearchType } from '@vibem/shared';
+import { SEARCH_MARK_END, SEARCH_MARK_START, type SearchHit, type SearchType } from '@vibem/shared';
 import { sql, type SQL } from 'drizzle-orm';
 import type { RepoContext } from './context.js';
 
@@ -11,7 +11,14 @@ export interface SearchFilter {
   limit: number;
 }
 
-const SNIPPET = (table: string) => sql.raw(`snippet(${table}, -1, '**', '**', '…', 12)`);
+/**
+ * Hits between private-use delimiters (task VM-359): `**` occurs in Markdown bodies, which made source bold look like
+ * a hit. (Content that itself holds U+E000/U+E001 is not expected: private-use code points carry no text.)
+ */
+const SNIPPET = (table: string) =>
+  sql.raw(
+    `snippet(${table}, -1, char(${SEARCH_MARK_START.charCodeAt(0)}), char(${SEARCH_MARK_END.charCodeAt(0)}), '…', 12)`,
+  );
 
 /**
  * Global search (task 28) over the FTS5 indexes of tasks, inbox items and memory (migrations 0011, 0012). `match` is

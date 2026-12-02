@@ -557,7 +557,8 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 - Search (task 28): FTS5 over tasks (key, title, description, acceptance, labels), inbox items (title, context,
   options) and current memory entries (title, body, tags); words are prefix-matched and must all occur (same
   tokenizer and sanitising as memory search). Hits `{type, id, project_id, key, title, status (task/inbox status or
-  memory kind), snippet (hits in `**…**`), rank}` are merged across types by bm25 rank (titles weigh most). A query
+  memory kind), snippet (each hit between U+E000 and U+E001 — private-use characters, so Markdown `**bold**` in the
+  content is never taken for a hit, task VM-359), rank}` are merged across types by bm25 rank (titles weigh most). A query
   that is a task key (`sm-12`) returns that task first. Project controllers search only their project (another
   `project` → 403); runs use `vibem task|inbox|memory` instead (403).
 

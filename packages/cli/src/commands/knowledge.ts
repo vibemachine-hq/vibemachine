@@ -1,5 +1,12 @@
 // Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
-import type { Memory, Prompt, PromptVersion, SearchHit } from '@vibem/shared';
+import {
+  SEARCH_MARK_END,
+  SEARCH_MARK_START,
+  type Memory,
+  type Prompt,
+  type PromptVersion,
+  type SearchHit,
+} from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, line, oneLine } from '../output.js';
@@ -45,8 +52,10 @@ const promptScope = {
   project: projectOpt,
 } as const;
 
+/** Snippet hits (between U+E000 and U+E001, task VM-359) shown as `**hit**` in the terminal. */
+const snippetText = (s: string) => s.replaceAll(SEARCH_MARK_START, '**').replaceAll(SEARCH_MARK_END, '**');
 const searchLine = (h: SearchHit) =>
-  line(h.type, h.key ?? h.id, `${oneLine(h.title, 80)} (${clean(h.status)})`, oneLine(h.snippet, 160));
+  line(h.type, h.key ?? h.id, `${oneLine(h.title, 80)} (${clean(h.status)})`, oneLine(snippetText(h.snippet), 160));
 
 export const knowledgeCommands: Command[] = [
   // ── Memory ──────────────────────────────────────────────────────────────

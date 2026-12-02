@@ -32,7 +32,7 @@ function hit(i: number, over: Partial<SearchHit> = {}): SearchHit {
     key: `SH-${i}`,
     title: `Settings task ${i}`,
     status: 'ready',
-    snippet: `the **settings** <i>${i}</i>`,
+    snippet: `the \uE000settings\uE001 <i>${i}</i>`,
     rank: -i,
     ...over,
   };

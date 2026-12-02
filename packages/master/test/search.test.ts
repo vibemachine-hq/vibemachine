@@ -85,9 +85,22 @@ describe('GET /search', () => {
     expect(titles.indexOf('Unrelated')).toBe(titles.length - 1);
     const task = items.find((i) => i.id === t.id);
     expect(task).toMatchObject({ type: 'task', key: t.key, project_id: music.id, status: 'ready' });
-    expect(task?.snippet).toContain('**Conflict**');
+    expect(task?.snippet).toContain('\uE000Conflict\uE001');
     expect(items.find((i) => i.type === 'memory')?.status).toBe('decision');
     expect(items.find((i) => i.type === 'inbox')?.status).toBe('open');
+  });
+
+  it('marks only the hits with private-use delimiters, never Markdown bold of the content (VM-359)', async () => {
+    await call('POST', '/projects/sync-music/memory', {
+      kind: 'state',
+      title: 'Project state',
+      body: 'Checkout with VAT per country **in progress** (SH-12)\n- Next: cart badge bug',
+    });
+    const [hit] = await search('q=cart&types=memory');
+    expect(hit!.snippet).toContain('**in progress**');
+    expect(hit!.snippet).toContain('\uE000cart\uE001');
+    expect(hit!.snippet.match(/\uE000/g)).toHaveLength(1);
+    expect(hit!.snippet.match(/\uE001/g)).toHaveLength(1);
   });
 
   it('filters by types, project and limit; inbox options and labels are searchable', async () => {
@@ -187,7 +200,7 @@ describe('transcript search (task VM-9)', () => {
       title: `dev run · ${task.key} ${task.title}`,
     });
     expect(hits[0]!.seq).toBeGreaterThanOrEqual(2);
-    expect(hits[0]!.snippet).toContain('**turnstile**');
+    expect(hits[0]!.snippet).toContain('\uE000turnstile\uE001');
     expect(await search('q=quokkaspecial')).toEqual([]);
     expect(await search('q=turnstile&types=task,memory')).toEqual([]);
     // Project scoping: the other project's controller does not see it, this one's does.

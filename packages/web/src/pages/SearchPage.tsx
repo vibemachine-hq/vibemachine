@@ -7,7 +7,14 @@
  * workspace through `GET /projects/:id/files/search` and links into Workbench · Files.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { FilesSearch, Repo, SearchHit, SearchType } from '@vibem/shared';
+import {
+  SEARCH_MARK_END,
+  SEARCH_MARK_START,
+  type FilesSearch,
+  type Repo,
+  type SearchHit,
+  type SearchType,
+} from '@vibem/shared';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router';
@@ -87,17 +94,21 @@ export function searchTypeTone(type: SearchType): Tone {
   return type === 'task' ? 'blue' : type === 'inbox' ? 'ac' : type === 'run' ? 'tx2' : 'teal';
 }
 
+/** A Markdown bold pair (`**text**`, no space inside the markers); hit delimiters count as text. */
+const BOLD = /\*\*(?=[^\s*])([^*]*?[^\s*])\*\*/g;
+
 export interface SnippetPart {
   text: string;
   mark: boolean;
 }
 
 /**
- * Splits an API snippet (hits wrapped in `**…**`) into plain and marked parts. Rendered as React text nodes, so
- * nothing in the snippet is ever interpreted as HTML; an unclosed `**` is kept as plain text.
+ * Splits an API snippet (each hit between U+E000 and U+E001, task VM-359) into plain and marked parts. Markdown
+ * `**bold**` of the content is never a hit: its paired markers are dropped and the text shown plain (a pair cut off by
+ * the snippet keeps its `**`). Rendered as React text nodes, so nothing in the snippet is ever interpreted as HTML; an
+ * unclosed or stray delimiter is dropped and its text kept plain.
  */
 export function splitHighlights(snippet: string): SnippetPart[] {
-  const pieces = snippet.split('**');
   const parts: SnippetPart[] = [];
   const push = (text: string, mark: boolean) => {
     if (!text) return;
@@ -105,10 +116,18 @@ export function splitHighlights(snippet: string): SnippetPart[] {
     if (last && last.mark === mark) last.text += text;
     else parts.push({ text, mark });
   };
-  pieces.forEach((text, i) => {
-    const unclosed = i % 2 === 1 && i === pieces.length - 1;
-    push(unclosed ? `**${text}` : text, i % 2 === 1 && !unclosed);
-  });
+  let rest = snippet.replace(BOLD, '$1');
+  while (rest) {
+    const open = rest.indexOf(SEARCH_MARK_START);
+    const close = open < 0 ? -1 : rest.indexOf(SEARCH_MARK_END, open + 1);
+    if (close < 0) {
+      push(rest.replaceAll(SEARCH_MARK_START, '').replaceAll(SEARCH_MARK_END, ''), false);
+      break;
+    }
+    push(rest.slice(0, open).replaceAll(SEARCH_MARK_END, ''), false);
+    push(rest.slice(open + 1, close).replaceAll(SEARCH_MARK_START, ''), true);
+    rest = rest.slice(close + 1);
+  }
   return parts;
 }
 

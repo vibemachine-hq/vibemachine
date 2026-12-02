@@ -1983,3 +1983,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   one task at a time; others go back to ready and `vibem next` gives them out), skips the node's `max_runs` like a
   manual start (it replaces the killed run's slot), and other nodes are tried by name after the same node. Research
   runs count as work runs here too.
+
+- **2026-12-02 — Search snippet hit delimiters are private-use characters (task VM-359).** `SearchHit.snippet` marked
+  hits with `**…**`, the same text as Markdown bold, so a memory body with `**in progress**` showed "in progress" as
+  a hit. The FTS snippet now wraps hits in U+E000/U+E001 (`SEARCH_MARK_START`/`SEARCH_MARK_END` in shared); the web
+  renders only those as `<mark>` and drops paired Markdown bold markers from the shown text, the CLI prints hits as
+  `**hit**` as before. Chosen over stripping Markdown before indexing: no reindex migration, and the index keeps the
+  text as written. API.md changed with it.

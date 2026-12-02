@@ -28,7 +28,7 @@ function hit(over: Partial<SearchHit>): SearchHit {
     key: 'SH-12',
     title: 'Checkout page',
     status: 'in_progress',
-    snippet: 'Build the **checkout** page with <b>cards</b>',
+    snippet: 'Build the \uE000checkout\uE001 page with <b>cards</b>',
     rank: -3.2,
     ...over,
   };
@@ -41,7 +41,7 @@ const inbox = hit({
   key: null,
   title: 'Which payment provider for checkout?',
   status: 'open',
-  snippet: 'Stripe or **checkout** by Adyen',
+  snippet: 'Stripe or \uE000checkout\uE001 by Adyen',
 });
 const memory = hit({
   type: 'memory',
@@ -49,7 +49,7 @@ const memory = hit({
   key: null,
   title: 'Checkout decisions',
   status: 'decision',
-  snippet: '**Checkout** uses SQLite',
+  snippet: '\uE000Checkout\uE001 uses **SQLite**',
 });
 
 function render(path: string, data: SearchData | null, key = searchKey('checkout', [], null, SEARCH_PAGE_LIMIT)) {
@@ -66,15 +66,43 @@ function render(path: string, data: SearchData | null, key = searchKey('checkout
 }
 
 describe('search helpers (task 72)', () => {
-  it('splits **…** marks into parts and keeps unclosed markers as text', () => {
-    expect(splitHighlights('a **b** c **d**')).toEqual([
+  it('splits U+E000…U+E001 marks into parts; Markdown bold and stray delimiters are plain text (VM-359)', () => {
+    const m = (t: string) => `\uE000${t}\uE001`;
+    expect(splitHighlights(`a ${m('b')} c ${m('d')}`)).toEqual([
       { text: 'a ', mark: false },
       { text: 'b', mark: true },
       { text: ' c ', mark: false },
       { text: 'd', mark: true },
     ]);
-    expect(splitHighlights('**x**')).toEqual([{ text: 'x', mark: true }]);
-    expect(splitHighlights('a **b')).toEqual([{ text: 'a **b', mark: false }]);
+    expect(splitHighlights(m('x'))).toEqual([{ text: 'x', mark: true }]);
+    // Source bold is never a hit (its markers are dropped); the real hit still is.
+    expect(splitHighlights(`with VAT per country **in progress** (SH-12) - Next: ${m('cart')} badge`)).toEqual([
+      { text: 'with VAT per country in progress (SH-12) - Next: ', mark: false },
+      { text: 'cart', mark: true },
+      { text: ' badge', mark: false },
+    ]);
+    expect(splitHighlights('a **b** c')).toEqual([{ text: 'a b c', mark: false }]);
+    expect(splitHighlights(`**${m('cart')} badge** bug`)).toEqual([
+      { text: 'cart', mark: true },
+      { text: ' badge bug', mark: false },
+    ]);
+    expect(splitHighlights(`*${m('cart')}*`)).toEqual([
+      { text: '*', mark: false },
+      { text: 'cart', mark: true },
+      { text: '*', mark: false },
+    ]);
+    // A pair cut by the snippet, globs and spaced asterisks stay as they are.
+    expect(splitHighlights(`…badge** ${m('cart')}`)).toEqual([
+      { text: '…badge** ', mark: false },
+      { text: 'cart', mark: true },
+    ]);
+    expect(splitHighlights('src/** and 2 ** 3')).toEqual([{ text: 'src/** and 2 ** 3', mark: false }]);
+    // Unclosed or stray delimiters are dropped, their text stays plain.
+    expect(splitHighlights('a \uE000b')).toEqual([{ text: 'a b', mark: false }]);
+    expect(splitHighlights(`a\uE001 ${m('b')}`)).toEqual([
+      { text: 'a ', mark: false },
+      { text: 'b', mark: true },
+    ]);
     expect(splitHighlights('')).toEqual([]);
     expect(splitHighlights('plain')).toEqual([{ text: 'plain', mark: false }]);
   });

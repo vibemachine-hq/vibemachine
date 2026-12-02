@@ -5271,6 +5271,24 @@ test('rename an MCP server in its drawer and a skill through its SKILL.md name (
   expect(w.problems).toEqual([]);
 });
 
+test('search: only query hits are marked, never Markdown bold of a memory body (VM-359)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/search?q=cart`);
+  const results = page.getByRole('list', { name: 'Search results' });
+  // The seeded "Project state" memory has `**in progress**` right before the "cart" hit.
+  const state = results.getByRole('listitem').filter({ hasText: 'Project state' });
+  await expect(state).toContainText('in progress');
+  await expect(state.locator('mark')).toHaveText(['cart']);
+  const snippets = results.locator('li a > span.line-clamp-2');
+  expect(await snippets.count()).toBeGreaterThan(1);
+  for (const text of await snippets.allTextContents()) expect(text).not.toContain('**');
+  const words = (await snippets.allTextContents()).flatMap((t) => t.match(/\bcart\w*/gi) ?? []);
+  const marks = await results.locator('mark').allTextContents();
+  expect(marks.length).toBe(words.length);
+  for (const m of marks) expect(m).toMatch(/^cart\w*$/i);
+  await check(page, w, info, 'search-bold-not-marked');
+});
+
 test('search transcripts: a run hit after the gc backfill opens the run (VM-9)', async ({ page }, info) => {
   const w = watch(page);
   const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });
