@@ -2,8 +2,11 @@
 
 The run guard `tasks_created` (limit 10 per run) stopped run 01M8TA32 at its 11th `vibem task add` and revoked its
 token, so the findings below could not be filed as tasks. Each block is ready to file as one backlog task (type
-bug, labels as given); screenshots were in `/var/tmp/VibeMachine-shots/audit*` of that run (not in git) and must be
-re-taken with `scripts/seed-ui.mjs` + the URL given. Grouping follows VM-350: one task per bug, cosmetics per screen.
+bug, labels as given, `--backlog`). One screenshot per block is in `docs/research/ui-audit-2026-12/<block id>-*.png`
+(attach it with `vibem artifact add <png> --kind screenshot --name <name> --task <KEY>` when filing; the PNGs can then be
+deleted from git); the full set was in `/var/tmp/VibeMachine-shots/audit*` of that run (not in git) and can be
+re-taken with `scripts/seed-ui.mjs` + the URL given. Note: filing all of them needs a run whose `tasks_created` guard
+allows it (each block = 1 task, 27 blocks), or a controller using `vibem task bulk`. Grouping follows VM-350: one task per bug, cosmetics per screen.
 
 ## G1 — Workbench with no node: enabled 'Open terminal'/'Open browser', Files says 'again' and 'pick a file in the tree' with no tree · P2 · M5 · ui,workbench
 
