@@ -98,9 +98,9 @@ export function typeTone(type: InboxType): Tone {
     case 'blocked':
     case 'owner_task':
       return 'ac';
+    // Updates (task VM-486) are calm information, never red: failures are `health` items.
     case 'question':
     case 'decision':
-    // Updates (task VM-486) are calm information, never red: failures are `health` items.
     case 'update':
       return 'blue';
     case 'proposal':
@@ -365,7 +365,7 @@ export function isUpdateDigest(item: Pick<InboxItem, 'type' | 'status' | 'dedup_
     item.type === 'update' &&
     item.status === 'open' &&
     item.dedup_key === 'updates' &&
-    item.context.includes('**Tools**')
+    item.context.includes('`vibem tool update ')
   );
 }
 

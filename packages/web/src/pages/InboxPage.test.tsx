@@ -203,10 +203,10 @@ describe('inbox helpers (task 67)', () => {
       type: 'update',
       status: 'open',
       dedup_key: 'updates',
-      context: '**Tools** (…):\n- claude',
+      context: 'Tools (…):\n- claude 1 → 2 on pi: `vibem tool update claude --node pi --version 2`',
     } as const;
     expect(isUpdateDigest(digest)).toBe(true);
-    expect(isUpdateDigest({ ...digest, context: '**Nodes**:\n- pi: 3 OS updates' })).toBe(false); // nothing to apply
+    expect(isUpdateDigest({ ...digest, context: 'Nodes:\n- pi: 3 OS updates' })).toBe(false); // nothing to apply
     expect(isUpdateDigest({ ...digest, status: 'resolved' })).toBe(false);
     expect(isUpdateDigest({ ...digest, dedup_key: 'updates-applied:2026-12-02' })).toBe(false);
   });

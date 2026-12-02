@@ -98,7 +98,7 @@ export function renderDigest(offers: readonly ToolOffer[], nodes: readonly NodeD
   for (const n of nodes) head.push(`${n.parts.join(', ')} on ${n.node_name}`);
   const lines: string[] = [];
   if (offers.length) {
-    lines.push('**Tools** (policy `notify`; "Update all" installs them, smoke-tested; running sessions keep theirs):');
+    lines.push('Tools (policy `notify`; "Update all" installs them, smoke-tested; running sessions keep theirs):');
     for (const o of offers) {
       lines.push(
         `- ${o.tool} ${o.current} → ${o.latest} on ${o.node_name}: \`vibem tool update ${o.tool} --node ${o.node_name} --version ${o.latest}\``,
@@ -111,7 +111,7 @@ export function renderDigest(offers: readonly ToolOffer[], nodes: readonly NodeD
   }
   if (nodes.length) {
     if (lines.length) lines.push('');
-    lines.push('**Nodes**:');
+    lines.push('Nodes:');
     for (const n of nodes) {
       const how = [
         n.command ? `apply on the machine: \`${n.command}\`` : null,
