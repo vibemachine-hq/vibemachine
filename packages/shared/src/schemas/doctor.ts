@@ -106,7 +106,17 @@ const DiagnosticsTarget = {
 
 const targetGiven = (v: { node?: string | undefined; probe?: string | undefined }) => Boolean(v.node ?? v.probe);
 
-/** `POST /diagnostics/inspect`: one read-only command as root on the machine (no approval; audited). */
+/**
+ * How an inspection reaches a node's machine (task VM-136): `probe` = as root through its provisioning probe; `node` =
+ * read-only through the node itself (a throwaway container, host `/` read-only at `/host`, non-root, no network);
+ * `auto` (default) = the probe when the machine has a connected one, else the node.
+ */
+export const DIAGNOSTICS_VIA = ['auto', 'probe', 'node'] as const;
+
+/**
+ * `POST /diagnostics/inspect`: one read-only command on the machine (no approval; audited) — as root through its
+ * probe, or without one read-only through the node (files under `/host`).
+ */
 export const DiagnosticsInspectRequest = named(
   'DiagnosticsInspectRequest',
   z
@@ -114,6 +124,7 @@ export const DiagnosticsInspectRequest = named(
       ...DiagnosticsTarget,
       command: ProbeCommand,
       timeout_s: z.int().min(1).max(300).default(60),
+      via: z.enum(DIAGNOSTICS_VIA).default('auto'),
     })
     .strict()
     .refine(targetGiven, { message: 'node or probe is required' }),
@@ -122,7 +133,17 @@ export type DiagnosticsInspectRequest = z.input<typeof DiagnosticsInspectRequest
 
 export const DiagnosticsInspectResult = named(
   'DiagnosticsInspectResult',
-  z.object({ probe_id: Ulid, probe_name: z.string(), result: ProbeExecResult }),
+  z.object({
+    /** Which way it ran: `probe` (root) or `node` (read-only, the host's `/` at `/host`; task VM-136). */
+    via: z.enum(['probe', 'node']),
+    /** The probe it ran through; null via the node. */
+    probe_id: Ulid.nullable(),
+    probe_name: z.string().nullable(),
+    /** The node it ran through; null via a probe. */
+    node_id: Ulid.nullable(),
+    node_name: z.string().nullable(),
+    result: ProbeExecResult,
+  }),
 );
 export type DiagnosticsInspectResult = z.infer<typeof DiagnosticsInspectResult>;
 

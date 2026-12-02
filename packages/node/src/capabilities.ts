@@ -49,6 +49,7 @@ import { hostRuntimeMode } from './host/detect.js';
 import { HostRuntime, hostCommands } from './host/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
+import { HostInspector } from './host-inspect.js';
 import {
   containerToolInstaller,
   npmRegistry,
@@ -96,6 +97,7 @@ export type NodeCapabilityOptions = Required<
     | 'accountProbe'
     | 'setupToken'
     | 'allowInsecureSecrets'
+    | 'inspectHost'
   >
 > & {
   /** Tool updates (protocol 8, task 211). */
@@ -140,6 +142,7 @@ export const NODE_CAPABILITIES = [
   'runs',
   'packages',
   'deployTargets',
+  'inspectHost',
 ] as const;
 
 export interface NodeCapabilitiesInput {
@@ -495,6 +498,19 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         return r;
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
+    // Read-only host inspection for diagnostics (task VM-136): a throwaway run-image container, host `/` at `/host`.
+    inspectHost: (() => {
+      const inspector = new HostInspector({
+        docker: engine(60_000),
+        // The image runs resolved (VM-314), read per call: it may change after the inspector is built.
+        get image() {
+          return runImageState.current();
+        },
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+        ...(input.log ? { log: input.log } : {}),
+      });
+      return ({ command, timeout_s }) => inspector.run(command, timeout_s);
+    })(),
     browsers,
     terminals,
     files: (request) => fileBrowser.handle(request),

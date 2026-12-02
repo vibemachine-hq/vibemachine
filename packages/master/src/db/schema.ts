@@ -62,6 +62,7 @@ import type {
   NodeMount,
   NodeResourceSettings,
   NodeHeartbeat,
+  NodeCordonReason,
   NodeStatus,
   ProjectKind,
   ProjectStatus,
@@ -274,6 +275,8 @@ export const nodes = sqliteTable('nodes', {
   name: text('name').notNull().unique(),
   arch: text('arch').notNull(),
   status: text('status').$type<NodeStatus>().notNull().default('ready'),
+  /** Why it is cordoned (task VM-450); null when it is not. */
+  cordon_reason: text('cordon_reason').$type<NodeCordonReason>(),
   labels: json<Record<string, string>>('labels').notNull(),
   taints: json<string[]>('taints').notNull(),
   capacity: json<NodeCapacity>('capacity').notNull(),

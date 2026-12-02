@@ -109,6 +109,8 @@ import {
   InboxListQuery,
   InboxMessageCreate,
   InboxMuteRequest,
+  InboxAcknowledgeRequest,
+  InboxAcknowledged,
 } from '../schemas/inbox.js';
 import {
   Memory,
@@ -137,6 +139,7 @@ import {
   MilestoneView,
 } from '../schemas/milestone.js';
 import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
+import { NodeUpdateRequest } from '../schemas/node.js';
 import {
   NodeImageBuildRequest,
   NodeImagesStatus,
@@ -1275,6 +1278,27 @@ export const routes = defineRoutes({
     params: IdParams,
     response: InboxItem,
   },
+  acknowledgeInboxItem: {
+    method: 'POST',
+    path: '/inbox/:id/acknowledge',
+    summary:
+      '"Got it" on a health item (task VM-447): resolves it as acknowledged; its check stays quiet until the ' +
+      'condition clears, at most 24 h (only health items: 400 otherwise; an item already resolved is returned as is)',
+    tags: ['inbox'],
+    scopes: [O, CG],
+    params: IdParams,
+    response: InboxItem,
+  },
+  acknowledgeInboxItems: {
+    method: 'POST',
+    path: '/inbox/acknowledge',
+    summary:
+      '"Got it" on several health items at once (task VM-447); ids that are not health items → 400, nothing changed',
+    tags: ['inbox'],
+    scopes: [O, CG],
+    body: InboxAcknowledgeRequest,
+    response: InboxAcknowledged,
+  },
   muteInboxItem: {
     method: 'POST',
     path: '/inbox/:id/mute',
@@ -1378,7 +1402,7 @@ export const routes = defineRoutes({
     method: 'POST',
     path: '/diagnostics/inspect',
     summary:
-      "Run a read-only command as root on a node's machine through its probe (journal, service status, container state; audited, inspection commands only)",
+      "Run a read-only command on a node's machine: as root through its probe, or without one read-only through the node (host / at /host, non-root, no network; journal, logs, configs; audited, inspection commands only)",
     tags: ['doctor'],
     scopes: [O, CG],
     body: DiagnosticsInspectRequest,
@@ -2902,6 +2926,22 @@ export const routes = defineRoutes({
     response: JobAccepted,
     status: 202,
   },
+  updateNodeImage: {
+    method: 'POST',
+    path: '/nodes/:id/image-update',
+    summary:
+      "Update the node to the master's image, as a job node.update (task VM-448): the node and run images for its arch " +
+      'from the registry (built on a node of that arch when missing), drain (unless force), the node replaces its own ' +
+      'container — also a node cordoned for a protocol mismatch, through the update offer on its next connect — then ' +
+      "the job waits for it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), " +
+      'in_process, not_connected, update_running',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    body: NodeUpdateRequest,
+    response: JobAccepted,
+    status: 202,
+  },
   testRegistry: {
     method: 'POST',
     path: '/registry/test',
@@ -2932,7 +2972,7 @@ export const routes = defineRoutes({
     summary:
       'The node image of every architecture (amd64, arm64 and those of joined nodes) for this version in the platform ' +
       'registry: current, missing, building or failed, with the latest build job and the nodes that can build it ' +
-      '(task VM-279); `target=run`: the master\'s run image `vibemachine-run:<tag of VIBEM_RUN_IMAGE>` instead (VM-314)',
+      "(task VM-279); `target=run`: the master's run image `vibemachine-run:<tag of VIBEM_RUN_IMAGE>` instead (VM-314)",
     tags: ['nodes'],
     scopes: [O, CG],
     query: z.object({ target: z.enum(['node', 'run']).optional() }),
@@ -3218,6 +3258,26 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     body: NodePatch,
+    response: Node,
+  },
+  cordonNode: {
+    method: 'POST',
+    path: '/nodes/:id/cordon',
+    summary:
+      'Cordon a node: it takes no new runs, active runs go on (task VM-450); only the owner or the global controller lifts it',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: Node,
+  },
+  uncordonNode: {
+    method: 'POST',
+    path: '/nodes/:id/uncordon',
+    summary:
+      'Uncordon a node, whatever cordoned it (owner, protocol mismatch, an update, a drain): it takes runs again (task VM-450)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
     response: Node,
   },
   addNodeMount: {

@@ -71,6 +71,8 @@ export const DangerSwitchRequest = named(
       .max(7 * 24 * 60)
       .nullable()
       .optional(),
+    /** `danger_mode` only (task VM-471): the node (id or name) whose host the session runs on; absent = the master's. */
+    node: z.string().min(1).max(200).optional(),
   }),
 );
 export type DangerSwitchRequest = z.infer<typeof DangerSwitchRequest>;
@@ -88,6 +90,8 @@ export const DangerState = named(
         /** Auto-revert time; null = until the owner turns it off. */
         until: z.string().nullable(),
         banner: z.string(),
+        /** `danger_mode` (task VM-471): the host node, null = the master's host. */
+        node: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
       }),
     ),
     warning: z.string(),

@@ -6,7 +6,7 @@
  */
 import type { Config } from './schema.js';
 
-export const DANGER_SWITCHES = ['allow_approvals', 'allow_security_changes', 'allow_all'] as const;
+export const DANGER_SWITCHES = ['allow_approvals', 'allow_security_changes', 'allow_all', 'danger_mode'] as const;
 export type DangerSwitch = (typeof DANGER_SWITCHES)[number];
 
 /** Config keys that only `allow_security_changes` opens to controllers (task 306). */
@@ -51,7 +51,18 @@ export const DANGER_BANNER: Record<DangerSwitch, string> = {
   allow_approvals: 'Controllers can approve gated actions',
   allow_security_changes: 'Controllers can change security settings',
   allow_all: 'Controllers can change every owner-only setting',
+  danger_mode: 'Danger mode: the global controller acts as you on the host',
 };
+
+/**
+ * Danger mode (task VM-471, part of VM-458): global layer only, always timed — default 2 h, at most 24 h — and it
+ * implies `allow_all` for the global controller while on. `controllers.danger_mode_node` names the node whose host the
+ * session runs on (null = the master's).
+ */
+export const DANGER_MODE_DEFAULT_MINUTES = 120;
+export const DANGER_MODE_MAX_MINUTES = 24 * 60;
+/** Switches only the global layer may hold. */
+export const GLOBAL_ONLY_SWITCHES: readonly DangerSwitch[] = ['danger_mode'];
 
 /** Default auto-revert of a switch turned on (minutes). */
 export const DANGER_DEFAULT_MINUTES = 60;

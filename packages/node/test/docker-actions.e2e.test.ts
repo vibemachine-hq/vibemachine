@@ -298,8 +298,8 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 33 (task VM-275) only adds `node.remove`; a 32 node keeps every other message.
-    expect(PROTOCOL_VERSION - 1).toBe(32);
+    // Protocol 34 (task VM-136) only adds `host.inspect`; a 33 node keeps every other message.
+    expect(PROTOCOL_VERSION - 1).toBe(33);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
     expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(PROTOCOL_VERSION - 1);
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).

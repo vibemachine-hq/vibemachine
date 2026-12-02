@@ -46,7 +46,10 @@ export class AllowAll {
   active(grant: Grant | null | undefined, sw: DangerSwitch = 'allow_all'): boolean {
     if (grant?.kind !== 'controller') return false;
     const config = this.config(grant.project);
-    return config !== null && dangerActive(config, sw, this.now());
+    if (config === null) return false;
+    if (dangerActive(config, sw, this.now())) return true;
+    // Danger mode (task VM-471) implies allow_all for the global controller, for the same window.
+    return sw === 'allow_all' && grant.project === null && dangerActive(config, 'danger_mode', this.now());
   }
 
   /**

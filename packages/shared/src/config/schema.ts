@@ -675,6 +675,14 @@ function build() {
        */
       allow_all: z.boolean(),
       allow_all_until: z.iso.datetime({ offset: true }).nullable(),
+      /**
+       * Danger mode (task VM-471, owner 2026-12-02): the global controller acts as the owner on a host — global layer
+       * only, always timed (≤ 24 h), implies `allow_all` for the global controller. `danger_mode_node` = the node id
+       * whose host the session runs on (null = the master's).
+       */
+      danger_mode: z.boolean(),
+      danger_mode_until: z.iso.datetime({ offset: true }).nullable(),
+      danger_mode_node: z.string().min(1).max(200).nullable(),
     }),
     /** Git remotes (SPEC §17.33). */
     git: obj({
@@ -1136,6 +1144,9 @@ export const DEFAULT_CONFIG: Config = {
     allow_security_changes_until: null,
     allow_all: false,
     allow_all_until: null,
+    danger_mode: false,
+    danger_mode_until: null,
+    danger_mode_node: null,
   },
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },

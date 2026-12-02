@@ -286,6 +286,19 @@ export const inboxCommands: Command[] = [
     },
   },
   {
+    path: ['inbox', 'ack'],
+    summary:
+      '"Got it" on system health items (task VM-447): resolved as acknowledged; each check stays quiet until it ' +
+      'recovers (at most 24 h)',
+    args: [{ name: 'id', required: true, rest: true }],
+    write: true,
+    async run(ctx) {
+      const ids = ctx.args.id as string[];
+      const res = await ctx.call('acknowledgeInboxItems', { body: { ids } });
+      ctx.print(res, () => res.items.map((i) => `acknowledged ${inboxLine(i)}`));
+    },
+  },
+  {
     path: ['inbox', 'mute'],
     summary:
       "mute a system health item's check for <duration> (30m, 2h, 1d; max 30d; 0 lifts it): resolves the item, no new " +

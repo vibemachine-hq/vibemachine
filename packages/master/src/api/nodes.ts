@@ -14,6 +14,7 @@ import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
 import { autoUpdateState, type MasterBuild } from '../nodes/auto-update.js';
+import type { NodeUpdates } from '../nodes/node-update.js';
 import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
 import {
@@ -26,11 +27,12 @@ import {
 import { toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
+import { nodeProblems } from '../nodes/problems.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs' | 'events'> },
   nodes: NodeService,
   events?: EventBus,
   jobs?: JobService,
@@ -40,6 +42,8 @@ export function registerNodeRoutes(
   build?: () => MasterBuild,
   /** The node's auto-update in flight (task VM-440). */
   autoUpdatePending?: (nodeId: string) => { version: string; commit: string; since: string } | null,
+  /** Manual node updates (task VM-448); absent = no update state or route. */
+  updates?: NodeUpdates,
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -118,11 +122,19 @@ export function registerNodeRoutes(
     act(principal, { node: params.id, action: 'volume.rm', target: params.volume, ...force(query) }),
   );
   // Requests and live usage of the node's active runs (task 277), computed on read.
-  const withRuns = (node: Node): Node => {
+  // When each node entered its current status (its newest `node.status` event): the problems' `since` (task VM-469).
+  const statusSince = (): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const e of deps.repos.events.list({ types: ['node.status'], limit: 500 })) {
+      if (e.node_id && !out.has(e.node_id)) out.set(e.node_id, e.ts);
+    }
+    return out;
+  };
+  const withRuns = (node: Node, since: Map<string, string> = statusSince()): Node => {
     const active = (['queued', 'starting', 'running'] as const).flatMap((status) =>
       deps.repos.runs.list({ node_id: node.id, status }),
     );
-    return {
+    const full: Node = {
       ...node,
       runs_resources: nodeRunResources(node, active),
       // Live from the node's hello (VM-257): the master stores no deploy targets.
@@ -141,15 +153,29 @@ export function registerNodeRoutes(
             },
           }
         : {}),
+      ...(updates ? { update: updates.state(node) } : {}),
     };
+    return { ...full, problems: nodeProblems(full, { now: Date.now(), statusSince: since.get(node.id) ?? null }) };
   };
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>
-    pageList(nodes.list().map(withRuns), query, principal, {
-      filters: filtersOf(routes.listNodes),
-      sort: (n) => [n.name, n.id],
-    }),
+    pageList(
+      (() => {
+        const since = statusSince();
+        return nodes.list().map((n) => withRuns(n, since));
+      })(),
+      query,
+      principal,
+      {
+        filters: filtersOf(routes.listNodes),
+        sort: (n) => [n.name, n.id],
+      },
+    ),
   );
   registerRoute(api, routes.getNode, deps, ({ params }) => withRuns(nodes.load(params.id)));
+  registerRoute(api, routes.updateNodeImage, deps, ({ params, body, principal }) => {
+    if (!jobs || !updates) throw new HttpError(503, 'unavailable', 'node updates are not available on this master');
+    return updates.enqueue(jobs, params.id, body, actorOf(principal));
+  });
   registerRoute(api, routes.getNodeInventory, deps, ({ params }) => nodes.inventory(params.id));
   registerRoute(api, routes.getProjectContainers, deps, ({ params }) => {
     const project = deps.repos.projects.resolve(params.id);
@@ -205,6 +231,13 @@ export function registerNodeRoutes(
   );
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch, principal }) =>
     nodes.patch(params.id, body, ifMatch, actorOf(principal)),
+  );
+  // Cordon / uncordon (task VM-450): the owner's cordon stays until lifted; uncordon lifts any.
+  registerRoute(api, routes.cordonNode, deps, ({ params, principal }) =>
+    withRuns(nodes.cordon(params.id, actorOf(principal))),
+  );
+  registerRoute(api, routes.uncordonNode, deps, ({ params, principal }) =>
+    withRuns(nodes.uncordon(params.id, actorOf(principal))),
   );
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
   registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {

@@ -1,0 +1,70 @@
+// Manual node update in the UI (task VM-464): the summary, the list pill, the banner and the System card.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Node } from '@vibem/shared';
+import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { NodeUpdateBanner, NodeUpdateCard, UpdatePill, updateSummary } from './NodeUpdateCard.js';
+
+type U = NonNullable<Node['update']>;
+const base: U = {
+  available: false,
+  reason: 'up to date',
+  node: null,
+  run_image: null,
+  protocol_mismatch: null,
+  in_process: false,
+  job: null,
+};
+const mismatch: U = {
+  ...base,
+  available: true,
+  reason: 'cordoned: protocol 30 ≠ 33',
+  node: { from: '0.3.9 (aaaaaaaa, protocol 30)', to: '0.4.0 (bbbbbbbb, protocol 33)' },
+  run_image: { from: null, to: 'prod-bbbb' },
+  protocol_mismatch: { proto: 30, master_proto: 33, at: '2026-12-02T10:00:00.000Z' },
+};
+const node = (update: U | undefined) =>
+  ({ id: '01N1', name: 'steamdeck', arch: 'amd64', status: 'cordoned', update }) as unknown as Node;
+
+const render = (el: ReactNode) =>
+  renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>{el}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+describe('node update UI (task VM-464)', () => {
+  it('summarises node and run image changes', () => {
+    expect(updateSummary(mismatch)).toBe(
+      'node 0.3.9 (aaaaaaaa, protocol 30) → 0.4.0 (bbbbbbbb, protocol 33), run image none → prod-bbbb',
+    );
+    expect(updateSummary(base)).toBeNull();
+  });
+
+  it('shows the pill and the banner only while an update is available or running', () => {
+    expect(render(<UpdatePill node={node(mismatch)} />)).toContain('update available');
+    expect(render(<UpdatePill node={node(base)} />)).toBe('');
+    expect(render(<UpdatePill node={node(undefined)} />)).toBe('');
+    const running = { ...base, job: { id: '01J1', status: 'running', created_at: 'x', ended_at: null } };
+    expect(render(<UpdatePill node={node(running)} />)).toContain('updating');
+    const banner = render(<NodeUpdateBanner node={node(mismatch)} />);
+    expect(banner).toContain('Update available');
+    expect(banner).toContain('cordoned: protocol 30 ≠ 33');
+    expect(banner).toContain('Update node');
+    expect(render(<NodeUpdateBanner node={node(running)} />)).toContain('Open job');
+    expect(render(<NodeUpdateBanner node={node(base)} />)).toBe('');
+  });
+
+  it('System card: the state and the button; none for the master’s own node', () => {
+    const card = render(<NodeUpdateCard node={node(mismatch)} />);
+    expect(card).toContain('Update available');
+    expect(card).toContain('No update of this node yet.');
+    expect(card).toContain('Update node');
+    expect(render(<NodeUpdateCard node={node(base)} />)).toContain('Update anyway');
+    const own = render(<NodeUpdateCard node={node({ ...base, in_process: true })} />);
+    expect(own).toContain('Runs the master’s image');
+    expect(own).not.toContain('Update anyway');
+  });
+});

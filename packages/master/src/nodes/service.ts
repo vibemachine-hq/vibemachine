@@ -17,8 +17,13 @@ import {
   MasterToNodeMessage as MasterToNodeMessageSchema,
   NodeRemoveResult,
   NodeSelfUpdateResult,
+  NodeUpdateFinishResult,
+  ProbeExecResult,
   type NodeSelfUpdateMessage,
+  type NodeUpdateOffer,
+  type ProbeCommand,
 } from '@vibem/shared';
+import { describeCommand } from './probes.js';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
@@ -189,8 +194,35 @@ interface Connection {
   deployTargetsRefused: { name: string; reason: string }[];
   /** The build commit from the hello (task VM-438); null = unknown. */
   buildCommit?: string | null;
+  /** The master's in-process node (`hello.capabilities.in_process`, task VM-448). */
+  inProcess?: boolean;
+  /** When its hello was accepted (ms). */
+  greetedAt?: number;
+  /** It answers `node.update_finish` (`hello.capabilities.update_finish`, task VM-465). */
+  updateFinish?: boolean;
 }
 
+/** What the master saw of a node it refused for a protocol mismatch (task VM-448); kept until a compatible hello. */
+export interface ProtocolMismatch {
+  proto: number;
+  vibem_version: string;
+  commit: string | null;
+  arch: string;
+  at: string;
+}
+
+/** An update offer waiting for the node's next (refused) hello (task VM-448). */
+interface PendingOffer {
+  offer: NodeUpdateOffer;
+  allowInsecure: boolean;
+  resolve: () => void;
+  reject: (err: Error) => void;
+}
+
+/** First protocol with `host.inspect` (read-only host inspection through the node, task VM-136). */
+export const HOST_INSPECT_PROTOCOL = 34;
+/** Time a node gets beyond the command's own limit (container create, start, log read, removal). */
+const HOST_INSPECT_GRACE_MS = 45_000;
 /** First protocol with `node.remove` (wipe the machine on removal, task VM-275). */
 export const NODE_REMOVE_PROTOCOL = 33;
 /** First protocol with `node.self_update` (task VM-439). */
@@ -300,6 +332,8 @@ export const PACKAGES_TIMEOUT_MS = 60 * 60_000;
 export class NodeService {
   private readonly now: () => number;
   private readonly connections = new Map<string, Connection>();
+  private readonly mismatches = new Map<string, ProtocolMismatch>();
+  private readonly offers = new Map<string, PendingOffer>();
   /** Last inventory report per node (task 180; in memory — nodes report again within a minute of a restart). */
   private readonly inventories = new Map<string, { received_at: string; inventory: NodeInventory }>();
   private timer: NodeJS.Timeout | undefined;
@@ -475,6 +509,39 @@ export class NodeService {
     return parsed.data;
   }
 
+  /** Whether the connected node answers `node.update_finish` (task VM-465). */
+  canFinishUpdate(nodeId: string): boolean {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted === true && conn.updateFinish === true;
+  }
+
+  /**
+   * `node.update_finish` (task VM-465): `ok` = the smoke passed, the node removes its kept old container; else it
+   * restores it (a helper stops the new container). 409 `node_unsupported` for a node without the capability.
+   */
+  async updateFinish(nodeId: string, ok: boolean): Promise<NodeUpdateFinishResult> {
+    if (!this.canFinishUpdate(nodeId)) {
+      throw HttpError.conflict('the node cannot finish an update (it keeps no old container)', {
+        reason: 'node_unsupported',
+      });
+    }
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      NODE_SELF_UPDATE_PROTOCOL,
+      'node update finish',
+      60_000,
+      (request_id) => ({ type: 'node.update_finish', request_id, ok }),
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not finish the update', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeUpdateFinishResult.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid update finish result');
+    return parsed.data;
+  }
+
   /**
    * `image.build` (protocol 30, task VM-277): the node builds the node image natively and pushes it. Progress lines
    * arrive through `onProgress`; aborting `signal` sends `image.build_cancel` and the call rejects as cancelled. The
@@ -549,6 +616,83 @@ export class NodeService {
       request_id,
       ...action,
     }));
+  }
+
+  /**
+   * `POST /nodes/:id/cordon` (task VM-450): no new runs on the node, active ones go on. Cordoned by the owner (also
+   * over a cordon of another kind, which then no longer lifts by itself). Audited as `node.status` with the actor.
+   */
+  cordon(ref: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    if (node.status === 'cordoned' && node.cordon_reason === 'owner') return node;
+    const updated = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' }) ?? node;
+    this.publish('node.status', updated, `node ${node.name} cordoned by ${actor}`, actor);
+    return updated;
+  }
+
+  /**
+   * `POST /nodes/:id/uncordon` (task VM-450): back to `ready` whatever cordoned it (or ended a drain); the sweep marks it
+   * `unreachable` again when it sends no heartbeat. A node that is neither cordoned nor draining is returned as it is.
+   * An incompatible node is cordoned again on its next hello.
+   */
+  uncordon(ref: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    if (node.status !== 'cordoned' && node.status !== 'draining') return node;
+    const updated = this.repos.nodes.update(node.id, { status: 'ready' }) ?? node;
+    const was =
+      node.status === 'draining' ? 'draining' : `cordoned${node.cordon_reason ? `: ${node.cordon_reason}` : ''}`;
+    this.publish('node.status', updated, `node ${node.name} uncordoned by ${actor} (was ${was})`, actor);
+    return updated;
+  }
+
+  /**
+   * Read-only host inspection through the node (task VM-136): one diagnostic command in a throwaway container on the
+   * node's machine (host `/` read-only at `/host`, non-root, no capabilities, no network). For machines without a
+   * provisioning probe (`DiagnosticsService.inspect`). 409 `node_unavailable` / `node_outdated` (protocol < 34) /
+   * `node_unsupported`; a Docker failure on the node is a 502. Audited as `node.inspect` with the command and outcome.
+   */
+  async inspectHost(
+    ref: string,
+    command: ProbeCommand,
+    timeoutS: number,
+    actor: string,
+  ): Promise<{ node_id: string; node_name: string; result: ProbeExecResult }> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      HOST_INSPECT_PROTOCOL,
+      'host inspection',
+      timeoutS * 1000 + HOST_INSPECT_GRACE_MS,
+      (request_id) => ({ type: 'host.inspect', request_id, command, timeout_s: timeoutS }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    const parsed = res.ok ? ProbeExecResult.safeParse(res.result ?? {}) : null;
+    if (!parsed?.success) {
+      throw new HttpError(
+        502,
+        'unavailable',
+        `${node.name} could not inspect its host: ${res.ok ? 'malformed result' : (res.error?.message ?? 'failed')}`,
+        { reason: res.error?.code ?? 'failed' },
+      );
+    }
+    const result = parsed.data;
+    const shown = describeCommand(command);
+    this.opts.events?.publish({
+      type: 'node.inspect',
+      actor,
+      node_id: node.id,
+      summary: `inspect ${node.name} (read-only): ${shown.length > 200 ? `${shown.slice(0, 199)}…` : shown} → ${result.error ?? (result.timed_out ? 'timed out' : `exit ${result.exit_code ?? result.signal}`)}`,
+      data: {
+        node_id: node.id,
+        command: shown,
+        exit_code: result.exit_code,
+        timed_out: result.timed_out,
+        error: result.error,
+      },
+    });
+    return { node_id: node.id, node_name: node.name, result };
   }
 
   /**
@@ -1388,6 +1532,42 @@ export class NodeService {
     return { names: [...conn.deployTargets], refused: conn.deployTargetsRefused.map((r) => ({ ...r })) };
   }
 
+  /** The protocol mismatch the master last refused the node for (task VM-448); null after a compatible hello. */
+  mismatchOf(nodeId: string): ProtocolMismatch | null {
+    return this.mismatches.get(nodeId) ?? null;
+  }
+
+  /** When the node's current connection was greeted (ms); null while it is not connected (task VM-448). */
+  helloAt(nodeId: string): number | null {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted ? (conn.greetedAt ?? null) : null;
+  }
+
+  /** The master's own in-process node (task VM-448), while connected. */
+  inProcess(nodeId: string): boolean {
+    return this.connections.get(nodeId)?.inProcess === true;
+  }
+
+  /**
+   * Puts an update offer on the node's next refused hello (task VM-448, the protocol-independent update path):
+   * resolves once it went out, rejects when the credentials cannot travel (plain ws://) or the offer is withdrawn.
+   * A newer offer replaces an older one.
+   */
+  offerUpdate(nodeId: string, offer: NodeUpdateOffer, opts: { allowInsecure?: boolean } = {}): Promise<void> {
+    this.offers.get(nodeId)?.reject(new Error('replaced by a newer update offer'));
+    return new Promise<void>((resolve, reject) => {
+      this.offers.set(nodeId, { offer, allowInsecure: opts.allowInsecure === true, resolve, reject });
+    });
+  }
+
+  /** Drops a pending update offer (the job ended or was cancelled). */
+  withdrawOffer(nodeId: string, why = 'the update was cancelled'): void {
+    const pending = this.offers.get(nodeId);
+    if (!pending) return;
+    this.offers.delete(nodeId);
+    pending.reject(new Error(why));
+  }
+
   /** The build a connected node runs, from its hello (task VM-438); null while it is not connected. */
   liveBuild(nodeId: string): { commit: string | null } | null {
     const conn = this.connections.get(nodeId);
@@ -1948,7 +2128,20 @@ export class NodeService {
     if (conn.helloTimer) clearTimeout(conn.helloTimer);
     if (!isCompatibleProtocol(hello.proto)) {
       // SPEC §3.3: an incompatible node is cordoned; the UI offers "update node". N-1 stays connected (§17.27).
-      const updated = this.repos.nodes.update(nodeId, { status: 'cordoned', vibem_version: hello.vibem_version });
+      this.mismatches.set(nodeId, {
+        proto: hello.proto,
+        vibem_version: hello.vibem_version,
+        commit: hello.build_commit ?? null,
+        arch: normalArch(hello.arch),
+        at: new Date(this.now()).toISOString(),
+      });
+      // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450).
+      const keep = node.status === 'cordoned' && node.cordon_reason && node.cordon_reason !== 'protocol_mismatch';
+      const updated = this.repos.nodes.update(nodeId, {
+        status: 'cordoned',
+        ...(keep ? {} : { cordon_reason: 'protocol_mismatch' as const }),
+        vibem_version: hello.vibem_version,
+      });
       if (updated && node.status !== 'cordoned') {
         this.publish(
           'node.status',
@@ -1956,10 +2149,28 @@ export class NodeService {
           `node ${node.name} cordoned: protocol ${hello.proto} ≠ ${PROTOCOL_VERSION}`,
         );
       }
+      // The owner started an update (task VM-448): the offer rides on the error, whatever the node's protocol.
+      const pending = this.offers.get(nodeId);
+      let offer: NodeUpdateOffer | undefined;
+      if (pending) {
+        this.offers.delete(nodeId);
+        if (pending.offer.password && !pending.allowInsecure && !conn.channel.secure) {
+          pending.reject(
+            new Error(
+              'the node connects over plain ws://: registry credentials only travel over TLS or loopback ' +
+                '(connect it with https:// or set VIBEM_NODE_SECRETS_INSECURE=1)',
+            ),
+          );
+        } else {
+          offer = pending.offer;
+          pending.resolve();
+        }
+      }
       this.send(conn.socket, {
         type: 'error',
         code: 'protocol_mismatch',
-        message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION} (accepts ${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): update the node`,
+        message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION} (accepts ${PROTOCOL_VERSION - 1}–${PROTOCOL_VERSION}): ${offer ? 'updating the node to ' + offer.image : 'update the node'}`,
+        ...(offer ? { update: offer } : {}),
       });
       conn.socket.close(NODE_WS_CLOSE.protocolMismatch, 'protocol mismatch');
       return;
@@ -1969,13 +2180,26 @@ export class NodeService {
     conn.deployTargets = hello.capabilities?.deploy_targets ?? [];
     conn.deployTargetsRefused = hello.capabilities?.deploy_targets_refused ?? [];
     conn.buildCommit = hello.build_commit ?? null;
+    conn.inProcess = hello.capabilities?.in_process === true;
+    conn.updateFinish = hello.capabilities?.update_finish === true;
+    conn.greetedAt = this.now();
+    this.mismatches.delete(nodeId);
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
     // Nodes report Node's `os.arch()` (`x64`); the master keeps the Docker/release name (`amd64`, VM-198).
     if (normalArch(hello.arch) !== node.arch) patch.arch = normalArch(hello.arch);
     if (node.status === 'unreachable') patch.status = 'ready';
+    // The master's own protocol cordon lifts once the node speaks a compatible protocol (task VM-450); others stay.
+    const protocolFixed = node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch';
+    if (protocolFixed) patch.status = 'ready';
     const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
-    if (patch.status) this.publish('node.status', updated, `node ${node.name} is back`);
+    if (patch.status) {
+      this.publish(
+        'node.status',
+        updated,
+        protocolFixed ? `node ${node.name} is back: protocol ${hello.proto}` : `node ${node.name} is back`,
+      );
+    }
     if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs);
     // A (re)connecting node lost the connection its pending logins would report over; a restarted node also removed
     // their containers (task 285). Report them failed; a login that still completes reports ok afterwards.
@@ -2156,13 +2380,18 @@ export class NodeService {
     socket.send(JSON.stringify(msg));
   }
 
-  private publish(type: 'node.status', node: Node, summary: string): void {
+  private publish(type: 'node.status', node: Node, summary: string, actor = 'system'): void {
     this.opts.events?.publish({
       type,
-      actor: 'system',
+      actor,
       node_id: node.id,
       summary,
-      data: { node_id: node.id, name: node.name, status: node.status } as never,
+      data: {
+        node_id: node.id,
+        name: node.name,
+        status: node.status,
+        ...(node.cordon_reason ? { cordon_reason: node.cordon_reason } : {}),
+      } as never,
     });
   }
 }

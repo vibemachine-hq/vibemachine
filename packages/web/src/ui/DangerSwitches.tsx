@@ -27,11 +27,26 @@ const SWITCHES = [
     hint: 'Every owner-only setting, parallel lanes and the security keys included — never these switches or the host root setup.',
     warn: 'This is the widest switch: a controller could raise parallel lanes, open the network and lift the gates at once.',
   },
-] as const satisfies readonly { key: string; label: string; hint: string; warn?: string }[];
+  {
+    key: 'danger_mode',
+    label: 'Danger mode: the global controller acts as you',
+    hint: 'The global controller gets your rights on a host (full machine access) for at most 24 hours; it includes "Controllers may do everything" for it.',
+    warn: 'Danger mode hands the global controller your host: it can change system files, run as root and act as you. Stay in the chat while it is on.',
+    globalOnly: true,
+  },
+] as const satisfies readonly { key: string; label: string; hint: string; warn?: string; globalOnly?: boolean }[];
 export type SwitchKey = (typeof SWITCHES)[number]['key'];
 
 const DURATIONS = ['60', '480', 'off'] as const;
 const DURATION_LABELS = { '60': '1 hour', '480': '8 hours', off: 'Until turned off' } as const;
+/** Danger mode is always timed (task VM-471): default 2 h, at most 24 h. */
+const MODE_DURATIONS = ['60', '120', '480', '1440'] as const;
+const MODE_DURATION_LABELS = { '60': '1 hour', '120': '2 hours', '480': '8 hours', '1440': '24 hours' } as const;
+
+/** The switches of a layer: danger mode only in the global one. */
+export function switchesOf(projectId: string | undefined) {
+  return SWITCHES.filter((s) => !projectId || !('globalOnly' in s && s.globalOnly));
+}
 
 /** The extra warning of a switch, shown before the general one when it is turned on. */
 function warnOf(key: SwitchKey): string {
@@ -64,8 +79,13 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
   const [dur, setDur] = useState<(typeof DURATIONS)[number]>('60');
   const danger = useQuery({ queryKey: ['config', 'danger'], queryFn: () => api.ops.getDangerSwitches() });
   const toggle = useMutation({
-    mutationFn: (b: { switch: SwitchKey; on: boolean; password?: string; revert_after_minutes?: number | null }) =>
-      api.ops.setDangerSwitch({ body: { ...b, ...(projectId ? { project: projectId } : {}) } }),
+    mutationFn: (b: {
+      switch: SwitchKey;
+      on: boolean;
+      password?: string;
+      revert_after_minutes?: number | null;
+      node?: string;
+    }) => api.ops.setDangerSwitch({ body: { ...b, ...(projectId ? { project: projectId } : {}) } }),
     onSuccess: (state) => {
       qc.setQueryData(['config', 'danger'], state);
       setTurningOn(null);
@@ -77,13 +97,13 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
       <CardHeader
         title={projectId ? 'Danger zone (this project)' : 'Danger zone (all projects)'}
         right={(() => {
-          const on = SWITCHES.filter((s) => switchState(doc, s.key).on).length;
+          const on = switchesOf(projectId).filter((s) => switchState(doc, s.key).on).length;
           return on ? <span className="text-red">{`${on} switch${on === 1 ? '' : 'es'} on`}</span> : undefined;
         })()}
       />
       <p className="px-4 pt-3 text-[13px] text-red">{danger.data?.warning ?? ''}</p>
       <ul className="divide-y divide-bd">
-        {SWITCHES.map((s) => {
+        {switchesOf(projectId).map((s) => {
           const st = switchState(doc, s.key);
           return (
             <li key={s.key} className="flex items-center gap-3 px-4 py-3">
@@ -139,6 +159,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
       {turningOn ? (
         <TurnOnDialog
           label={SWITCHES.find((s) => s.key === turningOn)!.label}
+          mode={turningOn === 'danger_mode'}
           duration={DURATION_LABELS[dur]}
           warning={[warnOf(turningOn), danger.data?.warning ?? ''].filter(Boolean).join(' ')}
           pending={toggle.isPending}
@@ -147,12 +168,13 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
             toggle.reset();
             setTurningOn(null);
           }}
-          onConfirm={(password) =>
+          onConfirm={(password, mode) =>
             toggle.mutate({
               switch: turningOn,
               on: true,
               password,
-              revert_after_minutes: dur === 'off' ? null : Number(dur),
+              revert_after_minutes: mode ? mode.minutes : dur === 'off' ? null : Number(dur),
+              ...(mode?.node ? { node: mode.node } : {}),
             })
           }
         />
@@ -163,6 +185,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
 
 function TurnOnDialog({
   label,
+  mode = false,
   duration,
   warning,
   pending,
@@ -171,15 +194,26 @@ function TurnOnDialog({
   onConfirm,
 }: {
   label: string;
+  /** Danger mode (task VM-471): its own duration (≤ 24 h) and the host node. */
+  mode?: boolean;
   /** The "Turn off after" choice of the card. */
   duration: string;
   warning: string;
   pending: boolean;
   error: string | null;
   onClose: () => void;
-  onConfirm: (password: string) => void;
+  onConfirm: (password: string, mode?: { minutes: number; node: string | null }) => void;
 }) {
   const [password, setPassword] = useState('');
+  const [modeDur, setModeDur] = useState<(typeof MODE_DURATIONS)[number]>('120');
+  const [node, setNode] = useState('');
+  const nodes = useQuery({
+    queryKey: ['nodes', 'danger-mode'],
+    enabled: mode,
+    queryFn: async () =>
+      (await api.ops.listNodes({ query: { limit: 200 } as never })).items as { id: string; name: string }[],
+  });
+  const confirm = () => onConfirm(password, mode ? { minutes: Number(modeDur), node: node || null } : undefined);
   return (
     <Dialog
       title={`Turn on: ${label}`}
@@ -187,7 +221,7 @@ function TurnOnDialog({
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="danger" disabled={!password || pending} onClick={() => onConfirm(password)}>
+          <Button kind="danger" disabled={!password || pending} onClick={confirm}>
             Turn on
           </Button>
         </>
@@ -198,15 +232,51 @@ function TurnOnDialog({
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (password && !pending) onConfirm(password);
+          if (password && !pending) confirm();
         }}
       >
         <p className="text-red">{warning}</p>
-        <p className="text-[12px] text-tx2">
-          {duration === DURATION_LABELS.off
-            ? 'Stays on until you turn it off (change "Turn off after" on the card).'
-            : `Turns off automatically after ${duration} (change "Turn off after" on the card).`}
-        </p>
+        {mode ? (
+          <div className="flex flex-wrap gap-3">
+            <label className="flex flex-col gap-1">
+              <span className="text-[12px] text-tx3">Turns off after</span>
+              <select
+                aria-label="Danger mode duration"
+                value={modeDur}
+                onChange={(e) => setModeDur(e.target.value as (typeof MODE_DURATIONS)[number])}
+                className="h-9 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11"
+              >
+                {MODE_DURATIONS.map((d) => (
+                  <option key={d} value={d}>
+                    {MODE_DURATION_LABELS[d]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-w-0 flex-1 flex-col gap-1">
+              <span className="text-[12px] text-tx3">Host</span>
+              <select
+                aria-label="Danger mode host"
+                value={node}
+                onChange={(e) => setNode(e.target.value)}
+                className="h-9 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11"
+              >
+                <option value="">The master&apos;s host</option>
+                {(nodes.data ?? []).map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : (
+          <p className="text-[12px] text-tx2">
+            {duration === DURATION_LABELS.off
+              ? 'Stays on until you turn it off (change "Turn off after" on the card).'
+              : `Turns off automatically after ${duration} (change "Turn off after" on the card).`}
+          </p>
+        )}
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Owner password</span>
           <input

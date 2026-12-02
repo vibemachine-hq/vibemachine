@@ -125,12 +125,21 @@ export function typeLabel(type: InboxType): string {
  * How a system health item's episode ended (task VM-145): the "Recovered after <duration>" line the health helper
  * appends when the check passes again, or the owner's mute while it lasts. Null for other items and open episodes.
  */
-export type HealthOutcome = { kind: 'recovered'; after: string } | { kind: 'muted'; until: string };
+export type HealthOutcome =
+  | { kind: 'recovered'; after: string }
+  | { kind: 'muted'; until: string }
+  | { kind: 'acknowledged'; by: string }
+  | { kind: 'expired' };
 export function healthOutcome(
-  item: Pick<InboxItem, 'type' | 'status' | 'context' | 'muted_until'>,
+  item: Pick<InboxItem, 'type' | 'status' | 'context' | 'muted_until'> & Partial<Pick<InboxItem, 'answer'>>,
   now = Date.now(),
 ): HealthOutcome | null {
   if (item.type !== 'health') return null;
+  // "Got it" (task VM-447): acknowledged by the owner (its quiet period is not a mute); one-shot items expire.
+  if (item.status === 'resolved' && item.answer?.option === 'acknowledged') {
+    return { kind: 'acknowledged', by: item.answer.by };
+  }
+  if (item.status === 'resolved' && item.answer?.option === 'expired') return { kind: 'expired' };
   if (item.muted_until && Date.parse(item.muted_until) > now) return { kind: 'muted', until: item.muted_until };
   if (item.status === 'open') return null;
   const all = [...item.context.matchAll(/(?:^|\n)Recovered after ([^:.\n]+)/g)];
@@ -148,6 +157,21 @@ export function untilText(iso: string, now = Date.now()): string {
     minute: '2-digit',
     hourCycle: 'h23',
   });
+}
+
+/** The check family of a health item: `guard:01M…` → `guard` (task VM-447, "all N like this"). */
+export function checkPrefix(item: Pick<InboxItem, 'dedup_key'>): string | null {
+  const key = item.dedup_key;
+  if (!key) return null;
+  const at = key.indexOf(':');
+  return at > 0 ? key.slice(0, at) : key;
+}
+
+/** Open health items of the same check family as `item`, itself included (task VM-447). */
+export function similarOpen(items: readonly InboxItem[], item: InboxItem): InboxItem[] {
+  const prefix = checkPrefix(item);
+  if (item.type !== 'health' || item.status !== 'open' || !prefix) return [];
+  return items.filter((i) => i.type === 'health' && i.status === 'open' && checkPrefix(i) === prefix);
 }
 
 /** Mute periods offered on a health item (task VM-145), in minutes. */
@@ -284,7 +308,47 @@ function useInboxMutations() {
       api.ops.muteInboxItem({ params: { id: v.id }, body: { minutes: v.minutes } }) as Promise<InboxItem>,
     onSuccess: done,
   });
-  return { answer, message, resolve, discuss, mute };
+  // "Got it" (task VM-447): one or several health items.
+  const ack = useMutation({
+    mutationFn: async (ids: string[]) => (await api.ops.acknowledgeInboxItems({ body: { ids } })).items as InboxItem[],
+    onSuccess: (items) => {
+      for (const item of items) qc.setQueryData(inboxItemKey(item.id), item);
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+    },
+  });
+  return { answer, message, resolve, discuss, mute, ack };
+}
+
+/** "Got it" on a health item, and "Got it for all N like this" when its check family has more open items (VM-447). */
+function GotIt({ item, similar, mutations }: { item: InboxItem; similar: InboxItem[]; mutations: Mutations }) {
+  const { ack } = mutations;
+  const pending = ack.isPending && ack.variables?.includes(item.id) === true;
+  const others = similar.filter((i) => i.id !== item.id);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button
+          type="button"
+          disabled={pending}
+          onClick={() => ack.mutate([item.id])}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
+        >
+          <Check size={14} aria-hidden /> {pending ? 'Acknowledging…' : 'Got it'}
+        </button>
+        {others.length ? (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => ack.mutate(similar.map((i) => i.id))}
+            className="text-[13px] text-blue hover:underline disabled:opacity-50 max-md:min-h-11"
+          >
+            {`Got it for all ${similar.length} like this`}
+          </button>
+        ) : null}
+      </div>
+      {ack.isError && ack.variables?.includes(item.id) ? <ActionError error={ack.error} /> : null}
+    </div>
+  );
 }
 type Mutations = ReturnType<typeof useInboxMutations>;
 
@@ -510,6 +574,7 @@ export function InboxPage() {
                   project={projectName(item.project_id)}
                   onSelect={() => set('item', item.id)}
                   mutations={mutations}
+                  similar={similarOpen(loaded, item)}
                 />
               ))
             )}
@@ -523,6 +588,7 @@ export function InboxPage() {
                 projectSlug={(id) => (id ? projectMap.get(id)?.slug : undefined)}
                 onBack={() => set('item', null)}
                 mutations={mutations}
+                similar={(item) => similarOpen(loaded, item)}
               />
             ) : (
               <Card>
@@ -552,6 +618,15 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
       {outcome?.kind === 'recovered' ? (
         <Pill tone="green" title="The check passed again and the item resolved itself">
           {`recovered after ${outcome.after}`}
+        </Pill>
+      ) : outcome?.kind === 'acknowledged' ? (
+        <Pill tone="tx2" title="You resolved it with Got it; the check stays quiet until it recovers (at most 24 h)">
+          <Check size={12} aria-hidden="true" />
+          {`acknowledged by ${outcome.by}`}
+        </Pill>
+      ) : outcome?.kind === 'expired' ? (
+        <Pill tone="gray" title="A one-shot report nobody answered: resolved after 7 days">
+          expired
         </Pill>
       ) : outcome?.kind === 'muted' ? (
         <Pill tone="gray" title={`Muted until ${fullTime(outcome.until)}`}>
@@ -584,12 +659,15 @@ function InboxCard({
   project,
   onSelect,
   mutations,
+  similar = [],
 }: {
   item: InboxItem;
   selected: boolean;
   project: string;
   onSelect: () => void;
   mutations: Mutations;
+  /** Open health items of the same check family (task VM-447). */
+  similar?: InboxItem[];
 }) {
   const quick = showsQuickOptions(item);
   const pending = mutations.answer.isPending && mutations.answer.variables?.id === item.id;
@@ -623,6 +701,11 @@ function InboxCard({
           </span>
         ) : null}
       </RowButton>
+      {item.type === 'health' && item.status === 'open' ? (
+        <div className="px-3 pb-2.5" data-testid="got-it">
+          <GotIt item={item} similar={similar} mutations={mutations} />
+        </div>
+      ) : null}
       {quick ? (
         <div className="hidden px-3 pb-3 max-md:block">
           <OptionButtons
@@ -725,6 +808,7 @@ function InboxDetail({
   projectSlug,
   onBack,
   mutations,
+  similar,
 }: {
   id: string;
   fallback: InboxItem | undefined;
@@ -732,6 +816,7 @@ function InboxDetail({
   projectSlug: (id: string | null) => string | undefined;
   onBack: () => void;
   mutations: Mutations;
+  similar: (item: InboxItem) => InboxItem[];
 }) {
   const q = useQuery({
     queryKey: inboxItemKey(id),
@@ -766,6 +851,7 @@ function InboxDetail({
         project={projectName(item.project_id)}
         slug={projectSlug(item.project_id)}
         mutations={mutations}
+        similar={similar(item)}
       />
     </div>
   );
@@ -838,11 +924,14 @@ function DetailCard({
   project,
   slug,
   mutations,
+  similar = [],
 }: {
   item: InboxItem;
   project: string;
   slug: string | undefined;
   mutations: Mutations;
+  /** Open health items of the same check family (task VM-447). */
+  similar?: InboxItem[];
 }) {
   const navigate = useNavigate();
   const danger = useQuery({
@@ -964,6 +1053,15 @@ function DetailCard({
         </Section>
       ) : null}
 
+      {open && item.type === 'health' ? (
+        <Section label="Got it">
+          <GotIt item={item} similar={similar} mutations={mutations} />
+          <p className="text-[12px] text-tx3">
+            Resolves it as acknowledged by you. The check stays quiet until it recovers (at most 24 h); then a new item
+            comes only if it fails again.
+          </p>
+        </Section>
+      ) : null}
       {open && ownerCheck ? (
         <Section label="Result">
           <OwnerCheckAnswer

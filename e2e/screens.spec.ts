@@ -2217,6 +2217,44 @@ test('settings security: Danger zone — allow_all with its own warning, on with
   expect(w.problems).toEqual([]);
 });
 
+test('settings security: danger mode — its own warning, duration and host, the banner and chat strip with Stop now (VM-471)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=security`);
+  await settle(page);
+  const row = page.getByRole('listitem').filter({ hasText: 'controllers.danger_mode' });
+  await expect(row).toContainText('Danger mode: the global controller acts as you');
+  await row.getByRole('switch', { name: 'Danger mode: the global controller acts as you' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Danger mode hands the global controller your host');
+  await expect(dialog.getByLabel('Danger mode duration')).toHaveValue('120');
+  await expect(dialog.getByLabel('Danger mode host')).toHaveValue('');
+  await check(page, w, info, 'danger-mode-dialog');
+  await dialog.getByLabel(/password/i).fill('e2e-owner-password');
+  await dialog.getByRole('button', { name: /turn on/i }).click();
+  try {
+    await expect(row).toContainText(/on · (2 h 0|1 h 59) min left/);
+    const banner = page
+      .getByRole('alert')
+      .filter({ hasText: 'Danger mode: the global controller acts as you on the host' });
+    await expect(banner).toContainText("(the master's host)");
+    await expect(banner.getByRole('button', { name: 'Stop now' })).toBeVisible();
+    await check(page, w, info, 'danger-mode-on');
+    await page.goto(`${base()}/controller`);
+    await settle(page);
+    const strip = page.getByTestId('danger-mode-strip');
+    await expect(strip).toContainText("Danger mode — this controller acts as you on the master's host");
+    await check(page, w, info, 'danger-mode-chat');
+    await strip.getByRole('button', { name: 'Stop now' }).click();
+    await expect(strip).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Stop now' })).toHaveCount(0);
+  } finally {
+    await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'danger_mode', on: false } });
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('settings: the host setup script field — multi-line, dangerous, readable on phones (VM-33)', async ({
   page,
 }, info) => {
@@ -2712,6 +2750,94 @@ test('inbox: system health — shell badge, recovered and muted in the archive, 
   await section.getByRole('button', { name: 'Mute' }).click();
   await expect(section.getByRole('button', { name: 'Unmute' })).toBeVisible();
   await check(page, w, info, 'inbox-health-muted');
+});
+
+test('inbox: Got it on health items — one, all like this, the archive pill and the Dashboard (VM-447)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Two one-shot guard items (stubbed: the seeded health items stay open for the other specs).
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&type=health&limit=1');
+  const at = new Date().toISOString();
+  const fake = (n: number) => ({
+    ...seeded.items[0],
+    id: `01KGOTITGUARD00000000000${n}A`,
+    type: 'health',
+    status: 'open',
+    urgency: 'urgent',
+    project_id: null,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    options: [],
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    dedup_key: `guard:01KRUN00000000000000000${n}0`,
+    title: 'Run stopped by the tasks_created guard (limit 10)',
+    context: `The run exceeded its tasks_created guard and was stopped.\n\nCounts: tasks_created ${10 + n}`,
+    thread: [],
+    created_at: at,
+    updated_at: at,
+  });
+  const items = new Map([1, 2].map((n) => [fake(n).id as string, fake(n) as Record<string, unknown>]));
+  const acked = (id: string) => ({
+    ...items.get(id)!,
+    status: 'resolved',
+    answer: { option: 'acknowledged', text: null, by: 'owner', at },
+    thread: [
+      { by: 'owner', text: 'Acknowledged by owner: no new item for this check until it recovers (at most 24 h).', at },
+    ],
+  });
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const status = url.searchParams.get('status');
+    const type = url.searchParams.get('type');
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const extra = [...items.values()].filter((i) => (!type || type === 'health') && i.status === status);
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  for (const id of items.keys()) {
+    await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: items.get(id) }));
+  }
+  const posted: unknown[] = [];
+  await page.route('**/api/v1/inbox/acknowledge', async (r) => {
+    const { ids } = r.request().postDataJSON() as { ids: string[] };
+    posted.push(ids);
+    for (const id of ids) items.set(id, acked(id));
+    await r.fulfill({ json: { items: ids.map((id) => items.get(id)) } });
+  });
+
+  await page.goto(`${base()}/inbox?type=health`);
+  await settle(page);
+  const first = page
+    .locator('article')
+    .filter({ has: page.getByTestId('got-it') })
+    .first();
+  await expect(first.getByRole('button', { name: 'Got it', exact: true })).toBeVisible();
+  await expect(first.getByRole('button', { name: 'Got it for all 2 like this' })).toBeVisible();
+  await check(page, w, info, 'inbox-health-got-it');
+  // The item page has it too, with what it does.
+  await page.goto(`${base()}/inbox?type=health&item=${[...items.keys()][0]}`);
+  await settle(page);
+  const section = page.locator('section:has(> h3:text-is("Got it"))');
+  await expect(section).toContainText('The check stays quiet until it recovers');
+  await check(page, w, info, 'inbox-health-got-it-detail');
+  await section.getByRole('button', { name: 'Got it for all 2 like this' }).click();
+  await expect.poll(() => posted).toEqual([[...items.keys()]]);
+  await page.goto(`${base()}/inbox?type=health&view=archive`);
+  await settle(page);
+  await expect(page.getByText('acknowledged by owner').first()).toBeVisible();
+  await check(page, w, info, 'inbox-health-acknowledged');
+  // Dashboard: the Needs you card offers Got it on health items.
+  for (const id of items.keys()) items.set(id, { ...fake(id.endsWith('1A') ? 1 : 2) });
+  await page.goto(`${base()}/`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Got it' }).first()).toBeVisible();
+  await check(page, w, info, 'dashboard-got-it');
+  expect(w.problems).toEqual([]);
 });
 
 test('inbox: a Re-login account item offers Re-login with the credential dialog (task 555)', async ({ page }, info) => {
@@ -4000,6 +4126,113 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+test('node detail: a cordoned node says why and Uncordon brings it back; no Drain yet (VM-450)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // A failed earlier attempt may have left it cordoned.
+  await page.request.post(`${base()}/api/v1/nodes/${node.id}/uncordon`, { data: {} });
+  // The master's own protocol cordon (its longest reason text): the node's answer is stubbed with that reason.
+  await page.route(new RegExp(`/api/v1/nodes/${node.id}$`), async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({
+      response: res,
+      json: { ...(await res.json()), status: 'cordoned', cordon_reason: 'protocol_mismatch' },
+    });
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned — no new runs' })).toContainText(
+    'Its protocol does not match this master: update the node',
+  );
+  await expect(page.getByRole('button', { name: 'Drain' })).toHaveCount(0);
+  await check(page, w, info, 'node-cordoned-protocol');
+  await page.unroute(new RegExp(`/api/v1/nodes/${node.id}$`));
+  // The owner's cordon, for real: Cordon, then Uncordon.
+  await page.reload();
+  await settle(page);
+  await page.getByRole('button', { name: 'Cordon', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toContainText(
+    'Cordoned by the owner: it stays cordoned until uncordoned.',
+  );
+  await check(page, w, info, 'node-cordoned-owner');
+  // The header's button (the Problems card offers the same fix).
+  await page.getByRole('button', { name: 'Uncordon' }).first().click();
+  await expect(page.getByRole('button', { name: 'Cordon', exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toHaveCount(0);
+  expect((await api<{ status: string }>(page, `/nodes/${node.id}`)).status).not.toBe('cordoned');
+  expect(w.problems).toEqual([]);
+});
+
+test('nodes: the main problem in the list, every problem on the node page (VM-469)', async ({ page }, info) => {
+  const w = watch(page);
+  const real = (await api<{ items: Record<string, unknown>[] }>(page, '/nodes')).items[0]!;
+  const mismatch = {
+    code: 'protocol_mismatch',
+    severity: 'error',
+    title: 'Protocol mismatch — update needed',
+    message:
+      "steamdeck-бухгалтерія-з-дуже-довгою-назвою runs VibeMachine 0.3.9, which does not speak this master's node protocol (33–34): update the node. It is uncordoned by itself once it reconnects with a compatible version.",
+    since: new Date(Date.now() - 3 * 3600_000).toISOString(),
+    fix: { action: 'uncordon', label: 'Uncordon' },
+  };
+  const update = {
+    code: 'node_image_outdated',
+    severity: 'info',
+    title: 'Update available',
+    message: '0.4.1 (a1b2c3d4) is available on the stable channel',
+    since: null,
+    fix: null,
+  };
+  const offline = {
+    code: 'unreachable',
+    severity: 'error',
+    title: 'Offline — no heartbeat',
+    message:
+      'No heartbeat since 2026-12-01T22:10:00.000Z: new runs go to other nodes; check the machine and the node service.',
+    since: '2026-12-01T22:10:00.000Z',
+    fix: null,
+  };
+  const deck = {
+    ...real,
+    id: '01NDECK0000000000000000000',
+    name: 'steamdeck-бухгалтерія-з-дуже-довгою-назвою',
+    status: 'cordoned',
+    cordon_reason: 'protocol_mismatch',
+    vibem_version: '0.3.9',
+    problems: [mismatch, update],
+  };
+  const vps = {
+    ...real,
+    id: '01NVPS00000000000000000000',
+    name: 'vps-offline',
+    status: 'unreachable',
+    problems: [offline],
+  };
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    await r.fulfill({ response: res, json: { ...body, items: [...body.items, deck, vps] } });
+  });
+  await page.route(/\/api\/v1\/nodes\/01NDECK0000000000000000000$/, (r) => r.fulfill({ json: deck }));
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await expect(page.getByText('Protocol mismatch — update needed').filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByText('Offline — no heartbeat').filter({ visible: true })).toHaveCount(1);
+  await check(page, w, info, 'nodes-problems');
+  await page.goto(`${base()}/nodes/01NDECK0000000000000000000`);
+  await settle(page);
+  const card = page.getByRole('list', { name: 'Problems' });
+  await expect(card.getByRole('listitem')).toHaveCount(2);
+  await expect(card.getByRole('listitem').first()).toContainText('since 3 h ago');
+  await expect(card.getByRole('button', { name: 'Uncordon' })).toBeVisible();
+  await check(page, w, info, 'node-problems');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Remove node… — Wipe the machine, then what stays (VM-275)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
@@ -4107,6 +4340,137 @@ test('node detail: auto-update state in the header — channel, available, updat
   } finally {
     await set(null);
   }
+});
+
+test('node update: list pill, banner, dialog and the update job with its log (VM-464)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const nodeId = nodes.items[0]!.id;
+  const jobId = '01KUPDATEJ0B0000000000000A';
+  // The seeded master has no node refused for its protocol: the update state is stubbed on the node views.
+  let update: Record<string, unknown> = {
+    available: true,
+    reason: 'cordoned: protocol 30 ≠ 33',
+    node: { from: '0.3.9 (aaaaaaaa, protocol 30)', to: '0.4.0 (bbbbbbbb, protocol 33)' },
+    run_image: { from: null, to: 'prod-bbbbbbbbbbbb' },
+    protocol_mismatch: { proto: 30, master_proto: 33, at: new Date().toISOString() },
+    in_process: false,
+    job: null,
+  };
+  await page.route('**/api/v1/nodes**', async (r) => {
+    const url = new URL(r.request().url());
+    if (r.request().method() !== 'GET') return r.fallback();
+    const list = url.pathname.endsWith('/api/v1/nodes');
+    const one = url.pathname.endsWith(`/api/v1/nodes/${nodeId}`);
+    if (!list && !one) return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items?: { id: string }[] } & Record<string, unknown>;
+    if (one) return r.fulfill({ response: res, json: { ...body, update } });
+    return r.fulfill({
+      response: res,
+      json: { ...body, items: body.items!.map((n) => (n.id === nodeId ? { ...n, update } : n)) },
+    });
+  });
+  const posted: unknown[] = [];
+  await page.route(`**/api/v1/nodes/${nodeId}/image-update`, async (r) => {
+    posted.push(r.request().postDataJSON());
+    const job = {
+      id: jobId,
+      version: 1,
+      kind: 'node.update',
+      scope: 'node',
+      project_id: null,
+      node_id: nodeId,
+      runs_on: 'master',
+      status: 'queued',
+      params: {},
+      progress: { percent: 0, message: null },
+      result: null,
+      error: null,
+      attempt: 0,
+      max_attempts: 1,
+      key: null,
+      created_by: 'owner',
+      cancel_requested: false,
+      next_attempt_at: null,
+      created_at: new Date().toISOString(),
+      started_at: null,
+      ended_at: null,
+    };
+    await r.fulfill({ status: 202, json: { job_id: jobId, job } });
+  });
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await expect(page.getByTestId('update-pill').first()).toHaveText('update available');
+  await check(page, w, info, 'nodes-update-available');
+  await page.goto(`${base()}/nodes/${nodeId}`);
+  await settle(page);
+  const banner = page.getByTestId('update-banner');
+  await expect(banner).toContainText('Update available');
+  await expect(banner).toContainText('node 0.3.9 (aaaaaaaa, protocol 30) → 0.4.0 (bbbbbbbb, protocol 33)');
+  await check(page, w, info, 'node-update-banner');
+  await banner.getByRole('button', { name: 'Update node' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('The master refused this node (protocol 30 ≠ 33)');
+  await check(page, w, info, 'node-update-dialog');
+  await dialog.getByRole('button', { name: 'Update node' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(posted).toEqual([{}]);
+  // Running: the banner links the job; the System tab shows its log.
+  update = {
+    ...update,
+    available: false,
+    reason: 'an update is in progress',
+    job: { id: jobId, status: 'running', created_at: new Date().toISOString(), ended_at: null },
+  };
+  await page.route(`**/api/v1/jobs/${jobId}`, async (r) => {
+    await r.fulfill({
+      json: {
+        id: jobId,
+        version: 2,
+        kind: 'node.update',
+        scope: 'node',
+        project_id: null,
+        node_id: nodeId,
+        runs_on: 'master',
+        status: 'running',
+        params: {},
+        progress: { percent: 60, message: 'waiting for the node to come back' },
+        result: null,
+        error: null,
+        attempt: 1,
+        max_attempts: 1,
+        key: null,
+        created_by: 'owner',
+        cancel_requested: false,
+        next_attempt_at: null,
+        created_at: new Date().toISOString(),
+        started_at: new Date().toISOString(),
+        ended_at: null,
+      },
+    });
+  });
+  await page.route(`**/api/v1/jobs/${jobId}/logs**`, async (r) => {
+    const lines = [
+      'updating deck from 0.3.9 (aaaaaaaa, protocol 30) to 0.4.0 (bbbbbbbb, protocol 33): 192.0.2.10:3100/vibemachine/vibemachine:0.4.0-amd64 and run image 192.0.2.10:3100/vibemachine/vibemachine-run:prod-bbbbbbbbbbbb-amd64',
+      'node image 192.0.2.10:3100/vibemachine/vibemachine:0.4.0-amd64 is in the registry',
+      'deck was refused for protocol 30: the update offer goes out when it connects again (its restart policy brings it back within a minute)',
+      'the update offer went out: the node pulls the images and replaces its container',
+    ];
+    await r.fulfill({
+      json: {
+        items: lines.map((line, i) => ({ seq: i + 1, at: new Date().toISOString(), attempt: 1, line })),
+        next_cursor: null,
+      },
+    });
+  });
+  await page.goto(`${base()}/nodes/${nodeId}/system`);
+  await settle(page);
+  await expect(page.getByTestId('update-banner')).toContainText('Updating');
+  await expect(page.getByTestId('update-log')).toContainText('the update offer went out');
+  await expect(page.getByText('60% · waiting for the node to come back')).toBeVisible();
+  await check(page, w, info, 'node-update-running');
+  expect(w.problems).toEqual([]);
 });
 
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({

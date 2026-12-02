@@ -20,6 +20,8 @@ import {
   parseView,
   reloginKind,
   showsQuickOptions,
+  similarOpen,
+  checkPrefix,
   typeTone,
   untilText,
 } from './InboxPage.js';
@@ -326,6 +328,26 @@ describe('system health items (VM-145)', () => {
     // An ended mute shows the recovery again.
     expect(healthOutcome({ ...recovered, muted_until: '2026-11-30T09:00:00Z' }, t0)?.kind).toBe('recovered');
     expect(untilText('2026-12-03T14:05:00Z', t0)).toMatch(/^3 Dec/);
+  });
+
+  it('"Got it" (VM-447): acknowledged and expired outcomes win over the quiet period; check families', () => {
+    const at = '2026-11-30T10:05:00Z';
+    const acked = {
+      ...recovered,
+      context: 'x',
+      muted_until: '2026-12-01T10:00:00Z',
+      answer: { option: 'acknowledged', text: null, by: 'owner', at },
+    };
+    expect(healthOutcome(acked, t0)).toEqual({ kind: 'acknowledged', by: 'owner' });
+    expect(healthOutcome({ ...acked, answer: { ...acked.answer, option: 'expired', by: 'auto' } }, t0)).toEqual({
+      kind: 'expired',
+    });
+    const g1 = item({ id: '01JITEM000000000000000000A', type: 'health', status: 'open', dedup_key: 'guard:R1' });
+    const g2 = item({ id: '01JITEM000000000000000000B', type: 'health', status: 'open', dedup_key: 'guard:R2' });
+    const d1 = item({ id: '01JITEM000000000000000000C', type: 'health', status: 'open', dedup_key: 'doctor:disk@N1' });
+    expect(checkPrefix(g1)).toBe('guard');
+    expect(similarOpen([g1, g2, d1, recovered], g1).map((i) => i.id)).toEqual([g1.id, g2.id]);
+    expect(similarOpen([g1, g2], { ...g1, status: 'resolved' })).toEqual([]);
   });
 
   it('archive cards say "recovered after …"; the health chip and pill carry the icon', () => {

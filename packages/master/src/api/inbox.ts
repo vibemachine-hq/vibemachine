@@ -55,6 +55,15 @@ export function registerInboxRoutes(
   registerRoute(api, routes.resolveInboxItem, deps, ({ params, principal, expectVersion }) =>
     inbox.resolve(expectVersion(inbox.load(params.id, grantOf(principal))), who(principal)),
   );
+  registerRoute(api, routes.acknowledgeInboxItem, deps, ({ params, principal }) =>
+    inbox.acknowledge(inbox.load(params.id, grantOf(principal)), actorOf(principal)),
+  );
+  registerRoute(api, routes.acknowledgeInboxItems, deps, ({ body, principal }) => ({
+    items: inbox.acknowledgeMany(
+      body.ids.map((id) => inbox.load(id, grantOf(principal))),
+      actorOf(principal),
+    ),
+  }));
   registerRoute(api, routes.muteInboxItem, deps, ({ params, body, principal, expectVersion }) =>
     inbox.mute(expectVersion(inbox.load(params.id, grantOf(principal))), body.minutes, actorOf(principal)),
   );

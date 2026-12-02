@@ -233,7 +233,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
   runs never work one task.
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
-  cordoned, UI offers "update node".
+  cordoned (`cordon_reason: protocol_mismatch`), UI offers "update node"; its next compatible hello uncordons it
+  (event "node <name> is back: protocol N", task VM-450).
 - **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an
   existing node re-registers that node (new node token, old ones revoked, settings kept). The node sends `hello`
   first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
@@ -513,9 +514,20 @@ transcript_ref, session_ref (provider session id, for resume), context_tokens / 
 ```
 
 ### 4.7 Node
-`id, name, arch, status (ready|cordoned|draining|unreachable), labels {}, taints [], capacity {max_runs,
+`id, name, arch, status (ready|cordoned|draining|unreachable), cordon_reason, labels {}, taints [], capacity {max_runs,
 min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
+*Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
+master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
+cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
+null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
+Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
+next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
+*Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
+derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
+disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix
+(Uncordon). The Nodes list shows the first under the state pill, the node page a Problems card, `vibem node ls` the
+first and `vibem node show` all of them. The node's own log (VM-470) is separate.
 *Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
 "Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. By default
 the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
@@ -588,6 +600,31 @@ refusal, or not back within 10 min (the helper rolled back, or the node is down)
 running, event `node.auto_update.failed` and the health item `node-auto-update:<node>` with the reason. `auto_update`
 carries `in_progress {version, commit, since}` meanwhile; the node header shows `auto-update <channel> · up to date |
 <build> available | updating to <build> | no target yet` (the reason as tooltip).
+*Manual update (task VM-448, the update part of VM-5):* `POST /nodes/:id/image-update` / `vibem node update <node>`
+[--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
+when the node's protocol, version or build commit differs from the master's, when the master refused it for a
+protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, from its inventory); `force` updates
+anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images: the
+node image of the master's build for the node's arch counts as present when a build job of that commit pushed it (a
+version tag is shared by many commits), the run image `<tag>-<arch>` when the registry has it; a missing one is built
+inline on a connected node of that arch (the node itself first), else the job fails with "no <arch> builder" and the
+manual push hint. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
+gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
+protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
+puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
+of the node's next connect (its restart policy brings it back within a minute). The node reads the offer from the raw
+JSON, so it works across protocols; later versions only add fields. Then the job waits (10 min) for a hello on the
+master's protocol and build and runs the smoke — connected, build, Docker (a fresh inventory), the master's run image
+present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images, built,
+result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure), the node back to ready. A node of a
+protocol without the offer (before VM-448) is updated by hand once. *Old container (VM-465):* the update asks the
+helper to keep the old container (`keep_old`: stopped, renamed `<name>-old`) instead of removing it; after a passed
+smoke the job sends `node.update_finish {ok: true}` and the node removes it; after a failed smoke `{ok: false}`: the
+node starts a restore helper (its current image, same limits) that renames the new container `<name>-failed`, stops
+it, gives the old one its name back and starts it — kept only if it stays up 20 s, else the new one comes back — and
+the job waits for the node's hello and reports "the old container was restored (<build>)". Nodes advertise it with
+`hello.capabilities.update_finish`; a node whose old helper removed the old container answers `nothing`. A tiny run
+in the smoke is not part of it yet.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what
@@ -913,7 +950,7 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -1417,6 +1454,16 @@ event's `data.placement`.
   Under the switch the vibem MCP `tools/list` (HTTP endpoint) of a controller also lists the opened tools; the stdio
   server lists by token scope only (calls still go through the API). Routes outside the registry (WebSocket, git
   smart-HTTP proxy, `/metrics`) are not opened. Tests: `packages/master/test/allow-all-routes.test.ts`.
+- **Danger mode** (`controllers.danger_mode`, owner request 2026-12-02, epic VM-457; the switch is task VM-471): the
+  global controller acts as the owner on a host. Owner only (`POST /config/danger` with the password, `vibem danger
+  on --for 2h [--node <node>] < password` / `off`, Settings › Danger zone), global layer only, always timed — default
+  2 h, at most 24 h, never "until turned off" — with its host node (`controllers.danger_mode_node`, null = the master's
+  host); a plain config patch never turns it on or picks the node. While on it implies `allow_all` for the global
+  controller (not for project controllers), for the same window. The shell's red banner names the host and the time
+  left with **Stop now**, and the global controller chat shows the same strip. Events `danger.started {until, node}` and
+  `danger.ended {reason: off|expired}` (the 30 s sweep) beside `config.changed`. Still to come: the owner-equivalent
+  token with every call audited `danger: true` (VM-472), the session on the host runtime with full machine access
+  and the rights revoked when the mode ends (VM-473), the "Host admin" prompt block (VM-474).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags
@@ -3152,6 +3199,18 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`).
   \`vibem-master doctor --fix\` makes the data dir private again (go-rwx), lists the remaining problems with their hints
   and re-runs the checks.
+  *Joined nodes without a probe (task VM-136, owner decision 2026-12-02):* task 511 removes the probe once a machine
+  became a node, so \`POST /diagnostics/inspect\` reads such a machine **through its node** instead (\`via: auto\`, the
+  default: the probe when the machine has a connected one, else the node; \`via: probe|node\` forces one). The node runs
+  the command in a throwaway container of its run image (protocol 34 \`host.inspect\`): the host's \`/\` read-only at
+  \`/host\`, user \`nobody\` plus group \`adm\` (gid 4: the journal and \`/var/log\` on Debian-family hosts), no
+  capabilities, no new privileges, no network, read-only root filesystem with a 16 MB \`/tmp\`, 128 MB, 64 pids, the
+  request's time limit, output cut at 256 KiB per stream; the container is removed afterwards. It can read logs and
+  configuration (\`journalctl -D /host/var/log/journal\`, \`cat /host/etc/fstab\`) but not root-only files, and
+  \`systemctl\`/\`docker\` do not work there. The same inspection guard applies (reading commands only), every call is
+  audited as \`node.inspect\`, and only the owner and the global controller may call it. Fixes still need root: a
+  probe (the bootstrap line) — the owner-approved node exec (task VM-347) will be the other way. An offline node
+  without a probe answers 409 \`no_probe\`.
 
 - **Health items** (task VM-125, part A): inbox type `health` ("System health"), raised and resolved by code — never by
   an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,
@@ -3233,6 +3292,17 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   and until then the helper raises nothing for that key (no item, no push; `raise` returns the muted item); the next
   failure after the mute opens a new episode. `minutes: 0` (Unmute) lifts it at once. `vibem inbox ls --type health`
   lists them.
+- **Got it** (task VM-447, owner request 2026-12-02): health items are resolved by code (recovered) or acknowledged by
+  the owner. Every open health item has a **Got it** button (inbox list row and phone card, item page, Dashboard
+  "Needs you"); `POST /inbox/:id/acknowledge` (owner and the global controller) resolves it with `answer.option
+  acknowledged` and shows it under Archive as "acknowledged by owner". Several at once: "Got it for all N like this"
+  (open health items of the same check family, the `dedup_key` before its first `:`, e.g. every `guard:*`) or `POST
+  /inbox/acknowledge {ids}` (all or nothing); CLI `vibem inbox ack <id…>`. A check whose condition still holds does
+  not nag: the acknowledged item keeps its key quiet (`muted_until`) until the condition clears — the helper's
+  `resolve(key)` lifts it, so the next failure is a new episode — and at most 24 h; an owner's longer mute stays.
+  One-shot items with no recovery condition (a run a guard stopped: `HealthRaise.oneShot`) auto-resolve after 7 days as
+  resolved with `answer.option expired` by `auto` (pill "expired"); everything else waits for recovery, Got it or a
+  mute.
 
 ### 17.38 Schedules (task 104)
 Cron-like recurring actions, per project or global: "every night at 3 start a test run", "every Monday create a task to

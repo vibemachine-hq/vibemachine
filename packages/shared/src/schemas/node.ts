@@ -28,14 +28,113 @@ export const NodeAutoUpdate = named(
 );
 export type NodeAutoUpdate = z.infer<typeof NodeAutoUpdate>;
 
+/**
+ * Manual node update (task VM-448; `GET /nodes`, `GET /nodes/:id`, computed on read): whether the node runs something
+ * else than the master — its build (version/commit), its protocol (incl. a node cordoned for a protocol mismatch) or
+ * the master's run image (`VIBEM_RUN_IMAGE` tag) — and what `POST /nodes/:id/image-update` would move it to. `node`/`run_image`
+ * are `{from, to}` labels (null = no change or unknown); `job` = the latest node update job of the node.
+ */
+export const NodeUpdateState = named(
+  'NodeUpdateState',
+  z.object({
+    available: z.boolean(),
+    reason: z.string(),
+    node: z.object({ from: z.string(), to: z.string() }).nullable(),
+    run_image: z.object({ from: z.string().nullable(), to: z.string() }).nullable(),
+    /** The node's protocol when the master refused it (closed with 4426); null = no mismatch seen. */
+    protocol_mismatch: z.object({ proto: z.int(), master_proto: z.int(), at: Timestamp }).nullable(),
+    /** The master's in-process node: never updated (it is the master's image). */
+    in_process: z.boolean(),
+    job: z.object({ id: Ulid, status: z.string(), created_at: Timestamp, ended_at: Timestamp.nullable() }).nullable(),
+  }),
+);
+export type NodeUpdateState = z.infer<typeof NodeUpdateState>;
+
+/** `POST /nodes/:id/image-update` (task VM-448). */
+export const NodeUpdateRequest = named(
+  'NodeUpdateRequest',
+  z.strictObject({
+    /** Update even when nothing differs, and without waiting for running runs to end (they are lost). */
+    force: z.boolean().optional(),
+  }),
+);
+export type NodeUpdateRequest = z.infer<typeof NodeUpdateRequest>;
+
+/** One check of the after-update smoke (task VM-448). */
+export const NodeUpdateCheck = z.object({ name: z.string(), ok: z.boolean(), detail: z.string() });
+export type NodeUpdateCheck = z.infer<typeof NodeUpdateCheck>;
+
+/** The `node.update` job's result (task VM-448); also the audit event `node.update`. */
+export const NodeUpdateResult = named(
+  'NodeUpdateResult',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    result: z.enum(['updated', 'no_op']),
+    from: z.object({ version: z.string(), commit: z.string().nullable(), proto: z.int().nullable() }),
+    to: z.object({ version: z.string(), commit: z.string().nullable(), proto: z.int() }),
+    images: z.object({ node: z.string().nullable(), run: z.string().nullable() }),
+    /** Images the job had to build first (`<ref>` per target). */
+    built: z.array(z.object({ target: z.enum(['node', 'run']), image: z.string(), on: z.string() })),
+    smoke: z.array(NodeUpdateCheck),
+  }),
+);
+export type NodeUpdateResult = z.infer<typeof NodeUpdateResult>;
+
 export * from './node-reserve.js';
 export * from './node-settings.js';
 export * from './node-mounts.js';
+
+export const NODE_PROBLEM_CODES = [
+  'protocol_mismatch',
+  'unreachable',
+  'cordoned_by_owner',
+  'cordoned_for_update',
+  'cordoned',
+  'draining',
+  'docker_unavailable',
+  'disk_low',
+  'too_hot',
+  'node_image_outdated',
+] as const;
+
+/**
+ * One problem of a node (task VM-469): `title` is short (the Nodes list pill), `message` says what it means and what to
+ * do, `since` when it started if known, `fix` an action the UI/CLI offers directly (`uncordon`).
+ */
+export const NodeProblem = named(
+  'NodeProblem',
+  z.object({
+    code: z.enum(NODE_PROBLEM_CODES),
+    severity: z.enum(['error', 'warning', 'info']),
+    title: z.string(),
+    message: z.string(),
+    since: Timestamp.nullable(),
+    fix: z.object({ action: z.enum(['uncordon']), label: z.string() }).nullable(),
+  }),
+);
+export type NodeProblem = z.infer<typeof NodeProblem>;
 
 /** SPEC §4.7 */
 export const NODE_STATUSES = ['ready', 'cordoned', 'draining', 'unreachable'] as const;
 export const NodeStatus = named('NodeStatus', z.enum(NODE_STATUSES));
 export type NodeStatus = z.infer<typeof NodeStatus>;
+
+/**
+ * Why a node is cordoned (task VM-450): `protocol_mismatch` = the master cordoned it on an incompatible hello and lifts
+ * it on the next compatible one; `owner` = `POST /nodes/:id/cordon` (only the owner lifts it); `drain` = drained;
+ * `auto_update` / `update_plan` / `image_update` (manual node update, VM-448) = cordoned for an update and lifted by it. null when not cordoned.
+ */
+export const NODE_CORDON_REASONS = [
+  'protocol_mismatch',
+  'owner',
+  'drain',
+  'auto_update',
+  'update_plan',
+  'image_update',
+] as const;
+export const NodeCordonReason = named('NodeCordonReason', z.enum(NODE_CORDON_REASONS));
+export type NodeCordonReason = z.infer<typeof NodeCordonReason>;
 
 export const NodeCapacity = named(
   'NodeCapacity',
@@ -435,6 +534,8 @@ export const Node = named(
     name: NonEmptyString,
     arch: z.string(),
     status: NodeStatus,
+    /** Why it is cordoned (task VM-450); null otherwise. Absent from older masters. */
+    cordon_reason: NodeCordonReason.nullable().optional(),
     labels: StringMap,
     /** `key=value:effect` strings. */
     taints: z.array(z.string()),
@@ -476,6 +577,13 @@ export const Node = named(
       .optional(),
     /** Auto-update state (task VM-438): computed on read; absent from older masters. */
     auto_update: NodeAutoUpdate.optional(),
+    /** Manual update offer (task VM-448): computed on read; absent from older masters. */
+    update: NodeUpdateState.optional(),
+    /**
+     * What is wrong with the node, most serious first (task VM-469): computed on read from its status, cordon reason,
+     * last heartbeat, effective resources and auto-update state. Absent from older masters.
+     */
+    problems: z.array(NodeProblem).optional(),
     /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests
      * against `allocatable`, and per run its requests, limits and live usage from the last heartbeat (`run_stats`,

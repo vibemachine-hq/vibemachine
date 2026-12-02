@@ -3,7 +3,8 @@
  * node, a run or a job sends the **global controller** a brief — the subject, the related self-test results, the node's
  * state, recent events and the log tail — so its session starts from the facts instead of a blank question. The
  * controller reads more through the existing log routes and {@link DiagnosticsService.inspect} (read-only commands as
- * root on the machine through its probe), explains the cause and proposes a fix plan. Applying the plan is
+ * root on the machine through its probe; without a probe read-only through the node — a throwaway container with the
+ * host's `/` read-only at `/host`, non-root, no network, task VM-136), explains the cause and proposes a fix plan. Applying the plan is
  * {@link DiagnosticsService.fix}: a destructive route, so a controller needs the owner's approval of that exact plan
  * (409 `confirmation_required`), and a step that changes remote access (SSH/VPN/network), disks or the kernel/bootloader
  * must be a plan of its own — the owner approves each such step separately. Every command is audited (`probe.exec`)
@@ -60,8 +61,18 @@ export interface DiagnosticsServiceOptions {
   events?: { list(filter: { run_id?: string; types?: readonly string[]; limit?: number }): ActivityEvent[] };
   /** The run's system log as text (`RunLogService` + `runLogText`). */
   runLog?: (runId: string) => string;
-  /** Undefined when this master has no provisioning (no probes): inspect/fix answer 503. */
+  /** Undefined when this master has no provisioning (no probes): fix answers 503, inspect goes through the node. */
   probes?: DiagnosticsProbes;
+  /**
+   * Read-only host inspection through a node (`NodeService.inspectHost`, task VM-136): the way in when the machine
+   * has no connected probe (task 511 removes it once the machine is a node).
+   */
+  nodeInspect?: (
+    nodeId: string,
+    command: ProbeCommand,
+    timeoutS: number,
+    actor: string,
+  ) => Promise<{ node_id: string; node_name: string; result: ProbeExecResult }>;
   /** Sends a message to the global controller (starting or resuming its session); returns the session. */
   say?: (text: string, actor: string) => Promise<Run>;
 }
@@ -212,7 +223,12 @@ export class DiagnosticsService {
     out.push(
       probe
         ? `- Probe on the machine: "${probe.name}" (${probe.status}) — inspect and fix through it.`
-        : '- No connected probe on the machine: inspect/fix need one (Nodes → Add machine runs the bootstrap line on it).',
+        : this.opts.nodeInspect
+          ? `- No probe on the machine: \`vibem diag inspect --node ${node.name}\` reads it through the node — read-only, ` +
+            "not root, no network: the host's `/` is mounted at `/host` (e.g. `journalctl -D /host/var/log/journal -n 200`, " +
+            '`cat /host/etc/fstab`); `systemctl` and `docker` do not work there. A fix needs a probe (the owner runs the ' +
+            'bootstrap line from Nodes → Add machine).'
+          : '- No connected probe on the machine: inspect/fix need one (Nodes → Add machine runs the bootstrap line on it).',
     );
     const others = checks.filter((c) => c.node_id === node.id && c.status !== 'ok' && c.id !== skip);
     if (others.length) out.push('', `### Other self-test problems of ${node.name}`, ...others.map(checkLine));
@@ -252,7 +268,7 @@ export class DiagnosticsService {
       throw new HttpError(
         409,
         'conflict',
-        `no connected probe on ${node.name}'s machine: ask the owner to run the bootstrap line there (Nodes → Add machine), or give --probe`,
+        `no connected probe on ${node.name}'s machine: root commands and fixes need one — ask the owner to run the bootstrap line there (Nodes → Add machine), or give --probe; reading works without it (vibem diag inspect --node ${node.name}, read-only via the node)`,
         { reason: 'no_probe', node: node.name },
       );
     }
@@ -282,11 +298,45 @@ export class DiagnosticsService {
         { reason: 'not_inspection' },
       );
     }
+    if (req.node && !req.probe && req.via !== 'probe') {
+      const node = this.node(req.node);
+      const probe = req.via === 'node' ? undefined : this.probeOf(node);
+      if (!probe) {
+        if (!this.opts.nodeInspect) {
+          if (req.via === 'node') throw new HttpError(503, 'unavailable', 'this master cannot inspect through nodes');
+        } else {
+          let r: Awaited<ReturnType<NonNullable<DiagnosticsServiceOptions['nodeInspect']>>>;
+          try {
+            r = await this.opts.nodeInspect(node.id, req.command, req.timeout_s, actor);
+          } catch (err) {
+            // An offline node and no probe: nothing can reach the machine — say both.
+            const reason = err instanceof HttpError ? (err.details as { reason?: unknown } | undefined)?.reason : null;
+            if (req.via === 'auto' && reason === 'node_unavailable') {
+              throw new HttpError(
+                409,
+                'conflict',
+                `${node.name} is not connected and its machine has no connected probe: start the node, or ask the owner to run the bootstrap line there (Nodes → Add machine)`,
+                { reason: 'no_probe', node: node.name },
+              );
+            }
+            throw err;
+          }
+          return {
+            via: 'node',
+            probe_id: null,
+            probe_name: null,
+            node_id: r.node_id,
+            node_name: r.node_name,
+            result: r.result,
+          };
+        }
+      }
+    }
     const probe = this.target(req);
     const result = await this.inSession(probe, actor, (s) =>
       this.opts.probes!.exec(probe.id, s, req.command, { timeout_s: req.timeout_s, actor }),
     );
-    return { probe_id: probe.id, probe_name: probe.name, result };
+    return { via: 'probe', probe_id: probe.id, probe_name: probe.name, node_id: null, node_name: null, result };
   }
 
   /**
@@ -363,7 +413,8 @@ export function fixSummary(reason: string, r: FixPlanResult): string {
 /** How the controller should proceed (closes every brief). */
 export const DIAGNOSE_STEPS = `## What to do
 1. Find the cause: \`vibem doctor --last\`, the logs above, \`vibem diag inspect --node <name> -- <command>\` for the
-   machine (journalctl, systemctl status, docker ps/logs — reading commands only, as root through the probe).
+   machine (journalctl, systemctl status, docker ps/logs — reading commands only, as root through the probe; a machine
+   without a probe is read through the node: read-only, not root, the host's \`/\` at \`/host\`, no systemctl/docker).
 2. Explain the cause to the owner in a few lines and propose a fix plan (steps with commands).
 3. Apply it with \`vibem diag fix --node <name> --reason "<cause>" --step "<title>=<command>" …\`: it needs the owner's
    approval (inbox card); repeat the same call with \`--confirm <id>\` once approved. A step that changes SSH, VPN,

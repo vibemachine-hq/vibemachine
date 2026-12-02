@@ -46,6 +46,7 @@ import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
+import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
 import { Button, Dialog, Segmented, Tag } from './controls.js';
 
 export const NODES_KEYS = {
@@ -191,9 +192,30 @@ export function mb(v: number | null | undefined): string {
   return amount('memory', v);
 }
 
-/** POST /nodes/:id/{cordon,uncordon,drain} (API.md; not in the typed route manifest yet, so a plain fetch). */
-/** Cordon/drain exist in API.md but not on the master yet (task 96): offered only once the route manifest has them. */
+/** POST /nodes/:id/{cordon,uncordon,drain} (API.md): a plain fetch. */
+/** Cordon/uncordon (task VM-450) and drain (VM-5): each offered once the route manifest has it. */
 export const NODE_ACTIONS_OFFERED = Object.values(ROUTE_MANIFEST).some((r) => r.path === '/nodes/:id/cordon');
+export const NODE_DRAIN_OFFERED = Object.values(ROUTE_MANIFEST).some((r) => r.path === '/nodes/:id/drain');
+
+/** Why a node is cordoned, in words (task VM-450). */
+export function cordonReasonText(reason: Node['cordon_reason']): string | null {
+  switch (reason) {
+    case 'protocol_mismatch':
+      return 'Its protocol does not match this master: update the node — it is uncordoned once it reconnects with a compatible one.';
+    case 'owner':
+      return 'Cordoned by the owner: it stays cordoned until uncordoned.';
+    case 'drain':
+      return 'Cordoned after a drain: it stays cordoned until uncordoned.';
+    case 'auto_update':
+      return 'Cordoned for an automatic update: lifted when the node is back on the new build.';
+    case 'update_plan':
+      return 'Cordoned for an update plan: lifted when the plan ends.';
+    case 'image_update':
+      return 'Cordoned for a node update: lifted when the update ends.';
+    default:
+      return null;
+  }
+}
 
 export async function nodeAction(id: string, action: 'cordon' | 'uncordon' | 'drain'): Promise<unknown> {
   let res: Response;
@@ -433,7 +455,9 @@ function NodeRow({ node: n }: { node: Node }) {
         <span className="flex flex-wrap items-center gap-1">
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <UpdatePill node={n} />
         </span>
+        <MainProblem node={n} />
       </td>
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <MiniMeter tone="blue" pct={hb?.cpu ?? null} value={hb?.cpu !== undefined ? `${Math.round(hb.cpu)}%` : '–'} />
@@ -465,8 +489,10 @@ function NodeCard({ node: n }: { node: Node }) {
           </RowLink>
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
+          <UpdatePill node={n} />
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
         </div>
+        <MainProblem node={n} className="-mt-1 mb-2" />
         <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
           <ResourceMeter
             label="CPU"
@@ -535,6 +561,7 @@ function NodeDetail() {
         <NodeHeader node={n} nav={<NodeTabs node={n} tab={tab} />} />
       </div>
       <StateBanner node={n} />
+      <NodeUpdateBanner node={n} />
       {tab === 'overview' ? (
         <OverviewTab node={n} />
       ) : tab === 'resources' ? (
@@ -563,6 +590,7 @@ function NodeDetail() {
             </section>
           </div>
           <div className="flex min-w-0 flex-col gap-4">
+            <NodeUpdateCard node={n} />
             <NodeImageCard node={n} />
             <NodeDeployTargetsCard node={n} />
           </div>
@@ -634,6 +662,9 @@ function StateBanner({ node: n }: { node: Node }) {
               ? 'Cordoned — no new runs'
               : 'Draining — no new runs; active runs finish'}
         </p>
+        {state === 'cordoned' && cordonReasonText(n.cordon_reason) ? (
+          <p className="mt-0.5 text-[12px] text-tx2">{cordonReasonText(n.cordon_reason)}</p>
+        ) : null}
         <p className="mt-0.5 text-[12px] text-tx2">
           {red
             ? 'New runs go to other nodes; runs that were on it are marked lost after the grace period. Values below are the last known ones.'
@@ -658,9 +689,64 @@ function Warnings({ node: n }: { node: Node }) {
 }
 
 /** Overview (VM-220): the glance — health, load, runs, updates — then live meters, runs, pending updates, self-test. */
+const PROBLEM_TONE = { error: 'red', warning: 'yellow', info: 'blue' } as const;
+
+/** The node's most serious problem as one short line (Nodes list, task VM-469); its message as the tooltip. */
+function MainProblem({ node: n, className = '' }: { node: Node; className?: string }) {
+  const p = n.problems?.[0];
+  if (!p) return null;
+  return (
+    <div
+      className={`mt-1 max-w-[260px] truncate text-[11.5px] font-medium ${className}`}
+      style={{ color: toneVar(PROBLEM_TONE[p.severity]) }}
+      title={p.message}
+    >
+      {p.title}
+      {n.problems!.length > 1 ? <span className="text-tx3">{` · +${n.problems!.length - 1} more`}</span> : null}
+    </div>
+  );
+}
+
+/** Every problem of the node with what it means, since when and its fix (task VM-469). */
+function ProblemsCard({ node: n }: { node: Node }) {
+  const qc = useQueryClient();
+  const fix = useMutation({
+    mutationFn: (action: 'uncordon') => nodeAction(n.id, action),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
+  });
+  const problems = n.problems ?? [];
+  if (!problems.length) return null;
+  return (
+    <Card>
+      <CardHeader title="Problems" right={<span className="font-mono text-[12px] text-tx3">{problems.length}</span>} />
+      <ul aria-label="Problems" className="divide-y divide-bd">
+        {problems.map((p) => (
+          <li key={p.code} className="flex flex-wrap items-start gap-x-3 gap-y-2 px-4 py-3">
+            <div className="min-w-0 flex-1 basis-[260px]">
+              <div className="flex flex-wrap items-center gap-2">
+                <Pill tone={PROBLEM_TONE[p.severity]}>{p.severity}</Pill>
+                <span className="font-[650] break-words">{p.title}</span>
+                {p.since ? <span className="text-[12px] text-tx3">since {ago(p.since)}</span> : null}
+              </div>
+              <p className="mt-1 text-[13px] break-words text-tx2">{p.message}</p>
+            </div>
+            {p.fix && NODE_ACTIONS_OFFERED ? (
+              <Button disabled={fix.isPending} onClick={() => fix.mutate(p.fix!.action)}>
+                {p.fix.label}
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+      {fix.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(fix.error)}</p> : null}
+    </Card>
+  );
+}
+
 function OverviewTab({ node: n }: { node: Node }) {
   return (
     <div className="flex flex-col gap-4">
+      <ProblemsCard node={n} />
       <Warnings node={n} />
       <StatTiles node={n} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
@@ -870,13 +956,15 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
                   Cordon
                 </Button>
               )}
-              <Button
-                kind="danger"
-                disabled={action.isPending || n.status === 'draining'}
-                onClick={() => setConfirm(true)}
-              >
-                Drain
-              </Button>
+              {NODE_DRAIN_OFFERED ? (
+                <Button
+                  kind="danger"
+                  disabled={action.isPending || n.status === 'draining'}
+                  onClick={() => setConfirm(true)}
+                >
+                  Drain
+                </Button>
+              ) : null}
             </div>
           )}
         </div>
