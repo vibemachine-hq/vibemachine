@@ -4198,6 +4198,11 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
   const cmd = dialog.getByLabel('join command', { exact: true });
   await expect(cmd).toContainText('docker compose -p vibem-node --profile node up -d --build');
   await expect(cmd).toContainText('VIBEM_JOIN_TOKEN=');
+  // VM-408: opened over loopback, the command uses an address the master picked, or says the loopback one cannot work.
+  const url = /VIBEM_MASTER_URL=(\S+)/.exec(await cmd.innerText())![1]!;
+  const loopback = /^https?:\/\/(localhost|127\.|\[::1\])/.test(url);
+  if (new URL(base()).hostname === '127.0.0.1' || loopback)
+    await expect(dialog.getByText(/you reached the master over loopback|only a loopback address/)).toBeVisible();
   await check(page, w, info, 'add-node-manual');
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
   await expect(dialog).toHaveCount(0);

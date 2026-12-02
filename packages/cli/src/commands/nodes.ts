@@ -999,7 +999,10 @@ export const nodeCommands: Command[] = [
         },
       });
       // With the master's internal CA (task 260) the node joins over TLS and pins the CA by its fingerprint.
-      const master = created.ca_fingerprint ? ctx.settings.api.replace(/^http:/i, 'https:') : ctx.settings.api;
+      // The master picks an address another machine reaches (task VM-408); older masters: the CLI's own.
+      const master =
+        created.master_url ??
+        (created.ca_fingerprint ? ctx.settings.api.replace(/^http:/i, 'https:') : ctx.settings.api);
       ctx.print(created, () => [
         line(created.token.id, `expires ${created.token.expires_at ?? 'never'}`),
         created.secret,
@@ -1009,6 +1012,7 @@ export const nodeCommands: Command[] = [
         `or with Docker: VIBEM_MASTER_URL=${master} VIBEM_JOIN_TOKEN=<the token above>` +
           (created.ca_fingerprint ? ` VIBEM_JOIN_CA_SHA256=${created.ca_fingerprint}` : '') +
           ' docker compose -p vibem-node --profile node up -d --build',
+        ...(created.master_url_warning ? [`note: ${created.master_url_warning}`] : []),
       ]);
     },
   },

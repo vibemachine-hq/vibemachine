@@ -29,6 +29,7 @@ import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
 import { nodeProblems } from '../nodes/problems.js';
 import { NodeExecs } from '../nodes/exec.js';
+import { bootstrapUrl, type BootstrapUrlInput } from '../nodes/bootstrap-url.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
@@ -47,6 +48,8 @@ export function registerNodeRoutes(
   updates?: NodeUpdates,
   /** Commands on nodes (task VM-347); absent = no exec route. */
   execs?: NodeExecs,
+  /** How new machines reach the master (task VM-408): the join command's address, picked like the bootstrap line. */
+  address?: Omit<BootstrapUrlInput, 'requestHost' | 'certHosts'> & { certHosts?: () => string[] },
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -284,10 +287,23 @@ export function registerNodeRoutes(
   registerRoute(api, routes.unsetNodeEnv, deps, ({ params, principal }) =>
     nodes.unsetEnv(params.id, params.name, actorOf(principal)),
   );
-  registerRoute(api, routes.createNodeJoinToken, deps, ({ body }) => ({
-    ...nodes.createJoinToken(body),
-    ca_fingerprint: ca ? ca().fingerprint : null,
-  }));
+  registerRoute(api, routes.createNodeJoinToken, deps, ({ body, request }) => {
+    const fingerprint = ca ? ca().fingerprint : null;
+    const where = bootstrapUrl({
+      requestHost: request.headers.host,
+      runMasterUrl: address?.runMasterUrl,
+      publicHosts: address?.publicHosts ?? [],
+      certHosts: address?.certHosts?.() ?? [],
+      listenPort: address?.listenPort ?? 3100,
+    });
+    return {
+      ...nodes.createJoinToken(body),
+      ca_fingerprint: fingerprint,
+      // The node joins over the master's TLS on the same port when it has the internal CA (task 260).
+      master_url: fingerprint ? where.origin.replace(/^http:/i, 'https:') : where.origin,
+      master_url_warning: where.warning,
+    };
+  });
   registerRoute(api, routes.getNodeCa, deps, () => {
     if (!ca) throw HttpError.notFound('this master serves no TLS for nodes (VIBEM_NODE_TLS=0)');
     return ca();

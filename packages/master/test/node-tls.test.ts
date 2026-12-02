@@ -204,4 +204,39 @@ describe('master with node TLS on its port (task 260)', () => {
       m.close();
     }
   });
+
+  it('the join address is never loopback when the master knows another one (task VM-408)', async () => {
+    const m = memoryDb();
+    const tokens = new TokenService({ repos: m.repos });
+    const o = tokens.create({ scope: 'owner' }).secret;
+    const plain = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_PUBLIC_HOSTS: '10.0.1.140' }),
+      logger: pino({ level: 'silent' }),
+      db: m,
+      tokens,
+    });
+    const create = async (host: string) =>
+      (
+        await plain.inject({
+          method: 'POST',
+          url: '/api/v1/nodes/tokens',
+          headers: { authorization: `Bearer ${o}`, host },
+          payload: {},
+        })
+      ).json() as { master_url: string; master_url_warning: string | null };
+    try {
+      // Over an SSH tunnel: the master picks its public address and says so.
+      const tunnel = await create('127.0.0.1:3113');
+      expect(tunnel.master_url).toBe('http://10.0.1.140:3113');
+      expect(tunnel.master_url_warning).toMatch(/loopback/);
+      // Over the LAN: the address the owner used, no warning.
+      expect(await create('10.0.1.7:3200')).toMatchObject({
+        master_url: 'http://10.0.1.7:3200',
+        master_url_warning: null,
+      });
+    } finally {
+      await plain.close();
+      m.close();
+    }
+  });
 });
