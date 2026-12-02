@@ -12,6 +12,7 @@ export * from './inbox.js';
 export * from './run.js';
 export * from './node.js';
 export * from './node-protocol.js';
+export * from './node-exec.js';
 export * from './device.js';
 export * from './account.js';
 export * from './memory.js';

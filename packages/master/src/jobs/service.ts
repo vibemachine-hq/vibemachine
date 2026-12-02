@@ -24,7 +24,10 @@ export interface JobContext {
   log(line: string): void;
 }
 
-/** Does the work of one job kind; the returned object becomes `job.result`. Throwing fails the attempt. */
+/**
+ * Does the work of one job kind; the returned object becomes `job.result`. Throwing fails the attempt (an object on
+ * the error's `result` property becomes the failed job's result).
+ */
 export type JobRunner = (ctx: JobContext) => Promise<JsonObject | void>;
 
 export interface JobServiceOptions {
@@ -49,11 +52,15 @@ const PROGRESS_INTERVAL_MS = 1000;
 const SHUTDOWN_GRACE_MS = 5000;
 const SYSTEM = 'system';
 
+type Outcome = { ok: true; result: JsonObject } | { ok: false; error: string; result?: JsonObject };
+
 type Change = 'started' | 'progress' | 'retry_scheduled' | 'cancel_requested' | 'requeued';
 
 interface Active {
   controller: AbortController;
   done: Promise<void>;
+  /** Started by {@link JobService.startNow}: outside the concurrency limit, never queued again (task VM-347). */
+  immediate?: boolean;
 }
 
 export class JobService {
@@ -148,6 +155,31 @@ export class JobService {
     });
     if (result.created) this.schedule();
     return result;
+  }
+
+  /**
+   * Creates a job and runs it at once with `runner` (task VM-347: a command on a node, whose output someone is
+   * watching). It does not wait for a free slot and does not take one; `max_attempts` should be 1. A master shutdown
+   * or restart fails it instead of queueing it again: the work (e.g. a root command) must never repeat on its own.
+   */
+  startNow(input: JobInput, runner: JobRunner): Job {
+    const job = this.atomic(() => {
+      const j = this.repo.create(input);
+      this.publish('job.created', j, input.created_by);
+      return j;
+    });
+    this.execute(job, runner);
+    return this.repo.get(job.id) ?? job;
+  }
+
+  /** Running jobs of a kind on a node. */
+  running(kind: string, nodeId: string): number {
+    return this.repo.list({ kind, status: 'running' }).filter((j) => j.node_id === nodeId).length;
+  }
+
+  /** Resolves when the attempt of a job running in this process has ended (at once when none runs here). */
+  async settled(id: string): Promise<void> {
+    await this.active.get(id)?.done;
   }
 
   /** Cancels a queued job at once; a running one is aborted and ends `cancelled` when its runner returns. */
@@ -265,7 +297,7 @@ export class JobService {
 
   /** Starts runnable jobs up to the concurrency limit (does not wait for them). Returns the started job ids. */
   tick(): string[] {
-    const free = this.concurrency - this.active.size;
+    const free = this.concurrency - this.counted();
     if (free <= 0) return [];
     const ids: string[] = [];
     for (const job of this.repo.runnable(this.iso(), free + this.active.size)) {
@@ -274,6 +306,13 @@ export class JobService {
       if (this.execute(job)) ids.push(job.id);
     }
     return ids;
+  }
+
+  /** Running attempts that take a slot (not {@link startNow}'s). */
+  private counted(): number {
+    let n = 0;
+    for (const a of this.active.values()) if (!a.immediate) n++;
+    return n;
   }
 
   /** Resolves when no attempt is running in this process. */
@@ -295,7 +334,7 @@ export class JobService {
     if (!this.started) return;
     if (this.timer !== undefined) this.timers.clear(this.timer);
     this.timer = undefined;
-    if (this.active.size < this.concurrency && this.repo.runnable(this.iso(), 1).length > 0) {
+    if (this.counted() < this.concurrency && this.repo.runnable(this.iso(), 1).length > 0) {
       this.timer = this.timers.set(() => {
         this.timer = undefined;
         this.tick();
@@ -322,9 +361,9 @@ export class JobService {
   }
 
   /** Claims a queued job and runs one attempt in the background; false when another worker claimed it. */
-  private execute(job: Job): boolean {
+  private execute(job: Job, immediate?: JobRunner): boolean {
     const attempt = job.attempts + 1;
-    const runner = this.runners.get(job.kind);
+    const runner = immediate ?? this.runners.get(job.kind);
     const claimed = this.atomic(() => {
       const j = this.repo.transition(job.id, ['queued'], {
         status: runner ? 'running' : 'failed',
@@ -382,38 +421,46 @@ export class JobService {
     };
 
     const done = (async () => {
-      let outcome: { ok: true; result: JsonObject } | { ok: false; error: string };
+      let outcome: Outcome;
       try {
         const result = await runner(ctx);
         outcome = { ok: true, result: result ?? {} };
       } catch (err) {
-        outcome = { ok: false, error: err instanceof Error ? err.message : String(err) };
+        // A runner may attach what it learned to the error (`err.result`, e.g. a command's exit code and output).
+        const partial = (err as { result?: unknown } | null)?.result;
+        outcome = {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          ...(partial && typeof partial === 'object' && !Array.isArray(partial)
+            ? { result: partial as JsonObject }
+            : {}),
+        };
       }
       flushProgress(true);
       open = false;
-      this.finish(claimed, attempt, controller.signal, outcome);
+      this.finish(claimed, attempt, controller.signal, outcome, immediate !== undefined);
     })()
       .catch((err: unknown) => this.opts.onError?.(err, claimed))
       .finally(() => {
         this.active.delete(job.id);
         this.schedule();
       });
-    this.active.set(job.id, { controller, done });
+    this.active.set(job.id, { controller, done, ...(immediate ? { immediate: true } : {}) });
     return true;
   }
 
-  private finish(
-    job: Job,
-    attempt: number,
-    signal: AbortSignal,
-    outcome: { ok: true; result: JsonObject } | { ok: false; error: string },
-  ): void {
+  private finish(job: Job, attempt: number, signal: AbortSignal, outcome: Outcome, immediate = false): void {
     const at = this.iso();
     const reason: unknown = signal.aborted ? signal.reason : undefined;
     let patch: JobUpdate;
     let note: string;
     let change: Change | undefined;
-    if (reason === 'shutdown') {
+    if (reason === 'shutdown' && immediate) {
+      // Never repeated on its own (startNow).
+      patch = { status: 'failed', error: 'interrupted by master shutdown', ended_at: at };
+      if (!outcome.ok && outcome.result) patch.result = outcome.result;
+      note = `attempt ${attempt} interrupted by master shutdown; not repeated`;
+    } else if (reason === 'shutdown') {
       // Not the job's fault: the attempt does not count.
       patch = { status: 'queued', attempts: attempt - 1, next_attempt_at: null };
       note = `attempt ${attempt} interrupted by master shutdown; queued again`;
@@ -435,7 +482,12 @@ export class JobService {
       note = `attempt ${attempt} failed: ${outcome.error}; retry in ${Math.round(delay / 1000)} s`;
       change = 'retry_scheduled';
     } else {
-      patch = { status: 'failed', error: outcome.error, ended_at: at };
+      patch = {
+        status: 'failed',
+        error: outcome.error,
+        ended_at: at,
+        ...(outcome.result ? { result: outcome.result } : {}),
+      };
       note = `attempt ${attempt} failed: ${outcome.error}; no attempts left`;
     }
     this.atomic(() => {

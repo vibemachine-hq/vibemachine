@@ -438,6 +438,19 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     storage: 'settings',
     applies: 'placement',
   },
+  {
+    key: 'runtime.allow_host_exec',
+    group: 'runtime',
+    label: 'Allow root commands',
+    description:
+      'You and the global controller may run commands as root on this machine (POST /nodes/:id/exec as host); ' +
+      "every controller call waits for your approval. Commands as the node's own user need no switch. Only you can " +
+      'change it.',
+    type: 'boolean',
+    default: false,
+    storage: 'settings',
+    applies: 'node',
+  },
   // ── Scheduling ──────────────────────────────────────────────────────────
   {
     key: 'labels',

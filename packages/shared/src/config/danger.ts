@@ -103,6 +103,8 @@ export const ALLOW_ALL_NEVER_OPS: ReadonlySet<string> = new Set([
   'setDangerSwitch',
   // Credentials on nodes.
   'wipeNodeAccounts',
+  // Commands on nodes (task VM-347): owner and global controller only, never a project controller.
+  'execNode',
   // Provisioning: root on new machines and join tokens (VM-290 handoff: never, not partly opened).
   'createNodeJoinToken',
   'createProvisionToken',

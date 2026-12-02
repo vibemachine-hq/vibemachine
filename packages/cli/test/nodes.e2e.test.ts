@@ -494,4 +494,59 @@ describe('vibem device set --projects (task VM-39)', () => {
     expect((await vibem(['node', 'uncordon', 'cordon-me'])).out).toEqual(['cordon-me: ready']);
     expect((await vibem(['node', 'uncordon'])).code).toBe(2);
   });
+
+  it('exec streams a command on a node: stdout to stdout, stderr to stderr, its exit code (task VM-347)', async () => {
+    const created = await vibem(['node', 'token', 'create', '--name', 'exec-pi']);
+    const joined = await joinMaster({
+      master: m.url,
+      joinToken: created.out[1] as string,
+      name: 'exec-pi',
+      hello: nodeHello(),
+    });
+    const asked: { command: string; as: string; timeout_s: number; memory_mb: number; cwd?: string | undefined }[] = [];
+    const agent = new NodeAgent({
+      master: m.url,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      initialBackoffMs: 20,
+      exec: (input, out) => {
+        asked.push(input);
+        out('stdout', ['/dev/root  29G']);
+        out('stderr', ['df: /proc: permission denied']);
+        return Promise.resolve({
+          exit_code: 2,
+          signal: null,
+          timed_out: false,
+          cancelled: false,
+          duration_ms: 5,
+          stdout_bytes: 15,
+          stderr_bytes: 29,
+          truncated: false,
+          user: 'node (uid 1000)',
+          error: null,
+        });
+      },
+    } satisfies NodeAgentOptions);
+    agent.start();
+    try {
+      for (let i = 0; i < 250 && agent.state !== 'connected'; i++) await new Promise((r) => setTimeout(r, 20));
+      const r = await vibem(['node', 'exec', 'exec-pi', '--timeout', '30', '--memory', '64', '--', 'df', '-h', "it's"]);
+      expect(r.code, r.err.join('\n')).toBe(2);
+      expect(r.out).toEqual(['/dev/root  29G']);
+      expect(r.err).toContain('df: /proc: permission denied');
+      expect(r.err).toContain("vibem: $ df -h 'it'\\''s'");
+      expect(r.err.at(-1)).toMatch(/^vibem: failed: exit 2/);
+      expect(asked).toEqual([{ command: "df -h 'it'\\''s'", as: 'node', timeout_s: 30, memory_mb: 64 }]);
+      // Root needs the owner's switch on the node.
+      const root = await vibem(['node', 'exec', 'exec-pi', '--as', 'host', '--', 'id']);
+      expect(root.code).not.toBe(0);
+      expect(root.err.join('\n')).toMatch(/runtime\.allow_host_exec/);
+      expect((await vibem(['node', 'exec', 'exec-pi', '--as', 'root', '--', 'id'])).code).toBe(2);
+      const detached = await vibem(['node', 'exec', 'exec-pi', '--detach', '--', 'uptime']);
+      expect(detached.out[0]).toMatch(/^[0-9A-Z]{26} {2}started \(vibem job logs /);
+    } finally {
+      agent.stop();
+    }
+  });
 });

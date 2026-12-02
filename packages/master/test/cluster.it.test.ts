@@ -2,7 +2,7 @@
 // master from this tree and passes its URL, an owner token and how to start node containers (base image, overlay of
 // this tree's build, network, label). Skipped unless VIBEM_IT_CLUSTER=1. Node containers are memory-capped, labelled
 // and removed by the script's EXIT trap (and here after each test).
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -226,6 +226,51 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const after = vibem('node', 'token', 'ls');
       expect(after).not.toContain('it-node-1');
       expect(after).not.toContain('it-node-2');
+    },
+  );
+
+  it(
+    'commands on nodes (VM-347): vibem node exec runs as the node container user; root needs the owner switch',
+    { timeout: 120_000 },
+    async () => {
+      // As the node's own user in its container: not root, a clean env, the memory cap applied.
+      const out = vibem(
+        'node',
+        'exec',
+        'it-1',
+        '--memory',
+        '128',
+        '--',
+        'id -un; id -u; echo "env=${VIBEM_JOIN_TOKEN:-}${VIBEM_TESTING:-}"; ulimit -v',
+      );
+      const lines = out.trim().split('\n');
+      expect(lines[0]).not.toBe('root');
+      expect(lines[1]).not.toBe('0');
+      expect(lines.slice(2)).toEqual(['env=', String(128 * 1024)]);
+      const failing = spawnSync(process.execPath, [CLI, 'node', 'exec', 'it-1', '--', 'echo oops >&2; exit 3'], {
+        encoding: 'utf8',
+        env: { ...env, VIBEM_API: url, VIBEM_TOKEN: token },
+        timeout: 30_000,
+      });
+      expect(failing.status).toBe(3);
+      expect(failing.stderr).toContain('oops');
+      // Root: refused until the owner turns runtime.allow_host_exec on; these nodes have no Docker socket, so the
+      // root helper cannot start and the job fails (on a real node it enters the host's namespaces).
+      const refused = await api<{ error: { details: { reason: string } } }>('POST', '/nodes/it-1/exec', {
+        command: 'id',
+        as: 'host',
+      });
+      expect([refused.status, refused.body.error.details.reason]).toEqual([403, 'host_exec_not_allowed']);
+      expect((await api('PATCH', '/nodes/it-1', { settings: { 'runtime.allow_host_exec': true } })).status).toBe(200);
+      const root = await api<{ job: { status: string; error: string } }>('POST', '/nodes/it-1/exec', {
+        command: 'id',
+        as: 'host',
+        wait: true,
+      });
+      expect(root.status).toBe(202);
+      expect(root.body.job.status).toBe('failed');
+      expect(root.body.job.error).toMatch(/root helper was not created|no Docker access/);
+      await api('PATCH', '/nodes/it-1', { settings: { 'runtime.allow_host_exec': false } });
     },
   );
 
@@ -464,7 +509,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         wipe: { container: string | null; data_dir: string; volumes: string[] };
         notes: string[];
       };
-      expect(res.wiped).toBe(true);
+      expect(res.wiped, JSON.stringify(res)).toBe(true);
       // The cluster's nodes have no Docker socket: the node cannot inspect or remove its container, says so and exits.
       expect(res.wipe.container).toBeNull();
       expect(res.notes.join('\n')).toMatch(/its own container was not found/);

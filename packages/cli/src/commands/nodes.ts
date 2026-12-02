@@ -25,6 +25,59 @@ import { detail, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
 import { follow } from './ops.js';
 
+/** Prefixes of a node command's output lines in its job log (`NODE_EXEC_LOG_PREFIX`; the CLI keeps zod out). */
+const EXEC_PREFIX = { stdout: 'out| ', stderr: 'err| ' } as const;
+
+/** Words after `--`: one word is a shell line as typed (`"df -h / | tail -1"`), several are quoted for `sh -c`. */
+export function shellLine(words: string[]): string {
+  if (words.length === 1) return words[0]!;
+  return words.map((w) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`)).join(' ');
+}
+
+/**
+ * Follows a `node.exec` job (task VM-347): prints its output as it arrives — stdout lines to stdout, stderr lines and
+ * the platform's own lines to stderr — and exits with the command's exit code (1 when it did not run or was killed).
+ * With --json, prints the finished job.
+ */
+export async function streamExec(ctx: Context, jobId: string, timeoutS: number): Promise<number> {
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const now = ctx.io.now ?? Date.now;
+  const deadline = now() + timeoutS * 1000;
+  let seq = 0;
+  const drain = async () => {
+    for (;;) {
+      const page = await ctx.call('listJobLogs', {
+        params: { id: jobId },
+        query: { limit: 500, filter: { seq: { gt: String(seq) } } } as never,
+      });
+      for (const l of page.items) {
+        seq = Math.max(seq, l.seq);
+        if (ctx.json) continue;
+        if (l.line.startsWith(EXEC_PREFIX.stdout)) ctx.io.out(l.line.slice(EXEC_PREFIX.stdout.length));
+        else if (l.line.startsWith(EXEC_PREFIX.stderr)) ctx.io.err(l.line.slice(EXEC_PREFIX.stderr.length));
+        // Job bookkeeping ("attempt 1/1 started") is noise here; the command line and the outcome are not.
+        else if (!/^attempt \d+/.test(l.line)) ctx.io.err(`vibem: ${l.line}`);
+      }
+      if (page.items.length === 0 || !page.next_cursor) return;
+    }
+  };
+  for (;;) {
+    const job = await ctx.call('getJob', { params: { id: jobId } });
+    await drain();
+    if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'cancelled') {
+      if (ctx.json) ctx.print(job, () => []);
+      else if (job.status !== 'succeeded') ctx.io.err(`vibem: ${job.status}: ${oneLine(job.error ?? '', 300)}`);
+      const code = (job.result as { exit_code?: number | null } | null)?.exit_code;
+      return job.status === 'succeeded' ? 0 : typeof code === 'number' && code > 0 ? Math.min(code, 255) : 1;
+    }
+    if (now() >= deadline) {
+      ctx.io.err(`vibem: job ${jobId} is still ${job.status} (vibem job logs ${jobId}; vibem job cancel ${jobId})`);
+      return 1;
+    }
+    await sleep(500);
+  }
+}
+
 /** `vibem registry usage` lines (task VM-317): one per project, then the total and the last cleanup. */
 export function registryUsageLines(u: RegistryUsage): string[] {
   const mb = (b: number) => `${(b / 1_000_000).toFixed(1)} MB`;
@@ -379,6 +432,46 @@ export const nodeCommands: Command[] = [
     async run(ctx) {
       const n = await ctx.call('cordonNode', { params: { id: ctx.arg('node') as string } });
       ctx.print(n, () => [`${n.name}: ${n.status}${n.cordon_reason ? ` (${n.cordon_reason})` : ''}`]);
+    },
+  },
+  {
+    path: ['node', 'exec'],
+    summary:
+      "run a shell command on a node and stream its output — as the node's own user (no root), or --as host = root on the machine where the owner allowed it (controllers: the owner approves each): vibem node exec pi -- df -h /",
+    args: [
+      { name: 'node', required: true },
+      { name: 'command', required: true, rest: true },
+    ],
+    options: {
+      as: { type: 'string', value: '<node|host>', description: "node (default) = the node's user; host = root" },
+      timeout: { type: 'string', value: '<s>', description: 'seconds before it is killed (default 60, max 600)' },
+      memory: { type: 'string', value: '<mb>', description: 'memory cap in MB (default 512, max 4096)' },
+      cwd: { type: 'string', value: '<dir>', description: "working directory (default the user's home)" },
+      detach: { type: 'boolean', description: 'only start it: print the job id (vibem job logs <id>)' },
+    },
+    async run(ctx) {
+      const as = ctx.str('as') ?? 'node';
+      if (as !== 'node' && as !== 'host') throw new UsageError('--as must be node or host');
+      const timeout = ctx.int('timeout', { min: 1, max: 600 });
+      const memory = ctx.int('memory', { min: 16, max: 4096 });
+      const cwd = ctx.str('cwd');
+      const accepted = await ctx.call('execNode', {
+        params: { id: ctx.arg('node') as string },
+        body: {
+          command: shellLine(ctx.args.command as string[]),
+          as,
+          ...(timeout ? { timeout_s: timeout } : {}),
+          ...(memory ? { memory_mb: memory } : {}),
+          ...(cwd ? { cwd } : {}),
+        },
+      });
+      if (ctx.flag('detach')) {
+        ctx.print(accepted, () => [
+          `${accepted.job_id}  started (vibem job logs ${accepted.job_id}; vibem job cancel)`,
+        ]);
+        return 0;
+      }
+      return streamExec(ctx, accepted.job_id, (timeout ?? 60) + 90);
     },
   },
   {

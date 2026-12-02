@@ -19,6 +19,9 @@ import {
   NodeSelfUpdateResult,
   NodeUpdateFinishResult,
   ProbeExecResult,
+  NODE_EXEC_PROTOCOL,
+  NodeExecResult,
+  type NodeExecAs,
   type NodeSelfUpdateMessage,
   type NodeUpdateOffer,
   type ProbeCommand,
@@ -173,8 +176,8 @@ interface Pending {
   resolve: (msg: any) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
-  /** `command.progress` of a long command (protocol 30, task VM-277). */
-  progress?: (percent: number | null, lines: string[]) => void;
+  /** `command.progress` of a long command (protocol 30, task VM-277); `stream` for `node.exec` output (VM-347). */
+  progress?: (percent: number | null, lines: string[], stream?: 'stdout' | 'stderr') => void;
 }
 
 interface Connection {
@@ -219,6 +222,8 @@ interface PendingOffer {
   reject: (err: Error) => void;
 }
 
+/** Time a node gets beyond a command's own limit (helper container, kill grace, removal; task VM-347). */
+const NODE_EXEC_GRACE_MS = 60_000;
 /** First protocol with `host.inspect` (read-only host inspection through the node, task VM-136). */
 export const HOST_INSPECT_PROTOCOL = 34;
 /** Time a node gets beyond the command's own limit (container create, start, log read, removal). */
@@ -693,6 +698,63 @@ export class NodeService {
       },
     });
     return { node_id: node.id, node_name: node.name, result };
+  }
+
+  /**
+   * `node.exec` (protocol 35, task VM-347): one shell command on the node, as its user or (`as: host`) as root. Output
+   * lines arrive through `onOutput` while it runs; aborting `signal` sends `node.exec_cancel` and the node ends it
+   * (the result says `cancelled`). 409 `node_unavailable` / `node_outdated` (protocol < 35) / `node_unsupported`,
+   * 409 `host_exec_refused` / `host_exec_unavailable` when the node will not or cannot run it as root, 502 otherwise.
+   * The caller checks `runtime.allow_host_exec` and audits.
+   */
+  async exec(
+    nodeId: string,
+    input: { command: string; as: NodeExecAs; timeout_s: number; memory_mb: number; cwd?: string | undefined },
+    opts: { onOutput?: (stream: 'stdout' | 'stderr', lines: string[]) => void; signal?: AbortSignal } = {},
+  ): Promise<NodeExecResult> {
+    let requestId: string | undefined;
+    const onAbort = () => {
+      const conn = this.connections.get(nodeId);
+      if (conn && requestId) this.send(conn.socket, { type: 'node.exec_cancel', request_id: requestId });
+    };
+    opts.signal?.addEventListener('abort', onAbort, { once: true });
+    let res: NodeCommandResultMessage;
+    try {
+      res = await this.request<NodeCommandResultMessage>(
+        nodeId,
+        NODE_EXEC_PROTOCOL,
+        'commands on nodes',
+        input.timeout_s * 1000 + NODE_EXEC_GRACE_MS,
+        (request_id) => {
+          requestId = request_id;
+          return {
+            type: 'node.exec',
+            request_id,
+            command: input.command,
+            as: input.as,
+            timeout_s: input.timeout_s,
+            memory_mb: input.memory_mb,
+            ...(input.cwd ? { cwd: input.cwd } : {}),
+          };
+        },
+        // Output lines (`stream` set); a node never sends progress lines without one for an exec.
+        (_percent, lines, stream) => opts.onOutput?.(stream ?? 'stdout', lines),
+      );
+    } finally {
+      opts.signal?.removeEventListener('abort', onAbort);
+    }
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      const text = res.error?.message ?? 'the node could not run the command';
+      if (code === 'unsupported') throw HttpError.conflict(text, { reason: 'node_unsupported' });
+      if (code === 'host_exec_refused' || code === 'host_exec_unavailable') {
+        throw HttpError.conflict(text, { reason: code });
+      }
+      throw new HttpError(502, 'unavailable', text, { reason: code });
+    }
+    const parsed = NodeExecResult.safeParse(res.result ?? {});
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid command result');
+    return parsed.data;
   }
 
   /**
@@ -2072,7 +2134,7 @@ export class NodeService {
       return;
     }
     if (msg.type === 'command.progress') {
-      conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines);
+      conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines, msg.stream);
       return;
     }
     if (msg.type === 'docker.result' || msg.type === 'command.result') {

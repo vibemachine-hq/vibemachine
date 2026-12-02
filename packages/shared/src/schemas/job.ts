@@ -111,7 +111,7 @@ export const JobListQuery = listQuery(
   },
 );
 
-export const JobLogQuery = listQuery({ attempt: 'number', line: 'string', at: 'time' });
+export const JobLogQuery = listQuery({ seq: 'number', attempt: 'number', line: 'string', at: 'time' });
 
 /** `POST /system/gc` */
 export const GcRequest = named(

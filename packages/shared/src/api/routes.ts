@@ -24,6 +24,7 @@ import {
   AuthSetupInfo,
 } from '../schemas/auth.js';
 import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
+import { NodeExecRequest } from '../schemas/node-exec.js';
 import { Artifact, ArtifactListQuery, ArtifactUploadQuery, TaskAttachmentListQuery } from '../schemas/artifact.js';
 import { FilesDiff, FilesQuery, FilesRead, FilesSearch, FilesTree } from '../schemas/files.js';
 import { described } from '../schemas/registry.js';
@@ -3279,6 +3280,21 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     response: Node,
+  },
+  execNode: {
+    method: 'POST',
+    path: '/nodes/:id/exec',
+    summary:
+      "Run a shell command on a node as a job (output = job log, redacted): as node (default) = the node's own user, no " +
+      'root; as host = root on the machine, only where the owner set runtime.allow_host_exec (task VM-347)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    // Root on a machine: every controller call needs the owner's approval (task VM-347).
+    destructive: ({ body }) => (body as { as?: string } | undefined)?.as === 'host',
+    params: NodeParams,
+    body: NodeExecRequest,
+    response: JobAccepted,
+    status: 202,
   },
   addNodeMount: {
     method: 'POST',

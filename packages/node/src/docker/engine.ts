@@ -153,6 +153,25 @@ export class DockerEngine {
   }
 
   /**
+   * Follows a non-TTY container's whole output split by stream until it ends (task VM-347: a root command's output
+   * streams to the master while it runs). No socket timeout.
+   */
+  async followSplit(id: string, onData: (stream: 'stdout' | 'stderr', chunk: Buffer) => void): Promise<void> {
+    const q = 'stdout=1&stderr=1&follow=1';
+    const res = await this.raw('GET', `/containers/${encodeURIComponent(id)}/logs?${q}`, undefined, {}, 0);
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `logs: ${(await readAll(res)).trim()}`);
+    }
+    const decoder = new FrameDecoder((stream, payload) => onData(stream, Buffer.from(payload)));
+    await new Promise<void>((resolve, reject) => {
+      res.on('data', (c: Buffer) => decoder.push(c));
+      res.on('end', resolve);
+      res.on('close', resolve);
+      res.on('error', reject);
+    });
+  }
+
+  /**
    * Follows a container's log (`follow=1`, task 258): the last `tail` lines, then everything it writes, decoded to
    * plain stdout+stderr bytes (multiplexed frames unless `tty`). Ends when the container stops; destroy it to stop
    * following. No socket timeout: a quiet container may log nothing for hours.
