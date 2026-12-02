@@ -1437,13 +1437,19 @@ describe('interactive sessions (task 360)', () => {
     expect((await t.call('GET', '/controller')).body.id).toBe(started.body.id);
     expect(t.db.repos.projects.list().filter((p) => p.internal)).toHaveLength(1);
     // The owner's side of the chat (task 406): both messages as run.input events of the session.
-    const inputs = await t.call<{ items: { type: string; data: { text: string } }[] }>(
-      'GET',
-      `/activity?run=${started.body.id}&type=run.input`,
-    );
-    // The type filter is a prefix: a message queued mid-turn also has its `run.input.delivered` (VM-299).
-    const messages = inputs.body.items.filter((e) => e.type === 'run.input');
-    expect(messages.map((e) => e.data.text).sort()).toEqual(['I want a habit tracker', 'Yes, go ahead']);
+    // The type filter is a prefix: a message queued mid-turn also gets a `run.input.delivered` (VM-299) without text.
+    // Whether "Yes, go ahead" is queued depends on whether the fake's first turn has ended yet (VM-436), so only the
+    // `run.input` events themselves are the owner's messages.
+    const ownerMessages = async () =>
+      (
+        await t.call<{ items: { type: string; data: { text: string } }[] }>(
+          'GET',
+          `/activity?run=${started.body.id}&type=run.input`,
+        )
+      ).body.items
+        .filter((e) => e.type === 'run.input')
+        .map((e) => e.data.text);
+    expect((await ownerMessages()).sort()).toEqual(['I want a habit tracker', 'Yes, go ahead']);
     // Discussing a global inbox item hands it to the global controller's session (task 79).
     const item = t.db.repos.inbox.create({
       project_id: null,
@@ -1463,11 +1469,7 @@ describe('interactive sessions (task 360)', () => {
     } as never);
     const discussed = await t.call<{ ok: true; run_id: string | null }>('POST', `/inbox/${item.id}/discuss`);
     expect(discussed.body).toEqual({ ok: true, run_id: started.body.id });
-    const sent = await t.call<{ items: { data: { text: string } }[] }>(
-      'GET',
-      `/activity?run=${started.body.id}&type=run.input`,
-    );
-    const handed = sent.body.items.map((e) => e.data.text).find((x) => x.includes(item.id));
+    const handed = (await ownerMessages()).find((x) => x.includes(item.id));
     expect(handed).toContain('Which node hosts the habit tracker?');
     expect(handed).toContain('- pi5: pi5-master (default)');
     expect(handed).toContain(`vibem inbox answer ${item.id} <option>`);
