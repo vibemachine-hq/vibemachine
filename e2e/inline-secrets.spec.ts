@@ -3,7 +3,7 @@
  * Secrets — and the vault lists the auto-created secret as used by the provider; the edit dialog shows where the
  * token is stored; removing the provider offers deleting the secret. At 1280 px and 390 px (projects desktop/phone).
  */
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 

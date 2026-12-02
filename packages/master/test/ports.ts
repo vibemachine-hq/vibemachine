@@ -9,10 +9,14 @@ const LAST = 3119;
  * The check is racy by nature (the port is released before the caller binds it), and vitest runs up to 3 workers.
  * Without an explicit `from`, each worker starts scanning at its own offset (`VITEST_POOL_ID`) and wraps around, so
  * parallel files rarely pick the same port (gate flake: two workers both got 3101, test session 2026-11-25 (14)).
+ * Playwright e2e workers (task VM-530) do the same with `TEST_PARALLEL_INDEX`.
  */
 export async function freeTestPort(from?: number, to = LAST): Promise<number> {
   const span = to - FIRST + 1;
-  const pool = Number(process.env.VITEST_POOL_ID ?? '1');
+  const pool = Number(
+    process.env.VITEST_POOL_ID ??
+      (process.env.TEST_PARALLEL_INDEX !== undefined ? Number(process.env.TEST_PARALLEL_INDEX) + 1 : '1'),
+  );
   const start = from ?? FIRST + ((((Number.isFinite(pool) ? pool : 1) - 1) * 6) % span);
   const candidates: number[] = [];
   for (let port = start; port <= to; port++) candidates.push(port);

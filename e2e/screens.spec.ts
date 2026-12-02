@@ -4,7 +4,7 @@
  * review. Plus the key interactions (command palette, task drawer, inbox detail, dialogs) and the empty, error and
  * long-non-ASCII-name states.
  */
-import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from '@playwright/test';
+import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 

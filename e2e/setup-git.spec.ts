@@ -5,7 +5,7 @@
  * repo is created on it. The built-in choice and "Decide later" finish too. The Gitea is a small HTTP stand-in
  * (packages/master/test/fake-gitea.ts) since this suite runs without Docker. At 1280 px and 390 px.
  */
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from './fixtures.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

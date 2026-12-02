@@ -3,14 +3,19 @@
 // `node scripts/e2e-select.mjs --run`  prints it, then runs `pnpm e2e` with it (used by scripts/gate.sh)
 // Changed files = diff against the merge base (origin/$VIBEM_MERGE_TO, else origin/main, else main) + uncommitted.
 // VIBEM_GATE_E2E=all forces the full suite. Unsure -> full suite; never a silent skip.
+// Workers: VIBEM_TEST_WORKERS (e2e/playwright.config.ts). A failed test is retried once (task VM-530): passed on the
+// retry = flaky, listed in the output and the gate summary; failed again = the step fails.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const TEST_FILE = /\.test\.(ts|tsx|mjs)$/;
 const FULL_INFRA = [
-  'e2e/global-setup.ts',
+  'e2e/fixtures.ts',
   'e2e/playwright.config.ts',
+  'scripts/test-workers.mjs',
   'e2e/tsconfig.json',
   'scripts/seed-ui.mjs',
   'scripts/gate.sh',
@@ -65,6 +70,24 @@ export function selectE2e(changed, map, env = {}) {
     grep: greps.size ? [...greps].join('|') : undefined,
     specs: [...specs],
   };
+}
+
+/** Flaky tests (failed, then passed on the retry) from a Playwright JSON report: `[project] file:line › title`. */
+export function flakyTests(report) {
+  const out = [];
+  const walk = (suite, titles) => {
+    for (const spec of suite.specs ?? []) {
+      for (const t of spec.tests ?? []) {
+        if (t.status === 'flaky') {
+          out.push(`[${t.projectName}] ${spec.file}:${spec.line} › ${[...titles, spec.title].join(' › ')}`);
+        }
+      }
+    }
+    for (const child of suite.suites ?? [])
+      walk(child, child.title && !child.title.endsWith('.ts') ? [...titles, child.title] : titles);
+  };
+  for (const suite of report?.suites ?? []) walk(suite, []);
+  return out;
 }
 
 const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
@@ -123,9 +146,28 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`e2e-select: ${note}`);
   if (process.env.VIBEM_GATE_NOTE_FILE) appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `${note}\n`);
   let status = 0;
-  for (const extra of runs) {
-    const r = spawnSync('pnpm', ['-s', 'e2e', ...extra], { stdio: 'inherit' });
+  const flaky = [];
+  const tmp = mkdtempSync(join(tmpdir(), 'vibem-e2e-select-'));
+  for (const [i, extra] of runs.entries()) {
+    const json = join(tmp, `report-${i}.json`);
+    const r = spawnSync('pnpm', ['-s', 'e2e', ...extra], {
+      stdio: 'inherit',
+      env: { ...process.env, VIBEM_E2E_JSON: json },
+    });
     if (r.status !== 0) status = r.status ?? 1;
+    try {
+      flaky.push(...flakyTests(JSON.parse(readFileSync(json, 'utf8'))));
+    } catch {
+      // no report (the run did not start)
+    }
+  }
+  rmSync(tmp, { recursive: true, force: true });
+  if (flaky.length) {
+    console.log(`e2e-select: FLAKY — failed, then passed on the retry (file or update a flaky-test task):`);
+    for (const t of flaky) console.log(`  ${t}`);
+    if (process.env.VIBEM_GATE_NOTE_FILE) {
+      appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `flaky (passed on retry): ${flaky.join('; ')}\n`);
+    }
   }
   process.exit(status);
 }

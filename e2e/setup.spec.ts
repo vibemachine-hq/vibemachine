@@ -3,7 +3,7 @@
  * since setup succeeds only once): a wrong setup code returns to step 1, the right one plus a password and the
  * "Minimal" tools preset finish setup, sign in and store `tools.preinstall`. Screenshots of every step.
  */
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures.js';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

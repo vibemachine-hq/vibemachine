@@ -4,7 +4,7 @@
  * option — and it never makes the page scroll sideways. Screenshots of every state at 1280 and 390 px go to
  * `$VIBEM_E2E_SHOTS/switchers/<project>/`.
  */
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
