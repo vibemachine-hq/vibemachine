@@ -217,3 +217,4 @@ export {
 export { openSshPrivateKey } from './ssh-key.js';
 export { collectSystemInfo, safeUrl, type SystemInfoSources } from './system-info.js';
 export { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
+export { UPDATE_SCRIPT, parseUpdateOutput } from './updates.js';

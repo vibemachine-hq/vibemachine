@@ -13,6 +13,7 @@ import {
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
+import { execLines, parseStep } from './doctor.js';
 import { follow } from './ops.js';
 
 /** `vibem registry usage` lines (task VM-317): one per project, then the total and the last cleanup. */
@@ -331,6 +332,56 @@ export const nodeCommands: Command[] = [
         `${res.node_name}: removed ${res.removed.length ? res.removed.join(', ') : 'nothing'}`,
         ...(res.busy.length ? [`busy (in use, kept): ${res.busy.join(', ')}`] : []),
       ]);
+    },
+  },
+  {
+    path: ['node', 'update'],
+    summary:
+      "apply an update plan as root on a node's machine through a probe there (controllers: the owner approves it; the probe is removed afterwards)",
+    args: [{ name: 'node', required: true }],
+    options: {
+      reason: { type: 'string', value: '<text>', description: 'what is updated and why (required)' },
+      downtime: {
+        type: 'string',
+        value: '<text>',
+        description: 'expected downtime as the owner reads it, e.g. "none" or "reboot, ~3 min" (required)',
+      },
+      step: {
+        type: 'string',
+        multiple: true,
+        value: '<title=command>',
+        description: 'a step, in order (repeat); SSH/VPN/network/disk/bootloader steps go in a plan of their own',
+      },
+      'drain-wait': {
+        type: 'string',
+        value: '<s>',
+        description: 'with runs active on the node: wait up to this long for them to end (default 0, max 1800)',
+      },
+    },
+    async run(ctx) {
+      const reason = ctx.str('reason');
+      const downtime = ctx.str('downtime');
+      if (!reason || !downtime) throw new UsageError('--reason and --downtime are required');
+      const steps = ctx.strs('step').map(parseStep);
+      if (!steps.length) throw new UsageError('give at least one --step "<title>=<command>"');
+      const wait = ctx.int('drain-wait', { min: 0, max: 1800 });
+      const res = await ctx.call('updateNode', {
+        params: { id: ctx.arg('node') as string },
+        body: { reason, downtime, steps, ...(wait ? { drain_wait_s: wait } : {}) },
+      });
+      ctx.print(res, () => [
+        ...res.steps.map(
+          (s) =>
+            `${s.status === 'ok' ? '✓' : s.status === 'failed' ? '✗' : '-'} ${s.title}  ${s.command}${s.result && !s.result.ok ? `\n  ${execLines(s.result).join('\n  ')}` : ''}`,
+        ),
+        res.updates_after
+          ? `pending updates now: ${res.updates_after.count} (${res.updates_after.security} security)${res.updates_after.reboot_required ? ', reboot required' : ''}`
+          : 'pending updates now: unknown',
+        res.probe_removed
+          ? 'probe removed: no root access stays on the machine'
+          : 'probe NOT removed — check Nodes → Machines',
+      ]);
+      return res.ok ? 0 : 1;
     },
   },
   {

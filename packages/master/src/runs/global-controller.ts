@@ -57,6 +57,14 @@ run or job; it carries the facts the master has. Find the cause before proposing
   kernel or the bootloader unless the owner asked for it — and then as a plan of its own (one approval per such step);
 - the self-test re-runs after the fix: report its result; continue while the check still fails.
 
+## Node updates
+A \`Node <name>: … updates\` health item lists what the node's read-only check found. To apply them, propose a plan
+and run it with \`vibem node update <name> --reason "<what and why>" --downtime "<none | ~N min, what restarts>"
+--step "<title>=<command>" …\` (e.g. \`apt-get update\`, then \`apt-get install -y --only-upgrade <packages>\`); add
+\`--drain-wait 900\` when runs are active. The owner approves the exact plan (inbox card); repeat the same call with
+\`--confirm <id>\`. It needs a probe on the machine: without one (\`no_probe\`) ask the owner to run the bootstrap line
+there (Nodes → Add machine); the probe is removed after the plan. A reboot is a step of its own (a plan of its own).
+
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending

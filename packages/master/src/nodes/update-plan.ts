@@ -1,0 +1,277 @@
+/**
+ * Node updates on the owner's approval (task VM-196, follow-up of the VM-37 decision "check and report only, no
+ * standing root"). The node's own check reports pending OS updates (`nodes/updates.ts`); the global controller turns a
+ * report into a plan — exact commands, why, the expected downtime — and calls `POST /nodes/:id/update`. The route is
+ * destructive: a controller's call raises the owner's confirmation card with the plan and runs only once the owner
+ * approved exactly that body (`confirmations/`).
+ *
+ * Root comes only from a provisioning probe on the machine (tasks 420/503/504), which the owner starts with the
+ * bootstrap line (Nodes → Add machine) — VibeMachine installs no root helper of its own. The plan runs inside a probe
+ * session of its own; afterwards the probe uninstalls itself and its record is deleted (its secret no longer
+ * authenticates), so nothing on the machine accepts root commands from the master until the owner runs a bootstrap
+ * line again. While the plan runs the node is cordoned (no new runs); with runs active it is cordoned first and the
+ * call waits up to `drain_wait_s` for them to end (else 409 `runs_active`); its status is restored afterwards. Every
+ * command, its exit and the end of its output go into the node's activity (`node.update.step`, `node.update.finished`
+ * events with `node_id`; the event bus redacts secrets).
+ */
+import { randomBytes } from 'node:crypto';
+import {
+  NodeUpdatePlanRequest,
+  type FixStepResult,
+  type JsonObject,
+  type Node,
+  type NodeOsUpdates,
+  type NodeStatus,
+  type NodeUpdatePlanResult,
+  type Probe,
+  type ProbeCommand,
+  type ProbeExecResult,
+  type Run,
+} from '@vibem/shared';
+import { parseUpdateOutput, UPDATE_SCRIPT } from '@vibem/node';
+import { checkPlanSteps, probeOfNode } from '../doctor/diagnostics.js';
+import { HttpError } from '../errors.js';
+import { describeCommand } from './probes.js';
+import { PROBE_REMOVE_SCRIPT } from './provision-agent.js';
+
+/** The probe operations an update plan uses (`ProbeService`). */
+export interface UpdatePlanProbes {
+  list(): Probe[];
+  openSession(probeId: string, sessionId: string, actor: string): void;
+  closeSession(probeId: string, sessionId: string, actor: string): void;
+  exec(
+    probeId: string,
+    sessionId: string,
+    command: ProbeCommand,
+    opts: { timeout_s: number; actor: string },
+  ): Promise<ProbeExecResult>;
+  remove(probeId: string, actor: string): boolean;
+}
+
+export interface NodeUpdatePlansOptions {
+  probes: UpdatePlanProbes;
+  nodes: {
+    get(id: string): Node | undefined;
+    getByName(name: string): Node | undefined;
+    update(id: string, patch: { status?: NodeStatus }): Node | undefined;
+  };
+  /** Runs holding the node (queued, starting, running, idle). */
+  activeRuns: (nodeId: string) => Run[];
+  publish?: (event: { type: string; actor: string; node_id: string; summary: string; data: JsonObject }) => void;
+  now?: () => number;
+  /** Waits between drain checks (tests shorten it). */
+  sleep?: (ms: number) => Promise<void>;
+  drainPollMs?: number;
+}
+
+/** Output kept per step in the activity (the tail; the full output is the call's answer). */
+const OUTPUT_TAIL = 2000;
+
+const tail = (text: string, max = OUTPUT_TAIL) => (text.length > max ? `…${text.slice(-(max - 1))}` : text);
+
+export class NodeUpdatePlans {
+  /** Nodes with a plan running: a second plan for the same node waits for the first (409 `busy`). */
+  private readonly running = new Set<string>();
+
+  constructor(private readonly opts: NodeUpdatePlansOptions) {}
+
+  /** Refuses a plan before the owner is asked (bad steps, unknown node). */
+  check(nodeRef: string, input: NodeUpdatePlanRequest): void {
+    checkPlanSteps(NodeUpdatePlanRequest.parse(input).steps);
+    this.node(nodeRef);
+  }
+
+  private node(ref: string): Node {
+    const node = this.opts.nodes.get(ref) ?? this.opts.nodes.getByName(ref);
+    if (!node) throw HttpError.notFound(`node ${ref.slice(0, 80)} not found`);
+    return node;
+  }
+
+  async apply(nodeRef: string, input: NodeUpdatePlanRequest, actor: string): Promise<NodeUpdatePlanResult> {
+    const req = NodeUpdatePlanRequest.parse(input);
+    const dangers = checkPlanSteps(req.steps);
+    const node = this.node(nodeRef);
+    const probe = probeOfNode(this.opts.probes.list(), node);
+    if (!probe) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `no connected probe on ${node.name}'s machine: ask the owner to run the bootstrap line there (Nodes → Add ` +
+          `machine, named like the node); it gives root for this plan only and is removed afterwards — then repeat the call`,
+        { reason: 'no_probe', node: node.name },
+      );
+    }
+    if (this.running.has(node.id)) {
+      throw new HttpError(409, 'conflict', `an update plan is already running on ${node.name}`, { reason: 'busy' });
+    }
+    this.running.add(node.id);
+    const before = node.status;
+    let cordoned = false;
+    try {
+      // Cordon: no new runs while the machine changes; wait for the active ones when the caller allows it.
+      if (before === 'ready') {
+        this.opts.nodes.update(node.id, { status: 'cordoned' });
+        cordoned = true;
+        this.publish(actor, node, 'node.update.cordoned', `${node.name} cordoned for an update plan`, {});
+      }
+      await this.drain(node, req.drain_wait_s);
+      let steps: FixStepResult[];
+      let updatesAfter: NodeOsUpdates | null = null;
+      let removed = false;
+      try {
+        steps = await this.run(node, probe, req, dangers, actor);
+        // The node's own check reports again only every 6 h: read the pending updates now.
+        updatesAfter = await this.readUpdates(probe, actor);
+      } finally {
+        // Whatever happened once root was used: no root access stays behind.
+        removed = await this.removeProbe(probe, actor);
+      }
+      const ok = steps.every((s) => s.status === 'ok');
+      const result: NodeUpdatePlanResult = {
+        node_id: node.id,
+        node_name: node.name,
+        probe_id: probe.id,
+        probe_name: probe.name,
+        ok,
+        steps,
+        cordoned,
+        probe_removed: removed,
+        updates_after: updatesAfter,
+      };
+      this.publish(
+        actor,
+        node,
+        'node.update.finished',
+        `update plan on ${node.name}: ${ok ? 'all steps ok' : 'a step failed'}; ${
+          updatesAfter ? `${updatesAfter.count} updates pending now` : 'pending updates unknown'
+        }; probe ${removed ? 'removed' : 'NOT removed'}`,
+        {
+          reason: tail(req.reason, 1000),
+          downtime: req.downtime,
+          ok,
+          steps: steps.map((s) => ({ title: s.title, command: s.command, status: s.status })),
+          updates_after: (updatesAfter ?? null) as unknown as JsonObject,
+          probe_removed: removed,
+        },
+      );
+      return result;
+    } finally {
+      if (cordoned && this.opts.nodes.get(node.id)?.status === 'cordoned') {
+        this.opts.nodes.update(node.id, { status: before });
+        this.publish(actor, node, 'node.update.uncordoned', `${node.name} back to ${before} after the update plan`, {});
+      }
+      this.running.delete(node.id);
+    }
+  }
+
+  /** Waits up to `waitS` for the node's runs to end; 409 `runs_active` when some are left. */
+  private async drain(node: Node, waitS: number): Promise<void> {
+    const now = this.opts.now ?? Date.now;
+    const sleep = this.opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+    const end = now() + waitS * 1000;
+    for (;;) {
+      const active = this.opts.activeRuns(node.id);
+      if (active.length === 0) return;
+      if (now() >= end) {
+        throw new HttpError(
+          409,
+          'conflict',
+          `${active.length} run(s) still active on ${node.name} (${active
+            .slice(0, 5)
+            .map((r) => r.id)
+            .join(', ')}): repeat the same call when they ended, or with a longer drain_wait_s (needs a new approval)`,
+          { reason: 'runs_active', node: node.name, runs: active.slice(0, 20).map((r) => r.id) },
+        );
+      }
+      await sleep(Math.min(this.opts.drainPollMs ?? 5000, Math.max(1, end - now())));
+    }
+  }
+
+  private async run(
+    node: Node,
+    probe: Probe,
+    req: ReturnType<typeof NodeUpdatePlanRequest.parse>,
+    dangers: ReturnType<typeof checkPlanSteps>,
+    actor: string,
+  ): Promise<FixStepResult[]> {
+    const steps: FixStepResult[] = [];
+    await this.inSession(probe, actor, async (session) => {
+      let failed = false;
+      for (const [i, step] of req.steps.entries()) {
+        const base = { title: step.title, command: describeCommand(step.command), dangers: dangers[i]! };
+        if (failed) {
+          steps.push({ ...base, status: 'skipped', result: null });
+          continue;
+        }
+        // A probe that went away (a reboot step, a lost connection) fails the step instead of the call.
+        const result = await this.opts.probes
+          .exec(probe.id, session, step.command, { timeout_s: step.timeout_s, actor })
+          .catch((err: unknown): ProbeExecResult => ({
+            ok: false,
+            exit_code: null,
+            signal: null,
+            timed_out: false,
+            stdout: '',
+            stderr: '',
+            truncated: false,
+            error: err instanceof Error ? err.message : String(err),
+          }));
+        failed = !result.ok;
+        steps.push({ ...base, status: result.ok ? 'ok' : 'failed', result });
+        this.publish(
+          actor,
+          node,
+          'node.update.step',
+          `${node.name} update step ${i + 1}/${req.steps.length} "${step.title}": ${
+            result.ok ? 'ok' : (result.error ?? `exit ${result.exit_code ?? result.signal}`)
+          }`,
+          {
+            step: i + 1,
+            title: step.title,
+            command: base.command,
+            exit_code: result.exit_code,
+            timed_out: result.timed_out,
+            stdout: tail(result.stdout),
+            stderr: tail(result.stderr),
+          },
+        );
+      }
+    });
+    return steps;
+  }
+
+  /** The machine's pending OS updates after the plan (the node's read-only check script, run on the host). */
+  private async readUpdates(probe: Probe, actor: string): Promise<NodeOsUpdates | null> {
+    try {
+      const res = await this.inSession(probe, actor, (s) =>
+        this.opts.probes.exec(probe.id, s, { script: UPDATE_SCRIPT }, { timeout_s: 120, actor }),
+      );
+      if (!res.ok) return null;
+      return parseUpdateOutput(res.stdout, 'host', new Date((this.opts.now ?? Date.now)()).toISOString());
+    } catch {
+      return null;
+    }
+  }
+
+  /** Uninstalls the probe on the machine and deletes its record (its secret stops working even if that failed). */
+  private async removeProbe(probe: Probe, actor: string): Promise<boolean> {
+    await this.inSession(probe, actor, (s) =>
+      this.opts.probes.exec(probe.id, s, { script: PROBE_REMOVE_SCRIPT }, { timeout_s: 60, actor }),
+    ).catch(() => undefined);
+    return this.opts.probes.remove(probe.id, actor);
+  }
+
+  private async inSession<T>(probe: Probe, actor: string, fn: (session: string) => Promise<T>): Promise<T> {
+    const session = `update-${randomBytes(6).toString('hex')}`;
+    this.opts.probes.openSession(probe.id, session, actor);
+    try {
+      return await fn(session);
+    } finally {
+      this.opts.probes.closeSession(probe.id, session, actor);
+    }
+  }
+
+  private publish(actor: string, node: Node, type: string, summary: string, data: JsonObject): void {
+    this.opts.publish?.({ type, actor, node_id: node.id, summary, data: { node: node.name, ...data } });
+  }
+}

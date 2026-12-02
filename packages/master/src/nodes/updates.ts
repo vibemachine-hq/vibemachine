@@ -3,7 +3,8 @@
  * standing root on nodes). From each heartbeat's `system.updates` (the node's read-only package check, every 6 h) and
  * its agent version, code — never an LLM — keeps one `health` inbox item per node open while something is due: pending
  * OS updates (security first), a reboot the host asks for, an agent older than the master. The owner applies them by
- * hand (the item says how, and names the node's recipe runbook); when nothing is due the item resolves itself. The
+ * hand or has the global controller apply an approved plan (`POST /nodes/:id/update`, task VM-196; the item says how
+ * and names the node's recipe runbook); when nothing is due the item resolves itself. The
  * open item's text follows the latest check without a new notification. Node setting `maintenance.update_check: false`
  * turns the report off for a node.
  */
@@ -65,9 +66,11 @@ export function nodeUpdateReport(
   if (parts.length === 0) return null;
   lines.push(
     '',
-    `VibeMachine only checks (read-only) and reports; it does not change the machine. Its setup is the runbook ` +
-      `\`node-recipe-${node.name}\` when it was provisioned by VibeMachine. Turn this report off with ` +
-      `\`vibem node set ${node.name} --set maintenance.update_check=false\`.`,
+    `VibeMachine only checks (read-only) and reports; it changes the machine only on your approval: ask the global ` +
+      `controller to update it — it proposes the exact commands (\`vibem node update ${node.name}\`), you approve the ` +
+      `card, and they run as root through a probe you start with the bootstrap line (Nodes → Add machine), removed ` +
+      `afterwards. Its setup is the runbook \`node-recipe-${node.name}\` when it was provisioned by VibeMachine. Turn ` +
+      `this report off with \`vibem node set ${node.name} --set maintenance.update_check=false\`.`,
     '',
     'This item resolves itself when nothing is due any more.',
   );

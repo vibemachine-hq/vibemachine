@@ -1,3 +1,4 @@
+import type { NodeUpdatePlans } from '../nodes/update-plan.js';
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { DiagnosticsService, DoctorService } from '../doctor/index.js';
@@ -23,4 +24,15 @@ export function registerDiagnosticsRoutes(
   registerRoute(api, routes.applyFix, deps, ({ body, principal }) => diagnostics.fix(body, actorOf(principal)), {
     validate: ({ body }) => void diagnostics.checkPlan(body),
   });
+}
+
+/** `POST /nodes/:id/update` (task VM-196): an approved update plan run as root through a probe on the node's machine. */
+export function registerNodeUpdateRoute(api: FastifyInstance, deps: RegisterDeps, plans: NodeUpdatePlans): void {
+  registerRoute(
+    api,
+    routes.updateNode,
+    deps,
+    ({ params, body, principal }) => plans.apply(params.id, body, actorOf(principal)),
+    { validate: ({ params, body }) => plans.check(params.id, body) },
+  );
 }

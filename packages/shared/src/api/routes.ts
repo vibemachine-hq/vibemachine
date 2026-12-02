@@ -96,6 +96,8 @@ import {
   DoctorState,
   FixPlanRequest,
   FixPlanResult,
+  NodeUpdatePlanRequest,
+  NodeUpdatePlanResult,
 } from '../schemas/doctor.js';
 import {
   InboxAnswerRequest,
@@ -1389,6 +1391,18 @@ export const routes = defineRoutes({
     destructive: true,
     body: FixPlanRequest,
     response: FixPlanResult,
+  },
+  updateNode: {
+    method: 'POST',
+    path: '/nodes/:id/update',
+    summary:
+      "Apply an update plan as root on a node's machine through a probe there (cordoned meanwhile; the probe is removed afterwards, task VM-196)",
+    tags: ['nodes'],
+    scopes: [O, CG],
+    destructive: true,
+    params: NodeParams,
+    body: NodeUpdatePlanRequest,
+    response: NodeUpdatePlanResult,
   },
 
   // ── Memory ────────────────────────────────────────────────────────────────

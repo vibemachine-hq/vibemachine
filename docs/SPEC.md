@@ -2949,8 +2949,20 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   reboot_required, error?}`. The master keeps one `health` item per node (`node-updates:<id>`) open while OS updates,
   a reboot or an agent older than the master are due (title and text follow later checks without a new notification;
   how to apply, the `node-recipe-<node>` runbook) and resolves it when nothing is due; node setting
-  `maintenance.update_check: false` turns it off. Applying updates stays with the owner; the global controller applying
-  them with the owner's approval is a follow-up.
+  `maintenance.update_check: false` turns it off.
+  *Apply (task VM-196, owner decision 2026-11-30 addition):* the global controller drafts an update plan from the
+  report — `POST /nodes/:id/update {reason, downtime, steps[{title, command, timeout_s}], drain_wait_s}` (`vibem node
+  update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows
+  the commands and the downtime; the step rule of fix plans: a remote-access, disk or kernel/bootloader step is a plan
+  of its own). Root comes only from a provisioning probe on the machine, which the owner starts with the bootstrap
+  line (409 `no_probe` says so); VibeMachine installs no standing root helper. The node is cordoned while the plan runs
+  (no new runs); with runs active the call waits up to `drain_wait_s` (≤ 1800) for them, else 409 `runs_active`
+  (status restored, the approval stays usable). The steps run in a probe session of their own, stopping at the first
+  failure; then the node's read-only update script is re-run through the probe (`updates_after`), the probe uninstalls
+  itself and its record is deleted (its secret stops working) whatever happened, and the node gets its status back.
+  Each command, its exit and the end of its output are node activity (`node.update.step`, `node.update.cordoned`,
+  `node.update.uncordoned`, `node.update.finished` with `node_id`; redacted by the event bus). The node's own check
+  reports the new state at its next run (≤ 6 h); the health item follows it.
   *After the join (task 511):* when the agent finishes `done` and the node joined, the master runs the node smoke test
   (node `ready` with the machine's arch; a throwaway container on the machine's Docker via the probe; GPU and KVM when
   the inventory has them — no provider call), saves the steps' successful scripts as the runbook `node-recipe-<node>`

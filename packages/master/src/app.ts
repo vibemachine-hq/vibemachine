@@ -51,7 +51,7 @@ import Fastify, {
 import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
-import { registerDiagnosticsRoutes, registerDoctorRoutes } from './api/doctor.js';
+import { registerDiagnosticsRoutes, registerDoctorRoutes, registerNodeUpdateRoute } from './api/doctor.js';
 import {
   automationFailures,
   environmentHealthFacts,
@@ -234,6 +234,7 @@ import {
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService, requiredDevices } from './nodes/devices.js';
+import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
@@ -2869,6 +2870,23 @@ export async function buildApp({
             ...(globalController ? { say: (text: string, actor: string) => globalController.say(text, actor) } : {}),
           }),
         );
+        // Node updates on the owner's approval (task VM-196): root only through a probe, removed afterwards.
+        if (probes) {
+          registerNodeUpdateRoute(
+            api,
+            { repos: db.repos },
+            new NodeUpdatePlans({
+              probes,
+              nodes: db.repos.nodes,
+              activeRuns: (nodeId) =>
+                (['queued', 'starting', 'running', 'idle'] as const).flatMap((status) =>
+                  db.repos.runs.list({ node_id: nodeId, status }),
+                ),
+              ...(bus ? { publish: (event) => bus.publish(event) } : {}),
+              now,
+            }),
+          );
+        }
       }
       if (db) {
         // Task 530: the Settings switch's effective state and why each project runs or waits.

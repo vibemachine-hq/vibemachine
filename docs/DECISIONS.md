@@ -1863,3 +1863,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`requirements.devices`); no project-wide device key was added (assumption, nothing in the spec asks for one). A
   narrow race remains: a lock is taken at dispatch, so two starts placed in the same instant may both pass placement;
   the second then fails at dispatch with `device_locked` as before.
+
+- **2026-12-02 — Node updates run through a one-time probe on the owner's approval (task VM-196).** The owner's
+  2026-11-30 addition to VM-37 ("the global controller can apply what is needed, only after the owner approved that
+  concrete plan; no standing root") is built on what exists: the confirmation flow of destructive routes (the card
+  shows the request body — reason, downtime, exact commands) and the provisioning probe (root, session-bound
+  commands, audited). `POST /nodes/:id/update` runs the approved steps in a probe session and then always removes the
+  probe (uninstall script + record deleted, so its secret is dead even when the uninstall could not run, e.g. after a
+  reboot step). Trade-off, as the task foresaw: there is no root path without the owner — each update needs the owner
+  to run the bootstrap line on the machine (Nodes → Add machine), besides approving the plan. That is the price of
+  having no standing root component; adding one stays the owner's call. Cordon/drain (VM-5) is not built yet, so the
+  route cordons the node itself only for the call (status restored in a `finally`, never left cordoned by a refused
+  or failed call) and waits a bounded `drain_wait_s` for active runs instead of a separate drain state. The node
+  reports its new state at its next own check (≤ 6 h); the call's answer carries the re-read `updates_after` at once.
+  Steps and outputs are node activity events (not appended to the `node-recipe-<node>` runbook: a recipe is the setup
+  to re-apply, not a log).

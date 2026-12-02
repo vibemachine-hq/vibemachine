@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Timestamp, Ulid } from './common.js';
 import { ProbeCommand, ProbeExecResult } from './probe.js';
 import { ProvisionDanger } from './provision-session.js';
+import { NodeOsUpdates } from './node.js';
 import { named } from './registry.js';
 
 export const DOCTOR_STATUSES = ['ok', 'warn', 'fail'] as const;
@@ -178,3 +179,51 @@ export const FixPlanResult = named(
   }),
 );
 export type FixPlanResult = z.infer<typeof FixPlanResult>;
+
+/** Longest wait for a node's active runs to end before an update plan (`drain_wait_s`). */
+export const NODE_UPDATE_MAX_DRAIN_S = 1800;
+
+/**
+ * `POST /nodes/:id/update` (task VM-196): an update plan for a node's machine — exact commands, why, the expected
+ * downtime — run as root through a probe on the machine, inside a session of its own; the probe is removed afterwards,
+ * so no root access from the master stays on the machine. Destructive for controllers: the owner approves exactly this
+ * plan (409 `confirmation_required`; the inbox card shows the body). The same step rule as a fix plan: a step that
+ * changes remote access, disks or the kernel/bootloader must be the plan's only step.
+ */
+export const NodeUpdatePlanRequest = named(
+  'NodeUpdatePlanRequest',
+  z
+    .object({
+      /** What is updated and why (from the node's update report). */
+      reason: z.string().min(1).max(4000),
+      /** Expected downtime as the owner should read it (`none`, `~2 min, Docker restarts`, `reboot, ~3 min`). */
+      downtime: z.string().min(1).max(200),
+      steps: z.array(FixStep).min(1).max(FIX_PLAN_MAX_STEPS),
+      /**
+       * With runs active on the node: cordon it and wait up to this long for them to end (0 = refuse at once with
+       * 409 `runs_active`). The node is cordoned while the plan runs and gets its status back afterwards.
+       */
+      drain_wait_s: z.int().min(0).max(NODE_UPDATE_MAX_DRAIN_S).default(0),
+    })
+    .strict(),
+);
+export type NodeUpdatePlanRequest = z.input<typeof NodeUpdatePlanRequest>;
+
+export const NodeUpdatePlanResult = named(
+  'NodeUpdatePlanResult',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    probe_id: Ulid,
+    probe_name: z.string(),
+    ok: z.boolean(),
+    steps: z.array(FixStepResult),
+    /** Whether the node was cordoned for the plan (it had runs or was ready; its status is back now). */
+    cordoned: z.boolean(),
+    /** The probe was removed after the plan: nothing on the machine accepts root commands from the master. */
+    probe_removed: z.boolean(),
+    /** Pending OS updates read through the probe after the plan (null when the read failed). */
+    updates_after: NodeOsUpdates.nullable(),
+  }),
+);
+export type NodeUpdatePlanResult = z.infer<typeof NodeUpdatePlanResult>;
