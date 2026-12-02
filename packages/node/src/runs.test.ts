@@ -749,7 +749,18 @@ describe('RunExecutor', () => {
       },
     };
     const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
-    const ex = new RunExecutor({ ...opts, runImages });
+    const resolved: string[] = [];
+    // The provider install runs after the image is resolved (VM-298 owner check: it used vibemachine-run:latest).
+    const installs: string[] = [];
+    const ex = new RunExecutor({
+      ...opts,
+      runImages,
+      onImageResolved: (image) => resolved.push(image),
+      ensureProvider: () => {
+        installs.push(resolved.at(-1) ?? 'none');
+        return Promise.resolve(null);
+      },
+    });
     ex.attach(channel);
     const startOnce = async (extra: Record<string, unknown>) => {
       reports = [];
@@ -762,6 +773,8 @@ describe('RunExecutor', () => {
     // No registry: the node's own image, and the run log says why.
     let spec = await startOnce({ master_image: 'vibemachine-run:prod-abc' });
     expect(spec.image).toBe('vibemachine-run:dev');
+    // A fallback with a warning is not what helper containers should use (VM-314).
+    expect(resolved).toEqual([]);
     const warn = steps.find((x) => x.step === 'container' && x.state === 'warn');
     expect(warn?.detail).toMatch(
       /^this node has no vibemachine-run:prod-abc \(the master's run image\) and no container registry is configured; running this node's vibemachine-run:dev instead/,
@@ -782,6 +795,8 @@ describe('RunExecutor', () => {
       extraSecrets = {};
     }
     expect(spec.image).toBe('vibemachine-run:prod-abc');
+    expect(resolved).toEqual(['vibemachine-run:prod-abc']);
+    expect(installs).toEqual(['none', 'vibemachine-run:prod-abc']);
     expect(calls).toEqual([
       'pull registry.example.com/team/vibemachine-run:prod-abc auth',
       'tag registry.example.com/team/vibemachine-run:prod-abc vibemachine-run:prod-abc',

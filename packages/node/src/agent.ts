@@ -853,6 +853,7 @@ export class NodeAgent {
     if (!host || !this.opts.trustRegistry) return;
     try {
       await this.opts.trustRegistry(host);
+      line?.(`registry ${host}: Docker trusts the master's CA (certs.d)`);
     } catch (err) {
       const text = `registry ${host}: could not install the master's CA into Docker's certs.d: ${(err as Error).message}`;
       this.opts.log?.(text);

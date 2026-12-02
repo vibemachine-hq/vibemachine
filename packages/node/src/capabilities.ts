@@ -7,6 +7,7 @@
 import { dockerCliRegistry, runRegistryTest } from './registry-test.js';
 import { dockerCliImageBuild, runImageBuild } from './image-build.js';
 import { registryTrust } from './registry-trust.js';
+import { RunImageState } from './run-image-state.js';
 import { HostSetups } from './host/setup.js';
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
@@ -197,6 +198,8 @@ export interface NodeCapabilitiesInput {
   log?: (msg: string) => void;
   /** The master's CA the node pinned: with it the node trusts the master's built-in registry (task VM-292). */
   masterCa?: string;
+  /** The run image helper containers use (task VM-314); created over the data dir when omitted. */
+  runImageState?: RunImageState;
   /** The node's own container (hostname inside Docker), null for a native install; detected when omitted. */
   selfContainer?: string | null;
 }
@@ -249,6 +252,14 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     ...(input.log ? { log: input.log } : {}),
   });
+  // The image helper containers start on: the one runs last resolved, else the node's own (task VM-314).
+  const runImageState =
+    input.runImageState ??
+    new RunImageState(
+      input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+      join(input.dataDir.path('runtime'), 'run-image'),
+      input.log,
+    );
   const runs = new RunExecutor({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(120_000) }),
     ...(hostRuntime
@@ -259,9 +270,10 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
     adapters: { claude: new ClaudeCodeAdapter(), codex: new CodexAdapter() },
-    image: input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+    image: runImageState.own,
     // The master's run image when this node has it or can pull it (task VM-298); real Docker only.
     ...(input.runtime === undefined ? { runImages: engine(60_000) } : {}),
+    onImageResolved: (image) => runImageState.resolved(image),
     // Test knob (task 360 e2e): interactive sessions go idle after this many ms instead of their idle_minutes.
     ...(Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) > 0
       ? { interactiveIdleMs: Number(input.env.VIBEM_INTERACTIVE_IDLE_MS) }
@@ -289,7 +301,6 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       attach: (projectId) => (browsers instanceof BrowserManager ? browsers.attach(projectId) : Promise.resolve(null)),
     },
   });
-  const runImage = input.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE;
   const nodeUser = process.getuid && process.getgid ? `${process.getuid()}:${process.getgid()}` : undefined;
   // Cheapest models for the one-word calls (conformance, limits refresh): node env overrides.
   const cheapModels = {
@@ -307,7 +318,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     input.conformanceRunner ??
     containerConformanceRunner({
       runtime: probeRuntime(),
-      image: runImage,
+      get image() {
+        return runImageState.current();
+      },
       dataDir: input.dataDir,
       locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
       ...(nodeUser ? { user: nodeUser } : {}),
@@ -317,7 +330,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   // Limits refresh (task 541): the same kind of call with one account, for its provider-reported windows.
   const probeOpts: AccountProbeOptions = {
     runtime: probeRuntime(),
-    image: runImage,
+    get image() {
+      return runImageState.current();
+    },
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
     ...(nodeUser ? { user: nodeUser } : {}),
@@ -332,7 +347,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       input.toolInstaller ??
       containerToolInstaller({
         runtime: new DockerRuntime({ engine: engine(15 * 60_000) }),
-        image: runImage,
+        get image() {
+          return runImageState.current();
+        },
         ...(process.getuid && process.getgid ? { user: `${process.getuid()}:${process.getgid()}` } : {}),
         ...(input.nodeId ? { nodeId: input.nodeId } : {}),
       }),
@@ -344,14 +361,18 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(LOGIN_TIMEOUT_MS + 60_000) }),
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
-    image: runImage,
+    get image() {
+      return runImageState.current();
+    },
     ...(nodeUser ? { user: nodeUser } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
   const setupToken = new SetupTokenLogins({
     runtime: input.runtime ?? new DockerRuntime({ engine: engine(SETUP_TOKEN_TTL_MS + 60_000) }),
     dataDir: input.dataDir,
-    image: runImage,
+    get image() {
+      return runImageState.current();
+    },
     ...(nodeUser ? { user: nodeUser } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
@@ -361,7 +382,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       input.nixRunner ??
       containerNixRunner({
         runtime: new DockerRuntime({ engine: engine(60 * 60_000) }),
-        image: runImage,
+        get image() {
+          return runImageState.current();
+        },
         storeDir: input.dataDir.path('nix'),
         ...(nodeUser ? { user: nodeUser } : {}),
         ...(input.nodeId ? { nodeId: input.nodeId } : {}),
@@ -373,7 +396,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     input.browsers ??
     new BrowserManager({
       runtime: input.runtime ?? new DockerRuntime({ engine: engine(60_000) }),
-      image: runImage,
+      get image() {
+        return runImageState.current();
+      },
       dataDir: input.dataDir,
       ensureTool: (name) => tools.ensureCurrent(name),
       resolve: tunnelResolver,
@@ -437,7 +462,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           trustRegistry: registryTrust({
             engine: engine(60_000),
             ca: input.masterCa,
-            image: runImage,
+            get image() {
+              return runImageState.current();
+            },
             // The node's own image runs the helper: a fresh machine has no run image yet (VM-451).
             selfContainer: input.selfContainer !== undefined ? input.selfContainer : ownContainer(),
             ...(input.log ? { log: input.log } : {}),
@@ -457,7 +484,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ((server) =>
         checkOnNode(server, input.dataDir, {
           runtime: new DockerRuntime({ engine: engine(60_000) }),
-          image: runImage,
+          get image() {
+            return runImageState.current();
+          },
           timeoutMs: 60_000,
         })),
     mcpInstall: (server) =>

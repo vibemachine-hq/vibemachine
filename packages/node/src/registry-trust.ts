@@ -4,7 +4,9 @@
  * daemon.json change, no restart. The node already pins that CA for its master connection; when `welcome` names the
  * registry (`registry_ca_host`), it writes the CA there. The node usually runs in a container (or as an unprivileged
  * user) and cannot write the host's `/etc/docker` itself, so a short helper container with the directory bind-mounted
- * does it (root inside, no network, 32 MB, removed afterwards). Done once per host per process.
+ * does it (root inside, no network, 32 MB, removed afterwards). It runs at every connect and before every registry
+ * operation that names the registry (VM-451: a per-process cache missed a removed certs.d directory); the script
+ * leaves an unchanged `ca.crt` alone.
  *
  * VM-451: the helper runs the node's own image (the container it runs in, by id), not the run image a freshly joined
  * machine does not have yet; only a native install falls back to the run image. The master also names the registry in
@@ -54,7 +56,6 @@ export function untrustedHint(out: string, registry: string): string {
 }
 
 export function registryTrust(opts: RegistryTrustOptions): (host: string) => Promise<void> {
-  const done = new Set<string>();
   /** The node container's image id, else the configured image. */
   const helperImage = async (): Promise<string> => {
     if (!opts.selfContainer) return opts.image;
@@ -65,14 +66,12 @@ export function registryTrust(opts: RegistryTrustOptions): (host: string) => Pro
   };
   return async (host) => {
     if (!HOST_RE.test(host) || host.includes('..')) throw new Error(`not a registry host: ${host.slice(0, 100)}`);
-    if (done.has(host)) return;
     try {
       await install(host);
     } catch (err) {
       const where = `${opts.certsDir ?? DOCKER_CERTS_DIR}/${host}/ca.crt`;
       throw new Error(`${(err as Error).message}; save the master's CA as ${where} by hand`, { cause: err });
     }
-    done.add(host);
     opts.log?.(`registry ${host}: Docker trusts the master's CA (certs.d)`);
   };
 

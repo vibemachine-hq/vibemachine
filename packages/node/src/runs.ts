@@ -192,6 +192,8 @@ export interface RunExecutorOptions {
   image: string;
   /** The node's Docker images, to run the master's run image (task VM-298); absent = always {@link image}. */
   runImages?: RunImageSource;
+  /** A run resolved its image without a warning (task VM-314): helper containers use it from then on. */
+  onImageResolved?: (image: string) => void;
   /** Master URL as the run reaches it (`VIBEM_API`). */
   masterUrl: string;
   /**
@@ -815,6 +817,7 @@ export class RunExecutor {
     });
     if (r.detail) report('container', r.state, { detail: r.detail, ms: this.now() - started });
     if (r.state === 'warn') this.opts.log?.(`run ${run.id}: ${r.detail}`);
+    else this.opts.onImageResolved?.(r.image);
     return r.image;
   }
 
@@ -1957,6 +1960,10 @@ export class RunExecutor {
         if (added?.text) prompt = `${prompt.trimEnd()}\n\n${added.text}\n`;
         if (added?.sections.length) contextSections = added.sections;
       }
+      // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
+      // else the node's own with a warning. Resolved before the tool installs: they start helper containers on the
+      // image runs resolved (VM-314), and a fresh node has no `vibemachine-run:latest` of its own.
+      const image = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
       // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
       // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
       begin('tools');
@@ -2130,14 +2137,11 @@ export class RunExecutor {
         exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
         return;
       }
-      // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
-      // else the node's own with a warning.
       // GPUs (task VM-272): the host runtime cannot pass them; the master refuses such runs, an older master may not.
       const gpus = runGpus(run.devices);
       if (entry.host && gpus.length) {
         throw new Error('the host runtime has no GPU passthrough: run GPU work with runtime docker');
       }
-      const image = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
       const stamps = this.versionStamps(run.provider, session.tools[run.provider], image);
       const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
       // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.

@@ -11,6 +11,7 @@ import { collectSystemInfo } from './system-info.js';
 import { containerUpdateRunner, hostUpdateRunner, UpdateChecker } from './updates.js';
 import { DockerRuntime } from './docker/runtime.js';
 import { RUN_BASE_IMAGE } from './images.js';
+import { RunImageState } from './run-image-state.js';
 import { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
 import { NodeAgent, pinnedWebSocketFactory, type NodeAgentOptions, type WebSocketFactory } from './agent.js';
 import type { DockerActionHandler } from './docker/actions.js';
@@ -221,12 +222,17 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     // Pending OS updates of the host (task VM-37): read-only, every 6 h; a containerised node reads the host through a
     // read-only mount in a throwaway container.
     const containerised = existsSync('/.dockerenv') || existsSync('/run/.containerenv');
+    // The image helper containers start on: the one runs last resolved, else the node's own (task VM-314).
+    const runImageState = new RunImageState(
+      io.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+      join(dataDir.path('runtime'), 'run-image'),
+      (msg) => io.err(`${new Date().toISOString()} ${msg}`),
+    );
     const updates = new UpdateChecker({
       containerised,
       onHost: hostUpdateRunner(),
-      inContainer: containerUpdateRunner(
-        new DockerRuntime({ engine: new DockerEngine({ timeoutMs: 180_000 }) }),
-        io.env.VIBEM_RUN_IMAGE?.trim() || RUN_BASE_IMAGE,
+      inContainer: containerUpdateRunner(new DockerRuntime({ engine: new DockerEngine({ timeoutMs: 180_000 }) }), () =>
+        runImageState.current(),
       ),
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
     });
@@ -255,6 +261,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...replay,
       dataDir,
       runPeaks,
+      runImageState,
       env: io.env,
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       masterUrl: runMasterUrl(cfg),

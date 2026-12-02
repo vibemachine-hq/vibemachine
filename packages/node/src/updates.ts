@@ -160,21 +160,33 @@ function unavailable(at: string, error: string): NodeOsUpdates {
  */
 export function containerUpdateRunner(
   runtime: Pick<Runtime, 'start'>,
-  image: string,
+  /** The run image, or how to get the current one (task VM-314: the image runs last resolved). */
+  image: string | (() => string),
   timeoutMs = 120_000,
 ): (script: string) => Promise<string> {
   return async (script) => {
-    const handle = await runtime.start({
-      runId: `updates-${Date.now().toString(36)}`,
-      image,
-      argv: ['sh', '-c', script, 'sh', '/host'],
-      env: {},
-      cwd: '/',
-      mounts: [{ source: '/', target: '/host', readonly: true }],
-      limits: { memoryMb: 128, cpus: 0.5, pids: 64 },
-      labels: { 'vibem.kind': 'job' },
-      network: 'none',
-    });
+    const ref = typeof image === 'function' ? image() : image;
+    const handle = await runtime
+      .start({
+        runId: `updates-${Date.now().toString(36)}`,
+        image: ref,
+        argv: ['sh', '-c', script, 'sh', '/host'],
+        env: {},
+        cwd: '/',
+        mounts: [{ source: '/', target: '/host', readonly: true }],
+        limits: { memoryMb: 128, cpus: 0.5, pids: 64 },
+        labels: { 'vibem.kind': 'job' },
+        network: 'none',
+      })
+      .catch((err: Error) => {
+        // A fresh node has no run image of its own (VM-314): the first run pulls the master's, the check then uses it.
+        if (/no such image/i.test(err.message)) {
+          throw new Error(`the run image ${ref} is not on this node yet (the first run pulls the master's)`, {
+            cause: err,
+          });
+        }
+        throw err;
+      });
     const timer = setTimeout(() => void handle.stop(0).catch(() => undefined), timeoutMs);
     try {
       const lines: string[] = [];

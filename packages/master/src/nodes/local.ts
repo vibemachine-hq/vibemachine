@@ -147,6 +147,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     masterUrl: opts.url,
     nodeId: joined.node.id,
     ...(opts.masterCa ? { masterCa: opts.masterCa } : {}),
+    // Capability logs (CA install, run image, …) reach the master log too (VM-451: they were silent).
+    ...(opts.log ? { log: (msg: string) => opts.log?.(`local node: ${msg}`) } : {}),
     ...(opts.inventory ? { inventory: opts.inventory } : {}),
     ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
     ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),

@@ -18,7 +18,7 @@ function fakeEngine(exit = 0, self: { Image?: string } | null = null) {
 }
 
 describe('registryTrust (VM-292)', () => {
-  it('writes the CA into certs.d/<host> through a helper container, once per host, and removes the helper', async () => {
+  it('writes the CA into certs.d/<host> through a helper container each time (VM-451: no cache), and removes the helper', async () => {
     const { engine, calls } = fakeEngine();
     const trust = registryTrust({
       engine,
@@ -27,12 +27,14 @@ describe('registryTrust (VM-292)', () => {
     });
     await trust('10.0.1.5:3100');
     await trust('10.0.1.5:3100');
-    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    const once = [
       'POST /containers/create',
       'POST /containers/c1/start',
       'POST /containers/c1/wait',
       'DELETE /containers/c1?force=1',
-    ]);
+    ];
+    // Again on the second call: a removed certs.d directory comes back (the script keeps an unchanged file).
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([...once, ...once]);
     const body = calls[0]!.body as {
       Cmd: string[];
       Env: string[];
