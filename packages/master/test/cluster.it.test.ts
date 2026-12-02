@@ -3,7 +3,7 @@
 // this tree's build, network, label). Skipped unless VIBEM_IT_CLUSTER=1. Node containers are memory-capped, labelled
 // and removed by the script's EXIT trap (and here after each test).
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -45,10 +45,41 @@ function vibem(...args: string[]): string {
   });
 }
 
+/**
+ * The foreign-arch node (VM-198): a plain `<arch>` Node image (no VibeMachine image of that arch) with the base image's
+ * /app/master and this tree's overlay copied in; on an arm64 host it runs under QEMU user emulation.
+ */
+const FOREIGN = env.VIBEM_IT_CLUSTER_FOREIGN_ARCH ?? '';
+const foreignNode = {
+  platform: `linux/${FOREIGN}`,
+  image: env.VIBEM_IT_CLUSTER_FOREIGN_IMAGE ?? '',
+  overlay: env.VIBEM_IT_CLUSTER_FOREIGN_OVERLAY ?? '',
+};
+
 /** A node container from the base image with this tree's build copied over it (create → cp → start). */
-function startNode(n: string, join: { token: string; ca: string }): string {
+function startNode(
+  n: string,
+  join: { token: string; ca: string },
+  foreign?: { platform: string; image: string; overlay: string },
+): string {
   const name = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-${n}${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
   const master = `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100`;
+  // The foreign node has no tini and none of the VibeMachine image's ENV; QEMU and an unwarmed JIT need more memory.
+  const mem = foreign ? '384m' : '256m';
+  const extra = foreign
+    ? [
+        '--platform',
+        foreign.platform,
+        '--user',
+        'node',
+        '--entrypoint',
+        '/usr/local/bin/vibem-entrypoint',
+        '-e',
+        'NODE_ENV=production',
+        '-e',
+        'VIBEM_DATA_DIR=/data',
+      ]
+    : [];
   const id = execFileSync(
     'docker',
     [
@@ -60,11 +91,12 @@ function startNode(n: string, join: { token: string; ca: string }): string {
       '--label',
       env.VIBEM_IT_CLUSTER_LABEL!,
       '--memory',
-      '256m',
+      mem,
       '--memory-swap',
-      '256m',
+      mem,
       '--pids-limit',
       '256',
+      ...extra,
       '-e',
       'VIBEM_ROLE=node',
       '-e',
@@ -87,12 +119,16 @@ function startNode(n: string, join: { token: string; ca: string }): string {
       'VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl',
       '-e',
       'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=20000',
-      env.VIBEM_IT_CLUSTER_IMAGE!,
+      foreign ? foreign.image : env.VIBEM_IT_CLUSTER_IMAGE!,
     ],
     { encoding: 'utf8' },
   ).trim();
   started.push(name);
-  execFileSync('docker', ['cp', '-', `${id}:/`], { input: readFileSync(env.VIBEM_IT_CLUSTER_OVERLAY!) });
+  // -a: keep the tar's owners (the foreign tree is the node user's, uid 1000, so it can write /data).
+  execFileSync('docker', ['cp', ...(foreign ? ['-a'] : []), '-', `${id}:/`], {
+    input: readFileSync(foreign ? foreign.overlay : env.VIBEM_IT_CLUSTER_OVERLAY!),
+    maxBuffer: 1 << 30,
+  });
   execFileSync('docker', ['start', id], { stdio: 'ignore' });
   return name;
 }
@@ -302,6 +338,107 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
       });
       expect(ended.status, ended.reason ?? '').toBe('succeeded');
+    },
+  );
+
+  it.skipIf(!FOREIGN)(
+    `foreign arch: a ${FOREIGN || 'foreign'} node joins with the CA pin, shows its arch and finishes a replayed run (VM-198)`,
+    { timeout: 900_000 },
+    async () => {
+      const t0 = Date.now();
+      const nodeName = `it-${FOREIGN}`;
+      const created = await api<Created>('POST', '/nodes/tokens', { name: `it-node-${FOREIGN}` });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      expect(vibem('node', 'token', 'ls')).toContain(`it-node-${FOREIGN}`);
+      const container = startNode(
+        FOREIGN,
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        foreignNode,
+      );
+      // Emulated: the join and the first hello take longer.
+      const node = await until(
+        async () => {
+          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+          const n = r.body.items.find((i) => i.name === nodeName);
+          return n?.status === 'ready' ? n : undefined;
+        },
+        () => logs(container),
+        480_000,
+      );
+      const joined = Date.now();
+      expect(node.arch).toBe(FOREIGN);
+      const row = vibem('node', 'ls')
+        .split('\n')
+        .find((l) => l.includes(nodeName));
+      expect(row).toMatch(new RegExp(`\\b${FOREIGN}\\b`));
+      // The used join token is gone from the list.
+      expect(vibem('node', 'token', 'ls')).not.toContain(`it-node-${FOREIGN}`);
+
+      // A project of its own, so the scenario does not depend on the tests above (it runs alone with -t foreign).
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Foreign', key_prefix: 'FOR' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/foreign.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const accounts = await api<{ items: { name: string }[] }>('GET', '/accounts');
+      if (!accounts.body.items?.some((a) => a.name === 'codex-replay')) {
+        const account = await api('POST', '/accounts', {
+          provider: 'codex',
+          name: 'codex-replay',
+          kind: 'api_key',
+          credential: 'replay-not-a-real-key',
+        });
+        expect(account.status, JSON.stringify(account.body)).toBe(201);
+      }
+      const run = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        node: nodeName,
+      });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      expect(run.body.node_id).toBe(node.id);
+      const ended = await until(
+        async () => {
+          const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${run.body.id}`)).body;
+          return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+        },
+        () => logs(container),
+        480_000,
+      );
+      // Ended by the agent (the replayed session exits 0), not by placement, image or runtime errors.
+      expect(ended.status, ended.reason ?? '').toBe('succeeded');
+      const log = await api<{ text?: string }>('GET', `/runs/${run.body.id}/log?format=text`);
+      const logText = JSON.stringify(log.body);
+      expect(logText).toContain(`to node ${nodeName}`);
+      const transcript = await api(`GET`, `/runs/${run.body.id}/transcript`);
+      // No join or API token in what the run and the node print.
+      const nodeLog = execFileSync('sh', ['-c', `docker logs ${container} 2>&1`], { encoding: 'utf8' });
+      for (const text of [logText, JSON.stringify(transcript.body), nodeLog]) {
+        expect(text).not.toMatch(/vbm_[A-Za-z0-9_-]{8,}/);
+        expect(text).not.toContain(created.body.secret);
+      }
+      // Cost on this host (documented in docs/INSTALL-NODE.md): the node container's peak memory and the times.
+      let peak = 'n/a';
+      try {
+        const bytes = execFileSync('docker', ['exec', container, 'cat', '/sys/fs/cgroup/memory.peak'], {
+          encoding: 'utf8',
+        }).trim();
+        peak = `${Math.round(Number(bytes) / 2 ** 20)} MB`;
+      } catch {
+        // cgroup v1 or an older kernel: no memory.peak.
+      }
+      const report =
+        `foreign node ${FOREIGN}: ready after ${Math.round((joined - t0) / 1000)} s, run done after ` +
+        `${Math.round((Date.now() - joined) / 1000)} s, container memory peak ${peak}\n`;
+      // The script prints it after the suite (vitest hides the output of passing tests).
+      if (env.VIBEM_IT_CLUSTER_REPORT) appendFileSync(env.VIBEM_IT_CLUSTER_REPORT, report);
     },
   );
 

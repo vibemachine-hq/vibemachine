@@ -1837,3 +1837,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   The Gitea regular-mode degraded note now says runs fetch through the proxy and only the Gitea MCP server is missing
   (VM-238), instead of dropping the line, so Settings › Git still names what regular mode lacks.
 
+- **2026-12-02 — amd64 node test under QEMU on the arm64 host (task VM-198, owner decision 2026-11-30).** QEMU user
+  emulation of amd64 is allowed for **tests** of amd64 nodes only (`CLAUDE.md` rule 4 exception); production, run and
+  node images stay natively built per architecture. The scenario lives in `scripts/cluster-it.sh`
+  (`VIBEM_IT_FOREIGN_ARCH=amd64`) and, like the cluster test, runs only for node work, never in the default gate. No
+  image is built (the VM-181 "build from master sources" path was dropped 2026-12-01; real amd64 nodes pull theirs
+  from the registry, VM-207/VM-269): the node role is pure JS, so the amd64 node is a plain amd64
+  `node:22-bookworm-slim` container with `vibemachine:dev`'s `/app/master` and this tree's overlay `docker cp`'d in
+  before it starts — inside runs the proxy forces the classic builder, which cannot do multi-step foreign-platform
+  builds, and refuses `docker commit`/`rmi`. Emulation is probed through Docker, not `/proc/sys/fs/binfmt_misc`
+  (empty in run containers); the owner registers binfmt once on the host (`qemu-user-binfmt`), runs never do. Found on
+  the way: nodes report Node's `os.arch()` (`x64` on amd64), so amd64 nodes were stored as `x64` and a provisioning
+  smoke test compared `x64` with the probe's `amd64`; the master now normalizes the join/hello arch to `amd64`/`arm64`
+  (`normalArch`), and a node that joined earlier is corrected at its next hello.

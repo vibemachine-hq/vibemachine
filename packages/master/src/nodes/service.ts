@@ -98,6 +98,7 @@ import type { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { TunnelClient } from './tunnel.js';
+import { normalArch } from './node-image.js';
 import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
 import { withEnv, withMount, withoutEnv, withoutMount } from './mounts.js';
@@ -1613,9 +1614,10 @@ export class NodeService {
       if (existing) {
         for (const t of this.repos.apiTokens.list({ scope: `node:${existing.id}` })) this.repos.apiTokens.delete(t.id);
         node =
-          this.repos.nodes.update(existing.id, { arch: hello.arch, vibem_version: hello.vibem_version }) ?? existing;
+          this.repos.nodes.update(existing.id, { arch: normalArch(hello.arch), vibem_version: hello.vibem_version }) ??
+          existing;
       } else {
-        node = this.repos.nodes.create({ name, arch: hello.arch, vibem_version: hello.vibem_version });
+        node = this.repos.nodes.create({ name, arch: normalArch(hello.arch), vibem_version: hello.vibem_version });
       }
       const token = this.opts.tokens.create({ name: `node ${name}`, scope: `node:${node.id}` });
       return { node, token: token.secret, rejoined: existing !== undefined };
@@ -1842,7 +1844,8 @@ export class NodeService {
     conn.deployTargetsRefused = hello.capabilities?.deploy_targets_refused ?? [];
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
-    if (hello.arch !== node.arch) patch.arch = hello.arch;
+    // Nodes report Node's `os.arch()` (`x64`); the master keeps the Docker/release name (`amd64`, VM-198).
+    if (normalArch(hello.arch) !== node.arch) patch.arch = normalArch(hello.arch);
     if (node.status === 'unreachable') patch.status = 'ready';
     const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
     if (patch.status) this.publish('node.status', updated, `node ${node.name} is back`);

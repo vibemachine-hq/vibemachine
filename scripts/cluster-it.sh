@@ -16,8 +16,20 @@
 # VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl, task VM-266): each session replays a recorded Codex
 # transcript from packages/agent-adapters/test/fixtures in an empty workspace — no provider CLI, no limits spent.
 #
+# Foreign-arch scenario (task VM-198): VIBEM_IT_FOREIGN_ARCH=amd64 (or arm64) adds a node of that architecture
+# (vibem-test-cluster-node-<arch>, 384 MB) that joins with the CA pin and takes a replayed run. On an arm64 host it runs
+# under QEMU user emulation — allowed for these tests only (CLAUDE.md rule 4, DECISIONS.md 2026-12-02); the owner
+# registers it once on the host (qemu-user-binfmt), runs never do. No image is built: the node role is pure JS, so the
+# node is a plain <arch> ${VIBEM_IT_FOREIGN_BASE:-node:22-bookworm-slim} container with the base image's /app/master
+# (its master-only native modules are never loaded) and this tree's overlay copied in before it starts. The <arch>
+# base image is pulled once and kept for later runs. Emulation is probed through Docker (`uname -m` in that image;
+# /proc/sys/fs/binfmt_misc is empty inside run containers); without it, or without the containerd image store when a
+# pull of a foreign platform would replace the native tag, the scenario is skipped with a message and the rest runs.
+#
 #   scripts/cluster-it.sh                  # build, start, test, tear down
 #   VIBEM_IT_CLUSTER_NO_BUILD=1 scripts/cluster-it.sh   # reuse the current dist/ dirs
+#   VIBEM_IT_FOREIGN_ARCH=amd64 scripts/cluster-it.sh   # plus the amd64 node (QEMU on an arm64 host)
+#   VIBEM_IT_CLUSTER_FILTER=foreign …      # only the tests whose name matches (vitest -t)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=it-docker.sh
@@ -39,6 +51,8 @@ net="vibem-test-cluster${suffix}"
 master="vibem-test-cluster-master${suffix}"
 prefix="vibem-test-cluster-node"
 work=""
+foreign="${VIBEM_IT_FOREIGN_ARCH:-}"
+foreign_base="${VIBEM_IT_FOREIGN_BASE:-node:22-bookworm-slim}"
 
 cleanup() {
   local ids
@@ -51,6 +65,47 @@ cleanup() {
 trap cleanup EXIT
 cleanup
 work="$(mktemp -d)"
+
+# Preflight of the foreign-arch scenario: prints why it is skipped and clears $foreign, or leaves it set.
+foreign_skip() {
+  echo "cluster-it: SKIP foreign-arch scenario (${foreign}): $*" >&2
+  foreign=""
+}
+foreign_probe() {
+  timeout 120 docker run --rm --pull never --platform "linux/${foreign}" --memory 64m --network none \
+    --entrypoint uname "$foreign_base" -m 2>&1 || true
+}
+if [ -n "$foreign" ]; then
+  case "$foreign" in
+    amd64) want=x86_64 ;;
+    arm64) want=aarch64 ;;
+    *) echo "VIBEM_IT_FOREIGN_ARCH must be amd64 or arm64 (got '${foreign}')" >&2; exit 2 ;;
+  esac
+  avail_mb="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)"
+  echo "cluster-it: foreign-arch ${foreign}: ${avail_mb} MB available; disk: $(df -h / | awk 'NR == 2 { print $4 " free of " $2 }')" >&2
+  if [ "${avail_mb:-0}" -lt 1536 ]; then
+    foreign_skip "only ${avail_mb} MB memory available (needs 1536 MB beside the cluster)"
+  elif [ "$(df -Pk / | awk 'NR == 2 { print $4 }')" -lt 2097152 ]; then
+    foreign_skip "less than 2 GB free on /"
+  fi
+fi
+if [ -n "$foreign" ]; then
+  out="$(foreign_probe)"
+  if [ "$out" != "$want" ]; then
+    native="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
+    if [ "$native" != "$want" ] && ! docker info --format '{{.DriverStatus}}' 2>/dev/null | grep -q containerd.snapshotter; then
+      # The classic image store keeps one platform per tag: a pull would replace the host's native image.
+      foreign_skip "${foreign_base} for linux/${foreign} is not cached and Docker does not use the containerd image store (a pull would replace the host's native tag); point VIBEM_IT_FOREIGN_BASE at a linux/${foreign} Node 22 image under a tag of its own"
+    else
+      echo "cluster-it: pulling ${foreign_base} for linux/${foreign} (once; kept for later runs)" >&2
+      timeout 900 docker pull -q --platform "linux/${foreign}" "$foreign_base" >/dev/null || true
+      out="$(foreign_probe)"
+    fi
+  fi
+  if [ -n "$foreign" ] && [ "$out" != "$want" ]; then
+    foreign_skip "no ${foreign} emulation through Docker (uname -m in ${foreign_base} for linux/${foreign} gave: ${out:-nothing}). On an arm64 Debian host the owner enables it once: sudo apt install qemu-user-binfmt (CONTRIBUTING.md, "amd64 node test under QEMU")"
+  fi
+fi
 
 if [ "${VIBEM_IT_CLUSTER_NO_BUILD:-}" != 1 ]; then pnpm build >/dev/null; fi
 
@@ -69,6 +124,18 @@ mkdir -p "$work/root/app/test-fixtures"
 cp packages/agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl "$work/root/app/test-fixtures/codex.jsonl"
 chmod 755 "$work/root/usr/local/bin/vibem-entrypoint"
 tar -C "$work/root" -cf "$work/overlay.tar" .
+
+# The foreign node's tree: the base image's /app/master (pure JS for the node role) under this tree's overlay, owned by
+# the image's node user (uid 1000), plus its /data.
+if [ -n "$foreign" ]; then
+  mkdir -p "$work/foreign/app" "$work/foreign/data"
+  cid="$(docker create --memory 64m "$image")"
+  docker cp "$cid:/app/master" - | tar -C "$work/foreign/app" -xf -
+  docker rm -f "$cid" >/dev/null
+  tar -C "$work/foreign" -xf "$work/overlay.tar"
+  tar -C "$work/foreign" --owner=1000 --group=1000 --numeric-owner -cf "$work/foreign.tar" .
+  rm -rf "$work/foreign"
+fi
 
 docker network create "$net" >/dev/null
 publish=()
@@ -99,4 +166,8 @@ VIBEM_IT_CLUSTER=1 VIBEM_IT_CLUSTER_URL="$url" VIBEM_IT_CLUSTER_TOKEN="$token" \
   VIBEM_IT_CLUSTER_MASTER="$master" VIBEM_IT_CLUSTER_NET="$net" VIBEM_IT_CLUSTER_IMAGE="$image" \
   VIBEM_IT_CLUSTER_OVERLAY="$work/overlay.tar" VIBEM_IT_CLUSTER_LABEL="it.cluster=vibem${suffix}" \
   VIBEM_IT_CLUSTER_NODE_PREFIX="$prefix" VIBEM_IT_CLUSTER_SUFFIX="$suffix" \
-  pnpm vitest run packages/master/test/cluster.it.test.ts
+  VIBEM_IT_CLUSTER_FOREIGN_ARCH="$foreign" VIBEM_IT_CLUSTER_FOREIGN_IMAGE="$foreign_base" \
+  VIBEM_IT_CLUSTER_FOREIGN_OVERLAY="${foreign:+$work/foreign.tar}" VIBEM_IT_CLUSTER_REPORT="$work/report.txt" \
+  pnpm vitest run packages/master/test/cluster.it.test.ts ${VIBEM_IT_CLUSTER_FILTER:+-t "$VIBEM_IT_CLUSTER_FILTER"}
+if [ -s "$work/report.txt" ]; then sed 's/^/cluster-it: /' "$work/report.txt"; fi
+echo "cluster-it: done in ${SECONDS} s" >&2

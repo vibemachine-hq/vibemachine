@@ -387,11 +387,13 @@ describe('provisioning sessions (task 509)', () => {
     const joinRes = await api(
       'POST',
       '/nodes/join',
-      { token: secret!, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' } },
+      // A real node sends Node's os.arch() (`x64`); the master keeps `amd64`, as the probe reports it (VM-198).
+      { token: secret!, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'x64' } },
       '',
     );
     expect(joinRes.status, JSON.stringify(joinRes.body)).toBe(201);
-    const joined = joinRes.body as { node: { id: string } };
+    const joined = joinRes.body as { node: { id: string; arch: string } };
+    expect(joined.node.arch).toBe('amd64');
     const linked = (await api('GET', path)).body as ProvisionSession;
     expect(linked).toMatchObject({ node_name: 'gpu-box', node_id: joined.node.id });
     // The name is taken now.
