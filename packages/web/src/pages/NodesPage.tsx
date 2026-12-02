@@ -1513,7 +1513,7 @@ function GpusCard({ node }: { node: Node }) {
                   disabled={patch.isPending}
                   onChange={(share) => patch.mutate({ d, body: { share } })}
                 />
-                <div className="w-[150px] max-md:w-full" title="VRAM in use (last heartbeat)">
+                <div className="w-[200px] max-md:w-full" title="VRAM in use (last heartbeat)">
                   <div className="relative h-2 overflow-hidden rounded bg-s3">
                     {vramPct !== null ? (
                       <span
@@ -1522,7 +1522,7 @@ function GpusCard({ node }: { node: Node }) {
                       />
                     ) : null}
                   </div>
-                  <span className="font-mono text-[11px] text-tx2">
+                  <span className="block truncate font-mono text-[11px] text-tx2">
                     {gpuUsageText(use)?.replace(/^in use /, '') ??
                       (vramTotal ? `— / ${mb(vramTotal)} VRAM` : 'no usage reported')}
                   </span>
@@ -1531,7 +1531,7 @@ function GpusCard({ node }: { node: Node }) {
                   {holders.length ? (
                     holders.map((id) => <span key={id} className="block truncate">{`run ${id.slice(-8)}`}</span>)
                   ) : (
-                    <span className="text-tx3">{d.expose ? 'free' : 'not exposed'}</span>
+                    <span className="text-tx3">{blocker ? 'no run' : 'free'}</span>
                   )}
                 </div>
               </li>
