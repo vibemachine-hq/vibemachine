@@ -84,7 +84,8 @@ export class NodeLogService {
 
   /**
    * The node's NDJSON follow stream as redacted, level-filtered NDJSON `NodeLogLine`s; malformed lines are dropped.
-   * Destroying the result destroys the node stream (which stops the follow on the node).
+   * Destroying the result destroys the node stream (which stops the follow on the node); a failing node stream (the
+   * node disconnected) ends the result.
    */
   redactStream(source: Readable, level?: NodeLogLevel): Readable {
     let rest = '';
@@ -99,7 +100,8 @@ export class NodeLogService {
       },
       flush: (cb) => cb(null, this.cleanLine(rest, level)),
     });
-    source.on('error', (err) => out.destroy(err));
+    // The node went away (or stopped the follow): the response ends cleanly with what was relayed.
+    source.on('error', () => out.end());
     out.on('close', () => source.destroy());
     return source.pipe(out);
   }
