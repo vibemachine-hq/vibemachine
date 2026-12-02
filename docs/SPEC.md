@@ -645,8 +645,16 @@ smoke the job sends `node.update_finish {ok: true}` and the node removes it; aft
 node starts a restore helper (its current image, same limits) that renames the new container `<name>-failed`, stops
 it, gives the old one its name back and starts it — kept only if it stays up 20 s, else the new one comes back — and
 the job waits for the node's hello and reports "the old container was restored (<build>)". Nodes advertise it with
-`hello.capabilities.update_finish`; a node whose old helper removed the old container answers `nothing`. A tiny run
-in the smoke is not part of it yet.
+`hello.capabilities.update_finish`; a node whose old helper removed the old container answers `nothing`. *Hello run
+and the failure log (VM-468):* the smoke also starts a tiny run without a provider — master → node `node.smoke_run
+{image?}` (nodes with `hello.capabilities.smoke_run`): `echo hello` through the node's run runtime in a one-off
+container of the master's run image (no network, 64 MB, 32 pids, removed afterwards; in the test-only replay mode the
+replay runtime) — check `hello run`, failed on a non-zero exit, a missing `hello`, a timeout (60 s) or a start error;
+skipped on a node that had no Docker before the update or has no such capability. On `{ok: false}` the node reads the
+last 40 lines of its own (the failed) container's Docker log, token shapes redacted, before the restore helper takes it
+away and returns them as `log_tail`; the job log and the failure item ("Last lines of the failed container's log")
+carry them. A node that sends none falls back to the node log the master stored since it came back (§17.42), and an
+update whose node does not come back shows the node log stored since the swap began.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what

@@ -97,6 +97,8 @@ export const NodeHelloInfo = named(
         in_process: z.boolean().optional(),
         /** The node answers `node.update_finish` (task VM-465). */
         update_finish: z.boolean().optional(),
+        /** The node answers `node.smoke_run` (task VM-468): the update smoke's tiny hello run. */
+        smoke_run: z.boolean().optional(),
         /**
          * Entries of `deploy-targets.json` the node refused, with why (VM-257): shown on the node page and in the
          * error of a deployment whose target no node has. `*` = the whole file.
@@ -456,6 +458,8 @@ export type NodeSelfUpdateMessage = z.infer<typeof NodeSelfUpdateMessage>;
  * smoke passed: the node removes its old container (`<name>-old`); else it starts a helper that stops this container
  * and restores the old one. Answered by `command.result` with `NodeUpdateFinishResult`.
  */
+/** Lines of the failed container's log a `node.update_finish` with `ok: false` sends back (task VM-468). */
+export const NODE_UPDATE_LOG_TAIL = 40;
 export const NodeUpdateFinishMessage = z.object({
   type: z.literal('node.update_finish'),
   request_id: z.string().min(1).max(64),
@@ -467,8 +471,39 @@ export const NodeUpdateFinishResult = z.object({
   action: z.enum(['removed_old', 'restoring', 'nothing']),
   container: z.string(),
   detail: z.string(),
+  /**
+   * With `ok: false` (task VM-468, additive): the last lines of this (failed) container's own Docker log, read before
+   * the restore helper takes it away; the update job puts them into its failure item. Absent = not read.
+   */
+  log_tail: z.array(z.string().max(2000)).max(NODE_UPDATE_LOG_TAIL).optional(),
 });
 export type NodeUpdateFinishResult = z.infer<typeof NodeUpdateFinishResult>;
+
+/**
+ * Master → node (task VM-468; nodes with `hello.capabilities.smoke_run`): the node update smoke's tiny run without a
+ * provider. The node starts `echo hello` through its run runtime — a one-off container of `image` (the master's run
+ * image; absent = the node's own) with no network, 64 MB and no capabilities, removed afterwards; in the test-only
+ * replay mode the replay runtime — and answers `command.result` with a {@link NodeSmokeRunResult}.
+ */
+export const NodeSmokeRunMessage = z.object({
+  type: z.literal('node.smoke_run'),
+  request_id: z.string().min(1).max(64),
+  image: z.string().min(1).max(300).optional(),
+});
+export type NodeSmokeRunMessage = z.infer<typeof NodeSmokeRunMessage>;
+export const NodeSmokeRunResult = z.object({
+  /** It started, exited 0 and (outside the replay mode) printed `hello`. */
+  ok: z.boolean(),
+  /** The runtime it ran with (`docker`, `replay`). */
+  runtime: z.string(),
+  image: z.string().nullable(),
+  exit_code: z.int().nullable(),
+  /** The last output lines. */
+  output: z.array(z.string().max(2000)).max(20),
+  duration_ms: z.int().min(0),
+  error: z.string().nullable(),
+});
+export type NodeSmokeRunResult = z.infer<typeof NodeSmokeRunResult>;
 
 /**
  * The update offer (task VM-448): the tiny, versioned channel that reaches a node whatever its protocol. When the owner
@@ -1795,6 +1830,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRemoveMessage,
   NodeSelfUpdateMessage,
   NodeUpdateFinishMessage,
+  NodeSmokeRunMessage,
   NodeHostInspectMessage,
   NodeExecMessage,
   NodeExecCancelMessage,

@@ -1,7 +1,7 @@
 // Manual node update (task VM-448): the offer logic and the node.update job with a real in-memory database and a fake
 // node channel (no Docker, no registry).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PROTOCOL_VERSION, type Job, type Node } from '@vibem/shared';
+import { PROTOCOL_VERSION, type Job, type Node, type NodeSmokeRunResult } from '@vibem/shared';
 import type { MasterDatabase } from '../db/index.js';
 import type { HttpError } from '../errors.js';
 import type { JobContext, JobService } from '../jobs/service.js';
@@ -119,6 +119,20 @@ describe('NodeUpdates job', () => {
   let onSelfUpdate: () => void;
   let finishes: boolean[];
   let onFinish: (ok: boolean) => void;
+  let logTail: string[] | undefined;
+  let smokeRuns: (string | null)[];
+  let canSmoke: boolean;
+  let smokeResult: () => NodeSmokeRunResult;
+  const hello = (over: Partial<NodeSmokeRunResult> = {}): NodeSmokeRunResult => ({
+    ok: true,
+    runtime: 'docker',
+    image: RUN_LOCAL,
+    exit_code: 0,
+    output: ['hello'],
+    duration_ms: 800,
+    error: null,
+    ...over,
+  });
 
   const deps = (): NodeUpdatesDeps => ({
     repos: mdb.repos,
@@ -150,7 +164,17 @@ describe('NodeUpdates job', () => {
         onFinish(ok);
         return ok
           ? { action: 'removed_old' as const, container: 'vibem-node', detail: 'removed vibem-node-old' }
-          : { action: 'restoring' as const, container: 'vibem-node', detail: 'helper restores vibem-node-old' };
+          : {
+              action: 'restoring' as const,
+              container: 'vibem-node',
+              detail: 'helper restores vibem-node-old',
+              ...(logTail ? { log_tail: logTail } : {}),
+            };
+      },
+      canSmokeRun: () => canSmoke && conn !== null,
+      smokeRun: async (_id, image) => {
+        smokeRuns.push(image);
+        return smokeResult();
       },
       inventory: (id) =>
         ({
@@ -227,6 +251,10 @@ describe('NodeUpdates job', () => {
     inventoryImages = [];
     finishes = [];
     onFinish = () => undefined;
+    logTail = undefined;
+    smokeRuns = [];
+    canSmoke = true;
+    smokeResult = () => hello();
     // The node comes back on the new build shortly after the helper started.
     onSelfUpdate = () => {
       clock += 5;
@@ -267,7 +295,13 @@ describe('NodeUpdates job', () => {
       ['build', true],
       ['docker', true],
       ['run image', true],
+      ['hello run', true],
     ]);
+    // The tiny hello run (VM-468) used the master's run image.
+    expect(smokeRuns).toEqual([RUN_LOCAL]);
+    expect((result.smoke as { name: string; detail: string }[]).at(-1)?.detail).toBe(
+      `docker ${RUN_LOCAL}: exit 0 in 0.8 s`,
+    );
     expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
     const audit = events.find((e) => e.type === 'node.update');
     expect(audit?.data).toMatchObject({ result: 'updated', images: { node: IMAGE, run: RUN } });
@@ -377,6 +411,88 @@ describe('NodeUpdates job', () => {
     expect(c.lines.join('\n')).toContain('restoring the old container: helper restores vibem-node-old');
     expect(mdb.repos.inbox.list({})[0]?.title).toBe('Update of deck failed');
     expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
+  });
+
+  it("fails the smoke on a failed hello run, restores, and puts the failed container's log into the item (VM-468)", async () => {
+    builtNodeImage();
+    smokeResult = () => hello({ ok: false, exit_code: 127, output: ['sh: echo: not found'], error: 'exit 127' });
+    logTail = ['2026-12-02T10:00:00Z state connected', 'boom: ```weird``` line'];
+    onFinish = (ok) => {
+      if (!ok) conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock + 1, secure: true, inProcess: false };
+    };
+    const updates = new NodeUpdates(deps());
+    const c = ctx({ node_id: node.id });
+    await expect(updates.runner()(c)).rejects.toThrow(
+      /smoke failed: hello run \(docker vibemachine-run:prod-bbbb: exit 127 — output: sh: echo: not found\); the old container was restored/,
+    );
+    expect(finishes).toEqual([false]);
+    const item = mdb.repos.inbox.list({})[0]!;
+    expect(item.title).toBe('Update of deck failed');
+    expect(item.context).toContain('- FAILED hello run: docker vibemachine-run:prod-bbbb: exit 127');
+    expect(item.context).toContain(
+      "Last lines of the failed container's log:\n```\n2026-12-02T10:00:00Z state connected\nboom: '''weird''' line\n```",
+    );
+    // The job log has them too.
+    expect(c.lines).toContain('  2026-12-02T10:00:00Z state connected');
+  });
+
+  it('falls back to the node log the master stored when the node sends no log of its own (VM-468)', async () => {
+    builtNodeImage();
+    smokeResult = () => hello({ ok: false, output: [], error: 'it did not print hello' });
+    onFinish = () => (step = 60_000); // the old container does not come back either
+    mdb.repos.nodeLogs.append(
+      node.id,
+      'boot-new',
+      [{ seq: 1, at: '2026-12-02T10:00:00.000Z', level: 'error', text: 'docker: permission denied' }],
+      '2026-12-02T10:00:01.000Z',
+    );
+    const updates = new NodeUpdates(deps());
+    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/hello run .*it did not print hello/);
+    expect(mdb.repos.inbox.list({})[0]?.context).toContain(
+      "Last lines of the updated node's log:\n```\ndocker: permission denied\n```",
+    );
+  });
+
+  it("puts the node's log since the swap into the item when the node does not come back (VM-468)", async () => {
+    builtNodeImage();
+    onSelfUpdate = () => {
+      step = 60_000;
+      mdb.repos.nodeLogs.append(
+        node.id,
+        'boot-new',
+        [{ seq: 1, at: '2026-12-02T10:00:00.000Z', level: 'error', text: 'cannot read /data/node.json' }],
+        '2026-12-02T10:00:01.000Z',
+      );
+    };
+    const updates = new NodeUpdates(deps());
+    await expect(updates.runner()(ctx({ node_id: node.id, force: true }))).rejects.toThrow(/was not back on/);
+    expect(smokeRuns).toEqual([]);
+    expect(mdb.repos.inbox.list({})[0]?.context).toContain(
+      "The node's log since the update began:\n```\ncannot read /data/node.json\n```",
+    );
+  });
+
+  it('skips the hello run on a node that had no Docker before, or that cannot start one', async () => {
+    builtNodeImage();
+    mdb.repos.nodes.update(node.id, { last_heartbeat: { docker_ok: false } as never });
+    smokeResult = () => hello({ ok: false, error: 'the hello run did not start: connect ENOENT' });
+    const updates = new NodeUpdates(deps());
+    const result = (await updates.runner()(ctx({ node_id: node.id }))) as {
+      smoke: { name: string; ok: boolean; detail: string }[];
+    };
+    expect(result.smoke.find((c) => c.name === 'hello run')).toMatchObject({
+      ok: true,
+      detail: expect.stringMatching(/^skipped: no Docker before the update/),
+    });
+    // A replay node (test mode) passes it without Docker.
+    conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock, secure: true, inProcess: false };
+    smokeResult = () => hello({ runtime: 'replay', image: null, output: ['{"type":"result"}'] });
+    const replayed = (await updates.runner()(ctx({ node_id: node.id }))) as typeof result;
+    expect(replayed.smoke.find((c) => c.name === 'hello run')?.detail).toBe('replay: exit 0 in 0.8 s');
+    canSmoke = false;
+    conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock, secure: true, inProcess: false };
+    const older = (await updates.runner()(ctx({ node_id: node.id }))) as typeof result;
+    expect(older.smoke.find((c) => c.name === 'hello run')).toMatchObject({ ok: true, detail: /^skipped/ });
   });
 
   it('refuses to send registry credentials over plain ws://', async () => {

@@ -12,12 +12,14 @@
  * image's own defaults (PATH, NODE_ENV, entrypoint) apply. A native install has nothing to swap: `unsupported`.
  */
 import type { NodeSelfUpdateMessage, NodeSelfUpdateResult, NodeUpdateFinishResult } from '@vibem/shared';
-import { VIBEM_LABELS } from '@vibem/shared';
+import { NODE_UPDATE_LOG_TAIL, Redactor, VIBEM_LABELS } from '@vibem/shared';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 
 export interface SelfUpdateDocker {
   json<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T>;
   imagePull(ref: string, auth?: string): Promise<void>;
+  /** A container's stdout+stderr, decoded (`tail` = the last lines only); the failure item's log (task VM-468). */
+  logs?(id: string, opts: { tail?: number; tty?: boolean }): Promise<string>;
 }
 
 export interface SelfUpdateOptions {
@@ -348,6 +350,9 @@ export class SelfUpdater {
     if (!socketSource) {
       throw new SelfUpdateError('no_socket', 'the node container has no Docker socket mount to restore with');
     }
+    // The restore helper renames this container to `<name>-failed` and removes it once the old one is back: its last
+    // log lines go to the master now, for the failure item (task VM-468).
+    const logTail = await this.logTail(self);
     const helper = `vibem-node-restore-${self.Id.slice(0, 12).toLowerCase()}`;
     await this.startHelper(helper, self.Config?.Image ?? self.Image ?? '', socketSource, [
       'VIBEM_MODE=rollback',
@@ -357,7 +362,33 @@ export class SelfUpdater {
       `VIBEM_SETTLE_MS=${this.opts.settleMs ?? 20_000}`,
     ]);
     this.opts.log?.(`self-update: smoke failed; helper ${helper} restores ${aside}`);
-    return { action: 'restoring', container: name, detail: `helper ${helper} restores ${aside}` };
+    return {
+      action: 'restoring',
+      container: name,
+      detail: `helper ${helper} restores ${aside}`,
+      ...(logTail ? { log_tail: logTail } : {}),
+    };
+  }
+
+  /** The last lines of this container's Docker log (null when unreadable); best effort. */
+  private async logTail(self: SelfInspect): Promise<string[] | null> {
+    const docker = this.opts.docker;
+    if (!docker.logs) return null;
+    try {
+      const text = await docker.logs(self.Id, { tail: NODE_UPDATE_LOG_TAIL, tty: self.Config?.Tty === true });
+      // Token shapes never leave the node (the node log does the same, task VM-470).
+      const redactor = new Redactor();
+      return redactor
+        .redactString(text)
+        .split('\n')
+        .map((l) => l.replace(/\r$/, ''))
+        .filter((l) => l.trim())
+        .slice(-NODE_UPDATE_LOG_TAIL)
+        .map((l) => l.slice(0, 2000));
+    } catch (err) {
+      this.opts.log?.(`self-update: could not read this container's log: ${err instanceof Error ? err.message : err}`);
+      return null;
+    }
   }
 
   /** A short-lived helper container: Docker socket only, no network, no capabilities, 64 MB, auto-removed. */

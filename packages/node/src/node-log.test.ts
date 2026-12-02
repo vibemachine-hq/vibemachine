@@ -130,9 +130,7 @@ describe('node log on the node channel (protocol 36)', () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(beats().at(-1)!.log).toEqual({
       boot: 'boot-1',
-      lines: [
-        { seq: 2, at: '2026-12-02T10:00:05.000Z', level: 'error', text: 'image pull failed: no space left' },
-      ],
+      lines: [{ seq: 2, at: '2026-12-02T10:00:05.000Z', level: 'error', text: 'image pull failed: no space left' }],
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(beats().at(-1)).not.toHaveProperty('log');

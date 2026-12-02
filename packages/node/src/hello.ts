@@ -24,6 +24,8 @@ export function nodeHello(
       providers: [...PROVIDERS],
       // It answers `node.update_finish` (task VM-465): an update job keeps its old container until the smoke passed.
       update_finish: true,
+      // It answers `node.smoke_run` (task VM-468): the update smoke's tiny hello run.
+      smoke_run: true,
       ...(deployTargets.length ? { deploy_targets: deployTargets } : {}),
       ...(refused.length
         ? {
