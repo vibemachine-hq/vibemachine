@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
-import { AlertTriangle, CalendarClock, FlaskConical, GitBranch, PauseCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, FlaskConical, GitBranch, Palette, PauseCircle } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 
@@ -91,7 +91,11 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
         data-testid="project-side-line"
         data-mode={slot.mode}
       >
-        <FlaskConical size={13} className="shrink-0" aria-hidden="true" />
+        {slot.mode === 'design' ? (
+          <Palette size={13} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <FlaskConical size={13} className="shrink-0" aria-hidden="true" />
+        )}
         <span className="min-w-0 break-words">
           <span className={slot.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>
             {`${slot.mode[0]!.toUpperCase()}${slot.mode.slice(1)} · ${STATE_LABEL[slot.state].toLowerCase()}:`}

@@ -6902,6 +6902,73 @@ test('settings: review-queue gate switch next to the test threshold, default on 
   await check(page, w, info, 'settings-review-gate');
 });
 
+test('design side mode: settings rows that save, the design prompt per project with revert, runs list, task screenshots (VM-522)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type Doc = { version: number; data: { modes?: { design?: { effort?: string } } } };
+  const global = async () => (await (await page.request.get(`${base()}/api/v1/config`)).json()) as Doc;
+  const project = async () =>
+    (await (await page.request.get(`${base()}/api/v1/projects/shop/config`)).json()) as Doc & {
+      data: { prompt_builder?: { design?: { extra?: string | null } } };
+    };
+  // Settings: provider, model and effort of design runs, saved from the row.
+  await page.goto(`${base()}/settings?setting=modes.design.provider`);
+  await settle(page);
+  for (const key of ['modes.design.provider', 'modes.design.model', 'modes.design.effort']) {
+    await expect(page.locator(`[data-setting="${key}"]`)).toBeVisible();
+  }
+  const effort = page.locator('[data-setting="modes.design.effort"]');
+  await expect(effort).toContainText('design runs');
+  await effort.locator('select').selectOption('medium');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(async () => (await global()).data.modes?.design?.effort).toBe('medium');
+  await check(page, w, info, 'settings-design-effort');
+  {
+    const cur = await global();
+    const r = await page.request.patch(`${base()}/api/v1/config`, {
+      data: { modes: { design: { effort: null } } },
+      headers: { 'if-match': `"${cur.version}"` },
+    });
+    expect(r.ok(), 'reset modes.design.effort').toBe(true);
+  }
+  // The project's prompt builder: design runs only, saved as a project override, then reverted.
+  const before = await project();
+  await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+  await settle(page);
+  await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'design' }).click();
+  await expect(page.getByText('# Design run').first()).toBeVisible();
+  await page.getByLabel('Additional instructions: design runs only').fill('Use the shop palette.');
+  await page.getByRole('button', { name: 'Save new version' }).click();
+  await expect.poll(async () => (await project()).data.prompt_builder?.design?.extra).toBe('Use the shop palette.');
+  await expect(page.getByText('Use the shop palette.').first()).toBeVisible();
+  await check(page, w, info, 'prompts-design-project');
+  const versions = page.getByRole('list', { name: 'Prompt builder versions' });
+  await versions.getByRole('button', { name: 'Revert' }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
+  await expect
+    .poll(async () => (await project()).data.prompt_builder?.design?.extra ?? null)
+    .toBe(before.data.prompt_builder?.design?.extra ?? null);
+  // Runs list: design is a mode of the select; the seeded design run of Sync Music shows.
+  await page.goto(`${base()}/projects/sync-music/runs`);
+  await settle(page);
+  await page.getByLabel('Mode').selectOption('design');
+  await expect(page).toHaveURL(/mode=design/);
+  await settle(page);
+  // A table row on the desktop, a card on the phone.
+  await expect(page.getByRole('link', { name: /^design run / }).first()).toBeVisible();
+  await check(page, w, info, 'runs-design-filter');
+  // The design task shows the run's screenshots in its drawer.
+  const tasks = await api<{ items: { key: string; title: string }[] }>(page, '/projects/sync-music/tasks?limit=200');
+  const design = tasks.items.find((t) => t.title === 'Design the playlist export page')!;
+  await page.goto(`${base()}/projects/sync-music/board?task=${design.key}&type=design`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'View playlist-export-1280.png' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'View playlist-export-390.png' })).toBeVisible();
+  await page.getByRole('button', { name: 'View playlist-export-1280.png' }).scrollIntoViewIfNeeded();
+  await check(page, w, info, 'task-design-screenshots');
+});
+
 test('prompt builder: merge runs take every pending branch — Merge tasks per run, plan-first steps (VM-327)', async ({
   page,
 }, info) => {

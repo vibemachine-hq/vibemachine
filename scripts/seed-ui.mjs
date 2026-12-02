@@ -1403,6 +1403,33 @@ runLog(setupFailed.id, 12, [
   ],
 ]);
 
+// A design run (VM-521/522; last, so the other tasks keep their keys): a design task in review with the run's screenshots of its mockup at 1280 and 390 px.
+const designTask = r.tasks.create({
+  project_id: music.id,
+  title: 'Design the playlist export page',
+  type: 'design',
+  status: 'review',
+  priority: 2,
+});
+const designRun = run(music, 'design', 'succeeded', 200, designTask, 26_000);
+for (const [name, w, h, cards] of [
+  ['playlist-export-1280.png', 640, 400, 3],
+  ['playlist-export-390.png', 195, 422, 4],
+]) {
+  await artifacts.upload({
+    runId: designRun.id,
+    name,
+    kind: 'screenshot',
+    mime: 'image/png',
+    tasks: [designTask.id],
+    data: (async function* () {
+      yield new Uint8Array(png(w, h, [236, 226, 246], cards));
+    })(),
+    grant: { kind: 'owner' },
+    actor: `run:${designRun.id}`,
+  });
+}
+
 // Runs with a transcript point at it, as ingestion would have done (transcript search backfill and retention, VM-9).
 for (const run of r.runs.list()) {
   if (transcripts.lastSeq(run.id) > 0) r.runs.update(run.id, { transcript_ref: transcripts.ref(run.id) });
