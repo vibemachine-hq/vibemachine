@@ -1858,3 +1858,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the owner wants it later, an API proxy is a new task. `scripts/gitea-it.sh` now covers a non-admin user end to end:
   the run clones its repo through the proxy with the node's session git config, a push through the proxy and another
   repo of the same user are refused, and the token is dead after the run ends.
+- **2026-12-02 — `allow_all` part B: owner-only routes and actions, with a never-list (task VM-290).** Implements the
+  owner's 2026-12-01 request (VM-264): while `controllers.allow_all` is on for a controller, owner-only API routes and
+  owner-only actions answer it as they would the owner. Decisions made: (1) a project controller stays confined to its
+  project — owner-only routes only for calls targeting it, so a project-level switch cannot reach global objects (nodes,
+  known hosts, global schedules); the global controller gets everything not on the never-list. (2) The never-list is
+  by route tag where a whole area is credentials or the owner's own surface (auth, tokens, secrets, accounts,
+  terminals, browsers, push, preferences) plus single operations: the danger switches, wiping node accounts,
+  provisioning and join tokens (root on new machines — not partly opened), and the owner's conversation with sessions
+  (take over/release, controller/chat messages, run input): a controller must not speak as the owner. Node
+  full-access settings stay owner-only like `host_root_setup` (decision 67). (3) Destructive calls keep the owner
+  confirmation unless `allow_approvals` is on too — the owner opts into both. (4) Opened inline checks keep the
+  controller as the actor (history, events, `provider_access` decided by a separate `trusted` flag), and every call
+  the switch allowed is audited as `controller.allow_all` with the operation. (5) Under the switch the vibem MCP tool
+  list of a controller includes the opened tools, so they are callable by name. Routes outside the registry
+  (WebSockets, git proxy, `/metrics`) are not opened.

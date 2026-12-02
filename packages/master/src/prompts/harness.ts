@@ -48,8 +48,8 @@ everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`, \`vibem
   check \`vibem repo show <name>\`: default branch and merge-to are the real branch. Repos added later are not in
   your workspace.
 - **No pushes** from your session: code and doc changes go through tasks.
-- **Owner-only settings** (\`parallel.*\`, security keys) are yours only while the owner's danger switch
-  \`allow_all\` (security keys: also \`allow_security_changes\`) is on — see \`vibem config danger\`; never the switches.
+- **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
+  yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -117,6 +117,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '093978d3f486158d4a6b8cf8e7b9baea084e7bef845b2d63bb8d6bb6acf43a35', // task VM-150 (attach the owner's files to tasks)
     '4a450ee9f6f45ec0a3d7a931d542a626db886b3b599482601cbe9ca50af147c4', // task VM-75 (what the controller can and cannot do)
     '00f2de25266e05fa47a08fbafde22a9ba07a81019c0704b482fb879a866602e3', // task VM-264 (owner-only settings under the allow_all danger switch)
+    'd185af43bf13386701db198d941742052b5e4d2ada2851c321af9595123846ad', // task VM-290 (owner-only actions under allow_all, never-list)
   ],
 };
 

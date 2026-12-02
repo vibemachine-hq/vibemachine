@@ -89,6 +89,15 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   runs once, within 24 h of the approval, and the item is resolved. Otherwise: open → 409 `confirmation_pending`;
   rejected/closed → 403 `confirmation_rejected`; another call or controller, already used, expired → 409
   `confirmation_invalid`. A failed confirmed call leaves the approval unused. Owners never need it.
+  Exception: a controller with both `controllers.allow_all` and `controllers.allow_approvals` on skips it (VM-290).
+- `controllers.allow_all` (SPEC §10 "Allow everything", task VM-290): while the owner's switch is on for a controller
+  (its project's effective config; the global config for `controller:global`), owner-only routes (scope **O**) answer
+  that controller as they would the owner — a project controller only for calls that target its own project (others
+  403 as before) — and the opened inline owner checks pass. Never opened: routes tagged auth, tokens, secrets,
+  accounts, terminals, browsers, push, preferences; `POST /config/danger`; `POST /nodes/:id/wipe-accounts`;
+  provisioning and join tokens; the owner's session conversation (take over/release, controller/chat say, refresh,
+  compact, run input). Run/node/join tokens never. Each such call emits event `controller.allow_all` (`data {switch,
+  what, operation?, target_project?}`).
 - Guards (SPEC §17.19): every authenticated request takes a token from its credential's bucket
   (`guards.rate.{run,controller,owner}`: `per_minute` refill, `burst` size) → **429 `rate_limited`** with
   `Retry-After`. Run tokens also count per run: every request (`api_calls`), task creates (incl. bulk create ops),
