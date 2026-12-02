@@ -1,4 +1,5 @@
 // UI audit re-verification pass (VM-350, run 01M8TDH4). Not product code: a research tool kept in git.
+/* global document, window, getComputedStyle, innerHeight, innerWidth -- browser code in page.evaluate callbacks */
 //
 //   node docs/research/ui-audit-2026-12/verify.mjs <base-url> <password> <out-dir> <check> [<check> …]
 //

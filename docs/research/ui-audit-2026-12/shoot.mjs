@@ -1,4 +1,5 @@
 // UI audit screenshot pass (VM-350). Not product code: a research tool kept in git so a killed run does not lose it.
+/* global document, window, getComputedStyle -- browser code in page.evaluate callbacks */
 //
 //   node docs/research/ui-audit-2026-12/shoot.mjs <base-url> <password> <out-dir> <light|dark> <d|p|wide> [filter]
 //
