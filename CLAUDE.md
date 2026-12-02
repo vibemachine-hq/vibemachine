@@ -63,7 +63,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `VIBEM_IT_FOREIGN_ARCH=amd64` (task VM-198) adds an amd64 node (`…-node-amd64`, 384 MB): a plain amd64
   `node:22-bookworm-slim` with `vibemachine:dev`'s `/app/master` and this tree's overlay copied in (no image build;
   the base is pulled once and kept) joins with the CA pin, shows arch `amd64` and finishes a replayed run. On the arm64
-  host it runs under QEMU (rule 4's test-only exception; the owner's one-time binfmt setup is in `CONTRIBUTING.md`);
+  host it runs under QEMU (rule 4's test-only allowance; the owner's one-time binfmt setup is in `CONTRIBUTING.md`; `scripts/qemu-check.sh` probes it);
   emulation is probed through Docker and the scenario skipped with a message when it is missing — and when emulated on
   a kernel without 4 KiB pages (the Pi 5 default: V8 aborts under qemu-user).
   `VIBEM_IT_CLUSTER_FILTER=foreign` runs only that test. Same rule: only for node work.
@@ -98,10 +98,11 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
    read for ideas. Dependencies must be permissive (MIT/Apache-2.0/BSD/ISC/0BSD); the licence check in the gate
    enforces it. Copied third-party snippets (permissive only) are attributed in `THIRD_PARTY.md`.
 4. **Host limits.** Every container you start has a memory limit; tear test stacks down; builds with `-j2`;
-   `df -h /` before big image builds/downloads. Images are built natively per architecture (no QEMU emulation of a
-   foreign architecture). Only exception (owner decision 2026-11-30): **tests** of amd64 nodes may run an amd64
-   container under QEMU on the arm64 host (`VIBEM_IT_FOREIGN_ARCH=amd64 scripts/cluster-it.sh`); production, run and
-   node images stay native, and runs never register binfmt or start privileged containers themselves.
+   `df -h /` before big image builds/downloads. Images are built natively per architecture. Owner decision
+   2026-12-02: **tests** (unit/integration/e2e/IT, in runs too) may run foreign-architecture containers
+   (`--platform linux/amd64|arm64`) under QEMU when the node has binfmt registered (check: `scripts/qemu-check.sh
+   <platform>`; ITs skip with a clear message when it is missing); production, run and node images are still built
+   and run natively, and runs never register binfmt or start privileged containers themselves.
 5. **Provider usage costs the owner's limits.** Tests use the fake provider / recorded fixtures. Real Claude/Codex
    smoke runs inside containers: only when a task's acceptance requires it, small prompt, low effort, at most a few
    per session. Never bake credentials into images, git, logs or fixtures. Credentials live in the node data dir

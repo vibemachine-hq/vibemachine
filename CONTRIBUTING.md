@@ -33,6 +33,13 @@
     `public-tree: allow` on its line.
 - Project rules for agents (ports, names, host limits): `CLAUDE.md`.
 
+### Foreign-architecture tests under QEMU (tasks VM-198, VM-508)
+Tests may run containers of the other architecture under QEMU user emulation (`CLAUDE.md` rule 4) — both directions: an
+arm64 host runs `linux/amd64`, an amd64 host (e.g. a Steam Deck-class machine) needs the same package for `linux/arm64`.
+Check which platforms run: `scripts/qemu-check.sh linux/amd64` / `scripts/qemu-check.sh linux/arm64` (prints `ok …` or
+`no …: reason`; equivalent to `docker run --rm --platform <p> --memory 64m node:22-bookworm-slim uname -m`).
+Setup is the same for both: `sudo apt install qemu-user-binfmt` (registers `qemu-x86_64` and `qemu-aarch64`).
+
 ### amd64 node test under QEMU (task VM-198)
 `VIBEM_IT_FOREIGN_ARCH=amd64 scripts/cluster-it.sh` adds an amd64 node to the cluster test. On an amd64 host it runs
 natively; on an arm64 host (the reference dev board) it runs under QEMU user emulation — allowed for these tests only

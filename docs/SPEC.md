@@ -481,6 +481,8 @@ thread (messages), created_by, created_at
   with the steps, options `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
   (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
   `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
+  An owner check is for what Docker (incl. foreign architectures under QEMU) cannot verify: physical devices/GPU, the owner's
+  devices/browser/push, a real separate machine over the real network, owner-only credentials, host-only scripts.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.

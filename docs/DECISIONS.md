@@ -2194,3 +2194,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   open `node`/info items get their options and Resolve in the inbox row. The reported "policy says notify while the
   config says auto" was not a lookup bug (the global `tools.policy` resolves correctly): those items kept the text of
   the policy at the time they were raised and nothing re-checked them after the policy changed.
+
+- **2026-12-02 — Tests may run foreign-architecture containers under QEMU; owner checks only for what Docker cannot verify (task VM-508, owner decision).**
+  Rule 4 of `CLAUDE.md` widens the VM-198 exception: tests (unit/integration/e2e/IT, also in runs) may run
+  `--platform linux/amd64|arm64` containers under QEMU when the node has binfmt registered. Production, run and node
+  images are still built and run natively; runs never register binfmt or start privileged containers. `scripts/qemu-check.sh
+  <platform>` reports whether a platform runs on the Docker host. Runs verify in Docker first and file an owner check
+  only for what it cannot show.
