@@ -1342,7 +1342,9 @@ event's `data.placement`.
 - Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the
   chosen node (vault-backed accounts count as logged in everywhere; a `limited` account whose `limited_until` has
   passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
-  → `limited` until the reported reset (default +1 h when unknown), spend/credits → `exhausted`, a login failure
+  → `limited` until the reported reset (default +1 h when unknown) — it goes back to `ok` (event `account.state`
+  `limited → ok`) once `limited_until` has passed (checked on every account read and selection) or when a run of the
+  account ends with a successful `result` (task VM-452) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - Switching: when a run hits a limit, the account becomes `limited_until`; the next run picks the next account

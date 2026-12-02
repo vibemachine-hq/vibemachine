@@ -4,6 +4,7 @@ import type { Account, UsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { shownState } from '../ui/limits.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
 import {
@@ -150,6 +151,27 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>fallback</);
     expect(html).toContain('dev → codex');
     expect(html).toContain('up to 6 h, then ask');
+  });
+
+  it('a limited account whose reset passed shows ok without an until line (VM-452)', () => {
+    const html = render((c) =>
+      c.setQueryData(ACCOUNTS_KEYS.list, [
+        account({ state: 'limited', limited_until: new Date(NOW - 60_000).toISOString() }),
+      ]),
+    );
+    expect(html).not.toContain('>limited<');
+    expect(html).toContain('>ok<');
+    expect(html).not.toContain('until ');
+  });
+
+  it('shownState: limited only while limited_until is ahead; other states as stored (VM-452)', () => {
+    const at = (ms: number) => new Date(NOW + ms).toISOString();
+    expect(shownState({ state: 'limited', limited_until: at(60_000) }, NOW)).toBe('limited');
+    expect(shownState({ state: 'limited', limited_until: at(0) }, NOW)).toBe('ok');
+    expect(shownState({ state: 'limited', limited_until: at(-1) }, NOW)).toBe('ok');
+    expect(shownState({ state: 'limited', limited_until: null }, NOW)).toBe('ok');
+    expect(shownState({ state: 'exhausted', limited_until: null }, NOW)).toBe('exhausted');
+    expect(shownState({ state: 'invalid', limited_until: at(-1) }, NOW)).toBe('invalid');
   });
 
   it('empty pool says how to add an account', () => {

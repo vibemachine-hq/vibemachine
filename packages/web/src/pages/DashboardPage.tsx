@@ -33,7 +33,7 @@ import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { GLOBAL_EFFECTIVE_KEY, runSlots, useGlobalEffectiveConfig, type EffectiveConfig } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeState } from './NodesPage.js';
-import { providerWindow } from '../ui/limits.js';
+import { providerWindow, shownState } from '../ui/limits.js';
 
 const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
 /** Run modes that take a run slot (SPEC §7): controller and chat sessions do not (task 432). */
@@ -594,12 +594,13 @@ function AccountsCard({
           <ul className="flex flex-col gap-2.5 px-4 py-3">
             {[...accounts]
               .sort((a, b) => a.priority - b.priority)
-              .map((a) => (
+              .map((a) => ({ a, state: shownState(a) }))
+              .map(({ a, state }) => (
                 <li key={a.id} className="min-w-0">
                   <div className="mb-1 flex min-w-0 items-center gap-2 text-[13px]">
                     <span className="truncate">{a.name}</span>
                     <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
-                    {a.state !== 'ok' && <StatusPill status={a.state} />}
+                    {state !== 'ok' && <StatusPill status={state} />}
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">
                       {providerWindow(a, 'five') ? `${providerWindow(a, 'five')!.pct} %` : 'unknown'}
                     </span>
@@ -607,10 +608,10 @@ function AccountsCard({
                   {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens as the label. */}
                   <ResourceMeter
                     label={`${tokens(used(a))} tok`}
-                    tone={a.state === 'ok' ? 'blue' : 'ac'}
+                    tone={state === 'ok' ? 'blue' : 'ac'}
                     pct={providerWindow(a, 'five')?.pct ?? 0}
                     value={
-                      a.limited_until
+                      state === 'limited' && a.limited_until
                         ? `until ${new Date(a.limited_until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
                         : usd(liveWindow(a).cost_usd)
                     }

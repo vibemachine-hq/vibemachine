@@ -92,7 +92,44 @@ export class AccountService {
   }
 
   list(filter: { provider?: Provider } = {}): Account[] {
+    this.expireLimits();
     return this.opts.repos.accounts.list(filter);
+  }
+
+  /**
+   * `limited` accounts whose `limited_until` has passed go back to `ok` (task VM-452): checked on every read (list, get)
+   * and by placement, so the stored state never stays `limited` after the reset. Publishes `account.state` per account.
+   */
+  expireLimits(): void {
+    const now = this.now();
+    for (const account of this.opts.repos.accounts.list()) {
+      if (account.state !== 'limited') continue;
+      if (account.limited_until && Date.parse(account.limited_until) > now) continue;
+      this.clearLimit(account, 'the limit window reset');
+    }
+  }
+
+  /** `limited` → `ok` with `limited_until` cleared and an `account.state` event (task VM-452). */
+  private clearLimit(account: Account, why: string, run?: Pick<Run, 'id' | 'project_id'>): void {
+    this.atomic(() => {
+      const updated = this.opts.repos.accounts.update(account.id, {
+        state: 'ok',
+        limited_until: null,
+        state_reason: null,
+      })!;
+      this.opts.events?.publish({
+        type: 'account.state',
+        actor: 'system',
+        ...(run ? { project_id: run.project_id, run_id: run.id } : {}),
+        summary: `account ${account.name}: limited → ok (${why})`,
+        data: {
+          account: updated,
+          previous: 'limited',
+          reason: why,
+          ...(run ? { run_id: run.id } : {}),
+        } as unknown as JsonObject,
+      });
+    });
   }
 
   /**
@@ -100,6 +137,7 @@ export class AccountService {
    * see the new `name` in the result. 404 otherwise.
    */
   load(ref: string): Account {
+    this.expireLimits();
     const account =
       this.opts.repos.accounts.get(ref) ?? this.opts.repos.accounts.getByName(ref) ?? this.byFormerName(ref);
     if (!account) throw HttpError.notFound('account not found');
@@ -628,6 +666,9 @@ export class AccountService {
     if (!run.account_id) return;
     if (ev.kind === 'result') {
       this.nodeLoginOk(run);
+      // A successful result proves the limit is gone (task VM-452); an error result says nothing about it.
+      const account = this.opts.repos.accounts.get(run.account_id);
+      if (account?.state === 'limited' && ev.ok) this.clearLimit(account, `run ${run.id} succeeded`, run);
       return;
     }
     if (ev.kind === 'rate_windows') {
