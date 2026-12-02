@@ -45,7 +45,9 @@ many tasks. The guard and the token revocation should also be visible to the run
   Each finding was then checked against the source (`file:line` in the task) and against the open tasks.
 - Screenshots: `/var/tmp/VibeMachine-shots/audit*/` (not in git); the ones that show a finding are attached to its
   task (`vibem artifact ls --task <KEY>`), or for unfiled findings committed under `ui-audit-2026-12/`.
-- Expected behaviour is cited from `docs/DESIGN.md` (which wins over the mockups) and `docs/design/mockups/project/`.
+- Expected behaviour is cited from `docs/DESIGN.md` (which wins over the mockups) and `docs/design/CONFORMANCE.md`. The
+  exported mockups in `docs/design/mockups/project/*.dc.html` are uncompiled templates: opened in a browser they show
+  `{{r.name}}` placeholders, so they served only as markup reference.
 
 ## Findings
 
