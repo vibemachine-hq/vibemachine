@@ -3151,6 +3151,18 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   (every image); without it (in-memory test masters) kind `builtin` behaves like `none` (`not_configured`). The
   master's own clients (node images status, usage, cleanup) reach it in process. Switching kinds does not migrate
   images: build/push the node image again (`vibem node image build`).
+- **Node image without a node of that architecture** (task VM-292): the image of an architecture no joined node has
+  (typically the first amd64 machine joining an arm64 master) comes from an owner-run line: `POST
+  /registry/node-image-bootstrap` (owner; `vibem node image build-line`) answers `curl -fsSL
+  http://<master>/bootstrap/build-node-image/<token> | sudo sh` (the address chosen like the provisioning line,
+  VM-201). The script needs root, Docker and curl; it pins the master's CA by the fingerprint baked into it, copies it
+  to `/etc/docker/certs.d/<host:port>/ca.crt`, downloads the master's build context over that TLS
+  (`/bootstrap/build-node-image/<token>/source.tar.gz`, audited `registry.build_source_served`), unpacks it to a temp
+  dir, builds `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1` (label `vibem.node-image=<version>`), checks the
+  image's architecture, logs in with a throwaway Docker config (`--password-stdin`) and pushes
+  `<host:port>/<ns>/vibemachine:<version>-<arch>`, then removes the temp dir and config. The token is a master-signed
+  registry token (push and pull of the node image repository plus the build context, valid 2 h, never stored);
+  refused with 409 `not_builtin` (another registry kind: build on a node or push by hand), `no_tls`, `no_source`.
 - **Setting** `registry` (global, project override like every key; group "Resources and parallelism"):
   `kind` `builtin` (default, above) | `none` (every node keeps the images it builds) | `gitea` | `external`;
   `provider` (gitea: the git provider whose Packages are used, null = the default provider, else the first Gitea);

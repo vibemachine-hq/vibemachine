@@ -1,13 +1,14 @@
 // The built-in registry inside the master (task VM-292): served at /v2/ next to the API when the master has internal
 // TLS, the default registry kind; the master's own clients (node images status, usage, cleanup) reach it in process.
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { NodeImagesStatus, RegistryUsage } from '@vibem/shared';
+import type { NodeImageBootstrap, NodeImagesStatus, RegistryUsage } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -35,6 +36,7 @@ beforeEach(async () => {
   });
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await app.close();
   mdb.close();
   rmSync(dir, { recursive: true, force: true });
@@ -119,5 +121,76 @@ describe('built-in registry in the master (VM-292)', () => {
     expect(usage.body.projects).toEqual([expect.objectContaining({ slug: 'shop', images: 1, versions: 3 })]);
     expect(usage.body.builtin!.bytes).toBeGreaterThan(0);
     expect(usage.body.projects[0]!.beyond_policy).toBe(1);
+  });
+});
+
+describe('node image build line (VM-292)', () => {
+  it('needs a build context; the line pins the CA, trusts it in certs.d, builds natively and pushes', async () => {
+    vi.stubEnv('VIBEM_NODE_SOURCE_TARBALL', join(dir, 'missing.tar.gz'));
+    const none = await api<{ error: { details: { reason: string } } }>('POST', '/registry/node-image-bootstrap', {});
+    expect(none.status).toBe(409);
+    expect(none.body.error.details.reason).toBe('no_source');
+
+    const tarball = join(dir, 'source.tar.gz');
+    writeFileSync(tarball, 'fake tarball');
+    vi.stubEnv('VIBEM_NODE_SOURCE_TARBALL', tarball);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/registry/node-image-bootstrap',
+      headers: { authorization: `Bearer ${owner}`, host: '10.0.1.5:3100' },
+      payload: {},
+    });
+    expect(res.statusCode).toBe(201);
+    const line = res.json() as NodeImageBootstrap;
+    expect(line.command).toMatch(
+      /^curl -fsSL http:\/\/10\.0\.1\.5:3100\/bootstrap\/build-node-image\/vmreg_\S+ \| sudo sh$/,
+    );
+    expect(line.image).toBe('10.0.1.5:3100/vibemachine/vibemachine');
+    const token = line.url.split('/').pop()!;
+
+    const script = await app.inject({
+      method: 'GET',
+      url: `/bootstrap/build-node-image/${token}`,
+      headers: { host: '10.0.1.5:3100' },
+    });
+    expect(script.statusCode).toBe(200);
+    const body = script.body;
+    expect(body).toContain("REGISTRY='10.0.1.5:3100'");
+    expect(body).toContain("IMAGE='10.0.1.5:3100/vibemachine/vibemachine'");
+    expect(body).toContain(`CA_SHA256='${line.ca_fingerprint.replace(/^sha256:/, '')}'`);
+    expect(body).toContain('/etc/docker/certs.d/$REGISTRY/ca.crt');
+    expect(body).toContain('DOCKER_BUILDKIT=1 docker build');
+    expect(body).toContain('--password-stdin "$REGISTRY"');
+    // Nothing touches the daemon's configuration or restarts it.
+    expect(body).not.toMatch(/>\s*\S*daemon\.json|restart docker|systemctl restart/);
+    // Valid POSIX shell.
+    const file = join(dir, 'build.sh');
+    writeFileSync(file, body);
+    execFileSync('sh', ['-n', file]);
+
+    // The build context for the token only; the token pushes the node image and nothing else.
+    const src = await app.inject({ method: 'GET', url: `/bootstrap/build-node-image/${token}/source.tar.gz` });
+    expect(src.statusCode).toBe(200);
+    expect(src.body).toBe('fake tarball');
+    expect(
+      (await app.inject({ method: 'GET', url: `/bootstrap/build-node-image/${token}x/source.tar.gz` })).statusCode,
+    ).toBe(401);
+    await push('vibemachine/vibemachine', '9.9.9-amd64', token);
+    const denied = await app.inject({
+      method: 'POST',
+      url: '/v2/vibemachine/shop-run/blobs/uploads/',
+      headers: { authorization: basic(token) },
+    });
+    expect(denied.statusCode).toBe(403);
+    // A bad token gets a script that only explains.
+    const bad = await app.inject({ method: 'GET', url: '/bootstrap/build-node-image/vmreg_x.y' });
+    expect(bad.body).toMatch(/invalid or expired/);
+    expect(bad.body).toContain('exit 1');
+  });
+
+  it('refuses when the registry is not the built-in one', async () => {
+    mdb.repos.config.put({ registry: { kind: 'none' } } as never);
+    const res = await api<{ error: { details: { reason: string } } }>('POST', '/registry/node-image-bootstrap', {});
+    expect(res.status).toBe(409);
   });
 });

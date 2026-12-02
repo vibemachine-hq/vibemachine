@@ -343,3 +343,26 @@ export const RegistryCleanupResult = z.object({
   gc_bytes: z.number().optional(),
 });
 export type RegistryCleanupResult = z.infer<typeof RegistryCleanupResult>;
+
+/**
+ * `POST /registry/node-image-bootstrap` (task VM-292): an owner-run line that builds the node image natively on a
+ * machine that is not a node (e.g. the first amd64 one) and pushes it into the built-in registry.
+ */
+export const NodeImageBootstrapRequest = named('NodeImageBootstrapRequest', z.strictObject({}));
+export type NodeImageBootstrapRequest = z.infer<typeof NodeImageBootstrapRequest>;
+
+export const NodeImageBootstrap = named(
+  'NodeImageBootstrap',
+  z.object({
+    /** `curl -fsSL http://<master>/bootstrap/build-node-image/<token> | sudo sh`. */
+    command: z.string(),
+    url: z.string(),
+    /** The repository it pushes to; the tag is `<version>-<arch of the machine>`. */
+    image: z.string(),
+    version: z.string(),
+    expires_at: z.string(),
+    /** The CA fingerprint the script checks before it trusts the master. */
+    ca_fingerprint: z.string(),
+  }),
+);
+export type NodeImageBootstrap = z.infer<typeof NodeImageBootstrap>;

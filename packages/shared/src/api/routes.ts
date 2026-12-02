@@ -141,6 +141,8 @@ import {
   RegistryCleanupRequest,
   RegistryTestRequest,
   RegistryTestResult,
+  NodeImageBootstrap,
+  NodeImageBootstrapRequest,
   RegistryUsage,
 } from '../schemas/container-registry.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
@@ -2894,6 +2896,19 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     body: RegistryTestRequest,
     response: RegistryTestResult,
+  },
+  createNodeImageBootstrap: {
+    method: 'POST',
+    path: '/registry/node-image-bootstrap',
+    summary:
+      'A line the owner runs on a machine that is not a node (e.g. the first amd64 one): it builds the node image ' +
+      "natively from the master's source and pushes it into the built-in registry with a scoped token valid 2 h " +
+      '(task VM-292); 409 when the registry is not the built-in one or the master has no build context',
+    tags: ['nodes'],
+    scopes: [O],
+    body: NodeImageBootstrapRequest,
+    response: NodeImageBootstrap,
+    status: 201,
   },
   getNodeImages: {
     method: 'GET',

@@ -34,6 +34,8 @@ export interface RegistryTokenClaims {
   exp: number;
   /** May list the catalog. */
   catalog?: boolean;
+  /** May download the master's build context (the owner's node image build line, VM-292). */
+  source?: boolean;
 }
 
 const b64 = (b: Buffer | string) => Buffer.from(b).toString('base64url');

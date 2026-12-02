@@ -256,6 +256,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   wipeNodeAccounts: { operationId: 'wipeNodeAccounts', method: 'POST', path: '/nodes/:id/wipe-accounts', body: false },
   buildNodeImage: { operationId: 'buildNodeImage', method: 'POST', path: '/nodes/:id/image-build', body: true },
   testRegistry: { operationId: 'testRegistry', method: 'POST', path: '/registry/test', body: true },
+  createNodeImageBootstrap: { operationId: 'createNodeImageBootstrap', method: 'POST', path: '/registry/node-image-bootstrap', body: true },
   getNodeImages: { operationId: 'getNodeImages', method: 'GET', path: '/registry/node-images', body: false },
   getRegistryUsage: { operationId: 'getRegistryUsage', method: 'GET', path: '/registry/usage', body: false },
   cleanupRegistry: { operationId: 'cleanupRegistry', method: 'POST', path: '/registry/cleanup', body: true },

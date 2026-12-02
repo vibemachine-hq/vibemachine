@@ -40,6 +40,8 @@ import { RegistryTokens } from './registry/builtin/auth.js';
 import { inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
+import { NodeImageBootstrapper } from './registry/build-script.js';
+import { registerBuildScriptRoutes } from './api/build-script.js';
 import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { join } from 'node:path';
@@ -648,6 +650,16 @@ export async function buildApp({
       nodeImageRepo: () => registryServiceRef?.nodeImageRepository() ?? `${BUILTIN_NAMESPACE}/vibemachine`,
       log: (msg, data) => app.log.info(data, msg),
     });
+  }
+  // The owner's node image build line (VM-292): the script and the build context for its token.
+  let nodeImageBootstrapRef: NodeImageBootstrapper | undefined;
+  if (builtinRegistry) {
+    registerBuildScriptRoutes(
+      app,
+      () => nodeImageBootstrapRef,
+      () => nodeSourceTarball(process.env),
+      bus,
+    );
   }
   // The master's own registry clients reach the built-in registry in process, with a short-lived token of their own.
   const registryFetch = inProcessFetch(
@@ -2639,6 +2651,34 @@ export async function buildApp({
         registerRoute(api, routes.getRegistryUsage, { repos: db.repos }, ({ query }) =>
           registryCleanup.usage(query.refresh === true),
         );
+        if (builtinRegistry && nodeTls) {
+          const bootstrapper = new NodeImageBootstrapper({
+            registry: registryService,
+            tokens: builtinRegistry.tokens,
+            ca: () => (tlsMaterial ? nodeTls.ca() : null),
+            sourceTarball: () => nodeSourceTarball(process.env),
+            build: { version: loadBuildInfo().version ?? VERSION, commit: loadBuildInfo().commit },
+            address: {
+              runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
+              publicHosts: env.publicHosts,
+              listenPort: env.port,
+              certHosts: () => (tlsMaterial ? nodeTls.serverNames() : []),
+            },
+            now,
+          });
+          nodeImageBootstrapRef = bootstrapper;
+          registerRoute(api, routes.createNodeImageBootstrap, { repos: db.repos }, ({ request, principal }) => {
+            const created = bootstrapper.create(request.headers.host);
+            bus?.publish({
+              type: 'registry.build_line_created',
+              actor: actorOf(principal),
+              summary: `node image build line created (expires ${created.expires_at})`,
+              data: { image: created.image, expires_at: created.expires_at },
+            });
+            const { warning: _w, ...line } = created;
+            return line;
+          });
+        }
         registerRoute(api, routes.cleanupRegistry, { repos: db.repos }, ({ body, principal }) => {
           if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
           return registryCleanup.request(jobs, body, actorOf(principal));
