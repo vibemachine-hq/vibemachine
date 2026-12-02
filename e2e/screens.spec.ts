@@ -5598,6 +5598,40 @@ test('rename an environment from its edit dialog; deploy rules follow (VM-103)',
   expect(w.problems).toEqual([]);
 });
 
+test('set and clear the node deploy target of an environment (VM-301)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  const open = async () => {
+    await page.getByRole('button', { name: 'Edit prod' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Edit prod' });
+    await expect(dialog).toBeVisible();
+    return dialog;
+  };
+  let dialog = await open();
+  const input = dialog.getByLabel('Target', { exact: true });
+  await expect(input).toHaveValue('');
+  await expect(dialog.getByText('deploy-targets.json')).toBeVisible();
+  await input.fill('web_prod');
+  await expect(dialog.getByText(/^Target: lower-case letters/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await check(page, w, info, 'environment-target-invalid');
+  await input.fill('web-prod');
+  await check(page, w, info, 'environment-target-edit');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('target web-prod').first()).toBeVisible();
+  await check(page, w, info, 'environment-target-card');
+  // Cleared again: any node, no Docker (other screens use the seeded prod).
+  dialog = await open();
+  await expect(dialog.getByLabel('Target', { exact: true })).toHaveValue('web-prod');
+  await dialog.getByLabel('Target', { exact: true }).fill('');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('target web-prod')).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
 test('rename an MCP server in its drawer and a skill through its SKILL.md name (VM-104)', async ({ page }, info) => {
   const w = watch(page);
   const tag = info.project.name === 'phone' ? 'p' : 'd';
