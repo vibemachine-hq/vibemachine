@@ -173,6 +173,8 @@ export interface NodeUpdatesDeps {
     | 'helloAt'
     | 'inventory'
     | 'refreshInventory'
+    | 'canFinishUpdate'
+    | 'updateFinish'
   >;
   build: () => MasterBuild;
   /** The master's `VIBEM_RUN_IMAGE`. */
@@ -353,6 +355,7 @@ export class NodeUpdates {
             password: refs.password,
             run_image: refs.run_image,
             run_image_local: refs.run_image_local,
+            keep_old: true,
           });
           ctx.log(`the node pulled ${r.to_image}; helper ${r.helper} replaces ${r.container} (was ${r.from_image})`);
         } catch (err) {
@@ -374,6 +377,7 @@ export class NodeUpdates {
           password: refs.password,
           run_image: refs.run_image,
           run_image_local: refs.run_image_local,
+          keep_old: true,
         };
         await this.within(
           ctx,
@@ -410,8 +414,10 @@ export class NodeUpdates {
       for (const c of result.smoke) ctx.log(`smoke ${c.ok ? 'ok' : 'FAILED'}: ${c.name} — ${c.detail}`);
       const failed = result.smoke.filter((c) => !c.ok);
       if (failed.length) {
-        throw new UpdateFailure(`smoke failed: ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}`);
+        const why = `smoke failed: ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}`;
+        throw new UpdateFailure(`${why}${swapped ? await this.restore(ctx, node) : ''}`);
       }
+      if (swapped) await this.confirm(ctx, node);
       const now = repos.nodes.get(node.id);
       if (now?.status === 'cordoned') repos.nodes.update(node.id, { status: 'ready' });
       this.report(node, result, null);
@@ -426,6 +432,47 @@ export class NodeUpdates {
       }
       if (!ctx.signal.aborted) this.report(node, result, why);
       throw new Error(why, { cause: err });
+    }
+  }
+
+  /** The smoke passed: the node removes the old container it kept (task VM-465); best effort. */
+  private async confirm(ctx: JobContext, node: Node): Promise<void> {
+    const { nodes } = this.deps;
+    if (!nodes.canFinishUpdate(node.id)) return;
+    try {
+      const r = await nodes.updateFinish(node.id, true);
+      ctx.log(`confirmed: ${r.detail}`);
+    } catch (err) {
+      ctx.log(`could not remove the old container (${errText(err)}): docker rm vibem-node-old on the machine`);
+    }
+  }
+
+  /**
+   * The smoke failed: the node restores the old container it kept (task VM-465) and the job waits for it to come
+   * back. Returns the note for the failure message.
+   */
+  private async restore(ctx: JobContext, node: Node): Promise<string> {
+    const { nodes } = this.deps;
+    if (!nodes.canFinishUpdate(node.id)) return '';
+    const since = this.now();
+    try {
+      const r = await nodes.updateFinish(node.id, false);
+      ctx.log(`restoring the old container: ${r.detail}`);
+      if (r.action !== 'restoring') return `; the old container could not be restored: ${r.detail}`;
+    } catch (err) {
+      return `; the old container could not be restored: ${errText(err)}`;
+    }
+    try {
+      await this.waitFor(ctx, () => (nodes.helloAt(node.id) ?? 0) > since, NODE_UPDATE_RECONNECT_MS, 'not back');
+      const back = buildLabel({
+        version: this.deps.repos.nodes.get(node.id)?.vibem_version ?? '?',
+        commit: nodes.liveBuild(node.id)?.commit ?? null,
+        proto: nodes.protocolOf(node.id),
+      });
+      ctx.log(`the old container is back: ${back}`);
+      return `; the old container was restored (${back})`;
+    } catch {
+      return '; the old container is being restored but the node is not back yet (docker ps -a on the machine)';
     }
   }
 

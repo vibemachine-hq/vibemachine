@@ -11,7 +11,7 @@
  * `vibem-node-data` carries over), restart policy, limits, networks — minus what came from the old image, so the new
  * image's own defaults (PATH, NODE_ENV, entrypoint) apply. A native install has nothing to swap: `unsupported`.
  */
-import type { NodeSelfUpdateMessage, NodeSelfUpdateResult } from '@vibem/shared';
+import type { NodeSelfUpdateMessage, NodeSelfUpdateResult, NodeUpdateFinishResult } from '@vibem/shared';
 import { VIBEM_LABELS } from '@vibem/shared';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
 
@@ -149,7 +149,43 @@ const call = (method, path, body) => new Promise((done) => {
 const ok = (r) => r.status >= 200 && r.status < 300;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (m) => console.log(new Date().toISOString() + ' ' + m);
+const running = async (id) => {
+  const r = await call('GET', '/containers/' + encodeURIComponent(id) + '/json');
+  const st = r.body && r.body.State;
+  return { ok: !!st && st.Running && !st.Restarting && (r.body.RestartCount || 0) === 0, st };
+};
+// Rollback after a failed smoke (VIBEM_MODE=rollback, task VM-465): this container (VIBEM_SELF, the new one) steps
+// aside as <name>-failed, the kept <name>-old gets its name back and starts; if it does not stay up, undo.
+const restore = async () => {
+  const self = encodeURIComponent(process.env.VIBEM_SELF);
+  const name = process.env.VIBEM_NAME;
+  const aside = encodeURIComponent(name + '-old');
+  const failed = name + '-failed';
+  await sleep(Number(process.env.VIBEM_DELAY_MS || 2000));
+  await call('DELETE', '/containers/' + encodeURIComponent(failed) + '?force=1');
+  let r = await call('POST', '/containers/' + self + '/rename?name=' + encodeURIComponent(failed));
+  if (!ok(r)) { log('restore failed: rename: ' + r.text); process.exit(1); }
+  await call('POST', '/containers/' + self + '/stop?t=40');
+  r = await call('POST', '/containers/' + aside + '/rename?name=' + encodeURIComponent(name));
+  const undo = async (why) => {
+    log('restore failed: ' + why + '; keeping the new container');
+    await call('POST', '/containers/' + encodeURIComponent(name) + '/stop?t=10');
+    await call('POST', '/containers/' + encodeURIComponent(name) + '/rename?name=' + aside);
+    await call('POST', '/containers/' + self + '/rename?name=' + encodeURIComponent(name));
+    await call('POST', '/containers/' + self + '/start');
+    process.exit(1);
+  };
+  if (!ok(r)) return undo('rename of the old container: ' + r.text);
+  r = await call('POST', '/containers/' + encodeURIComponent(name) + '/start');
+  if (!ok(r) && r.status !== 304) return undo('start of the old container: ' + r.text);
+  await sleep(Number(process.env.VIBEM_SETTLE_MS || 20000));
+  const s = await running(name);
+  if (!s.ok) return undo('the old container did not stay up (' + (s.st ? s.st.Status : 'gone') + ')');
+  await call('DELETE', '/containers/' + self + '?force=1');
+  log('restored: ' + name + ' runs its old container again');
+};
 (async () => {
+  if (process.env.VIBEM_MODE === 'rollback') return restore();
   const self = encodeURIComponent(process.env.VIBEM_SELF);
   const name = process.env.VIBEM_NAME;
   const aside = name + '-old';
@@ -178,6 +214,11 @@ const log = (m) => console.log(new Date().toISOString() + ' ' + m);
   const st = r.body && r.body.State;
   if (!st || !st.Running || st.Restarting || (r.body.RestartCount || 0) > 0) {
     return rollback('the new container did not stay up (' + (st ? st.Status + ', exit ' + st.ExitCode : 'gone') + ')');
+  }
+  if (process.env.VIBEM_KEEP_OLD === '1') {
+    // Kept stopped until the master's smoke passed (node.update_finish, task VM-465).
+    log('updated: ' + name + ' runs ' + body.Image + '; ' + aside + ' is kept until the update is confirmed');
+    return;
   }
   await call('DELETE', '/containers/' + self + '?force=1');
   log('updated: ' + name + ' runs ' + body.Image);
@@ -264,19 +305,71 @@ export class SelfUpdater {
       : {};
     const body = recreateBody(self, old, input.image);
     const helper = `vibem-node-update-${self.Id.slice(0, 12).toLowerCase()}`;
+    await this.startHelper(helper, input.image, socketSource, [
+      `VIBEM_SELF=${self.Id}`,
+      `VIBEM_NAME=${name}`,
+      `VIBEM_CREATE=${JSON.stringify(body)}`,
+      `VIBEM_DELAY_MS=${this.opts.delayMs ?? 2000}`,
+      `VIBEM_SETTLE_MS=${this.opts.settleMs ?? 20_000}`,
+      ...(input.keep_old ? ['VIBEM_KEEP_OLD=1'] : []),
+    ]);
+    this.opts.log?.(`self-update: helper ${helper} swaps ${name} to ${input.image}`);
+    return { container: name, from_image: self.Config?.Image ?? self.Image ?? '', to_image: input.image, helper };
+  }
+
+  /**
+   * `node.update_finish` (task VM-465): `ok` removes the kept `<name>-old`; otherwise a helper of this container's
+   * image stops it and restores the old one. Nothing to do without an old container.
+   */
+  async finish(ok: boolean): Promise<NodeUpdateFinishResult> {
+    if (!this.opts.selfContainer) {
+      return { action: 'nothing', container: '', detail: 'not in a container' };
+    }
+    const docker = this.opts.docker;
+    const self = await docker.json<SelfInspect>(
+      'GET',
+      `/containers/${encodeURIComponent(this.opts.selfContainer)}/json`,
+    );
+    const name = (self.Name ?? '').replace(/^\//, '');
+    const aside = `${name}-old`;
+    const old = await docker
+      .json<SelfInspect>('GET', `/containers/${encodeURIComponent(aside)}/json`)
+      .catch(() => null);
+    if (!old?.Id) {
+      return { action: 'nothing', container: name, detail: `no ${aside} container (the update did not keep one)` };
+    }
+    if (ok) {
+      await docker.json('DELETE', `/containers/${encodeURIComponent(aside)}?force=1`);
+      this.opts.log?.(`self-update: confirmed; removed ${aside}`);
+      return { action: 'removed_old', container: name, detail: `removed ${aside}` };
+    }
+    const socketSource =
+      (self.Mounts ?? []).find((m) => m.Type === 'bind' && m.Destination === this.socket)?.Source ?? null;
+    if (!socketSource) {
+      throw new SelfUpdateError('no_socket', 'the node container has no Docker socket mount to restore with');
+    }
+    const helper = `vibem-node-restore-${self.Id.slice(0, 12).toLowerCase()}`;
+    await this.startHelper(helper, self.Config?.Image ?? self.Image ?? '', socketSource, [
+      'VIBEM_MODE=rollback',
+      `VIBEM_SELF=${self.Id}`,
+      `VIBEM_NAME=${name}`,
+      `VIBEM_DELAY_MS=${this.opts.delayMs ?? 2000}`,
+      `VIBEM_SETTLE_MS=${this.opts.settleMs ?? 20_000}`,
+    ]);
+    this.opts.log?.(`self-update: smoke failed; helper ${helper} restores ${aside}`);
+    return { action: 'restoring', container: name, detail: `helper ${helper} restores ${aside}` };
+  }
+
+  /** A short-lived helper container: Docker socket only, no network, no capabilities, 64 MB, auto-removed. */
+  private async startHelper(helper: string, image: string, socketSource: string, env: string[]): Promise<void> {
+    const docker = this.opts.docker;
     await docker.json('DELETE', `/containers/${helper}?force=1`).catch(() => undefined);
     const created = await docker.json<{ Id: string }>('POST', `/containers/create?name=${helper}`, {
-      Image: input.image,
+      Image: image,
       Entrypoint: ['node', '-e', UPDATE_HELPER_SCRIPT],
       Cmd: [],
       User: '0:0',
-      Env: [
-        `VIBEM_SELF=${self.Id}`,
-        `VIBEM_NAME=${name}`,
-        `VIBEM_CREATE=${JSON.stringify(body)}`,
-        `VIBEM_DELAY_MS=${this.opts.delayMs ?? 2000}`,
-        `VIBEM_SETTLE_MS=${this.opts.settleMs ?? 20_000}`,
-      ],
+      Env: env,
       Labels: {
         [VIBEM_LABELS.managed]: 'true',
         [VIBEM_LABELS.kind]: 'node-update',
@@ -295,7 +388,5 @@ export class SelfUpdater {
       },
     });
     await docker.json('POST', `/containers/${created.Id}/start`);
-    this.opts.log?.(`self-update: helper ${helper} swaps ${name} to ${input.image}`);
-    return { container: name, from_image: self.Config?.Image ?? self.Image ?? '', to_image: input.image, helper };
   }
 }

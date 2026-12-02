@@ -605,8 +605,14 @@ JSON, so it works across protocols; later versions only add fields. Then the job
 master's protocol and build and runs the smoke — connected, build, Docker (a fresh inventory), the master's run image
 present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images, built,
 result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure), the node back to ready. A node of a
-protocol without the offer (before VM-448) is updated by hand once. Keeping the old container until the smoke passed
-and restoring it on failure, and a tiny run in the smoke, are VM-465.
+protocol without the offer (before VM-448) is updated by hand once. *Old container (VM-465):* the update asks the
+helper to keep the old container (`keep_old`: stopped, renamed `<name>-old`) instead of removing it; after a passed
+smoke the job sends `node.update_finish {ok: true}` and the node removes it; after a failed smoke `{ok: false}`: the
+node starts a restore helper (its current image, same limits) that renames the new container `<name>-failed`, stops
+it, gives the old one its name back and starts it — kept only if it stays up 20 s, else the new one comes back — and
+the job waits for the node's hello and reports "the old container was restored (<build>)". Nodes advertise it with
+`hello.capabilities.update_finish`; a node whose old helper removed the old container answers `nothing`. A tiny run
+in the smoke is not part of it yet.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what

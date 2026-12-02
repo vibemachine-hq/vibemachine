@@ -308,7 +308,13 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     if (knobs.protocol() !== null || knobs.selfUpdate) {
       io.err(`${new Date().toISOString()} TEST MODE: node update knobs (protocol ${knobs.protocol() ?? 'real'})`);
     }
-    const updater = knobs.selfUpdate ? { start: knobs.selfUpdate } : realUpdater;
+    const updater = knobs.selfUpdate
+      ? {
+          start: knobs.selfUpdate,
+          finish: () =>
+            Promise.resolve({ action: 'nothing' as const, container: 'test-node', detail: 'test mode: no containers' }),
+        }
+      : realUpdater;
     // An update the master offered when it refused this node's protocol (task VM-448): the node exits only after the
     // images are pulled and the helper started (it then replaces this container).
     let offered: Promise<void> | null = null;
@@ -336,6 +342,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
       selfUpdate: (input) => updater.start(input),
+      updateFinish: (ok) => updater.finish(ok),
       onUpdateOffer: (offer) => {
         if (offered) return;
         offered = updater
@@ -346,6 +353,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
             password: offer.password,
             run_image: offer.run_image ?? null,
             run_image_local: offer.run_image_local ?? null,
+            ...(offer.keep_old ? { keep_old: true } : {}),
           })
           .then(
             (r) => log(`update offer: helper ${r.helper} replaces ${r.container} with ${r.to_image}`),

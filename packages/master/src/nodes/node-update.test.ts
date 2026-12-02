@@ -117,6 +117,8 @@ describe('NodeUpdates job', () => {
   let clock: number;
   let step: number;
   let onSelfUpdate: () => void;
+  let finishes: boolean[];
+  let onFinish: (ok: boolean) => void;
 
   const deps = (): NodeUpdatesDeps => ({
     repos: mdb.repos,
@@ -142,6 +144,14 @@ describe('NodeUpdates job', () => {
         inventoryImages.push({ tags: [RUN_LOCAL], labels: { 'vibem.run-image': 'prod-bbbb' } });
       },
       withdrawOffer: () => undefined,
+      canFinishUpdate: () => conn !== null,
+      updateFinish: async (_id, ok) => {
+        finishes.push(ok);
+        onFinish(ok);
+        return ok
+          ? { action: 'removed_old' as const, container: 'vibem-node', detail: 'removed vibem-node-old' }
+          : { action: 'restoring' as const, container: 'vibem-node', detail: 'helper restores vibem-node-old' };
+      },
       inventory: (id) =>
         ({
           node_id: id,
@@ -215,6 +225,8 @@ describe('NodeUpdates job', () => {
     builders = [];
     events = [];
     inventoryImages = [];
+    finishes = [];
+    onFinish = () => undefined;
     // The node comes back on the new build shortly after the helper started.
     onSelfUpdate = () => {
       clock += 5;
@@ -237,9 +249,13 @@ describe('NodeUpdates job', () => {
         password: 'pw',
         run_image: RUN,
         run_image_local: RUN_LOCAL,
+        keep_old: true,
       },
     ]);
     expect(builds).toEqual([]);
+    // The smoke passed: the node removes the old container it kept (VM-465).
+    expect(finishes).toEqual([true]);
+    expect(selfUpdates[0]).toMatchObject({ keep_old: true });
     expect(result).toMatchObject({
       result: 'updated',
       from: { version: '0.4.0', commit: C_OLD, proto: PROTOCOL_VERSION },
@@ -332,6 +348,27 @@ describe('NodeUpdates job', () => {
     expect(reason(() => updates.enqueue(jobs, node.id, { force: true }, 'owner'))).toBe('ok');
     conn = null;
     expect(reason(() => updates.enqueue(jobs, node.id, { force: true }, 'owner'))).toBe('not_connected');
+  });
+
+  it('restores the old container when the smoke fails and waits for it to come back (VM-465)', async () => {
+    builtNodeImage();
+    // Back on the new build, but without the run image: the smoke fails.
+    onSelfUpdate = () => {
+      clock += 5;
+      conn = { proto: PROTOCOL_VERSION, commit: C_NEW, at: clock, secure: true, inProcess: false };
+    };
+    onFinish = (ok) => {
+      if (!ok) conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock + 1, secure: true, inProcess: false };
+    };
+    const updates = new NodeUpdates(deps());
+    const c = ctx({ node_id: node.id });
+    await expect(updates.runner()(c)).rejects.toThrow(
+      /smoke failed: run image .*; the old container was restored \(0\.4\.0 \(aaaaaaaa, protocol \d+\)\)/,
+    );
+    expect(finishes).toEqual([false]);
+    expect(c.lines.join('\n')).toContain('restoring the old container: helper restores vibem-node-old');
+    expect(mdb.repos.inbox.list({})[0]?.title).toBe('Update of deck failed');
+    expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
   });
 
   it('refuses to send registry credentials over plain ws://', async () => {

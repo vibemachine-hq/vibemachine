@@ -12,6 +12,7 @@ import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
 import {
   MasterToNodeMessage,
   NodeUpdateOffer,
+  type NodeUpdateFinishResult,
   type LogsOpenMessage,
   type NodeAttachment,
   type FilesRequest,
@@ -199,6 +200,8 @@ export interface NodeAgentOptions {
    * `protocol_mismatch` error): the node pulls the images and replaces its container. Called before the 4426 close.
    */
   onUpdateOffer?: (offer: NodeUpdateOffer) => void;
+  /** `node.update_finish` (task VM-465): confirm (remove the kept old container) or restore it. */
+  updateFinish?: (ok: boolean) => Promise<NodeUpdateFinishResult>;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /** `sessions.prune` (protocol 31, task VM-7): deletes provider session files of runs past transcript retention. */
@@ -725,6 +728,12 @@ export class NodeAgent {
       const update = this.opts.selfUpdate;
       const { type: _t, request_id: _r, ...input } = msg;
       void this.command(ws, msg.request_id, update && (() => update(input)), 'this node cannot update itself');
+      return;
+    }
+    if (msg.type === 'node.update_finish') {
+      const finish = this.opts.updateFinish;
+      const ok = msg.ok;
+      void this.command(ws, msg.request_id, finish && (() => finish(ok)), 'this node cannot finish an update');
       return;
     }
     if (msg.type === 'sessions.prune') {

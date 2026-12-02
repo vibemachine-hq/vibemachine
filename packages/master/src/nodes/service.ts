@@ -17,6 +17,7 @@ import {
   MasterToNodeMessage as MasterToNodeMessageSchema,
   NodeRemoveResult,
   NodeSelfUpdateResult,
+  NodeUpdateFinishResult,
   type NodeSelfUpdateMessage,
   type NodeUpdateOffer,
 } from '@vibem/shared';
@@ -194,6 +195,8 @@ interface Connection {
   inProcess?: boolean;
   /** When its hello was accepted (ms). */
   greetedAt?: number;
+  /** It answers `node.update_finish` (`hello.capabilities.update_finish`, task VM-465). */
+  updateFinish?: boolean;
 }
 
 /** What the master saw of a node it refused for a protocol mismatch (task VM-448); kept until a compatible hello. */
@@ -487,6 +490,39 @@ export class NodeService {
     }
     const parsed = NodeSelfUpdateResult.safeParse(res.result);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid self-update result');
+    return parsed.data;
+  }
+
+  /** Whether the connected node answers `node.update_finish` (task VM-465). */
+  canFinishUpdate(nodeId: string): boolean {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted === true && conn.updateFinish === true;
+  }
+
+  /**
+   * `node.update_finish` (task VM-465): `ok` = the smoke passed, the node removes its kept old container; else it
+   * restores it (a helper stops the new container). 409 `node_unsupported` for a node without the capability.
+   */
+  async updateFinish(nodeId: string, ok: boolean): Promise<NodeUpdateFinishResult> {
+    if (!this.canFinishUpdate(nodeId)) {
+      throw HttpError.conflict('the node cannot finish an update (it keeps no old container)', {
+        reason: 'node_unsupported',
+      });
+    }
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      NODE_SELF_UPDATE_PROTOCOL,
+      'node update finish',
+      60_000,
+      (request_id) => ({ type: 'node.update_finish', request_id, ok }),
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not finish the update', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeUpdateFinishResult.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid update finish result');
     return parsed.data;
   }
 
@@ -2046,6 +2082,7 @@ export class NodeService {
     conn.deployTargetsRefused = hello.capabilities?.deploy_targets_refused ?? [];
     conn.buildCommit = hello.build_commit ?? null;
     conn.inProcess = hello.capabilities?.in_process === true;
+    conn.updateFinish = hello.capabilities?.update_finish === true;
     conn.greetedAt = this.now();
     this.mismatches.delete(nodeId);
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};

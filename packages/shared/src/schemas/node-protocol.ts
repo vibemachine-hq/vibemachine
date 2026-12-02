@@ -93,6 +93,8 @@ export const NodeHelloInfo = named(
         deploy_targets: z.array(z.string().max(64)).max(64).optional(),
         /** The master's in-process node (task VM-448): it runs the master's own image, so it is never updated. */
         in_process: z.boolean().optional(),
+        /** The node answers `node.update_finish` (task VM-465). */
+        update_finish: z.boolean().optional(),
         /**
          * Entries of `deploy-targets.json` the node refused, with why (VM-257): shown on the node page and in the
          * error of a deployment whose target no node has. `*` = the whole file.
@@ -417,8 +419,32 @@ export const NodeSelfUpdateMessage = z.object({
    */
   run_image: z.string().min(1).max(300).nullable().optional(),
   run_image_local: z.string().min(1).max(300).nullable().optional(),
+  /**
+   * Keep the old container (stopped, `<name>-old`) after the swap until the master's `node.update_finish` (task
+   * VM-465): the update job confirms after its smoke or restores it. Absent = remove it once the new one stays up.
+   */
+  keep_old: z.boolean().optional(),
 });
 export type NodeSelfUpdateMessage = z.infer<typeof NodeSelfUpdateMessage>;
+
+/**
+ * Master → node (task VM-465; nodes with `hello.capabilities.update_finish`): the end of a node update. `ok` = the
+ * smoke passed: the node removes its old container (`<name>-old`); else it starts a helper that stops this container
+ * and restores the old one. Answered by `command.result` with `NodeUpdateFinishResult`.
+ */
+export const NodeUpdateFinishMessage = z.object({
+  type: z.literal('node.update_finish'),
+  request_id: z.string().min(1).max(64),
+  ok: z.boolean(),
+});
+export type NodeUpdateFinishMessage = z.infer<typeof NodeUpdateFinishMessage>;
+export const NodeUpdateFinishResult = z.object({
+  /** `removed_old` after a confirm, `restoring` when the rollback helper started, `nothing` without an old one. */
+  action: z.enum(['removed_old', 'restoring', 'nothing']),
+  container: z.string(),
+  detail: z.string(),
+});
+export type NodeUpdateFinishResult = z.infer<typeof NodeUpdateFinishResult>;
 
 /**
  * The update offer (task VM-448): the tiny, versioned channel that reaches a node whatever its protocol. When the owner
@@ -438,6 +464,7 @@ export const NodeUpdateOffer = z.looseObject({
   password: z.string().max(4096).nullable(),
   run_image: z.string().min(1).max(300).nullable().optional(),
   run_image_local: z.string().min(1).max(300).nullable().optional(),
+  keep_old: z.boolean().optional(),
 });
 export type NodeUpdateOffer = z.infer<typeof NodeUpdateOffer>;
 
@@ -1645,6 +1672,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeProjectPurgeMessage,
   NodeRemoveMessage,
   NodeSelfUpdateMessage,
+  NodeUpdateFinishMessage,
   NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,
