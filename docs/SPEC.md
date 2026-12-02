@@ -274,6 +274,19 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   credentials, VibeMachine version/protocol and data dir. No environment, tokens or keys. Shown on the node page
   ("System" card) and by `vibem node show` (summary lines; `--json` the whole node with `last_heartbeat.system`); the
   live metrics, devices, disk usage, Docker inventory, resources and runs keep their own cards.
+  *Container platforms (task VM-509):* `system.platforms` (`NodePlatforms`): `native` (`linux/<docker arch>`),
+  `emulated` (foreign platforms the host runs under QEMU user binfmt, e.g. `["linux/amd64"]`), `source` (`binfmt` = the
+  node's own `/proc/sys/fs/binfmt_misc`, `VIBEM_BINFMT_DIR` overrides; `host-inspect` = the host's, read through a
+  read-only host inspection container (task VM-136) by a node in a container, whose own `/proc` has none mounted;
+  `unknown`), `note` (why there is no emulation, entries that do not work in containers, or why it is unknown) and
+  `checked_at`. Only enabled QEMU entries with the `F` (fix binary) flag count: only those work inside containers.
+  Checked at most every 10 min (no restart after installing QEMU). Shown on the node page (System › Docker ›
+  Platforms), by `vibem node show` (`platforms`) and in every run's context (`Node: <name> — runs containers for
+  linux/arm64 (native), linux/amd64 under QEMU …`, or that there is no emulation / it is unknown, with the
+  `docker run --rm --platform <p> alpine uname -m` check), so a run does not guess. Emulation is for test containers
+  only: production, run and node images stay native and runs never register binfmt (CLAUDE.md rule 4, decision
+  2026-12-02). Setting it up: a default-on provisioning step (§17.36) or the optional manual step of
+  docs/INSTALL-NODE.md.
 - **Heartbeat fields** (task 31): `cpu` = busy share of all cores since the previous heartbeat (%), `load` (1/5/15
   min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —
@@ -3194,8 +3207,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 - **Provisioning session**: the master starts an agent session (type `provision`, global-controller scope for that node
   only, root on the machine through the probe) that: (1) inspects OS, arch, CPU/RAM, disks, GPU, KVM, network, existing
   software, free space; (2) presents a **plan** in the UI (each step with why/what changes: container runtime, `vibem`
-  user, data disk mount, NVIDIA driver + container toolkit, Nix, time sync, swap, sleep off, internal TLS, node service,
-  preinstall tools from the master list); (3) after the owner's OK executes it with a live transcript; (4) joins the node,
+  user, data disk mount, NVIDIA driver + container toolkit, Nix, time sync, swap, sleep off, internal TLS,
+  foreign-architecture test containers (QEMU binfmt: `qemu-user-binfmt`, older Debian/Ubuntu `qemu-user-static`, dnf
+  `qemu-user-static`, apk `qemu-openrc` + the `qemu-binfmt` service; default on, verified by the `F` flag of the
+  foreign binfmt entry and `docker run --platform`; task VM-509), node service, preinstall tools from the master list); (3) after the owner's OK executes it with a live transcript; (4) joins the node,
   runs the node smoke test (mock-provider run, GPU/KVM checks) and reports.
   *Sessions backend (task 509):* `provision_sessions` keep the plan (steps with why/changes/declared dangers/rollback),
   the approvals and each step's progress; `vibem provision …` / `/provisions` (API.md). The master's safety guard runs
@@ -3284,6 +3299,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   of the global controller's project (input `session`: re-applying is a new provisioning session with the same
   approvals; the node-service script is kept as its first line), removes the probe from the machine and the master
   (its credentials gone) and opens one `node` inbox item with the result; the session shows it under "After the join".
+  A recipe saved before the QEMU binfmt step existed (task VM-509) tells the re-applying agent to add that step to the
+  plan; the owner approves the plan as usual (ask-first) or drops the step by rejecting it with a note.
 - Owner-only steps stay owner steps (BIOS virtualisation, Secure Boot keys) — the session tells the owner exactly what to do.
 
 ### 17.37 Self-test and agent-assisted diagnostics (owner 2026-11-27)

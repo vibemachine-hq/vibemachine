@@ -33,6 +33,32 @@ The first start joins (the node token is kept in the `vibem-node-data` volume; t
 starts just connect. `vibem node ls` on the master shows the node as `ready` within a few seconds, with its CPU, RAM,
 disk, temperature and installed CLIs from the first heartbeat.
 
+## Optional: foreign-architecture test containers (QEMU binfmt)
+
+Recommended (on by default for provisioned nodes, task VM-509): with QEMU user emulation registered on the host, runs
+on this node can test `--platform linux/amd64` containers on an arm64 machine (and `linux/arm64` on amd64). It is for
+**test containers only**: production, run and node images stay native (CLAUDE.md rule 4), and runs never register
+binfmt themselves. One command on the host, per distribution:
+
+| Distribution | Command |
+|---|---|
+| Debian 13+, Ubuntu 24.04+ | `sudo apt-get install -y qemu-user-binfmt` |
+| Older Debian/Ubuntu | `sudo apt-get install -y qemu-user-static` |
+| Fedora, RHEL (dnf) | `sudo dnf install -y qemu-user-static && sudo systemctl restart systemd-binfmt` |
+| Alpine (apk) | `sudo apk add qemu-openrc qemu-x86_64 qemu-aarch64 && sudo rc-update add qemu-binfmt default && sudo rc-service qemu-binfmt start` |
+| Arch (pacman) | `sudo pacman -S --needed qemu-user-static qemu-user-static-binfmt` |
+
+Check (the foreign entry needs `F` in its flags: only those work inside containers):
+
+```sh
+grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-*          # e.g. .../qemu-x86_64:flags: POCF
+docker run --rm --platform linux/amd64 alpine uname -m     # x86_64 (on an arm64 host; linux/arm64 → aarch64)
+```
+
+The node reports what it runs within 10 minutes (no restart needed): `platforms` in `vibem node show <name>` and
+"Platforms" in the node page's System card, e.g. `linux/arm64 (native), linux/amd64 (QEMU)`, or `no emulation` with
+why. Runs see it in their run context. In a checkout, `scripts/qemu-check.sh linux/amd64` does the same check.
+
 ## Settings (environment)
 
 | Variable | Default | Meaning |
@@ -45,6 +71,7 @@ disk, temperature and installed CLIs from the first heartbeat.
 | `VIBEM_UID`, `VIBEM_GID` | `1000` | User of the node process (owner of the data dir). |
 | `VIBEM_DOCKER_GID` | `0` | Group of `/var/run/docker.sock` on the host (`stat -c %g /var/run/docker.sock`). |
 | `VIBEM_NODE_MEM_LIMIT` | `256m` | Memory limit of the node agent itself (runs get their own limits from the project config). |
+| `VIBEM_BINFMT_DIR` | `/proc/sys/fs/binfmt_misc` | Where the node reads QEMU binfmt entries for its platforms report (tests). A node in a container, which has none of its own, reads the host's through a read-only inspection container (task VM-136). |
 | `VIBEM_RUN_MASTER_URL` | from `VIBEM_MASTER_URL` | The master URL run sessions use for the `vibem` CLI. With the internal TLS it is the same address over plain HTTP (sessions do not know the private CA; task 470). |
 
 ## LAN and VPN
@@ -76,7 +103,7 @@ every entry of `VIBEM_PUBLIC_HOSTS` (IP literals as IP addresses, names as DNS n
 
 ## Checking and removing
 
-- `vibem node show <name>` — state, heartbeat, runtimes, resources; `docker compose -p vibem-node logs -f node` on the
+- `vibem node show <name>` — state, heartbeat, runtimes, resources, container platforms; `docker compose -p vibem-node logs -f node` on the
   node for its log.
 - `docker ps` on the node shows the container `(healthy)` while its agent is connected to the master (or reconnecting
   for at most 5 minutes) and reaches Docker; `docker inspect -f '{{json .State.Health}}' <container>` says why not

@@ -11,6 +11,8 @@ import {
   joinWarning,
   lineOrigin,
   manualCommand,
+  QEMU_CHECK,
+  QEMU_INSTALL,
   OWNER_STEPS,
 } from './AddNodeDialog.js';
 
@@ -41,6 +43,13 @@ describe('Add node dialog (task 422)', () => {
     expect(certWarning('http://Vibem.LAN:3200', ['vibem.lan'])).toBeNull();
     expect(certWarning('http://[fd00::5]:3200', ['fd00::5'])).toBeNull();
     expect(certWarning('http://10.0.1.185:3200', [])).toBeNull(); // an older master: no list, no warning
+  });
+
+  it('the manual path offers the optional QEMU binfmt step with its check (task VM-509)', () => {
+    expect(QEMU_INSTALL).toContain('apt-get install -y qemu-user-binfmt');
+    expect(QEMU_INSTALL).toContain('qemu-user-static');
+    expect(QEMU_CHECK).toContain("grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-*");
+    expect(QEMU_CHECK).toContain('docker run --rm --platform linux/amd64 alpine uname -m');
   });
 
   it('the manual command joins over TLS pinned to the CA when the master has one', () => {

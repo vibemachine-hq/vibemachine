@@ -2201,3 +2201,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   images are still built and run natively; runs never register binfmt or start privileged containers. `scripts/qemu-check.sh
   <platform>` reports whether a platform runs on the Docker host. Runs verify in Docker first and file an owner check
   only for what it cannot show.
+- **2026-12-02 — Nodes set up QEMU binfmt and report their container platforms (task VM-509, owner request).**
+  Provisioning proposes a default-on "Foreign-architecture test containers (QEMU binfmt)" step (the distribution's
+  package; no danger: no kernel module or reboot) with a check: the foreign binfmt entry has the `F` flag and
+  `docker run --platform` prints the foreign `uname -m`. "Default on, owner can opt out" is the plan approval itself
+  (the owner rejects the plan with a note to drop it) rather than a new session option: no schema or migration for a
+  choice the plan already carries. Re-applying an older recipe adds the step (ask-first, the plan is approved again).
+  The manual path documents it as an optional step (docs/INSTALL-NODE.md, Add node › Manual). Nodes report
+  `system.platforms` (native + emulated) from binfmt_misc rather than by running a foreign image: reading the entries
+  needs no network or image pull, and a node in a container reads the host's through the existing read-only host
+  inspection container (VM-136) because its own `/proc` has no binfmt_misc mounted. Only `F` entries count (without
+  it the interpreter path must exist inside the container, so emulation would be reported but not work). The run
+  context names the platforms of the run's node, so runs neither guess nor register binfmt themselves.

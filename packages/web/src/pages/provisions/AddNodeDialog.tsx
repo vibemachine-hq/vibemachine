@@ -320,6 +320,13 @@ function Autonomous({ onClose }: { onClose: () => void }) {
   );
 }
 
+/** The optional QEMU binfmt step of a manual node (task VM-509, docs/INSTALL-NODE.md). */
+export const QEMU_INSTALL = 'sudo apt-get install -y qemu-user-binfmt   # older Debian/Ubuntu: qemu-user-static';
+export const QEMU_CHECK = [
+  "grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-*",
+  'docker run --rm --platform linux/amd64 alpine uname -m   # on arm64; on amd64: linux/arm64',
+].join('\n');
+
 function Manual() {
   const qc = useQueryClient();
   const [name, setName] = useState('');
@@ -383,6 +390,20 @@ function Manual() {
           <p className="text-[12px] text-tx3">
             The node shows up in the list within seconds of its first start; the token is used up then.
           </p>
+        </Section>
+      ) : null}
+      {created ? (
+        <Section n={3} title="Optional: foreign-architecture test containers">
+          <p className="text-[13px] text-tx2">
+            Recommended: QEMU emulation lets runs test linux/amd64 containers on an arm64 machine (and the other way
+            round). Test containers only — images stay native. Debian/Ubuntu (other distributions:
+            docs/INSTALL-NODE.md):
+          </p>
+          <CommandBlock text={QEMU_INSTALL} label="QEMU install command" />
+          <p className="text-[12px] text-tx3">
+            Check: the foreign entry&apos;s flags include F; the node page then lists the platform as QEMU.
+          </p>
+          <CommandBlock text={QEMU_CHECK} label="QEMU check command" />
         </Section>
       ) : null}
     </div>
