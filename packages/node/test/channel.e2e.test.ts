@@ -155,9 +155,16 @@ describe('node join and channel (task 30)', () => {
     expect(jt.status).toBe(201);
     expect(jt.body.token.scope).toBe('join');
     expect(jt.body.token.expires_at).toBeTruthy();
-    // Only the owner creates join tokens.
+    // The global controller creates one too, but only the owner sees the value: it goes to an owner inbox item (VM-437).
     const ctl = t.tokens.create({ scope: 'controller:global' }).secret;
-    expect((await t.call('POST', '/nodes/tokens', {}, ctl)).status).toBe(403);
+    const sent = await t.call<Record<string, unknown>>('POST', '/nodes/tokens', { name: 'pi-ctl' }, ctl);
+    expect(sent.status).toBe(201);
+    expect(sent.body).toMatchObject({ name: 'pi-ctl', sent_to: 'owner_inbox' });
+    expect(sent.body).not.toHaveProperty('secret');
+    // A project controller still may not.
+    const project = t.db.repos.projects.create({ slug: 'ctl-join', name: 'Ctl join' });
+    const projectCtl = t.tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await t.call('POST', '/nodes/tokens', {}, projectCtl)).status).toBe(403);
 
     const joined = await joinMaster({
       master: t.url,
