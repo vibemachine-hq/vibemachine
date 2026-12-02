@@ -134,7 +134,7 @@ describe('harness prompts (task 44)', () => {
     repo.put({ project_id: null, name: 'dev', body: 'an old default', author: 'system' });
     repo.put({ project_id: null, name: 'test', body: 'my own test prompt', author: 'owner' });
     const previous = { ...HARNESS_PREVIOUS, dev: [harnessHash('an old default')] };
-    expect(prompts.seedHarness(previous).sort()).toEqual(['controller', 'dev', 'merge']);
+    expect(prompts.seedHarness(previous).sort()).toEqual(['controller', 'dev', 'merge', 'research']);
     expect(repo.getByName(null, 'dev')).toMatchObject({ body: HARNESS_DEFAULTS.dev, version: 2 });
     expect(repo.versions(repo.getByName(null, 'dev')!.id)[0]!.diff).toMatch(/^\+# Development run|^-/m);
     expect(repo.getByName(null, 'test')).toMatchObject({ body: 'my own test prompt', version: 1 });

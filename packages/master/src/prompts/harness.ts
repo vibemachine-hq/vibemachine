@@ -18,6 +18,8 @@ export { PROTOCOL, UI_CHECKS } from './builder.js';
 const DEV = defaultHarness('dev');
 const TEST = defaultHarness('test');
 const MERGE = defaultHarness('merge');
+// Side modes are seeded too (VM-262), so the owner edits them like the work modes.
+const RESEARCH = defaultHarness('research');
 
 const CONTROLLER = `# Project controller
 
@@ -58,6 +60,7 @@ export const HARNESS_DEFAULTS: Record<HarnessName, string> = {
   dev: DEV,
   test: TEST,
   merge: MERGE,
+  research: RESEARCH,
   controller: CONTROLLER,
 };
 
@@ -111,6 +114,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f4ec13f88df3bd16aff1b3df985634c60eba0a9aa3477bfdb4f05a9b4332dacd', // task VM-153 (push URLs are dead by design; the platform merges)
     'bdc6423e2f0c84faf104446cd14249ce647a030ddc77ee0de4e8bbfc80034a04', // task VM-154 (vibem run push saves work early)
     '37fb4b36c076627db291a49cdf20845bd5b8266704dea03f319eb21452fc7887', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
+  ],
+  research: [
+    '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

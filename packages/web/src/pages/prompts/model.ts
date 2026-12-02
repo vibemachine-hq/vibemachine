@@ -3,10 +3,11 @@
  * edited layer's `prompt_builder` (global or project), the merge patch that saves it, and versions/diffs from history.
  * Pure helpers, tested without a DOM.
  */
-import type { ConfigLayer, HistoryEntry } from '@vibem/shared';
+import { SCHEDULED_MODES, type ConfigLayer, type HistoryEntry, type ScheduledMode } from '@vibem/shared';
 
-export type BuilderMode = 'dev' | 'test' | 'merge';
-export const BUILDER_MODES: readonly BuilderMode[] = ['dev', 'test', 'merge'];
+/** Every unattended mode has builder options: the work modes and the side modes (VM-262). */
+export type BuilderMode = ScheduledMode;
+export const BUILDER_MODES: readonly BuilderMode[] = SCHEDULED_MODES;
 
 export const FORBIDDABLE = [
   ['system_packages', 'Install system packages'],
@@ -129,6 +130,8 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
     },
     { title: 'Allowed actions', options: [FORBID] },
   ],
+  // Write paths and tasks per run are mode settings (`modes.research.*`, Settings); the preview shows them.
+  research: [{ title: 'Allowed actions', options: [FORBID] }],
 };
 
 /** The edited layer's own `prompt_builder` (a partial object). */

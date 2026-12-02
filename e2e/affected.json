@@ -53,6 +53,7 @@
       "grep": "settings|diagnostics|secret|token|notifications|registry"
     },
     { "paths": ["packages/web/src/pages/mcp/"], "grep": "mcp" },
+    { "paths": ["packages/web/src/pages/prompts/"], "grep": "prompt builder|research runs" },
     { "paths": ["packages/web/src/pages/environments/"], "grep": "environment" },
     { "paths": ["packages/web/src/pages/automations/"], "grep": "automation|runbook|schedule" },
     { "paths": ["packages/web/src/pages/memory/"], "grep": "memory" },

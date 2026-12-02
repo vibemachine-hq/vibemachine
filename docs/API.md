@@ -188,8 +188,8 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   first). Runs may only `PUT` an existing project prompt with `agent_editable: true` and never change the flag (403);
   global prompts are never agent-editable (400). `revert` appends a version with the old body (no-op when equal; 404
   unknown version). Every change is a `prompt.changed` event `{prompt, version, author, reverted_from?}` and counts
-  against the run guard `prompt_edits`. The harness prompts `dev`, `test`, `merge`, `controller` are seeded as global
-  prompts (author `system`) when missing.
+  against the run guard `prompt_edits`. The harness prompts `dev`, `test`, `merge`, `research` (VM-262), `controller` are
+  seeded as global prompts (author `system`) when missing.
 - `POST /projects`: 201 with the project; 400 for an unknown `template` or invalid `repos` (names, paths — no `.git`
   segment, not under `.vibemachine/`, no path equal to/inside another repo path, case-insensitive —, two
   workspace repos, reference repo without remote); 409 when `key_prefix` is taken or a remote repo with the derived

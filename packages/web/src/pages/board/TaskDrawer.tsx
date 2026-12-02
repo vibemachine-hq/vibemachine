@@ -5,14 +5,14 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  WORK_MODES,
+  SCHEDULED_MODES,
   type InboxItem,
   type MilestoneView,
   type Project,
   type Run,
   type Task,
+  type ScheduledMode,
   type TaskAction,
-  type WorkMode,
 } from '@vibem/shared';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -536,12 +536,12 @@ function InboxLinks({ task }: { task: Task }) {
 
 /** The status actions the owner may take now (the same rules as drag and drop); block / reject ask for a note. */
 /**
- * The task's model per work mode (`model_override`, task VM-100): the mode profile's model is used where none is set.
+ * The task's model per unattended mode (`model_override`, task VM-100; research too, VM-262): the mode profile's model is used where none is set.
  * Edited with the searchable model picker; an empty field clears that mode.
  */
 function ModelOverrideField({ task }: { task: Task }) {
   const [editing, setEditing] = useState(false);
-  const set = WORK_MODES.filter((m) => task.model_override[m]);
+  const set = SCHEDULED_MODES.filter((m) => task.model_override[m]);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
       {set.length ? (
@@ -563,15 +563,17 @@ function ModelOverrideField({ task }: { task: Task }) {
 
 function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => void }) {
   const client = useQueryClient();
-  const [values, setValues] = useState<Record<WorkMode, string>>(() => ({
-    dev: task.model_override.dev ?? '',
-    test: task.model_override.test ?? '',
-    merge: task.model_override.merge ?? '',
-  }));
+  const [values, setValues] = useState<Record<ScheduledMode, string>>(
+    () =>
+      Object.fromEntries(SCHEDULED_MODES.map((m) => [m, task.model_override[m] ?? ''])) as Record<
+        ScheduledMode,
+        string
+      >,
+  );
   const save = useMutation({
     mutationFn: () => {
       const model_override = Object.fromEntries(
-        WORK_MODES.filter((m) => values[m].trim()).map((m) => [m, values[m].trim()]),
+        SCHEDULED_MODES.filter((m) => values[m].trim()).map((m) => [m, values[m].trim()]),
       ) as Task['model_override'];
       return api.ops.updateTask(
         { params: { id: task.id }, body: { model_override } as never },
@@ -604,7 +606,7 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
           Runs of this task use these models instead of the mode&apos;s; empty = the mode&apos;s model. It wins over the
           model policy.
         </p>
-        {WORK_MODES.map((m) => (
+        {SCHEDULED_MODES.map((m) => (
           <div key={m} className="flex flex-col gap-1 text-[12px] text-tx2">
             <span>{`${m[0]!.toUpperCase()}${m.slice(1)} runs`}</span>
             <ModelPicker

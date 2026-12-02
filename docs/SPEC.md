@@ -1162,8 +1162,12 @@ change product code, so they must not block or slow down development. `research`
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
   questions, sources), at most `max_tasks` tasks. `prompt_builder.research` adds forbidden actions (default
-  add_dependencies, db_migrations, docker, real_provider_calls) and extra text; a stored `research` prompt replaces
-  the built-in steps. Network per `network.research` (default full: web search and docs are part of research).
+  add_dependencies, db_migrations, docker, real_provider_calls) and extra text. The built-in text is seeded as the
+  global `research` prompt like dev/test/merge (VM-262); an edited one (global or project) replaces the built-in
+  steps, an unedited one follows the built-in text and `write_paths`/`max_tasks`. Settings show
+  `modes.research.provider/model/effort` like the work modes, and the prompt builder lists research beside
+  dev/test/merge (forbidden actions, additional instructions, preview, history, project override); the UI takes its
+  mode lists from shared `SCHEDULED_MODES` / `SESSION_MODES` (MCP and skills per mode, task model override). Network per `network.research` (default full: web search and docs are part of research).
 - **Asking task (VM-225).** Any run (or the owner, a controller) files a question as
   `vibem task add "<question>" --type research --for <KEY>` (`for_task_id`, same project); the dev harness says so.
   When the research task goes to review, its handoff (the proposal's path and recommendation) is put in front of the

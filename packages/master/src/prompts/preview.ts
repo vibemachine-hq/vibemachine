@@ -42,9 +42,7 @@ export function effectiveHarness(
   const stored =
     (project ? repos.prompts?.list(project.id).find((p) => p.name === mode) : undefined) ??
     repos.prompts?.list(null).find((p) => p.name === mode);
-  // Side modes have no seeded prompt (VM-112): any stored one is the owner's.
-  const previous: readonly string[] = mode === 'research' ? [] : HARNESS_PREVIOUS[mode];
-  const edited = stored && !previous.includes(harnessHash(stored.body)) ? stored : undefined;
+  const edited = stored && !HARNESS_PREVIOUS[mode].includes(harnessHash(stored.body)) ? stored : undefined;
   const { text, blocks } = renderHarness(mode, {
     options: withFullAccess(resolved.config).prompt_builder,
     fullAccess: resolved.config.full_access,

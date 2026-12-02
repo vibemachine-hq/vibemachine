@@ -2139,3 +2139,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   to `backlog` so the owner or a controller reviews them before any run picks them up. A side run cannot grant
   `allow_tasks` (it would let research tasks it files escalate), and `allow_tasks` is run-locked on existing tasks. The
   dev harness gains one line on `--type research --for` (dev token budget 1600 → 1650).
+- **2026-12-02 — Research runs are configured and prompted like the work modes (task VM-262, owner request).** The
+  research harness is seeded as the global `research` prompt (with its fingerprint in `HARNESS_PREVIOUS`, so an
+  unedited prompt keeps following the built-in text and the mode's `write_paths`/`max_tasks`, and an owner's edit wins)
+  instead of being built-in only; an owner-stored `research` prompt from before is kept as an edit. Provider, model
+  and effort of research runs needed no new settings — the `modes.*` metadata already covers `modes.research` — so the
+  work was making the UI take its mode lists from shared constants: `SCHEDULED_MODES` (prompt builder, task model
+  override) and the new `SESSION_MODES` (MCP and skills per mode). Lists that mean "work runs" (automation start
+  modes, MCP catalog default modes, lanes, slots) stay `WORK_MODES`, because their backends accept only those. Design
+  (VM-217) joins by being added to `SIDE_MODES`.

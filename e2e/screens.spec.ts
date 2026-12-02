@@ -6753,3 +6753,39 @@ test('research tasks filed for an asking task: Filed for / Research links in the
     }
   }
 });
+
+test('settings: research runs — provider, model and effort rows; research in the prompt builder (VM-262)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?setting=modes.research.provider`);
+  await settle(page);
+  for (const key of ['modes.research.provider', 'modes.research.model', 'modes.research.effort']) {
+    await expect(page.locator(`[data-setting="${key}"]`)).toBeVisible();
+  }
+  await expect(page.locator('[data-setting="modes.research.model"]')).toContainText('Model (research runs)');
+  await page.locator('[data-setting="modes.research.model"]').scrollIntoViewIfNeeded();
+  for (const key of ['provider', 'model', 'effort']) {
+    await page
+      .locator(`[data-setting="modes.research.${key}"]`)
+      .screenshot({ path: join(SHOTS, info.project.name, `settings-research-row-${key}.png`) });
+  }
+  await check(page, w, info, 'settings-research-model');
+  // The prompt builder: research beside dev/test/merge, its options and the preview of the research harness.
+  await page.goto(`${base()}/settings/prompts`);
+  await settle(page);
+  const modes = page.getByRole('radiogroup', { name: 'Mode' });
+  await modes.getByRole('radio', { name: 'research' }).click();
+  await expect(page.getByText('# Research run').first()).toBeVisible();
+  await expect(page.getByText('research runs only')).toBeVisible();
+  await check(page, w, info, 'prompts-research');
+  // Per-mode lists (one shared list of session modes): research has its MCP and skills column in a project.
+  await page.goto(`${base()}/projects/shop/settings?section=mcp`);
+  await settle(page);
+  await expect(page.getByText('research', { exact: true }).first()).toBeVisible();
+  await check(page, w, info, 'project-mcp-research');
+  await page.goto(`${base()}/projects/shop/settings?section=skills`);
+  await settle(page);
+  await expect(page.getByText('research', { exact: true }).first()).toBeVisible();
+  await check(page, w, info, 'project-skills-research');
+});

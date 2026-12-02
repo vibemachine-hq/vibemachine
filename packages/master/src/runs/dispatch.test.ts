@@ -1,4 +1,5 @@
 // Node run dispatch (task 268): run.start payload, run.status/run.exit reports, run token in the session env.
+import { PromptService } from '../prompts/service.js';
 import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
 import { Redactor } from '@vibem/shared';
@@ -566,6 +567,21 @@ describe('NodeRunDispatcher', () => {
     await d2.start(mergeRun);
     expect(prompt).toContain('# Merge rules\n- keep both');
     expect(prompt).toContain('`vibem next`');
+
+    // A research run gets the seeded research prompt, and the owner's edit of it (VM-262).
+    const seeded = new PromptService({ db: mdb });
+    seeded.seedHarness();
+    await d2.start(mkRun({ mode: 'research' } as never));
+    expect(prompt).toContain('# Research run');
+    mdb.repos.prompts.put({
+      project_id: null,
+      name: 'research',
+      body: '# Research run\nOwner-edited steps.',
+      author: 'owner',
+    });
+    await d2.start(mkRun({ mode: 'research' } as never));
+    expect(prompt).toContain('Owner-edited steps.');
+    expect(prompt).not.toContain('## Proposal format');
   });
 
   it('a merge run starts its merge task when dispatched; the run reviews it without a task start (VM-195)', async () => {

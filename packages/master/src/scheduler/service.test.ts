@@ -833,6 +833,25 @@ describe('side modes (VM-112)', () => {
     expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:test', 'a:research']);
   });
 
+  it('a research run uses the saved provider, model and effort of modes.research; a project override wins (VM-262)', async () => {
+    node('pi', 5);
+    setGlobal({ modes: { research: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } } });
+    const a = project('a', { work: false });
+    research(a);
+    const s = scheduler({ sideWork });
+    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:research']);
+    expect(mdb.repos.runs.list({ project_id: a.id })[0]).toMatchObject({
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+    });
+    const b = project('b', { work: false });
+    mdb.repos.projects.update(b.id, { config_overrides: { modes: { research: { effort: 'max' } } } } as never);
+    research(b);
+    await s.tick();
+    expect(mdb.repos.runs.list({ project_id: b.id })[0]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'max' });
+  });
+
   it('no idle side runs: nothing starts without a ready research task; research off hands the task to dev', async () => {
     node('pi', 5);
     const b = project('b', { work: false });

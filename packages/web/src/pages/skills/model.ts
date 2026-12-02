@@ -2,10 +2,10 @@
  * Skills UI model (task 148, DESIGN `SkillItem` / `SplitEditor`): kinds, context-cost estimates matching the master's
  * `skillTokens` (≈ 4 characters per token), frontmatter parsing for the live editor and the mode lists.
  */
-import type { ProjectSkill, Skill } from '@vibem/shared';
+import { SESSION_MODES, type ProjectSkill, type Skill } from '@vibem/shared';
 
 /** Session modes a skill can be enabled for (config `skills.<mode>`). */
-export const SKILL_MODES = ['dev', 'test', 'merge', 'controller', 'chat'] as const;
+export const SKILL_MODES = SESSION_MODES;
 export type SkillMode = (typeof SKILL_MODES)[number];
 
 export const SKILLS_KEY = ['skills'] as const;

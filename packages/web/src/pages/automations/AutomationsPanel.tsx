@@ -14,6 +14,7 @@ import type {
   Secret,
   SecretInput,
 } from '@vibem/shared';
+import { WORK_MODES } from '@vibem/shared';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -696,7 +697,7 @@ function ActionEditor({
           Mode
           <select value={f.mode} onChange={(e) => set('mode')(e.target.value)} className={INPUT}>
             <option value="">auto (merge → due test → dev)</option>
-            {['dev', 'test', 'merge'].map((m) => (
+            {WORK_MODES.map((m) => (
               <option key={m}>{m}</option>
             ))}
           </select>
