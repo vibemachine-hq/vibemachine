@@ -166,7 +166,7 @@ import type { ExtensionRegistry } from '@vibem/shared';
 import { giteaFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { registerGitHttp } from './git/http.js';
-import { GitReadProxy, readProxyName, registerGitReadProxy } from './git/read-proxy.js';
+import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from './git/read-proxy.js';
 import {
   DeployKeys,
   HOST_KEY_FAILURE,
@@ -636,21 +636,11 @@ export async function buildApp({
   // their project's provider repos through the master with a per-run read token; the provider credential stays here.
   const gitReadProxy = db ? new GitReadProxy() : undefined;
   if (db && gitReadProxy) {
-    const projectOfRun = (runId: string) => db.repos.runs.get(runId)?.project_id;
-    registerGitReadProxy(app, gitReadProxy, {
-      cloneUrl: async (name, runId) => {
-        const projectId = projectOfRun(runId);
-        if (!projectId) return undefined;
-        return db.repos.repos
-          .list(projectId)
-          .find((r) => !r.credential && r.provider_access && readProxyName(r.remote) === name)?.remote;
-      },
-      authorization: async (runId) => {
-        const projectId = projectOfRun(runId);
-        const cred = projectId ? await projectGit.forProject(projectId).gitCredential?.() : undefined;
-        return cred ? `Basic ${Buffer.from(`${cred.username}:${cred.password}`).toString('base64')}` : undefined;
-      },
-    });
+    registerGitReadProxy(
+      app,
+      gitReadProxy,
+      projectReadProxyUpstream(db.repos, (id) => projectGit.forProject(id)),
+    );
   }
   const outbox =
     db && bus

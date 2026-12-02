@@ -1837,3 +1837,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   The Gitea regular-mode degraded note now says runs fetch through the proxy and only the Gitea MCP server is missing
   (VM-238), instead of dropping the line, so Settings › Git still names what regular mode lacks.
 
+- **2026-12-02 — Gitea MCP server in regular mode: unavailable, not proxied (task VM-238).** A regular-mode run has no
+  Gitea API token of its own (the read proxy's token only fetches git), and the regular token is the user's whole
+  identity, so an API proxy limited to the run's repos would have to allow-list Gitea's REST surface path by path
+  (search, user, org and notification endpoints would otherwise expose the user's other repos) and track gitea-mcp's
+  calls across versions — a lot of security surface for a convenience: VibeMachine's own tasks/inbox replace issues and
+  PRs, and runs read code through the git proxy. So the dispatcher drops every MCP server that needs
+  `${VIBEM_GITEA_URL}` from a run without one (regular mode, or token issuance failed): no install on the node, no
+  config for the provider CLI, an `info` line in the run log's dispatch step. With an admin token nothing changes. If
+  the owner wants it later, an API proxy is a new task. `scripts/gitea-it.sh` now covers a non-admin user end to end:
+  the run clones its repo through the proxy with the node's session git config, a push through the proxy and another
+  repo of the same user are refused, and the token is dead after the run ends.

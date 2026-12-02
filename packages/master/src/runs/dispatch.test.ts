@@ -713,6 +713,58 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(readProxy.access(env2.VIBEM_GIT_TOKEN!)).toBeUndefined();
   });
 
+  it('regular mode: the gitea MCP server is left out (not installed, not configured) and the run log says why (VM-238)', async () => {
+    const git = new FakeGitProvider();
+    (git as { name: string }).name = 'gitea';
+    git.capabilities.scopedTokens = false;
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    mdb.repos.repos.update(mdb.repos.repos.list(project.id)[0]!.id, {
+      remote: git.repos.get('alpha-workspace')!.cloneUrl,
+    });
+    seedMcpCatalog(mdb.repos);
+    const started: NodeRunStartMessage['run'][] = [];
+    const logged: { step: string; state: string; detail?: string }[] = [];
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (_node, r) => {
+          started.push(r);
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+      readProxy: new GitReadProxy(),
+      runLog: {
+        record: (_id, e) => {
+          logged.push(e as never);
+          return null;
+        },
+      },
+    });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    // The run fetches through the proxy, but its VIBEM_GIT_TOKEN is no Gitea API token and there is no Gitea URL.
+    expect(env.VIBEM_GIT_PROXY).toBe('/git-proxy');
+    expect(env.VIBEM_GITEA_URL).toBeUndefined();
+    expect(started[0]!.mcp_servers?.map((s) => s.name) ?? []).not.toContain('gitea');
+    expect(started[0]!.mcp_installs?.map((i) => i.name) ?? []).not.toContain('gitea');
+    // Other servers of the mode stay.
+    expect(started[0]!.mcp_servers?.map((s) => s.name)).toContain('context7');
+    expect(logged).toContainEqual(
+      expect.objectContaining({
+        step: 'dispatch',
+        state: 'info',
+        detail: expect.stringMatching(/gitea left out: .*regular mode/),
+      }),
+    );
+  });
+
   it('issues a project-scoped git token for the session env, records pushed branches and commits at exit', async () => {
     const git = new FakeGitProvider();
     await git.createRepo({ name: 'alpha-workspace' } as never);
