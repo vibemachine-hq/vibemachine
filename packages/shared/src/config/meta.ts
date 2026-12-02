@@ -874,7 +874,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'vibemachine; required with external.',
       control: text,
       effect: 'next_run',
-      nullLabel: "each project's repo owner",
+      nullLabel: 'default of the kind',
     },
     'registry.username': {
       label: 'Registry username',
