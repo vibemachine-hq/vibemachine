@@ -1,0 +1,123 @@
+[
+ {
+  "title": "Settings: every setting label is a fake button (pointer, hover underline, aria-expanded, tooltip 'where the value comes from') that does nothing",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings"
+  ],
+  "description": "Screen: shop-settings — `/projects/shop/settings` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: On project Settings › General (and global General via SettingsGroups) each label, e.g. 'Effort (dev runs)', renders as role=button with cursor-pointer, hover:underline, aria-expanded and title 'modes.dev.effort — where the value comes from'. Clicking it does nothing: SettingsGroups passes selected={null} and onSelect={() => undefined}. On Settings › Registry the click only toggles a grey row highlight; no explain panel is rendered there either. Verified by clicking 'Effort (dev runs)' on the throwaway master: no panel, no change.\n\n**Expected**: DESIGN §4 ConfigTable / §5 Project · Settings: 'config table with provenance and overrides; explain panel'. Either open the ExplainPanel (ui/ConfigEditor.tsx:139, used today only by ConfigSectionPanel) or render the label as plain text with no button role, pointer or tooltip promise.\n\n**Likely cause**: packages/web/src/pages/settings/SettingsGroups.tsx:257-258 (selected={null}, onSelect no-op); packages/web/src/pages/settings/RegistrySettings.tsx:118-119 (selects, but no ExplainPanel); packages/web/src/ui/SettingField.tsx:1367-1384\n\nAcceptance: e2e at 1280 and 390 (light and dark): clicking a setting label opens the explain panel (where the value comes from), or the label is not styled as a button.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): clicking a setting label opens the explain panel (where the value comes from), or the label is not styled as a button."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/E/inter/light-d/explain.png",
+    "settings-every-setting-label-i-explain-light-d"
+   ]
+  ]
+ },
+ {
+  "title": "MCP per-mode matrix and Skills 'Enabled for' leave out the research mode, so mcp.research / skills.research cannot be seen or edited there",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "mcp",
+   "skills"
+  ],
+  "description": "Screen: shop-settings-mcp — `/projects/shop/settings?section=mcp` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: The matrix columns are dev · test · merge · controller · chat. Research runs exist (Model/Effort/Network (research runs) on General) and dispatch reads config.mcp[run.mode]; the default mcp.research = ['context7'] and skills.research = ['vibem-protocol'] (packages/shared/src/config/schema.ts:977, 987) never show. The Skills list says vibem-protocol is enabled for 'dev, test, merge' although research gets it too. Settings search does list 'MCP servers (research)', but its link leads to the MCP section, which has no research column.\n\n**Expected**: DECISIONS 2026-12-01 (VM-112/VM-223): every per-mode map (mcp, skills, …) got a research key. The matrix (DESIGN §5 'MCP × mode switch matrix') and Skills 'Enabled for' (DESIGN §5 Skills: 'covers all session modes') should show a research column/checkbox. The prompt-builder research tab is already VM-262.\n\n**Likely cause**: packages/web/src/pages/mcp/model.ts:15 (MCP_MODES without 'research'); packages/web/src/pages/skills/model.ts:8 (SKILL_MODES without 'research')\n\nAcceptance: e2e at 1280 and 390 (light and dark): the MCP matrix and Skills \"Enabled for\" show and change the research mode (and every mode the config knows).\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): the MCP matrix and Skills \"Enabled for\" show and change the research mode (and every mode the config knows)."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/shop-settings-mcp.png",
+    "mcp-per-mode-matrix-and-skills-shop-settings-mcp-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/shop-settings-skills.png",
+    "mcp-per-mode-matrix-and-skills-shop-settings-skills-light-d"
+   ]
+  ]
+ },
+ {
+  "title": "Phone: the MCP matrix's 'chat' column is fully outside the card in a sideways-scrolling table with no cue",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "mcp",
+   "phone"
+  ],
+  "description": "Screen: shop-settings-mcp — `/projects/shop/settings?section=mcp` (UI audit VM-350). Seen at: 390 light, 390 dark.\n\n**What is wrong**: At 390 px the table wrapper is 364 px wide but its content is 408 px (measured), and the cut falls exactly after 'ctrl', so no part of the chat column shows. Nothing hints that the table scrolls sideways, so a phone user cannot tell that chat-session MCP switches (vibem on, ~13k) exist. The report's offscreen list also has 'chat', 'global', '~13k'.\n\n**Expected**: Every mode column reachable and visible at 390 px (DESIGN §3: phone layouts must not hide content), e.g. narrower toggles/columns, a fade or scroll cue, or a per-mode list on phone.\n\n**Likely cause**: packages/web/src/pages/mcp/ProjectMcp.tsx:61-67 (overflow-x-auto wrapper, th max-md:w-14 for five toggle columns plus the server column)\n\nAcceptance: e2e at 1280 and 390 (light and dark): at 390 every MCP matrix column is visible or the table shows a scroll cue.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): at 390 every MCP matrix column is visible or the table shows a scroll cue."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/E/inter/dark-p/mcp.png",
+    "phone-the-mcp-matrix-s-chat-co-mcp-dark-p"
+   ],
+   [
+    "/tmp/audit/E/crop/lp-mcp-table.png",
+    "phone-the-mcp-matrix-s-chat-co-lp-mcp-table-crop"
+   ]
+  ]
+ },
+ {
+  "title": "Project Settings: MCP context ~0 for unchecked servers, danger-zone hint squeezed on phone, grey vs white inputs, default-blue checkbox, \"Advanced · Advanced\", wrapping pills, silent invalid secret name, delete dialog wording, weak danger card, unknown ?setting=, cut search placeholder (cosmetics)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "polish"
+  ],
+  "description": "Screen: Project Settings and Automations — `/projects/:slug/settings, /projects/:slug/automations` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **MCP 'Context per session' shows a green '~0' for dev/test although both servers are unchecked (cost unknown)** (1280 light, 1280 dark, 390 light, 390 dark): dev has context7 and gitea switched on, test has playwright and gitea, yet the footer reads '~0' in the 'cheap' colour with '2 unchecked' below it. The empty master shows the same. '~0' reads as 'free', but the real figure is unknown until Refresh costs runs. Expected: When every enabled server is unchecked, show '?' or 'unknown' (or '≥ 0') instead of a toned '~0'. Only colour a total when it is known (DESIGN §5 MCP: per-server context cost). Cause: packages/web/src/pages/mcp/ProjectMcp.tsx:121-135 (schema_tokens summed over checked servers only, toned by tokenTone).\n- [ ] **Phone Danger zone: the 'Turn off after' hint is squeezed into a ~120 px column (7 lines, last word 'on.' spills under the card edge)** (390 light, 390 dark): 'Turning a switch on asks for your password · every change is audited · a red banner shows on every page while one is on.' wraps one or two words per line beside the select. On the long project the final 'on.' lands below the card's bottom border. Expected: On phone the hint should drop below the select at full width (flex-basis / max-md:basis-full), like other card footers. Cause: packages/web/src/ui/DangerSwitches.tsx:131 (span 'min-w-0 flex-1' never wraps onto its own row).\n- [ ] **Inputs in the Rule, Schedule, Environment, Danger-password dialogs and the Prompt builder use the grey page background; Secrets and setting rows use white** (1280 light, 390 light, 1280 dark, 390 dark): In light theme the New rule / New schedule / New environment / Edit prod fields and the danger-switch password field are filled #F5F6F8 (bg-bg) on a white dialog, so they look disabled. The Add secret dialog and every Settings row input are white (bg-s1). There are two input styles side by side across the same screens. Expected: DESIGN §2 tokens: --s1 is for 'cards, sidebar, drawer, inputs'. One input style everywhere (bg-s1 + border). Cause: packages/web/src/pages/automations/AutomationsPanel.tsx:357-359, packages/web/src/pages/automations/SchedulesSection.tsx:285,454, packages/web/src/pages/environments/EnvironmentsSection.tsx:393,497, packages/web/src/pages/prompts/PromptBuilder.tsx:38,393,446, packages/web/src/ui/DangerSwitches.tsx:217 (bg-bg) vs packages/web/src/pages/settings/VaultSettings.tsx:37 (bg-s1).\n- [ ] **Environment dialog: the 'Ask for approval before each deploy' checkbox is browser-default blue instead of the accent** (1280 light, 1280 dark, 390 light, 390 dark): Edit prod shows a checked blue (#0075FF-style) native checkbox. Other checkboxes (Skills enabled-for, Notifications, Task form) use accent-[var(--ac)] orange. Expected: Accent-coloured checkbox like the rest of the app (DESIGN §2: --ac is the primary/selection colour). Cause: packages/web/src/pages/environments/EnvironmentsSection.tsx:533 (className='size-4' without accent-[var(--ac)]).\n- [ ] **Settings search results say 'Advanced · Advanced' for keys of the Advanced group** (1280 light, 1280 dark, 390 light, 390 dark): Typing 'budget' lists 'Dynamic context budget  Advanced · Advanced', 'Repo map budget  Advanced · Advanced', 'Code search budget  Advanced · Advanced': the group name 'Advanced' plus the ' · Advanced' tier suffix. Expected: Show the tier suffix only when the group is not itself 'Advanced' (e.g. 'Advanced' once). Cause: packages/web/src/ui/SettingsSearch.tsx:66-67.\n- [ ] **Setting rows: the 'dangerous' pill and the help icon wrap onto their own line for longer labels, so rows in one card look uneven** (1280 light, 1280 dark, 390 light, 390 dark): In Safety and isolation, 'Network (dev runs) ? dangerous' and '(test runs)' keep the pill inline, but '(merge runs)' and '(research runs)' push 'dangerous' onto a second line above the key. The label column is only 32 % wide while the control column is mostly empty. On phone, 'Test when this many tasks wait in review' leaves the ? help icon alone on its own line. Expected: Badges and the help icon stay in one consistent place (e.g. pill beside the key line, or a wider label column), so rows of one card align (DESIGN §4 ConfigTable/SettingField). Cause: packages/web/src/ui/SettingField.tsx:1364-1412 (label, help and pill flow inline in a minmax(180px,32%) column).\n- [ ] **Add secret: an invalid name only greys out 'Save secret'; the rule hint stays grey and no error says why** (1280 light, 1280 dark, 390 light, 390 dark): With name 'my secret with spaces!' and a value typed in, Save secret stays disabled while the hint 'Letters, digits and _; not starting with a digit.' stays tx3 grey. Nothing turns red or names the problem. The Rule and Schedule dialogs do state their problem ('Give the rule a name.'). Expected: Mark the field and the hint red (or show 'Not a valid name: …') once the name is invalid, like the other dialogs. Cause: packages/web/src/pages/settings/VaultSettings.tsx:365-492 (SecretDialog).\n- [ ] **Delete project dialog: '1 run still live — stop them' (wrong number) and the red note is indented 16 px past the rest of the dialog** (1280 light, 1280 dark, 390 light, 390 dark): With one live run the note reads '1 run still live — stop them before deleting.', and it starts at x≈243 while every other line starts at x≈227 (the Note keeps its card padding inside the dialog). Expected: 'stop it' for one run, and the note aligned with the dialog text. Cause: packages/web/src/pages/settings/DeleteProject.tsx:145-147.\n- [ ] **Danger zone card: the warning is regular weight and the red tint is barely visible (4 %), while the mockup has a bold warning and a 7 % tint** (1280 light, 1280 dark, 390 light, 390 dark): 'Dangerous: a prompt-injected or misbehaving agent could …' is 13 px regular red, and the card background is almost the same as a normal card in both themes. Expected: DESIGN 'Danger zone switches': 'card with --red border/tint … warning text in bold red'. Mockup Security.dc.html:76-78 uses a color-mix 7 % tint and font-weight 700. Cause: packages/web/src/ui/DangerSwitches.tsx:17 (4 % tint), :25 (no font-bold).\n- [ ] **?setting=<unknown key> silently switches the page to Advanced and stays at the top, with no 'not found' notice** (1280 light, 1280 dark, 390 light, 390 dark): /projects/shop/settings?setting=no.such.key (or a renamed key such as runs.max_minutes) opens 'All 227 settings' at the top with nothing highlighted. Valid keys work: basic keys flash in place, advanced keys open Advanced and scroll to the row. Expected: A short note ('Setting no.such.key does not exist') and Basic/Advanced left unchanged, so stale links from History/Activity do not fail silently. Cause: packages/web/src/pages/settings/SettingsGroups.tsx:137-148 (targetHidden is true for any key missing from the index).\n- [ ] **Phone: the settings search placeholder is hard-cut for long project names ('Search settings of Квартирна бухгалтерія — об')** (390 light, 390 dark): The placeholder puts the full project name inside: 'Search settings of <name> and the platform…'. At 390 px it ends mid-word with no ellipsis. At 1280 it only fits because the text happens to end with '…'. Expected: A short placeholder ('Search settings…') or one without the name, so it fits on phone. Cause: packages/web/src/ui/SettingsSearch.tsx:32.\n\nReference: DESIGN.md §2 tokens (inputs on s1, accent), §4 components, \"Danger zone switches\", mockups Settings.dc.html, MCP.dc.html, Security.dc.html, Secrets.dc.html, Automations.dc.html.\nAcceptance: e2e at 1280 and 390 (light and dark) of every project settings section, the Automations dialogs and the Danger zone dialogs: every item above holds.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of every project settings section, the Automations dialogs and the Danger zone dialogs: every item above holds."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/shop-settings-mcp.png",
+    "mcp-context-per-session-shop-settings-mcp-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit-empty/light-d/shop-settings-mcp.png",
+    "mcp-context-per-session-shop-settings-mcp-empty-light-d"
+   ],
+   [
+    "/tmp/audit/E/crop/dp-long-settings-danger-00.png",
+    "phone-danger-zone-the-tu-dp-long-settings-danger-00-crop"
+   ],
+   [
+    "/tmp/audit/E/crop/dp-long-settings-danger-01.png",
+    "phone-danger-zone-the-tu-dp-long-settings-danger-01-crop"
+   ],
+   [
+    "/tmp/audit/E/inter/light-d/rule-dialog.png",
+    "inputs-in-the-rule-sched-rule-dialog-light-d"
+   ],
+   [
+    "/tmp/audit/E/inter/light-d/secret-dialog.png",
+    "inputs-in-the-rule-sched-secret-dialog-light-d"
+   ],
+   [
+    "/tmp/audit/E/inter/light-d/env-edit-prod.png",
+    "environment-dialog-the-a-env-edit-prod-light-d"
+   ],
+   [
+    "/tmp/audit/E/inter/light-p/env-edit-prod.png",
+    "environment-dialog-the-a-env-edit-prod-light-p"
+   ]
+  ]
+ }
+]
