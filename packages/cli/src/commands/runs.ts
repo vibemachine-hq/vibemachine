@@ -305,6 +305,8 @@ export const runCommands: Command[] = [
           (r.reason ? `  — ${r.reason}` : ''),
         ...r.projects.flatMap((p) => [
           line(p.slug, p.state, p.reason),
+          // The side slots (VM-224): research runs beside the work run.
+          ...(p.side ?? []).map((s) => `  ${s.mode}: ${s.state} — ${s.reason}`),
           ...pauseLines(p.pause, true).map((l) => `  ${l}`),
         ]),
       ]);

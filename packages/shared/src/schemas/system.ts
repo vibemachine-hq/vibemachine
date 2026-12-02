@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ROLES } from '../constants.js';
-import { Timestamp } from './common.js';
+import { SideMode, Timestamp } from './common.js';
 import { named } from './registry.js';
 import { PauseState } from './pause-point.js';
 
@@ -101,6 +101,22 @@ export const SchedulerStatus = named(
         pause: PauseState.optional(),
         /** Active test sessions of the project (task VM-333: several with `parallel.max_test_sessions`); absent at 0. */
         test_sessions: z.number().int().nonnegative().optional(),
+        /**
+         * The side slots (VM-112, task VM-224): per enabled side mode (`research`) whether its runs are active, would
+         * start on the next pass, have nothing to do or why they wait — independent of the work slot above. Absent when
+         * the project enables no side mode.
+         */
+        side: z
+          .array(
+            z.object({
+              mode: SideMode,
+              state: z.enum(SCHEDULER_PROJECT_STATES),
+              reason: z.string(),
+              /** Active runs of the mode in the project. */
+              runs: z.number().int().nonnegative(),
+            }),
+          )
+          .optional(),
       }),
     ),
   }),

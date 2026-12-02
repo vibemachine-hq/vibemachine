@@ -15,6 +15,8 @@ describe('runs list model (task 66)', () => {
   it('parses filters from the URL, ignoring unknown values', () => {
     expect(parseRunFilter(new URLSearchParams('status=failed&mode=test'))).toEqual({ group: 'failed', mode: 'test' });
     expect(parseRunFilter(new URLSearchParams('status=x&mode=y'))).toEqual({ group: 'all', mode: null });
+    // Research runs (VM-224) are a mode of the list's select.
+    expect(parseRunFilter(new URLSearchParams('mode=research'))).toEqual({ group: 'all', mode: 'research' });
     expect(parseRunFilter(new URLSearchParams('status=other')).group).toBe('stopped'); // old links (task 342)
   });
 

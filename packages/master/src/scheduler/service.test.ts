@@ -856,6 +856,29 @@ describe('side modes (VM-112)', () => {
     setGlobal({});
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
   });
+  it('GET /scheduler shows the side slot per project: idle, ready, running and why it waits (VM-224)', async () => {
+    node('pi', 5);
+    const d = project('d', { work: false });
+    const s = scheduler({ sideWork });
+    const side = () => s.status().projects.find((x) => x.slug === 'd')?.side;
+    expect(side()).toEqual([{ mode: 'research', state: 'idle', reason: 'no ready research task', runs: 0 }]);
+    research(d);
+    expect(side()).toEqual([
+      { mode: 'research', state: 'ready', reason: 'research run starts on the next pass', runs: 0 },
+    ]);
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
+    expect(side()).toEqual([
+      { mode: 'research', state: 'running', reason: '1 research run running (at most 1)', runs: 1 },
+    ]);
+    for (const r of mdb.repos.runs.list({ project_id: d.id })) runs.end(r, 'succeeded', 'done', 'research');
+    research(d, 'Another question');
+    mdb.repos.projects.update(d.id, { status: 'paused' } as never);
+    expect(side()).toEqual([{ mode: 'research', state: 'waiting', reason: 'the project is paused', runs: 0 }]);
+    // Research off: no side slot at all.
+    mdb.repos.projects.update(d.id, { status: 'active' } as never);
+    setGlobal({ modes: { research: { enabled: false } } });
+    expect(side()).toBeUndefined();
+  });
 });
 
 describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {

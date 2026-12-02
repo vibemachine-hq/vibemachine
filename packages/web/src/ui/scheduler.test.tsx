@@ -72,3 +72,37 @@ describe('scheduler UI (task 530)', () => {
     expect(html).toContain('href="/projects/demo/settings"');
   });
 });
+
+describe('side slot line (VM-224)', () => {
+  it('one line per side mode under the work line, also under a cannot-start banner; none without side modes', () => {
+    const side = [
+      { mode: 'research' as const, state: 'running' as const, reason: '1 research run running (at most 1)', runs: 1 },
+    ];
+    const html = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      status({ projects: [{ project_id: 'P1', slug: 'demo', state: 'idle', reason: 'nothing to do', side }] }),
+    );
+    expect(html).toContain('data-testid="project-scheduler-line"');
+    expect(html).toContain('data-testid="project-side-line"');
+    expect(html).toContain('Research · running:');
+    expect(html).toContain('1 research run running (at most 1)');
+    const blocked = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      status({
+        projects: [
+          {
+            project_id: 'P1',
+            slug: 'demo',
+            state: 'waiting',
+            reason: 'x',
+            cannot_start: { reason: 'no node fits', since: '2026-12-02T10:00:00Z' },
+            side: [{ mode: 'research', state: 'waiting', reason: 'the project is paused', runs: 0 }],
+          },
+        ],
+      }),
+    );
+    expect(blocked).toContain('Runs cannot start:');
+    expect(blocked).toContain('Research · waiting:');
+    expect(render(<ProjectSchedulerLine projectId="P1" />, status())).not.toContain('project-side-line');
+  });
+});

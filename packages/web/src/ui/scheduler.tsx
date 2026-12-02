@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
-import { AlertTriangle, CalendarClock, PauseCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, FlaskConical, PauseCircle } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 
@@ -79,32 +79,57 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const q = useSchedulerStatus();
   const entry = q.data?.projects.find((p) => p.project_id === projectId);
   if (!entry) return null;
-  const label = { running: 'Running', ready: 'Next', idle: 'Idle', waiting: 'Waiting' }[entry.state];
+  const label = STATE_LABEL[entry.state];
+  // The side slots (VM-112, task VM-224): research runs beside the work run, one line each.
+  const side = (entry.side ?? []).map((slot) => (
+    <p
+      key={slot.mode}
+      className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
+      data-testid="project-side-line"
+      data-mode={slot.mode}
+    >
+      <FlaskConical size={13} className="shrink-0" aria-hidden="true" />
+      <span className="min-w-0 break-words">
+        <span className={slot.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>
+          {`${slot.mode[0]!.toUpperCase()}${slot.mode.slice(1)} · ${STATE_LABEL[slot.state].toLowerCase()}:`}
+        </span>{' '}
+        {slot.reason}
+      </span>
+    </p>
+  ));
   // Runs cannot start for a reason the owner has to fix (task VM-117): a banner instead of a quiet line.
   if (entry.cannot_start) {
     return (
-      <div
-        role="alert"
-        data-testid="project-cannot-start"
-        className="flex min-w-0 items-start gap-2 rounded-md border border-red/40 bg-red/10 px-3 py-2 text-[12px]"
-      >
-        <AlertTriangle size={14} className="mt-0.5 shrink-0 text-red" aria-hidden="true" />
-        <span className="min-w-0 break-words">
-          <span className="font-semibold text-tx">Runs cannot start:</span> {entry.cannot_start.reason}{' '}
-          <Link to={`/projects/${entry.slug}/settings`} className="text-blue hover:underline">
-            Settings
-          </Link>
-        </span>
-      </div>
+      <>
+        <div
+          role="alert"
+          data-testid="project-cannot-start"
+          className="flex min-w-0 items-start gap-2 rounded-md border border-red/40 bg-red/10 px-3 py-2 text-[12px]"
+        >
+          <AlertTriangle size={14} className="mt-0.5 shrink-0 text-red" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            <span className="font-semibold text-tx">Runs cannot start:</span> {entry.cannot_start.reason}{' '}
+            <Link to={`/projects/${entry.slug}/settings`} className="text-blue hover:underline">
+              Settings
+            </Link>
+          </span>
+        </div>
+        {side}
+      </>
     );
   }
   return (
-    <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
-      <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
-      <span className="min-w-0 break-words">
-        <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
-        {entry.reason}
-      </span>
-    </p>
+    <>
+      <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3" data-testid="project-scheduler-line">
+        <CalendarClock size={13} className="shrink-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">
+          <span className={entry.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>{label}:</span>{' '}
+          {entry.reason}
+        </span>
+      </p>
+      {side}
+    </>
   );
 }
+
+const STATE_LABEL = { running: 'Running', ready: 'Next', idle: 'Idle', waiting: 'Waiting' } as const;

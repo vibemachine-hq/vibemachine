@@ -20,6 +20,7 @@
  */
 import {
   inWorkWindows,
+  isSideMode,
   ownerTimeZone,
   resolveConfig,
   type Config,
@@ -487,6 +488,16 @@ export class Scheduler {
       } else if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
       else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})`);
     }
+    // The side slots (VM-224): their own state beside the work slot's.
+    const byId = new Map(repos.projects.list().map((p) => [p.id, p]));
+    const sideActive = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter((r) =>
+      isSideMode(r.mode),
+    );
+    for (const entry of projects) {
+      const project = byId.get(entry.project_id);
+      const side = project ? this.sideStatus(project, sideActive, { off, hasNodes, takenOver }) : [];
+      if (side.length) entry.side = side;
+    }
     return {
       enabled: off === null,
       setting,
@@ -494,6 +505,55 @@ export class Scheduler {
       reason: off ?? (hasNodes ? null : 'no node is connected'),
       projects,
     };
+  }
+
+  /** Per enabled side mode of a project: active, starting on the next pass, nothing to do, or why it waits (VM-224). */
+  private sideStatus(
+    project: Project,
+    active: readonly Run[],
+    ctx: { off: string | null; hasNodes: boolean; takenOver: ReadonlySet<string> },
+  ): NonNullable<SchedulerStatus['projects'][number]['side']> {
+    const config = this.projectConfig(project);
+    const out: NonNullable<SchedulerStatus['projects'][number]['side']> = [];
+    for (const { mode } of sideRoutes(config)) {
+      const runs = active.filter((r) => r.project_id === project.id && r.mode === mode).length;
+      const max = config.modes[mode].concurrency;
+      const slot = (state: SchedulerProjectState, reason: string) => out.push({ mode, state, reason, runs });
+      const why = this.sideWaits(project, config, ctx);
+      if (runs > 0) {
+        slot('running', `${runs} ${mode} run${runs === 1 ? '' : 's'} running (at most ${max})`);
+      } else if (why) slot('waiting', why);
+      else if (!this.opts.sideWork?.(project, mode)) slot('idle', `no ready ${mode} task`);
+      else {
+        const refused = this.reported.get(`${project.id}:${mode}`);
+        if (refused) slot('waiting', refused);
+        else slot('ready', `${mode} run starts on the next pass`);
+      }
+    }
+    return out;
+  }
+
+  /** Why no side run of the project can start now (the side pass's checks), else null. */
+  private sideWaits(
+    project: Project,
+    config: Config,
+    ctx: { off: string | null; hasNodes: boolean; takenOver: ReadonlySet<string> },
+  ): string | null {
+    if (project.status === 'paused') return 'the project is paused';
+    if (ctx.takenOver.has(project.id)) return 'the owner took over a run (release it to continue)';
+    if (ctx.off) return ctx.off;
+    if (!ctx.hasNodes) return 'no node is connected';
+    if (!this.opts.sideWork) return 'side runs are not scheduled on this master';
+    const cooldown = this.opts.cooldownUntil?.(project) ?? null;
+    if (cooldown !== null && cooldown > this.now) {
+      return `cooling down until ${new Date(cooldown).toISOString()} (stalls or budget)`;
+    }
+    const held = this.opts.setupHold?.(project);
+    if (held) return `waiting after setup failure: ${held.slice(0, 300)}`;
+    if (!inWorkWindows(this.now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) {
+      return 'outside its work windows';
+    }
+    return null;
   }
 
   /** Records why a project could not start (logged once per distinct reason). */

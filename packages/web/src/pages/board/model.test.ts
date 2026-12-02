@@ -265,6 +265,7 @@ describe('cards, columns and filters (task 63)', () => {
       source: 'project',
       label: 'ui',
       mode: 'dev',
+      type: null,
       q: 'vat',
       stuck: false,
       showCancelled: false,
@@ -284,6 +285,14 @@ describe('cards, columns and filters (task 63)', () => {
     expect(matchesFilter(task({ status: 'cancelled' }), NO_FILTER)).toBe(false);
     expect(matchesFilter(task({ status: 'cancelled' }), { ...NO_FILTER, showCancelled: true })).toBe(true);
     expect(matchesFilter(task({ key: 'SH-42' }), { ...NO_FILTER, q: 'sh-42' })).toBe(true);
+    // Task type (VM-224): research tasks only; an unknown type is ignored.
+    const research = parseFilter(new URLSearchParams('type=research'));
+    expect(research.type).toBe('research');
+    expect(isFiltered(research)).toBe(true);
+    expect(parseFilter(new URLSearchParams('type=nope')).type).toBeNull();
+    expect(matchesFilter(task({ type: 'research' }), research)).toBe(true);
+    expect(matchesFilter(task({ type: 'feature' }), research)).toBe(false);
+    expect(clearedFilters(new URLSearchParams('type=research&view=list')).toString()).toBe('view=list');
     expect(sourceLabel('project:01JX', () => 'shop')).toBe('project:shop');
     expect(sourceLabel('agent')).toBe('agent');
   });

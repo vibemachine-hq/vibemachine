@@ -6679,3 +6679,41 @@ test('inbox: updates are one calm digest with Update all and a resolved daily su
   await expect(page.getByText(/^Updated claude 2\.1\.333 → 2\.1\.334 on pi5-master/).first()).toBeVisible();
   await check(page, w, info, 'inbox-updates-applied');
 });
+
+test('research side mode: runs list mode, the side slot under the project header, board type filter (VM-224)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const created = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
+    data: { title: 'Compare message queues for the order events', type: 'research' },
+  });
+  expect(created.ok()).toBe(true);
+  const task = (await created.json()) as { id: string; key: string };
+  try {
+    // The scheduler card: a research line beside the work line (the e2e master has no connected node).
+    const status = await api<{ projects: { slug: string; side?: { mode: string; state: string }[] }[] }>(
+      page,
+      '/scheduler',
+    );
+    expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual(['research']);
+    await page.goto(`${base()}/projects/shop/board?type=research`);
+    await settle(page);
+    await expect(page.getByTestId('project-side-line')).toContainText('Research ·');
+    // Board: only research tasks.
+    await expect(page.getByLabel('Type')).toHaveValue('research');
+    await expect(page.getByText('Compare message queues for the order events').first()).toBeVisible();
+    await expect(page.getByText('SH-12', { exact: true })).toHaveCount(0);
+    await check(page, w, info, 'research-board-filter');
+    // Runs list: research is a mode of the select.
+    await page.goto(`${base()}/projects/shop/runs`);
+    await settle(page);
+    await page.getByLabel('Mode').selectOption('research');
+    await expect(page).toHaveURL(/mode=research/);
+    await settle(page);
+    await check(page, w, info, 'research-runs-filter');
+  } finally {
+    await page.request.patch(`${base()}/api/v1/tasks/${task.id}`, {
+      data: { status: 'cancelled', reason: 'e2e cleanup of the research filter test' },
+    });
+  }
+});
