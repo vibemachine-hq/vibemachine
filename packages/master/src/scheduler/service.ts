@@ -65,8 +65,8 @@ export interface SchedulerOptions {
   /** Whether a side mode (VM-112) has a ready task in the project; without it no side run starts. */
   sideWork?: (project: Project, mode: SideMode) => boolean;
   /**
-   * Device tasks (VM-2): the key of the dev task a stream (a lane's ULID, null = the main stream, undefined = a project
-   * without lanes) takes next when it requires devices, else null. Such a task gets a run of its own (`{task}`), placed
+   * Device tasks (VM-2) and GPU tasks (VM-435): the key of the dev task a stream (a lane's ULID, null = the main
+   * stream, undefined = a project without lanes) takes next when it requires devices or GPUs, else null. Such a task gets a run of its own (`{task}`), placed
    * on a node with its devices; a run started without it never picks it up (it would not get the devices).
    */
   deviceTask?: (project: Project, lane: string | null | undefined) => string | null;
@@ -332,7 +332,7 @@ export class Scheduler {
     return result;
   }
 
-  /** A dev start for its stream's next task when that task requires devices (VM-2), else the start unchanged. */
+  /** A dev start for its stream's next task when it requires devices (VM-2) or GPUs (VM-435), else unchanged. */
   private withDeviceTask(project: Project, mode: string, st: Candidate['starts'][number]): Candidate['starts'][number] {
     if ((st.body.mode ?? mode) !== 'dev' || st.body.task) return st;
     const key = this.opts.deviceTask!(project, st.lane === undefined ? undefined : (st.lane?.id ?? null));

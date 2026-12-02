@@ -873,7 +873,7 @@ NVIDIA: `HostConfig.DeviceRequests [{Driver: nvidia, Count: 0, DeviceIDs: [<nvid
 instead of starting it without the GPU. AMD: `/dev/kfd` (once, for ROCm/HSA) plus the GPU's render node. Intel and
 other vendors: the render node. The host runtime has no GPU passthrough: the master refuses a GPU run whose mode uses
 runtime `host` (409 `runtime_gpu`) and a node fails one it gets from an older master. Checked with the fake Docker
-engine (request body shape); real hardware is an owner check. Limitation: `tasks/next` and the scheduler do not hold GPU tasks back for a free GPU yet (devices do, VM-2).
+engine (request body shape); real hardware is an owner check. GPU tasks wait for a free GPU like device tasks (task VM-435): a run takes a `requirements.gpu` task only when it was started for it or the GPUs it got (`run.resources.gpu`) cover the request (count, vendor, VRAM); for everyone else (the scheduler, mode choice, the owner's `vibem next`) one counts only while a ready node can give it (`pickGpus`), and the scheduler starts the stream's dev run for it (`{task}`) so it lands on a GPU node; `device.updated` and `run.ended` trigger a pass.
 *Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
 node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
 — `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive
