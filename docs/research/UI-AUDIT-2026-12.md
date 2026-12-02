@@ -114,6 +114,9 @@ More evidence added to open tasks instead of new ones (run 01M8TDH4):
 
 ## Batch: findings ready to file (controller)
 
+**Filed** by the project controller on 2026-12-02 as VM-409..VM-434 (B1 = VM-409 … B26 = VM-434; the Task column
+below names each key, checked by title in test run 01M8TYQV). The rest of this section is kept for the record.
+
 These 26 were verified by the earlier runs (code `file:line` and screenshots). They are deduplicated against each
 other and against the open tasks, and grouped as VM-350 asks: bugs one each, cosmetics one task per screen with a
 checklist. `ui-audit-2026-12/build-batch.py` builds them from the two earlier runs' notes
@@ -129,32 +132,32 @@ checklist. `ui-audit-2026-12/build-batch.py` builds them from the two earlier ru
 
 | # | Finding | Kind | Task |
 |---|---|---|---|
-| B1 | Dashboard on a fresh instance: empty Nodes/Accounts cards offer no action; Live runs text contradicts 'Scheduler is off' | bug P2 · M5 | batch |
-| B2 | Usage KPIs disagree: 'Succeeded' counts stopped chat/controller sessions as failed runs, and the two tiles count 'ended runs' differently | bug P2 · M8 | batch |
-| B3 | Repos: the workspace repo card offers a Remove (trash) button that the master always refuses | bug P2 · M5 | batch |
-| B4 | Containers: 'No containers … on any node right now' while the project's run is active and its only node is unreachable (and with no node at all) | bug P3 · M5 | batch |
-| B5 | Not-found states are inconsistent: node, task and run 404s, an unknown settings section or ?setting= key | bug P3 · M5 | batch |
-| B6 | Global controller without a session logs a failed request (404 GET /api/v1/controller) on every visit | bug P3 · M5 | batch |
-| B7 | First self-test of a fresh install is labelled '(upgrade)'; '1 warnings'; outbox lag '— 0 events behind'; raw ISO times in Diagnostics | bug P3 · M8 | batch |
-| B8 | Project header on an empty project blames the scheduler and offers Run now although nothing can start | bug P3 · M5 | batch |
-| B9 | Automations execution log: the failure reason is truncated with no tooltip ('…answe' hides 'answered 502') | bug P3 · M5 | batch |
-| B10 | New task: submitting without a title shows the error at the bottom only; the Title field is not marked or focused | bug P3 · M5 | batch |
-| B11 | Slash menu: the reason a command is unavailable is cut off by the description ellipsis (only a hover title, nothing on phones) | bug P3 · M5 | batch |
-| B12 | Add account method choices are <button role="listitem">: not exposed as buttons | bug P3 · M5 | batch |
-| B13 | Git providers: 'builtin' shows 5 projects although there are 4 — the hidden global-controller project is counted | bug P3 · M5 | batch |
-| B14 | Settings: small bugs — Tools 'Check for updates' disabled without a reason, Skills list a 300 px inner scroller on phones, MCP drawer disabled selects look editable and the drawer is not a dialog | bug P3 · M5 | batch |
-| B15 | Project header: cosmetics (every project tab) | cosmetics P3 · M5 | batch |
-| B16 | Board and Milestones: cosmetics (toolbar, Lanes panel on phones, List, drawer, milestone cards, dialog buttons) | cosmetics P3 · M5 | batch |
-| B17 | Controller, Chats, workshop chat and Workbench files/repos: cosmetics | cosmetics P3 · M5 | batch |
-| B18 | Automations tab (rules, schedules, environments): cosmetics | cosmetics P3 · M5 | batch |
-| B19 | Project Settings: cosmetics (MCP context, danger zone, setting rows, secrets, delete dialog, search placeholder) | cosmetics P3 · M5 | batch |
-| B20 | Memory: cosmetics (orange decision tag, phone chip row) | cosmetics P3 · M5 | batch |
-| B21 | Workshop Runbooks: cards stretch to the tallest, schedule policy shown for on-demand runbooks | cosmetics P3 · M5 | batch |
-| B22 | Global Settings sections: cosmetics (All keys, Automations, Skills, Notifications, Diagnostics, Packages, Prompt builder, MCP, Preview DNS, General, Git, Security, Registry, Tools) | cosmetics P3 · M5 | batch |
-| B23 | Nodes, node page and Add node dialog: cosmetics | cosmetics P3 · M7 | batch |
-| B24 | Jobs: cosmetics (light log panel, phone cards, table headers, progress text) | cosmetics P3 · M8 | batch |
-| B25 | Usage and Accounts: cosmetics (expensive runs columns, chart labels, mono ids, project select, limit cells, secret names) | cosmetics P3 · M8 | batch |
-| B26 | UI audit follow-up: states the VM-350 audit could not cover (live node, Workbench files, setup wizard, PWA, long lists, 1440 px) | research P3 · M5 | batch |
+| B1 | Dashboard on a fresh instance: empty Nodes/Accounts cards offer no action; Live runs text contradicts 'Scheduler is off' | bug P2 · M5 | VM-409 |
+| B2 | Usage KPIs disagree: 'Succeeded' counts stopped chat/controller sessions as failed runs, and the two tiles count 'ended runs' differently | bug P2 · M8 | VM-410 |
+| B3 | Repos: the workspace repo card offers a Remove (trash) button that the master always refuses | bug P2 · M5 | VM-411 |
+| B4 | Containers: 'No containers … on any node right now' while the project's run is active and its only node is unreachable (and with no node at all) | bug P3 · M5 | VM-412 |
+| B5 | Not-found states are inconsistent: node, task and run 404s, an unknown settings section or ?setting= key | bug P3 · M5 | VM-413 |
+| B6 | Global controller without a session logs a failed request (404 GET /api/v1/controller) on every visit | bug P3 · M5 | VM-414 |
+| B7 | First self-test of a fresh install is labelled '(upgrade)'; '1 warnings'; outbox lag '— 0 events behind'; raw ISO times in Diagnostics | bug P3 · M8 | VM-415 |
+| B8 | Project header on an empty project blames the scheduler and offers Run now although nothing can start | bug P3 · M5 | VM-416 |
+| B9 | Automations execution log: the failure reason is truncated with no tooltip ('…answe' hides 'answered 502') | bug P3 · M5 | VM-417 |
+| B10 | New task: submitting without a title shows the error at the bottom only; the Title field is not marked or focused | bug P3 · M5 | VM-418 |
+| B11 | Slash menu: the reason a command is unavailable is cut off by the description ellipsis (only a hover title, nothing on phones) | bug P3 · M5 | VM-419 |
+| B12 | Add account method choices are <button role="listitem">: not exposed as buttons | bug P3 · M5 | VM-420 |
+| B13 | Git providers: 'builtin' shows 5 projects although there are 4 — the hidden global-controller project is counted | bug P3 · M5 | VM-421 |
+| B14 | Settings: small bugs — Tools 'Check for updates' disabled without a reason, Skills list a 300 px inner scroller on phones, MCP drawer disabled selects look editable and the drawer is not a dialog | bug P3 · M5 | VM-422 |
+| B15 | Project header: cosmetics (every project tab) | cosmetics P3 · M5 | VM-423 |
+| B16 | Board and Milestones: cosmetics (toolbar, Lanes panel on phones, List, drawer, milestone cards, dialog buttons) | cosmetics P3 · M5 | VM-424 |
+| B17 | Controller, Chats, workshop chat and Workbench files/repos: cosmetics | cosmetics P3 · M5 | VM-425 |
+| B18 | Automations tab (rules, schedules, environments): cosmetics | cosmetics P3 · M5 | VM-426 |
+| B19 | Project Settings: cosmetics (MCP context, danger zone, setting rows, secrets, delete dialog, search placeholder) | cosmetics P3 · M5 | VM-427 |
+| B20 | Memory: cosmetics (orange decision tag, phone chip row) | cosmetics P3 · M5 | VM-428 |
+| B21 | Workshop Runbooks: cards stretch to the tallest, schedule policy shown for on-demand runbooks | cosmetics P3 · M5 | VM-429 |
+| B22 | Global Settings sections: cosmetics (All keys, Automations, Skills, Notifications, Diagnostics, Packages, Prompt builder, MCP, Preview DNS, General, Git, Security, Registry, Tools) | cosmetics P3 · M5 | VM-430 |
+| B23 | Nodes, node page and Add node dialog: cosmetics | cosmetics P3 · M7 | VM-431 |
+| B24 | Jobs: cosmetics (light log panel, phone cards, table headers, progress text) | cosmetics P3 · M8 | VM-432 |
+| B25 | Usage and Accounts: cosmetics (expensive runs columns, chart labels, mono ids, project select, limit cells, secret names) | cosmetics P3 · M8 | VM-433 |
+| B26 | UI audit follow-up: states the VM-350 audit could not cover (live node, Workbench files, setup wizard, PWA, long lists, 1440 px) | research P3 · M5 | VM-434 |
 
 Automated checks over all 264 seeded and 132 empty page loads found **no console errors** except two expected 404s
 (unknown project; the global controller before its first session, which is B6). They also found **no horizontal page
