@@ -1131,6 +1131,7 @@ export async function buildApp({
           db,
           tokens: tokenService,
           now,
+          registryCaHost: () => registryServiceRef?.builtinHost() ?? null,
           mountForbidden: [env.dataDir],
           ...(env.nodeLostAfterMs ? { lostAfterMs: env.nodeLostAfterMs } : {}),
           ...(accountService ? { accounts: accountService } : {}),

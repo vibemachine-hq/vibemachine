@@ -231,6 +231,16 @@ export class RegistryService {
     return this.deps.vault.reveal(target.secret);
   }
 
+  /** The built-in registry's `host:port` when it is the platform registry (nodes trust the CA for it), else null. */
+  builtinHost(): string | null {
+    try {
+      const where = this.locate();
+      return where.kind === 'builtin' ? where.registry : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The node image repository of the platform setting (`<namespace>/vibemachine`), null without a registry. */
   nodeImageRepository(): string | null {
     try {

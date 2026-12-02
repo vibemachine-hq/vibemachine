@@ -3151,6 +3151,12 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   (every image); without it (in-memory test masters) kind `builtin` behaves like `none` (`not_configured`). The
   master's own clients (node images status, usage, cleanup) reach it in process. Switching kinds does not migrate
   images: build/push the node image again (`vibem node image build`).
+- **Nodes trust it** (task VM-292): `welcome` carries `registry_ca_host` (the built-in registry's `host:port`, only
+  while it is the platform registry; older nodes ignore it). A node that pinned the master's CA (every `https://` join,
+  and the master's own local node) then writes that CA to the host Docker's `/etc/docker/certs.d/<host:port>/ca.crt`
+  through a short helper container (the run image, root inside, no network, 32 MB, the directory bind-mounted,
+  removed afterwards; unchanged content is left alone), once per host per node process. A failure is logged; registry
+  operations then fail with the daemon's x509 error, as before.
 - **Node image without a node of that architecture** (task VM-292): the image of an architecture no joined node has
   (typically the first amd64 machine joining an arm64 master) comes from an owner-run line: `POST
   /registry/node-image-bootstrap` (owner; `vibem node image build-line`) answers `curl -fsSL

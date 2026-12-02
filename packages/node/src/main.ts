@@ -251,6 +251,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       log: (msg) => io.err(`${new Date().toISOString()} ${msg}`),
       masterUrl: runMasterUrl(cfg),
       nodeId: cfg.node_id,
+      ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       ...(io.inventory ? { inventory: io.inventory } : {}),
       ...(io.dockerActions ? { dockerActions: io.dockerActions } : {}),
       ...(io.tunnel ? { tunnel: io.tunnel } : {}),

@@ -168,6 +168,11 @@ export interface NodeAgentOptions {
   imageBuild?: (input: ImageBuildInput, ctx: ImageBuildContext) => Promise<NodeImageBuildResult>;
   /** The master's pinned internal CA (PEM) for HTTPS downloads from the master (task VM-277); absent = system CAs. */
   masterCa?: string;
+  /**
+   * Makes the host's Docker trust the master's CA for its built-in registry (`welcome.registry_ca_host`, task VM-292);
+   * absent = the node does nothing about it.
+   */
+  trustRegistry?: (host: string) => Promise<void>;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /** `sessions.prune` (protocol 31, task VM-7): deletes provider session files of runs past transcript retention. */
@@ -782,6 +787,14 @@ export class NodeAgent {
     this.sent.clear();
     void this.replay();
     if (this.opts.watchdog && this.proto >= WATCHDOG_PROTOCOL) void this.reportWatchdog(ws);
+    if (msg.registry_ca_host && this.opts.trustRegistry) {
+      const host = msg.registry_ca_host;
+      void this.opts
+        .trustRegistry(host)
+        .catch((err: Error) =>
+          this.opts.log?.(`registry ${host}: could not install the master's CA into Docker's certs.d: ${err.message}`),
+        );
+    }
   }
 
   /** Reports the watchdog's finished outages to the master that is back (task VM-144). */

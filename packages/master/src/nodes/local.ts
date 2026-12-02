@@ -45,6 +45,8 @@ import {
 import type { NodeService } from './service.js';
 
 export interface LocalNodeOptions {
+  /** The master's internal CA (PEM): the local node's Docker trusts the built-in registry with it (task VM-292). */
+  masterCa?: string;
   nodes: NodeService;
   /** Base URL of this master reachable from inside the process, e.g. `http://127.0.0.1:3100`. */
   url: string;
@@ -143,6 +145,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     env: opts.env ?? process.env,
     masterUrl: opts.url,
     nodeId: joined.node.id,
+    ...(opts.masterCa ? { masterCa: opts.masterCa } : {}),
     ...(opts.inventory ? { inventory: opts.inventory } : {}),
     ...(opts.dockerActions ? { dockerActions: opts.dockerActions } : {}),
     ...(opts.tunnel ? { tunnel: opts.tunnel } : {}),

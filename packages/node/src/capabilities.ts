@@ -6,6 +6,7 @@
  */
 import { dockerCliRegistry, runRegistryTest } from './registry-test.js';
 import { dockerCliImageBuild, runImageBuild } from './image-build.js';
+import { registryTrust } from './registry-trust.js';
 import { HostSetups } from './host/setup.js';
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
@@ -105,6 +106,8 @@ export type NodeCapabilityOptions = Required<
    * `deployTargets.names()` as `capabilities.deploy_targets`.
    */
   deployTargets: DeployTargetSource;
+  /** With the master's CA: trust its built-in registry in the host's Docker (task VM-292). */
+  trustRegistry?: NonNullable<NodeAgentOptions['trustRegistry']>;
 };
 
 /** Names of the capabilities in {@link NodeCapabilityOptions} (for tests that compare nodes). */
@@ -188,6 +191,8 @@ export interface NodeCapabilitiesInput {
   hostRuntime?: Runtime | null;
   /** Startup notes (why the host runtime is off). */
   log?: (msg: string) => void;
+  /** The master's CA the node pinned: with it the node trusts the master's built-in registry (task VM-292). */
+  masterCa?: string;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -418,6 +423,16 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       ),
     pruneSessions: (sessions) => pruneProviderSessions(input.dataDir.path('accounts'), sessions),
     registryTest: input.registryTest ?? ((test) => runRegistryTest(test, dockerCliRegistry())),
+    ...(input.masterCa
+      ? {
+          trustRegistry: registryTrust({
+            engine: engine(60_000),
+            ca: input.masterCa,
+            image: runImage,
+            ...(input.log ? { log: input.log } : {}),
+          }),
+        }
+      : {}),
     imageBuild: input.imageBuild ?? ((build, ctx) => runImageBuild(build, ctx, dockerCliImageBuild())),
     diskGc: (gc) =>
       runDiskGc(
