@@ -551,12 +551,16 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         error: string | null;
         result: { result: string; from: { proto: number }; smoke: { name: string; ok: boolean }[] } | null;
       }
+      let jobLog = '';
       const job = await until(
         async () => {
           const j = (await api<JobRow>('GET', `/jobs/${accepted.job_id}`)).body;
+          const lines = (await api<{ items: { line: string }[] }>('GET', `/jobs/${accepted.job_id}/logs?limit=200`))
+            .body;
+          jobLog = `${JSON.stringify({ ...j, result: undefined })}\n${lines.items.map((l) => l.line).join('\n')}`;
           return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
         },
-        () => logs(container),
+        () => `job:\n${jobLog}\nnode:\n${logs(container)}`,
         240_000,
       );
       expect(job.status, `${job.error ?? ''}\n${logs(container)}`).toBe('succeeded');
