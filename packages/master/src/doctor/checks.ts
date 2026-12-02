@@ -248,6 +248,37 @@ const permissions: DoctorCheckDef = {
   },
 };
 
+/**
+ * The `node.connection` result of a node from its current status (shared with `DoctorService.state()`, which applies
+ * it to the stored report so Diagnostics shows what the Nodes pages show, task VM-352).
+ */
+export function nodeConnection(
+  n: Pick<Node, 'id' | 'name' | 'status' | 'last_heartbeat'>,
+  at: Partial<Result> = { scope: 'node', node_id: n.id, node_name: n.name },
+): Result {
+  if (n.status === 'unreachable') {
+    return bad(
+      'fail',
+      'node.connection',
+      'Node connection',
+      `${n.name} is offline (last heartbeat ${n.last_heartbeat?.at ?? 'never'})`,
+      `Check the machine is on and the node service runs (\`docker logs vibem-node\` on it); it reconnects by itself. Remove it with \`vibem node rm ${n.name}\` if it is gone for good.`,
+      at,
+    );
+  }
+  if (n.status === 'cordoned') {
+    return bad(
+      'warn',
+      'node.connection',
+      'Node connection',
+      `${n.name} is cordoned (takes no new runs)`,
+      `Uncordon it when it should work again: \`vibem node uncordon ${n.name}\` (an incompatible node is cordoned automatically: update it).`,
+      at,
+    );
+  }
+  return ok('node.connection', 'Node connection', `${n.name} is ${n.status}`, at);
+}
+
 const nodes: DoctorCheckDef = {
   id: 'node',
   title: 'Nodes',
@@ -256,31 +287,7 @@ const nodes: DoctorCheckDef = {
     const out: Result[] = [];
     for (const n of nodes()) {
       const at = { scope: 'node' as const, node_id: n.id, node_name: n.name };
-      if (n.status === 'unreachable') {
-        out.push(
-          bad(
-            'fail',
-            'node.connection',
-            'Node connection',
-            `${n.name} is offline (last heartbeat ${n.last_heartbeat?.at ?? 'never'})`,
-            `Check the machine is on and the node service runs (\`docker logs vibem-node\` on it); it reconnects by itself. Remove it with \`vibem node rm ${n.name}\` if it is gone for good.`,
-            at,
-          ),
-        );
-      } else if (n.status === 'cordoned') {
-        out.push(
-          bad(
-            'warn',
-            'node.connection',
-            'Node connection',
-            `${n.name} is cordoned (takes no new runs)`,
-            `Uncordon it when it should work again: \`vibem node uncordon ${n.name}\` (an incompatible node is cordoned automatically: update it).`,
-            at,
-          ),
-        );
-      } else {
-        out.push(ok('node.connection', 'Node connection', `${n.name} is ${n.status}`, at));
-      }
+      out.push(nodeConnection(n, at));
       if (n.vibem_version && n.vibem_version !== version) {
         out.push(
           bad(

@@ -18,7 +18,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { restrictFile } from '../fs-private.js';
 import { HealthItems } from '../inbox/health.js';
-import { runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
+import { nodeConnection, runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 
 export interface DoctorServiceOptions {
   deps: DoctorDeps;
@@ -70,7 +70,35 @@ export class DoctorService {
   }
 
   state(): DoctorState {
-    return { report: this.report, running: this.running !== null };
+    return { report: this.report ? this.withLiveNodes(this.report) : null, running: this.running !== null };
+  }
+
+  /**
+   * The stored report with each node's connection result from the node's current status (task VM-352): the report may
+   * be hours old or have read the node list just before it went offline, and Diagnostics must not call a node ready
+   * that the Nodes pages show unreachable. Counts and status follow; everything else stays as the run saw it.
+   */
+  private withLiveNodes(report: DoctorReport): DoctorReport {
+    const list = this.opts.deps.nodes?.();
+    if (!list) return report;
+    const byId = new Map(list.map((n) => [n.id, n]));
+    let changed = false;
+    const checks = report.checks.map((c) => {
+      const n = c.id === 'node.connection' && c.node_id ? byId.get(c.node_id) : undefined;
+      if (!n) return c;
+      const live = { ...c, ...nodeConnection(n) };
+      if (live.status === c.status && live.detail === c.detail && live.fix === c.fix) return c;
+      changed = true;
+      return live;
+    });
+    if (!changed) return report;
+    const counts = { ok: 0, warn: 0, fail: 0 };
+    let status: DoctorStatus = 'ok';
+    for (const c of checks) {
+      counts[c.status]++;
+      if (RANK[c.status] > RANK[status]) status = c.status;
+    }
+    return { ...report, checks, counts, status };
   }
 
   /** Runs the checks (joins a run in progress) and returns the new state. */
@@ -153,7 +181,9 @@ export class DoctorService {
     for (const item of health.openWith('doctor:')) {
       if (failing.has(item.dedup_key!)) continue;
       try {
-        health.resolve(item.dedup_key!, 'the self-test passes again');
+        // Only items opened before the checks read their facts: an outage raised meanwhile (a node going offline
+        // while the self-test ran, VM-352) is not "recovered" by the older reading.
+        health.resolve(item.dedup_key!, 'the self-test passes again', { openedBefore: Date.parse(report.started_at) });
       } catch (err) {
         this.opts.onError?.(err);
       }

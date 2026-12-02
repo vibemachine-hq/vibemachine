@@ -6599,3 +6599,42 @@ test('self-update: mid-edit (dialog, composer) the banner shows and the page rel
   expect(w.problems.filter((p) => !p.includes('/api/v1/nodes/'))).toEqual([]);
   await page.unroute(/\/api\/v1\/health(\?.*)?$/);
 });
+
+test('health: a node that stops heartbeating keeps one open offline item through the next self-test (VM-352)', async ({
+  page,
+}, info) => {
+  test.setTimeout(150_000);
+  const w = watch(page);
+  const node = (await api<{ items: (Item & { name: string })[] }>(page, '/nodes')).items[0]!;
+  // The seeded node never connects: the master marks it unreachable within about a minute of its start.
+  await expect
+    .poll(async () => (await api<{ status: string }>(page, `/nodes/${node.id}`)).status, { timeout: 120_000 })
+    .toBe('unreachable');
+  const key = `doctor:node.connection@${node.id}`;
+  const openItems = async () =>
+    (
+      await api<{ items: (Item & { dedup_key?: string; title: string })[] }>(page, '/inbox?status=open&type=health')
+    ).items.filter((i) => i.dedup_key === key);
+  await expect.poll(async () => (await openItems()).length).toBe(1);
+  const run = await page.request.post(`${base()}/api/v1/doctor/run`, { data: {} });
+  expect(run.ok()).toBe(true);
+  const report = (await run.json()) as { report: { checks: { id: string; node_id: string | null; status: string }[] } };
+  // Diagnostics says what the Nodes pages say.
+  expect(report.report.checks.find((c) => c.id === 'node.connection' && c.node_id === node.id)?.status).toBe('fail');
+  const after = await openItems();
+  expect(after.map((i) => i.title)).toEqual([`Node ${node.name} is offline`]);
+  const resolved = await api<{ items: { summary?: string }[] }>(page, '/activity?type=inbox.resolved&limit=200');
+  expect(resolved.items.filter((e) => (e.summary ?? '').includes(`${node.name} is offline (recovered`))).toEqual([]);
+
+  await page.goto(`${base()}/inbox`);
+  await settle(page);
+  await expect(page.getByText(`Node ${node.name} is offline`).first()).toBeVisible();
+  await check(page, w, info, 'health-node-offline-inbox');
+  await page.goto(`${base()}/activity`);
+  await settle(page);
+  await expect(page.getByText(/is offline \(recovered/)).toHaveCount(0);
+  await page.goto(`${base()}/settings/diagnostics`);
+  await settle(page);
+  await expect(page.getByText(`${node.name} is offline`, { exact: false }).first()).toBeVisible();
+  await check(page, w, info, 'health-node-offline-diagnostics');
+});
