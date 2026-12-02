@@ -40,8 +40,10 @@ export function runResources(config: Pick<Config, 'resources'>): WantedResources
     const r = requests[k] ?? limit ?? fallback!;
     return limit === null ? r : Math.min(r, limit);
   };
+  // GPUs are not a limit Docker enforces: placement and dispatch read `resources.limits.gpu` (task VM-271).
+  const { cpus, memory_mb, pids, disk_gb } = limits;
   return {
-    limits: { ...limits },
+    limits: { cpus, memory_mb, pids, disk_gb },
     requests: { cpus: req('cpus'), memory_mb: req('memory_mb'), pids: req('pids'), disk_gb: req('disk_gb') },
   };
 }

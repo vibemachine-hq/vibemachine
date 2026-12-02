@@ -32,6 +32,30 @@ export const GpuInfo = named(
 );
 export type GpuInfo = z.infer<typeof GpuInfo>;
 
+/** How runs get a GPU (SPEC §4.8, task VM-271): one run at a time (`exclusive`, the default) or time-shared. */
+export const GPU_SHARES = ['exclusive', 'shared'] as const;
+export const GpuShare = named('GpuShare', z.enum(GPU_SHARES));
+export type GpuShare = z.infer<typeof GpuShare>;
+
+/** Most runs one shared GPU takes at once (`max_shared_runs`). */
+export const MAX_SHARED_RUNS_LIMIT = 64;
+
+/**
+ * GPUs a run asks for (SPEC §4.7.1/§4.8, task VM-271): `count` GPUs of the node, optionally of one vendor and with at
+ * least `min_vram_mb` VRAM each. `vram_mb` is the run's VRAM limit (monitored, VM-191); a GPU with less VRAM than it
+ * does not count either. From the config `resources.limits.gpu` or a task's `requirements.gpu`.
+ */
+export const GpuRequest = named(
+  'GpuRequest',
+  z.object({
+    count: z.int().min(1).max(16),
+    vendor: z.enum(GPU_VENDORS).optional(),
+    min_vram_mb: z.int().min(1).optional(),
+    vram_mb: z.int().min(1).optional(),
+  }),
+);
+export type GpuRequest = z.infer<typeof GpuRequest>;
+
 /** Stable device match: vendor:product:serial, never `/dev/sdX`. */
 export const DeviceMatch = named(
   'DeviceMatch',
@@ -71,6 +95,15 @@ export const Device = named(
     allowed_projects: z.array(Ulid),
     all_projects: z.boolean(),
     lock_run_id: Ulid.nullable(),
+    /**
+     * How runs get this GPU (kind `gpu`, task VM-271): `exclusive` (default) = one run at a time, locked like an exclusive
+     * device (`lock_run_id`); `shared` = up to `max_shared_runs` runs at once (`shared_run_ids`). Ignored for other kinds.
+     */
+    share: GpuShare,
+    /** Shared GPUs: most runs at once (null = 1 until the owner sets it). */
+    max_shared_runs: z.int().min(1).max(MAX_SHARED_RUNS_LIMIT).nullable(),
+    /** Runs that hold this shared GPU (an ended run's entry is stale). */
+    shared_run_ids: z.array(Ulid),
     /** GPU facts from discovery (kind `gpu`, task VM-189); null for other devices and before the first report. */
     gpu: GpuInfo.nullable().optional(),
   }),
@@ -90,6 +123,10 @@ export const DevicePatch = named(
       /** Project ids or slugs; replaces the list. */
       allowed_projects: z.array(z.string().min(1)),
       all_projects: z.boolean(),
+      /** GPUs only (task VM-271). */
+      share: GpuShare,
+      /** GPUs only; null = back to 1. */
+      max_shared_runs: z.int().min(1).max(MAX_SHARED_RUNS_LIMIT).nullable(),
     })
     .partial(),
 );

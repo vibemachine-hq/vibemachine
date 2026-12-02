@@ -163,6 +163,9 @@ export function deviceRepository({ db, newId }: RepoContext) {
           all_projects: input.all_projects ?? false,
           lock_run_id: null,
           gpu: input.gpu ?? null,
+          share: 'exclusive',
+          max_shared_runs: null,
+          shared_run_ids: [],
         })
         .returning()
         .get();

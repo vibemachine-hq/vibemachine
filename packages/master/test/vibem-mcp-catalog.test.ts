@@ -56,8 +56,9 @@ describe('vibem-mcp in sessions (task 350)', () => {
     // controllers attach the owner's screenshots to tasks by path), push_run (VM-154: the runs group, ≈ 80),
     // get_run_activity (VM-240: is a run waiting for a wake-up or background task, ≈ 75), cancel_task's duplicate_of
     // (VM-243, its own TaskCancelBody so the other task actions stay as they were), the run inputs tools (VM-172,
-    // ≈ 14.1k) and the three pause point tools (VM-175, ≈ 400).
-    expect(lean).toBeLessThan(14_700);
+    // ≈ 14.1k), the three pause point tools (VM-175, ≈ 400) and a task's GPU requirement (`requirements.gpu` in the
+    // task tools, VM-271, ≈ 150).
+    expect(lean).toBeLessThan(14_900);
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).

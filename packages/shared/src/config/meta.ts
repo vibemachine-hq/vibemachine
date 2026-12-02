@@ -936,6 +936,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: num(1),
       unit: 'GB',
     },
+    'resources.limits.gpu': {
+      label: 'GPUs per run',
+      description:
+        'GPUs each run gets, e.g. {"count": 1, "vendor": "nvidia", "min_vram_mb": 8192}. Runs go only to nodes with ' +
+        'that many exposed GPUs allowed for the project and free (an exclusive GPU takes one run, a shared one up to ' +
+        'its max). A task’s own GPU requirement wins. Empty (the default) = no GPU.',
+      control: json,
+      nullLabel: 'no GPU',
+    },
     'resources.requests.cpus': {
       label: 'CPU reserved per run',
       description:

@@ -21,7 +21,7 @@ import { z } from 'zod';
 import { LINE_CONTROL_CHARS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
-import { DeviceKind, DeviceProtect } from './device.js';
+import { DeviceKind, DeviceProtect, GPU_VENDORS } from './device.js';
 import { HealthCheckResult, NodeHealthCheck } from './environment.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
@@ -954,6 +954,11 @@ export const NodeRunStartMessage = z.object({
           kind: DeviceKind,
           label: z.string().max(100),
           protect: DeviceProtect,
+          /**
+           * A GPU the master chose for the run (kind `gpu`, task VM-271): vendor and the vendor tool's index, for the
+           * runtime's GPU passthrough (VM-190 part B). Older nodes ignore it.
+           */
+          gpu: z.object({ vendor: z.enum(GPU_VENDORS), index: z.int().min(0).nullable() }).optional(),
         }),
       )
       .max(20)

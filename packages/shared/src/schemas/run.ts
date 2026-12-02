@@ -5,6 +5,7 @@ import { EFFORTS } from '../config/schema.js';
 import { named } from './registry.js';
 import { PauseState } from './pause-point.js';
 import { MessageAttachments } from './attachment.js';
+import { GpuRequest } from './device.js';
 
 /** SPEC §4.6 */
 export const RunMode = named('RunMode', z.enum(RUN_MODES));
@@ -178,6 +179,8 @@ export const RunResources = named(
      */
     auto: z.array(z.enum(['cpus', 'memory_mb'])).optional(),
     notes: z.array(z.string()).optional(),
+    /** GPUs the run asked for (task VM-271): its task's `requirements.gpu`, else the config `resources.limits.gpu`. */
+    gpu: GpuRequest.optional(),
   }),
 );
 export type RunResources = z.infer<typeof RunResources>;

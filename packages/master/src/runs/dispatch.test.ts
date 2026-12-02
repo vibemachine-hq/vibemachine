@@ -194,6 +194,53 @@ describe('NodeRunDispatcher', () => {
     expect(sent.at(-1)!.run.devices).toBeUndefined();
   });
 
+  it('run.start carries the GPUs the run asked for; shared ones count the run until run.exit (VM-271)', async () => {
+    const devices = new DeviceService({ repos: mdb.repos, runActive: () => true });
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (node, run) => (sent.push({ node, run }), Promise.resolve()),
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      devices,
+    });
+    const g = mdb.repos.devices.create({
+      node_id: nodeId,
+      kind: 'gpu',
+      match: { vendor: '1002', product: '7480', path: '0000:03:00.0' },
+      name: 'AMD 0x7480',
+      dev_path: '/dev/dri/renderD128',
+      connected: true,
+      expose: true,
+      all_projects: true,
+      gpu: { vendor: 'amd', model: 'RX 7600', vram_mb: 8176, driver: 'amdgpu', index: 0, unavailable: null },
+    });
+    mdb.repos.devices.update(g.id, { share: 'shared', max_shared_runs: 2 });
+    const run = mkRun({ resources: { gpu: { count: 1, vendor: 'amd' } } } as never);
+    await d.start(run);
+    expect(sent.at(-1)!.run.devices).toEqual([
+      { path: '/dev/dri/renderD128', kind: 'gpu', label: 'gpu0', protect: 'none', gpu: { vendor: 'amd', index: 0 } },
+    ]);
+    expect(mdb.repos.devices.get(g.id)!.shared_run_ids).toEqual([run.id]);
+    // Too much VRAM asked: the start is refused with the reason.
+    await expect(d.start(mkRun({ resources: { gpu: { count: 1, min_vram_mb: 16000 } } } as never))).rejects.toThrow(
+      /no GPU for the run on .*too little VRAM/,
+    );
+    d.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: '',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-28T17:00:00.000Z',
+    } as never);
+    expect(mdb.repos.devices.get(g.id)!.shared_run_ids).toEqual([]);
+  });
+
   it('records the worktree context the node added as a run.context event (task 164)', () => {
     const run = mkRun({ status: 'starting' } as never);
     dispatcher.onStatus(nodeId, {

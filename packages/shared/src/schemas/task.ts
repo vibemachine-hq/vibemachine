@@ -17,6 +17,7 @@ import {
   TASK_TYPES,
 } from './common.js';
 import { listQuery, type FilterSpec } from '../api/list.js';
+import { GpuRequest } from './device.js';
 import { InboxItem } from './inbox.js';
 import { named } from './registry.js';
 import { TASK_ACTIONS } from './task-actions.js';
@@ -62,6 +63,8 @@ export const TaskRequirements = named(
   z.object({
     labels: LabelMap.optional(),
     devices: z.array(LabelText).max(TEXT_LIMITS.labels).optional(),
+    /** GPUs the task needs (task VM-271); wins over the config `resources.limits.gpu`. */
+    gpu: GpuRequest.optional(),
   }),
 );
 export type TaskRequirements = z.infer<typeof TaskRequirements>;

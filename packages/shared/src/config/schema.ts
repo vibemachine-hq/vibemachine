@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SCHEDULED_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
 import { PROVIDERS } from '../schemas/common.js';
+import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
@@ -253,6 +254,16 @@ function build() {
         memory_mb: z.number().int().min(256).nullable(),
         pids: z.number().int().positive(),
         disk_gb: z.number().positive(),
+        /**
+         * GPUs every run asks for (SPEC §4.8, task VM-271): `{count, vendor?, min_vram_mb?, vram_mb?}`; null (default) =
+         * none. A task's `requirements.gpu` wins. Placement takes only nodes that can give them.
+         */
+        gpu: obj({
+          count: z.number().int().min(1).max(16),
+          vendor: z.enum(GPU_VENDORS).optional(),
+          min_vram_mb: z.number().int().min(1).optional(),
+          vram_mb: z.number().int().min(1).optional(),
+        }).nullable(),
       }),
       requests: obj({
         cpus: z.number().positive().max(512).nullable(),
@@ -913,7 +924,7 @@ export const DEFAULT_CONFIG: Config = {
     research: { require: {}, prefer: {} },
   },
   resources: {
-    limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20 },
+    limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null },
     requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
   },
   host_setup: null,
