@@ -28,7 +28,8 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    vendor repo), the \`vibem\` system user (\`useradd --system --create-home vibem\`, in the \`docker\` group), node data
    dir \`/var/lib/vibemachine/node\` owned by \`vibem\`, time sync, swap (if RAM < 8 GB and no swap), sleep/suspend off
    on desktops/laptops, Nix (only if the owner's tools need it), NVIDIA driver + container toolkit (GPU machines),
-   the **node service** (always last), preinstall tools. Each step says *why* and *what changes* in plain words.
+   **foreign-architecture test containers** (QEMU binfmt, below; default on), the **node service** (always last),
+   preinstall tools. Each step says *why* and *what changes* in plain words.
    Declare dangers honestly: \`network\` (firewall, network config, SSH/VPN), \`disk\` (format, partition, fstab,
    mounting devices), \`kernel\` (kernel, bootloader, drivers, modules, sysctl). A \`network\` step needs its
    \`rollback\`. Keep data disks, desktops and existing services as they are unless the owner asked.
@@ -54,6 +55,23 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
    still has to do and anything unusual; or \`finish <id> failed --report -\` with the reason. After \`done\` the
    master runs the node smoke test, saves your executed step scripts as the node recipe (keep them idempotent) and
    removes the probe — the session's commands stop working then.
+
+## Foreign-architecture test containers (QEMU binfmt)
+Default on for every node (task VM-509): runs test \`--platform linux/amd64|arm64\` containers under QEMU user
+emulation. Propose it as its own step, titled "Foreign-architecture test containers (QEMU binfmt)", after the
+container runtime; the owner drops it by rejecting the plan with a note. No danger (a distribution package, no
+kernel module, no reboot). Production, run and node images stay native: this is for test containers only, and the
+step never builds or runs images for another architecture beyond the check.
+- Debian 13+ / Ubuntu 24.04+: \`apt-get install -y qemu-user-binfmt\`; older Debian/Ubuntu: \`apt-get install -y
+  qemu-user-static\` (also when \`qemu-user-binfmt\` registers without the \`F\` flag).
+- Fedora/RHEL (dnf): \`dnf install -y qemu-user-static && systemctl restart systemd-binfmt\`.
+- Alpine (apk): \`apk add qemu-openrc qemu-x86_64 qemu-aarch64 && rc-update add qemu-binfmt default && rc-service
+  qemu-binfmt start\`.
+- Arch (pacman): \`pacman -S --needed --noconfirm qemu-user-static qemu-user-static-binfmt\`.
+- Verify in the same step and cite the output: \`grep -H '^flags' /proc/sys/fs/binfmt_misc/qemu-x86_64
+  /proc/sys/fs/binfmt_misc/qemu-aarch64\` (the foreign one needs \`F\` in its flags: only those work inside
+  containers), then, with Docker installed, \`docker run --rm --platform linux/<foreign> alpine uname -m\` (prints
+  \`x86_64\` / \`aarch64\`). The node reports its platforms on its page once it joined.
 
 ## Evidence
 - Every statement about the machine's state in a plan, a step note or the report comes from a command output of
@@ -134,6 +152,14 @@ export function recipePrompt(
     'the plan below adapted to what you find: drop steps whose result already holds, keep each step idempotent',
     '(check before you change), declare the same dangers. Wait for the owner to approve the plan and every dangerous',
     'step; never work around a refusal. The node service step always issues a new join token.',
+    // Re-applying an older recipe adds the QEMU binfmt step (task VM-509), approved with the plan like any change.
+    ...(plan.steps.some((s) => /qemu|binfmt|foreign-arch/i.test(`${s.title} ${s.changes}`))
+      ? []
+      : [
+          'This recipe predates the "Foreign-architecture test containers (QEMU binfmt)" step of the node-provision',
+          "skill: add it to the plan (default on, with its check) and name it as new in the plan's summary; the owner",
+          'drops it by rejecting the plan with a note.',
+        ]),
     '',
     `Plan summary: ${plan.summary}`,
     '',
