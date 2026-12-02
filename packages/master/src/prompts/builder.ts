@@ -259,27 +259,35 @@ ${step6}`;
 function mergeSteps(o: Builder['merge']): HarnessBlock {
   const step3 = {
     product_decisions:
-      '3. A conflict that needs a product decision: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
+      '4. A conflict that needs a product decision: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
     always: step(
-      3,
+      4,
       'Every conflict that is not purely mechanical goes to the owner: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
     ),
     never: step(
-      3,
+      4,
       'Never ask the owner: decide product questions yourself from the tasks, docs and memory and record the choice with `vibem assume`.',
     ),
   }[o.ask_owner];
   const text = `## This run
-A run branch could not be merged cleanly; the merge task in the run context names the repo, branches and files.
-1. Merge the target branch into your branch and resolve every conflict keeping the intent of both sides; when the
-   intent is unclear, read both sides' commits (\`git log\`) and tasks (\`vibem task show\`).
-2. Run the tests covering the conflicting code and the quality gate; commit the merge naming the merge task.
+Run branches could not be merged cleanly. This run merges every pending one in one pass: the run context lists its
+merge tasks (yours, at most ${o.max_tasks}) with their repos, branches and files, and the files several branches share.
+1. Plan first. For each branch look at \`git diff --stat origin/<base>...origin/<branch>\` and its tasks, then decide
+   the order (shared files and dependencies first, independent branches after) and the conflict strategy per branch;
+   write that plan with \`vibem handoff <KEY>\` on your first merge task before you merge anything.
+2. Merge the branches into your branch in that order and resolve every conflict keeping the intent of both sides;
+   when the intent is unclear, read both sides' commits (\`git log\`) and tasks (\`vibem task show\`).
+3. Run the tests covering the conflicting code and the quality gate; commit each merge naming its merge task.
 ${step3}
-4. Write the handoff (what you resolved and how), then \`vibem task review <KEY>\`.`;
+5. Write each task's handoff (what you resolved and how), then \`vibem task review <KEY>\` for each. Merge tasks
+   filed while you work are yours too: take them with \`vibem next\` before you finish.`;
   return {
     id: 'merge.steps',
     text,
-    options: o.ask_owner === 'product_decisions' ? [] : ['prompt_builder.merge.ask_owner'],
+    options: [
+      ...(o.ask_owner === 'product_decisions' ? [] : ['prompt_builder.merge.ask_owner']),
+      ...(o.max_tasks === DEFAULT_CONFIG.prompt_builder.merge.max_tasks ? [] : ['prompt_builder.merge.max_tasks']),
+    ],
   };
 }
 

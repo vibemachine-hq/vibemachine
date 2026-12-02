@@ -2164,3 +2164,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   "merge task done or cancelled" stays as a fallback for branches merged by hand and cancelled tasks. If the merge task
   is later rejected, the lane does not pause again: main is consistent either way, and the rejected task goes back to
   the merge queue like any other.
+- **2026-12-02 — One merge run merges every pending branch (task VM-327, owner request 2026-12-01).** With parallel
+  lanes, each conflicting branch got its own merge task and its own merge run (5 in 15 minutes). The merge run now
+  claims every `ready` merge task when it is dispatched (started like its first one since VM-195, so `task_ids` and
+  routing keep working, and no other merge run can take them), capped by the new `prompt_builder.merge.max_tasks`
+  (default 20). Its context lists the batch and the files several branches share, parsed from the merge tasks'
+  descriptions, which already list the branch's files; the diff stat itself is a command the run executes in its own
+  checkout (the master has no clone to compute it, and provider compare APIs differ). The harness asks for a written
+  merge plan (order, strategy) before any merge. Merge tasks filed during the run reach it through `vibem next`; the
+  scheduler already starts no second main-stream run while one is active.

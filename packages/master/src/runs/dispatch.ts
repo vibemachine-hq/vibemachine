@@ -976,7 +976,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       run,
       project,
       config.context.dynamic_budget_tokens,
-      config.prompt_builder.test.max_tasks,
+      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.prompt_builder.test.max_tasks,
       INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode],
     );
     // Worktree context providers on the node (task 164): repo map + code search for the task's terms.
@@ -1111,12 +1111,48 @@ export class NodeRunDispatcher implements RunDispatcher {
     );
   }
 
+  /**
+   * One merge run merges every pending branch (VM-327): besides its first merge task it starts every other `ready`
+   * merge task of the project (oldest first, up to `prompt_builder.merge.max_tasks` in all), so they are its tasks and
+   * no second merge run is started for them; the prompt lists them with their branches and shared files.
+   */
+  private claimMergeBatch(run: Run, projectId: string, first: Task, max: number): Task[] {
+    const { repos } = this.opts;
+    const held = new Set([first.id, ...run.task_ids]);
+    const mine = repos.tasks
+      .getMany(run.task_ids)
+      .filter((t) => t.id !== first.id && t.type === 'merge' && t.status === 'in_progress');
+    const ready = repos.tasks
+      .list(projectId, { status: 'ready' })
+      .filter((t) => t.type === 'merge' && !held.has(t.id))
+      .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.key.localeCompare(b.key, 'en', { numeric: true }));
+    const out = [...mine];
+    for (const t of ready) {
+      if (out.length >= max - 1) break;
+      if (!this.opts.startTask) {
+        out.push(t);
+        continue;
+      }
+      try {
+        out.push(this.opts.startTask(t, run));
+      } catch (err) {
+        this.opts.log?.('starting a batched merge task failed', {
+          run_id: run.id,
+          task: t.key,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
+  }
+
   /** Inputs of the run's prompt from the stores, assembled by {@link assembleContext} (SPEC §6.3, task 46). */
   private context(
     run: Run,
     project: Project,
     budget: number,
-    testMaxTasks = 10,
+    /** Most tasks of a test run's review queue (task 532) or of a merge run's batch (VM-327). */
+    queueMaxTasks = 10,
     limits: { max_run_minutes: number; min_minutes_for_new_task: number } | null = null,
   ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
@@ -1165,8 +1201,10 @@ export class NodeRunDispatcher implements RunDispatcher {
             .sort(
               (a, b) => a.created_at.localeCompare(b.created_at) || a.key.localeCompare(b.key, 'en', { numeric: true }),
             )
-            .slice(0, Math.max(0, testMaxTasks - (task?.status === 'review' ? 1 : 0)))
-        : [];
+            .slice(0, Math.max(0, queueMaxTasks - (task?.status === 'review' ? 1 : 0)))
+        : run.mode === 'merge' && task
+          ? this.claimMergeBatch(run, project.id, task, queueMaxTasks)
+          : [];
     const assembled = assembleContext({
       run: { id: run.id, mode: run.mode },
       // The run starts right after this: its deadline is now + the mode's limit (task VM-84).

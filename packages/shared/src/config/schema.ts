@@ -493,6 +493,8 @@ function build() {
         extra: extraText,
       }),
       merge: obj({
+        /** Most merge tasks one merge run claims and merges in one pass (VM-327). */
+        max_tasks: z.number().int().min(1).max(100),
         /** When a conflict goes to the owner: product decisions only, every non-trivial conflict, or never. */
         ask_owner: z.enum(['product_decisions', 'always', 'never']),
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
@@ -1087,7 +1089,7 @@ export const DEFAULT_CONFIG: Config = {
       forbid: [],
       extra: null,
     },
-    merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
+    merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [], extra: null },
     research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
   registry: {

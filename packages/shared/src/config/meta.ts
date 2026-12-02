@@ -455,6 +455,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description: 'Most review tasks one test run verifies, oldest first. The rest wait for the next test run.',
       control: { kind: 'slider', min: 1, max: 100, step: 1 },
     },
+    'prompt_builder.merge.max_tasks': {
+      label: 'Merge tasks per merge run',
+      description:
+        'Most merge tasks one merge run takes: it reviews their branches together, plans the order and the conflict ' +
+        'strategy, and merges them in one pass. The rest wait for the next merge run.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
+    },
     'prompt_builder.test.full_suite': {
       label: 'Full test suite',
       description:

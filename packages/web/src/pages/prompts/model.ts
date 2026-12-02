@@ -117,6 +117,13 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
       title: 'Session',
       options: [
         {
+          key: 'max_tasks',
+          label: 'Merge tasks per run',
+          kind: 'count',
+          max: 100,
+          hint: 'One merge run plans and merges this many pending branches together, oldest first.',
+        },
+        {
           key: 'ask_owner',
           label: 'Ask the owner about conflicts',
           kind: 'enum',

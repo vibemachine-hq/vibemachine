@@ -6801,3 +6801,15 @@ test('settings: review-queue gate switch next to the test threshold, default on 
   await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-review-gate-row.png') });
   await check(page, w, info, 'settings-review-gate');
 });
+
+test('prompt builder: merge runs take every pending branch — Merge tasks per run, plan-first steps (VM-327)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings/prompts`);
+  await settle(page);
+  await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'merge' }).click();
+  await expect(page.getByText('Merge tasks per run')).toBeVisible();
+  await expect(page.getByText(/Plan first/).first()).toBeVisible();
+  await check(page, w, info, 'prompts-merge-batch');
+});

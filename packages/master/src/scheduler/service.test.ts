@@ -1302,4 +1302,24 @@ describe('merge runs and in-flight merges (VM-195)', () => {
     expect(after.started.map((x) => x.mode)).not.toContain('merge');
     expect(mdb.repos.runs.list({ project_id: p.id, mode: 'merge' })).toHaveLength(1);
   });
+
+  it('a merge task filed while a merge run is active starts no second merge run (VM-327)', async () => {
+    node('pi', 4);
+    const p = project('shop', { work: false });
+    setGlobal({ cluster: { max_parallel_runs: 4 }, alternation: { test_review_threshold: 99 } });
+    const merge = (r: string) =>
+      mdb.repos.tasks.create({
+        project_id: p.id,
+        title: `Merge vibem/run-${r} into main (workspace)`,
+        type: 'merge',
+        priority: 0,
+        status: 'ready',
+      } as never);
+    merge('A');
+    const s = scheduler();
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+    merge('B');
+    expect((await s.tick()).started).toHaveLength(0);
+    expect(mdb.repos.runs.list({ project_id: p.id, mode: 'merge' })).toHaveLength(1);
+  });
 });

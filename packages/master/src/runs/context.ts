@@ -63,7 +63,10 @@ export interface ContextInput {
   /** The run's task (its own or the next actionable one), with the answered inbox items linked to it. */
   task: Task | null;
   answers: readonly InboxItem[];
-  /** Test runs (task 532): the other tasks in review to verify in this run, oldest first (already capped). */
+  /**
+   * Test runs (task 532): the other tasks in review to verify in this run, oldest first (already capped). Merge runs
+   * (VM-327): the other merge tasks it claimed, merged in the same pass.
+   */
   queue?: readonly Task[];
   /** Answered inbox items linked to each queued task, by task id (task VM-140). */
   queueAnswers?: ReadonlyMap<string, readonly InboxItem[]>;
@@ -107,6 +110,52 @@ function taskBlock(task: Task): string {
   if (task.handoff?.trim()) lines.push('', 'Handoff from the previous run:', task.handoff.trim());
   const open = task.assumptions.filter(isOpenAssumption);
   if (open.length) lines.push('', 'Open assumptions:', ...open.map((a) => `- ${a}`));
+  return lines.join('\n');
+}
+
+/** A merge task's branch, base and repo (from its title, `Merge <branch> into <base> (<repo>)`, task 52). */
+export function mergeTarget(t: Pick<Task, 'title'>): { branch: string; base: string; repo: string } | null {
+  const m = /^Merge (\S+) into (\S+) \((.+)\)$/.exec(t.title);
+  return m ? { branch: m[1]!, base: m[2]!, repo: m[3]! } : null;
+}
+
+/** The files a merge task's description lists (`Files the branch changes…`, task 52). */
+export function mergeFiles(t: Pick<Task, 'description'>): string[] {
+  const at = t.description.indexOf('Files the branch changes');
+  if (at < 0) return [];
+  const out: string[] = [];
+  for (const line of t.description.slice(at).split('\n').slice(1)) {
+    const m = /^- (.+)$/.exec(line);
+    if (!m) break;
+    if (!m[1]!.startsWith('… ')) out.push(m[1]!);
+  }
+  return out;
+}
+
+/** Files changed by more than one merge task's branch (same repo), with the tasks, sorted by path. */
+export function sharedFiles(tasks: readonly Task[]): [string, string[]][] {
+  const by = new Map<string, string[]>();
+  for (const t of tasks) {
+    const repo = mergeTarget(t)?.repo ?? '';
+    for (const f of mergeFiles(t)) {
+      const k = repo ? `${repo}:${f}` : f;
+      by.set(k, [...(by.get(k) ?? []), t.key]);
+    }
+  }
+  return [...by].filter(([, keys]) => keys.length > 1).sort(([a], [b]) => a.localeCompare(b));
+}
+
+/** One merge task of a merge run's batch (VM-327): branch, base, repo, how to see its diff stat, its files. */
+function mergeLine(t: Task): string {
+  const target = mergeTarget(t);
+  const files = mergeFiles(t);
+  const lines = [`- ${t.key} — ${t.title}`];
+  if (target) {
+    lines.push(
+      `  Diff stat: \`git diff --stat origin/${target.base}...origin/${target.branch}\` (repo ${target.repo})`,
+    );
+  }
+  if (files.length) lines.push(`  Files (${files.length}): ${clip(files.join(', '), 600)}`);
   return lines.join('\n');
 }
 
@@ -257,7 +306,22 @@ export function assembleContext(input: ContextInput): AssembledContext {
     left -= estimateTokens(text);
   };
 
-  if (input.queue?.length) {
+  if (input.queue?.length && input.run.mode === 'merge') {
+    const batch = [...(input.task ? [input.task] : []), ...input.queue];
+    group(
+      'queue',
+      `## Merge these too — every pending branch, in one pass (${input.queue.length} more, ${batch.length} in all)`,
+      input.queue.map((t) => ({ id: t.key, line: mergeLine(t) })),
+    );
+    const shared = sharedFiles(batch);
+    if (shared.length) {
+      group(
+        'queue',
+        '## Files more than one pending branch changes (plan these merges together)',
+        shared.map(([file, keys]) => ({ id: file, line: `- ${file} — ${keys.join(', ')}` })),
+      );
+    }
+  } else if (input.queue?.length) {
     group(
       'queue',
       `## Also in review — verify these in this run too (${input.queue.length}, oldest first)`,
