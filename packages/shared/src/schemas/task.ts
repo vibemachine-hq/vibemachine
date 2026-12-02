@@ -409,6 +409,11 @@ export const TaskNext = named(
     /** null when there is no actionable task in this mode. */
     task: Task.nullable(),
     answers: z.array(InboxItem),
+    /**
+     * Without a task: why nothing is actionable (VM-505) — e.g. "no actionable dev task in this lane: VM-1 waits for
+     * VM-270 (waiting)", "no ready dev task in the main stream (open: 2 in_progress)".
+     */
+    reason: z.string().optional(),
   }),
 );
 export type TaskNext = z.infer<typeof TaskNext>;

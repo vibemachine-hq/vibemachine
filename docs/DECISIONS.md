@@ -2204,3 +2204,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test then follows the merge, so it verifies the merged result instead of failing tasks whose branch did not land
   yet. A project without lanes and without `concurrent_test` stays one stream. `GET /scheduler` names what waits and
   why (`waits[]`, SPEC §17.35).
+- **2026-12-02 — A lane owns the subtasks of its tasks (task VM-505).** Lanes listed tasks by id; their open work had
+  become subtasks filed under those tasks (parents are containers, VM-108), which fell to the main stream, so lane
+  runs found nothing and ended in seconds while the main stream was busy. A lane's scope is now derived: its tasks,
+  its filter's tasks and all their subtasks, recursively (no stored copy to keep in sync, so later subtasks join on
+  their own). A subtask explicitly listed in another lane would make the lanes overlap and is refused by the usual
+  independence check. Why nothing is actionable is reported where it is asked (`tasks/next` `reason`, lane
+  `idle_reason`) instead of only in the master log.

@@ -258,8 +258,10 @@ export class TaskService {
       runId?: string;
       /** Dev selection for a lane (ULID) or the main stream (null); default: the run's lane, else unscoped. */
       lane?: string | null;
+      /** Without a task, say why (`reason`, VM-505): `tasks/next`, the lane view. Costs a pass over the project's tasks. */
+      explain?: boolean;
     } = {},
-  ): { task: Task | null; answers: InboxItem[] } {
+  ): { task: Task | null; answers: InboxItem[]; reason?: string } {
     // A test run takes its task atomically (task VM-333): the choice and the claim are one transaction, so two
     // parallel test sessions asking at once never get the same review task.
     if (mode === 'test' && context.runId) return this.opts.db.transaction(() => this.select(projectId, mode, context));
@@ -297,8 +299,8 @@ export class TaskService {
   private select(
     projectId: string,
     mode: NextMode,
-    context: { runId?: string; lane?: string | null },
-  ): { task: Task | null; answers: InboxItem[] } {
+    context: { runId?: string; lane?: string | null; explain?: boolean },
+  ): { task: Task | null; answers: InboxItem[]; reason?: string } {
     const repos = this.repos;
     // A dependency in `review` already unblocks dev and test work (task 532): its run branch is merged, so the next
     // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
@@ -382,6 +384,61 @@ export class TaskService {
       }
     }
     const task = found;
+    if (!task && context.explain) {
+      // Why nothing is actionable (VM-505): each skipped candidate's first blocker, else what is open in scope.
+      const outside = (c: Task) => (scope && !inScope(c.id) ? (scope.only ? ', outside the lane' : ', in a lane') : '');
+      const blockedBy = (t: Task): string | null => {
+        if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
+        if (claimed?.has(t.id)) return `${t.key} is held by another test session`;
+        const deps = t.depends_on
+          .map((id) => ({ id, t: repos.tasks.get(id) }))
+          .filter((d) => !satisfied.has(d.t?.status ?? ''));
+        if (deps.length) {
+          return `${t.key} waits for ${deps.map((d) => (d.t ? `${d.t.key} (${d.t.status})` : 'a missing task')).join(', ')}`;
+        }
+        const subs = this.openSubtasks(t);
+        if (subs.length) {
+          return `${t.key} has open subtasks ${subs.map((c) => `${c.key} (${c.status}${outside(c)})`).join(', ')}`;
+        }
+        if (!devicesReady(t))
+          return `${t.key} needs devices ${requiredDevices(t).join(', ')} (none free on a ready node)`;
+        if (!gpusReady(t)) return `${t.key} needs GPUs no ready node can give now`;
+        if (!placeable(t, context)) return `${t.key}: no node meets its requirements`;
+        return null;
+      };
+      const ids = repos.tasks.nextCandidateIds(projectId, mode, side ? { types: side.types } : { exclude });
+      const blockers = ids
+        .filter(inScope)
+        .map((id) => repos.tasks.get(id))
+        .map((t) => (t ? blockedBy(t) : null))
+        .filter((b): b is string => b !== null);
+      const where = scope?.only ? ' in this lane' : scope?.except ? ' in the main stream' : '';
+      const focused = focus ? ' (a focused pause point gives out only its tasks)' : '';
+      let reason: string;
+      if (blockers.length > 0) {
+        const more = blockers.length > 5 ? `; ${blockers.length - 5} more` : '';
+        reason = `no actionable ${mode} task${where}${focused}: ${blockers.slice(0, 5).join('; ')}${more}`;
+      } else {
+        const all = repos.tasks
+          .list(projectId)
+          .filter((t) => inScope(t.id) && !['done', 'cancelled'].includes(t.status));
+        const own = all.filter((t) => routed(t) || (mode === 'dev' && t.type !== 'merge' && !exclude.includes(t.type)));
+        const counts = new Map<string, number>();
+        for (const t of own) counts.set(t.status, (counts.get(t.status) ?? 0) + 1);
+        const open = [...counts].map(([st, n]) => `${n} ${st}`).join(', ');
+        const want = mode === 'test' ? 'no task in review' : `no ready ${mode} task`;
+        reason = `${want}${where}${focused}${open ? ` (open: ${open})` : ' (nothing open)'}`;
+        if (mode === 'dev') {
+          const sideReady = all.filter((t) => t.status === 'ready' && exclude.includes(t.type));
+          if (sideReady.length) {
+            reason += `; ${sideReady.length} ready task(s) of type ${[...new Set(sideReady.map((t) => t.type))].join(', ')} go to side-mode runs`;
+          }
+          const testOnly = all.filter((t) => t.status === 'ready' && t.mode === 'test' && t.type !== 'merge');
+          if (testOnly.length) reason += `; ${testOnly.length} ready test-mode task(s) go to test runs`;
+        }
+      }
+      return { task: null, answers: [], reason };
+    }
     // The session holds what it was given until it ends (verified, rejected or left in review for the next session).
     if (task && parallelTests && run) this.claimForRun(run.id, task.id);
     const answers = task

@@ -585,6 +585,25 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     },
   );
 
+  it('never starts a lane run whose tasks/next is empty; a later subtask of a lane task is lane work (VM-505)', async () => {
+    mdb.repos.tasks.update(tasks.docs!, { status: 'done' } as never);
+    // Lane A's task waits for a task in `waiting`; lane B's task becomes a container of a subtask filed later.
+    const blocker = mdb.repos.tasks.create({ project_id: p.id, title: 'owner check', status: 'waiting' } as never);
+    mdb.repos.tasks.update(tasks.web!, { depends_on: [blocker.id] } as never);
+    const sub = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'node subtask',
+      status: 'ready',
+      parent_id: tasks.node!,
+    } as never);
+    const pass = await laneScheduler().tick();
+    // Only lane B starts (for the subtask); lane A and the main stream would find nothing.
+    expect(pass.started).toHaveLength(1);
+    expect(active().map(laneKeyOf)).toEqual(['B']);
+    const run = active()[0]!;
+    expect(new TaskService({ db: mdb, laneScope }).next(p.id, 'dev', { runId: run.id }).task?.id).toBe(sub.id);
+  });
+
   it('status explains a waiting merge and the test behind it (VM-506)', async () => {
     setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_review_threshold: 1 } });
     let merging = false;

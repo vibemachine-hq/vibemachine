@@ -3106,6 +3106,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   globs overlap when one's fixed directory part contains the other's (`src/a/**` and `src/b/**` are disjoint,
   `*.md` overlaps everything). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
   Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
+  A lane's task set includes the subtasks of its tasks, recursively — also subtasks filed after it opened (VM-505: a
+  parent with open subtasks is a container, so its subtasks are the lane's real work; before, they fell to the main
+  stream and the lane sat idle). `lane set --task` may repeat finished tasks the lane already holds. The scheduler
+  starts a lane run only when `tasks/next` for that lane (the selection the run's `vibem next` uses) has a task; an
+  open, unpaused lane without one carries `idle_reason` (lane card, `vibem lane show`), and `tasks/next` without a task
+  says why (`reason`: e.g. "no actionable dev task in this lane: VM-1 waits for VM-270 (waiting)").
   `parallel.*` stays owner-only even with `controllers.allow_security_changes` on; only `controllers.allow_all` (owner,
   time-limited, VM-264) opens it to controllers. Workshops have no lanes.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,

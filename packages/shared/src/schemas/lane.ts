@@ -71,6 +71,11 @@ export const LaneView = named(
   Lane.extend({
     tasks: z.array(z.object({ id: Ulid, key: z.string(), title: z.string(), status: z.string(), priority: z.int() })),
     progress: z.object({ total: z.int().min(0), done: z.int().min(0), open: z.int().min(0) }),
+    /**
+     * An open, unpaused lane whose run would find no task now: why (VM-505; `tasks/next` for the lane), e.g. "no
+     * actionable dev task in this lane: VM-1 waits for VM-270 (waiting)". Absent when the lane has ready work.
+     */
+    idle_reason: z.string().optional(),
   }),
 );
 export type LaneView = z.infer<typeof LaneView>;

@@ -231,3 +231,73 @@ describe('lifecycle', () => {
     expect(res.body.error?.details).toMatchObject({ reason: 'workshop' });
   });
 });
+
+describe('subtasks, lane task lists and idle reasons (VM-505)', () => {
+  beforeEach(() => allowLanes(3));
+
+  const runIn = (lane: string | null) => {
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      lane_id: lane,
+    } as never);
+    return tokens.create({ scope: `run:${run.id}` }).secret;
+  };
+  const next = async (bearer: string) =>
+    (await call<{ task: Task | null; reason?: string }>('GET', '/projects/demo/tasks/next', undefined, bearer)).body;
+
+  it('subtasks of a lane task (existing and created later) belong to the lane, not to the main stream', async () => {
+    const parent = await task({ title: 'parent' });
+    const early = await task({ title: 'early subtask', parent_id: parent.key });
+    const main = await task({ title: 'main work' });
+    const lane = (await call('POST', L, { name: 'P', tasks: [parent.key], owned_paths: ['p/**'], justification: why }))
+      .body;
+    const late = await task({ title: 'late subtask', parent_id: early.key });
+    const view = (await call('GET', `${L}/A`)).body;
+    expect(view.tasks.map((t) => t.key).sort()).toEqual([parent.key, early.key, late.key].sort());
+    expect(view.idle_reason).toBeUndefined();
+    // The lane run gets the deepest open subtask; the main stream never sees the lane's subtasks.
+    expect((await next(runIn(lane.id))).task?.key).toBe(late.key);
+    const mainRun = runIn(null);
+    expect((await next(mainRun)).task?.key).toBe(main.key);
+    await call('POST', `/tasks/${main.id}/cancel`, {}, owner);
+    const none = await next(mainRun);
+    expect(none.task).toBeNull();
+    expect(none.reason).toBe('no ready dev task in the main stream (nothing open)');
+  });
+
+  it('an idle lane says why; vibem next names the waiting dependency', async () => {
+    const blocker = await task({ title: 'owner check' });
+    await call('PATCH', `/tasks/${blocker.id}`, { status: 'waiting', reason: 'waits for the owner check' }, owner);
+    const work = await task({ title: 'needs the check', depends_on: [blocker.key] });
+    const lane = (await call('POST', L, { name: 'W', tasks: [work.key], owned_paths: ['w/**'], justification: why }))
+      .body;
+    const reason = `no actionable dev task in this lane: ${work.key} waits for ${blocker.key} (waiting)`;
+    expect(lane.idle_reason).toBe(reason);
+    expect(await next(runIn(lane.id))).toMatchObject({ task: null, reason });
+    // A paused lane says paused, not idle.
+    mdb.repos.lanes.update(lane.id, {
+      paused: { reason: 'merge conflict', task_id: null, at: new Date().toISOString() },
+    });
+    expect((await call('GET', `${L}/A`)).body.idle_reason).toBeUndefined();
+  });
+
+  it('lane set --task keeps the done tasks already in the lane; a done task new to the lane is refused', async () => {
+    const a = await task({ title: 'a' });
+    const b = await task({ title: 'b' });
+    const c = await task({ title: 'c' });
+    const other = await task({ title: 'other' });
+    await call('POST', L, { name: 'S', tasks: [a.key, b.key], owned_paths: ['s/**'], justification: why });
+    await call('POST', `/tasks/${a.id}/done`, {}, owner);
+    const set = await call('PATCH', `${L}/A`, { tasks: [a.key, b.key, c.key] });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect(set.body.tasks.map((t) => t.key)).toEqual([a.key, b.key, c.key]);
+    await call('POST', `/tasks/${other.id}/done`, {}, owner);
+    const refused = await call('PATCH', `${L}/A`, { tasks: [a.key, b.key, c.key, other.key] });
+    expect(refused.status).toBe(400);
+  });
+});
