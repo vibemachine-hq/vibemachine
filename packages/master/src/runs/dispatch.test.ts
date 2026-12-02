@@ -480,6 +480,16 @@ describe('NodeRunDispatcher', () => {
     const dev = mkRun({ status: 'running' } as never);
     d.onExit(nodeId, pushed(dev.id, { workspace: ['packages/master/src/app.ts'] }));
     expect(merged.map((r) => r.id)).toEqual([ok.id, dev.id]);
+    // Design runs (VM-521) may change docs/design/ only.
+    const design = mkRun({ mode: 'design', status: 'running' } as never);
+    d.onExit(nodeId, pushed(design.id, { workspace: ['docs/design/proposals/VM-9/index.html'] }));
+    expect(merged.map((r) => r.id)).toEqual([ok.id, dev.id, design.id]);
+    const coder = mkRun({ mode: 'design', status: 'running' } as never);
+    d.onExit(nodeId, pushed(coder.id, { workspace: ['docs/design/a.html', 'packages/web/src/App.tsx'] }));
+    expect(merged).toHaveLength(3);
+    expect(mdb.repos.runs.get(coder.id)?.reason).toMatch(
+      /^design run refused: it may only change docs\/design\/\*\*; it changed workspace:packages\/web\/src\/App.tsx/,
+    );
   });
 
   it('run.exit with pushed branches hands the ended run to the merge; merge runs get the merge rules (task 52)', async () => {
@@ -582,6 +592,10 @@ describe('NodeRunDispatcher', () => {
     await d2.start(mkRun({ mode: 'research' } as never));
     expect(prompt).toContain('Owner-edited steps.');
     expect(prompt).not.toContain('## Proposal format');
+    // A design run gets the seeded design prompt (VM-521).
+    await d2.start(mkRun({ mode: 'design' } as never));
+    expect(prompt).toContain('# Design run');
+    expect(prompt).toContain('docs/design/proposals/<KEY>/');
   });
 
   it('a merge run starts its merge task when dispatched; the run reviews it without a task start (VM-195)', async () => {

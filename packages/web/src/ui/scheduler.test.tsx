@@ -104,5 +104,25 @@ describe('side slot line (VM-224)', () => {
     expect(blocked).toContain('Runs cannot start:');
     expect(blocked).toContain('Research · waiting:');
     expect(render(<ProjectSchedulerLine projectId="P1" />, status())).not.toContain('project-side-line');
+    // Idle side slots are left out (VM-521).
+    const idle = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      status({
+        projects: [
+          {
+            project_id: 'P1',
+            slug: 'demo',
+            state: 'idle',
+            reason: 'nothing to do',
+            side: [
+              { mode: 'research', state: 'ready', reason: 'research run starts on the next pass', runs: 0 },
+              { mode: 'design', state: 'idle', reason: 'no ready design task', runs: 0 },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(idle).toContain('Research · next:');
+    expect(idle).not.toContain('Design ·');
   });
 });

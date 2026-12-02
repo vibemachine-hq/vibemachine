@@ -242,4 +242,73 @@ describe('loop scenarios (task 218)', () => {
       expect(listed.sort()).toEqual([...keys].sort());
     },
   );
+  it(
+    'test loop (task VM-511): a test run that ends after one task is nudged once and verifies the whole queue',
+    { timeout: 180_000 },
+    async () => {
+      world = await createWorld();
+      world.byMode = { dev: 'loop-dev-batch', test: 'loop-test-early-end' };
+      const keys: string[] = [];
+      for (let i = 1; i <= 4; i++) keys.push((await world.addTask(`Queued task ${i}`)).key);
+
+      const [dev] = await world.tick();
+      expect(dev, world.diagnose(dev)).toMatchObject({ mode: 'dev', status: 'succeeded' });
+      for (const key of keys) expect(world.task(key), key).toMatchObject({ status: 'review' });
+
+      const [test] = await world.tick();
+      expect(test, world.diagnose(test)).toMatchObject({ mode: 'test', status: 'succeeded' });
+      // One session verified every queued task (not only the first), after exactly one nudge.
+      for (const key of keys) expect(world.task(key), key).toMatchObject({ status: 'done' });
+      const nudges = world.db.repos.events.list({ type: 'run.continue_nudge', run_id: test!.id });
+      expect(nudges).toHaveLength(1);
+      expect(nudges[0]!.data).toMatchObject({ waiting: 3, settled: 1 });
+      const summary = world.db.repos.memory
+        .list(world.project.id, { kind: 'run_summary', current_only: true })
+        .find((m) => m.tags.includes(`run:${test!.id.toLowerCase()}`));
+      expect(summary?.body).toContain('Ended: vibem next has no task');
+
+      // Run stats: tasks verified per test run.
+      const stats = await world.api<{ groups: { key: Record<string, string>; test_tasks?: object }[] }>(
+        'GET',
+        '/runs/stats?group_by=mode',
+      );
+      expect(stats.body.groups.find((g) => g.key.mode === 'test')?.test_tasks).toEqual({ runs: 1, tasks: 4 });
+    },
+  );
+  it(
+    'design side mode (task VM-521): a ready design task starts a design run; its proposal is merged, the task goes to review',
+    { timeout: 180_000 },
+    async () => {
+      world = await createWorld();
+      world.byMode = { dev: 'happy', test: 'happy', design: 'design-run' };
+      const task = await world.addTask('Registry usage page', { type: 'design' });
+
+      const [design] = await world.tick();
+      expect(design, world.diagnose(design)).toMatchObject({ mode: 'design', status: 'succeeded' });
+      expect(world.task(task.key)).toMatchObject({ status: 'review' });
+      await expect.poll(() => world!.provider.merges.length).toBe(1);
+      expect(world.ls('main')).toEqual(
+        expect.arrayContaining([
+          `docs/design/proposals/${task.key}/index.html`,
+          `docs/design/proposals/${task.key}/README.md`,
+        ]),
+      );
+      // Design tasks never go to dev runs.
+      expect(world.db.repos.runs.list({ project_id: world.project.id }).map((r) => r.mode)).toEqual(['design']);
+
+      // A design run that also changed product code is refused by the path guard: nothing merged.
+      // The owner approved the first design (VM-218 will do that from the inbox): no test run competes for the node.
+      world.db.repos.tasks.update(task.id, { status: 'done' } as never);
+      world.byMode.design = 'design-run-code';
+      const other = await world.addTask('Settings page', { type: 'design' });
+      const [refused] = await world.tick();
+      expect(refused, world.diagnose(refused)).toMatchObject({ mode: 'design', status: 'failed' });
+      expect(refused!.reason).toMatch(
+        /^design run refused: it may only change docs\/design\/\*\*; it changed workspace:src\/page.txt/,
+      );
+      expect(world.provider.merges).toHaveLength(1);
+      expect(world.ls('main')).not.toContain('src/page.txt');
+      expect(world.task(other.key).status).not.toBe('done');
+    },
+  );
 });

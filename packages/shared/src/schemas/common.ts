@@ -109,19 +109,19 @@ export const QueryFlag = z
   .transform((v) => v === true || v === '1' || v === 'true');
 
 /** Task types (SPEC §4.3). */
-export const TASK_TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+export const TASK_TYPES = ['feature', 'bug', 'chore', 'research', 'design', 'test', 'merge', 'request'] as const;
 
 /** Modes a run can have (SPEC §4.6). */
-export const RUN_MODES = ['dev', 'test', 'merge', 'controller', 'chat', 'research'] as const;
+export const RUN_MODES = ['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design'] as const;
 /** Modes the scheduler picks for unattended runs (config `modes`). */
 export const WORK_MODES = ['dev', 'test', 'merge'] as const;
 export const WorkMode = named('WorkMode', z.enum(WORK_MODES));
 export type WorkMode = z.infer<typeof WorkMode>;
 /**
  * Side modes (VM-112, SPEC §6.2.1): unattended modes that run beside the project's work slot, each on its own task
- * type with its own slot, config (`modes.<mode>`), path guard and harness. `design` follows (VM-217).
+ * type with its own slot, config (`modes.<mode>`), path guard and harness: `research` and `design` (VM-521).
  */
-export const SIDE_MODES = ['research'] as const;
+export const SIDE_MODES = ['research', 'design'] as const;
 export const SideMode = named('SideMode', z.enum(SIDE_MODES));
 export type SideMode = z.infer<typeof SideMode>;
 /** Every unattended mode with a config profile: the work modes and the side modes. */

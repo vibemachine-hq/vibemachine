@@ -6292,6 +6292,28 @@ test('usage: Runs and Average run tiles agree with the runs list; sessions are n
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('usage: the Runs tile shows tasks verified per test run (VM-511)', async ({ page }, info) => {
+  const w = watch(page);
+  // The seed's two ended test runs of Sync Music verified or rejected 3 + 2 tasks; other tests may add test runs to
+  // the shared master, so the tile is compared with the stats of the page's own range.
+  const since = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 7 * 86_400_000).toISOString();
+  type S = { groups: { key: Record<string, string | null>; test_tasks?: { runs: number; tasks: number } }[] };
+  const stats = await api<S>(page, `/runs/stats?group_by=project_id&since=${encodeURIComponent(since)}`);
+  const sum = { runs: 0, tasks: 0 };
+  for (const g of stats.groups) {
+    sum.runs += g.test_tasks?.runs ?? 0;
+    sum.tasks += g.test_tasks?.tasks ?? 0;
+  }
+  expect(sum.runs).toBeGreaterThanOrEqual(2);
+  expect(sum.tasks).toBeGreaterThanOrEqual(5);
+  const mean = sum.tasks / sum.runs;
+  const n = mean.toFixed(mean >= 10 || Number.isInteger(mean) ? 0 : 1);
+  await page.goto(`${base()}/usage`);
+  const tile = page.locator('section:has(> div:text-is("Runs"))');
+  await expect(tile).toContainText(`${n} task${n === '1' ? '' : 's'} per test run`);
+  await check(page, w, info, 'usage-test-tasks');
+});
+
 test('search: only query hits are marked, never Markdown bold of a memory body (VM-359)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/search?q=cart`);
@@ -6771,10 +6793,12 @@ test('research side mode: runs list mode, the side slot under the project header
       page,
       '/scheduler',
     );
-    expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual(['research']);
+    expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual(['research', 'design']);
     await page.goto(`${base()}/projects/shop/board?type=research`);
     await settle(page);
-    await expect(page.getByTestId('project-side-line')).toContainText('Research ·');
+    await expect(page.locator('[data-testid="project-side-line"][data-mode="research"]')).toContainText('Research ·');
+    // Design has no ready task here: its idle slot is not shown (VM-521).
+    await expect(page.locator('[data-testid="project-side-line"][data-mode="design"]')).toHaveCount(0);
     // Board: only research tasks.
     await expect(page.getByLabel('Type')).toHaveValue('research');
     await expect(page.getByText('Compare message queues for the order events').first()).toBeVisible();
@@ -6876,6 +6900,73 @@ test('settings: review-queue gate switch next to the test threshold, default on 
   await expect(row.getByRole('switch')).toBeChecked();
   await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-review-gate-row.png') });
   await check(page, w, info, 'settings-review-gate');
+});
+
+test('design side mode: settings rows that save, the design prompt per project with revert, runs list, task screenshots (VM-522)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type Doc = { version: number; data: { modes?: { design?: { effort?: string } } } };
+  const global = async () => (await (await page.request.get(`${base()}/api/v1/config`)).json()) as Doc;
+  const project = async () =>
+    (await (await page.request.get(`${base()}/api/v1/projects/shop/config`)).json()) as Doc & {
+      data: { prompt_builder?: { design?: { extra?: string | null } } };
+    };
+  // Settings: provider, model and effort of design runs, saved from the row.
+  await page.goto(`${base()}/settings?setting=modes.design.provider`);
+  await settle(page);
+  for (const key of ['modes.design.provider', 'modes.design.model', 'modes.design.effort']) {
+    await expect(page.locator(`[data-setting="${key}"]`)).toBeVisible();
+  }
+  const effort = page.locator('[data-setting="modes.design.effort"]');
+  await expect(effort).toContainText('design runs');
+  await effort.locator('select').selectOption('medium');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect.poll(async () => (await global()).data.modes?.design?.effort).toBe('medium');
+  await check(page, w, info, 'settings-design-effort');
+  {
+    const cur = await global();
+    const r = await page.request.patch(`${base()}/api/v1/config`, {
+      data: { modes: { design: { effort: null } } },
+      headers: { 'if-match': `"${cur.version}"` },
+    });
+    expect(r.ok(), 'reset modes.design.effort').toBe(true);
+  }
+  // The project's prompt builder: design runs only, saved as a project override, then reverted.
+  const before = await project();
+  await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+  await settle(page);
+  await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'design' }).click();
+  await expect(page.getByText('# Design run').first()).toBeVisible();
+  await page.getByLabel('Additional instructions: design runs only').fill('Use the shop palette.');
+  await page.getByRole('button', { name: 'Save new version' }).click();
+  await expect.poll(async () => (await project()).data.prompt_builder?.design?.extra).toBe('Use the shop palette.');
+  await expect(page.getByText('Use the shop palette.').first()).toBeVisible();
+  await check(page, w, info, 'prompts-design-project');
+  const versions = page.getByRole('list', { name: 'Prompt builder versions' });
+  await versions.getByRole('button', { name: 'Revert' }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
+  await expect
+    .poll(async () => (await project()).data.prompt_builder?.design?.extra ?? null)
+    .toBe(before.data.prompt_builder?.design?.extra ?? null);
+  // Runs list: design is a mode of the select; the seeded design run of Sync Music shows.
+  await page.goto(`${base()}/projects/sync-music/runs`);
+  await settle(page);
+  await page.getByLabel('Mode').selectOption('design');
+  await expect(page).toHaveURL(/mode=design/);
+  await settle(page);
+  // A table row on the desktop, a card on the phone.
+  await expect(page.getByRole('link', { name: /^design run / }).first()).toBeVisible();
+  await check(page, w, info, 'runs-design-filter');
+  // The design task shows the run's screenshots in its drawer.
+  const tasks = await api<{ items: { key: string; title: string }[] }>(page, '/projects/sync-music/tasks?limit=200');
+  const design = tasks.items.find((t) => t.title === 'Design the playlist export page')!;
+  await page.goto(`${base()}/projects/sync-music/board?task=${design.key}&type=design`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'View playlist-export-1280.png' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'View playlist-export-390.png' })).toBeVisible();
+  await page.getByRole('button', { name: 'View playlist-export-1280.png' }).scrollIntoViewIfNeeded();
+  await check(page, w, info, 'task-design-screenshots');
 });
 
 test('prompt builder: merge runs take every pending branch — Merge tasks per run, plan-first steps (VM-327)', async ({

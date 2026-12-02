@@ -397,7 +397,7 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
 
 ### 4.3 Task
 ```
-id, key, project_id, title, description, acceptance (list of strings), type (feature|bug|chore|research|test|merge|request),
+id, key, project_id, title, description, acceptance (list of strings), type (feature|bug|chore|research|design|test|merge|request),
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
 ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement constraints, devices),
@@ -970,9 +970,13 @@ modes:
   research: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,   # side mode §6.2.1
               min_minutes_for_new_task: 20, concurrency: 1, max_tasks: 3, task_types: [research],
               write_paths: ["docs/proposals/**", "docs/research/**"] }
+  design: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,     # side mode §6.2.1
+            min_minutes_for_new_task: 20, concurrency: 1, max_tasks: 3, task_types: [design],
+            write_paths: ["docs/design/**"] }
 # every per-mode key below (placement, run_as, runtime, network, limits.fallback, guards.run, mcp, skills,
-#   vibem_mcp.tools, model_policy `when.modes`) has a `research` entry too (defaults: dev's; mcp [context7],
-#   skills [vibem-protocol]); prompt_builder.research: { forbid, extra } — the steps are built in (§6.2.1)
+#   vibem_mcp.tools, model_policy `when.modes`) has a `research` and a `design` entry too (defaults: dev's; mcp
+#   research [context7], design [playwright]; skills research [vibem-protocol], design [vibem-protocol, ui-testing]);
+#   prompt_builder.research / .design: { forbid, extra } — the steps are built in (§6.2.1)
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
 # min_minutes_for_new_task (task VM-84; defaults dev 30, test 15, merge 0): no new task with less left, at most a
 #   quarter of max_run_minutes
@@ -1174,7 +1178,11 @@ the choice and its inputs; the reason is recorded in the `run.queued` event (dec
 whose dependencies are in review is ready) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
 done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
 `prompt_builder.test.max_tasks` (default 10), each with its latest handoff (≤ 800 chars) and the owner's answered
-inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. With the count trigger
+inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. The test
+prompt states the loop (task VM-511): take a task with `vibem next`, verify or reject it, call `vibem next` again; end
+only when it has no task, `max_tasks` are settled or it answers `too_late_in_run`, and say which in the summary. A test
+run that writes its summary while tasks still wait for it and time is left is told once to continue (the `continue`
+answer of `POST /runs/:id/summary`, event `run.continue_nudge`); run stats count the tasks per test run (`test_tasks`). With the count trigger
 off, a test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
 `test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
 list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`). **Review-queue gate (task
@@ -1188,8 +1196,8 @@ stream and lanes) keep taking tasks and their prompt has no "end the run" line (
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
-change product code, so they must not block or slow down development. `research` is the first; `design` follows
-(VM-217) by adding its config, task type, paths and harness to the same list (`SIDE_MODES`).
+change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the
+same list (`SIDE_MODES`) with their own config, task type, paths and harness.
 - **Config** `modes.<side>`: provider/model/effort, `max_run_minutes`, `min_minutes_for_new_task`, `enabled`,
   `concurrency` (side runs of the mode per project at once, default 1), `max_tasks` (per run, default 3),
   `task_types` (default `[research]`), `write_paths` (globs, default `docs/proposals/**`, `docs/research/**`).
@@ -1205,6 +1213,22 @@ change product code, so they must not block or slow down development. `research`
   (or when the node could not list a pushed repo's paths) the run ends `failed` with the paths in its reason, a
   `run.path_guard` event is published, nothing is merged and the branch stays for review. Docs-only branches merge
   as usual (new files, no conflicts with dev).
+- **Design (VM-521, of VM-217).** Task type `design`; `modes.design` (default Opus, effort high, `write_paths`
+  `docs/design/**`, `task_types` [design]); the model policy gives a design task a dev run takes (design off) Opus
+  with high effort. Its built-in harness (`# Design run`, seeded as the global `design` prompt) reads
+  `docs/DESIGN.md` and the mockups first, uses the task, the task it was filed for and their artifacts, may build and
+  start the app on a 3101–3119 port to screenshot the current page, and draws every state (empty, loading, filled,
+  error, dialogs, long and non-Latin text) at 1280 and 390 px as standalone HTML in `docs/design/proposals/<KEY>/`
+  with a `README.md` (intent, states, responsive notes, components reused/new, open questions); screenshots go to the
+  task (and its for-task) as artifacts; the run hands the task to review, never done. MCP `playwright`, skills
+  `vibem-protocol` and `ui-testing`; `prompt_builder.design` like research. With two side modes, a side slot without a ready task
+  is `idle` in `GET /scheduler` before any reason to wait (scheduler off, paused), and the project header shows only
+  side slots that are not idle. **Finish (VM-523):** when a design run sends its design task to
+  review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
+  task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
+  handoff; VM-218 acts on the answer. A design task filed `--for <KEY>` makes `<KEY>` depend on it, so the
+  implementation waits for the design (the dev harness says so). Still open: Claude artifacts and Codex image
+  generation (VM-524).
 - **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open

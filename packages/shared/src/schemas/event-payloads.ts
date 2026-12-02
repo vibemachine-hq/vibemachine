@@ -292,6 +292,13 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.full_access', loose({ runtime: z.string(), as_root: z.boolean(), sudo: z.boolean() })))
   // A steer message into the running session (task 316).
   .define(v1('run.steer', loose({ text: z.string() })))
+  // A test run wrote its summary while review tasks still waited for it (task VM-511): one nudge to continue.
+  .define(
+    v1(
+      'run.continue_nudge',
+      loose({ waiting: z.number().int(), settled: z.number().int(), max_tasks: z.number().int() }),
+    ),
+  )
   // Delivery of a message to an interactive session (task VM-172): reached the session, never will, or was edited.
   .define(
     v1('run.input.delivered', loose({ input_id: z.string(), delivered_at: z.string(), together: z.number().int() })),

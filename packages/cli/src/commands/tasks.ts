@@ -202,7 +202,7 @@ const projectOpt = {
   description: 'project (default $VIBEM_PROJECT)',
 } as const;
 
-const TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+const TYPES = ['feature', 'bug', 'chore', 'research', 'design', 'test', 'merge', 'request'] as const;
 const MODES = ['dev', 'test', 'any'] as const;
 const STATUSES = [
   'backlog',
@@ -707,7 +707,8 @@ export const taskCommands: Command[] = [
       const text = (await textArg(ctx, ctx.arg('text'))) as string;
       if (!text.trim()) throw new UsageError('empty text', ctx.command);
       const r = await ctx.call('writeRunSummary', { params: { id: run }, body: { text } });
-      ctx.print(r, () => [`summary saved for run ${run}`]);
+      // A test run that still has review tasks waiting is told to go on (task VM-511).
+      ctx.print(r, () => [`summary saved for run ${run}`, ...(r.continue ? ['', r.continue.message] : [])]);
     },
   },
   textCommand('assume', 'record an assumption for the owner to review (runs; text, - or @file)'),

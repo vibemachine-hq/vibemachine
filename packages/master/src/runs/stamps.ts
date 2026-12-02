@@ -57,8 +57,15 @@ const MAX_GROUPS = 500;
 const SESSION_MODES: ReadonlySet<Run['mode']> = new Set(['controller', 'chat']);
 const ACTIVE_RUN_STATUSES: ReadonlySet<Run['status']> = new Set(['queued', 'starting', 'running']);
 
-/** Groups runs by the fields: counts per outcome and summed usage, largest groups first (at most 500). */
-export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): RunStats {
+/**
+ * Groups runs by the fields: counts per outcome and summed usage, largest groups first (at most 500). `settled` = the
+ * tasks each test run verified or rejected (task VM-511): ended test runs add `test_tasks` to their group.
+ */
+export function groupRuns(
+  runs: readonly Run[],
+  by: readonly RunGroupField[],
+  settled?: ReadonlyMap<string, number>,
+): RunStats {
   const groups = new Map<string, RunGroup>();
   const members = new Map<string, Run[]>();
   for (const run of runs) {
@@ -103,6 +110,11 @@ export function groupRuns(runs: readonly Run[], by: readonly RunGroupField[]): R
       g.cache_read += run.usage.cache_read;
       g.cache_write += run.usage.cache_write;
       g.cost_usd += run.usage.cost_usd;
+      if (settled && run.mode === 'test' && ENDED_RUN_STATUSES.has(run.status)) {
+        g.test_tasks ??= { runs: 0, tasks: 0 };
+        g.test_tasks.runs++;
+        g.test_tasks.tasks += settled.get(run.id) ?? 0;
+      }
       if (duration !== null && ENDED_RUN_STATUSES.has(run.status)) {
         g.duration_ms += duration;
         g.timed++;

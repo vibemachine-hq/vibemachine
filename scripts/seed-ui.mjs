@@ -1174,6 +1174,24 @@ const shots = async (runId, accent, cards) => {
 const olderTest = run(music, 'test', 'succeeded', 300, null, 31_000);
 await shots(olderTest.id, [230, 236, 230], 2);
 const musicTest = run(music, 'test', 'failed', 150, null, 64_000);
+// Tasks the two test runs verified or rejected (task VM-511: tasks per test run on the Usage page): 3 + 2. Only the
+// events (the stats count them), no extra tasks on the boards.
+for (const [testRun, action, n] of [
+  [olderTest, 'verify', 1],
+  [olderTest, 'verify', 2],
+  [olderTest, 'reject', 3],
+  [musicTest, 'verify', 4],
+  [musicTest, 'reject', 5],
+]) {
+  r.events.append({
+    type: 'task.updated',
+    project_id: music.id,
+    actor: `run:${testRun.id}`,
+    summary: `task ${action === 'verify' ? 'verified' : 'rejected'}`,
+    run_id: testRun.id,
+    data: { task: { id: `01JSEEDTESTTASK00000000000${n}` }, action },
+  });
+}
 const suite = (name, n, time, extra = '') =>
   `  <testsuite name="${name}" tests="${n}" time="${time}">\n${Array.from(
     { length: n },
@@ -1384,6 +1402,33 @@ runLog(setupFailed.id, 12, [
     { detail: 'failed: workspace: remote transport file is not allowed on this node (by node:pi5-master)' },
   ],
 ]);
+
+// A design run (VM-521/522; last, so the other tasks keep their keys): a design task in review with the run's screenshots of its mockup at 1280 and 390 px.
+const designTask = r.tasks.create({
+  project_id: music.id,
+  title: 'Design the playlist export page',
+  type: 'design',
+  status: 'review',
+  priority: 2,
+});
+const designRun = run(music, 'design', 'succeeded', 200, designTask, 26_000);
+for (const [name, w, h, cards] of [
+  ['playlist-export-1280.png', 640, 400, 3],
+  ['playlist-export-390.png', 195, 422, 4],
+]) {
+  await artifacts.upload({
+    runId: designRun.id,
+    name,
+    kind: 'screenshot',
+    mime: 'image/png',
+    tasks: [designTask.id],
+    data: (async function* () {
+      yield new Uint8Array(png(w, h, [236, 226, 246], cards));
+    })(),
+    grant: { kind: 'owner' },
+    actor: `run:${designRun.id}`,
+  });
+}
 
 // Runs with a transcript point at it, as ingestion would have done (transcript search backfill and retention, VM-9).
 for (const run of r.runs.list()) {

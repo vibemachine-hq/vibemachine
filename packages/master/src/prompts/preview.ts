@@ -51,8 +51,9 @@ export function effectiveHarness(
     reviewGate: resolved.config.alternation.review_gate,
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
-    writePaths: resolved.config.modes.research.write_paths,
-    maxTasks: resolved.config.modes.research.max_tasks,
+    ...(mode === 'research' || mode === 'design'
+      ? { writePaths: resolved.config.modes[mode].write_paths, maxTasks: resolved.config.modes[mode].max_tasks }
+      : {}),
   });
   const ctx = resolved.config.context;
   const provider = (

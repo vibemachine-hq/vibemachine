@@ -139,6 +139,8 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
   ],
   // Write paths and tasks per run are mode settings (`modes.research.*`, Settings); the preview shows them.
   research: [{ title: 'Allowed actions', options: [FORBID] }],
+  // Design runs (VM-521) like research: paths and tasks per run are `modes.design.*` settings.
+  design: [{ title: 'Allowed actions', options: [FORBID] }],
 };
 
 /** The edited layer's own `prompt_builder` (a partial object). */

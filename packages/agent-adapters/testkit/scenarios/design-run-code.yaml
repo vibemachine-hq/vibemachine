@@ -1,0 +1,10 @@
+# Design run outside its paths (task VM-521): the mockup plus a product code change — the path guard refuses the run.
+name: design-run-code
+turns:
+  - steps:
+      - shell: >-
+          key=$(vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key');
+          vibem task start "$key" >/dev/null; mkdir -p "docs/design/proposals/$key" src;
+          printf '<html></html>\n' > "docs/design/proposals/$key/index.html"; printf 'page\n' > src/page.txt
+      - commit: 'feat: page and its mockup'
+      - vibem: summary "Designed the page and wrote it."

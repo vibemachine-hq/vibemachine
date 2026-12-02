@@ -46,7 +46,7 @@ export const PROMPT_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const PromptName = z.string().regex(PROMPT_NAME_PATTERN, 'lower-case letters, digits, ".", "_" or "-"');
 
 /** Default harness prompts seeded as global prompts on first start (content refined by task 44). */
-export const HARNESS_PROMPTS = ['dev', 'test', 'merge', 'research', 'controller'] as const;
+export const HARNESS_PROMPTS = ['dev', 'test', 'merge', 'research', 'design', 'controller'] as const;
 
 /** `PUT /projects/:id/prompts/:name`, `PUT /prompts/:name` — creates the prompt or appends a version. */
 export const PromptPut = named(

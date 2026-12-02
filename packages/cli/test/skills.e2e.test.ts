@@ -40,7 +40,7 @@ describe('vibem skill', () => {
     expect(over.code, over.err).toBe(0);
     expect(over.out).toMatch(/added project \(overrides built-in\) skill vibem-protocol/);
     const ls = (await vibem(['skill', 'ls', '-p', 'shop'])).out;
-    expect(ls).toMatch(/vibem-protocol\s+project \(overrides built-in\)\s+dev,test,merge,research\s+~\d+ tok/);
+    expect(ls).toMatch(/vibem-protocol\s+project \(overrides built-in\)\s+dev,test,merge,research,design\s+~\d+ tok/);
     expect(ls).toMatch(/notes\s+global\s+off/);
     const show = await vibem(['skill', 'show', 'vibem-protocol', '-p', 'shop']);
     expect(show.out).toMatch(/files:\s+scripts\/check.sh/);

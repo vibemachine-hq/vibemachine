@@ -11,6 +11,7 @@ import { HttpError } from '../errors.js';
 import type { MemoryService } from '../memory/service.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import { NO_BROWSER_PREFIX, uiReason } from '../tasks/browser-gate.js';
+import { testContinuation, type TestContinuation } from './test-continuation.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 /** Characters of agent output a generated summary/handoff quotes. */
@@ -18,10 +19,11 @@ const OUTPUT_MAX = 1500;
 const UNFINISHED = new Set<Task['status']>(['ready', 'in_progress', 'blocked']);
 
 export interface RunSummaryOptions {
-  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'memory' | 'events'> &
+  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'memory' | 'events' | 'config'> &
     Partial<Pick<Repositories, 'inbox' | 'milestones' | 'artifacts'>>;
   memory: Pick<MemoryService, 'create'>;
-  tasks: Pick<TaskService, 'handoff'>;
+  /** `testBacklog` enables the test-run continuation nudge (task VM-511). */
+  tasks: Pick<TaskService, 'handoff'> & Partial<Pick<TaskService, 'testBacklog'>>;
   /** The last transcript entries of a run (oldest first). */
   transcriptTail?: (runId: string, entries: number) => TranscriptEntry[];
   /** More tags for a run's summary (a runbook run: `runbook`, `runbook:<name>`; task 456). */
@@ -33,7 +35,7 @@ export interface RunSummaryOptions {
 }
 
 /** Modes whose "Needs you" sections the master files when the run did not (task VM-245); chats talk to the owner. */
-const NEEDS_YOU_MODES = new Set<Run['mode']>(['dev', 'test', 'merge', 'research']);
+const NEEDS_YOU_MODES = new Set<Run['mode']>(['dev', 'test', 'merge', 'research', 'design']);
 /** Inbox types that count as the run having asked (assumptions are its own decisions, not requests). */
 const ASKING_TYPES = new Set(['question', 'decision', 'approval', 'blocked', 'owner_task']);
 /**
@@ -101,6 +103,16 @@ export class RunSummaries {
         ...(previous ? { supersedes: previous.id } : {}),
       },
       who,
+    );
+  }
+
+  /** The continuation nudge of a test run that writes its summary too early (task VM-511), or null. */
+  continuation(run: Run): TestContinuation | null {
+    const testBacklog = this.opts.tasks.testBacklog?.bind(this.opts.tasks);
+    if (!testBacklog) return null;
+    return testContinuation(
+      { repos: this.opts.repos, tasks: { testBacklog }, ...(this.opts.events ? { events: this.opts.events } : {}) },
+      run,
     );
   }
 

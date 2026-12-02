@@ -64,6 +64,13 @@ describe('defaults', () => {
       task_types: ['research'],
       write_paths: ['docs/proposals/**', 'docs/research/**'],
     });
+    expect(c.modes.design).toMatchObject({
+      enabled: true,
+      model: 'claude-opus-5-5',
+      effort: 'high',
+      task_types: ['design'],
+      write_paths: ['docs/design/**'],
+    });
     expect(c.controller).toEqual({
       provider: 'claude',
       model: 'claude-opus-5-5',
@@ -109,6 +116,7 @@ describe('defaults', () => {
       controller: ['vibem'],
       chat: ['vibem'],
       research: ['context7'],
+      design: ['playwright'],
     });
     expect(c.vibem_mcp.tools.controller).toEqual([
       'tasks',

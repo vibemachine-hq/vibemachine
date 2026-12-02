@@ -55,7 +55,7 @@ export async function messageOf(
   const attachments = files.length ? await readAttachments(ctx.io, files) : [];
   return { text, ...(attachments.length ? { attachments } : {}) };
 }
-const MODES = ['dev', 'test', 'merge', 'research'];
+const MODES = ['dev', 'test', 'merge', 'research', 'design'];
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 /** Local `HH:MM` of an ISO time. */
@@ -245,7 +245,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
       mode: {
         type: 'string',
-        value: '<dev|test|merge|research>',
+        value: '<dev|test|merge|research|design>',
         description: 'force this mode once (default: merge → due test → dev, SPEC §6.2)',
       },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
@@ -255,12 +255,12 @@ export const runCommands: Command[] = [
     async run(ctx) {
       const mode = ctx.str('mode');
       if (mode !== undefined && !MODES.includes(mode)) {
-        throw new UsageError('--mode must be dev, test, merge or research', ctx.command);
+        throw new UsageError('--mode must be dev, test, merge, research or design', ctx.command);
       }
       const r = await ctx.call('startRun', {
         params: { id: ctx.project() },
         body: {
-          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' | 'research' } : {}),
+          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' | 'research' | 'design' } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
           ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
           ...(ctx.flag('force') ? { force: true } : {}),
@@ -324,7 +324,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'queued, running, succeeded, failed, …' },
-      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, controller, chat' },
+      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, design, controller, chat' },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
     async run(ctx) {
@@ -380,7 +380,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'only runs with this status' },
-      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, controller, chat' },
+      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, design, controller, chat' },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
     async run(ctx) {
@@ -404,6 +404,7 @@ export const runCommands: Command[] = [
           'tokens out',
           'cost $',
           'peak MB p50/p95/max',
+          'tasks/test run',
         ),
         ...s.groups.map((g) =>
           line(
@@ -420,6 +421,8 @@ export const runCommands: Command[] = [
             g.peak_memory
               ? `${Math.round(g.peak_memory.p50_mb)}/${Math.round(g.peak_memory.p95_mb)}/${Math.round(g.peak_memory.max_mb)} (${g.peak_memory.runs})`
               : '-',
+            // Tasks verified or rejected per ended test run (task VM-511).
+            g.test_tasks?.runs ? `${(g.test_tasks.tasks / g.test_tasks.runs).toFixed(1)} (${g.test_tasks.runs})` : '-',
           ),
         ),
         `${s.total} run${s.total === 1 ? '' : 's'}`,

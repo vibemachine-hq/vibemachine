@@ -114,7 +114,9 @@ export function registerRunRoutes(
         throw new HttpError(403, 'forbidden', 'only the run itself writes its summary');
       }
       summaries.write(run, body.text, { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode });
-      return { ok: true as const };
+      // A test run ending with review tasks still waiting for it is told once to go on (task VM-511).
+      const next = summaries.continuation(run);
+      return { ok: true as const, ...(next ? { continue: next } : {}) };
     });
   }
   if (runs) {

@@ -1066,7 +1066,15 @@ describe('side modes (VM-112)', () => {
     node('pi', 5);
     const d = project('d', { work: false });
     const s = scheduler({ sideWork });
-    const side = () => s.status().projects.find((x) => x.slug === 'd')?.side;
+    const slots = () => s.status().projects.find((x) => x.slug === 'd')?.side;
+    // Design (VM-521) has its own slot beside research.
+    expect(slots()?.find((x) => x.mode === 'design')).toEqual({
+      mode: 'design',
+      state: 'idle',
+      reason: 'no ready design task',
+      runs: 0,
+    });
+    const side = () => slots()?.filter((x) => x.mode === 'research');
     expect(side()).toEqual([{ mode: 'research', state: 'idle', reason: 'no ready research task', runs: 0 }]);
     research(d);
     expect(side()).toEqual([
@@ -1083,7 +1091,10 @@ describe('side modes (VM-112)', () => {
     // Research off: no side slot at all.
     mdb.repos.projects.update(d.id, { status: 'active' } as never);
     setGlobal({ modes: { research: { enabled: false } } });
-    expect(side()).toBeUndefined();
+    expect(side()).toEqual([]);
+    // Every side mode off: no side slot at all.
+    setGlobal({ modes: { research: { enabled: false }, design: { enabled: false } } });
+    expect(slots()).toBeUndefined();
   });
 });
 

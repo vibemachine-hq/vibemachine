@@ -291,17 +291,17 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     await until(() => node.agent.state === 'connected', 10_000, 'node connected');
     await until(() => db.repos.nodes.get(node.node.id)?.last_heartbeat !== null, 10_000, 'heartbeat');
 
-    // Sample project: codex dev/test/merge on the mock, small resources, no network restrictions to enforce.
+    // Sample project: codex dev/test/merge (and design, VM-521) on the mock, small resources, no network restrictions.
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
     const profile = real
       ? { provider: real.provider, model: real.model, effort: 'low', max_run_minutes: 8 }
       : { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 2 };
     db.repos.projects.update(project.id, {
       config_overrides: {
-        modes: { dev: profile, test: profile, merge: profile },
+        modes: { dev: profile, test: profile, merge: profile, design: profile },
         resources: real ? { mem_limit_mb: 1024, cpus: 1, pids: 256 } : { mem_limit_mb: 512, cpus: 1, pids: 128 },
         // No MCP servers: their node installs need Docker.
-        mcp: { dev: [], test: [], merge: [] },
+        mcp: { dev: [], test: [], merge: [], design: [] },
         ...opts.config,
       },
     } as never);

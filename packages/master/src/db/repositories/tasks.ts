@@ -55,7 +55,7 @@ function toTask(row: typeof tasks.$inferSelect): Task {
 }
 
 /** Which tasks `tasks/next` considers for a mode (SPEC §4.3); the service applies dependencies and placement. */
-export type NextCandidateMode = 'dev' | 'test' | 'merge' | 'research';
+export type NextCandidateMode = 'dev' | 'test' | 'merge' | 'research' | 'design';
 /**
  * Side-mode routing (VM-112): `types` = a side run's task types (it takes ready tasks of these types only); `exclude` =
  * the enabled side modes' types, which ready dev/test candidates skip (a test run still verifies them in review).
@@ -224,8 +224,8 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
       const candidate =
         mode === 'merge'
           ? and(eq(tasks.type, 'merge'), eq(tasks.status, 'ready'))
-          : mode === 'research'
-            ? and(eq(tasks.status, 'ready'), inArray(tasks.type, (routing.types ?? ['research']) as Task['type'][]))
+          : mode === 'research' || mode === 'design'
+            ? and(eq(tasks.status, 'ready'), inArray(tasks.type, (routing.types ?? [mode]) as Task['type'][]))
             : mode === 'dev'
               ? and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['dev', 'any']), notSide)
               : // Test runs verify every task in review — merge tasks too (a merge run hands its task to review, task 56).

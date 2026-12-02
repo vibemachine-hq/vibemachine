@@ -128,7 +128,7 @@ describe('node settings catalog (task VM-134)', () => {
       max_runs: 2,
       labels: { gpu: 'yes' },
       work_windows: ['Mon-Fri 09:00-18:00'],
-      'runtime.allowed_modes': ['dev', 'test', 'merge', 'controller', 'chat', 'terminal', 'research'],
+      'runtime.allowed_modes': ['dev', 'test', 'merge', 'controller', 'chat', 'terminal', 'research', 'design'],
       'maintenance.prune_window': null,
     });
     expect(Object.keys(eff).sort()).toEqual(NODE_SETTINGS.map((s) => s.key).sort());
@@ -191,6 +191,7 @@ describe('node settings catalog (task VM-134)', () => {
       'max_runs_per_mode.chat': true,
       'max_runs_per_mode.terminal': true,
       'max_runs_per_mode.research': true,
+      'max_runs_per_mode.design': true,
       thermal_policy: true,
       'disk.gc_threshold_pct': true,
       'disk.gc_target_pct': true,

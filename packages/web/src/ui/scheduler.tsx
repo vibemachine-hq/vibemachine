@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
-import { AlertTriangle, CalendarClock, FlaskConical, GitBranch, PauseCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, FlaskConical, GitBranch, Palette, PauseCircle } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 
@@ -80,23 +80,30 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
   const entry = q.data?.projects.find((p) => p.project_id === projectId);
   if (!entry) return null;
   const label = STATE_LABEL[entry.state];
-  // The side slots (VM-112, task VM-224): research runs beside the work run, one line each.
-  const side = (entry.side ?? []).map((slot) => (
-    <p
-      key={slot.mode}
-      className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
-      data-testid="project-side-line"
-      data-mode={slot.mode}
-    >
-      <FlaskConical size={13} className="shrink-0" aria-hidden="true" />
-      <span className="min-w-0 break-words">
-        <span className={slot.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>
-          {`${slot.mode[0]!.toUpperCase()}${slot.mode.slice(1)} · ${STATE_LABEL[slot.state].toLowerCase()}:`}
-        </span>{' '}
-        {slot.reason}
-      </span>
-    </p>
-  ));
+  // The side slots (VM-112, task VM-224): research and design runs beside the work run, one line each. An idle slot
+  // ("no ready design task") says nothing to act on and is left out (VM-521: two side modes on every project).
+  const side = (entry.side ?? [])
+    .filter((slot) => slot.state !== 'idle')
+    .map((slot) => (
+      <p
+        key={slot.mode}
+        className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
+        data-testid="project-side-line"
+        data-mode={slot.mode}
+      >
+        {slot.mode === 'design' ? (
+          <Palette size={13} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <FlaskConical size={13} className="shrink-0" aria-hidden="true" />
+        )}
+        <span className="min-w-0 break-words">
+          <span className={slot.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>
+            {`${slot.mode[0]!.toUpperCase()}${slot.mode.slice(1)} · ${STATE_LABEL[slot.state].toLowerCase()}:`}
+          </span>{' '}
+          {slot.reason}
+        </span>
+      </p>
+    ));
   // Lanes and the main stream (VM-184): one line per stream that does not run, with why.
   const streams = (entry.streams ?? [])
     .filter((st) => st.state !== 'running')
