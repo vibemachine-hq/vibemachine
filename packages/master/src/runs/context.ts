@@ -11,7 +11,7 @@
  * {@link assembleContext} is pure: the same inputs give the same prompt. It returns what was included and dropped
  * (the `run.context` event) with token estimates.
  */
-import { isOpenAssumption, type InboxItem, type Memory, type Task } from '@vibem/shared';
+import { isOpenAssumption, type InboxItem, type Memory, type NodePlatforms, type Task } from '@vibem/shared';
 
 /** Rough token estimate (≈ 4 characters per token for English text and code). */
 export function estimateTokens(text: string): number {
@@ -51,6 +51,11 @@ export interface ContextInput {
    */
   deadline?: { at: string; limit_minutes: number; min_minutes_for_new_task: number } | undefined;
   project: { name: string; slug: string; kind?: 'product' | 'workshop' };
+  /**
+   * The run's node (task VM-509): its name and the container platforms it runs (native + QEMU-emulated, from its
+   * heartbeat's system facts; null = not reported), so the agent does not guess whether foreign-arch containers work.
+   */
+  node?: { name: string; platforms: NodePlatforms | null } | undefined;
   /**
    * The session's repos (task VM-153): listed in the run context with where they are and whether the platform merges
    * their agent branch after the run (code/workspace repos) or not (reference and read-only repos).
@@ -237,6 +242,24 @@ export function reposBlock(repos: NonNullable<ContextInput['repos']>): string {
   );
 }
 
+/** The run context's node line (task VM-509): which container platforms the run's node runs. */
+export function nodeLine(node: NonNullable<ContextInput['node']>): string {
+  const p = node.platforms;
+  const check = 'check one with `docker run --rm --platform <platform> alpine uname -m`';
+  if (!p) return `Node: ${node.name} — container platforms not reported (an older node): ${check}.`;
+  if (p.source === 'unknown' && !p.emulated.length) {
+    return `Node: ${node.name} — runs containers for ${p.native} (native); emulation unknown (${p.note ?? 'not checked'}): ${check}.`;
+  }
+  const emulated = p.emulated.length
+    ? `, ${p.emulated.join(', ')} under QEMU (test containers only; images you build or ship stay native)`
+    : ' only — no QEMU emulation, foreign-architecture containers do not run here';
+  return (
+    `Node: ${node.name} — runs containers for ${p.native} (native)${emulated}.` +
+    (p.note && p.emulated.length ? ` Note: ${p.note}.` : '') +
+    ' Never register binfmt yourself.'
+  );
+}
+
 /** The run context's deadline line (task VM-84). */
 export function deadlineLine(d: NonNullable<ContextInput['deadline']>): string {
   const at = d.at.replace(/:\d\d(\.\d+)?Z$/, 'Z');
@@ -272,6 +295,7 @@ export function assembleContext(input: ContextInput): AssembledContext {
   const run =
     `## Run context\n${input.run.mode} run ${input.run.id} of project "${input.project.name}" (${input.project.slug}).` +
     (input.deadline ? `\n${deadlineLine(input.deadline)}` : '') +
+    (input.node ? `\n${nodeLine(input.node)}` : '') +
     (input.repos?.length ? `\n${reposBlock(input.repos)}` : '') +
     (input.project.kind === 'workshop' ? `\n${WORKSHOP_NOTE}` : '');
   add('run', run);

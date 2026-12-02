@@ -263,6 +263,17 @@ function age(at: string | undefined, now = Date.now()): string {
 }
 
 /** `cpus 3, memory 5120 MB, disk 437 GB, pids 8192` (unknown amounts left out). */
+/**
+ * `linux/arm64 (native), linux/amd64 (QEMU)` or `linux/arm64 (native) · no emulation: …` (task VM-509): what
+ * containers the node runs, so a run does not guess (`vibem node show $VIBEM_NODE`).
+ */
+export function platformsText(p: NonNullable<NodeSystemInfo['platforms']>): string {
+  const list = [`${p.native} (native)`, ...p.emulated.map((x) => `${x} (QEMU)`)].join(', ');
+  const what =
+    p.source === 'unknown' && !p.emulated.length ? ' · emulation unknown' : p.emulated.length ? '' : ' · no emulation';
+  return `${list}${what}${p.note ? `: ${p.note}` : ''} · checked ${p.checked_at}`;
+}
+
 /** `vibem node show` lines from the heartbeat's system facts (task VM-133); none from older nodes. */
 function systemLines(sys: NodeSystemInfo | undefined): [string, string | undefined][] {
   if (!sys) return [];
@@ -289,6 +300,8 @@ function systemLines(sys: NodeSystemInfo | undefined): [string, string | undefin
     ['network', sys.network.addresses.map((a) => `${a.address} (${a.iface})`).join(', ') || 'none'],
     ['master', sys.network.master_url ?? undefined],
     ['data dir', sys.vibem.data_dir ?? undefined],
+    // Container platforms, native + QEMU-emulated (task VM-509); absent from older nodes.
+    ['platforms', sys.platforms ? platformsText(sys.platforms) : 'not reported (older node)'],
     // Pending OS updates of the host (task VM-37).
     [
       'updates',

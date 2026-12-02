@@ -7,6 +7,7 @@
 import { hostname } from 'node:os';
 import {
   MetricsCollector,
+  cachedPlatforms,
   collectSystemInfo,
   describeHostRuntimeMode,
   hostRuntimeMode,
@@ -77,6 +78,11 @@ export interface LocalNodeOptions {
   containerLogs?: NodeAgentOptions['containerLogs'];
   /** Remove leftover run containers at start (task 269; the master's own start sets it, tests leave it off). */
   reapOrphans?: boolean;
+  /**
+   * Container platforms through a read-only host inspection container when the master's own `/proc` has no
+   * binfmt_misc (task VM-509; the master's own start sets it, tests leave it off: no containers from unit tests).
+   */
+  hostPlatforms?: boolean;
   /** System facts (task VM-133; tests); default: this machine. */
   system?: () => Promise<NodeSystemInfo>;
   /** Run sessions (tests): runtime and workspace of the executor (task 268). */
@@ -118,6 +124,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
   const join = opts.nodes.createJoinToken({ name: `local node ${name}`, expires_in_s: 60 });
   const hello = nodeHello();
   const joined = opts.nodes.join({ token: join.secret, name, hello });
+  const platforms = cachedPlatforms(opts.hostPlatforms ? { inspectHost: (msg) => caps.inspectHost(msg) } : {});
   const metrics = new MetricsCollector({
     ...(opts.accountsDir ? { accountsDir: opts.accountsDir } : {}),
     dataAccountsDir: `${opts.dataDir.root}/accounts`,
@@ -138,6 +145,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
           masterUrl: opts.url,
           dataDir: opts.dataDir.root,
           hostRuntime: describeHostRuntimeMode(hostRuntimeMode(opts.env ?? process.env)),
+          // Container platforms, native + QEMU-emulated (task VM-509), cached for 10 min.
+          platforms,
         })),
   });
   // Same capabilities as `vibem-node run` (task 254).

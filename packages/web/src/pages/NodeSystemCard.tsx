@@ -33,6 +33,22 @@ export function updatesText(u: NonNullable<NodeSystemInfo['updates']>): string {
   return parts.join(' · ') + (u.error ? ` · ${u.error}` : '');
 }
 
+/**
+ * Container platforms (task VM-509): native, then the ones the host emulates under QEMU (test containers only), or why
+ * there are none.
+ */
+export function PlatformsValue({ p }: { p: NonNullable<NodeSystemInfo['platforms']> }) {
+  const summary = [`${p.native} (native)`, ...p.emulated.map((x) => `${x} (QEMU)`)].join(', ');
+  const state =
+    p.source === 'unknown' && !p.emulated.length ? 'emulation unknown' : p.emulated.length ? null : 'no emulation';
+  return (
+    <span title={`checked ${p.checked_at}`}>
+      {mono(state ? `${summary} · ${state}` : summary)}
+      {p.note ? <span className="block text-[12px] text-tx3">{p.note}</span> : null}
+    </span>
+  );
+}
+
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="min-w-0 px-4 py-2.5">
@@ -121,6 +137,9 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
                     )}
                   </Field>
                   <Field label="Runtimes">{mono(sys.docker.runtimes.join(', ') || '—')}</Field>
+                  <Field label="Platforms">
+                    {sys.platforms ? <PlatformsValue p={sys.platforms} /> : mono('not reported (older node)')}
+                  </Field>
                 </>
               ) : (
                 <span className="text-[13px] text-tx3">not reachable from the node</span>

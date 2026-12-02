@@ -180,6 +180,28 @@ export type NodeOsUpdates = z.infer<typeof NodeOsUpdates>;
  * a minute and sent with the heartbeat (`system`). Never contains secrets: no environment, no tokens, the master URL
  * without credentials. Fields a node cannot learn are null.
  */
+/**
+ * The container platforms a node runs (task VM-509): its native one and those the host emulates through QEMU user
+ * binfmt (`qemu-user-binfmt` / `qemu-user-static`), read from the host's `/proc/sys/fs/binfmt_misc` (entries with the
+ * `F` flag: only those work inside containers). For test containers only (CLAUDE.md rule 4); runs never register
+ * binfmt. Checked at most every 10 min; absent from older nodes.
+ */
+export const NodePlatforms = named(
+  'NodePlatforms',
+  z.object({
+    checked_at: Timestamp,
+    /** `linux/<docker arch>` of the node itself, e.g. `linux/arm64`. */
+    native: z.string().max(32),
+    /** Foreign platforms its containers run under QEMU, e.g. `["linux/amd64"]`; empty = no emulation. */
+    emulated: z.array(z.string().max(32)).max(16),
+    /** Where the answer comes from: the node's own `/proc`, a read-only host inspection container, or unknown. */
+    source: z.enum(['binfmt', 'host-inspect', 'unknown']),
+    /** Why emulation is missing or unknown, or entries that do not work in containers (no `F` flag); null = fine. */
+    note: z.string().max(500).nullable(),
+  }),
+);
+export type NodePlatforms = z.infer<typeof NodePlatforms>;
+
 export const NodeSystemInfo = named(
   'NodeSystemInfo',
   z.looseObject({
@@ -224,6 +246,8 @@ export const NodeSystemInfo = named(
     }),
     /** Pending OS updates of the host (task VM-37), checked at most every 6 h; absent from older nodes. */
     updates: NodeOsUpdates.optional(),
+    /** Container platforms: native + emulated under QEMU (task VM-509); absent from older nodes. */
+    platforms: NodePlatforms.optional(),
   }),
 );
 export type NodeSystemInfo = z.infer<typeof NodeSystemInfo>;

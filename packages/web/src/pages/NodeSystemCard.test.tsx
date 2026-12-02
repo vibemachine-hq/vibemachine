@@ -65,6 +65,47 @@ describe('NodeSystemCard (task VM-133)', () => {
     expect(html).not.toContain('undefined');
   });
 
+  it('shows the container platforms: native, QEMU-emulated, none or not reported (task VM-509)', () => {
+    const at = new Date().toISOString();
+    const withQemu = renderToString(
+      <NodeSystemCard
+        node={node({
+          system: {
+            ...system,
+            platforms: {
+              checked_at: at,
+              native: 'linux/arm64',
+              emulated: ['linux/amd64'],
+              source: 'host-inspect',
+              note: null,
+            },
+          },
+        })}
+      />,
+    );
+    expect(withQemu).toContain('linux/arm64 (native), linux/amd64 (QEMU)');
+    expect(withQemu).not.toContain('no emulation');
+    const none = renderToString(
+      <NodeSystemCard
+        node={node({
+          system: {
+            ...system,
+            platforms: {
+              checked_at: at,
+              native: 'linux/amd64',
+              emulated: [],
+              source: 'binfmt',
+              note: 'no QEMU binfmt entries: foreign-architecture containers do not run',
+            },
+          },
+        })}
+      />,
+    );
+    expect(none).toContain('linux/amd64 (native) · no emulation');
+    expect(none).toContain('no QEMU binfmt entries');
+    expect(renderToString(<NodeSystemCard node={node({ system })} />)).toContain('not reported (older node)');
+  });
+
   it('older nodes and nodes without a heartbeat get a note', () => {
     expect(renderToString(<NodeSystemCard node={node({ cpu: 3 })} />)).toContain('does not report system facts yet');
     expect(renderToString(<NodeSystemCard node={node(null)} />)).toContain('No heartbeat yet.');

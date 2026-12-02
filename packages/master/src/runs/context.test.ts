@@ -2,7 +2,7 @@
 // answers on it, clipped so the queue fits the budget.
 import type { InboxItem, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { assembleContext, deadlineLine, reposBlock } from './context.js';
+import { assembleContext, deadlineLine, nodeLine, reposBlock } from './context.js';
 
 const task = (key: string, over: Partial<Task> = {}): Task =>
   ({
@@ -122,5 +122,43 @@ describe('repos in the run context (task VM-153)', () => {
     const ctx = assembleContext({ ...base, task: null, budgetTokens: 4000, repos });
     expect(ctx.prompt).toContain("- internal `internal/` (code): commit on this run's branch; merged into main");
     expect(assembleContext({ ...base, task: null, budgetTokens: 4000 }).prompt).not.toContain('Repos (');
+  });
+});
+
+describe("the run's node platforms in the run context (task VM-509)", () => {
+  const at = '2026-12-02T19:00:00.000Z';
+  it('names native and QEMU-emulated platforms, no emulation, unknown and not reported', () => {
+    const emulated = nodeLine({
+      name: 'deck',
+      platforms: {
+        checked_at: at,
+        native: 'linux/amd64',
+        emulated: ['linux/arm64'],
+        source: 'host-inspect',
+        note: null,
+      },
+    });
+    expect(emulated).toBe(
+      'Node: deck — runs containers for linux/amd64 (native), linux/arm64 under QEMU (test containers only; images ' +
+        'you build or ship stay native). Never register binfmt yourself.',
+    );
+    expect(
+      nodeLine({
+        name: 'pi',
+        platforms: { checked_at: at, native: 'linux/arm64', emulated: [], source: 'binfmt', note: 'no entries' },
+      }),
+    ).toContain('linux/arm64 (native) only — no QEMU emulation, foreign-architecture containers do not run here');
+    expect(
+      nodeLine({
+        name: 'pi',
+        platforms: { checked_at: at, native: 'linux/arm64', emulated: [], source: 'unknown', note: 'no Docker' },
+      }),
+    ).toContain(
+      'emulation unknown (no Docker): check one with `docker run --rm --platform <platform> alpine uname -m`',
+    );
+    expect(nodeLine({ name: 'old', platforms: null })).toContain('container platforms not reported');
+    const ctx = assembleContext({ ...base, task: null, budgetTokens: 4000, node: { name: 'deck', platforms: null } });
+    expect(ctx.prompt).toMatch(/## Run context\n.*\nNode: deck — /);
+    expect(assembleContext({ ...base, task: null, budgetTokens: 4000 }).prompt).not.toContain('Node: ');
   });
 });

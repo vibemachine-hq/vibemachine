@@ -87,6 +87,21 @@ describe('collectSystemInfo (task VM-133)', () => {
     });
   });
 
+  it('carries the container platforms when probed (task VM-509); a failing probe leaves them out', async () => {
+    const platforms = {
+      checked_at: '2026-11-30T12:00:00.000Z',
+      native: 'linux/arm64',
+      emulated: ['linux/amd64'],
+      source: 'binfmt' as const,
+      note: null,
+    };
+    expect((await collectSystemInfo({ ...sources(null), platforms: async () => platforms })).platforms).toEqual(
+      platforms,
+    );
+    const failing = await collectSystemInfo({ ...sources(null), platforms: () => Promise.reject(new Error('x')) });
+    expect(failing.platforms).toBeUndefined();
+  });
+
   it('never carries secrets; missing sources are null', async () => {
     const info = await collectSystemInfo(sources(null));
     const text = JSON.stringify(info);

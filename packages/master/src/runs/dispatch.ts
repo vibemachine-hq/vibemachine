@@ -1221,6 +1221,10 @@ export class NodeRunDispatcher implements RunDispatcher {
           }
         : {}),
       project,
+      // Which container platforms the run's node runs (task VM-509), from its last heartbeat.
+      ...((n) => (n ? { node: { name: n.name, platforms: n.last_heartbeat?.system?.platforms ?? null } } : {}))(
+        run.node_id ? repos.nodes?.get(run.node_id) : undefined,
+      ),
       // Where each repo is and whether the platform merges it after the run (task VM-153).
       repos: repos.repos
         .list(project.id)

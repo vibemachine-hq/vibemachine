@@ -8,6 +8,7 @@ import type { DiscoveredDevice, NodeInventory } from '@vibem/shared';
 import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
 import { nodeGpuUsage, type GpuUsageReport } from './gpu-usage.js';
 import { DockerEngine } from './docker/engine.js';
+import { cachedPlatforms } from './platforms.js';
 import { collectSystemInfo } from './system-info.js';
 import { containerUpdateRunner, hostUpdateRunner, UpdateChecker } from './updates.js';
 import { DockerRuntime } from './docker/runtime.js';
@@ -269,6 +270,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     });
     // Peak memory per run (task VM-441): the heartbeat's run stats record it, the run's exit reports it.
     const runPeaks = new RunPeaks();
+    // Container platforms, native + QEMU-emulated (task VM-509): own binfmt_misc, else the host's through a read-only
+    // inspection container; cached for 10 min.
+    const platforms = cachedPlatforms({
+      ...(io.env.VIBEM_BINFMT_DIR ? { binfmtDir: io.env.VIBEM_BINFMT_DIR } : {}),
+      inspectHost: (msg) => caps.inspectHost(msg),
+    });
     const metrics = new MetricsCollector({
       ...(io.env.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: io.env.VIBEM_NODE_ACCOUNTS_DIR } : {}),
       dataAccountsDir: `${dataDir.root}/accounts`,
@@ -288,6 +295,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
           dataDir: dataDir.root,
           hostRuntime: describeHostRuntimeMode(hostRuntimeMode(io.env)),
           updates: () => updates.current(),
+          platforms,
         }),
     });
     const caps = nodeCapabilities({
