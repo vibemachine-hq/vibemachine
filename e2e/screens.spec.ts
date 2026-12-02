@@ -4126,6 +4126,19 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+/** The seeded node's one heartbeat goes stale 120 s into the suite: show it fresh, without the unreachable problem. */
+function freshNode<T>(n: T): T {
+  const node = n as Record<string, unknown> & {
+    last_heartbeat?: Record<string, unknown> | null;
+    problems?: { code: string }[];
+  };
+  return {
+    ...node,
+    ...(node.last_heartbeat ? { last_heartbeat: { ...node.last_heartbeat, at: new Date().toISOString() } } : {}),
+    ...(node.problems ? { problems: node.problems.filter((p) => p.code !== 'unreachable') } : {}),
+  } as T;
+}
+
 test('node detail: a cordoned node says why and Uncordon brings it back; no Drain yet (VM-450)', async ({
   page,
 }, info) => {
@@ -4140,7 +4153,7 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
     const res = await r.fetch();
     await r.fulfill({
       response: res,
-      json: { ...(await res.json()), status: 'cordoned', cordon_reason: 'protocol_mismatch' },
+      json: { ...freshNode(await res.json()), status: 'cordoned', cordon_reason: 'protocol_mismatch' },
     });
   });
   await page.goto(`${base()}/nodes/${node.id}`);
@@ -4151,6 +4164,11 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
   await expect(page.getByRole('button', { name: 'Drain' })).toHaveCount(0);
   await check(page, w, info, 'node-cordoned-protocol');
   await page.unroute(new RegExp(`/api/v1/nodes/${node.id}$`));
+  await page.route(new RegExp(`/api/v1/nodes/${node.id}$`), async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: freshNode(await res.json()) });
+  });
   // The owner's cordon, for real: Cordon, then Uncordon.
   await page.reload();
   await settle(page);
@@ -4169,7 +4187,7 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
 
 test('nodes: the main problem in the list, every problem on the node page (VM-469)', async ({ page }, info) => {
   const w = watch(page);
-  const real = (await api<{ items: Record<string, unknown>[] }>(page, '/nodes')).items[0]!;
+  const real = freshNode((await api<{ items: Record<string, unknown>[] }>(page, '/nodes')).items[0]!);
   const mismatch = {
     code: 'protocol_mismatch',
     severity: 'error',
@@ -4215,7 +4233,7 @@ test('nodes: the main problem in the list, every problem on the node page (VM-46
   await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
     const res = await r.fetch();
     const body = (await res.json()) as { items: unknown[] };
-    await r.fulfill({ response: res, json: { ...body, items: [...body.items, deck, vps] } });
+    await r.fulfill({ response: res, json: { ...body, items: [...body.items.map(freshNode), deck, vps] } });
   });
   await page.route(/\/api\/v1\/nodes\/01NDECK0000000000000000000$/, (r) => r.fulfill({ json: deck }));
   await page.goto(`${base()}/nodes`);
