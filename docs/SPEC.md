@@ -938,7 +938,7 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -1440,6 +1440,16 @@ event's `data.placement`.
   Under the switch the vibem MCP `tools/list` (HTTP endpoint) of a controller also lists the opened tools; the stdio
   server lists by token scope only (calls still go through the API). Routes outside the registry (WebSocket, git
   smart-HTTP proxy, `/metrics`) are not opened. Tests: `packages/master/test/allow-all-routes.test.ts`.
+- **Danger mode** (`controllers.danger_mode`, owner request 2026-12-02, epic VM-457; the switch is task VM-471): the
+  global controller acts as the owner on a host. Owner only (`POST /config/danger` with the password, `vibem danger
+  on --for 2h [--node <node>] < password` / `off`, Settings › Danger zone), global layer only, always timed — default
+  2 h, at most 24 h, never "until turned off" — with its host node (`controllers.danger_mode_node`, null = the master's
+  host); a plain config patch never turns it on or picks the node. While on it implies `allow_all` for the global
+  controller (not for project controllers), for the same window. The shell's red banner names the host and the time
+  left with **Stop now**, and the global controller chat shows the same strip. Events `danger.started {until, node}` and
+  `danger.ended {reason: off|expired}` (the 30 s sweep) beside `config.changed`. Still to come: the owner-equivalent
+  token with every call audited `danger: true` (VM-472), the session on the host runtime with full machine access
+  and the rights revoked when the mode ends (VM-473), the "Host admin" prompt block (VM-474).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags

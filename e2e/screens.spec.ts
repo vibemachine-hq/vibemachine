@@ -2160,6 +2160,44 @@ test('settings security: Danger zone — allow_all with its own warning, on with
   expect(w.problems).toEqual([]);
 });
 
+test('settings security: danger mode — its own warning, duration and host, the banner and chat strip with Stop now (VM-471)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=security`);
+  await settle(page);
+  const row = page.getByRole('listitem').filter({ hasText: 'controllers.danger_mode' });
+  await expect(row).toContainText('Danger mode: the global controller acts as you');
+  await row.getByRole('switch', { name: 'Danger mode: the global controller acts as you' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Danger mode hands the global controller your host');
+  await expect(dialog.getByLabel('Danger mode duration')).toHaveValue('120');
+  await expect(dialog.getByLabel('Danger mode host')).toHaveValue('');
+  await check(page, w, info, 'danger-mode-dialog');
+  await dialog.getByLabel(/password/i).fill('e2e-owner-password');
+  await dialog.getByRole('button', { name: /turn on/i }).click();
+  try {
+    await expect(row).toContainText(/on · (2 h 0|1 h 59) min left/);
+    const banner = page
+      .getByRole('alert')
+      .filter({ hasText: 'Danger mode: the global controller acts as you on the host' });
+    await expect(banner).toContainText("(the master's host)");
+    await expect(banner.getByRole('button', { name: 'Stop now' })).toBeVisible();
+    await check(page, w, info, 'danger-mode-on');
+    await page.goto(`${base()}/controller`);
+    await settle(page);
+    const strip = page.getByTestId('danger-mode-strip');
+    await expect(strip).toContainText("Danger mode — this controller acts as you on the master's host");
+    await check(page, w, info, 'danger-mode-chat');
+    await strip.getByRole('button', { name: 'Stop now' }).click();
+    await expect(strip).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Stop now' })).toHaveCount(0);
+  } finally {
+    await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'danger_mode', on: false } });
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('settings: the host setup script field — multi-line, dangerous, readable on phones (VM-33)', async ({
   page,
 }, info) => {

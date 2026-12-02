@@ -908,6 +908,11 @@ export async function buildApp({
             runResources(config),
           ),
         refs: () => configRefs(),
+        // Danger mode's host node (task VM-471): by id or name.
+        resolveNode: (ref) => {
+          const n = db.repos.nodes.get(ref) ?? db.repos.nodes.list().find((x) => x.name === ref);
+          return n ? { id: n.id, name: n.name } : null;
+        },
         ...(inlineSecrets ? { inline: inlineSecrets } : {}),
         ...(env.schedulerLocked
           ? { envOverrides: { 'cluster.scheduler': { name: 'VIBEM_SCHEDULER_LOCK', value: 'off' } } }

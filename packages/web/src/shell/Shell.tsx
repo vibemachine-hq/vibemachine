@@ -505,7 +505,7 @@ export function DangerBanner() {
             className="h-7 shrink-0 rounded-md border px-2.5 text-[12px] font-semibold disabled:opacity-50 max-md:h-9"
             style={{ color: 'var(--red)', borderColor: 'color-mix(in srgb, var(--red) 60%, transparent)' }}
           >
-            Turn off
+            {a.switch === 'danger_mode' ? 'Stop now' : 'Turn off'}
           </button>
         </div>
       ))}
