@@ -530,8 +530,10 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const container = startNode('wipe', { token: created.body.secret, ca: created.body.ca_fingerprint! });
       await until(
         async () => {
-          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
-          return r.body.items.find((n) => n.name === 'it-wipe' && n.status === 'ready');
+          const r = await api<{ items: (NodeRow & { last_heartbeat: unknown })[] }>('GET', '/nodes');
+          // A joined node's row is `ready` before its hello: wait for its first heartbeat (= connected), or the
+          // removal finds it offline and keeps its data.
+          return r.body.items.find((n) => n.name === 'it-wipe' && n.status === 'ready' && n.last_heartbeat);
         },
         () => logs(container),
       );
