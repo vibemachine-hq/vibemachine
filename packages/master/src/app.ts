@@ -1672,6 +1672,8 @@ export async function buildApp({
               open: (projectId: string) => laneService.openLanes(projectId),
               hasDevWork: (projectId: string, lane: string | null) =>
                 new TaskService({ db, laneScope }).next(projectId, 'dev', { lane }).task !== null,
+              whyIdle: (projectId: string, lane: string | null) =>
+                new TaskService({ db, laneScope }).next(projectId, 'dev', { lane, explain: true }).reason ?? null,
             },
           }
         : {}),

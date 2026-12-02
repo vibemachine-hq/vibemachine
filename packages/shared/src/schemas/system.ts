@@ -104,6 +104,22 @@ export const SchedulerStatus = named(
          * 3KQ9ZX running", "test waits: merge pending (15 tasks in review)"; absent when nothing waits.
          */
         waits: z.array(z.string()).optional(),
+        /**
+         * Projects with open lanes (VM-184): per lane (`stream` = its key) and the main stream (`main`), whether its dev
+         * run is running, starts on the next pass, has no dev task (and why) or why it waits — the last pass's refusal
+         * (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)"), a pause, `parallel.max_lanes`, a test session
+         * or merge going first. Also while the project has an active run.
+         */
+        streams: z
+          .array(
+            z.object({
+              stream: z.string(),
+              lane_id: z.string().nullable(),
+              state: z.enum(SCHEDULER_PROJECT_STATES),
+              reason: z.string(),
+            }),
+          )
+          .optional(),
         /** Active test sessions of the project (task VM-333: several with `parallel.max_test_sessions`); absent at 0. */
         test_sessions: z.number().int().nonnegative().optional(),
         /**

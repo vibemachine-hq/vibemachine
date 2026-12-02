@@ -604,6 +604,45 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(new TaskService({ db: mdb, laneScope }).next(p.id, 'dev', { runId: run.id }).task?.id).toBe(sub.id);
   });
 
+  it('status shows each stream and why it waits; a lane refused for a node run limit raises an item (VM-184)', async () => {
+    // A second node would take the lanes; only `small` (max_runs 1) is connected.
+    connected.clear();
+    node('small', 1);
+    const raised: string[] = [];
+    const s = scheduler({
+      lanes: {
+        open: (id) => lanes.openLanes(id),
+        hasDevWork: (id, lane) => new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane }).task !== null,
+        whyIdle: (id, lane) =>
+          new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane, explain: true }).reason ?? null,
+      },
+      stuck: { raise: (_p, reason) => raised.push(reason), resolve: () => {} },
+    });
+    // The owner started a main-stream dev run; lane B has nothing (its task is done).
+    await runs.start(p, { mode: 'dev' }, 'owner', { lane: null });
+    mdb.repos.tasks.update(tasks.node!, { status: 'done' } as never);
+    const first = await s.tick();
+    expect(first.started).toHaveLength(0);
+    const entry = () => s.status().projects.find((x) => x.slug === 'lanes')!;
+    expect(entry().state).toBe('running');
+    const streams = entry().streams!;
+    expect(streams.map((x) => [x.stream, x.state])).toEqual([
+      ['A', 'waiting'],
+      ['B', 'idle'],
+      ['main', 'running'],
+    ]);
+    expect(streams[0]!.reason).toMatch(/^cannot start: .*small: at its run limit \(capacity\.max_runs 1\)/);
+    expect(streams[1]!.reason).toMatch(/^no ready dev task in this lane/);
+    expect(streams[2]!.reason).toMatch(/^dev run [0-9A-Z]{6} running$/);
+    // Owner-fixable while the lane waits: one inbox item after the stuck delay.
+    expect(raised).toHaveLength(0);
+    now += 11 * 60_000;
+    await s.tick();
+    expect(raised).toEqual([expect.stringMatching(/capacity\.max_runs 1/)]);
+    await s.tick();
+    expect(raised).toHaveLength(1);
+  });
+
   it('status explains a waiting merge and the test behind it (VM-506)', async () => {
     setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_review_threshold: 1 } });
     let merging = false;

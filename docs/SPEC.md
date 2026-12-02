@@ -3112,6 +3112,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   starts a lane run only when `tasks/next` for that lane (the selection the run's `vibem next` uses) has a task; an
   open, unpaused lane without one carries `idle_reason` (lane card, `vibem lane show`), and `tasks/next` without a task
   says why (`reason`: e.g. "no actionable dev task in this lane: VM-1 waits for VM-270 (waiting)").
+  `GET /scheduler` lists per project with open lanes its `streams` (VM-184) — every lane and the main stream with its
+  state and reason, also while the project has an active run — so a lane that does not start beside a running one
+  says why (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)", from the last pass); the project header
+  line (every project tab) shows the streams that are not running, `vibem run scheduler` one line per stream. A lane
+  stream refused for a node's run limit (`capacity.max_runs`, `max_runs_per_mode`) counts as owner-fixable: after
+  the stuck delay it raises the "runs cannot start" inbox item (task VM-117).
   `parallel.*` stays owner-only even with `controllers.allow_security_changes` on; only `controllers.allow_all` (owner,
   time-limited, VM-264) opens it to controllers. Workshops have no lanes.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,

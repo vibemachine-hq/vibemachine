@@ -307,6 +307,10 @@ export const runCommands: Command[] = [
           line(p.slug, p.state, p.reason),
           // The side slots (VM-224): research runs beside the work run.
           ...(p.side ?? []).map((s) => `  ${s.mode}: ${s.state} — ${s.reason}`),
+          // Lanes and the main stream (VM-184): why each one runs, starts next or waits.
+          ...(p.streams ?? []).map(
+            (s) => `  ${s.stream === 'main' ? 'main stream' : `lane ${s.stream}`}: ${s.state} — ${s.reason}`,
+          ),
           ...pauseLines(p.pause, true).map((l) => `  ${l}`),
         ]),
       ]);
