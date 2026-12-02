@@ -517,6 +517,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'slider', min: 1, max: 50, step: 1 },
       basic: true,
       unit: 'tasks',
+      related: ['alternation.review_gate'],
+    },
+    'alternation.review_gate': {
+      label: 'Stop dev runs at a full review queue',
+      description:
+        'On = once that many tasks wait in review, a dev run finishes its current task and ends instead of taking ' +
+        'the next one, so the test run comes sooner. Off = dev runs (main stream and lanes) keep taking tasks; the ' +
+        'threshold still makes the next work run a test run.',
+      control: sw,
+      basic: true,
+      related: ['alternation.test_review_threshold'],
     },
     require_test_verification: {
       label: 'Tasks need a test run to be done',

@@ -13,17 +13,22 @@ export interface ReviewQueue {
   threshold: number;
 }
 
-/** The project's review count and threshold when the queue is full, else null. */
+/**
+ * The project's review count and threshold when the queue is full and the gate is on (`alternation.review_gate`,
+ * VM-305), else null.
+ */
 export function fullReviewQueue(
   repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config'>>,
   project: Project,
 ): ReviewQueue | null {
   let threshold: number;
   try {
-    threshold = resolveConfig({
+    const { alternation } = resolveConfig({
       global: (repos.config?.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
-    }).config.alternation.test_review_threshold;
+    }).config;
+    if (!alternation.review_gate) return null; // switched off: dev runs keep taking tasks (VM-305)
+    threshold = alternation.test_review_threshold;
   } catch {
     return null; // an invalid config never blocks work
   }

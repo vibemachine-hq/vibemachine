@@ -119,3 +119,40 @@ describe('review queue gate for dev runs (task VM-88)', () => {
     expect(flat(renderHarness('dev', { options }).text)).toContain(rule);
   });
 });
+
+describe('review queue gate switch (VM-305)', () => {
+  it('review_gate false: a dev run with a claimed task keeps taking tasks at the threshold; tests still run next', async () => {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { alternation: { test_review_threshold: 2, review_gate: false } },
+    } as never);
+    const [a, b] = [await create('A'), await create('B')];
+    toReview(await create('R1'));
+    toReview(await create('R2'));
+    const dev = runToken('dev');
+    mdb.repos.runs.update(dev.id, { task_ids: [a.id] });
+    mdb.repos.tasks.update(a.id, { status: 'review' });
+    const next = await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token);
+    expect(next.status).toBe(200);
+    expect(next.body.task?.id).toBe(b.id);
+    expect((await call('POST', `/tasks/${b.id}/start`, {}, dev.token)).status).toBe(200);
+    // The threshold still picks the next work run.
+    const mode = await call<NextModeView>('GET', '/projects/gate/next-mode');
+    expect(mode.body).toMatchObject({ mode: 'test' });
+  });
+
+  it('the dev prompt has no "end the run" line when the gate is off; the preview names the key', async () => {
+    const rule = 'If it answers that the review queue is full';
+    const flat = (t: string) => t.replace(/\s+/g, ' ');
+    expect(
+      flat(renderHarness('dev', { options: DEFAULT_CONFIG.prompt_builder, reviewGate: false }).text),
+    ).not.toContain(rule);
+    mdb.repos.projects.update(project.id, { config_overrides: { alternation: { review_gate: false } } } as never);
+    const preview = await call<{ text: string; blocks: { id: string; sources: { path: string }[] }[] }>(
+      'GET',
+      `/projects/${project.id}/harness?mode=dev`,
+    );
+    expect(preview.status).toBe(200);
+    expect(flat(preview.body.text)).not.toContain(rule);
+    expect(preview.body.blocks.flatMap((b) => b.sources.map((s) => s.path))).toContain('alternation.review_gate');
+  });
+});

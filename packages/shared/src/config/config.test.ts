@@ -71,7 +71,12 @@ describe('defaults', () => {
       refresh_after: 0.8,
       refresh_after_tokens: null,
     });
-    expect(c.alternation).toEqual({ test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 });
+    expect(c.alternation).toEqual({
+      test_every_runs: null,
+      test_max_hours: 4,
+      test_review_threshold: 10,
+      review_gate: true,
+    });
     expect(c.require_test_verification).toBe(true);
     expect(c.stall).toEqual({ limit: 3, cooldown_minutes: 60 });
     expect(c.limits.on_limit).toBe('wait');

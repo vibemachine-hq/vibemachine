@@ -6789,3 +6789,15 @@ test('settings: research runs — provider, model and effort rows; research in t
   await expect(page.getByText('research', { exact: true }).first()).toBeVisible();
   await check(page, w, info, 'project-skills-research');
 });
+
+test('settings: review-queue gate switch next to the test threshold, default on (VM-305)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?setting=alternation.review_gate`);
+  await settle(page);
+  const row = page.locator('[data-setting="alternation.review_gate"]');
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('Stop dev runs at a full review queue');
+  await expect(row.getByRole('switch')).toBeChecked();
+  await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-review-gate-row.png') });
+  await check(page, w, info, 'settings-review-gate');
+});

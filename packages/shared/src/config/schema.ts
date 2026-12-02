@@ -184,6 +184,11 @@ function build() {
       test_every_runs: z.number().int().positive().nullable(),
       test_max_hours: z.number().positive(),
       test_review_threshold: z.number().int().positive(),
+      /**
+       * Review-queue gate (VM-88, switch VM-305): at the threshold a dev run that already claimed a task takes no new
+       * one and ends. false = the threshold only picks the next work run (a test run); running dev runs keep going.
+       */
+      review_gate: z.boolean(),
     }),
     require_test_verification: z.boolean(),
     /**
@@ -881,7 +886,7 @@ export const DEFAULT_CONFIG: Config = {
     refresh_after: 0.8,
     refresh_after_tokens: null,
   },
-  alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 },
+  alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true },
   require_test_verification: true,
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
   stall: { limit: 3, cooldown_minutes: 60 },

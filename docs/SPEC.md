@@ -936,7 +936,7 @@ modes:
 # warn_before_minutes (task VM-169; default 15 in every mode, 0 = off): the time-left warning, at most a quarter of
 #   max_run_minutes
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
-alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
+alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true }   # null = count trigger off (task 532); review_gate §6.2 (VM-305)
 require_test_verification: true
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
@@ -1137,7 +1137,9 @@ VM-88):** once the review queue reaches `test_review_threshold`, a dev run that 
 one — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` of another task answer 409
 `review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
 end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
-dev run still works); test runs and the owner are not gated.
+dev run still works); test runs and the owner are not gated. **Switch (VM-305):** `alternation.review_gate` (default
+true) turns the gate off: the threshold still makes the next work run a test run, but dev runs already running (main
+stream and lanes) keep taking tasks and their prompt has no "end the run" line (the preview names the key).
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never

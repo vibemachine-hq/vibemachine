@@ -105,6 +105,8 @@ export interface HarnessInput {
   concurrentTest?: boolean;
   /** Parallel test sessions (`parallel.max_test_sessions` > 1, task VM-333): a test run's block says so. */
   parallelTests?: boolean;
+  /** The review-queue gate (`alternation.review_gate`, VM-305; default on): off = no "end the run" line for dev runs. */
+  reviewGate?: boolean;
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -154,7 +156,7 @@ const DEV_STEP3_DEFAULT = `3. Implement it with tests; its test strategy is its 
 const REVIEW_GATE =
   ' If it answers that the review queue is full, take no new task and end the run: a test run verifies the queue first.';
 
-function devSteps(o: Builder['dev']): HarnessBlock {
+function devSteps(o: Builder['dev'], reviewGate = true): HarnessBlock {
   const options: string[] = [];
   let step3 = DEV_STEP3_DEFAULT;
   if (!o.targeted_tests || o.full_gate !== 'always') {
@@ -174,18 +176,20 @@ function devSteps(o: Builder['dev']): HarnessBlock {
     }
     step3 = step(3, parts.join(' '));
   }
+  const gate = reviewGate ? REVIEW_GATE : '';
+  if (!reviewGate) options.push('alternation.review_gate');
   // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.
   let step6 = step(
     6,
     'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
-      REVIEW_GATE,
+      gate,
   );
   if (o.max_tasks !== null) {
     if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.dev.max_tasks) options.push('prompt_builder.dev.max_tasks');
     step6 = step(
       6,
       `Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is ready too. Finish when \`vibem next\` has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run — not earlier.` +
-        REVIEW_GATE,
+        gate,
     );
   }
   const text = `## This run
@@ -351,7 +355,7 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       { id: 'protocol', text: PROTOCOL, options: [] },
     ];
     if (mode === 'dev') {
-      blocks.push(devSteps(o.dev));
+      blocks.push(devSteps(o.dev, input.reviewGate ?? true));
       if (o.dev.ui_checks === 'changed_pages') {
         blocks.push({
           id: 'ui_checks',

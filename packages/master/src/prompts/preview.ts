@@ -48,6 +48,7 @@ export function effectiveHarness(
     fullAccess: resolved.config.full_access,
     concurrentTest: resolved.config.parallel.concurrent_test,
     parallelTests: resolved.config.parallel.max_test_sessions > 1,
+    reviewGate: resolved.config.alternation.review_gate,
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
     writePaths: resolved.config.modes.research.write_paths,

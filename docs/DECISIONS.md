@@ -2148,3 +2148,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   override) and the new `SESSION_MODES` (MCP and skills per mode). Lists that mean "work runs" (automation start
   modes, MCP catalog default modes, lanes, slots) stay `WORK_MODES`, because their backends accept only those. Design
   (VM-217) joins by being added to `SIDE_MODES`.
+- **2026-12-02 — The review-queue gate has its own switch (task VM-305, owner request 2026-12-01).** One key,
+  `alternation.test_review_threshold`, both chose the next work run (test at the threshold) and stopped running dev
+  runs (VM-88); the owner wants dev runs (main stream and lanes) to keep going while the queue is full. New
+  `alternation.review_gate` (bool, default true = VM-88 unchanged, so no installation changes behaviour on upgrade);
+  false = the threshold only picks the next work run. The gate check and the dev prompt both read it, so a run is never
+  told to end by its prompt while the master would still hand it tasks (or the reverse). The switch sits next to the
+  threshold in Settings (Basic).
