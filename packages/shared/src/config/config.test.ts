@@ -84,6 +84,7 @@ describe('defaults', () => {
     expect(c.resources).toEqual({
       limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }, // null = node per-run max (VM-130)
       requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
+      oom_retry: 'on',
     });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
     expect(c.tools).toEqual({
@@ -225,6 +226,7 @@ describe('resolveConfig layering and provenance', () => {
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20, gpu: null },
       requests: DEFAULT_CONFIG.resources.requests,
+      oom_retry: 'on',
     });
     expect(config.gates).toEqual(['deploy']);
     expect(config.modes.test).toEqual(DEFAULT_CONFIG.modes.test);

@@ -181,6 +181,12 @@ export const RunResources = named(
     notes: z.array(z.string()).optional(),
     /** GPUs the run asked for (task VM-271): its task's `requirements.gpu`, else the config `resources.limits.gpu`. */
     gpu: GpuRequest.optional(),
+    /**
+     * Where a limit other than the config's came from (task VM-322): `oom_retry` = the automatic retry of a run killed
+     * for memory, with 1.5× its limit; `oom_retry_of` = that run.
+     */
+    limit_source: z.enum(['oom_retry']).optional(),
+    oom_retry_of: Ulid.optional(),
   }),
 );
 export type RunResources = z.infer<typeof RunResources>;

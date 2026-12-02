@@ -180,3 +180,16 @@ export function activeTestSessions(runs: readonly Pick<Run, 'mode' | 'status'>[]
   const active: readonly string[] = STATUS_GROUPS.find((g) => g.key === 'active')!.statuses;
   return runs.filter((r) => r.mode === 'test' && active.includes(r.status)).length;
 }
+
+/**
+ * Automatic OOM retries (task VM-322): the killed run's id → the run that retried it with a raised memory limit,
+ * from the runs at hand (a retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`).
+ */
+export function oomRetries<R extends Pick<Run, 'id' | 'resources'>>(runs: readonly R[]): Map<string, R> {
+  const out = new Map<string, R>();
+  for (const r of runs) {
+    const of = r.resources?.limit_source === 'oom_retry' ? r.resources.oom_retry_of : undefined;
+    if (of) out.set(of, r);
+  }
+  return out;
+}

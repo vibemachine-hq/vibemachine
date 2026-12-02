@@ -613,3 +613,97 @@ describe('push on demand (VM-154)', () => {
     );
   });
 });
+
+describe('automatic retry after an OOM kill (task VM-322)', () => {
+  const OOM = 'oom: the run exceeded its memory limit';
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  };
+  const setup = () => {
+    const pi = node('pi');
+    mdb.repos.nodes.update(pi.id, {
+      last_heartbeat: {
+        at: '2026-12-01T00:00:00.000Z',
+        cpus: 4,
+        load: [0, 0, 0],
+        ram: { total_mb: 16_000, free_mb: 12_000 },
+      },
+    } as never);
+    connected.add(pi.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: { resources: { limits: { memory_mb: 4096 } } },
+    })!;
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Heavy build' } as never);
+    return { pi: mdb.repos.nodes.get(pi.id)!, task };
+  };
+  const killedRun = async (taskId: string) => {
+    const run = await svc.start(project, { mode: 'dev', task: taskId }, 'owner');
+    mdb.repos.tasks.update(taskId, { status: 'in_progress' });
+    return run;
+  };
+
+  it('retries once with 1.5× the limit on the same node; the task keeps its attempts; the retry does not retry', async () => {
+    const { pi, task } = setup();
+    const max = pi.effective_resources.limits_per_run_max.memory_mb!;
+    expect(max).toBeGreaterThan(4096);
+    const run = await killedRun(task.id);
+    expect(run.resources?.limits.memory_mb).toBe(4096);
+    svc.end(run, 'failed', OOM, 'node');
+    await settle();
+    expect(mdb.repos.tasks.get(task.id)).toMatchObject({ status: 'ready', attempts: 0 });
+    const retry = mdb.repos.runs.list({ project_id: project.id }).find((r) => r.id !== run.id)!;
+    expect(retry).toMatchObject({ status: 'queued', mode: 'dev', node_id: pi.id, task_ids: [task.id] });
+    expect(retry.resources).toMatchObject({
+      limits: { memory_mb: Math.min(6144, max) },
+      limit_source: 'oom_retry',
+      oom_retry_of: run.id,
+    });
+    const [ev] = mdb.repos.events.list({ type: 'run.oom_retry' });
+    expect(ev?.data).toEqual({
+      run_id: run.id,
+      retry_run_id: retry.id,
+      old_limit_mb: 4096,
+      new_limit_mb: Math.min(6144, max),
+      node: 'pi',
+    });
+    const ended = mdb.repos.events.list({ type: 'run.ended' }).find((e) => e.run_id === run.id);
+    expect(ended?.data).toMatchObject({ oom_retry: { retry: true, node: 'pi', old_limit_mb: 4096 } });
+    // The project setting is untouched.
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({
+      resources: { limits: { memory_mb: 4096 } },
+    });
+
+    // The retry is killed too: no third run; the task's attempt counts this time.
+    mdb.repos.tasks.update(task.id, { status: 'in_progress' });
+    svc.end(retry, 'failed', OOM, 'node');
+    await settle();
+    expect(mdb.repos.runs.list({ project_id: project.id })).toHaveLength(2);
+    expect(mdb.repos.tasks.get(task.id)?.attempts).toBe(1);
+    const second = mdb.repos.events.list({ type: 'run.ended' }).find((e) => e.run_id === retry.id);
+    expect(second?.data).toMatchObject({
+      oom_retry: { retry: false, reason: expect.stringContaining('already the automatic retry') },
+    });
+  });
+
+  it('resources.oom_retry off: no retry, the attempt counts; other failures never retry', async () => {
+    const { task } = setup();
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: { resources: { limits: { memory_mb: 4096 }, oom_retry: 'off' } },
+    })!;
+    const run = await killedRun(task.id);
+    svc.end(run, 'failed', OOM, 'node');
+    await settle();
+    expect(mdb.repos.runs.list({ project_id: project.id })).toHaveLength(1);
+    expect(mdb.repos.tasks.get(task.id)?.attempts).toBe(1);
+    project = mdb.repos.projects.update(project.id, { config_overrides: {} })!;
+    const other = await killedRun(task.id);
+    svc.end(other, 'failed', 'exit 1', 'node');
+    await settle();
+    expect(mdb.repos.runs.list({ project_id: project.id })).toHaveLength(2);
+    expect(mdb.repos.events.list({ type: 'run.oom_retry' })).toEqual([]);
+  });
+});

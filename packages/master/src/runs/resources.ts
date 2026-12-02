@@ -32,7 +32,7 @@ export const AUTO_LIMIT_UNKNOWN_NODE = { cpus: 2, memory_mb: 3072 } as const;
  * {@link RUN_REQUEST_FALLBACK} under an automatic limit), a request above an explicit limit is capped at it (e.g. a
  * 2048 MB request under a project limit of 1024 MB).
  */
-export function runResources(config: Pick<Config, 'resources'>): WantedResources {
+export function runResources(config: { resources: Pick<Config['resources'], 'limits' | 'requests'> }): WantedResources {
   const { limits, requests } = config.resources;
   const req = (k: Key) => {
     const limit = limits[k];

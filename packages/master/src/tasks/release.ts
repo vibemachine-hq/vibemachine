@@ -22,9 +22,16 @@ const HOLDING: readonly RunStatus[] = ['queued', 'starting', 'running', 'idle'];
 
 const HANDOFF_MAX = 65_536;
 
-function release(deps: ReleaseDeps, task: Task, run: Pick<Run, 'id' | 'status'> | null, reason: string, actor: string) {
+function release(
+  deps: ReleaseDeps,
+  task: Task,
+  run: Pick<Run, 'id' | 'status'> | null,
+  reason: string,
+  actor: string,
+  countAttempts = true,
+) {
   // A node refusing the run at start (a required mount gone since its heartbeat, VM-226) is not the task's fault.
-  const counts = run?.status === 'failed' && !reason.includes(PLACEMENT_REFUSED_PREFIX);
+  const counts = countAttempts && run?.status === 'failed' && !reason.includes(PLACEMENT_REFUSED_PREFIX);
   const at = new Date((deps.now ?? Date.now)()).toISOString();
   const line = run
     ? `Released from run ${run.id} (${run.status}: ${reason}) at ${at}; continue from this handoff.`
@@ -58,14 +65,21 @@ function release(deps: ReleaseDeps, task: Task, run: Pick<Run, 'id' | 'status'> 
 }
 
 /** A run ended: its tasks still `in_progress` (held by no other active run) go back to `ready`. */
-export function releaseRunTasks(deps: ReleaseDeps, run: Run, reason: string, actor = 'system'): Task[] {
+export function releaseRunTasks(
+  deps: ReleaseDeps,
+  run: Run,
+  reason: string,
+  actor = 'system',
+  /** `countAttempts: false`: a run killed for memory that is retried automatically (task VM-322). */
+  opts: { countAttempts?: boolean } = {},
+): Task[] {
   if (!TERMINAL_RUN_STATUSES.has(run.status)) return [];
   const out: Task[] = [];
   for (const id of run.task_ids) {
     const task = deps.repos.tasks.get(id);
     if (!task || task.status !== 'in_progress') continue;
     if (heldElsewhere(deps, task, run.id)) continue;
-    out.push(release(deps, task, run, reason, actor));
+    out.push(release(deps, task, run, reason, actor, opts.countAttempts ?? true));
   }
   return out;
 }

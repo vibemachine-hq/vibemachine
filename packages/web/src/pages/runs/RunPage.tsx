@@ -19,7 +19,8 @@ import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
-import { canSteer, canStop, deadlineText, LIVE_STATUSES, runDuration, shortRun } from './model.js';
+import { canSteer, canStop, deadlineText, LIVE_STATUSES, oomRetries, runDuration, shortRun } from './model.js';
+import { OomRetryPills } from './OomRetry.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView } from './RunLog.js';
@@ -30,6 +31,30 @@ import { useRunNames } from './RunsPage.js';
 import { BackgroundList, isOpen, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 
 export { runKey, StopButton } from './RunStop.js';
+
+/** The run that retried this one after an OOM kill (task VM-322): looked up only for runs killed for memory. */
+function useOomRetry(run: Run | undefined): Run | undefined {
+  const killed = run?.status === 'failed' && /^oom\b/i.test(run.reason ?? '');
+  const q = useQuery({
+    queryKey: ['runs', 'oom-retry', run?.id],
+    enabled: killed,
+    queryFn: async () =>
+      (await api.ops.listRuns({ query: { project: run!.project_id, limit: 25 } as never })).items as Run[],
+  });
+  return run ? oomRetries(q.data ?? []).get(run.id) : undefined;
+}
+
+/** "retry of 01AB…" / "retried as 01CD…": the other run of an OOM retry, as a link. */
+function OomRetryLink({ run, retry, base }: { run: Run; retry: Run | undefined; base: string }) {
+  const of = run.resources?.limit_source === 'oom_retry' ? run.resources.oom_retry_of : undefined;
+  const other = retry?.id ?? of;
+  if (!other) return null;
+  return (
+    <Link to={`${base}/${other}`} className="text-[12px] text-blue hover:underline">
+      {retry ? `retried as ${shortRun(other)}` : `retry of ${shortRun(other)}`}
+    </Link>
+  );
+}
 
 type RunTab = 'transcript' | 'live' | 'log' | 'artifacts' | 'details';
 
@@ -48,6 +73,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       : fallback;
   const names = useRunNames();
   const artifacts = useRunArtifacts(runId);
+  const retry = useOomRetry(q.data);
   const back = `/projects/${encodeURIComponent(project.slug)}/runs`;
   if (q.error) {
     return (
@@ -88,6 +114,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <StatusPill status={run.status} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />
+          <OomRetryPills run={run} retry={retry} />
+          <OomRetryLink run={run} retry={retry} base={back} />
           {/* The run's actions in one row (task 492): Terminal beside Take over / Stop / Release. */}
           {run.status === 'failed' ? (
             <span className="ml-auto max-md:ml-0">
