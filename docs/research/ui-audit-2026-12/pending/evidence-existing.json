@@ -1,0 +1,64 @@
+[
+ {
+  "task": "VM-358",
+  "what": "Node overview Runs tile '4 / 1 · full: the next run goes elsewhere' counts the Global controller session",
+  "shots": [
+   "/var/tmp/VibeMachine-shots/audit/light-d/node-pi5-master-overview.png"
+  ]
+ },
+ {
+  "task": "VM-352",
+  "what": "Self-test card says 'ok · Node connection · pi5-master is ready' (3 min ago) under the red 'Unreachable — last heartbeat 5 min ago' banner",
+  "shots": [
+   "/var/tmp/VibeMachine-shots/audit/light-d/node-pi5-master-overview.png",
+   "/var/tmp/VibeMachine-shots/audit/light-p/node-pi5-master-overview.png"
+  ]
+ },
+ {
+  "task": "VM-369",
+  "what": "More raw backticks: node self-test Fix text and the Claude login error",
+  "shots": [
+   "/tmp/audit/F/shots/light-d-node-rename.png",
+   "/tmp/audit/F/shots/light-d-acc-claude-start2.png"
+  ]
+ },
+ {
+  "task": "VM-386",
+  "what": "At 1920 px the content is centred at 1240 px but the page title stays at the left edge",
+  "shots": [
+   "/var/tmp/VibeMachine-shots/audit/light-wide/nodes.png",
+   "/var/tmp/VibeMachine-shots/audit/light-wide/jobs.png",
+   "/var/tmp/VibeMachine-shots/audit/light-wide/accounts.png"
+  ]
+ },
+ {
+  "task": "VM-353",
+  "what": "More evidence: on phones the active project tab is also scrolled out of view",
+  "shots": [
+   "/tmp/audit/D/shots/light-p/chat-long.png"
+  ]
+ },
+ {
+  "task": "VM-282",
+  "what": "More evidence: a number setting reverts to its old value when the input is invalid; the error is raw zod text",
+  "shots": [
+   "/tmp/audit/E/inter/light-d/invalid.png"
+  ]
+ },
+ {
+  "task": "VM-353",
+  "what": "More evidence (phone): with 'Runs 1 live' in the tab row, the active Settings tab shows only as a faded 'Se' at the right edge",
+  "shots": [
+   "/tmp/audit/E/crop/lp-shop-settings-00.png",
+   "/tmp/audit/E/crop/dp-long-settings-danger-00.png"
+  ]
+ },
+ {
+  "task": "VM-365",
+  "what": "More 12 h times: Morning digest '08:30 AM' and quiet hours '11:00 PM' time inputs in General and Notifications",
+  "shots": [
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-notifications.png",
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-general.png"
+  ]
+ }
+]

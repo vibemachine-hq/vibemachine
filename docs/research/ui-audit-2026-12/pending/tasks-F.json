@@ -1,0 +1,239 @@
+[
+ {
+  "title": "Usage 'Succeeded' counts chat/controller sessions that were stopped as failed runs (Shop 0 %, KPI 44 %)",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M8",
+  "labels": [
+   "ui",
+   "usage"
+  ],
+  "description": "Screen: usage — `/usage` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark, 1920 light.\n\n**What is wrong**: Breakdown › Projects: Shop 6 runs, Succeeded '0 %' — its ended runs in the range are a chat 'stopped', a controller 'stopped' and a controller 'failed'; normal ends of interactive sessions count as non-successes. The Runs KPI '15 · 44 % succeeded' and Models rows (sonnet '20 %') are dragged down the same way. Runs ended 'idle' count as active instead.\n\n**Expected**: Success rate only over work runs (dev/test/merge/research) or interactive modes excluded/shown as '—' (like the Global controller row); DESIGN §5 Usage breakdown table should not mislabel sessions as failures.\n\n**Likely cause**: packages/master/src/runs/stamps.ts:87-89 (every ENDED status that is not succeeded/failed goes to 'other') + packages/web/src/pages/UsagePage.tsx:47-49 (successRate = succeeded / (succeeded+failed+other))\n\nAcceptance: e2e at 1280 and 390 (light and dark): Usage \"Succeeded\" counts only work runs (dev/test/merge…); stopped chat/controller sessions are not failures; KPI and per-project rates agree with the API.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): Usage \"Succeeded\" counts only work runs (dev/test/merge…); stopped chat/controller sessions are not failures; KPI and per-project rates agree with the API."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/usage.png",
+    "usage-succeeded-counts-chat-co-usage-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/dark-d/usage-tokens-30d-model.png",
+    "usage-succeeded-counts-chat-co-usage-tokens-30d-model-dark-d"
+   ]
+  ]
+ },
+ {
+  "title": "Add node › Manual join command uses the browser's origin (127.0.0.1 behind an SSH tunnel) with no warning",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M7",
+  "labels": [
+   "ui",
+   "nodes"
+  ],
+  "description": "Screen: nodes (Add node › Manual) — `/nodes` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light.\n\n**What is wrong**: On a master opened via http://127.0.0.1:3118 the Manual command reads 'VIBEM_MASTER_URL=https://127.0.0.1:3118 …' with no note, while the Autonomous tab of the same dialog picks a reachable address (172.21.0.3) and warns 'you reached the master over loopback…'.\n\n**Expected**: Manual uses the master-picked address (bootstrap_url / VM-201 logic) or shows the same loopback warning; a join command with a loopback master URL can never work on another machine (DESIGN §5 Add node).\n\n**Likely cause**: packages/web/src/pages/provisions/AddNodeDialog.tsx:298 (origin = window.location.origin) vs :165-167 (lineOrigin(created.bootstrap_url, …))\n\nAcceptance: e2e at 1280 and 390 (light and dark): Add node › Manual uses the same reachable master address as Autonomous and warns on a loopback origin.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): Add node › Manual uses the same reachable master address as Autonomous and warns on a loopback origin."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/F/shots/light-d-addnode-4-manual-token.png",
+    "add-node-manual-join-command-u-light-d-addnode-4-manual-token-shots"
+   ],
+   [
+    "/tmp/audit/F/shots/light-d-addnode-2-auto.png",
+    "add-node-manual-join-command-u-light-d-addnode-2-auto-shots"
+   ]
+  ]
+ },
+ {
+  "title": "'Claude subscription — Log in here (recommended)' offers Start with no ready node, then fails with 409",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "accounts"
+  ],
+  "description": "Screen: accounts (Add account › Claude Log in here) — `/accounts` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light.\n\n**What is wrong**: With the only node unreachable the dialog shows an enabled orange Start; clicking it POSTs /accounts/setup-token → 409 and only then says 'No connected node can run the login … run `claude setup-token` …' (raw backticks). The Codex flow of the same dialog checks up front ('No ready node — start or join one first.', button disabled). Start also sits in the body while Back is the only footer action.\n\n**Expected**: Same up-front ready-node check as the Codex flow (disable Start, point at 'Paste a setup token'); primary action bottom-right (DESIGN §4 Dialog); no raw Markdown in UI text.\n\n**Likely cause**: packages/web/src/pages/AccountAddLogin.tsx:43 (message with backticks), no ready-node check vs packages/web/src/pages/AccountAdd.tsx:305\n\nAcceptance: e2e at 1280 and 390 (light and dark): with no ready node the Claude \"Log in here\" method says so up front and Start is disabled, like Codex; no raw backticks in errors.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): with no ready node the Claude \"Log in here\" method says so up front and Start is disabled, like Codex; no raw backticks in errors."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/F/shots/light-d-acc-flow-1.png",
+    "claude-subscription-log-in-he-light-d-acc-flow-1-shots"
+   ],
+   [
+    "/tmp/audit/F/shots/light-d-acc-claude-start2.png",
+    "claude-subscription-log-in-he-light-d-acc-claude-start2-shots"
+   ],
+   [
+    "/tmp/audit/F/shots/light-d-acc-flow-3.png",
+    "claude-subscription-log-in-he-light-d-acc-flow-3-shots"
+   ]
+  ]
+ },
+ {
+  "title": "Add account method choices are <button role=\"listitem\">: not exposed as buttons",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "accounts",
+   "a11y"
+  ],
+  "description": "Screen: accounts (Add account dialog) — `/accounts` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: The five sign-in method tiles override the button role with role=listitem, so assistive tech (and getByRole('button')) does not see them as buttons; the dialog's buttons are only '×' and 'Cancel'.\n\n**Expected**: Native button role kept (wrap each in an <li> inside a <ul>, or use role=radiogroup/radio).\n\n**Likely cause**: packages/web/src/pages/AccountAdd.tsx:231-236\n\nAcceptance: e2e at 1280 and 390 (light and dark): the Add account method choices are exposed as buttons (getByRole(\"button\")) inside a proper list.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): the Add account method choices are exposed as buttons (getByRole(\"button\")) inside a proper list."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/F/shots/light-d-account-add-1.png",
+    "add-account-method-choices-are-light-d-account-add-1-shots"
+   ]
+  ]
+ },
+ {
+  "title": "Nodes and node page: meter lengths, System card layout and TB sizes, phone header/tiles, raw ISO time in self-test, three names for one state, Add node dialog text, GPU name in device dialog (cosmetics)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M7",
+  "labels": [
+   "ui",
+   "nodes",
+   "polish"
+  ],
+  "description": "Screen: Nodes and node page — `/nodes, /nodes/:id/{overview,system,devices}` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **Resource meters: CPU/RAM/Temp bars have different lengths in one card** (1280 light, 1280 dark, 390 light, 390 dark, 1920 light): Each ResourceMeter is its own 3-column grid with an 'auto' value column, so the track ends where the value text starts: on the node Overview Live card (1920 px) CPU ends at x≈1296, RAM at ≈1232 ('4.5/8 GB'), Temp at ≈1260; same on the phone Nodes card and node overview. Expected: Bars of one card share one track length (fixed value column or a shared grid), DESIGN §4 ResourceMeter. Cause: packages/web/src/ui/kit.tsx:203 (grid-cols-[44px_1fr_auto] per row).\n- [ ] **Node › System: Docker section is a bare heading plus a small centred dashed box under the System card** (1280 light, 1280 dark, 390 light, 390 dark, 1920 light): 'Docker' is a page-level H2 outside any card, followed by '0 running · 0 containers…' and a ~390 px dashed 'No containers, images or volumes' box centred in the left column — unlike every other block on the tab (cards with headers). Expected: A Docker card like the System / Node image cards (header + count line + empty text), DESIGN §5 Containers 'Node page gets the same in a Docker section'. Cause: packages/web/src/pages/NodesPage.tsx:560-563.\n- [ ] **Node › System › Disks: long mount path hides its filesystem; TB-sized disks shown as '2050.8 GB free of 3710.9 GB'** (1280 light, 1280 dark, 390 light, 390 dark): '/mnt/very/long/mount/point/for/the/backup/disk/of/th…' — the fs type (btrfs) is inside the truncated span and lost (tooltip shows only the path); sizes mix precision ('293 GB free of 468.8 GB') and never switch to TB. Expected: fs type kept visible (truncate only the path), consistent units (3.6 TB). Cause: packages/web/src/pages/NodeSystemCard.tsx:12 (gb()) and :95-96.\n- [ ] **Node header on the phone: Diagnose / Remove buttons split the facts line** (390 light, 390 dark): Order is name + pencil + pill, chips (arm64 · 4 cores · 7.9 GB), then the two buttons, then 'NVIDIA GeForce RTX 4060 Ti · 16 GB', runtimes, vibem, heartbeat — the facts are cut in two by the action row. Expected: Facts together under the name, actions after them (DESIGN §5 Node detail NodeHeader: facts line, then actions). Cause: packages/web/src/pages/NodesPage.tsx:848-863 (actions div inside the first flex-wrap row, max-md:w-full).\n- [ ] **Node overview on the phone: stat tile sub lines truncated, package versions break mid-token** (390 light, 390 dark): Health tile 'no heartbeat since 11 mi…', Updates tile '1 security · reboot requir…'; Pending updates 'docker-ce 5:28.5.2-1~deb' / 'ian.12~bookworm' broken inside the version. Expected: Sub lines wrap (2 lines) in the 2-column tile grid; versions wrap at '→' or stack from/to.\n- [ ] **Node self-test shows a raw ISO timestamp: 'pi5-master is offline (last heartbeat 2026-12-02T03:11:07.327Z)'** (1280 light, 1280 dark): The failing Node connection check prints the raw heartbeat ISO string; the rest of the page says 'heartbeat 2 min ago'. Expected: Relative/local time ('last heartbeat 2 min ago' or '03:11') like the header and banner. Cause: packages/master/src/doctor/checks.ts:264.\n- [ ] **Node state named three ways and RAM shown two ways on one page** (1280 light, 1280 dark, 390 light, 390 dark): Same node: pill/banner 'unreachable', Health tile 'offline', Node image card 'The node is offline', self-test 'is offline', Machines being added 'offline'; header chip '7.9 GB' vs Live/Nodes list '4.5/8 GB'. Expected: One word per state (the StatusPill's 'unreachable') and one RAM rounding (7.9 GB) across the node pages. Cause: packages/web/src/pages/NodesPage.tsx (OverviewTab Health tile), NodeImageCard.tsx.\n- [ ] **Add node dialog: lowercase warning, fake checkboxes, join command broken mid-variable** (1280 light, 1280 dark, 390 light): Autonomous: the loopback note starts lowercase ('you reached the master over loopback; …') as bare yellow text; 'Before you start' items use ☐ glyphs that look like checkboxes but cannot be ticked. Manual: the long env line wraps inside a word ('VIBE' / 'M_JOIN_CA_SHA256=…'). Expected: Sentence-case note in a tinted Note box with icon; plain bullets (or real checkboxes like OwnerCheckCard); one variable per continued line in the CommandBlock (DESIGN §5 Add node). Cause: packages/web/src/pages/provisions/AddNodeDialog.tsx:178 (☐), :85 (break-all), :71-73 (one long line); warning text from packages/master/src/nodes/bootstrap-url.ts.\n- [ ] **GPU is 'NVIDIA GeForce RTX 4060 Ti' in the list but 'Device: NVIDIA 0x2786 (nvidia)' in its Edit dialog** (1280 light): Devices list title uses the GPU model; the Edit dialog title and Label placeholder use the raw PCI name 'NVIDIA 0x2786 (nvidia)'. Expected: Same display name in list and dialog.\n\nAcceptance: e2e at 1280 and 390 (light and dark) of Nodes, each node tab and the Add node dialog: every item above holds. Coordinate with VM-363 (node Settings tab).\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of Nodes, each node tab and the Add node dialog: every item above holds. Coordinate with VM-363 (node Settings tab)."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-wide/node-pi5-master-overview.png",
+    "resource-meters-cpu-ram-node-pi5-master-overview-light-wide"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-p/nodes.png",
+    "resource-meters-cpu-ram-nodes-light-p"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/node-pi5-master-system.png",
+    "node-system-docker-secti-node-pi5-master-system-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-p/node-pi5-master-system.png",
+    "node-system-docker-secti-node-pi5-master-system-light-p"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-p/node-pi5-master-overview.png",
+    "node-header-on-the-phone-node-pi5-master-overview-light-p"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/dark-p/node-pi5-master-resources.png",
+    "node-header-on-the-phone-node-pi5-master-resources-dark-p"
+   ],
+   [
+    "/tmp/audit/F/shots/light-d-node-rename.png",
+    "node-self-test-shows-a-r-light-d-node-rename-shots"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/node-pi5-master-overview.png",
+    "node-state-named-three-w-node-pi5-master-overview-light-d"
+   ]
+  ]
+ },
+ {
+  "title": "Jobs: light log panel in the light theme, phone cards without time/attempts/actions, uppercase table headers (cosmetics)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M8",
+  "labels": [
+   "ui",
+   "jobs",
+   "polish"
+  ],
+  "description": "Screen: Jobs — `/jobs` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **Job drawer log is a light panel in the light theme (LogViewer must stay dark)** (1280 light, 390 light): In light theme the Log box is the page background (light grey, tx2 text); no orange cursor on the latest line. Expected: DESIGN §2 'terminals and log viewers stay dark in both themes' and §4 LogViewer: terminal surface #0B0D10 / #D7DBE0, latest line marked with an orange cursor. Cause: packages/web/src/pages/JobsPage.tsx:337 (bg-bg text-tx2).\n- [ ] **Jobs on the phone: cards have no time, attempts or Logs/Cancel/Retry** (390 light, 390 dark): Every phone card shows only kind, scope, status pill and progress; nothing says when a job ran (desktop 'Started' and 'Attempts' columns are dropped) and the running/failed cards have no Cancel/Retry. Expected: JobsPhone mockup / DESIGN §5 Jobs: running card expanded with Logs / Cancel, failed card with time, '3/3 attempts' and Logs / Retry, compact rows for the rest. Cause: packages/web/src/pages/JobsPage.tsx:195-210.\n- [ ] **Table headers differ: Jobs uses 11 px uppercase labels, Nodes/Accounts/Usage use 12 px sentence case** (1280 light, 1280 dark, 390 light, 390 dark): Jobs: 'JOB SCOPE STATUS PROGRESS…' (11/600 uppercase); Nodes 'Node State CPU…', Accounts '# Account State 5 h window…', Usage breakdown 'Project Runs Succeeded…' in 12 px normal. Expected: One header style; the mockups (Nodes.dc.html, Accounts.dc.html, Jobs.dc.html th: 11 px 600 uppercase tx3) and DESIGN §2 label type use uppercase. Cause: packages/web/src/pages/NodesPage.tsx:324, AccountsPage.tsx:295, UsagePage.tsx:441 vs JobsPage.tsx:150.\n\nAcceptance: e2e at 1280 and 390 (light and dark) of Jobs and a job drawer: log stays dark, phone cards per JobsPhone.dc.html, headers like the other tables.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of Jobs and a job drawer: log stays dark, phone cards per JobsPhone.dc.html, headers like the other tables."
+  ],
+  "shots": [
+   [
+    "/tmp/audit/F/shots/light-d-job-image_build.png",
+    "job-drawer-log-is-a-ligh-light-d-job-image_build-shots"
+   ],
+   [
+    "/tmp/audit/F/shots/light-p-job-image_build.png",
+    "job-drawer-log-is-a-ligh-light-p-job-image_build-shots"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-p/jobs.png",
+    "jobs-on-the-phone-cards-jobs-light-p"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/nodes.png",
+    "table-headers-differ-job-nodes-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/jobs.png",
+    "table-headers-differ-job-jobs-light-d"
+   ]
+  ]
+ },
+ {
+  "title": "Usage: most expensive runs not in columns and indistinguishable, project select width (cosmetics)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M8",
+  "labels": [
+   "ui",
+   "usage",
+   "polish"
+  ],
+  "description": "Screen: Usage — `/usage` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **Usage › Most expensive runs: numbers not in columns and rows indistinguishable** (1280 light, 1280 dark, 390 light, 390 dark, 1920 light): Duration/tokens/cost/status float with the status pill width ('$1.80' ends at x≈1133, '$1.28' at ≈1154, '$0.12' idle row at ≈1168 at 1280 px); mode pills of different widths (dev/test/chat) shift the project name; four rows read just 'dev sync-music claude-opus-5-5' with no task or run id. Expected: Fixed right-aligned columns (duration, tokens, cost, status) and the run's task key/title or run id so rows can be told apart (DESIGN §5 Usage: rows linking to runs). Cause: packages/web/src/pages/UsagePage.tsx:522-533.\n- [ ] **Usage project select stretches to the longest project name** (1280 light, 1280 dark, 1920 light): With the long Cyrillic project the 'All projects' select is ~440 px wide at 1280 (half the row); on the empty master it is ~100 px — the control width depends on data. Expected: Fixed/max width select (e.g. 240 px) with truncated options, DESIGN §5 Usage (chips and a project select in one row).\n\nAcceptance: e2e at 1280 and 390 (light and dark) of Usage: aligned numeric columns with task/run id per row; fixed-width project select.\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of Usage: aligned numeric columns with task/run id per row; fixed-width project select."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/usage.png",
+    "usage-most-expensive-run-usage-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-wide/usage.png",
+    "usage-most-expensive-run-usage-light-wide"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit-empty/light-d/usage.png",
+    "usage-project-select-str-usage-empty-light-d"
+   ]
+  ]
+ },
+ {
+  "title": "Accounts: limit cells wrap into ragged lines, vault secret name cut, phone row number above the name (cosmetics)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "accounts",
+   "polish"
+  ],
+  "description": "Screen: Accounts — `/accounts` — cosmetic checklist (UI audit VM-350).\n\n- [ ] **Accounts limit cells wrap into ragged three-line text with a dangling separator; vault secret cut** (1280 light, 1280 dark, 390 light, 390 dark): 5 h / Weekly cells: 'from provider · 5 min ago' / '· 512k tok via' / 'VibeMachine' (1280) or '… 10 min ago ·' then mono '512k tok via VibeMachine' (phone) — mixed sans/mono, separator at a line start/end; Nodes cell 'CLAUDE_SETUP_TOK…' truncated at 1280; phone position number '1' sits above the name baseline. Expected: Source line and 'n tok via VibeMachine' as two separate lines (no '·' between), secret name not truncated (title or wrap), number aligned with the name. Cause: packages/web/src/pages/AccountsPage.tsx:406-407.\n\nAcceptance: e2e at 1280 and 390 (light and dark) of Accounts: limit cells on one or two clean lines, secret name readable. Coordinate with VM-348 (account colours).\n",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of Accounts: limit cells on one or two clean lines, secret name readable. Coordinate with VM-348 (account colours)."
+  ],
+  "shots": [
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-d/accounts.png",
+    "accounts-limit-cells-wra-accounts-light-d"
+   ],
+   [
+    "/var/tmp/VibeMachine-shots/audit/light-p/accounts.png",
+    "accounts-limit-cells-wra-accounts-light-p"
+   ]
+  ]
+ }
+]
