@@ -3909,12 +3909,44 @@ test('accounts: a limited account shows ok once its reset passed, until HH:MM wh
   await page.goto(`${base()}/accounts`);
   await settle(page);
   await expect(page.getByText('limited', { exact: true }).filter({ visible: true })).toHaveCount(1);
-  await expect(page.getByText(/^until \d\d?:\d\d( [AP]M)?$/).filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByText(/^until (\w{3} )?\d\d?:\d\d( [AP]M)?$/).filter({ visible: true })).toHaveCount(1);
   await check(page, w, info, 'accounts-limit-reset');
   await page.goto(`${base()}/`);
   await settle(page);
   await expect(page.getByText('limited', { exact: true }).filter({ visible: true })).toHaveCount(1);
   await check(page, w, info, 'dashboard-limit-reset');
+});
+
+test('accounts: a page left open across a limit reset turns limited into ok without a reload (VM-482)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The first account's limit resets 6 s after the page loads; the master has not re-read it (the mocked list keeps
+  // returning the stored `limited`), so only the page's own clock can turn the pill.
+  let until: string | null = null;
+  await page.route(/\/api\/v1\/accounts(\?.*)?$/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    until ??= new Date(Date.now() + 6_000).toISOString();
+    const items = body.items.map((a, i) =>
+      i === 0
+        ? { ...a, state: 'limited', limited_until: until, state_reason: null }
+        : // The seed's other limited account would keep its pill: shown ok here, only one account counts.
+          a.state === 'limited'
+          ? { ...a, state: 'ok', limited_until: null, state_reason: null }
+          : a,
+    );
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  for (const path of ['/accounts', '/']) {
+    until = null;
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const limited = page.getByText('limited', { exact: true }).filter({ visible: true });
+    await expect(limited).toHaveCount(1);
+    await expect(limited).toHaveCount(0, { timeout: 12_000 });
+    await check(page, w, info, `limit-reset-live${path === '/' ? '-dashboard' : ''}`);
+  }
 });
 
 test('settings: add a secret in the dialog, see it in the table, delete it (task 386)', async ({ page }, info) => {

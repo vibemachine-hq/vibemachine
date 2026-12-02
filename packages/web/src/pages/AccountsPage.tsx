@@ -21,7 +21,7 @@ import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
 import { LoginsMatrix } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
-import { ageLabel, providerWindow, shownState } from '../ui/limits.js';
+import { ageLabel, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { useNodeList } from './NodesPage.js';
 
 export const ACCOUNTS_KEYS = {
@@ -207,6 +207,7 @@ export function AccountsPage() {
   const projects = useProjectMap();
   const patch = useConfigPatch();
   const today = useTodayTokens(accounts.data);
+  const now = useLimitResetNow(accounts.data);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<Account | null>(null);
   const addDialog = adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null;
@@ -234,7 +235,6 @@ export function AccountsPage() {
   const limits = limitsOf(config.data);
   const pool = poolOrder(accounts.data, limits.account_order ?? []);
   const nodeNames = new Map((nodes.data ?? []).map((n: Node) => [n.id, n.name]));
-  const now = Date.now();
   const rows = pool.map((a) => ({
     a,
     five: windowUsage(a.usage_windows.five_hour, WINDOW_MS.five_hour, now),

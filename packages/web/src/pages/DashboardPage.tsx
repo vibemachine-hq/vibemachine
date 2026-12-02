@@ -43,7 +43,7 @@ import {
 } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeState } from './NodesPage.js';
-import { providerWindow, shownState } from '../ui/limits.js';
+import { providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
 
@@ -583,6 +583,7 @@ function AccountsCard({
   loading: boolean;
   error: unknown;
 }) {
+  const now = useLimitResetNow(accounts);
   const used = (a: Account) => {
     const w = liveWindow(a);
     return w.input + w.output + w.cache_read + w.cache_write;
@@ -604,7 +605,7 @@ function AccountsCard({
           <ul className="flex flex-col gap-2.5 px-4 py-3">
             {[...accounts]
               .sort((a, b) => a.priority - b.priority)
-              .map((a) => ({ a, state: shownState(a) }))
+              .map((a) => ({ a, state: shownState(a, now) }))
               .map(({ a, state }) => (
                 <li key={a.id} className="min-w-0">
                   <div className="mb-1 flex min-w-0 items-center gap-2 text-[13px]">
