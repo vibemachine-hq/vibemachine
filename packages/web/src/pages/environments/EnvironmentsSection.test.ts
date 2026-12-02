@@ -7,6 +7,7 @@ import {
   healthBody,
   healthTitle,
   parseVars,
+  targetSuggestions,
   varsText,
 } from './EnvironmentsSection.js';
 
@@ -70,5 +71,26 @@ describe('environment variables in the form (VM-259)', () => {
     expect(parseVars('A=1\nDOCKER_HOST=x')).toEqual({
       error: 'Variables, line 2: DOCKER_HOST is reserved (VIBEM_*, GIT_*, DOCKER_*)',
     });
+  });
+});
+
+describe('node deploy target in the form (VM-301)', () => {
+  const ok = { name: 'prod', url: '', health: '', timeout: '' };
+  it('accepts an empty or well-formed target and refuses others', () => {
+    expect(formProblem({ ...ok, target: '' })).toBeNull();
+    expect(formProblem({ ...ok, target: 'web-prod2' })).toBeNull();
+    expect(formProblem({ ...ok, target: '2web' })).toMatch(/^Target:/);
+    expect(formProblem({ ...ok, target: 'web_prod' })).toMatch(/^Target:/);
+    expect(formProblem({ ...ok, target: `a${'b'.repeat(32)}` })).toMatch(/^Target:/);
+  });
+  it('suggests the targets connected nodes declare, unique and sorted', () => {
+    expect(
+      targetSuggestions([
+        { deploy_targets: { names: ['web', 'api'], refused: [] } },
+        { deploy_targets: null },
+        { deploy_targets: { names: ['api', 'db'], refused: [] } },
+      ] as never),
+    ).toEqual(['api', 'db', 'web']);
+    expect(targetSuggestions([])).toEqual([]);
   });
 });

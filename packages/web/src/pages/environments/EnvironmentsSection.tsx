@@ -1,10 +1,10 @@
 /**
  * Project › Automations › Environments (SPEC §17.12, task 405; backend task 160): `EnvironmentCard`s — name, state of
- * the last deployment, approval gate, Deploy / Request deploy, URL, target command, last deploy, Edit / Remove — and the
+ * the last deployment, approval gate, Deploy / Request deploy, node target (VM-301), URL, command, last deploy, Edit / Remove — and the
  * project's deployments with links to their job log. A gated deploy waits for the owner's approval in the inbox.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Deployment, Environment, Project } from '@vibem/shared';
+import type { Deployment, Environment, Node, Project } from '@vibem/shared';
 import { ExternalLink, Pencil, Plus, Rocket, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -220,11 +220,25 @@ function EnvironmentCard({
       ),
     },
     {
-      k: 'Target',
+      k: 'Command',
       v: (
         <span className="block truncate font-mono text-tx" title={env.deploy.command}>
           {env.deploy.command}
         </span>
+      ),
+    },
+    {
+      // In the body, not the header: a gated card keeps its buttons on the header row at 1280 (task 436).
+      k: 'Runs on',
+      v: env.deploy.target ? (
+        <span
+          className="inline-flex max-w-full min-w-0"
+          title={`Only on a node that declares the deploy target ${env.deploy.target} in deploy-targets.json`}
+        >
+          <Pill tone="teal" mono>{`target ${env.deploy.target}`}</Pill>
+        </span>
+      ) : (
+        <span className="text-tx3">any node, no Docker</span>
       ),
     },
     {
@@ -378,9 +392,18 @@ function DeploymentsTable({ deployments, loading }: { deployments: readonly Depl
 const HTTP_URL = /^https?:\/\/\S+$/;
 
 /** What keeps the environment form from saving, in words (the API's checks, before sending). */
-export function formProblem(f: { name: string; url: string; health: string; timeout: string }): string | null {
+export function formProblem(f: {
+  name: string;
+  url: string;
+  health: string;
+  timeout: string;
+  target?: string;
+}): string | null {
   if (!/^[a-z][a-z0-9-]{0,39}$/.test(f.name.trim())) {
     return 'Name: lower-case letters, digits and dashes, starting with a letter (dev, staging, prod).';
+  }
+  if (f.target?.trim() && !/^[a-z][a-z0-9-]{0,31}$/.test(f.target.trim())) {
+    return 'Target: lower-case letters, digits and dashes, starting with a letter, at most 32 characters.';
   }
   if (f.url.trim() && !HTTP_URL.test(f.url.trim())) return 'URL must start with http:// or https://.';
   if (f.health.trim() && !HTTP_URL.test(f.health.trim())) {
@@ -388,6 +411,11 @@ export function formProblem(f: { name: string; url: string; health: string; time
   }
   if (f.timeout && (Number(f.timeout) < 1 || Number(f.timeout) > 120)) return 'Timeout: 1–120 minutes.';
   return null;
+}
+
+/** Deploy target names the nodes declare (VM-257), sorted and unique: suggestions for the form's Target field. */
+export function targetSuggestions(nodes: readonly Pick<Node, 'deploy_targets'>[]): string[] {
+  return [...new Set(nodes.flatMap((n) => n.deploy_targets?.names ?? []))].sort();
 }
 
 const INPUT = 'h-10 w-full rounded-md border border-bd bg-bg px-3 text-[13px] text-tx placeholder:text-tx3';
@@ -409,6 +437,14 @@ function EnvironmentDialog({
   const [gated, setGated] = useState(env?.gate === 'approval');
   const [timeout, setTimeoutMin] = useState(String(env?.deploy.timeout_minutes ?? ''));
   const [vars, setVars] = useState(varsText(env?.vars ?? {}));
+  const [target, setTarget] = useState(env?.deploy.target ?? '');
+  // Suggestions from connected nodes' deploy targets (VM-257); a name no node lists yet is allowed.
+  const nodes = useQuery({
+    queryKey: ['nodes', 'list'],
+    queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
+    staleTime: 30_000,
+  });
+  const suggestions = targetSuggestions(nodes.data ?? []);
   const parsedVars = parseVars(vars);
   // The environment's vault secrets by name (VM-259): set with `vibem secret set NAME --env <name>`.
   const secrets = useQuery({
@@ -419,7 +455,8 @@ function EnvironmentDialog({
         .filter((s) => env && s.environment_ids?.includes(env.id))
         .map((s) => s.name),
   });
-  const problem = formProblem({ name, url, health, timeout }) ?? ('error' in parsedVars ? parsedVars.error : null);
+  const problem =
+    formProblem({ name, url, health, timeout, target }) ?? ('error' in parsedVars ? parsedVars.error : null);
   const renamed = env !== null && name.trim() !== env.name;
   const save = useMutation({
     mutationFn: async () => {
@@ -428,8 +465,8 @@ function EnvironmentDialog({
         command: command.trim(),
         ...(timeout.trim() ? { timeout_minutes: Number(timeout) } : {}),
         ...(env?.deploy.memory_mb ? { memory_mb: env.deploy.memory_mb } : {}),
-        // Not edited here yet (VM-231: CLI/API); a save keeps it.
-        ...(env?.deploy.target ? { target: env.deploy.target } : {}),
+        // Node deploy target (VM-231/VM-301): empty = any node, no Docker.
+        ...(target.trim() ? { target: target.trim() } : {}),
       };
       const body = {
         url: url.trim() || null,
@@ -499,6 +536,37 @@ function EnvironmentDialog({
           <span className="text-tx3">Runs in a fresh checkout of the project&apos;s repos on a node.</span>
         </label>
         <label className="flex flex-col gap-1">
+          Target
+          <input
+            value={target}
+            maxLength={32}
+            onChange={(e) => setTarget(e.target.value.toLowerCase())}
+            placeholder="any node, no Docker"
+            list={suggestions.length ? 'environment-target-names' : undefined}
+            className={`${INPUT} font-mono`}
+            spellCheck={false}
+            autoCapitalize="off"
+          />
+          {suggestions.length ? (
+            <datalist id="environment-target-names">
+              {suggestions.map((t) => (
+                <option key={t} value={t} />
+              ))}
+            </datalist>
+          ) : null}
+          <span className="text-tx3">
+            A node deploy target: the deploy runs only on a node that declares it in{' '}
+            <span className="font-mono">deploy-targets.json</span> and gets that target&apos;s Docker access. Empty =
+            any node, no Docker.
+            {suggestions.length ? (
+              <>
+                {' '}
+                Declared on connected nodes: <span className="font-mono break-words">{suggestions.join(', ')}</span>.
+              </>
+            ) : null}
+          </span>
+        </label>
+        <label className="flex flex-col gap-1">
           URL
           <input
             value={url}
@@ -566,7 +634,7 @@ function EnvironmentDialog({
             </span>
           ) : null}
         </label>
-        {problem && (name || url || health || timeout || vars) ? (
+        {problem && (name || url || health || timeout || vars || target) ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
           <p className="text-red">{errorMessage(save.error)}</p>
