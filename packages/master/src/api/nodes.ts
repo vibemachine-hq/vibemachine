@@ -29,6 +29,7 @@ import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
 import { nodeProblems } from '../nodes/problems.js';
 import { NodeExecs } from '../nodes/exec.js';
+import { NODE_LOG_DEFAULT_TAIL, type NodeLogService } from '../nodes/node-log.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
@@ -47,6 +48,8 @@ export function registerNodeRoutes(
   updates?: NodeUpdates,
   /** Commands on nodes (task VM-347); absent = no exec route. */
   execs?: NodeExecs,
+  /** The node agents' own logs (task VM-470); absent = empty logs. */
+  logs?: NodeLogService,
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -105,6 +108,35 @@ export function registerNodeRoutes(
       .header('x-content-type-options', 'nosniff')
       .header('x-vibem-container', encodeURIComponent(f.name));
     return reply.send(f.body) as never;
+  });
+  // The node agent's own log (task VM-470): the stored buffer, or a live follow over the node channel.
+  registerRoute(api, routes.getNodeLogs, deps, async ({ params, query, reply }) => {
+    const node = nodes.load(params.id);
+    if (query.follow !== 'true') {
+      const why = nodes.nodeLogUnavailable(node.id);
+      return {
+        node_id: node.id,
+        node_name: node.name,
+        lines:
+          logs?.list(node.id, {
+            ...(query.tail ? { tail: query.tail } : {}),
+            ...(query.level ? { level: query.level } : {}),
+          }) ?? [],
+        connected: nodes.connected(node.id),
+        live: why === null,
+        live_reason: why,
+        received_at: logs?.receivedAt(node.id) ?? null,
+      };
+    }
+    if (!logs) throw new HttpError(503, 'unavailable', 'node logs are not available on this master');
+    const source = await nodes.followNodeLog(node.id, query.tail ?? NODE_LOG_DEFAULT_TAIL);
+    const body = logs.redactStream(source, query.level);
+    reply.raw.once('close', () => body.destroy());
+    reply
+      .type('application/x-ndjson; charset=utf-8')
+      .header('cache-control', 'no-store')
+      .header('x-content-type-options', 'nosniff');
+    return reply.send(body) as never;
   });
   registerRoute(api, routes.inspectContainer, deps, ({ params, principal }) =>
     act(principal, { node: params.id, action: 'container.inspect', target: params.container }),
