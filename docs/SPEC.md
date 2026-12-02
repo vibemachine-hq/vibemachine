@@ -726,6 +726,11 @@ an exclusive GPU when no other active run holds its lock (`lock_run_id`), a shar
 (`x86: gpu: needs 1 nvidia GPU with ≥ 8000 MB VRAM: none free (gpu0 in use by run …)`). Dispatch picks the GPUs in
 index order, locks or counts them until `run.exit` and puts them on `run.start.devices` as `kind: gpu` with
 `gpu {vendor, index}` (409 `gpu_unavailable` when they went in the meantime: the run fails like a device refusal).
+Those the run got after the node's `runtime.gpus` ceiling are stamped as `stamps.gpus [{label, vendor, index, path}]`
+(task VM-273): the run header (`gpu gpu0 (nvidia #0)`) and the Details tab show them, a run that asked but has none yet
+shows the request (`1 nvidia GPU ≥ 8000 MB requested`). The node page's device dialog sets a GPU's Share
+(exclusive | shared, segmented, instead of the Exclusive checkbox) and, when shared, Max shared runs (1–64, empty = 1);
+the device list marks shared GPUs `shared · up to N runs`.
 *GPU passthrough (task VM-272, part B of VM-190):* the node turns the run's `kind: gpu` devices into the Docker
 runtime's passthrough. Every GPU's render node is passed like a device (read-write, the run user joins its host group).
 NVIDIA: `HostConfig.DeviceRequests [{Driver: nvidia, Count: 0, DeviceIDs: [<nvidia-smi index>…], Capabilities:

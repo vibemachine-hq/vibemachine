@@ -250,6 +250,8 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
     const digest = run.image_digest ? `@${run.image_digest.slice(0, 19)}…` : '';
     items.push({ k: 'image', v: `${image ?? ''}${digest}`, title: run.image_digest ?? undefined });
   }
+  const gpus = runGpusText(run);
+  if (gpus) items.push({ k: 'gpu', v: gpus, title: (run.stamps?.gpus ?? []).map((g) => g.path).join(', ') });
   items.push({
     k: 'tokens',
     v: `in ${tokens(run.usage.input)} · out ${tokens(run.usage.output)} · cache ${tokens(run.usage.cache_read)}`,
@@ -274,6 +276,21 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
       ))}
     </dl>
   );
+}
+
+/**
+ * The GPUs a run got (task VM-273, `stamps.gpus`): `gpu0 (nvidia #0), gpu1 (nvidia #1)`; a GPU request not (yet)
+ * given says what was asked (`1 nvidia GPU requested`). Null when the run neither asked for nor got one.
+ */
+export function runGpusText(run: Pick<Run, 'stamps' | 'resources'>): string | null {
+  const got = run.stamps?.gpus ?? [];
+  if (got.length) {
+    return got.map((g) => `${g.label} (${g.vendor}${g.index !== null ? ` #${g.index}` : ''})`).join(', ');
+  }
+  const req = run.resources?.gpu;
+  if (!req) return null;
+  const vram = Math.max(req.min_vram_mb ?? 0, req.vram_mb ?? 0);
+  return `${req.count} ${req.vendor ? `${req.vendor} ` : ''}GPU${req.count === 1 ? '' : 's'}${vram ? ` ≥ ${vram} MB` : ''} requested`;
 }
 
 /** Minutes used against the run's time limit, for live runs with a limit (task 382). */
@@ -479,6 +496,11 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
               </span>
             ) : null}
           </Row>
+          {runGpusText(run) ? (
+            <Row label="GPUs">
+              <span className={mono}>{runGpusText(run)}</span>
+            </Row>
+          ) : null}
           {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
           {s?.skills.length ? <Row label="Skills">{s.skills.join(', ')}</Row> : null}
           {s?.mcp.length ? (

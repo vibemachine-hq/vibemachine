@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
-import { runKey } from './RunPage.js';
+import { runGpusText, runKey } from './RunPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';
@@ -131,5 +131,25 @@ describe('run view (tasks 65, 66)', () => {
   it('an empty filter result says so', () => {
     const html = render('/projects/shop/runs?status=active');
     expect(html).toContain('No runs match');
+  });
+});
+
+describe('runGpusText (task VM-273)', () => {
+  it('names the GPUs the run got, else what it asked for, else nothing', () => {
+    const gpus = [
+      { label: 'gpu0', vendor: 'nvidia' as const, index: 0, path: '/dev/dri/renderD128' },
+      { label: 'arc', vendor: 'intel' as const, index: null, path: '/dev/dri/renderD129' },
+    ];
+    expect(runGpusText({ stamps: { gpus } as never, resources: { gpu: { count: 2 } } as never })).toBe(
+      'gpu0 (nvidia #0), arc (intel)',
+    );
+    expect(
+      runGpusText({
+        stamps: {} as never,
+        resources: { gpu: { count: 1, vendor: 'nvidia', min_vram_mb: 8000, vram_mb: 12000 } } as never,
+      }),
+    ).toBe('1 nvidia GPU ≥ 12000 MB requested');
+    expect(runGpusText({ stamps: {} as never, resources: { gpu: { count: 2 } } as never })).toBe('2 GPUs requested');
+    expect(runGpusText({ stamps: {} as never, resources: {} as never })).toBeNull();
   });
 });

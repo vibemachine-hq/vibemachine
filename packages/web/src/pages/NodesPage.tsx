@@ -10,7 +10,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node } from '@vibem/shared';
-import { reserveExplanation } from '@vibem/shared';
+import { MAX_SHARED_RUNS_LIMIT, reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
@@ -46,7 +46,7 @@ import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
-import { Button, Dialog, Tag } from './controls.js';
+import { Button, Dialog, Segmented, Tag } from './controls.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -1269,7 +1269,11 @@ function DevicesCard({ node }: { node: Node }) {
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>
-                {d.exclusive ? <Pill tone="blue">exclusive</Pill> : null}
+                {d.kind === 'gpu' && d.share === 'shared' ? (
+                  <Pill tone="blue">{`shared · up to ${d.max_shared_runs ?? 1} runs`}</Pill>
+                ) : d.exclusive ? (
+                  <Pill tone="blue">exclusive</Pill>
+                ) : null}
                 {d.protect !== 'none' ? <Pill tone="yellow">{d.protect}</Pill> : null}
                 {d.expose ? (
                   <Pill tone={d.all_projects || d.allowed_projects.length ? 'gray' : 'yellow'}>
@@ -1334,6 +1338,16 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
   const [label, setLabel] = useState(d.label);
   const [expose, setExpose] = useState(d.expose);
   const [exclusive, setExclusive] = useState(d.exclusive);
+  // GPUs (task VM-273): how runs get it — one at a time, or up to `max_shared_runs` at once.
+  const isGpu = d.kind === 'gpu';
+  const [share, setShare] = useState<Device['share']>(d.share);
+  const [maxShared, setMaxShared] = useState(d.max_shared_runs === null ? '' : String(d.max_shared_runs));
+  const maxSharedNum = maxShared.trim() === '' ? null : Number(maxShared);
+  const maxSharedBad =
+    isGpu &&
+    share === 'shared' &&
+    maxSharedNum !== null &&
+    (!Number.isInteger(maxSharedNum) || maxSharedNum < 1 || maxSharedNum > MAX_SHARED_RUNS_LIMIT);
   const [protect, setProtect] = useState<Device['protect']>(d.protect);
   const [allProjects, setAllProjects] = useState(d.all_projects);
   const [allowed, setAllowed] = useState<string[]>(d.allowed_projects);
@@ -1342,7 +1356,15 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
     mutationFn: () =>
       api.ops.patchNodeDevice({
         params: { id: node.id, dev: d.id },
-        body: { label: label.trim(), expose, exclusive, protect, all_projects: allProjects, allowed_projects: allowed },
+        body: {
+          label: label.trim(),
+          expose,
+          protect,
+          all_projects: allProjects,
+          allowed_projects: allowed,
+          // A GPU's `exclusive` mirrors its share on the master; send only the share for GPUs.
+          ...(isGpu ? { share, ...(share === 'shared' ? { max_shared_runs: maxSharedNum } : {}) } : { exclusive }),
+        },
       }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
@@ -1358,7 +1380,7 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button kind="primary" disabled={save.isPending} onClick={() => save.mutate()}>
+          <Button kind="primary" disabled={save.isPending || maxSharedBad} onClick={() => save.mutate()}>
             Save
           </Button>
         </>
@@ -1390,18 +1412,56 @@ function DeviceDialog({ node, device: d, onClose }: { node: Node; device: Device
             <span className="block text-[12px] text-tx3">New devices are never exposed until you say so.</span>
           </span>
         </label>
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            className={`${box} mt-0.5`}
-            checked={exclusive}
-            onChange={(e) => setExclusive(e.target.checked)}
-          />
-          <span>
-            Exclusive — one run at a time
-            <span className="block text-[12px] text-tx3">The run holding it locks it until it ends.</span>
-          </span>
-        </label>
+        {isGpu ? (
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <span className="text-[12px] text-tx2">Share — how runs get this GPU</span>
+            <div>
+              <Segmented
+                label="GPU share"
+                value={share}
+                options={['exclusive', 'shared'] as const}
+                onChange={setShare}
+              />
+            </div>
+            <span className="text-[12px] text-tx3">
+              {share === 'exclusive'
+                ? 'One run at a time: the run holding it locks it until it ends.'
+                : 'Several runs at once, time-shared: they split its compute and VRAM, so set a VRAM limit on GPU tasks.'}
+            </span>
+            {share === 'shared' ? (
+              <label className="flex flex-col gap-1">
+                <span className="text-[12px] text-tx2">{`Max shared runs (1–${MAX_SHARED_RUNS_LIMIT}, empty = 1)`}</span>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={1}
+                  max={MAX_SHARED_RUNS_LIMIT}
+                  value={maxShared}
+                  onChange={(e) => setMaxShared(e.target.value)}
+                  placeholder="1"
+                  aria-invalid={maxSharedBad || undefined}
+                  className="h-8 w-28 rounded-md border border-bd bg-s1 px-2 font-mono text-[13px] placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
+                />
+                {maxSharedBad ? (
+                  <span className="text-[12px] text-red">{`A whole number from 1 to ${MAX_SHARED_RUNS_LIMIT}.`}</span>
+                ) : null}
+              </label>
+            ) : null}
+          </div>
+        ) : (
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className={`${box} mt-0.5`}
+              checked={exclusive}
+              onChange={(e) => setExclusive(e.target.checked)}
+            />
+            <span>
+              Exclusive — one run at a time
+              <span className="block text-[12px] text-tx3">The run holding it locks it until it ends.</span>
+            </span>
+          </label>
+        )}
         <fieldset className="flex min-w-0 flex-col gap-1.5" aria-label="Projects">
           <legend className="mb-1 text-[12px] text-tx2">Projects — whose runs may use it</legend>
           <label className="flex items-start gap-2">

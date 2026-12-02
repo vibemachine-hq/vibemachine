@@ -449,6 +449,10 @@ function run(project, mode, status, minAgo, task, usage) {
 const shopRun = run(shop, 'dev', 'running', 34, t1, 48_000);
 // A provider session, so the running run offers Take over (task 436).
 r.runs.update(shopRun.id, { session_ref: '7c1e2a90-4b6d-4f1e-9a3c-5d8e0f2b6a14' });
+// The GPU it got (task VM-273): the run header and details show it.
+r.runs.update(shopRun.id, {
+  stamps: { gpus: [{ label: 'gpu0', vendor: 'nvidia', index: 0, path: '/dev/dri/renderD128' }] },
+});
 const longRun = run(long, 'test', 'running', 101, t3, 22_000);
 const musicRun = run(music, 'dev', 'succeeded', 240, null, 90_000);
 

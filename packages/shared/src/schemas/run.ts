@@ -5,7 +5,7 @@ import { EFFORTS } from '../config/schema.js';
 import { named } from './registry.js';
 import { PauseState } from './pause-point.js';
 import { MessageAttachments } from './attachment.js';
-import { GpuRequest } from './device.js';
+import { GPU_VENDORS, GpuRequest } from './device.js';
 
 /** SPEC §4.6 */
 export const RunMode = named('RunMode', z.enum(RUN_MODES));
@@ -137,6 +137,20 @@ export const RunStamps = named(
      * wins. Absent on runs from before.
      */
     max_run_minutes: z.number().int().nullable().optional(),
+    /**
+     * The GPUs dispatch gave the run (task VM-273, after the node's `runtime.gpus` ceiling): device label, vendor, the
+     * vendor tool's index and the render node. Absent when the run got none.
+     */
+    gpus: z
+      .array(
+        z.object({
+          label: z.string(),
+          vendor: z.enum(GPU_VENDORS),
+          index: z.int().min(0).nullable(),
+          path: z.string(),
+        }),
+      )
+      .optional(),
   }),
   'What shaped a run (SPEC §17.7)',
 );

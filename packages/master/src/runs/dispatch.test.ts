@@ -224,6 +224,10 @@ describe('NodeRunDispatcher', () => {
       { path: '/dev/dri/renderD128', kind: 'gpu', label: 'gpu0', protect: 'none', gpu: { vendor: 'amd', index: 0 } },
     ]);
     expect(mdb.repos.devices.get(g.id)!.shared_run_ids).toEqual([run.id]);
+    // The run page shows which GPUs it got (task VM-273).
+    expect(mdb.repos.runs.get(run.id)!.stamps.gpus).toEqual([
+      { label: 'gpu0', vendor: 'amd', index: 0, path: '/dev/dri/renderD128' },
+    ]);
     // Too much VRAM asked: the start is refused with the reason.
     await expect(d.start(mkRun({ resources: { gpu: { count: 1, min_vram_mb: 16000 } } } as never))).rejects.toThrow(
       /no GPU for the run on .*too little VRAM/,

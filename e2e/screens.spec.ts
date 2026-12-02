@@ -2027,6 +2027,62 @@ test('node detail: devices — discovered list and the settings dialog (tasks 51
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: GPU share in the device dialog; the run shows its GPUs (VM-273)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const nodeId = nodes.items[0]!.id;
+  await page.goto(`${base()}/nodes/${nodeId}/devices`);
+  await settle(page);
+  const card = page.locator('section', { hasText: 'Devices' }).filter({ hasText: 'backup stick' });
+  await card.getByRole('button', { name: 'Edit NVIDIA GeForce RTX 4060 Ti' }).click();
+  const dialog = page.getByRole('dialog');
+  const share = dialog.getByRole('radiogroup', { name: 'GPU share' });
+  await expect(share.getByRole('radio', { name: 'exclusive' })).toHaveAttribute('aria-checked', 'true');
+  // GPUs have Share instead of the Exclusive checkbox.
+  await expect(dialog.getByText('Exclusive — one run at a time')).toHaveCount(0);
+  await expect(dialog.getByText('One run at a time: the run holding it locks it until it ends.')).toBeVisible();
+  await expect(dialog.getByLabel(/Max shared runs/)).toHaveCount(0);
+  await share.getByRole('radio', { name: 'shared' }).click();
+  const max = dialog.getByLabel(/Max shared runs/);
+  await max.fill('65');
+  await expect(dialog.getByText('A whole number from 1 to 64.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await check(page, w, info, 'node-gpu-share-error');
+  await max.fill('3');
+  await expect(dialog.getByText('A whole number from 1 to 64.')).toHaveCount(0);
+  await check(page, w, info, 'node-gpu-share-dialog');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card.getByText('shared · up to 3 runs')).toBeVisible();
+  await check(page, w, info, 'node-gpu-shared');
+  const devices = await api<{ items: { id: string; kind: string; share: string; max_shared_runs: number | null }[] }>(
+    page,
+    `/nodes/${nodeId}/devices`,
+  );
+  const gpu = devices.items.find((d) => d.kind === 'gpu')!;
+  expect(gpu).toMatchObject({ share: 'shared', max_shared_runs: 3 });
+  // Back to the seeded state for the other screens.
+  const reset = await page.request.patch(`${base()}/api/v1/nodes/${nodeId}/devices/${gpu.id}`, {
+    data: { share: 'exclusive', max_shared_runs: null },
+  });
+  expect(reset.ok()).toBe(true);
+
+  // The seeded running shop run got gpu0: its header and details say so.
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const live = runs.find((r) => r.status === 'running')!;
+  await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+  await settle(page);
+  const facts = page.getByRole('definition').filter({ hasText: 'gpu0 (nvidia #0)' }).first();
+  await expect(facts).toBeVisible();
+  await page.goto(`${base()}/projects/shop/runs/${live.id}?tab=details`);
+  await settle(page);
+  // The Versions card has a GPUs row besides the header fact.
+  await expect(page.locator('dl > div', { hasText: 'GPUs' }).getByText('gpu0 (nvidia #0)')).toBeVisible();
+  await check(page, w, info, 'run-details-gpus');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Settings — every group, a knob dialog with an error, save and reset (VM-134)', async ({
   page,
 }, info) => {

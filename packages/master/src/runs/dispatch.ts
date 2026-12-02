@@ -199,6 +199,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     });
     this.attachDevices(run, payload);
     const caps = this.nodeCeilings(run, payload);
+    // The GPUs the run got (task VM-273), after the node's ceiling: stamped for the run page.
+    const gpus = (payload.devices ?? []).flatMap((d) =>
+      d.kind === 'gpu' && d.gpu ? [{ label: d.label, vendor: d.gpu.vendor, index: d.gpu.index, path: d.path }] : [],
+    );
+    if (gpus.length) this.opts.repos.runs.update(run.id, { stamps: { gpus } });
     if (payload.full_access) {
       // Every full-access run is audited (decision 67, task VM-36) and says what it gets in its system log.
       const sudo = payload.runtime === 'host' && !payload.as_root;
