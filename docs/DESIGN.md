@@ -182,7 +182,9 @@ No emoji in UI.
   and activity feed; right column: "Needs you" (top 3 inbox), nodes meters, accounts 5 h window bars.
 - **Inbox desktop** (`Inbox`): header counters + view chips (Open/Answered/Archive), type chips + project filter;
   two panes: list (440 px) and detail (context, options, text answer, Answer/Discuss/Snooze, note where the answer
-  goes).
+  goes). Rows act in place where no answer is needed: open health items have **Got it**; open `node`
+  (info) items have a gray edge, their options as buttons (primary first, e.g. "Update all") and **Resolve**
+  (task VM-488) — full-width halves on phones.
 - **Inbox phone** (`InboxPhone`): mobile-first — urgent card expanded with full-width 48 px option buttons, approval
   card with two equal buttons, compact rows for the rest; bottom tab bar. One tap answers.
 - **Dashboard phone** (`DashPhone`): owner-action card first, then runs, nodes, limits.
