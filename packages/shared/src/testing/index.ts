@@ -98,8 +98,19 @@ export class FakeRuntime implements Runtime {
   readonly execs: { id: string; argv: readonly string[] }[] = [];
   private readonly scripts: FakeRunScript[] = [];
   private readonly instances = new Map<string, RuntimeInstance>();
+  private readonly emitters = new Map<string, (lines: readonly string[]) => void>();
   private counter = 0;
   constructor(readonly name = 'fake') {}
+
+  /**
+   * Prints `lines` from a running `stdinOpen` session with an `echo` script now, without a stdin write (output the CLI
+   * produces by itself, e.g. a background job's completion notification; task VM-338). Default: the latest instance.
+   */
+  emit(lines: readonly string[], id = `fake-${this.counter}`): void {
+    const emit = this.emitters.get(id);
+    if (!emit) throw new Error(`fake instance ${id} takes no emitted output`);
+    emit(lines);
+  }
 
   /** Queues the behaviour of the next `start`. */
   script(next: FakeRunScript): this {
@@ -130,6 +141,12 @@ export class FakeRuntime implements Runtime {
       wake?.();
       wake = undefined;
     };
+    if (spec.stdinOpen && script.echo) {
+      this.emitters.set(id, (more) => {
+        echoed.push(...more);
+        notify();
+      });
+    }
     return Promise.resolve({
       id,
       ...(spec.stdinOpen

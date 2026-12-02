@@ -977,6 +977,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       ...(INTERACTIVE_MODES.has(run.mode) || !warnBefore(config.modes[mode])
         ? {}
         : { warn_before_minutes: warnBefore(config.modes[mode]) }),
+      // Work runs wait for a pending background job at most this long after a result (task VM-338).
+      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { background_hold_minutes: config.runs.background_hold_minutes }),
       // Docker limits of the run (task 212), resolved for its node at placement (VM-130); runs from before carry none
       // and use the current config (automatic limits as the fixed defaults of that time).
       resources: (({ memory_mb, cpus, pids, disk_gb }) => ({ mem_limit_mb: memory_mb, cpus, pids, disk_gb }))(

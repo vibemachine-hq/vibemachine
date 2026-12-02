@@ -768,6 +768,7 @@ alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 
 require_test_verification: true
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
+runs: { background_hold_minutes: 10 }   # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
 limits:
   on_limit: wait                 # wait | fallback | ask
   fallback: { dev: codex, test: none, merge: none }
@@ -2323,8 +2324,15 @@ The owner can see **everything a run has started right now** and control it by h
   after a result when a message stays unanswered (folded into the running turn), so sessions never hang on open
   input. **Waiting sessions (VM-213):** a turn that scheduled a wake-up (Claude `ScheduleWakeup`) or started a
   background job (`Bash` with `run_in_background`, `Monitor`) leaves the session alive; stdin then stays open until
-  the next turn starts (bounded: the wake-up time + 5 min, a background job 60 min), so a steer starts the next turn at
-  once and steer works in the woken turn too. A graceful stop of a waiting session first writes a wrap-up message
+  the next turn starts (bounded: the wake-up time + 5 min, a background job `runs.background_hold_minutes`, default
+  10), so a steer starts the next turn at once and steer works in the woken turn too. **VM-338:** the node tracks each
+  job by its call id from the adapter's `background_task` events (started/running → pending; the
+  `<task-notification>` completion, failure or kill, or a `KillShell`/`TaskStop` call naming it → done) and holds only
+  while one is still pending: a job that finished before the result never holds; when the last one completes during a
+  hold the session gets the 30 s quiet time to start the notification turn, else stdin closes. A work run whose agent
+  called `vibem summary` ends at its next result regardless (leftover jobs die with the container). A hold is a run-log
+  `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
+  it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
   ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
   interrupt. A session whose stdin is closed answers 409 "the session finished its last turn and the run is ending
   (post-run: commit, push, merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control

@@ -1837,3 +1837,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   The Gitea regular-mode degraded note now says runs fetch through the proxy and only the Gitea MCP server is missing
   (VM-238), instead of dropping the line, so Settings › Git still names what regular mode lacks.
 
+- **2026-12-02 — The background-job hold follows the job's state and is capped (task VM-338).** Test runs hung up to
+  60 min after their final result because VM-213 held stdin for any `run_in_background` call of the turn, even one
+  that had long finished. The node now keeps the pending jobs from the adapter's `background_task` events and holds
+  only while one is still running, at most `runs.background_hold_minutes` (new key, default 10, 0 = never) after a
+  result; a run that called `vibem summary` never holds. Controller and chat sessions are interactive and never used
+  this hold (their idle timer applies), so the cap covers every session that does. The "finished summary" text of a
+  result is not guessed from prose (adapters never guess from the agent's own text); `vibem summary` is the signal.
+  When the last job completes during a hold, stdin stays open for the 30 s quiet time so the CLI's notification turn
+  (where an agent that waited for its gate continues) is not cut off.

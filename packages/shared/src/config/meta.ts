@@ -543,6 +543,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'review as soon as every subtask waits in review, so one test run verifies them together.',
       control: sel(['done', 'review']),
     },
+    'runs.background_hold_minutes': {
+      label: 'Wait for background jobs',
+      description:
+        'When a work run ends its turn while a background job it started (a gate in the background, Monitor) is still ' +
+        'running, the session stays open at most this long for the job to finish and the agent to look at it. A job ' +
+        'that already finished, or a run that wrote its summary, ends the run at once. 0 = never wait.',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
+    },
     'stall.limit': {
       label: 'Stall after runs without progress',
       description:

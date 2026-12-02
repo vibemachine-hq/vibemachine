@@ -877,6 +877,11 @@ export const NodeRunStartMessage = z.object({
      * none. Older nodes ignore it.
      */
     warn_before_minutes: z.int().min(1).max(240).nullable().optional(),
+    /**
+     * Work runs (task VM-338): after a result with a background job still pending, stdin stays open at most this long
+     * (`runs.background_hold_minutes`; 0 = no hold for jobs). Absent = the node's default (10). Older nodes ignore it.
+     */
+    background_hold_minutes: z.int().min(0).max(240).optional(),
     resources: z.object({
       mem_limit_mb: z.int().min(64),
       cpus: z.number().positive(),

@@ -670,6 +670,14 @@ function build() {
       /** Days a workshop stays dormant before it is archived; null = never. */
       archive_after_days: z.number().int().positive().nullable(),
     }),
+    /** Work runs (dev/test/merge/research) on the node (task VM-338). */
+    runs: obj({
+      /**
+       * After a work run's result with a background job still pending (Claude `run_in_background`, `Monitor`), the
+       * session's stdin stays open at most this long for the job's notification turn; 0 = never hold for jobs.
+       */
+      background_hold_minutes: z.number().int().min(0).max(240),
+    }),
     /** Deleted projects (decision 65, task 452). */
     trash: obj({
       /** Days a deleted project stays restorable before it is purged. */
@@ -1104,6 +1112,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
+  runs: { background_hold_minutes: 10 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },

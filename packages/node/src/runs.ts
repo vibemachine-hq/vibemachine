@@ -235,8 +235,9 @@ export interface RunExecutorOptions {
   /** Live-input sessions: close stdin this long after a result while a steer message is unanswered (default 30 s). */
   inputQuietMs?: number;
   /**
-   * A session that ended its turn with a background job pending (VM-213) keeps stdin open this long for the job's
-   * notification turn (default 60 min); a scheduled wake-up holds until its time plus {@link WAKE_SLACK_MS}.
+   * A session that ended its turn with a background job still running (VM-213) keeps stdin open at most this long for
+   * the job's notification turn when the run start names no `background_hold_minutes` (default 10 min, VM-338); a
+   * scheduled wake-up holds until its time plus {@link WAKE_SLACK_MS}.
    */
   backgroundHoldMs?: number;
   /** A graceful stop of a waiting session waits this long for its wrap-up turn before the interrupt (default 3 min). */
@@ -276,8 +277,17 @@ interface ActiveRun {
     quiet?: NodeJS.Timeout;
     /** A wake-up the agent scheduled in this turn (VM-213; ms, Claude ScheduleWakeup). */
     wakeAt?: number;
-    /** The turn started a background job whose notification starts another turn (Bash run_in_background, Monitor). */
-    background?: boolean;
+    /**
+     * Background jobs still running (VM-338; Bash/Agent `run_in_background`, Monitor) by their starting call's id: the
+     * adapter's `background_task` events add them and their completion (or a kill) removes them.
+     */
+    jobs: Map<string, { taskId?: string; command?: string }>;
+    /** Longest hold after a result while a job runs (VM-338; `background_hold_minutes`). */
+    holdMs: number;
+    /** The agent wrote its run summary (`vibem summary`): its final result ends the run, no hold (VM-338). */
+    summarized?: boolean;
+    /** Records why the session waits in the run's system log (VM-338). */
+    logHold?: (detail: string) => void;
     /** Between turns with a wake-up or job pending: stdin stays open so steer and stop reach the session. */
     holding?: { until: number; timer: NodeJS.Timeout };
     /** A graceful stop's wrap-up turn: resolved by its result. */
@@ -1678,17 +1688,31 @@ export class RunExecutor {
       input.wrapUp = undefined;
     }
     if (input.results >= input.written) {
-      // VM-213: a wake-up or background job is pending — the session is alive and starts another turn by itself, so
-      // stdin stays open for steer and a graceful stop until then (bounded).
+      // VM-213: a wake-up or a still-running background job is pending — the session is alive and starts another turn
+      // by itself, so stdin stays open for steer and a graceful stop until then (bounded). VM-338: only jobs that did
+      // not complete yet count, at most `holdMs` after the result, and not after the run summary.
       const now = this.now();
-      const until = Math.max(
-        input.wakeAt !== undefined && input.wakeAt > now ? input.wakeAt + WAKE_SLACK_MS : 0,
-        input.background ? now + (this.opts.backgroundHoldMs ?? 60 * 60_000) : 0,
-      );
-      input.background = false;
+      const until = input.summarized ? 0 : holdUntil(input, now);
       if (until > now) {
+        const job = [...input.jobs].at(-1);
+        if (job && input.holdMs > 0) {
+          const [id, j] = job;
+          const what = j.command ? ` (${j.command.replace(/\s+/g, ' ').slice(0, 200)})` : '';
+          const more = input.jobs.size > 1 ? ` and ${input.jobs.size - 1} more` : '';
+          input.logHold?.(
+            `holding for background job ${j.taskId ?? id}${what}${more}, at most ${holdText(input.holdMs)} after the result`,
+          );
+        } else if (input.wakeAt !== undefined) {
+          input.logHold?.(`holding for a scheduled wake-up at ${new Date(input.wakeAt).toISOString()}`);
+        }
         const timer = setTimeout(() => {
-          if (input.holding) this.endHold(input, true, entry);
+          if (!input.holding) return;
+          if (input.jobs.size > 0) {
+            input.logHold?.(
+              `stopped waiting: ${input.jobs.size} background job(s) did not report completion; ending the session`,
+            );
+          }
+          this.endHold(input, true, entry);
         }, until - now);
         timer.unref?.();
         input.holding = { until, timer };
@@ -1705,6 +1729,22 @@ export class RunExecutor {
       entry.handle?.endInput?.();
     }, this.opts.inputQuietMs ?? 30_000);
     input.quiet.unref?.();
+  }
+
+  /**
+   * The last background job completed while the session held (VM-338): the CLI usually starts a turn for its
+   * notification; the hold shrinks to the quiet time for that turn to begin, then stdin closes.
+   */
+  private graceHold(input: NonNullable<ActiveRun['input']>, entry: ActiveRun): void {
+    if (!input.holding) return;
+    const until = this.now() + (this.opts.inputQuietMs ?? 30_000);
+    if (until >= input.holding.until) return;
+    clearTimeout(input.holding.timer);
+    const timer = setTimeout(() => {
+      if (input.holding) this.endHold(input, true, entry);
+    }, until - this.now());
+    timer.unref?.();
+    input.holding = { until, timer };
   }
 
   /** Ends a hold between turns (VM-213); `close` = nothing came: let the CLI go as before. */
@@ -2245,7 +2285,19 @@ export class RunExecutor {
       if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       entry.startedAt = this.now();
       entry.adapter = adapter;
-      if (command.stdinOpen && handle.write) entry.input = { written: 1, results: 0, open: true };
+      if (command.stdinOpen && handle.write) {
+        entry.input = {
+          written: 1,
+          results: 0,
+          open: true,
+          jobs: new Map(),
+          holdMs:
+            run.background_hold_minutes !== undefined
+              ? run.background_hold_minutes * 60_000
+              : (this.opts.backgroundHoldMs ?? DEFAULT_BACKGROUND_HOLD_MS),
+          logHold: (detail) => report('session', 'info', { detail }),
+        };
+      }
       if (run.interactive && entry.input) {
         entry.interactive = {
           idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
@@ -2266,9 +2318,15 @@ export class RunExecutor {
         for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
         for (const ev of events) tallyEvent(tally, ev);
         if (entry.input?.open) {
-          // VM-213: output while holding = the wake-up (or job notification) started the next turn.
-          if (entry.input.holding && events.length > 0) this.endHold(entry.input, false);
-          for (const ev of events) if (ev.kind === 'tool') noteWake(entry.input, ev, this.now());
+          const input = entry.input;
+          // VM-338: a batch with only job updates (a completion notification) is not yet the next turn; the last job
+          // completing with nothing else pending lets the session go at once.
+          for (const ev of events) noteWake(input, ev, this.now());
+          if (input.holding && events.length > 0) {
+            const turn = events.some((e) => e.kind !== 'background_task');
+            if (turn) this.endHold(input, false);
+            else if (holdUntil(input, this.now()) <= this.now()) this.graceHold(input, entry);
+          }
           const results = events.filter((e) => e.kind === 'result').length;
           if (results > 0) {
             entry.input.results += results;
@@ -2994,15 +3052,57 @@ const FINISHED =
 /** Slack after a scheduled wake-up before a holding session's stdin closes (VM-213). */
 export const WAKE_SLACK_MS = 5 * 60_000;
 
-/** Notes a pending wake-up or background job from a tool call of the current turn (VM-213; Claude tool names). */
-function noteWake(input: NonNullable<ActiveRun['input']>, ev: { name: string; input?: unknown }, now: number): void {
-  const args = (ev.input ?? {}) as Record<string, unknown>;
-  if (ev.name === 'ScheduleWakeup') {
-    if (args['stop'] === true) input.wakeAt = undefined;
-    else if (typeof args['delaySeconds'] === 'number') input.wakeAt = now + Math.max(0, args['delaySeconds']) * 1000;
-  } else if ((ev.name === 'Bash' && args['run_in_background'] === true) || ev.name === 'Monitor') {
-    input.background = true;
+/** Default longest hold for a still-running background job after a work run's result (VM-338). */
+export const DEFAULT_BACKGROUND_HOLD_MS = 10 * 60_000;
+
+/** `vibem summary` in a shell command: the agent wrote its run summary (VM-338). */
+function holdText(ms: number): string {
+  return ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.max(1, Math.round(ms / 1000))} s`;
+}
+
+const SUMMARY_CALL = /(?:^|[\s;&|(`$])vibem\s+summary\b/;
+
+/**
+ * Notes pending wake-ups and background jobs from the session's events (VM-213, VM-338): `wakeup_scheduled` sets or
+ * clears the wake-up; `background_task` adds a job when it starts and removes it once it completed, failed or was killed;
+ * a `KillShell`/`TaskStop`/`KillBash` call removes the job it names; a `vibem summary` call marks the run summarized.
+ */
+function noteWake(input: NonNullable<ActiveRun['input']>, ev: AgentEvent, now: number): void {
+  if (ev.kind === 'wakeup_scheduled') {
+    input.wakeAt = ev.delaySeconds === null ? undefined : now + Math.max(0, ev.delaySeconds) * 1000;
+  } else if (ev.kind === 'background_task') {
+    if (ev.status === 'started' || ev.status === 'running') {
+      const job = input.jobs.get(ev.id) ?? {};
+      if (ev.taskId) job.taskId = ev.taskId;
+      if (ev.command) job.command = ev.command;
+      input.jobs.set(ev.id, job);
+    } else {
+      input.jobs.delete(ev.id);
+      for (const [id, job] of input.jobs)
+        if (job.taskId === ev.id || (ev.taskId && job.taskId === ev.taskId)) input.jobs.delete(id);
+    }
+  } else if (ev.kind === 'tool') {
+    const args = (ev.input ?? {}) as Record<string, unknown>;
+    if (ev.name === 'Bash' && typeof args['command'] === 'string' && SUMMARY_CALL.test(args['command'])) {
+      input.summarized = true;
+    } else if (ev.name === 'KillShell' || ev.name === 'KillBash' || ev.name === 'TaskStop') {
+      const target = args['shell_id'] ?? args['task_id'] ?? args['bash_id'] ?? args['id'];
+      if (typeof target === 'string') {
+        for (const [id, job] of input.jobs) if (id === target || job.taskId === target) input.jobs.delete(id);
+      }
+    }
   }
+}
+
+/**
+ * Until when a session that answered every message stays open (VM-213, VM-338): a future wake-up plus slack, a running
+ * background job at most `holdMs` from now; ≤ now = nothing pending.
+ */
+function holdUntil(input: NonNullable<ActiveRun['input']>, now: number): number {
+  return Math.max(
+    input.wakeAt !== undefined && input.wakeAt > now ? input.wakeAt + WAKE_SLACK_MS : 0,
+    input.jobs.size > 0 && input.holdMs > 0 ? now + input.holdMs : 0,
+  );
 }
 
 /** The message a graceful stop sends to a waiting session (VM-213). */

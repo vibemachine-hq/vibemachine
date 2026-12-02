@@ -121,7 +121,13 @@ beforeEach(async () => {
   wsWarnings = undefined;
   closed = [];
   secretsAsked = [];
-  executor = new RunExecutor({
+  executor = new RunExecutor(executorOptions());
+  executor.attach(channel);
+});
+
+/** The executor of the tests above (`extra` overrides options, e.g. shorter timers). */
+function executorOptions(extra: Partial<RunExecutorOptions> = {}): RunExecutorOptions {
+  return {
     runtime,
     workspace: {
       prepare: (input) => {
@@ -147,9 +153,9 @@ beforeEach(async () => {
     nodeId: 'NODE1',
     accountWaitMs: 200,
     stopGraceMs: 10,
-  });
-  executor.attach(channel);
-});
+    ...extra,
+  };
+}
 afterEach(async () => {
   // A stopped run may still be creating its cache dirs (task VM-89): retry ENOTEMPTY instead of failing.
   await rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
@@ -1306,7 +1312,41 @@ describe('RunExecutor steer (task 316)', () => {
       JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: t, session_id: 'S' });
     const wake = tool('ScheduleWakeup', { delaySeconds: 1500, prompt: 'check the gate', reason: 'gate running' });
     const inputOf = () => [...runtime.input.values()].at(-1)!;
-    const claude = () => run({ provider: 'claude', model: 'claude-haiku-5-5' });
+    // VM-338: the hold follows the background job's real state, not the fact that one was started.
+    const bgCall = (id: string, command: string) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: { content: [{ type: 'tool_use', id, name: 'Bash', input: { command, run_in_background: true } }] },
+      });
+    const bgRunning = (id: string, taskId: string) =>
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            {
+              tool_use_id: id,
+              type: 'tool_result',
+              content: `Command running in background with ID: ${taskId}. Output is being written to: /tmp/${taskId}.output. You will be notified when it completes.`,
+            },
+          ],
+        },
+      });
+    const bgDone = (id: string, taskId: string) =>
+      JSON.stringify({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: `<task-notification>\n<task-id>${taskId}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<summary>Background command completed (exit code 0)</summary>\n</task-notification>`,
+            },
+          ],
+        },
+      });
+    const holdSteps = () => steps.filter((s) => s.step === 'session' && s.state === 'info').map((s) => s.detail);
+    const claude = (extra: Partial<RunStart> = {}) => run({ provider: 'claude', model: 'claude-haiku-5-5', ...extra });
 
     it('a session that ended its turn with a pending wake-up keeps stdin: a steer starts the next turn at once', async () => {
       runtime.script({
@@ -1331,6 +1371,7 @@ describe('RunExecutor steer (task 316)', () => {
         output: [
           tool('Bash', { command: 'scripts/gate.sh', run_in_background: true }),
           result('gate started'),
+          bgDone('t', 'gate1'),
           text('woke up: gate green'),
         ],
         echo: () => [result('handed over')],
@@ -1343,6 +1384,97 @@ describe('RunExecutor steer (task 316)', () => {
       await until(() => exitReport() !== undefined);
       expect(inputOf().data).toHaveLength(1);
       expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('a background job that completed before the final result does not hold the run (VM-338)', async () => {
+      runtime.script({
+        hang: true,
+        output: [
+          bgCall('bg1', 'scripts/gate.sh --fast'),
+          bgRunning('bg1', 'bzr7'),
+          bgDone('bg1', 'bzr7'),
+          text('gate green'),
+          result('I verified 21 tasks'),
+        ],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().closed).toBe(true);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+      expect(holdSteps()).toEqual([]);
+    });
+
+    it('a job still running at the result holds until its completion, then the run ends without a turn (VM-338)', async () => {
+      executor = new RunExecutor(executorOptions({ inputQuietMs: 30 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        output: [bgCall('bg1', 'scripts/gate.sh --fast'), bgRunning('bg1', 'bzr7'), result('gate started')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => holdSteps().length > 0);
+      expect(inputOf().closed).toBe(false);
+      expect(holdSteps()[0]).toMatch(/^holding for background job bzr7 \(scripts\/gate\.sh --fast\), at most 10 min/);
+      expect(exitReport()).toBeUndefined();
+      runtime.emit([bgDone('bg1', 'bzr7')]);
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().closed).toBe(true);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('a completion notification that starts a turn keeps stdin until that turn’s result (VM-338)', async () => {
+      runtime.script({
+        hang: true,
+        output: [bgCall('bg1', 'scripts/gate.sh'), bgRunning('bg1', 'bzr7'), result('gate started')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => holdSteps().length > 0);
+      runtime.emit([bgDone('bg1', 'bzr7'), text('gate green, writing the handoff')]);
+      await until(() => events.some((e) => e.events.some((x) => x.kind === 'text' && x.text.startsWith('gate green'))));
+      await executor.steer(RUN, 'also note the gate time', 'owner');
+      expect(inputOf().data.at(-1)).toContain('also note the gate time');
+      runtime.emit([result('handed over')]);
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().closed).toBe(true);
+    });
+
+    it('a job whose completion never shows is held at most background_hold_minutes (VM-338)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
+      executor.attach(channel);
+      runtime.script({ hang: true, output: [bgCall('bg1', 'pnpm e2e'), result('started')], echo: () => [] });
+      await executor.start(claude());
+      await until(() => holdSteps().length > 0);
+      expect(inputOf().closed).toBe(false);
+      await until(() => exitReport() !== undefined);
+      expect(inputOf().closed).toBe(true);
+      expect(holdSteps().at(-1)).toMatch(/stopped waiting: 1 background job\(s\) did not report completion/);
+    });
+
+    it('a run that wrote its summary ends at its result even with a job running (VM-338)', async () => {
+      runtime.script({
+        hang: true,
+        output: [
+          bgCall('bg1', 'pnpm e2e'),
+          bgRunning('bg1', 'e2e1'),
+          tool('Bash', { command: 'vibem summary "verified 21 tasks"' }),
+          result('done'),
+        ],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+      expect(holdSteps()).toEqual([]);
+    });
+
+    it('background_hold_minutes 0 never holds for a job', async () => {
+      runtime.script({ hang: true, output: [bgCall('bg1', 'pnpm e2e'), result('started')], echo: () => [] });
+      await executor.start(claude({ background_hold_minutes: 0 } as Partial<RunStart>));
+      await until(() => exitReport() !== undefined);
+      expect(holdSteps()).toEqual([]);
     });
 
     it('a session that really finished answers a conflict saying what the run does', async () => {
