@@ -6717,3 +6717,39 @@ test('research side mode: runs list mode, the side slot under the project header
     });
   }
 });
+
+test('research tasks filed for an asking task: Filed for / Research links in the task drawer (VM-225)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const post = async (data: object) => {
+    const res = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, { data });
+    expect(res.ok()).toBe(true);
+    return (await res.json()) as { id: string; key: string };
+  };
+  const asking = await post({ title: 'Pick the queue for order events' });
+  const research = await post({
+    title: 'Compare queues for the order events',
+    type: 'research',
+    for_task_id: asking.key,
+    allow_tasks: true,
+  });
+  try {
+    await page.goto(`${base()}/projects/shop/board?task=${research.key}`);
+    await settle(page);
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('Filed for');
+    await expect(drawer).toContainText('Files tasks');
+    await check(page, w, info, 'research-filed-for');
+    await drawer.getByRole('button', { name: new RegExp(asking.key) }).click();
+    await expect(drawer.getByTestId('task-filed-for')).toContainText(research.key);
+    await check(page, w, info, 'research-asking-task');
+  } finally {
+    for (const t of [research, asking]) {
+      await page.request.patch(`${base()}/api/v1/tasks/${t.id}`, {
+        data: { status: 'cancelled', reason: 'e2e cleanup of the research link test' },
+      });
+    }
+  }
+});

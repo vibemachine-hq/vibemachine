@@ -2129,3 +2129,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   automatic updates: one resolved `update` item per UTC day (`updates-applied:<day>`) plus event `updates.applied` —
   no push. Failures (tool update, node auto-update, format drift, preinstall) and a node cordoned for a protocol
   mismatch stay `health`.
+- **2026-12-02 — Research tasks are linked to the asking task; findings go to its handoff; a task gate for side runs
+  (task VM-225, part 3 of VM-112).** New task columns `for_task_id` (FK to tasks, set null on delete, same project) and
+  `allow_tasks` (bool, default false). Findings flow back by copying the research task's handoff in front of the
+  asking task's handoff when the research task goes to review — not as a comment (tasks have no comment thread) and
+  not by making the asking task wait (research must never block development; a dev run that needs the answer before
+  continuing blocks or picks other work as usual). The gate is enforced by the master, not only the prompt: a side run
+  gets 403 for tasks outside its mode's task types unless one of its tasks has `allow_tasks`, and such tasks are forced
+  to `backlog` so the owner or a controller reviews them before any run picks them up. A side run cannot grant
+  `allow_tasks` (it would let research tasks it files escalate), and `allow_tasks` is run-locked on existing tasks. The
+  dev harness gains one line on `--type research --for` (dev token budget 1600 → 1650).

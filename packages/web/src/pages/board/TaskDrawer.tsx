@@ -168,6 +168,9 @@ function DrawerBody({
   const ms = milestones.find((m) => m.id === task.milestone_id);
   const parent = task.parent_id ? byId.get(task.parent_id) : undefined;
   const subtasks = all.filter((t) => t.parent_id === task.id).sort(byPriority);
+  // Research tasks: the task they answer, and the ones filed for this task (VM-225).
+  const asking = task.for_task_id ? byId.get(task.for_task_id) : undefined;
+  const filedFor = all.filter((t) => t.for_task_id === task.id).sort(byPriority);
   const dependents = all.filter((t) => t.depends_on.includes(task.id)).sort(byPriority);
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
   const closed = task.status === 'done' || task.status === 'verified';
@@ -234,6 +237,21 @@ function DrawerBody({
             {parent ? <TaskLink t={parent} onOpen={onOpen} /> : <span className="font-mono">{task.parent_id}</span>}
           </Field>
         ) : null}
+        {asking || task.for_task_id ? (
+          <Field label="Filed for">
+            {asking ? <TaskLink t={asking} onOpen={onOpen} /> : <span className="font-mono">{task.for_task_id}</span>}
+          </Field>
+        ) : null}
+        {filedFor.length ? (
+          <Field label="Research">
+            <span className="flex flex-col gap-1" data-testid="task-filed-for">
+              {filedFor.map((t) => (
+                <TaskLink key={t.id} t={t} onOpen={onOpen} />
+              ))}
+            </span>
+          </Field>
+        ) : null}
+        {task.allow_tasks ? <Field label="Files tasks">yes, as backlog</Field> : null}
         {task.waiting_on ? (
           <Field label="Waiting on">
             <span className="font-mono text-[12px] break-all">{byId.get(task.waiting_on)?.key ?? task.waiting_on}</span>

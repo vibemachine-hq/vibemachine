@@ -386,9 +386,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
 ```
 id, key, project_id, title, description, acceptance (list of strings), type (feature|bug|chore|research|test|merge|request),
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
-parent_id, depends_on[] (task ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement
-constraints, devices), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3),
-handoff (text, latest), assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
+parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
+ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement constraints, devices),
+model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
+assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
 **Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
@@ -1163,8 +1164,17 @@ change product code, so they must not block or slow down development. `research`
   questions, sources), at most `max_tasks` tasks. `prompt_builder.research` adds forbidden actions (default
   add_dependencies, db_migrations, docker, real_provider_calls) and extra text; a stored `research` prompt replaces
   the built-in steps. Network per `network.research` (default full: web search and docs are part of research).
-- Still open: UI/CLI of research runs and the scheduler's side slot (VM-224); filing research tasks linked to the
-  asking task and re-routing open ones (VM-225).
+- **Asking task (VM-225).** Any run (or the owner, a controller) files a question as
+  `vibem task add "<question>" --type research --for <KEY>` (`for_task_id`, same project); the dev harness says so.
+  When the research task goes to review, its handoff (the proposal's path and recommendation) is put in front of the
+  asking task's handoff as `Findings of <KEY> (<title>): …`, so the asking task's next run reads it first; the asking
+  task does not wait for it. Deleting the asking task detaches the link.
+- **Task gate (VM-225).** A side run files tasks of its own mode's types freely; any other task (implementation work)
+  only while one of its tasks has `allow_tasks` (`--allow-tasks`, set by the owner, a controller or the filing run;
+  a side run cannot set it, no run can change it later), and then always as `backlog` whatever status it asked for.
+  Without it the master answers 403 — the work goes into the proposal's phased plan instead.
+- Open research tasks need no migration: routing is by task type, so `ready` tasks of type `research` already go to
+  research runs while the mode is enabled; audits that file tasks get `allow_tasks`.
 
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):

@@ -67,7 +67,7 @@ const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 async function refKeys(ctx: Context, t: Task): Promise<RefKeys> {
   const keys: RefKeys = new Map();
   const taskIds = new Set(
-    [...(t.depends_on ?? []), t.parent_id, t.waiting_on].filter(
+    [...(t.depends_on ?? []), t.parent_id, t.for_task_id, t.waiting_on].filter(
       (x): x is string => typeof x === 'string' && ULID_RE.test(x),
     ),
   );
@@ -100,6 +100,8 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['labels', t.labels],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
+    ['for', k(t.for_task_id)],
+    ['allows tasks', t.allow_tasks ? 'yes (as backlog)' : ''],
     ['depends on', t.depends_on?.map(k)],
     ['waiting on', k(t.waiting_on)],
     ['owner review', t.owner_review ? 'yes' : ''],
@@ -225,6 +227,15 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
   milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
   parent: { type: 'string', value: '<KEY>', description: 'parent task' },
+  for: {
+    type: 'string',
+    value: '<KEY>',
+    description: 'the asking task (research): findings go to its handoff at review (none detaches)',
+  },
+  'allow-tasks': {
+    type: 'boolean',
+    description: 'a research run on it may file implementation tasks (as backlog)',
+  },
   'owner-review': { type: 'boolean', description: 'the owner approves after verification' },
   'max-attempts': { type: 'string', value: '<n>', description: 'attempts before the task blocks' },
   source: {
@@ -252,6 +263,10 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   if (milestone !== undefined) body.milestone_id = await milestoneId(ctx, project, milestone);
   const parent = ctx.str('parent');
   if (parent !== undefined) body.parent_id = parent === 'none' ? null : parent;
+  const asking = ctx.str('for');
+  if (asking !== undefined) body.for_task_id = asking === 'none' ? null : asking;
+  if (ctx.flag('allow-tasks')) body.allow_tasks = true;
+  if (ctx.flag('no-allow-tasks')) body.allow_tasks = false;
   if (ctx.flag('owner-review')) body.owner_review = true;
   if (ctx.flag('no-owner-review')) body.owner_review = false;
   const maxAttempts = intOpt(ctx, 'max-attempts', 1);
@@ -560,6 +575,7 @@ export const taskCommands: Command[] = [
       title: { type: 'string', value: '<title>', description: 'new title' },
       ...taskFieldOptions,
       'no-owner-review': { type: 'boolean', description: 'no owner approval' },
+      'no-allow-tasks': { type: 'boolean', description: 'research runs on it file no implementation tasks' },
       status: {
         type: 'string',
         value: `<${STATUSES.join('|')}>`,

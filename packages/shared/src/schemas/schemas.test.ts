@@ -88,6 +88,8 @@ const task = {
   priority: 1,
   milestone_id: null,
   parent_id: null,
+  for_task_id: null,
+  allow_tasks: false,
   depends_on: [ID2],
   labels: ['ui'],
   mode: 'dev',

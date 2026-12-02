@@ -1,5 +1,6 @@
 import {
   DEFAULT_MAX_ATTEMPTS,
+  isSideMode,
   type CrossProjectRequest,
   type CrossProjectRequestResult,
   type InboxItem,
@@ -143,6 +144,8 @@ const RUN_LOCKED_FIELDS = [
   'mode',
   'model_override',
   'requirements',
+  // A run files a task with it (VM-225) but never widens an existing task's permissions.
+  'allow_tasks',
   // Owner/controller only (task VM-344): a run moves status through its actions and never re-labels a task's origin.
   'status',
   'reason',
@@ -450,9 +453,11 @@ export class TaskService {
         throw new HttpError(403, 'forbidden', 'a run cannot set model_override', { field: 'model_override' });
       }
     }
+    const status = this.sideRunGate(projectId, input, who) ?? input.status;
     const task = this.opts.db.transaction(() => {
       const depends_on = this.resolveDeps(projectId, input.depends_on ?? [], undefined, aliases);
       const parent_id = this.resolveParent(projectId, input.parent_id ?? null, undefined, aliases);
+      const for_task_id = this.resolveFor(projectId, input.for_task_id ?? null, undefined, aliases);
       const milestone_id = this.checkMilestone(projectId, input.milestone_id ?? null);
       return this.repos.tasks.create({
         project_id: projectId,
@@ -460,11 +465,13 @@ export class TaskService {
         ...(input.description !== undefined ? { description: input.description } : {}),
         ...(input.acceptance ? { acceptance: input.acceptance } : {}),
         ...(input.type ? { type: input.type } : {}),
-        ...(input.status ? { status: input.status } : {}),
+        ...(status ? { status } : {}),
         source,
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         milestone_id,
         parent_id,
+        for_task_id,
+        ...(input.allow_tasks !== undefined ? { allow_tasks: input.allow_tasks } : {}),
         depends_on,
         ...(input.labels ? { labels: normLabels(input.labels) } : {}),
         ...(input.mode ? { mode: input.mode } : {}),
@@ -609,6 +616,10 @@ export class TaskService {
       if (patch.parent_id !== undefined) {
         values.parent_id = this.resolveParent(task.project_id, patch.parent_id, task.id, aliases);
       }
+      if (patch.for_task_id !== undefined) {
+        values.for_task_id = this.resolveFor(task.project_id, patch.for_task_id, task.id, aliases);
+      }
+      if (patch.allow_tasks !== undefined) values.allow_tasks = patch.allow_tasks;
       if (patch.milestone_id !== undefined)
         values.milestone_id = this.checkMilestone(task.project_id, patch.milestone_id);
       return this.repos.tasks.update(task.id, values) ?? task;
@@ -715,6 +726,7 @@ export class TaskService {
         this.repos.tasks.update(t.id, { depends_on: t.depends_on.filter((d) => d !== task.id) });
       }
       for (const child of this.repos.tasks.children(task.id)) this.repos.tasks.update(child.id, { parent_id: null });
+      for (const t of this.repos.tasks.filedFor(task.id)) this.repos.tasks.update(t.id, { for_task_id: null });
       this.repos.tasks.delete(task.id);
     });
     if (task.type === 'request') this.releaseWaiters(task, 'deleted', undefined, who);
@@ -923,6 +935,7 @@ export class TaskService {
       this.releaseWaiters(updated, updated.status, note, who);
     }
     this.announceItems(task, updated, who, created, resolved);
+    if (action === 'review' && from !== updated.status && updated.for_task_id) this.reportFindings(updated, who);
     // The subtask's events come first, then its parent's completion (same transaction).
     if (settledParent) this.settleParent(settledParent, updated);
     return updated;
@@ -1339,6 +1352,71 @@ export class TaskService {
       }
     }
     return parent.id;
+  }
+
+  /** The asking task of a research task (VM-225): a task of the same project, not the task itself. */
+  private resolveFor(
+    projectId: string,
+    ref: string | null,
+    selfId?: string,
+    aliases?: Map<string, string>,
+  ): string | null {
+    if (ref === null) return null;
+    const asking = this.resolveRef(ref, aliases);
+    if (!asking || asking.project_id !== projectId) {
+      throw new HttpError(400, 'validation_failed', `asking task ${ref.slice(0, 64)} is not a task of this project`, {
+        field: 'for_task_id',
+      });
+    }
+    if (asking.id === selfId) {
+      throw new HttpError(400, 'validation_failed', 'a task cannot be filed for itself', { field: 'for_task_id' });
+    }
+    return asking.id;
+  }
+
+  /**
+   * What a side run (VM-112/225) may file: tasks of its own mode's types as asked; anything else (implementation work)
+   * only while one of its tasks allows it (`allow_tasks`), and then always as `backlog` for the owner or a controller
+   * to review. A side run never grants `allow_tasks` itself. Returns the status to file with (or undefined: as asked).
+   */
+  private sideRunGate(projectId: string, input: ParsedCreate, who: TaskActor): TaskStatus | undefined {
+    if (who.kind !== 'run' || !isSideMode(who.mode)) return undefined;
+    const mode = who.mode;
+    if (input.allow_tasks) {
+      throw new HttpError(403, 'forbidden', `a ${mode} run cannot file a task with allow_tasks`, {
+        field: 'allow_tasks',
+      });
+    }
+    const types = this.sideModesOf(projectId).find((r) => r.mode === mode)?.types ?? [mode];
+    if (types.includes(input.type ?? 'feature')) return undefined;
+    const run = this.repos.runs.get(who.runId);
+    const allowing = this.repos.tasks.getMany(run?.task_ids ?? []).find((t) => t.allow_tasks);
+    if (!allowing) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `a ${mode} run files no implementation tasks unless its task allows it (allow_tasks); write them into the proposal instead`,
+        { field: 'type', mode },
+      );
+    }
+    return 'backlog';
+  }
+
+  /**
+   * A task filed for another one goes to review (VM-225): its handoff (the findings) is put in front of the asking
+   * task's handoff, so the asking task's next run reads it first.
+   */
+  private reportFindings(task: Task, who: TaskActor): void {
+    const asking = task.for_task_id ? this.repos.tasks.get(task.for_task_id) : undefined;
+    if (!asking) return;
+    const findings = `Findings of ${task.key} (${task.title}): ${task.handoff?.trim() || '(no handoff written)'}`;
+    const handoff = [findings, asking.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, TEXT_MAX);
+    const updated = this.repos.tasks.update(asking.id, { handoff }) ?? asking;
+    this.publish('task.updated', updated, who, `${asking.key}: findings of ${task.key} added to the handoff`, {
+      fields: ['handoff'],
+      action: 'findings',
+      from_task: task.key,
+    });
   }
 
   private checkMilestone(projectId: string, id: string | null): string | null {

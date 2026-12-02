@@ -225,7 +225,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 |---|---|---|---|
 | GET | /projects/:id/tasks `?status&source&mode&milestone&label&q` | O C R | `vibem task ls` |
 | GET | /projects/:id/tasks/next `?mode=dev\|test\|merge\|research` (run tokens: their run's mode, another → 403; else default dev) → `{task \| null, answers}` (answered inbox items linked to the task). `mode=test` offers `review` tasks only, never `ready` work whatever the task `mode` (`any` = a dev run takes it, a test run verifies it; VM-467). Side modes (VM-112, SPEC §6.2.1): while `modes.research.enabled`, `ready` tasks of `modes.research.task_types` are given only to `mode=research` (any task mode); dev/test skip them (test still verifies them in review). For a run token the run's own unfinished task comes first (its `--task`, or one it started: dev/merge `ready\|in_progress`, test also `review`); every task action of a run adds the task to `run.task_ids` (task 301). A dev run that already claimed a task gets 409 `review_queue_full` `{review, threshold}` for any other task while ≥ `alternation.test_review_threshold` tasks are in review (also from `POST /tasks/:id/start`; task VM-88). A work run with less than `modes.<mode>.min_minutes_for_new_task` (at most a quarter of its limit) before its time limit gets 409 `too_late_in_run` `{minutes_left, threshold}` for a task it has not claimed, from both (task VM-84). A task with `requirements.devices` (VM-2, SPEC §4.8) goes to a run only when the run was started for it; without a run token it is offered only while a `ready` node can give it every device | R C | `vibem next` (compact text: task + acceptance + handoff + answers, `formatTaskNext` in shared) |
-| POST | /projects/:id/tasks | O C R | `vibem task add "<title>" [-d] [--acc …] [--dep …]` |
+| POST | /projects/:id/tasks | O C R | `vibem task add "<title>" [-d] [--acc …] [--dep …] [--for <KEY>] [--allow-tasks]` |
 | GET | /tasks/lookup `?keys=KEY,KEY…` (≤ 100, case-insensitive, any project) → `{items: TaskPreview[]}` — `TaskPreview {id, key, project_id, project_slug, title, status, priority, type, milestone {id, key, title} \| null, run_id (running run of an in-progress task), updated_at, excerpt (first lines of the description, ≤ 240 chars)}`; unknown or malformed keys are left out, > 100 keys → 400. Backs the UI's task-key links (task VM-159: keys in rendered text link to the task drawer with a preview popover, resolved in batches with a client cache); not an MCP tool | O | — |
 | GET | /tasks/:id | O C R | `vibem task show <key>` |
 | PATCH | /tasks/:id — fields; owner/controller also `status` + `reason` (any transition, reason ≥ 10 chars), `source` (incl. `owner`) and `attempts` (task VM-344; runs → 403) | O C R | `vibem task set <key> … [--status s -m <reason>] [--source s] [--attempts n]` |
@@ -281,7 +281,13 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   transaction — at most one open `blocked` item per task.
 - `depends_on` may reference tasks of any project (no self-dependency, no cycles → 400); `parent_id` and
   `milestone_id` must belong to the same project. Deleting a task removes it from other tasks' `depends_on` and
-  detaches its subtasks; keys are never reused.
+  detaches its subtasks (and the tasks filed for it); keys are never reused.
+- `for_task_id` (VM-225, `vibem task add --type research --for <KEY>`): the asking task, same project, not the task
+  itself; `null` detaches. When the task goes to review (`POST /tasks/:id/review`), `Findings of <KEY> (<title>):
+  <handoff>` is put in front of the asking task's handoff (`task.updated`, `action: findings`). `allow_tasks`
+  (`--allow-tasks` / `--no-allow-tasks`): a side run (research) working on the task may file tasks outside its mode's
+  task types, always as `backlog`; without it a side run gets 403 for them. A side run never sends `allow_tasks:
+  true`, and no run changes it on an existing task (403).
 - `POST /tasks/bulk` (≤ 1000 ops): ops run in order and independently (`results[i].ok`, `error.code`); a create op
   may carry `ref` (alias, e.g. an external id) that other ops in the request use as `id`, `depends_on` or
   `parent_id`; dependencies on aliases created later are applied after all ops — if they fail, the created task is

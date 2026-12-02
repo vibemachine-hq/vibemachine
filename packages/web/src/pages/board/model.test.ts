@@ -59,6 +59,8 @@ function task(over: Partial<Task> = {}): Task {
     priority: 2,
     milestone_id: null,
     parent_id: null,
+    for_task_id: null,
+    allow_tasks: false,
     depends_on: [],
     labels: [],
     mode: 'any',
