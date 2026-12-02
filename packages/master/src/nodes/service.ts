@@ -116,6 +116,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import { TunnelClient } from './tunnel.js';
 import { normalArch } from './node-image.js';
 import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
+import type { NodeVramMonitor } from './vram.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
 import { withEnv, withMount, withoutEnv, withoutMount } from './mounts.js';
 
@@ -353,6 +354,8 @@ export class NodeService {
   orphans: { orphanOf(nodeId: string, containerId: string): ContainerOrphan | null } | undefined;
   /** Disk quotas and automatic GC (task 132; set by the app). */
   disk: NodeDiskMonitor | undefined;
+  /** GPU VRAM per run against its `vram_mb` (task VM-191; set by the app). */
+  vram: NodeVramMonitor | undefined;
   /** Thermal policy (task VM-3): set by the app once runs can be controlled. */
   thermal: NodeThermalMonitor | undefined;
   /** Node re-check (task VM-37): pending OS updates, reboot, agent version → one health item per node. */
@@ -2371,6 +2374,7 @@ export class NodeService {
         // a report problem must not break the heartbeat
       }
     }
+    this.vram?.onHeartbeat(node, stamped);
     if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {
       const updated = this.repos.nodes.update(nodeId, { status: 'ready' });

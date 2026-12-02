@@ -152,6 +152,17 @@ r.nodes.update(node.id, {
     clis: { claude: '2.1.332', codex: '0.172.0', git: '2.47.3', docker: '28.5.1' },
     accounts: ['claude/claude-main'],
     clock_skew_ms: 12,
+    // Live GPU use (task VM-191).
+    gpu_usage: [
+      {
+        pci: '0000:01:00.0',
+        vendor: 'nvidia',
+        index: 0,
+        utilization_pct: 64,
+        vram_used_mb: 6144,
+        vram_total_mb: 16380,
+      },
+    ],
     // System facts (task VM-133).
     system: {
       collected_at: new Date(now - 20_000).toISOString(),

@@ -9,7 +9,7 @@
  * on its own sweep). Queries are keyed `['nodes', …]`, so `node.*` live events refresh them; heartbeats are polled.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Device, Node } from '@vibem/shared';
+import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
 import { MAX_SHARED_RUNS_LIMIT, reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -1437,6 +1437,14 @@ function DevicesCard({ node }: { node: Node }) {
                   </div>
                 ) : null}
                 {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
+                {(() => {
+                  const use = d.kind === 'gpu' && d.connected ? gpuUsageText(gpuUsageOf(node, d)) : null;
+                  return use ? (
+                    <div className="truncate font-mono text-[11px] text-tx2" data-testid="gpu-usage">
+                      {use}
+                    </div>
+                  ) : null;
+                })()}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>
@@ -1480,6 +1488,26 @@ export function gpuFacts(g: NonNullable<Device['gpu']>): string {
   const vram =
     g.vram_mb === null ? null : g.vram_mb >= 1024 ? `${Math.round(g.vram_mb / 102.4) / 10} GB` : `${g.vram_mb} MB`;
   return [vram ? `${vram} VRAM` : null, g.driver, g.index !== null ? `#${g.index}` : null].filter(Boolean).join(' · ');
+}
+
+/** The GPU's live use from the node's last heartbeat (task VM-191), matched by PCI address. */
+export function gpuUsageOf(node: Pick<Node, 'last_heartbeat'>, d: Pick<Device, 'match'>): NodeGpuUsage | undefined {
+  const usage = node.last_heartbeat?.gpu_usage;
+  return d.match.path ? usage?.find((u) => u.pci === d.match.path) : undefined;
+}
+
+/** `in use 64 % · 6.0 / 8.0 GB VRAM` (task VM-191); null when the tools tell nothing. */
+export function gpuUsageText(u: NodeGpuUsage | undefined): string | null {
+  if (!u) return null;
+  const size = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`);
+  const vram =
+    u.vram_used_mb === null
+      ? null
+      : u.vram_total_mb
+        ? `${size(u.vram_used_mb)} / ${size(u.vram_total_mb)} VRAM`
+        : `${size(u.vram_used_mb)} VRAM used`;
+  const parts = [u.utilization_pct === null ? null : `${Math.round(u.utilization_pct)} %`, vram].filter(Boolean);
+  return parts.length ? `in use ${parts.join(' · ')}` : null;
 }
 
 export function deviceIdentity(d: Pick<Device, 'match'> & Partial<Pick<Device, 'dev_path'>>): string {

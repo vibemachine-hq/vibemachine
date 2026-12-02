@@ -828,6 +828,20 @@ without nvidia-smi still sees it); unavailable when the kernel module is not loa
 runtime (nvidia-container-toolkit). Tools run only when an NVIDIA GPU is present and are cached for 10 min. AMD: VRAM
 from sysfs `mem_info_vram_total`, unavailable without `/sys/class/kfd` (amdkfd). Intel: render node only (VRAM null).
 Assignment to runs, shared GPUs and VRAM monitoring: VM-190, VM-191.
+*VRAM monitoring (task VM-191):* every ≤ 30 s the node measures its PCI GPUs (render nodes as in discovery; the Pi's
+VideoCore is skipped and no tool runs on a node without GPUs) and its heartbeat carries `gpu_usage [{pci, vendor, index,
+utilization_pct, vram_used_mb, vram_total_mb}]` — NVIDIA from `nvidia-smi --query-gpu=pci.bus_id,index,utilization.gpu,
+memory.used,memory.total`, AMD from sysfs `gpu_busy_percent`/`mem_info_vram_used`/`mem_info_vram_total`, Intel and
+others without numbers (null) — and `run_vram_mb {<run id>: MB}`: per-process VRAM (`nvidia-smi
+--query-compute-apps=pid,used_memory`, `rocm-smi --showpids --json`) summed per run by host PID (Docker's `top` of each
+running run container); runs without GPU processes, and every run where the tool tells no per-process use, are absent.
+The node page shows each GPU's use under its facts (`in use 64 % · 6.0 GB / 16.0 GB VRAM`, matched by PCI address).
+The master compares `run_vram_mb` with the run's `resources.gpu.vram_mb` (runs without one are never checked); above it,
+config `gpu.enforce_vram` of the run's project decides: `warn` (default) — once per run an `info` line in the run's
+system log, event `run.vram_warning {run_id, used_mb, limit_mb}` and a `health` inbox item (key `vram:<run>`), the run
+goes on; `stop` — the run ends `stopped` with reason `vram_quota` (`run.ended`, a `failed` `end` line in the system
+log, health item `vram-quota:<run>`) and the node gets `run.stop` at once, like the disk quota. The setting is read on
+every heartbeat, so switching to `stop` stops a warned run that is still above its limit.
 *GPU requests (task VM-271, part A of VM-190):* the owner sets per GPU `share` (`exclusive`, default, or `shared`) and
 `max_shared_runs` (shared only, 1–64, null = 1) with `PATCH /nodes/:id/devices/:dev` (400 for other kinds; on a GPU
 `exclusive` mirrors `share`, so `vibem device set --exclusive|--shared` works). A run's GPU request

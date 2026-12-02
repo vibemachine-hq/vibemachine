@@ -6,6 +6,7 @@ import { hostname } from 'node:os';
 import { parseArgs } from 'node:util';
 import type { DiscoveredDevice, NodeInventory } from '@vibem/shared';
 import { discoverDevices, hostGpuProbe, realDeviceFs } from './devices.js';
+import { nodeGpuUsage, type GpuUsageReport } from './gpu-usage.js';
 import { DockerEngine } from './docker/engine.js';
 import { collectSystemInfo } from './system-info.js';
 import { containerUpdateRunner, hostUpdateRunner, UpdateChecker } from './updates.js';
@@ -64,6 +65,8 @@ export interface NodeMainIO {
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   /** Device discovery (task 518); sysfs by default, a fake in tests. */
   devices?: () => Promise<DiscoveredDevice[]>;
+  /** GPU usage measurement (task VM-191; tests). */
+  gpuUsage?: () => Promise<GpuUsageReport>;
   /** Docker reachability for the health file (tests); default: the local Docker engine (task VM-454). */
   dockerPing?: () => Promise<void>;
   /** Called with the running agent (tests). */
@@ -271,6 +274,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       dataAccountsDir: `${dataDir.root}/accounts`,
       diskUsage: io.diskUsage ?? nodeDiskUsage(dataDir),
       runStats: io.runStats ?? nodeRunStats(cfg.node_id, runPeaks),
+      // GPU use and VRAM per run (task VM-191); vendor tools only run when a GPU of theirs is present.
+      gpuUsage: io.gpuUsage ?? nodeGpuUsage(new DockerEngine({ timeoutMs: 15_000 }), cfg.node_id),
       runtimes: () => caps.runs.runtimes(),
       // GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an NVIDIA GPU is present.
       devices: io.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),

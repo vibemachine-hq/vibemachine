@@ -1011,6 +1011,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'raise the memory limit when it keeps happening.',
       control: sel(['on', 'off']),
     },
+    'gpu.enforce_vram': {
+      label: 'Runs above their VRAM limit',
+      description:
+        'Most GPUs cannot cap the VRAM a run uses, so the node measures it (nvidia-smi / rocm-smi, per process). A run ' +
+        'using more than its GPU request’s vram_mb gets a warning in its log and the inbox (warn) or is stopped ' +
+        '(stop). Runs without a vram_mb are never checked.',
+      control: sel(['warn', 'stop']),
+      related: ['resources.limits.gpu'],
+    },
     'placement.*.require': {
       label: 'Required node labels ({1} runs)',
       description:

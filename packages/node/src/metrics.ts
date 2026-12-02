@@ -11,6 +11,7 @@ import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
 import type { DiscoveredDevice, NodeHeartbeat, NodeSystemInfo } from '@vibem/shared';
 import type { DiskReport } from './disk.js';
+import type { GpuUsageReport } from './gpu-usage.js';
 
 const MB = 1024 * 1024;
 
@@ -63,6 +64,12 @@ export interface MetricsOptions {
   /** Live CPU/memory per run (task 277); measured in the background at most every `statsEveryMs` (default 30 s). */
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   statsEveryMs?: number;
+  /**
+   * GPU utilisation/VRAM per GPU and VRAM per run (task VM-191); measured in the background at most every `gpuEveryMs`
+   * (default 30 s).
+   */
+  gpuUsage?: () => Promise<GpuUsageReport>;
+  gpuEveryMs?: number;
   /** Devices plugged into the node (task 518): sysfs discovery, at most every `devicesEveryMs` (default 10 s). */
   devices?: () => Promise<DiscoveredDevice[]>;
   devicesEveryMs?: number;
@@ -123,6 +130,9 @@ export class MetricsCollector {
   private stats: Record<string, { cpu_pct: number | null; memory_mb: number }> | undefined;
   private statsStarted: number | undefined;
   private statsInflight: Promise<void> | undefined;
+  private gpu: GpuUsageReport | undefined;
+  private gpuStarted: number | undefined;
+  private gpuInflight: Promise<void> | undefined;
   private deviceList: { at: number; devices: DiscoveredDevice[] } | undefined;
   private systemInfo: NodeSystemInfo | undefined;
   private systemStarted: number | undefined;
@@ -176,6 +186,11 @@ export class MetricsCollector {
     }
     this.refreshRunStats(now);
     if (this.stats) hb.run_stats = this.stats;
+    this.refreshGpuUsage(now);
+    if (this.gpu && this.gpu.gpus.length > 0) {
+      hb.gpu_usage = this.gpu.gpus;
+      hb.run_vram_mb = this.gpu.runs;
+    }
     const devices = await this.discovered(now);
     if (devices) hb.devices = devices;
     this.refreshSystem(now);
@@ -211,6 +226,27 @@ export class MetricsCollector {
       }
     }
     return this.deviceList?.devices;
+  }
+
+  /** Waits for a running GPU measurement (tests). */
+  async gpuSettled(): Promise<void> {
+    await this.gpuInflight;
+  }
+
+  /** Like {@link refreshRunStats} for GPU use (task VM-191); a failed measurement keeps the last one. */
+  private refreshGpuUsage(now: number): void {
+    const measure = this.opts.gpuUsage;
+    if (!measure || this.gpuInflight) return;
+    if (this.gpuStarted !== undefined && now - this.gpuStarted < (this.opts.gpuEveryMs ?? 30_000)) return;
+    this.gpuStarted = now;
+    this.gpuInflight = measure()
+      .then((r) => {
+        this.gpu = r;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.gpuInflight = undefined;
+      });
   }
 
   /** Waits for a running run stats measurement (tests). */

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { NonEmptyString, StringMap, TEXT_LIMITS, Timestamp, Ulid, Version } from './common.js';
-import { Device, DiscoveredDevice } from './device.js';
+import { Device, DiscoveredDevice, GPU_VENDORS } from './device.js';
 import { named } from './registry.js';
 import { parseWorkWindow } from '../config/schedule.js';
 import { nodeReserveMemoryMb, NODE_RESERVE_DEFAULT } from './node-reserve.js';
@@ -241,6 +241,19 @@ export const NodeMountPresence = z.object({
 });
 export type NodeMountPresence = z.infer<typeof NodeMountPresence>;
 
+/** One GPU's live use in the heartbeat (`gpu_usage`, task VM-191). */
+export const NodeGpuUsage = z.object({
+  /** PCI address (`0000:01:00.0`), as the GPU device's `match.path`. */
+  pci: z.string().max(64),
+  vendor: z.enum(GPU_VENDORS),
+  /** The vendor tool's index (`nvidia-smi`), null when unknown. */
+  index: z.int().min(0).nullable(),
+  utilization_pct: z.number().min(0).max(100).nullable(),
+  vram_used_mb: z.number().min(0).nullable(),
+  vram_total_mb: z.number().min(0).nullable(),
+});
+export type NodeGpuUsage = z.infer<typeof NodeGpuUsage>;
+
 export const NodeHeartbeat = named(
   'NodeHeartbeat',
   z.looseObject({
@@ -287,6 +300,17 @@ export const NodeHeartbeat = named(
         z.object({ cpu_pct: z.number().nullable(), memory_mb: z.number(), peak_mb: z.number().optional() }),
       )
       .optional(),
+    /**
+     * Live use of the node's GPUs (SPEC §4.8, task VM-191), measured at most every 30 s: per GPU (by PCI address, the
+     * GPU device's `match.path`) its utilisation and used VRAM — null when the vendor tools do not tell (Intel, a node
+     * without `nvidia-smi`). Absent on nodes without GPUs.
+     */
+    gpu_usage: z.array(NodeGpuUsage).max(32).optional(),
+    /**
+     * Per run: VRAM its processes use, MB (task VM-191) — only where the vendor tool tells per-process use
+     * (`nvidia-smi --query-compute-apps`, `rocm-smi --showpids`); a run without GPU processes is absent.
+     */
+    run_vram_mb: z.record(z.string(), z.number()).optional(),
     /** Devices discovered on the node (task 518); the master keeps them as `Device`s, not in the stored heartbeat. */
     devices: z.array(DiscoveredDevice).max(200).optional(),
     /** System facts (task VM-133), at most once a minute; older nodes send none. */

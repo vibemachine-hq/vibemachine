@@ -57,6 +57,17 @@ describe('run system log (VM-55)', () => {
     expect(rows[2]!.startedAt).toBe('2026-11-29T10:00:01.000Z');
   });
 
+  it('an info entry mid-step (a VRAM warning, VM-191) is its own row and leaves the step running', () => {
+    const rows = foldSteps([
+      e({ step: 'session', state: 'started', at: '2026-11-29T10:00:00.000Z' }),
+      e({ step: 'session', state: 'info', at: '2026-11-29T10:05:00.000Z', detail: 'GPU memory above the limit' }),
+    ]);
+    expect(rows.map((r) => `${r.entry.step}:${r.running ? 'running' : r.entry.state}`)).toEqual([
+      'session:running',
+      'session:info',
+    ]);
+  });
+
   it('shows each step with its duration, the failed step’s output open and its fix hint; download offered', () => {
     const html = render(<RunLogView run={{ id: R } as Run} />, failedLog());
     expect(html).toContain('Placement');

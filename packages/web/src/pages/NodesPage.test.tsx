@@ -15,6 +15,8 @@ import {
   amount,
   deviceIdentity,
   deviceProjectsText,
+  gpuUsageOf,
+  gpuUsageText,
   isThrottled,
   labelsToList,
   listToLabels,
@@ -337,6 +339,27 @@ describe('NodesPage (task 71)', () => {
       '0403:6001 @1-2',
     );
     expect(deviceIdentity({ match: { vendor: '0403', product: '6001', serial: 'A1' } })).toBe('0403:6001:A1');
+  });
+
+  it('shows a GPU’s live use from the last heartbeat, matched by PCI address (task VM-191)', () => {
+    const use = {
+      pci: '0000:01:00.0',
+      vendor: 'nvidia' as const,
+      index: 0,
+      utilization_pct: 64.4,
+      vram_used_mb: 6144,
+      vram_total_mb: 8192,
+    };
+    const n = { last_heartbeat: { gpu_usage: [use] } } as unknown as Node;
+    expect(gpuUsageOf(n, { match: { vendor: '10de', path: '0000:01:00.0' } })).toBe(use);
+    expect(gpuUsageOf(n, { match: { vendor: '10de', path: '0000:02:00.0' } })).toBeUndefined();
+    expect(gpuUsageOf({ last_heartbeat: null } as Node, { match: { path: '0000:01:00.0' } })).toBeUndefined();
+    expect(gpuUsageText(use)).toBe('in use 64 % · 6.0 GB / 8.0 GB VRAM');
+    expect(gpuUsageText({ ...use, utilization_pct: null, vram_total_mb: null, vram_used_mb: 512 })).toBe(
+      'in use 512 MB VRAM used',
+    );
+    expect(gpuUsageText({ ...use, utilization_pct: null, vram_used_mb: null })).toBeNull();
+    expect(gpuUsageText(undefined)).toBeNull();
   });
 
   it('says which projects may use a device (task 521)', () => {

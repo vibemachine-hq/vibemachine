@@ -231,6 +231,7 @@ import {
 import {
   DockerActionService,
   NodeDiskMonitor,
+  NodeVramMonitor,
   NodeThermalMonitor,
   NodeService,
   NodeUpdateMonitor,
@@ -1975,6 +1976,23 @@ export async function buildApp({
       gc: nodeService.autoDiskGc,
       stopOnNode: (nodeId, runId, reason) => nodeService.stopRun(nodeId, runId, reason),
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
+    });
+    // GPU VRAM per run (task VM-191): a run above its GPU request's vram_mb is warned or stopped (gpu.enforce_vram).
+    nodeService.vram = new NodeVramMonitor({
+      repos: db.repos,
+      transaction: db.transaction,
+      ...(bus ? { events: bus } : {}),
+      ...(runLog ? { runLog } : {}),
+      now,
+      enforce: (projectId) => {
+        const project = db.repos.projects.get(projectId);
+        return resolveConfig({
+          global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+          ...(project ? { project: (project.config_overrides ?? {}) as ConfigOverrides } : {}),
+        }).config.gpu.enforce_vram;
+      },
+      stopOnNode: (nodeId, runId, reason) => nodeService.stopRun(nodeId, runId, reason),
+      onError: (err) => app.log.warn({ err }, 'vram monitor'),
     });
     // Node re-check (task VM-37): pending OS updates, a needed reboot, an old agent → one health item per node.
     nodeService.updates = new NodeUpdateMonitor({ repos: db.repos, ...(bus ? { events: bus } : {}), now });

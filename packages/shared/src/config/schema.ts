@@ -51,6 +51,9 @@ export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb260319
 export const RUN_AS = ['user', 'root'] as const;
 /** Run runtimes (SPEC §3.4, task 467): a container per run, or a systemd unit on the node itself. */
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
+/** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
+export const GPU_ENFORCE_VRAM = ['warn', 'stop'] as const;
+export type GpuEnforceVram = (typeof GPU_ENFORCE_VRAM)[number];
 export type RunRuntime = (typeof RUN_RUNTIMES)[number];
 export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
 /** An allow rule: `example.com`, `*.example.com`, an IPv4 address or an IPv4 CIDR. */
@@ -277,6 +280,12 @@ function build() {
        */
       oom_retry: z.enum(['on', 'off']),
     }),
+    /**
+     * GPU VRAM monitoring (SPEC §4.8, task VM-191): VRAM cannot be hard-limited on most GPUs, so the node reports what
+     * each run's processes use and a run above its GPU request's `vram_mb` gets a warning (`warn`, default: run event +
+     * inbox item) or is stopped with reason `vram_quota` (`stop`).
+     */
+    gpu: obj({ enforce_vram: z.enum(GPU_ENFORCE_VRAM) }),
     /**
      * User of the run container per mode (task 139): `user` = the node user's uid (never root, even when the node
      * runs as root), `root` = container root with the few capabilities package managers need.
@@ -941,6 +950,7 @@ export const DEFAULT_CONFIG: Config = {
     requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
     oom_retry: 'on',
   },
+  gpu: { enforce_vram: 'warn' },
   host_setup: null,
   host_root_setup: null,
   full_access: false,

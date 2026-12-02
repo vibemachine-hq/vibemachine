@@ -51,7 +51,8 @@ export interface LogRow {
 
 /**
  * Timeline rows: a `started` entry is folded into the next entry of the same step that ends it (the row shows its start
- * time and the ending state); a `started` entry without one is a step still running.
+ * time and the ending state); a `started` entry without one is a step still running. An `info` entry is a fact without
+ * duration (a limit change, a VRAM warning, task VM-191): its own row, the running step stays open.
  */
 export function foldSteps(items: readonly RunLogEntry[]): LogRow[] {
   const rows: LogRow[] = [];
@@ -61,7 +62,7 @@ export function foldSteps(items: readonly RunLogEntry[]): LogRow[] {
     if (e.state === 'started') {
       open.set(e.step, rows.length);
       rows.push({ entry: e, startedAt: e.at, running: true });
-    } else if (at !== undefined) {
+    } else if (at !== undefined && e.state !== 'info') {
       open.delete(e.step);
       rows[at] = { entry: e, startedAt: rows[at]!.startedAt, running: false };
     } else {

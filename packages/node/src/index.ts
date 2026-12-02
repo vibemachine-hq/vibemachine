@@ -215,6 +215,17 @@ export {
   type DeviceFs,
   type GpuProbe,
 } from './devices.js';
+export {
+  collectGpuUsage,
+  dockerRunPids,
+  nodeGpuUsage,
+  parseNvidiaApps,
+  parseNvidiaUsage,
+  parseRocmPids,
+  topPids,
+  type GpuUsageIo,
+  type GpuUsageReport,
+} from './gpu-usage.js';
 export { openSshPrivateKey } from './ssh-key.js';
 export { collectSystemInfo, safeUrl, type SystemInfoSources } from './system-info.js';
 export { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
