@@ -476,6 +476,19 @@ r.runs.update(shopRun.id, {
 });
 const longRun = run(long, 'test', 'running', 101, t3, 22_000);
 const musicRun = run(music, 'dev', 'succeeded', 240, null, 90_000);
+// A research run that raised its own task limit once (VM-445): the run details show it.
+const auditRun = run(music, 'research', 'succeeded', 300, null, 30_000);
+r.runs.update(auditRun.id, {
+  stamps: {
+    guard_raise: {
+      key: 'tasks_created',
+      from: 10,
+      to: 36,
+      reason: '36 findings in the UI audit',
+      at: iso(290),
+    },
+  },
+});
 
 // Transcripts (task 65): recorded adapter fixtures stored the way the master does (one entry per output line with the
 // adapter's events); the finished run repeats the Claude fixture into a ~5k-entry transcript (virtualisation check).

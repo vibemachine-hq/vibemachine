@@ -175,6 +175,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   editRunInput: { operationId: 'editRunInput', method: 'PATCH', path: '/runs/:id/inputs/:input_id', body: true },
   removeRunInput: { operationId: 'removeRunInput', method: 'DELETE', path: '/runs/:id/inputs/:input_id', body: false },
   controlRun: { operationId: 'controlRun', method: 'POST', path: '/runs/:id/control', body: true },
+  raiseRunGuard: { operationId: 'raiseRunGuard', method: 'POST', path: '/runs/:id/guards/raise', body: true },
   pushRun: { operationId: 'pushRun', method: 'POST', path: '/runs/:id/push', body: false },
   writeRunSummary: { operationId: 'writeRunSummary', method: 'POST', path: '/runs/:id/summary', body: true },
   getUsage: { operationId: 'getUsage', method: 'GET', path: '/usage', body: false },

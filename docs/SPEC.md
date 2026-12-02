@@ -994,7 +994,8 @@ terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = com
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
 parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 }   # §17.35 parallel lanes per project; 1 = one stream; concurrent_test = test sessions beside dev (VM-183); max_test_sessions = parallel test sessions splitting the review queue (VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
-  run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
+  run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100, self_raise_max: null },
+         research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50, self_raise_max: 50 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
   rate: { run: { per_minute: 300, burst: 60 }, controller: { per_minute: 1200, burst: 200 }, owner: { per_minute: 6000, burst: 1000 } } }
 ```
@@ -2403,6 +2404,14 @@ memory entries; per token: requests/minute with burst. Exceeding a guard → `42
 with reason `guard`, an inbox item explains what happened (counts + sample). Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
+**Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
+50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
+most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
+`raise_run_guard`; only the run's own token). Afterwards its limit is exactly `n` (task `n+1` stops it as usual). The
+raise is stamped on the run (`stamps.guard_raise {key, from, to, reason, at}`, so a master restart keeps it), published
+as `run.guard_raised`, filed as a low-urgency, non-blocking info item, and the run page shows "Task limit raised
+10 → n". A second raise, `n` out of range or a mode without it → 409. The research harness says: count the findings
+first, raise once to that number, then file; more than the maximum → a follow-up research task with the rest.
 
 ### 17.20 Jobs (long-running operations)
 Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|node.image_build|docker.prune|…; lower snake case, optionally dotted by area, ≤ 40 chars), scope

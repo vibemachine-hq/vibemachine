@@ -245,6 +245,15 @@ export function registerRunRoutes(
       return runs.push(runs.load(params.id), actorOf(principal));
     });
   }
+  registerRoute(api, routes.raiseRunGuard, deps, ({ params, body, principal }) => {
+    // Only the run itself raises its guard (VM-445): siblings, controllers and the owner cannot.
+    if (principal?.grant.kind !== 'run' || principal.grant.run !== params.id) {
+      throw new HttpError(403, 'forbidden', 'only the run itself can raise its guard');
+    }
+    const guards = api.guards;
+    if (!guards) throw new HttpError(409, 'conflict', 'guards are not enabled');
+    return guards.raise(params.id, body.key, body.to, body.reason.trim());
+  });
   registerRoute(api, routes.getRunActivity, deps, ({ params, principal }) => {
     // A run token reads only its own run (task VM-240).
     if (principal?.grant.kind === 'run' && principal.grant.run !== params.id) {

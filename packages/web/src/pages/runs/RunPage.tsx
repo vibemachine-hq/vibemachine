@@ -548,6 +548,13 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
             </Row>
           ) : null}
           {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
+          {s?.guard_raise ? (
+            <Row label="Task limit">
+              <span title={`${s.guard_raise.reason} (${s.guard_raise.at})`}>
+                {`raised ${s.guard_raise.from} → ${s.guard_raise.to}: ${s.guard_raise.reason}`}
+              </span>
+            </Row>
+          ) : null}
           {s?.skills.length ? <Row label="Skills">{s.skills.join(', ')}</Row> : null}
           {s?.mcp.length ? (
             <Row label="MCP">{s.mcp.map((m) => `${m.name}${m.version ? `@${m.version}` : ''}`).join(', ')}</Row>

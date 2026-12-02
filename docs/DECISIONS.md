@@ -2173,3 +2173,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   checkout (the master has no clone to compute it, and provider compare APIs differ). The harness asks for a written
   merge plan (order, strategy) before any merge. Merge tasks filed during the run reach it through `vibem next`; the
   scheduler already starts no second main-stream run while one is active.
+- **2026-12-02 — A research run may raise its own task limit once (task VM-445, owner decision 2026-12-02).** The VM-350
+  UI audit was split across five research runs and four were stopped by the `tasks_created` guard at 10, each losing
+  its unfinished work. The guard stays (10 for research) as the protection against a runaway loop, but a run that knows
+  its number of findings says so up front: one raise per run, above the current limit, at most
+  `guards.run.<mode>.self_raise_max` (new; research 50, the other modes null so nothing changes for them), with a
+  reason; afterwards the limit is exactly that number. No approval (the owner decided a cap is enough), but it is
+  visible: run stamp, `run.guard_raised` event, a low-urgency non-blocking info item (type `proposal` with a single OK,
+  so it never asks for a decision) and the run page. The raise lives in the run's stamps, not the guard's in-memory
+  counters, so a master restart keeps the raised limit. Only the run's own token may raise it: a sibling run, a
+  controller or the owner raising it would defeat the point of a self-declared count (the owner changes the config).

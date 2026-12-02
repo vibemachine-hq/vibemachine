@@ -6813,3 +6813,19 @@ test('prompt builder: merge runs take every pending branch — Merge tasks per r
   await expect(page.getByText(/Plan first/).first()).toBeVisible();
   await check(page, w, info, 'prompts-merge-batch');
 });
+
+test('run details: a research run that raised its task limit shows "Task limit raised 10 → 36" (VM-445)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const projects = await api<{ items: { id: string; slug: string }[] }>(page, '/projects');
+  const music = projects.items.find((p) => p.slug === 'sync-music')!;
+  const runs = await api<{ items: { id: string; mode: string }[] }>(page, `/runs?project=${music.id}&limit=50`);
+  const audit = runs.items.find((r) => r.mode === 'research')!;
+  await page.goto(`${base()}/projects/sync-music/runs/${audit.id}?tab=details`);
+  await settle(page);
+  const row = page.getByText('raised 10 → 36: 36 findings in the UI audit');
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeVisible();
+  await check(page, w, info, 'run-guard-raise');
+});

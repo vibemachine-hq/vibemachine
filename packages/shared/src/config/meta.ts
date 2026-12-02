@@ -862,6 +862,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: "the master's host",
     },
     ...guardEntries(),
+    'guards.run.*.self_raise_max': {
+      label: 'Own task-limit raise ({1} runs)',
+      description:
+        'A {1} run that knows it has more findings than its task limit may raise its own limit once, up to this ' +
+        'number, and then file exactly that many tasks (it says why; you get an info item). Empty = it cannot.',
+      control: num(1),
+      nullLabel: 'off',
+      related: ['guards.run.{1}.tasks_created'],
+    },
     'guards.rate.*.per_minute': {
       label: 'Request rate ({1})',
       description:

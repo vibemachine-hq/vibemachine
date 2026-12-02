@@ -219,6 +219,8 @@ import {
   RunStatsQuery,
   RunControlAction,
   RunPushResult,
+  GuardRaiseBody,
+  GuardRaiseResult,
   RunActivityView,
   RunMonitor,
   RunCompactRequest,
@@ -2069,6 +2071,21 @@ export const routes = defineRoutes({
     params: IdParams,
     body: RunControlAction,
     response: Run,
+  },
+  raiseRunGuard: {
+    method: 'POST',
+    path: '/runs/:id/guards/raise',
+    summary:
+      'A run raises its own `tasks_created` guard once (VM-445): to `to` (above its current limit, at most ' +
+      '`guards.run.<mode>.self_raise_max`; research only by default), with a reason; afterwards its limit is exactly ' +
+      '`to`. Stamped on the run (`stamps.guard_raise`), a `run.guard_raised` event and a low-urgency info item. Run ' +
+      'tokens of that run only (403 otherwise); a second raise, a too large or too small `to`, or a mode without ' +
+      'self-raise → 409',
+    tags: ['runs'],
+    scopes: [R],
+    params: IdParams,
+    body: GuardRaiseBody,
+    response: GuardRaiseResult,
   },
   pushRun: {
     method: 'POST',
