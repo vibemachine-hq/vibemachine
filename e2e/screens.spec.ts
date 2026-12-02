@@ -1677,6 +1677,61 @@ test('screen node detail', async ({ page }, info) => {
   }
 });
 
+test('node resources: allocatable edits round-trip; the GPU expose switch changes schedulability (VM-19)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  await page.goto(`${base()}/nodes/${id}/resources`);
+  await settle(page);
+  const cpu = page.getByLabel('CPU allocatable (CPU)');
+  await cpu.fill('abc');
+  await expect(page.getByTestId('resources-save-bar')).toContainText('abc is not a number');
+  await expect(page.getByRole('button', { name: 'Save 1' })).toBeDisabled();
+  await check(page, w, info, 'node-resources-invalid');
+  await cpu.fill('1.5');
+  await page.getByLabel('Memory per-run max (MB)').fill('3072');
+  await expect(page.getByTestId('resources-save-bar')).toContainText('2 changes');
+  await check(page, w, info, 'node-resources-edited');
+  await page.getByRole('button', { name: 'Save 2' }).click();
+  await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
+  let after = await api<{
+    resources: { allocatable?: { cpus?: number }; limits_per_run_max?: { memory_mb?: number } };
+    effective_resources: { allocatable: { cpus: number } };
+  }>(page, `/nodes/${id}`);
+  expect(after.resources.allocatable?.cpus).toBe(1.5);
+  expect(after.resources.limits_per_run_max?.memory_mb).toBe(3072);
+  expect(after.effective_resources.allocatable.cpus).toBe(1.5);
+  await expect(cpu).toHaveValue('1.5');
+  // Empty = back to the detected default.
+  await cpu.fill('');
+  await page.getByLabel('Memory per-run max (MB)').fill('');
+  await page.getByRole('button', { name: 'Save 2' }).click();
+  await expect(page.getByTestId('resources-save-bar')).toHaveCount(0);
+  after = await api(page, `/nodes/${id}`);
+  expect(after.resources.allocatable?.cpus).toBeUndefined();
+  expect(after.resources.limits_per_run_max?.memory_mb).toBeUndefined();
+
+  // GPUs: the seeded GPU is not exposed; exposing it moves it on to the next blocker (no nvidia runtime here).
+  const gpus = page.getByRole('list', { name: 'GPUs' });
+  await expect(gpus.getByText('not exposed').first()).toBeVisible();
+  await check(page, w, info, 'node-resources-gpus');
+  const toggle = gpus.getByRole('switch', { name: 'Expose NVIDIA GeForce RTX 4060 Ti' });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(gpus.getByText('unusable here')).toBeVisible();
+  const devices = await api<{ items: { id: string; kind: string; expose: boolean }[] }>(page, `/nodes/${id}/devices`);
+  const gpu = devices.items.find((d) => d.kind === 'gpu')!;
+  expect(gpu.expose).toBe(true);
+  await check(page, w, info, 'node-resources-gpu-exposed');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  const reset = await page.request.patch(`${base()}/api/v1/nodes/${id}/devices/${gpu.id}`, { data: { expose: false } });
+  expect(reset.ok()).toBe(true);
+  expect(w.problems).toEqual([]);
+});
+
 test('nodes: the run slot summary counts like the Dashboard KPI, controller sessions apart (VM-358)', async ({
   page,
 }, info) => {

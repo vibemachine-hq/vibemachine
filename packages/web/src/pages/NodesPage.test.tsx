@@ -15,8 +15,12 @@ import {
   amount,
   deviceIdentity,
   deviceProjectsText,
+  gpuBlocker,
   gpuUsageOf,
   gpuUsageText,
+  parseResourceCell,
+  resourceCellKey,
+  storedResourceValue,
   isThrottled,
   labelsToList,
   listToLabels,
@@ -412,5 +416,46 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('Its protocol does not match this master');
     expect(cordonReasonText('owner')).toBe('Cordoned by the owner: it stays cordoned until uncordoned.');
     expect(cordonReasonText(null)).toBeNull();
+  });
+
+  it('maps Resources cells to node settings and parses them (VM-19)', () => {
+    expect(resourceCellKey('allocatable', 'memory')).toBe('allocatable.memory_mb');
+    expect(resourceCellKey('reserve', 'disk')).toBe('reserve.disk_gb');
+    expect(resourceCellKey('per_run_max', 'cpus')).toBe('per_run_max.cpus');
+    expect(resourceCellKey('allocatable', 'pids')).toBe('allocatable.pids');
+    expect(resourceCellKey('reserve', 'pids')).toBeNull();
+    expect(resourceCellKey('per_run_max', 'pids')).toBeNull();
+    expect(storedResourceValue({ allocatable: { cpus: 3 } }, 'allocatable.cpus')).toBe(3);
+    expect(storedResourceValue({ limits_per_run_max: { memory_mb: 4096 } }, 'per_run_max.memory_mb')).toBe(4096);
+    expect(storedResourceValue({}, 'reserve.cpus')).toBeUndefined();
+    expect(parseResourceCell('allocatable.cpus', ' 2.5 ')).toEqual({ value: 2.5 });
+    expect(parseResourceCell('allocatable.cpus', '')).toEqual({ value: null });
+    expect(parseResourceCell('allocatable.cpus', 'abc')).toEqual({ error: 'abc is not a number' });
+    expect(parseResourceCell('allocatable.memory_mb', '12')).toHaveProperty('error');
+    expect(parseResourceCell('reserve.memory_mb', '1.5')).toHaveProperty('error');
+  });
+
+  it('renders editable resource cells and the GPU table with schedulability (VM-19)', () => {
+    const n = node({ resources: { allocatable: { cpus: 3 } } });
+    const html = render('/nodes/01N1/resources', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), n));
+    expect(html).toContain('aria-label="CPU allocatable (CPU)"');
+    expect(html).toContain('aria-label="Memory per-run max (MB)"');
+    expect(html).toContain('aria-label="PIDs allocatable"');
+    expect(html).not.toContain('aria-label="PIDs reserve');
+    expect(html).toMatch(/id="res-allocatable.cpus"[^>]*value="3"/);
+    // GPU table: not exposed, an expose switch, share and the VRAM note.
+    expect(html).toContain('aria-label="GPUs"');
+    expect(html).toContain('0/1 schedulable');
+    expect(html).toContain('aria-label="Expose NVIDIA GeForce RTX 4060 Ti"');
+    expect(html).toContain('aria-label="NVIDIA GeForce RTX 4060 Ti share"');
+    expect(html).toContain('data-testid="vram-note"');
+    const gpu = n.devices.find((d) => d.kind === 'gpu')!;
+    expect(gpuBlocker(gpu, true)).toBe('not exposed');
+    const usable = { ...gpu, expose: true, all_projects: true, gpu: { ...gpu.gpu!, unavailable: null } };
+    expect(gpuBlocker(usable, true)).toBeNull();
+    expect(gpuBlocker(usable, false)).toBe('GPUs off in node settings');
+    expect(gpuBlocker({ ...usable, all_projects: false }, true)).toBe('no project allowed');
+    expect(gpuBlocker({ ...usable, connected: false }, true)).toBe('not plugged in');
+    expect(gpuBlocker({ ...usable, gpu: gpu.gpu }, true)).toBe('unusable here');
   });
 });

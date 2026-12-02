@@ -11,7 +11,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
 import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-removal.js';
-import { MAX_SHARED_RUNS_LIMIT, reserveExplanation } from '@vibem/shared';
+import { MAX_SHARED_RUNS_LIMIT, nodeSettingIssue, reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
@@ -49,7 +49,7 @@ import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
-import { Button, Dialog, Segmented, Tag } from './controls.js';
+import { Button, Dialog, Segmented, Tag, Toggle } from './controls.js';
 
 export const NODES_KEYS = {
   list: ['nodes', 'list'] as const,
@@ -572,6 +572,7 @@ function NodeDetail() {
           <div className="flex min-w-0 flex-col gap-4">
             <Warnings node={n} />
             <ResourcesCard node={n} />
+            <GpusCard node={n} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <DiskCard node={n} />
@@ -1235,18 +1236,88 @@ function ResourceStack({ row }: { row: StackRow }) {
   );
 }
 
+/** Columns of the Resources table whose cells are node settings (DESIGN `NodeResources`: editable cells). */
+export type EditableColumn = 'reserve' | 'allocatable' | 'per_run_max';
+
+const ROW_SETTING: Record<StackRow['key'], string> = {
+  cpus: 'cpus',
+  memory: 'memory_mb',
+  disk: 'disk_gb',
+  pids: 'pids',
+};
+
+/** The node setting behind a Resources cell (`allocatable.memory_mb`), or null when it is not editable. */
+export function resourceCellKey(col: EditableColumn, row: StackRow['key']): string | null {
+  if (row === 'pids' && col !== 'allocatable') return null;
+  return `${col}.${ROW_SETTING[row]}`;
+}
+
+/** The unit a cell is edited in (the catalog's: memory in MB, disk in GB). */
+export function resourceCellUnit(row: StackRow['key']): string {
+  return row === 'cpus' ? 'CPU' : row === 'memory' ? 'MB' : row === 'disk' ? 'GB' : '';
+}
+
+/** What the owner stored for a cell (undefined = the default/detected value applies). */
+export function storedResourceValue(resources: Node['resources'], key: string): number | undefined {
+  const [col, k] = key.split('.') as [EditableColumn, string];
+  const section = col === 'per_run_max' ? resources.limits_per_run_max : resources[col];
+  return (section as Record<string, number | undefined> | undefined)?.[k];
+}
+
+/** A cell's text → the setting value (empty = back to the default), or the problem. */
+export function parseResourceCell(key: string, text: string): { value: number | null } | { error: string } {
+  const t = text.trim();
+  if (t === '') return { value: null };
+  const v = Number(t);
+  if (!Number.isFinite(v)) return { error: `${t} is not a number` };
+  const problem = nodeSettingIssue(key, v);
+  return problem ? { error: problem } : { value: v };
+}
+
 function ResourcesCard({ node }: { node: Node }) {
+  const qc = useQueryClient();
   const rows = resourceRows(node);
   // The live "used" share of an unreachable node is an old heartbeat: greyed like the meters (task 342).
   const stale = nodeState(node) === 'unreachable';
-  const cols: [string, (r: StackRow) => number | null][] = [
+  /** Staged cell edits: setting key → text. */
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const save = useMutation({
+    mutationFn: (settings: Record<string, number | null>) =>
+      api.ops.patchNode({ params: { id: node.id }, body: { settings } }, { ifVersion: node.version }) as Promise<Node>,
+    onSuccess: (updated) => {
+      qc.setQueryData(NODES_KEYS.detail(node.id), updated);
+      void qc.invalidateQueries({ queryKey: ['nodes'] });
+      setDrafts({});
+    },
+    onError: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
+  });
+  const cols: [string, (r: StackRow) => number | null, EditableColumn?][] = [
     ['Total', (r) => r.total],
-    ['Reserve', (r) => r.reserve],
-    ['Allocatable', (r) => r.allocatable],
+    ['Reserve', (r) => r.reserve, 'reserve'],
+    ['Allocatable', (r) => r.allocatable, 'allocatable'],
     ['Requested', (r) => r.requested],
     ['Used', (r) => r.used],
-    ['Per-run max', (r) => r.perRunMax],
+    ['Per-run max', (r) => r.perRunMax, 'per_run_max'],
   ];
+  const parsed = Object.entries(drafts).map(([k, t]) => [k, parseResourceCell(k, t)] as const);
+  const invalid = parsed.some(([, p]) => 'error' in p);
+  const saveAll = () => {
+    if (invalid || parsed.length === 0) return;
+    save.mutate(Object.fromEntries(parsed.map(([k, p]) => [k, (p as { value: number | null }).value])));
+  };
+  const setDraft = (key: string, text: string, initial: string) =>
+    setDrafts((d) => {
+      const next = { ...d };
+      if (text === initial) delete next[key];
+      else next[key] = text;
+      return next;
+    });
+  const saveError =
+    save.error instanceof ApiError && save.error.code === 'version_conflict'
+      ? 'The node changed meanwhile — reloaded, try again.'
+      : save.error
+        ? errorMessage(save.error)
+        : null;
   return (
     <Card>
       <CardHeader
@@ -1270,18 +1341,209 @@ function ResourcesCard({ node }: { node: Node }) {
               <ResourceStack row={r} />
             </div>
             <dl className="mt-1.5 grid grid-cols-6 gap-2 text-[12px] max-md:grid-cols-3">
-              {cols.map(([label, get]) => (
-                <div key={label} className="min-w-0">
-                  <dt className="truncate text-tx3">{label}</dt>
-                  <dd className="truncate font-mono text-tx2">{amount(r.key, get(r))}</dd>
-                </div>
-              ))}
+              {cols.map(([label, get, col]) => {
+                const key = col ? resourceCellKey(col, r.key) : null;
+                if (!key) {
+                  return (
+                    <div key={label} className="min-w-0">
+                      <dt className="truncate text-tx3">{label}</dt>
+                      <dd className="truncate font-mono text-tx2">{amount(r.key, get(r))}</dd>
+                    </div>
+                  );
+                }
+                const stored = storedResourceValue(node.resources, key);
+                const initial = stored === undefined ? '' : String(stored);
+                const text = drafts[key] ?? initial;
+                const changed = drafts[key] !== undefined;
+                const p = changed ? parseResourceCell(key, text) : null;
+                const error = p && 'error' in p ? p.error : null;
+                const unit = resourceCellUnit(r.key);
+                const effective = get(r);
+                const id = `res-${key}`;
+                return (
+                  <div key={label} className="min-w-0">
+                    <dt className="truncate text-tx3">
+                      <label htmlFor={id}>{label}</label>
+                    </dt>
+                    <dd className="flex min-w-0 items-center gap-1">
+                      <input
+                        id={id}
+                        inputMode="decimal"
+                        value={text}
+                        onChange={(e) => setDraft(key, e.target.value, initial)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') saveAll();
+                        }}
+                        placeholder={effective === null ? '—' : String(Number(effective.toFixed(1)))}
+                        aria-label={`${r.label} ${label.toLowerCase()}${unit ? ` (${unit})` : ''}`}
+                        aria-invalid={error ? true : undefined}
+                        title={
+                          error ??
+                          (stored === undefined
+                            ? 'default — type a value to set it'
+                            : 'set on this node — empty = default')
+                        }
+                        className={`h-7 w-full min-w-0 rounded border bg-s1 px-1.5 font-mono text-[12px] text-tx placeholder:text-tx3 max-md:h-11 max-md:text-[16px] ${
+                          error ? 'border-red' : changed ? 'border-ac' : 'border-bd'
+                        }`}
+                      />
+                      {unit ? <span className="shrink-0 font-mono text-[11px] text-tx3">{unit}</span> : null}
+                    </dd>
+                  </div>
+                );
+              })}
             </dl>
           </li>
         ))}
       </ul>
+      {parsed.length > 0 || saveError ? (
+        <div
+          className="flex flex-wrap items-center gap-2 border-t border-bd px-4 py-2.5 text-[12px]"
+          data-testid="resources-save-bar"
+        >
+          <span className="min-w-0 flex-1 text-tx2">
+            {invalid
+              ? (parsed.find(([, p]) => 'error' in p)![1] as { error: string }).error
+              : parsed.length
+                ? `${plural(parsed.length, 'change')} — applies to placement and new runs. Empty = default.`
+                : null}
+            {saveError ? <span className="block text-red">{saveError}</span> : null}
+          </span>
+          {parsed.length ? (
+            <>
+              <Button onClick={() => setDrafts({})}>Discard</Button>
+              <Button kind="primary" disabled={invalid || save.isPending} onClick={saveAll}>
+                {`Save ${parsed.length}`}
+              </Button>
+            </>
+          ) : null}
+        </div>
+      ) : null}
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="reserve-explanation">
         Reserve: {reserveExplanation(node.resources)}
+      </p>
+    </Card>
+  );
+}
+
+/**
+ * Why runs cannot get a GPU now (the master's pick, `nodes/devices.ts`), or null when it is schedulable. Only the
+ * node-side reasons: the project filter and the run's VRAM/vendor ask are per run.
+ */
+export function gpuBlocker(d: Device, gpusOn: boolean): string | null {
+  if (!gpusOn) return 'GPUs off in node settings';
+  if (!d.expose) return 'not exposed';
+  if (!d.connected || !d.dev_path) return 'not plugged in';
+  if (d.gpu?.unavailable) return 'unusable here';
+  if (!d.all_projects && d.allowed_projects.length === 0) return 'no project allowed';
+  return null;
+}
+
+/** Runs holding a GPU: the exclusive lock or the shared holders. */
+function gpuHolders(d: Device): string[] {
+  return d.share === 'shared' ? d.shared_run_ids : d.lock_run_id ? [d.lock_run_id] : [];
+}
+
+/** GPUs on the Resources tab (DESIGN `GpuRow`): expose and share in the row, VRAM in use, who holds it. */
+function GpusCard({ node }: { node: Node }) {
+  const qc = useQueryClient();
+  const cfg = useGlobalEffectiveConfig();
+  const gpus = node.devices.filter((d) => d.kind === 'gpu');
+  const gpusOn = node.effective_settings?.['runtime.gpus'] !== false;
+  const patch = useMutation({
+    mutationFn: ({ d, body }: { d: Device; body: { expose?: boolean; share?: Device['share'] } }) =>
+      api.ops.patchNodeDevice({ params: { id: node.id, dev: d.id }, body }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: NODES_KEYS.detail(node.id) });
+      void qc.invalidateQueries({ queryKey: NODES_KEYS.list });
+    },
+  });
+  const schedulable = gpus.filter((d) => !gpuBlocker(d, gpusOn)).length;
+  const enforce = (cfg.data as { gpu?: { enforce_vram?: string } } | undefined)?.gpu?.enforce_vram;
+  return (
+    <Card>
+      <CardHeader
+        title="GPUs"
+        right={gpus.length ? <span className="font-mono">{`${schedulable}/${gpus.length} schedulable`}</span> : null}
+      />
+      {gpus.length === 0 ? (
+        <Note>No GPU found on this node. GPUs show up here once the node reports them.</Note>
+      ) : (
+        <ul className="divide-y divide-bd" aria-label="GPUs">
+          {gpus.map((d) => {
+            const use = gpuUsageOf(node, d);
+            const vramTotal = use?.vram_total_mb ?? d.gpu?.vram_mb ?? null;
+            const vramPct =
+              use?.vram_used_mb != null && vramTotal ? Math.min(100, (use.vram_used_mb / vramTotal) * 100) : null;
+            const blocker = gpuBlocker(d, gpusOn);
+            const holders = gpuHolders(d);
+            const title = deviceTitle(d);
+            return (
+              <li key={d.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-[13px]">
+                <div className="min-w-[min(100%,14rem)] flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate font-[600]">{title}</span>
+                    {blocker ? (
+                      <Pill tone={d.expose ? 'yellow' : 'gray'}>{blocker}</Pill>
+                    ) : (
+                      <Pill tone="green">schedulable</Pill>
+                    )}
+                  </div>
+                  {d.gpu ? (
+                    <div className="truncate font-mono text-[11px] text-tx3" data-testid="gpu-facts">
+                      {gpuFacts(d.gpu)}
+                    </div>
+                  ) : null}
+                  {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
+                </div>
+                <div className="flex items-center gap-1.5 text-[12px] text-tx2">
+                  <Toggle
+                    on={d.expose}
+                    label={`Expose ${title}`}
+                    disabled={patch.isPending}
+                    onChange={(on) => patch.mutate({ d, body: { expose: on } })}
+                  />
+                  <span>expose</span>
+                </div>
+                <Segmented
+                  label={`${title} share`}
+                  value={d.share}
+                  options={['exclusive', 'shared'] as const}
+                  labels={{ shared: `shared · max ${d.max_shared_runs ?? 1}` }}
+                  disabled={patch.isPending}
+                  onChange={(share) => patch.mutate({ d, body: { share } })}
+                />
+                <div className="w-[150px] max-md:w-full" title="VRAM in use (last heartbeat)">
+                  <div className="relative h-2 overflow-hidden rounded bg-s3">
+                    {vramPct !== null ? (
+                      <span
+                        className="absolute inset-y-0 left-0"
+                        style={{ width: `${vramPct}%`, background: 'var(--teal)' }}
+                      />
+                    ) : null}
+                  </div>
+                  <span className="font-mono text-[11px] text-tx2">
+                    {gpuUsageText(use)?.replace(/^in use /, '') ??
+                      (vramTotal ? `— / ${mb(vramTotal)} VRAM` : 'no usage reported')}
+                  </span>
+                </div>
+                <div className="min-w-[7rem] font-mono text-[12px] text-tx2 max-md:w-full">
+                  {holders.length ? (
+                    holders.map((id) => <span key={id} className="block truncate">{`run ${id.slice(-8)}`}</span>)
+                  ) : (
+                    <span className="text-tx3">{d.expose ? 'free' : 'not exposed'}</span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {patch.error ? <Note tone="red">{errorMessage(patch.error)}</Note> : null}
+      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3" data-testid="vram-note">
+        {`VRAM can't be hard-limited: a run above its GPU request's vram_mb ${
+          enforce === 'stop' ? 'gets a warning, then is stopped' : 'gets a warning in its log and the inbox'
+        } (gpu.enforce_vram: ${enforce ?? 'warn'}). Max shared runs and projects: Devices & GPUs.`}
       </p>
     </Card>
   );
