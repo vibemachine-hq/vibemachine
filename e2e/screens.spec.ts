@@ -4214,6 +4214,14 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+/** The seeded node with a heartbeat of now and without the offline problem (it gets no real heartbeats). */
+const freshNode = (n: Record<string, unknown>): Record<string, unknown> => {
+  const hb = n.last_heartbeat as Record<string, unknown> | null | undefined;
+  const status = n.status === 'unreachable' ? 'ready' : n.status;
+  const problems = (n.problems as { code: string }[] | undefined)?.filter((p) => p.code !== 'unreachable');
+  return { ...n, status, problems, last_heartbeat: hb ? { ...hb, at: new Date().toISOString() } : hb };
+};
+
 test('node detail: a cordoned node says why and Uncordon brings it back; no Drain yet (VM-450)', async ({
   page,
 }, info) => {
@@ -4222,13 +4230,18 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
   const node = nodes.items[0]!;
   // A failed earlier attempt may have left it cordoned.
   await page.request.post(`${base()}/api/v1/nodes/${node.id}/uncordon`, { data: {} });
-  // The master's own protocol cordon (its longest reason text): the node's answer is stubbed with that reason.
+  // The seeded node gets no heartbeats: late in the full suite it is offline, whose banner and problem would hide
+  // the cordon. Its answers are kept fresh for the whole test (as the other node tests do).
+  let stubCordon = true;
   await page.route(new RegExp(`/api/v1/nodes/${node.id}$`), async (r) => {
     if (r.request().method() !== 'GET') return r.fallback();
     const res = await r.fetch();
+    const body = (await res.json()) as Record<string, unknown>;
+    const fresh = freshNode(body);
+    // The master's own protocol cordon (its longest reason text): the node's answer is stubbed with that reason.
     await r.fulfill({
       response: res,
-      json: { ...(await res.json()), status: 'cordoned', cordon_reason: 'protocol_mismatch' },
+      json: stubCordon ? { ...fresh, status: 'cordoned', cordon_reason: 'protocol_mismatch' } : fresh,
     });
   });
   await page.goto(`${base()}/nodes/${node.id}`);
@@ -4238,7 +4251,7 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
   );
   await expect(page.getByRole('button', { name: 'Drain' })).toHaveCount(0);
   await check(page, w, info, 'node-cordoned-protocol');
-  await page.unroute(new RegExp(`/api/v1/nodes/${node.id}$`));
+  stubCordon = false;
   // The owner's cordon, for real: Cordon, then Uncordon.
   await page.reload();
   await settle(page);
@@ -4303,7 +4316,8 @@ test('nodes: the main problem in the list, every problem on the node page (VM-46
   await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
     const res = await r.fetch();
     const body = (await res.json()) as { items: unknown[] };
-    await r.fulfill({ response: res, json: { ...body, items: [...body.items, deck, vps] } });
+    const items = (body.items as Record<string, unknown>[]).map(freshNode);
+    await r.fulfill({ response: res, json: { ...body, items: [...items, deck, vps] } });
   });
   await page.route(/\/api\/v1\/nodes\/01NDECK0000000000000000000$/, (r) => r.fulfill({ json: deck }));
   await page.goto(`${base()}/nodes`);
