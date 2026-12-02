@@ -224,7 +224,8 @@ describe('registry cleanup (task VM-317)', () => {
         },
       },
     });
-    expect((await svc.usage()).builtin).toEqual({ bytes: 4096, blobs: 3 });
+    // The platform registry here is external: the store's leftover data is named as not in use (VM-388).
+    expect((await svc.usage()).builtin).toEqual({ bytes: 4096, blobs: 3, in_use: false });
     const { ctx, logs } = ctxFor({ keep: 2, dry_run: false });
     const result = (await svc.runner()(ctx)) as { gc_bytes?: number };
     expect(collected).toBe(1);
@@ -233,6 +234,27 @@ describe('registry cleanup (task VM-317)', () => {
     const dry = ctxFor({ keep: 2, dry_run: true });
     await svc.runner()(dry.ctx);
     expect(collected).toBe(1);
+  });
+
+  it('the built-in store in the usage only for the built-in registry, or when it still holds data (VM-388)', async () => {
+    const real = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault });
+    const make = (kind: string, bytes: number) =>
+      new RegistryCleanup({
+        repos: db.repos,
+        registry: {
+          locate: (p?: Parameters<RegistryService['locate']>[0]) => ({ ...real.locate(p), kind }) as never,
+        },
+        vault,
+        catalog: fake,
+        now: () => Date.parse('2026-12-01T12:00:00Z'),
+        builtinStore: {
+          usage: () => Promise.resolve({ bytes, blobs: 0 }),
+          collect: () => Promise.resolve({ blobs: 0, bytes: 0 }),
+        },
+      });
+    // External with an empty store: not mentioned (the card showed 'built-in registry on disk: 0 MB').
+    expect((await make('external', 0).usage()).builtin).toBeNull();
+    expect((await make('builtin', 0).usage()).builtin).toEqual({ bytes: 0, blobs: 0, in_use: true });
   });
 
   it('an unreachable registry is an error in the usage, not a crash', async () => {

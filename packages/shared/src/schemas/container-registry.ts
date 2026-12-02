@@ -309,8 +309,11 @@ export const RegistryUsage = named(
         freed_bytes: z.number().nullable(),
       })
       .nullable(),
-    /** Disk use of the built-in registry's store (every image, the platform's too; VM-292); null otherwise. */
-    builtin: z.object({ bytes: z.number(), blobs: z.int() }).nullable().optional(),
+    /**
+     * Disk use of the built-in registry's store (every image, the platform's too; VM-292). VM-388: null unless the
+     * platform registry is the built-in one or the store still holds data from before (`in_use: false`).
+     */
+    builtin: z.object({ bytes: z.number(), blobs: z.int(), in_use: z.boolean().optional() }).nullable().optional(),
   }),
 );
 export type RegistryUsage = z.infer<typeof RegistryUsage>;

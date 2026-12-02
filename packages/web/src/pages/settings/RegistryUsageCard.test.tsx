@@ -83,6 +83,16 @@ describe('RegistryUsageCard (task VM-318)', () => {
     expect(html).toContain('href="/jobs?job=01JOBCLEAN"');
   });
 
+  it('the built-in store: only when the server sends it; leftover data of an unused store says so (VM-388)', () => {
+    expect(text(render(usage()))).not.toContain('built-in registry');
+    expect(text(render(usage({ builtin: { bytes: 2_000_000_000, blobs: 40, in_use: true } })))).toContain(
+      'built-in registry on disk: 2.0 GB',
+    );
+    expect(text(render(usage({ builtin: { bytes: 310_000_000, blobs: 9, in_use: false } })))).toContain(
+      'built-in registry (not in use) still on disk: 310 MB',
+    );
+  });
+
   it('a failed cleanup says why; a failed measurement keeps the measured rows; long lists show 12 first', () => {
     const many = Array.from({ length: USAGE_ROWS + 3 }, (_, i) => row(`p${i}`, `Project ${i}`));
     const t = text(

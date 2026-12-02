@@ -168,8 +168,9 @@ export class RegistryCleanup {
       return { ...this.cache.usage, last_cleanup: this.lastCleanup() };
     }
     let configured: { reason: string | null; message: string | null } = { reason: null, message: null };
+    let kind: string | null = null;
     try {
-      this.deps.registry.locate();
+      kind = this.deps.registry.locate().kind;
     } catch (err) {
       const reason = err instanceof HttpError ? (err.details as { reason?: string } | undefined)?.reason : undefined;
       configured = { reason: reason ?? 'failed', message: (err as Error).message };
@@ -201,13 +202,24 @@ export class RegistryCleanup {
       checked_at: new Date(this.now()).toISOString(),
       error: errors.length ? errors.join('; ').slice(0, 2000) : null,
       last_cleanup: this.lastCleanup(),
-      builtin: this.deps.builtinStore ? await this.deps.builtinStore.usage().catch(() => null) : null,
+      builtin: await this.builtinUsage(kind === 'builtin'),
     };
     this.cache = { at: this.now(), usage, setting };
     return usage;
   }
 
   /** The platform setting's location (or its refusal) as a cache key. */
+  /**
+   * The built-in store's disk use (VM-388): for the built-in platform registry, or — with another kind — only when it
+   * still holds data (`in_use: false`); an empty unused store is not mentioned.
+   */
+  private async builtinUsage(inUse: boolean): Promise<RegistryUsage['builtin']> {
+    if (!this.deps.builtinStore) return null;
+    const u = await this.deps.builtinStore.usage().catch(() => null);
+    if (!u || (!inUse && u.bytes === 0)) return null;
+    return { ...u, in_use: inUse };
+  }
+
   private settingKey(): string {
     try {
       const { kind, registry, namespace, username, secret } = this.deps.registry.locate();

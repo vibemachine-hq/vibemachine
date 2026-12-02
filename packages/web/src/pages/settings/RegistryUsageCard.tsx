@@ -162,7 +162,9 @@ export function RegistryUsageCard() {
             <span className="text-tx">{usageSummary(u)}</span>
             {u.builtin ? (
               <span className="text-tx2" data-testid="registry-builtin-disk">
-                {`built-in registry on disk: ${sizeText(u.builtin.bytes)}`}
+                {u.builtin.in_use === false
+                  ? `built-in registry (not in use) still on disk: ${sizeText(u.builtin.bytes)}`
+                  : `built-in registry on disk: ${sizeText(u.builtin.bytes)}`}
               </span>
             ) : null}
             <span className="text-tx3" title={fullTime(u.checked_at)}>
