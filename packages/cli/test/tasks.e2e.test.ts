@@ -283,7 +283,8 @@ describe('vibem next / handoff / assume', () => {
     const env = { VIBEM_PROJECT: 'next-proj' };
     const controller = m.tokens.create({ scope: `controller:${p.id}` }).secret;
     const none = await vibem(['next'], { env: { ...env, VIBEM_TOKEN: controller } });
-    expect(none.out).toEqual(['No actionable task.']);
+    // Why there is none (VM-505).
+    expect(none.out).toEqual(['No actionable task.', 'no ready dev task (nothing open)']);
     const k = keyOf((await vibem(['task', 'add', 'Build it', '--acc', 'it builds', '--mode', 'dev'], { env })).out);
     const dev = runToken(p);
     const next = await vibem(['next'], { env: { ...env, VIBEM_TOKEN: dev } });
@@ -295,7 +296,7 @@ describe('vibem next / handoff / assume', () => {
         ?.key,
     ).toBe(k);
     const test = await vibem(['next', '--mode', 'test'], { env: { ...env, VIBEM_TOKEN: controller } });
-    expect(test.out).toEqual(['No actionable task for test.']);
+    expect(test.out).toEqual(['No actionable task for test.', 'no task in review (open: 1 ready)']);
     expect((await vibem(['next', '--mode', 'prod'], { env })).code).toBe(2);
     // The owner token has no `next` scope (R C only).
     expect((await vibem(['next'], { env })).code).toBe(1);
