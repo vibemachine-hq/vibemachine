@@ -134,6 +134,31 @@ anon=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/v2/vibem
 docker --config "$reg_config" logout "$registry" >/dev/null 2>&1 || true
 echo "built-in registry: pushed and pulled ${smoke_image}"
 
+# The master's build context (task VM-298): the in-process node builds the node image and the run image from the
+# served tarball (GET /nodes/source.tar.gz) exactly as a node of another architecture would, without pushing. Both
+# Dockerfiles must find everything they copy in it. VIBEM_SMOKE_CONTEXT_BUILD=run builds only the run image, 0 skips.
+context_build="${VIBEM_SMOKE_CONTEXT_BUILD:-all}"
+if [[ $context_build != 0 ]]; then
+  local_node=$("${compose[@]}" exec -T -e VIBEM_TOKEN="$token" master vibem node ls --json |
+    node -e 'const n=JSON.parse(require("fs").readFileSync(0,"utf8"));const l=(n.items??n)[0];process.stdout.write(l?.name??"")')
+  [[ -n $local_node ]] || { echo "no local node to build on" >&2; exit 1; }
+  targets=(--run)
+  [[ $context_build == run ]] || targets+=(node)
+  for target in "${targets[@]}"; do
+    flags=(--no-push --wait --timeout 3600)
+    [[ $target == node ]] || flags+=(--run)
+    out=$("${compose[@]}" exec -T -e VIBEM_TOKEN="$token" master vibem node image build "$local_node" "${flags[@]}") || {
+      echo "$out" >&2
+      echo "building the ${target#--} image from the master's build context failed" >&2
+      exit 1
+    }
+    built=$(awk '$1 == "built" { print $2; exit }' <<<"$out")
+    [[ -n $built ]] || { echo "$out" >&2; echo "the build named no image" >&2; exit 1; }
+    reg_images+=("$built")
+    echo "build context: ${built} built on ${local_node}"
+  done
+fi
+
 if [[ $run_check == 1 ]]; then
   api() {
     local method=$1 path=$2 body=${3:-}

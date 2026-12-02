@@ -3370,7 +3370,9 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   password, manifest_arches}` (protocol 30) to the node; `image` is `<registry>/<namespace>/vibemachine` in lower
   case, `version` the master's. The node runs this in its agent, never inside a run (the run's Docker proxy forces the
   classic builder; the Dockerfile needs BuildKit): it downloads the master's build context `GET
-  /api/v1/nodes/source.tar.gz` (bearer = its node token; pinned internal CA; audited `node.source_served`), unpacks
+  /api/v1/nodes/source.tar.gz` (bearer = its node token; pinned internal CA; audited `node.source_served`; the
+  `source` stage of the node image packs exactly what `images/vibemachine/Dockerfile` and
+  `images/vibemachine-run/Dockerfile` copy, VM-298), unpacks
   it to a temp dir (not a tarball on stdin, VM-181), reads its Docker's architecture, builds
   `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1 --progress plain` tagged `<image>:<version>-<arch>`
   (label `vibem.node-image=<version>`), checks the built image's architecture, then logs in with a throwaway config
