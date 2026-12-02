@@ -28,6 +28,7 @@ export {
   NODE_BUILTIN_MOUNTS,
   NODE_MOUNT_MODES,
   nodeEnvNameProblem,
+  nodeMountPresence,
   nodeMountSourceProblem,
   nodeMountTargetProblem,
   nodeScopeLabel,

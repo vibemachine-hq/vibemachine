@@ -49,6 +49,9 @@ import type { ModeChoice } from './mode.js';
 import { sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
+import { pickDevices, requiredDevices } from '../nodes/devices.js';
+import { requiredMountRefusal } from '../nodes/mounts.js';
+import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
 import {
   resolveRunResources,
@@ -113,7 +116,8 @@ export interface RunDispatcher {
 
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
-  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> & Partial<Pick<Repositories, 'repos'>>;
+  repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
+    Partial<Pick<Repositories, 'repos' | 'devices'>>;
   accounts?: Pick<AccountService, 'select'>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -453,6 +457,8 @@ export class RunService {
       require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
       prefer: { ...config.placement[mode].prefer },
     };
+    // Devices the task requires (VM-2): only a node that can give them takes the run (dispatch then locks them).
+    const devices = interactive ? [] : requiredDevices(task);
     // Runtime (SPEC §3.4, task 467): host runs cannot enforce egress rules, so only `full` network runs go there.
     const runtime = config.runtime[mode];
     if (runtime === 'host') {
@@ -502,6 +508,7 @@ export class RunService {
               force,
               interactive?.mode ?? mode,
               fullAccess,
+              devices,
             );
             return true;
           } catch {
@@ -521,6 +528,7 @@ export class RunService {
       force,
       interactive?.mode ?? mode,
       fullAccess,
+      devices,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) return undefined as unknown as Run;
@@ -1596,6 +1604,8 @@ export class RunService {
     runMode?: Run['mode'],
     /** Full machine access (task VM-36): only nodes with `runtime.allow_full_access`. */
     fullAccess = false,
+    /** Device labels the run's task requires (VM-2). */
+    devices: readonly string[] = [],
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -1635,6 +1645,14 @@ export class RunService {
         .filter((id): id is string => !!id),
     );
     const accounts = this.opts.accounts;
+    // Without the devices repository (tests without devices) a device requirement cannot be met anywhere.
+    const deviceRefusal = (node: Node): string | null => {
+      const res = pickDevices(repos.devices?.list(node.id) ?? [], devices, project.id, null, (id) => {
+        const holder = repos.runs.get(id);
+        return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
+      });
+      return 'short' in res ? `device "${res.short.label}": ${res.short.why}` : null;
+    };
     const attempt = (overcommit: boolean) =>
       placeRun({
         nodes,
@@ -1654,6 +1672,13 @@ export class RunService {
         ...(runMode ? { mode: runMode } : {}),
         projectSlug: project.slug,
         ...(fullAccess ? { fullAccess } : {}),
+        ...(devices.length ? { deviceRefusal } : {}),
+        mountRefusal: (node: Node) =>
+          requiredMountRefusal(node, {
+            projectId: project.id,
+            projectSlug: project.slug,
+            mode: (runMode ?? 'dev') as NodeScopeTarget['mode'],
+          }),
       });
     const result = attempt(force);
     const explain = explainPlacement(result);

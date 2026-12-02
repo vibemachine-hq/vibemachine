@@ -56,6 +56,18 @@ describe('releaseRunTasks (task VM-128)', () => {
     expect(ev?.data).toMatchObject({ action: 'released', from: 'in_progress', to: 'ready' });
   });
 
+  it('a run a node refused at start (required mount gone) counts no attempt (VM-226)', () => {
+    const { task, run } = held('failed');
+    const [released] = releaseRunTasks(
+      deps(),
+      run,
+      'placement refused on this node: required mount /srv/datasets → /data: source /srv/datasets is missing on this node',
+    );
+    expect(released).toMatchObject({ status: 'ready', attempts: task.attempts });
+    const ev = db.repos.events.list({ type: 'task.updated' }).find((e) => e.task_id === task.id);
+    expect(ev?.data).toMatchObject({ attempt_counted: false });
+  });
+
   it('an idle (resumable) session keeps its task; a task another active run holds stays; other statuses untouched', () => {
     const { task, run } = held('idle');
     expect(releaseRunTasks(deps(), run, 'idle')).toEqual([]);

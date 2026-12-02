@@ -170,3 +170,17 @@ export function nextNodeMountId(mounts: readonly { id: string }[]): string {
   }
   return `m${n}`;
 }
+
+/**
+ * How the node last reported a mount source (task VM-226): `present`, `missing` (with the node's reason) or
+ * `unknown` (not reported yet, or an older node).
+ */
+export function nodeMountPresence(
+  heartbeat:
+    { mount_sources?: readonly { source: string; present: boolean; problem: string | null }[] } | null | undefined,
+  source: string,
+): { state: 'present' | 'missing' | 'unknown'; problem: string | null } {
+  const r = heartbeat?.mount_sources?.find((x) => x.source === source);
+  if (!r) return { state: 'unknown', problem: null };
+  return r.present ? { state: 'present', problem: null } : { state: 'missing', problem: r.problem };
+}

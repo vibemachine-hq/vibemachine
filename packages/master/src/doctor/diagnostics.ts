@@ -66,6 +66,35 @@ export interface DiagnosticsServiceOptions {
   say?: (text: string, actor: string) => Promise<Run>;
 }
 
+/** The connected probe on a node's machine: same name, node name derived from it, or same hostname. */
+export function probeOfNode(all: readonly Probe[], node: Pick<Node, 'name'>): Probe | undefined {
+  const probes = all.filter((p) => p.status === 'connected');
+  return (
+    probes.find((p) => p.name === node.name) ??
+    probes.find((p) => nodeNameOf(p.name) === node.name) ??
+    probes.find((p) => p.hostname === node.name || p.inventory?.hostname === node.name)
+  );
+}
+
+/**
+ * The dangers of each step of a root plan (fix or node update); 422 when a dangerous step (remote access, disks,
+ * kernel/bootloader) shares its plan with others — checked before the owner is asked, so no approval is raised for a
+ * plan that would be refused.
+ */
+export function checkPlanSteps(steps: readonly { title: string; command: ProbeCommand }[]): ProvisionDanger[][] {
+  const dangers = steps.map((s) => commandDangers(s.command));
+  const dangerous = dangers.findIndex((d) => d.length > 0);
+  if (dangerous >= 0 && steps.length > 1) {
+    throw new HttpError(
+      422,
+      'validation_failed',
+      `step ${dangerous + 1} ("${cut(steps[dangerous]!.title, 80)}") changes ${dangers[dangerous]!.join('/')} (remote access, disks or kernel/bootloader): it needs its own approval — send it as a plan with only that step`,
+      { reason: 'danger_needs_own_plan', step: dangerous + 1, dangers: dangers[dangerous]! },
+    );
+  }
+  return dangers;
+}
+
 /** Lines of logs and events a brief carries (the controller reads more on its own). */
 const BRIEF_LOG_LINES = 40;
 const BRIEF_EVENTS = 15;
@@ -204,14 +233,8 @@ export class DiagnosticsService {
 
   // ── Probe access ──────────────────────────────────────────────────────
 
-  /** The connected probe on a node's machine: same name, node name derived from it, or same hostname. */
   private probeOf(node: Node): Probe | undefined {
-    const probes = this.opts.probes?.list().filter((p) => p.status === 'connected') ?? [];
-    return (
-      probes.find((p) => p.name === node.name) ??
-      probes.find((p) => nodeNameOf(p.name) === node.name) ??
-      probes.find((p) => p.hostname === node.name || p.inventory?.hostname === node.name)
-    );
+    return probeOfNode(this.opts.probes?.list() ?? [], node);
   }
 
   private target(t: { node?: string | undefined; probe?: string | undefined }): Probe {
@@ -271,18 +294,7 @@ export class DiagnosticsService {
    * is asked to approve, so no approval is raised for a plan that would be refused).
    */
   checkPlan(input: FixPlanRequest): ProvisionDanger[][] {
-    const req = FixPlanRequest.parse(input);
-    const dangers = req.steps.map((s) => commandDangers(s.command));
-    const dangerous = dangers.findIndex((d) => d.length > 0);
-    if (dangerous >= 0 && req.steps.length > 1) {
-      throw new HttpError(
-        422,
-        'validation_failed',
-        `step ${dangerous + 1} ("${cut(req.steps[dangerous]!.title, 80)}") changes ${dangers[dangerous]!.join('/')} (remote access, disks or kernel/bootloader): it needs its own approval — send it as a plan with only that step`,
-        { reason: 'danger_needs_own_plan', step: dangerous + 1, dangers: dangers[dangerous]! },
-      );
-    }
-    return dangers;
+    return checkPlanSteps(FixPlanRequest.parse(input).steps);
   }
 
   /**

@@ -110,3 +110,48 @@ describe('SESSION_PUBLIC_ENV (tasks 273, 314)', () => {
     }
   });
 });
+
+describe('mount sources in the heartbeat (task VM-226)', () => {
+  it('after mounts.watch every heartbeat reports each source present or missing with the reason', async () => {
+    vi.useFakeTimers();
+    const sent: { type: string; heartbeat?: { mount_sources?: unknown } }[] = [];
+    const socket = new FakeSocket();
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as unknown as FakeSocket['send'];
+    const agent = new NodeAgent({
+      master: 'http://127.0.0.1:3117',
+      token: 'vbm_x',
+      hello: () => ({}) as never,
+      heartbeat: () => ({ cpus: 4 }),
+      mountCheck: (source) =>
+        Promise.resolve(source === '/srv/datasets' ? null : `source ${source} is missing on this node`),
+      connect: () => socket,
+    });
+    agent.start();
+    socket.readyState = 1;
+    socket.onopen?.({});
+    const deliver = (msg: object) => socket.onmessage?.({ data: JSON.stringify(msg) });
+    deliver({
+      type: 'welcome',
+      node_id: '01JQ0000000000000000000001',
+      name: 'pi',
+      proto: 32,
+      heartbeat_interval_ms: 1000,
+      at: new Date().toISOString(),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const beats = () => sent.filter((m) => m.type === 'heartbeat');
+    // Nothing watched yet: no mount_sources at all.
+    expect(beats().at(-1)?.heartbeat).not.toHaveProperty('mount_sources');
+    deliver({ type: 'mounts.watch', sources: ['/srv/datasets', '/mnt/usb', '/srv/datasets'] });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(beats().at(-1)?.heartbeat?.mount_sources).toEqual([
+      { source: '/srv/datasets', present: true, problem: null },
+      { source: '/mnt/usb', present: false, problem: 'source /mnt/usb is missing on this node' },
+    ]);
+    // An empty list stops the reports.
+    deliver({ type: 'mounts.watch', sources: [] });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(beats().at(-1)?.heartbeat).not.toHaveProperty('mount_sources');
+    agent.stop();
+  });
+});

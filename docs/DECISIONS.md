@@ -1887,3 +1887,58 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   so the default works with zero configuration; blobs content-addressed under `<data dir>/registry` with
   per-repository links (a pull credential for one repository cannot read another's layers by digest); garbage
   collection after the registry cleanup job. Switching kinds does not migrate images.
+- **2026-12-02 — amd64 node test under QEMU on the arm64 host (task VM-198, owner decision 2026-11-30).** QEMU user
+  emulation of amd64 is allowed for **tests** of amd64 nodes only (`CLAUDE.md` rule 4 exception); production, run and
+  node images stay natively built per architecture. The scenario lives in `scripts/cluster-it.sh`
+  (`VIBEM_IT_FOREIGN_ARCH=amd64`) and, like the cluster test, runs only for node work, never in the default gate. No
+  image is built (the VM-181 "build from master sources" path was dropped 2026-12-01; real amd64 nodes pull theirs
+  from the registry, VM-207/VM-269): the node role is pure JS, so the amd64 node is a plain amd64
+  `node:22-bookworm-slim` container with `vibemachine:dev`'s `/app/master` and this tree's overlay `docker cp`'d in
+  before it starts — inside runs the proxy forces the classic builder, which cannot do multi-step foreign-platform
+  builds, and refuses `docker commit`/`rmi`. Emulation is probed through Docker, not `/proc/sys/fs/binfmt_misc`
+  (empty in run containers); the owner registers binfmt once on the host (`qemu-user-binfmt`), runs never do. The owner's
+  check on the Pi 5 (2026-12-02) showed Node.js cannot run under qemu-user amd64 on its default 16 KiB-page kernel
+  (V8's 4 KiB `mprotect` fails in `OS::SetPermissions`; `--jitless` too slow to finish): an emulated scenario on a
+  kernel whose page size is not 4096 is skipped with that reason (`VIBEM_IT_FOREIGN_FORCE=1` overrides), and amd64
+  checks belong on a real amd64 node or a Pi booted with its 4 KiB-page kernel. Found on
+  the way: nodes report Node's `os.arch()` (`x64` on amd64), so amd64 nodes were stored as `x64` and a provisioning
+  smoke test compared `x64` with the probe's `amd64`; the master now normalizes the join/hello arch to `amd64`/`arm64`
+  (`normalArch`), and a node that joined earlier is corrected at its next hello.
+
+- **2026-12-02 — Device tasks wait for their device; the scheduler starts them on hotplug (task VM-2).** Devices reach a
+  run only through the tasks it was started for (dispatch passes them into the container at start, task 519), so a
+  run never takes a device task later: `tasks/next` for a run skips device tasks it does not own, and for everyone else
+  (mode choice, scheduler, the owner's `vibem next`) a device task is work only while a `ready` node can give it every
+  device (shared check `pickDevices` in `nodes/devices.ts`, the same rule dispatch applies). When a stream's next dev
+  task requires devices the scheduler starts the run for that task, and placement (new device filter after the taints)
+  puts it on the node with the device. `device.connected`/`device.updated` trigger a scheduler pass, so plugging the
+  device in (or the owner exposing it) starts the waiting task. Task priority is kept: a device task jumps no queue, it
+  only stops blocking or being lost to a run that could not use it. Projects request devices through their tasks
+  (`requirements.devices`); no project-wide device key was added (assumption, nothing in the spec asks for one). A
+  narrow race remains: a lock is taken at dispatch, so two starts placed in the same instant may both pass placement;
+  the second then fails at dispatch with `device_locked` as before.
+
+- **2026-12-02 — Node updates run through a one-time probe on the owner's approval (task VM-196).** The owner's
+  2026-11-30 addition to VM-37 ("the global controller can apply what is needed, only after the owner approved that
+  concrete plan; no standing root") is built on what exists: the confirmation flow of destructive routes (the card
+  shows the request body — reason, downtime, exact commands) and the provisioning probe (root, session-bound
+  commands, audited). `POST /nodes/:id/update` runs the approved steps in a probe session and then always removes the
+  probe (uninstall script + record deleted, so its secret is dead even when the uninstall could not run, e.g. after a
+  reboot step). Trade-off, as the task foresaw: there is no root path without the owner — each update needs the owner
+  to run the bootstrap line on the machine (Nodes → Add machine), besides approving the plan. That is the price of
+  having no standing root component; adding one stays the owner's call. Cordon/drain (VM-5) is not built yet, so the
+  route cordons the node itself only for the call (status restored in a `finally`, never left cordoned by a refused
+  or failed call) and waits a bounded `drain_wait_s` for active runs instead of a separate drain state. The node
+  reports its new state at its next own check (≤ 6 h); the call's answer carries the re-read `updates_after` at once.
+  Steps and outputs are node activity events (not appended to the `node-recipe-<node>` runbook: a recipe is the setup
+  to re-apply, not a log).
+
+- **2026-12-02 — Placement knows node mount sources (task VM-226, owner request 2026-12-01).** Mounts are configured
+  per node, so the master asks each node about its own sources (`mounts.watch`) and the node answers in its heartbeat
+  (`mount_sources`) with the same rules it applies at run start — no new node API, no file contents, an additive message
+  (protocol 32 nodes; older ones simply report nothing and are never refused on it). A required mount reported missing
+  refuses only that node; a run of its scope then goes to a node without that mount, which is what "skip the node
+  instead of failing the run" means for per-node configuration. The owner-facing signal reuses the scheduler's
+  "Runs cannot start" health item (owner-fixable reasons, VM-117) with a mount-specific fix line instead of a second
+  item kind; it resolves when a run starts after the node reports the path. A start-time refusal (race) counts no task
+  attempt: the release step skips attempts for `placement refused on this node: …` reasons.

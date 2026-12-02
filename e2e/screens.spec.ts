@@ -1396,7 +1396,7 @@ test('screen accounts: Add account wizard — paste a setup token, test, done (t
   await check(page, w, info, 'account-wizard-method');
   await dialog.getByRole('listitem').filter({ hasText: 'Paste a setup token' }).click();
   await expect(dialog.getByRole('textbox', { name: 'Command' })).toHaveValue('claude setup-token');
-  await dialog.getByLabel('Setup token').fill('sk-ant-oat01-e2e-wizard-token');
+  await dialog.getByLabel('Setup token').fill('sk-ant-oat01-e2e-wizard-token'); // secret-scan: allow (fake)
   await dialog.getByLabel('Name').fill(name);
   await check(page, w, info, 'account-wizard-details');
   await dialog.getByRole('button', { name: 'Add account' }).click();
@@ -1408,7 +1408,7 @@ test('screen accounts: Add account wizard — paste a setup token, test, done (t
   // The credential went into an auto-named vault secret, never visible again.
   const acc = await api<{ secret: string }>(page, `/accounts/${name}`);
   expect(acc.secret).toBe(`VIBEM_ACCOUNT_${name.toUpperCase().replace(/-/g, '_')}`);
-  await expect(page.getByText('sk-ant-oat01-e2e-wizard-token')).toHaveCount(0);
+  await expect(page.getByText('sk-ant-oat01-e2e-wizard-token')).toHaveCount(0); // secret-scan: allow (fake)
   await page.request.delete(`${base()}/api/v1/accounts/${name}`);
 });
 
@@ -1444,7 +1444,7 @@ test('screen accounts: Add account wizard — Claude "Log in here" through a nod
     finished = r.request().postDataJSON();
     // Create the account for real (with a fake token) so the Test step has one.
     const created = await page.request.post(`${base()}/api/v1/accounts`, {
-      data: { provider: 'claude', name, kind: 'subscription', credential: 'sk-ant-oat01-e2e-here' },
+      data: { provider: 'claude', name, kind: 'subscription', credential: 'sk-ant-oat01-e2e-here' }, // secret-scan: allow (fake)
     });
     return r.fulfill({ json: await created.json() });
   });
@@ -1488,6 +1488,14 @@ test('screen node detail', async ({ page }, info) => {
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
   await check(page, w, info, 'node-detail');
+  // Every tab by its own URL (VM-221); the tab row marks the current one.
+  for (const tab of ['resources', 'runs', 'devices', 'settings', 'system']) {
+    await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/${tab}`);
+    await expect(
+      page.getByRole('navigation', { name: 'Node sections' }).locator('[aria-current="page"]'),
+    ).toHaveAttribute('href', new RegExp(`/${tab}$`));
+    await check(page, w, info, `node-detail-${tab}`);
+  }
 });
 
 test('settings registry: a plain-HTTP registry URL shows the insecure-registries note (VM-291)', async ({
@@ -1823,7 +1831,7 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
     await r.fulfill({ response: res, json: n });
   });
   // Protocol 27: the action is disabled with the reason.
-  await page.goto(`${base()}/nodes/${id}`);
+  await page.goto(`${base()}/nodes/${id}/system`);
   await settle(page);
   const card = page.locator('section', { hasText: 'Node image' }).filter({ hasText: 'Build node image on' });
   await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
@@ -1888,7 +1896,7 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
 test('node detail: devices — discovered list and the settings dialog (tasks 518, 521)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
-  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
+  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/devices`);
   await settle(page);
   const card = page.locator('section', { hasText: 'Devices' }).filter({ hasText: 'backup stick' });
   await expect(card.getByText('unplugged', { exact: true })).toBeVisible();
@@ -1934,7 +1942,7 @@ test('node detail: Settings — every group, a knob dialog with an error, save a
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
-  await page.goto(`${base()}/nodes/${id}`);
+  await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
   const card = page.getByTestId('node-settings').locator('..');
   const groups = card.getByRole('radiogroup', { name: 'Settings group' });
@@ -2100,7 +2108,7 @@ test('node detail: Settings → Mounts & env — empty, add dialogs with errors,
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
-  await page.goto(`${base()}/nodes/${id}`);
+  await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
   const card = page.getByTestId('node-settings').locator('..');
   await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
@@ -2159,6 +2167,51 @@ test('node detail: Settings → Mounts & env — empty, add dialogs with errors,
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: Mounts & env shows whether the node found each source (VM-226)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const long = '/mnt/nas/very-long-shared-directory-name-for-datasets/計算結果/2026-11-30/models-and-checkpoints';
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as Record<string, unknown> & { last_heartbeat?: Record<string, unknown> };
+      await r.fulfill({
+        response: res,
+        json: {
+          ...body,
+          mounts: [
+            { id: 'm1', source: '/srv/models', target: '/data/models', mode: 'ro', scope: {}, required: true },
+            { id: 'm2', source: long, target: '/data/out', mode: 'rw', scope: { modes: ['dev'] }, required: true },
+          ],
+          last_heartbeat: {
+            ...(body.last_heartbeat ?? {}),
+            mount_sources: [
+              { source: '/srv/models', present: true, problem: null },
+              { source: long, present: false, problem: `source ${long} is missing on this node` },
+            ],
+          },
+        },
+      });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  await page.goto(`${base()}/nodes/${id}/settings`);
+  await settle(page);
+  const card = page.getByTestId('node-settings').locator('..');
+  await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
+  const panel = page.getByTestId('node-mounts');
+  await panel.scrollIntoViewIfNeeded();
+  await expect(panel.locator('[data-mount="m1"]').getByText('present', { exact: true })).toBeVisible();
+  await expect(panel.locator('[data-mount="m2"]').getByText('missing', { exact: true })).toBeVisible();
+  await check(page, w, info, 'node-mounts-presence');
+  // The panel alone, readable at a glance (the full page is long).
+  await panel.screenshot({ path: join(SHOTS, info.project.name, 'node-mounts-presence-panel.png') });
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Docker table with long names (tasks 365, 390)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: (Item & { name?: string })[] }>(page, '/nodes');
@@ -2205,7 +2258,7 @@ test('node detail: Docker table with long names (tasks 365, 390)', async ({ page
       },
     }),
   );
-  await page.goto(`${base()}/nodes/${node.id}`);
+  await page.goto(`${base()}/nodes/${node.id}/system`);
   await settle(page);
   await page.getByText('syncmusic-it-c5260f0c1d2e-web-1').filter({ visible: true }).first().scrollIntoViewIfNeeded();
   // Only #main scrolls: the document never grows past the viewport (the sr-only header escaped, task 390).
@@ -3392,6 +3445,80 @@ test('provisioning: the owner answers the agent from the session page (VM-202)',
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]).toEqual({ text: 'Use Docker CE from docker.com — не из пакетов Debian, please.' });
   await expect(box).toHaveValue('');
+  expect(w.problems).toEqual([]);
+});
+
+test('provisioning: the plan approval in the inbox links its session and messages the agent (VM-205)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  const runs = await api<{ items: { id: string }[] }>(page, '/runs?limit=1');
+  const runId = runs.items[0]!.id;
+  // The seed has no plan card: an open item becomes the plan's confirmation, and the session points at it, its agent
+  // running.
+  const open = await api<{ items: { id: string }[] }>(page, '/inbox?status=open&limit=1');
+  const itemId = open.items[0]!.id;
+  await page.route(`**/api/v1/inbox/${itemId}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await r.fulfill({
+        response: res,
+        json: {
+          ...body,
+          type: 'approval',
+          gate: 'confirm',
+          project_id: null,
+          task_ids: [],
+          title: 'Approve the provisioning plan for "gpu box"',
+          context:
+            'Turn gpu-box into a node: Docker, the vibem user, the NVIDIA driver and the node service.\n\n' +
+            's1. Install Docker\n   why: Runs need a container runtime.\n   changes: docker.io',
+          options: [
+            { key: 'approve', label: 'Approve' },
+            { key: 'reject', label: 'Reject' },
+          ],
+        },
+      });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  await page.route('**/api/v1/provisions?*', async (r) => {
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { items: { id: string }[] };
+      const items = body.items.map((s) =>
+        s.id === gpu.id ? { ...s, status: 'awaiting_approval', run_id: runId, inbox_id: itemId } : s,
+      );
+      await r.fulfill({ response: res, json: { ...body, items } });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  const sent: unknown[] = [];
+  await page.route(`**/api/v1/runs/${runId}/input`, async (r) => {
+    sent.push(r.request().postDataJSON());
+    await r.fulfill({ status: 200, json: { id: runId } });
+  });
+  await page.goto(`${base()}/inbox?item=${itemId}`);
+  await settle(page);
+  const link = page.getByRole('link', { name: 'Open the session page: gpu box' });
+  await expect(link).toBeVisible();
+  const box = page.getByRole('textbox', { name: 'Message the provisioning agent' });
+  await expect(box).toBeVisible();
+  await box.fill('Use Docker CE from docker.com — не из пакетов Debian, please.');
+  await check(page, w, info, 'inbox-provision-plan');
+  await page.getByRole('button', { name: 'Send to the agent' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({ text: 'Use Docker CE from docker.com — не из пакетов Debian, please.' });
+  // One click to the session page.
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/nodes/provisions/${gpu.id}$`));
+  await expect(page.getByRole('heading', { name: 'Provisioning gpu box' })).toBeVisible();
   expect(w.problems).toEqual([]);
 });
 

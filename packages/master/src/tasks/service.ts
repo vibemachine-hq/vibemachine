@@ -23,6 +23,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
+import { pickDevices, requiredDevices } from '../nodes/devices.js';
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
@@ -32,7 +33,7 @@ import type { EventBus } from '../events/bus.js';
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
-  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config'>>;
+  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config' | 'devices' | 'nodes'>>;
 
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -244,6 +245,21 @@ export class TaskService {
     return this.select(projectId, mode, context);
   }
 
+  /** Whether a ready node has every device of `labels` usable and free for the project's runs (VM-2). */
+  private devicesAvailable(projectId: string, labels: readonly string[]): boolean {
+    const { devices, nodes } = this.repos;
+    if (!devices || !nodes) return false;
+    const active = (runId: string) => {
+      const run = this.repos.runs.get(runId);
+      return !!run && (ACTIVE_RUN as readonly string[]).includes(run.status);
+    };
+    return nodes
+      .list()
+      .some(
+        (n) => n.status === 'ready' && 'picked' in pickDevices(devices.list(n.id), labels, projectId, null, active),
+      );
+  }
+
   private select(
     projectId: string,
     mode: NextMode,
@@ -255,6 +271,13 @@ export class TaskService {
     const satisfied = new Set(mode === 'merge' ? ['done'] : ['done', 'review']);
     const depsDone = (t: Task) => t.depends_on.every((id) => satisfied.has(repos.tasks.get(id)?.status ?? ''));
     const placeable = this.opts.requirementsSatisfiable ?? (() => true);
+    // Device tasks (VM-2) wait for their device: a run gets devices only for the tasks it was started for (dispatch
+    // passes them into its container), so a run never picks one up later; anyone else (mode choice, the scheduler, the
+    // owner's `vibem next`) sees one only while a ready node can give it every device it requires.
+    const devicesReady = (t: Task) => {
+      const labels = requiredDevices(t);
+      return labels.length === 0 || (!context.runId && this.devicesAvailable(t.project_id, labels));
+    };
     let found: Task | null = null;
     // A run's own unfinished task comes first (task 301): a `--task` run, or the task it already started.
     const run = context.runId ? repos.runs.get(context.runId) : undefined;
@@ -308,6 +331,7 @@ export class TaskService {
         !claimed?.has(t.id) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0 &&
+        devicesReady(t) &&
         placeable(t, context)
       ) {
         found = t;

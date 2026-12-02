@@ -1,6 +1,6 @@
 // Node mounts on the node (task VM-135): the real-path re-check with a fake filesystem.
 import { describe, expect, it } from 'vitest';
-import { checkNodeMounts, type NodeMountFs } from './node-mounts.js';
+import { checkNodeMounts, mountSourceProblem, type NodeMountFs } from './node-mounts.js';
 
 function fakeFs(paths: Record<string, string[] | 'file'>, links: Record<string, string> = {}): NodeMountFs {
   return {
@@ -54,5 +54,15 @@ describe('checkNodeMounts', () => {
     expect((await checkNodeMounts([m('/srv', '/data/s', true)], opts)).refused).toMatch(/contains \/srv\/vibem\/node/);
     expect((await checkNodeMounts([m('/srv/vibem/node/cache', '/data/c', true)], opts)).refused).toMatch(/never/);
     expect((await checkNodeMounts([m('/srv/pihome', '/srv/vibem/node', true)], opts)).refused).toMatch(/data dir/);
+  });
+});
+
+describe('mountSourceProblem (task VM-226: heartbeat presence)', () => {
+  it('present, missing, a login dir and the data dir, by the run-start rules', async () => {
+    const fs = fakeFs({ '/srv/models': ['a.bin'], '/srv/me': ['.claude', 'code'], '/var/lib/vibem': ['accounts'] });
+    expect(await mountSourceProblem('/srv/models', { fs })).toBeNull();
+    expect(await mountSourceProblem('/srv/gone', { fs })).toBe('source /srv/gone is missing on this node');
+    expect(await mountSourceProblem('/srv/me', { fs })).toMatch(/holds \.claude/);
+    expect(await mountSourceProblem('/var/lib/vibem', { fs, dataDir: '/var/lib/vibem' })).not.toBeNull();
   });
 });

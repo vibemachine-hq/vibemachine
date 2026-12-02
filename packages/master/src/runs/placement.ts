@@ -8,7 +8,9 @@
  * node's own fields when the owner set no such label), taints (`key=value:NoSchedule` / `NoExecute` refuse unless the
  * run requires exactly `key=value`; `PreferNoSchedule` only lowers the score), disk accepting runs, the run limit
  * (`capacity.max_runs`), free RAM ≥ `capacity.min_free_ram_mb`, temperature < `capacity.max_temp_c`, not throttled
- * now, resource fit (§4.7.1), a usable account. Unknown telemetry (no heartbeat yet) does not refuse.
+ * now, resource fit (§4.7.1), a usable account. Unknown telemetry (no heartbeat yet) does not refuse. A run whose task
+ * requires devices (`requirements.devices`, VM-2) goes only to a node that has each of them usable and free, checked
+ * right after the taints; then the node's own required mounts of the run's scope that it reported missing (VM-226).
  *
  * Score (higher wins, ties by name): +10 per matching `prefer` label, +5 locality (the node ran this project recently,
  * so its mirrors and caches are warm), −3 per active run, −5 × load per core, −5 for a `PreferNoSchedule` taint.
@@ -60,6 +62,16 @@ export interface PlacementInput<A> {
   projectSlug?: string;
   /** The run has full machine access (task VM-36): only nodes with `runtime.allow_full_access` take it. */
   fullAccess?: boolean;
+  /**
+   * The devices the run's task requires (VM-2): null when the node can give them all (exposed, plugged in, allowed for
+   * the project, not locked by another run), else why not (`device "dvd": it is not plugged in`). Absent = none.
+   */
+  deviceRefusal?: (node: Node) => string | null;
+  /**
+   * The node's required mounts for this run (task VM-226): why the node cannot take it (a required mount source it
+   * reported missing in its last heartbeat), else null. Unknown presence (an older node) does not refuse.
+   */
+  mountRefusal?: (node: Node) => string | null;
 }
 
 export interface PlacementResult<A> {
@@ -160,6 +172,16 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
       refuse(
         `tainted ${untolerated.map((t) => `${t.key}${t.value !== null ? `=${t.value}` : ''}:${t.effect}`).join(', ')}`,
       );
+      continue;
+    }
+    const deviceShort = input.deviceRefusal?.(node) ?? null;
+    if (deviceShort !== null) {
+      refuse(deviceShort);
+      continue;
+    }
+    const mountShort = input.mountRefusal?.(node) ?? null;
+    if (mountShort !== null) {
+      refuse(mountShort);
       continue;
     }
     if (!node.effective_resources.disk.accepting_runs) {

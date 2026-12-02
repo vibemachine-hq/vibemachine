@@ -5,6 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { PROVISION_KEYS } from './provisions/ProvisionPages.js';
 import {
   InboxPage,
   answerDestination,
@@ -250,6 +251,44 @@ describe('re-login items (task 555)', () => {
     expect(html).toContain('>Account<');
     expect(html).toContain('Re-login');
     expect(html).toContain('Store a fresh credential for claude-main');
+  });
+
+  it('a provisioning plan approval links its session page and offers the agent message box (VM-205)', () => {
+    const plan = item({
+      id: '01JITEM0000000000000000077',
+      project_id: null,
+      type: 'approval',
+      gate: 'confirm',
+      title: 'Approve the provisioning plan for "gpu box"',
+      options: [
+        { key: 'approve', label: 'Approve' },
+        { key: 'reject', label: 'Reject' },
+      ],
+      created_by: 'run:01JRUN00000000000000000001',
+    });
+    const session = (over: object) => ({
+      id: '01JPROV0000000000000000001',
+      probe_name: 'gpu box',
+      status: 'awaiting_approval',
+      run_id: '01JRUN00000000000000000001',
+      inbox_id: plan.id,
+      ...over,
+    });
+    const at = (sessions: object[]) =>
+      render(`/inbox?item=${plan.id}`, [plan], (c) => {
+        c.setQueryData(inboxItemKey(plan.id), plan);
+        c.setQueryData(PROVISION_KEYS.sessions, sessions);
+      });
+    const html = at([session({})]);
+    expect(html).toContain('>Provisioning session<');
+    expect(html).toContain('href="/nodes/provisions/01JPROV0000000000000000001"');
+    expect(html).toContain('Open the session page: gpu box');
+    expect(html).toContain('Message the provisioning agent');
+    // Ended session: the link stays, no message box; another confirmation item: no section.
+    const ended = at([session({ status: 'done' })]);
+    expect(ended).toContain('Open the session page');
+    expect(ended).not.toContain('Message the provisioning agent');
+    expect(at([session({ inbox_id: '01JITEM0000000000000000099' })])).not.toContain('Provisioning session');
   });
 
   it('items without an account have no Account section; Codex node logins log in on their node', () => {

@@ -67,12 +67,30 @@ export async function checkNodeMounts(
 }
 
 async function mountProblem(m: NodeMounts[number], extra: readonly string[], fs: NodeMountFs): Promise<string | null> {
-  const given = nodeMountSourceProblem(m.source, extra) ?? nodeMountTargetProblem(m.target);
+  const given = nodeMountTargetProblem(m.target);
   if (given) return given;
   const target = normalMountPath(m.target)!;
   for (const d of extra) {
     if (pathWithin(target, d) || pathWithin(d, target)) return `target ${target} is the node's data dir`;
   }
+  return sourceProblem(m.source, extra, fs);
+}
+
+/**
+ * Whether a configured mount source could be mounted now (task VM-226: the heartbeat's `mount_sources`), by the same
+ * rules as at run start; null = present and allowed.
+ */
+export function mountSourceProblem(
+  source: string,
+  opts: { dataDir?: string | undefined; fs?: NodeMountFs } = {},
+): Promise<string | null> {
+  return sourceProblem(source, opts.dataDir ? [opts.dataDir] : [], opts.fs ?? nodeMountFs);
+}
+
+async function sourceProblem(source: string, extra: readonly string[], fs: NodeMountFs): Promise<string | null> {
+  const m = { source };
+  const given = nodeMountSourceProblem(m.source, extra);
+  if (given) return given;
   const real = await fs.realpath(m.source).catch(() => null);
   if (!real || !(await fs.isDirectoryOrFile(real))) return `source ${m.source} is missing on this node`;
   if (real !== normalMountPath(m.source)) {

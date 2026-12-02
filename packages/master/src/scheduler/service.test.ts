@@ -14,6 +14,7 @@ import { SecretVault } from '../secrets/vault.js';
 import { TaskService } from '../tasks/index.js';
 import { unclaimedReview } from '../tasks/test-scope.js';
 import { BudgetMonitor } from '../usage/budget.js';
+import { DeviceService, requiredDevices } from '../nodes/devices.js';
 import { UsageService } from '../usage/service.js';
 import { Scheduler, streakMs, type SchedulerOptions } from './service.js';
 
@@ -58,7 +59,7 @@ beforeEach(() => {
   mdb = memoryDb();
   const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
-  vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' });
+  vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
   const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
   accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
   connected = new Set();
@@ -313,6 +314,114 @@ describe('Scheduler (task 48)', () => {
   });
 });
 
+describe('device tasks (VM-2)', () => {
+  const ESP = {
+    kind: 'serial' as const,
+    match: { vendor: '10c4', product: 'ea60', serial: 'ESP-1' },
+    name: 'CP2102 USB UART',
+    dev_path: '/dev/ttyUSB0',
+  };
+  const deviceScheduler = () =>
+    scheduler({
+      deviceTask: (p, lane) => {
+        const next = new TaskService({ db: mdb }).next(p.id, 'dev', lane === undefined ? {} : { lane });
+        return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
+      },
+    });
+
+  it('a task waiting for a missing device starts once it is plugged in, on the node that has it', async () => {
+    node('pi', 5);
+    const x86 = node('x86', 5);
+    const devices = new DeviceService({ repos: mdb.repos, runActive: () => true });
+    // The owner set the device up while it was plugged in, then it was unplugged.
+    devices.sync(x86.id, [ESP]);
+    const esp = mdb.repos.devices.list(x86.id)[0]!;
+    mdb.repos.devices.update(esp.id, { label: 'esp32', expose: true, exclusive: true, all_projects: true });
+    devices.sync(x86.id, []);
+    const p = project('hw', { work: false });
+    const task = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'flash the board',
+      requirements: { devices: ['ESP32'] },
+    } as never);
+    const s = deviceScheduler();
+
+    // Unplugged: no work in any mode, nothing starts (and no empty dev run that could not get the device).
+    expect(new TaskService({ db: mdb }).next(p.id, 'dev').task).toBeNull();
+    expect((await s.tick()).started).toEqual([]);
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+
+    // Plugged in: the next pass starts a run for exactly that task, placed on x86.
+    devices.sync(x86.id, [ESP]);
+    const pass = await s.tick();
+    expect(pass.started).toHaveLength(1);
+    const run = mdb.repos.runs.get(pass.started[0]!.run)!;
+    expect(run.task_ids).toEqual([task.id]);
+    expect(run.node_id).toBe(x86.id);
+    expect(run.mode).toBe('dev');
+  });
+
+  it('runs skip device tasks; placement refuses nodes without the device or with it locked', async () => {
+    node('pi', 5);
+    const x86 = node('x86', 5);
+    const devices = new DeviceService({
+      repos: mdb.repos,
+      runActive: (id) => mdb.repos.runs.get(id)?.ended_at == null,
+    });
+    devices.sync(x86.id, [ESP]);
+    const esp = mdb.repos.devices.list(x86.id)[0]!;
+    mdb.repos.devices.update(esp.id, { label: 'esp32', expose: true, exclusive: true, all_projects: true });
+    const p = project('hw', { work: false });
+    const hw = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'flash the board',
+      priority: 0,
+      requirements: { devices: ['esp32'] },
+    } as never);
+    const plain = mdb.repos.tasks.create({ project_id: p.id, title: 'docs', priority: 3 } as never);
+    const tasks = new TaskService({ db: mdb });
+    // The owner (no run) sees the device task first; a run started without it gets the plain task instead.
+    expect(tasks.next(p.id, 'dev').task?.id).toBe(hw.id);
+    const other = await runs.start(p, { node: 'pi' }, 'owner');
+    expect(tasks.next(p.id, 'dev', { runId: other.id }).task?.id).toBe(plain.id);
+    // Forced on the node without the device: refused with the reason.
+    await expect(runs.start(p, { task: hw.key, node: 'pi' }, 'owner')).rejects.toMatchObject({
+      details: { reason: 'no_placement', nodes: ['pi: device "esp32": no device has that label'] },
+    });
+    // Without a node: placed on x86; dispatch locks the device, so a second one waits.
+    const first = await runs.start(p, { task: hw.key }, 'owner');
+    expect(first.node_id).toBe(x86.id);
+    expect(tasks.next(p.id, 'dev', { runId: first.id }).task?.id).toBe(hw.id);
+    devices.acquire(first.id, x86.id, ['esp32'], p.id);
+    await expect(runs.start(p, { task: hw.key }, 'owner')).rejects.toMatchObject({
+      details: {
+        nodes: [`pi: device "esp32": no device has that label`, `x86: device "esp32": it is in use by run ${first.id}`],
+      },
+    });
+    expect(tasks.next(p.id, 'dev').task?.id).toBe(plain.id);
+  });
+
+  it('device events trigger a pass', async () => {
+    let calls = 0;
+    const s = scheduler({
+      runs: { start: async () => (calls++, Promise.reject(new Error('no'))) },
+      tickMs: 3_600_000,
+      eventDelayMs: 5,
+      minGapMs: 0,
+    });
+    node('pi', 5);
+    project('p');
+    s.start();
+    await new Promise((r) => setTimeout(r, 50));
+    const before = calls;
+    s.onEvent({ type: 'device.connected' } as never); // published by DeviceService, outside the typed union
+    const end = Date.now() + 2000;
+    while (calls === before && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    s.stop();
+    expect(calls).toBeGreaterThan(before);
+  });
+});
+
 describe('streakMs', () => {
   const at = (h: number) => new Date(Date.UTC(2026, 10, 26, 12) + h * HOUR).toISOString();
   const T = Date.UTC(2026, 10, 26, 12);
@@ -563,6 +672,66 @@ describe('stuck placement (task VM-117)', () => {
     now += 60 * 60_000;
     await s.tick();
     expect(raised).toHaveLength(1);
+  });
+});
+
+describe('node mount sources in placement (VM-226)', () => {
+  const DATA = { id: 'm1', source: '/srv/datasets', target: '/data', mode: 'ro' as const, scope: {}, required: true };
+  const report = (nodeId: string, present: boolean) =>
+    mdb.repos.nodes.update(nodeId, {
+      last_heartbeat: {
+        at: new Date(now).toISOString(),
+        mount_sources: [
+          { source: DATA.source, present, problem: present ? null : `source ${DATA.source} is missing on this node` },
+        ],
+      },
+    } as never);
+
+  it('a node that reported a required mount missing is skipped; the run goes to the other node', async () => {
+    const a = node('a-box', 5);
+    const b = node('b-box', 5);
+    mdb.repos.nodes.update(a.id, { mounts: [DATA] } as never);
+    report(a.id, false);
+    const p = project('hw');
+    // a-box would win by name; its missing mount sends the run to b-box.
+    const run = await runs.start(p, {}, 'owner');
+    expect(run.node_id).toBe(b.id);
+    // Present again: a-box takes runs again (it sorts first).
+    report(a.id, true);
+    expect((await runs.start(p, { node: 'a-box' }, 'owner')).node_id).toBe(a.id);
+    // A mount scoped to another project does not concern this one.
+    mdb.repos.nodes.update(a.id, { mounts: [{ ...DATA, scope: { projects: ['other'] } }] } as never);
+    report(a.id, false);
+    expect((await runs.start(p, { node: 'a-box' }, 'owner')).node_id).toBe(a.id);
+    // An older node that never reported is not refused.
+    mdb.repos.nodes.update(b.id, { mounts: [DATA], last_heartbeat: { at: new Date(now).toISOString() } } as never);
+    expect((await runs.start(p, { node: 'b-box' }, 'owner')).node_id).toBe(b.id);
+  });
+
+  it('no node has it: nothing starts, the reason names the mount; one health item, resolved once the path is back', async () => {
+    const a = node('a-box', 5);
+    mdb.repos.nodes.update(a.id, { mounts: [DATA] } as never);
+    report(a.id, false);
+    project('hw');
+    const raised: string[] = [];
+    const resolved: string[] = [];
+    const s = scheduler({
+      stuck: { raise: (_p, reason) => raised.push(reason), resolve: (p) => resolved.push(p.slug) },
+    });
+    const pass = await s.tick();
+    expect(pass.started).toEqual([]);
+    expect(pass.refused[0]!.reason).toMatch(
+      /a-box: required mount \/srv\/datasets missing \(source \/srv\/datasets is missing on this node\)/,
+    );
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+    now += 11 * 60_000;
+    await s.tick();
+    expect(raised).toHaveLength(1);
+    expect(raised[0]).toMatch(/required mount \/srv\/datasets/);
+    // The node reports the path: the next pass starts the run and resolves the item.
+    report(a.id, true);
+    expect((await s.tick()).started).toHaveLength(1);
+    expect(resolved).toEqual(['hw']);
   });
 });
 

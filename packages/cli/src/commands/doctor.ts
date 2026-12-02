@@ -103,7 +103,7 @@ function targetOf(ctx: Context): { node?: string; probe?: string } {
   return { ...(node ? { node } : {}), ...(probe ? { probe } : {}) };
 }
 
-function execLines(r: ProbeExecResult): string[] {
+export function execLines(r: ProbeExecResult): string[] {
   const out = [r.stdout.trimEnd(), r.stderr.trimEnd() ? `stderr:\n${r.stderr.trimEnd()}` : ''].filter(Boolean);
   const status = r.error ?? (r.timed_out ? 'timed out' : `exit ${r.exit_code ?? r.signal}`);
   return [...out, `(${status}${r.truncated ? ', output truncated' : ''})`];

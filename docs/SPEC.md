@@ -675,8 +675,18 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   sources inside its own container, so it must see them at the same path (like its data dir: add the volume to the
   node service).
 - Built-in mounts the node always adds (`/vibem/tools` ro, `/vibem/cache` rw) are listed read-only, not editable.
-- Limitation: the master cannot see node paths, so a missing required source is found when the run starts on the node,
-  not at placement; workspace terminals do not get node mounts yet (follow-up task).
+- **Presence at placement** (task VM-226): the master names the node's configured sources in `mounts.watch` (after
+  `welcome` when it has mounts, and on every add/remove; protocol ≥ 32) and the node reports them in every heartbeat as
+  `mount_sources [{source, present, problem}]`, checked by the run-start rules (exists, a dir or file, not a login or
+  its data dir). Placement refuses a node whose **required** mount of the run's scope it reported missing
+  (`<node>: required mount <source> missing (<problem>)`, after the devices filter); a node that never reported
+  (older) is not refused. When no node can take the run, the scheduler records the reason and — owner-fixable — raises
+  the project's "Runs cannot start" health item after 10 min, resolved by the next run that starts (once a node reports
+  the path). A run a node still refuses at start (the path vanished after its heartbeat) ends `failed` without
+  counting a task attempt (`placement refused on this node: …` is not the task's fault); its task goes back to `ready`.
+  The node page (Mounts & env) and `vibem node show` / `vibem node mount ls` show each mount as present / missing (with
+  the reason) / unknown.
+- Limitation: workspace terminals do not get node mounts yet (follow-up task).
 
 ### 4.8 Device (node resource)
 `id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),
@@ -707,9 +717,15 @@ Assignment to runs, shared GPUs and VRAM monitoring: VM-190, VM-191.
 node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
 — `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive
 devices are locked for the run (`lock_run_id`) until `run.exit` (an ended run's lock is stale and taken over); a held
-lock → `device_locked`, same way (placement that waits instead: task 93). Devices come from the run's *assigned* tasks:
-a scheduler dev run without task ids gets none, and an agent that claims a device task later (`vibem task next`) works
-without it — keeping such tasks for runs on a node with the device is task 93. The node passes them as Docker `Devices` at the same path:
+lock → `device_locked`, same way. Devices come from the run's *assigned* tasks, so device tasks wait for their device
+(task VM-2): placement takes a node only when it can give every required device (exposed, allowed, plugged in, not
+locked by an active run; else the node's line is `device "<label>": <why>` in `no_placement`); `tasks/next` for a run
+skips device tasks it was not started for (its container would lack the device), and for anyone else (mode choice,
+the scheduler, the owner's `vibem next`) a device task counts only while a `ready` node can give it its devices; when
+the next dev task of a stream requires devices the scheduler starts that stream's run for it (`{task}`), so it lands
+on the node with the device. `device.connected`/`device.updated` trigger a scheduler pass: plugging the device in
+starts the waiting task. Projects request devices through their tasks (`requirements.devices`; no project-wide device
+key). The node passes them as Docker `Devices` at the same path:
 `readonly` → device cgroup read-only (writes fail with EPERM), `none`/`no-format` → read-write without mknod. The
 device node keeps the host's owner and mode (`root:kvm 0660`, `root:disk`, `root:dialout`), so the run user gets the
 device's host group as a supplementary group (`GroupAdd`; the node, which sees only sysfs, looks the gid up once per 5
@@ -1209,7 +1225,8 @@ present + exposed + unlocked, provider CLI + an eligible account available, free
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
 run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
-Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above except devices (task 93), in that
+Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above (devices since task VM-2, right
+after the taints, from the run's task's `requirements.devices`), in that
 order with the first failing one as the node's reason; `require` = config
 `placement.<mode>.require` plus the task's `requirements.labels` (task wins per key), and `arch`/`name` match the
 node's own fields unless the owner set such a label; a `NoSchedule`/`NoExecute` taint `key[=value]` refuses runs that
@@ -2971,8 +2988,20 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   reboot_required, error?}`. The master keeps one `health` item per node (`node-updates:<id>`) open while OS updates,
   a reboot or an agent older than the master are due (title and text follow later checks without a new notification;
   how to apply, the `node-recipe-<node>` runbook) and resolves it when nothing is due; node setting
-  `maintenance.update_check: false` turns it off. Applying updates stays with the owner; the global controller applying
-  them with the owner's approval is a follow-up.
+  `maintenance.update_check: false` turns it off.
+  *Apply (task VM-196, owner decision 2026-11-30 addition):* the global controller drafts an update plan from the
+  report — `POST /nodes/:id/update {reason, downtime, steps[{title, command, timeout_s}], drain_wait_s}` (`vibem node
+  update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows
+  the commands and the downtime; the step rule of fix plans: a remote-access, disk or kernel/bootloader step is a plan
+  of its own). Root comes only from a provisioning probe on the machine, which the owner starts with the bootstrap
+  line (409 `no_probe` says so); VibeMachine installs no standing root helper. The node is cordoned while the plan runs
+  (no new runs); with runs active the call waits up to `drain_wait_s` (≤ 1800) for them, else 409 `runs_active`
+  (status restored, the approval stays usable). The steps run in a probe session of their own, stopping at the first
+  failure; then the node's read-only update script is re-run through the probe (`updates_after`), the probe uninstalls
+  itself and its record is deleted (its secret stops working) whatever happened, and the node gets its status back.
+  Each command, its exit and the end of its output are node activity (`node.update.step`, `node.update.cordoned`,
+  `node.update.uncordoned`, `node.update.finished` with `node_id`; redacted by the event bus). The node's own check
+  reports the new state at its next run (≤ 6 h); the health item follows it.
   *After the join (task 511):* when the agent finishes `done` and the node joined, the master runs the node smoke test
   (node `ready` with the machine's arch; a throwaway container on the machine's Docker via the probe; GPU and KVM when
   the inventory has them — no provider call), saves the steps' successful scripts as the runbook `node-recipe-<node>`

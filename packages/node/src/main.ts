@@ -1,3 +1,4 @@
+import { mountSourceProblem } from './node-mounts.js';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -280,6 +281,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       hello: () =>
         nodeHello({ active_runs: caps.runs.activeRuns() }, caps.deployTargets.names(), caps.deployTargets.refused()),
       heartbeat: () => metrics.collect(),
+      // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
+      mountCheck: (source) => mountSourceProblem(source, { dataDir: dataDir.root }),
       onAccountsChanged: () => metrics.invalidateAccounts(),
       spool: new TranscriptSpool(nodeSpoolDir(io.env)),
       // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with

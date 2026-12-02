@@ -6,6 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  nodeMountPresence,
   NODE_BUILTIN_MOUNTS,
   NODE_RUN_MODES,
   nodeEnvNameProblem,
@@ -75,7 +76,8 @@ export function NodeMountsPanel({ node: n }: { node: Node }) {
         </div>
         <p className="px-4 pt-1 text-[12px] text-tx2">
           Host paths of this node in runs of their scope. Read-only unless rw; logins, system trees and the Docker
-          socket are never mounted. A required path missing on the node fails the run with the reason.
+          socket are never mounted. The node reports whether it finds each path; runs of the scope skip this node while
+          a required one is missing.
         </p>
         <ul className="mt-1.5 divide-y divide-bd">
           {NODE_BUILTIN_MOUNTS.map((m) => (
@@ -103,6 +105,7 @@ export function NodeMountsPanel({ node: n }: { node: Node }) {
                   <code className="text-[13px] break-all text-tx">{m.target}</code>
                   <Pill tone={m.mode === 'rw' ? 'yellow' : 'gray'}>{m.mode}</Pill>
                   {m.required ? <Pill tone="blue">required</Pill> : null}
+                  <PresencePill node={n} source={m.source} />
                 </div>
                 <p className="mt-0.5 text-[12px] break-words text-tx3">
                   {[m.id, nodeScopeLabel(m.scope), m.required ? null : 'skipped when missing', m.description]
@@ -468,5 +471,18 @@ function EnvDialog({
         <button type="submit" hidden />
       </form>
     </Dialog>
+  );
+}
+
+/** Whether the node found the source at its last heartbeat (task VM-226); nothing while unknown. */
+function PresencePill({ node, source }: { node: Node; source: string }) {
+  const p = nodeMountPresence(node.last_heartbeat, source);
+  if (p.state === 'unknown') return null;
+  return p.state === 'present' ? (
+    <Pill tone="green">present</Pill>
+  ) : (
+    <span title={p.problem ?? undefined}>
+      <Pill tone="red">missing</Pill>
+    </span>
   );
 }

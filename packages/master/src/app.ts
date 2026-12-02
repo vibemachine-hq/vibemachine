@@ -57,7 +57,7 @@ import Fastify, {
 import { randomBytes } from 'node:crypto';
 import { registerActivityRoutes } from './api/activity.js';
 import { registerHistoryRoutes } from './api/history.js';
-import { registerDiagnosticsRoutes, registerDoctorRoutes } from './api/doctor.js';
+import { registerDiagnosticsRoutes, registerDoctorRoutes, registerNodeUpdateRoute } from './api/doctor.js';
 import {
   automationFailures,
   environmentHealthFacts,
@@ -240,7 +240,8 @@ import {
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
-import { DeviceService } from './nodes/devices.js';
+import { DeviceService, requiredDevices } from './nodes/devices.js';
+import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
@@ -1597,6 +1598,11 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // Device tasks (VM-2) get a run of their own on a node with their devices.
+      deviceTask: (project, lane) => {
+        const next = new TaskService({ db, laneScope }).next(project.id, 'dev', lane === undefined ? {} : { lane });
+        return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
+      },
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
       // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait.
@@ -1632,9 +1638,11 @@ export async function buildApp({
               '',
               /per-run max/.test(reason)
                 ? "Fix: lower the project's run limits (Settings → Resources: `resources.limits.*`) to fit a node's per-run max, or raise the node's resources."
-                : /account/.test(reason)
-                  ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
-                  : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
+                : /required mount/.test(reason)
+                  ? 'Fix: create the missing path on the node (the nodes above name it), or make the mount optional / remove it (node page → Mounts & env). The node reports the path with its next heartbeat; runs then start.'
+                  : /account/.test(reason)
+                    ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
+                    : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
               '',
               'This item resolves itself when a run of the project starts.',
             ].join('\n'),
@@ -2941,6 +2949,23 @@ export async function buildApp({
             ...(globalController ? { say: (text: string, actor: string) => globalController.say(text, actor) } : {}),
           }),
         );
+        // Node updates on the owner's approval (task VM-196): root only through a probe, removed afterwards.
+        if (probes) {
+          registerNodeUpdateRoute(
+            api,
+            { repos: db.repos },
+            new NodeUpdatePlans({
+              probes,
+              nodes: db.repos.nodes,
+              activeRuns: (nodeId) =>
+                (['queued', 'starting', 'running', 'idle'] as const).flatMap((status) =>
+                  db.repos.runs.list({ node_id: nodeId, status }),
+                ),
+              ...(bus ? { publish: (event) => bus.publish(event) } : {}),
+              now,
+            }),
+          );
+        }
       }
       if (db) {
         // Task 530: the Settings switch's effective state and why each project runs or waits.
