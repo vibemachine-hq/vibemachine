@@ -78,4 +78,17 @@ describe('registry test on the node (task VM-206)', () => {
     expect(http.verdict).toBe('insecure_registry');
     expect(http.steps.map((s) => s.status)).toEqual(['failed', 'skipped', 'skipped']);
   });
+
+  it("a login refused for the master's CA names the certs.d file to create (VM-451)", async () => {
+    const res = await runRegistryTest(
+      { ...input, registry: '10.0.1.5:3100', image: '10.0.1.5:3100/vibemachine/vibem-registry-test:latest' },
+      fakeDocker({
+        login: {
+          code: 1,
+          out: 'Error response from daemon: Get "https://10.0.1.5:3100/v2/": tls: failed to verify certificate: x509: certificate signed by unknown authority',
+        },
+      }).docker,
+    );
+    expect(res.steps[0]!.error).toMatch(/x509: .* \/etc\/docker\/certs\.d\/10\.0\.1\.5:3100\/ca\.crt/);
+  });
 });

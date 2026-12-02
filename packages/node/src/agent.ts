@@ -719,13 +719,18 @@ export class NodeAgent {
     }
     if (msg.type === 'registry.test') {
       const test = this.opts.registryTest;
-      const { type: _t, request_id: _r, ...input } = msg;
-      void this.command(ws, msg.request_id, test && (() => test(input)), 'this node cannot test registries');
+      const { type: _t, request_id: _r, registry_ca_host: caHost, ...input } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        test && (() => this.trustFirst(caHost).then(() => test(input))),
+        'this node cannot test registries',
+      );
       return;
     }
     if (msg.type === 'image.build') {
       const build = this.opts.imageBuild;
-      const { type: _t, request_id: requestId, ...input } = msg;
+      const { type: _t, request_id: requestId, registry_ca_host: caHost, ...input } = msg;
       const abort = new AbortController();
       const ctx: ImageBuildContext = {
         signal: abort.signal,
@@ -746,7 +751,11 @@ export class NodeAgent {
       void this.command(
         ws,
         requestId,
-        build && (() => build(input, ctx).finally(() => this.imageBuilds.delete(requestId))),
+        build &&
+          (() =>
+            this.trustFirst(caHost, (line) => ctx.progress(null, [line]))
+              .then(() => build(input, ctx))
+              .finally(() => this.imageBuilds.delete(requestId))),
         'this node cannot build images',
       );
       return;
@@ -832,6 +841,22 @@ export class NodeAgent {
         .catch((err: Error) =>
           this.opts.log?.(`registry ${host}: could not install the master's CA into Docker's certs.d: ${err.message}`),
         );
+    }
+  }
+
+  /**
+   * Makes Docker trust the master's CA for its built-in registry before a registry operation (VM-451). A failure is
+   * logged (and shown as a progress line) but does not stop the operation: the CA may be there by hand, and a login
+   * that fails on the certificate names the file to create.
+   */
+  private async trustFirst(host: string | undefined, line?: (text: string) => void): Promise<void> {
+    if (!host || !this.opts.trustRegistry) return;
+    try {
+      await this.opts.trustRegistry(host);
+    } catch (err) {
+      const text = `registry ${host}: could not install the master's CA into Docker's certs.d: ${(err as Error).message}`;
+      this.opts.log?.(text);
+      line?.(text);
     }
   }
 

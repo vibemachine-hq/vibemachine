@@ -216,6 +216,8 @@ describe('node image build (task VM-277)', () => {
     const login = await run(fakeDocker({ fail: { login: `unauthorized: bad password ${PASSWORD}` } }));
     expect(login?.code).toBe('login_failed');
     expect(login!.message).not.toContain(PASSWORD);
+    const x509 = await run(fakeDocker({ fail: { login: 'x509: certificate signed by unknown authority' } }));
+    expect(x509!.message).toMatch(/certs\.d\/gitea\.example\.com\/ca\.crt/);
     expect((await run(fakeDocker({ fail: { push: 'denied: no write access' } })))?.code).toBe('push_failed');
   });
 

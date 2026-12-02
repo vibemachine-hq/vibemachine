@@ -10,7 +10,8 @@ import { registryTrust } from './registry-trust.js';
 import { HostSetups } from './host/setup.js';
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
+import { existsSync } from 'node:fs';
 import { startHostPty } from './host-pty.js';
 import { TerminalManager } from './terminals.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
@@ -196,6 +197,8 @@ export interface NodeCapabilitiesInput {
   log?: (msg: string) => void;
   /** The master's CA the node pinned: with it the node trusts the master's built-in registry (task VM-292). */
   masterCa?: string;
+  /** The node's own container (hostname inside Docker), null for a native install; detected when omitted. */
+  selfContainer?: string | null;
 }
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
@@ -435,6 +438,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
             engine: engine(60_000),
             ca: input.masterCa,
             image: runImage,
+            // The node's own image runs the helper: a fresh machine has no run image yet (VM-451).
+            selfContainer: input.selfContainer !== undefined ? input.selfContainer : ownContainer(),
             ...(input.log ? { log: input.log } : {}),
           }),
         }
@@ -556,4 +561,9 @@ async function gitMerge(workspace: WorkspaceManager, msg: NodeGitMergeMessage): 
     ...(credentials ? { credentials } : {}),
     ...(msg.ssh ? { ssh: { key: msg.ssh.key, knownHosts: msg.ssh.known_hosts } } : {}),
   });
+}
+
+/** The container this node runs in (its hostname is the container id inside Docker), null outside one. */
+function ownContainer(): string | null {
+  return existsSync('/.dockerenv') || existsSync('/run/.containerenv') ? hostname() : null;
 }

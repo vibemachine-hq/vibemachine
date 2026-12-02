@@ -3307,9 +3307,13 @@ Packages, `external` = any OCI registry) or opt out (`none`).
 - **Nodes trust it** (task VM-292): `welcome` carries `registry_ca_host` (the built-in registry's `host:port`, only
   while it is the platform registry; older nodes ignore it). A node that pinned the master's CA (every `https://` join,
   and the master's own local node) then writes that CA to the host Docker's `/etc/docker/certs.d/<host:port>/ca.crt`
-  through a short helper container (the run image, root inside, no network, 32 MB, the directory bind-mounted,
-  removed afterwards; unchanged content is left alone), once per host per node process. A failure is logged; registry
-  operations then fail with the daemon's x509 error, as before.
+  through a short helper container (the node's own image — the container it runs in, by image id; the run image only
+  for a native install, VM-451: a fresh machine has no run image —, root inside, no network, 32 MB, the directory
+  bind-mounted, removed afterwards; unchanged content is left alone), once per host per node process. `image.build`
+  and `registry.test` that target the built-in registry carry the same `registry_ca_host` (VM-451; older nodes ignore
+  it), so a node that connected before the setting named the registry installs the CA right before it logs in. A
+  failed install is logged and shown as a build progress line; a login that then fails on the certificate (x509) says
+  which file to create (`/etc/docker/certs.d/<host:port>/ca.crt`, CA from `GET /bootstrap/ca.pem`).
 - **Node image without a node of that architecture** (task VM-292): the image of an architecture no joined node has
   (typically the first amd64 machine joining an arm64 master) comes from an owner-run line: `POST
   /registry/node-image-bootstrap` (owner; `vibem node image build-line`) answers `curl -fsSL

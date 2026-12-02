@@ -13,6 +13,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { NodeImageBuildMessage, NodeImageBuildResult } from '@vibem/shared';
+import { untrustedHint } from './registry-trust.js';
 
 export type ImageBuildInput = Omit<NodeImageBuildMessage, 'type' | 'request_id'>;
 
@@ -271,7 +272,11 @@ export async function runImageBuild(
       });
       check();
       if (login.code !== 0) {
-        throw new ImageBuildError('login_failed', `docker login ${input.registry} failed: ${scrub(login.out, pw)}`);
+        const out = scrub(login.out, pw);
+        throw new ImageBuildError(
+          'login_failed',
+          `docker login ${input.registry} failed: ${out}${untrustedHint(out, input.registry)}`,
+        );
       }
       loggedIn = true;
     }

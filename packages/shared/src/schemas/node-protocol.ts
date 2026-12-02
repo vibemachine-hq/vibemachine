@@ -297,6 +297,11 @@ export const NodeRegistryTestMessage = z.object({
   image: z.string().min(1).max(500),
   username: z.string().min(1).max(200),
   password: z.string().min(1).max(10_000),
+  /**
+   * The built-in registry's `host:port` (VM-451): the node makes its Docker trust the master's CA for it first, like
+   * `welcome.registry_ca_host` — for nodes that connected before the registry setting named it. Absent otherwise.
+   */
+  registry_ca_host: z.string().min(1).max(300).optional(),
 });
 export type NodeRegistryTestMessage = z.infer<typeof NodeRegistryTestMessage>;
 
@@ -333,6 +338,11 @@ export const NodeImageBuildMessage = z.object({
    * `images/vibemachine-run` (label `vibem.run-image`); `image`/`version` name it either way.
    */
   target: z.enum(['node', 'run']).optional(),
+  /**
+   * The built-in registry's `host:port` (VM-451): the node makes its Docker trust the master's CA for it first, like
+   * `welcome.registry_ca_host` — for nodes that connected before the registry setting named it. Absent otherwise.
+   */
+  registry_ca_host: z.string().min(1).max(300).optional(),
 });
 export type NodeImageBuildMessage = z.infer<typeof NodeImageBuildMessage>;
 

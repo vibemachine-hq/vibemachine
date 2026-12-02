@@ -14,6 +14,7 @@ import type {
   RegistryTestStepResult,
   RegistryTestVerdict,
 } from '@vibem/shared';
+import { untrustedHint } from './registry-trust.js';
 
 export type RegistryTestInput = Omit<NodeRegistryTestMessage, 'type' | 'request_id'>;
 
@@ -63,7 +64,7 @@ export async function runRegistryTest(
       stdin: `${input.password}\n`,
     });
     if (login.code !== 0) {
-      const error = clean(login.out, input.password);
+      const error = clean(login.out, input.password) + untrustedHint(login.out, input.registry);
       steps.push({ step: 'login', status: 'failed', ms: login.ms, error });
       skip('push', 'pull');
       return { verdict: UNREACHABLE.test(error) && !DENIED.test(error) ? unreachable(error) : 'login_failed', steps };

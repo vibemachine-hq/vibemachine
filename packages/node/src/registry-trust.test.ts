@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { registryTrust, type TrustEngine } from './registry-trust.js';
+import { registryTrust, untrustedHint, type TrustEngine } from './registry-trust.js';
 
-function fakeEngine(exit = 0) {
+function fakeEngine(exit = 0, self: { Image?: string } | null = null) {
   const calls: { method: string; path: string; body?: unknown }[] = [];
   const engine: TrustEngine = {
     json: <T>(method: string, path: string, body?: unknown) => {
       calls.push({ method, path, body });
+      if (path.startsWith('/containers/') && path.endsWith('/json')) {
+        return self ? Promise.resolve(self as T) : Promise.reject(new Error('404 no such container'));
+      }
       if (path === '/containers/create') return Promise.resolve({ Id: 'c1' } as T);
       if (path.endsWith('/wait')) return Promise.resolve({ StatusCode: exit } as T);
       return Promise.resolve(undefined as T);
@@ -51,6 +54,35 @@ describe('registryTrust (VM-292)', () => {
     const trust = registryTrust({ engine, ca: 'pem', image: 'img' });
     await expect(trust('../etc')).rejects.toThrow(/not a registry host/);
     await expect(trust('a/b:1')).rejects.toThrow(/not a registry host/);
-    await expect(trust('vm.example.com:3100')).rejects.toThrow(/exited with 1/);
+    await expect(trust('vm.example.com:3100')).rejects.toThrow(
+      /exited with 1; save the master's CA as \/etc\/docker\/certs\.d\/vm\.example\.com:3100\/ca\.crt by hand/,
+    );
+  });
+
+  it("runs the helper from the node's own image (VM-451): a fresh machine has no run image", async () => {
+    const { engine, calls } = fakeEngine(0, { Image: 'sha256:abc' });
+    const trust = registryTrust({ engine, ca: 'pem', image: 'vibemachine-run:latest', selfContainer: 'f00d' });
+    await trust('10.0.1.5:3100');
+    expect(calls[0]).toMatchObject({ method: 'GET', path: '/containers/f00d/json' });
+    expect((calls[1]!.body as { Image: string }).Image).toBe('sha256:abc');
+  });
+
+  it('falls back to the configured image when its own container cannot be read, or outside a container', async () => {
+    for (const selfContainer of ['gone', null]) {
+      const { engine, calls } = fakeEngine();
+      await registryTrust({ engine, ca: 'pem', image: 'vibemachine-run:latest', selfContainer })('10.0.1.5:3100');
+      const create = calls.find((c) => c.path === '/containers/create')!;
+      expect((create.body as { Image: string }).Image).toBe('vibemachine-run:latest');
+    }
+  });
+});
+
+describe('untrustedHint (VM-451)', () => {
+  it('names the certs.d file for certificate errors only', () => {
+    const out =
+      'Error response from daemon: Get "https://10.0.1.5:3100/v2/": tls: failed to verify certificate: ' +
+      'x509: certificate signed by unknown authority';
+    expect(untrustedHint(out, '10.0.1.5:3100')).toMatch(/\/etc\/docker\/certs\.d\/10\.0\.1\.5:3100\/ca\.crt/);
+    expect(untrustedHint('unauthorized: authentication required', '10.0.1.5:3100')).toBe('');
   });
 });

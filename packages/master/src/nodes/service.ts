@@ -345,6 +345,15 @@ export class NodeService {
     }
   }
 
+  /**
+   * `registry_ca_host` for a registry operation (VM-451): set when it targets the built-in registry, so a node that
+   * connected before the setting named it trusts the master's CA before it logs in.
+   */
+  private registryCaFor(registry: string): { registry_ca_host?: string } {
+    const ca = this.registryCa();
+    return ca.registry_ca_host?.toLowerCase() === registry.toLowerCase() ? ca : {};
+  }
+
   private get heartbeatMs(): number {
     return this.opts.heartbeatIntervalMs ?? NODE_HEARTBEAT_INTERVAL_MS;
   }
@@ -422,7 +431,7 @@ export class NodeService {
       REGISTRY_TEST_PROTOCOL,
       'registry test',
       REGISTRY_TEST_TIMEOUT_MS,
-      (request_id) => ({ type: 'registry.test', request_id, ...input }),
+      (request_id) => ({ type: 'registry.test', request_id, ...input, ...this.registryCaFor(input.registry) }),
     );
     if (!res.ok && res.error?.code === 'unsupported') {
       throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
@@ -491,7 +500,7 @@ export class NodeService {
         IMAGE_BUILD_TIMEOUT_MS,
         (request_id) => {
           requestId = request_id;
-          return { type: 'image.build', request_id, ...input };
+          return { type: 'image.build', request_id, ...input, ...this.registryCaFor(input.registry) };
         },
         opts.onProgress,
       );

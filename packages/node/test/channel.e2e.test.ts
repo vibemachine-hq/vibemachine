@@ -690,4 +690,100 @@ describe('built-in registry trust (task VM-292)', () => {
     // The default registry host: the first public host on the master's port.
     expect(trusted).toEqual([`vm.example.com:${loadEnv({ VIBEM_ROLE: 'master' }).port}`]);
   });
+
+  it('registry.test and image.build name the built-in registry: the node trusts the CA first (VM-451)', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { NodeTls } = await import('../../master/src/tls/node-tls.js');
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-trust-'));
+    const db = memoryDb();
+    const tokens = new TokenService({ repos: db.repos });
+    const app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_PUBLIC_HOSTS: 'vm.example.com' }),
+      logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+      db,
+      tokens,
+      git: new FakeGitProvider(),
+      nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
+    });
+    const port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
+    await app.listen({ port, host: '127.0.0.1' });
+    lastPort = port;
+    cleanups.push(async () => {
+      await app.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const url = `http://127.0.0.1:${port}`;
+    const joined = await joinMaster({
+      master: url,
+      joinToken: tokens.create({ scope: 'join' }).secret,
+      name: 'amd',
+      hello: nodeHello({ arch: 'amd64' }),
+    });
+    const host = `vm.example.com:${loadEnv({ VIBEM_ROLE: 'master' }).port}`;
+    const events: string[] = [];
+    const agent = new NodeAgent({
+      master: url,
+      token: joined.token,
+      hello: () => nodeHello({ arch: 'amd64' }),
+      heartbeat: () => ({ cpu: 1, load: [0, 0, 0], ram: { total_mb: 1, free_mb: 1 }, running_runs: [] }),
+      trustRegistry: (h) => {
+        events.push(`trust ${h}`);
+        // A failing install does not stop the operation; it shows as a progress line.
+        return events.length > 3 ? Promise.reject(new Error('no helper image')) : Promise.resolve();
+      },
+      registryTest: (input) => {
+        events.push(`test ${input.registry} ${'registry_ca_host' in input}`);
+        return Promise.resolve({ verdict: 'ok', steps: [] });
+      },
+      imageBuild: (input) => {
+        events.push(`build ${input.registry} ${'registry_ca_host' in input}`);
+        return Promise.resolve({
+          image: `${input.image}:${input.version}-amd64`,
+          arch: 'amd64',
+          pushed: false,
+          digest: null,
+          manifest: { status: 'not_requested', image: null, reason: null },
+          build_ms: 1,
+          push_ms: null,
+        });
+      },
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    await until(() => events.length > 0);
+    expect(events).toEqual([`trust ${host}`]);
+    const nodes = app.nodes!;
+    const nodeId = joined.node.id;
+    const test = { image: 'x/y:1', username: 'u', password: 'p' };
+    await nodes.registryTest(nodeId, { ...test, registry: host });
+    // Another registry: nothing to trust.
+    await nodes.registryTest(nodeId, { ...test, registry: 'registry.example.com' });
+    const lines: string[] = [];
+    await nodes.imageBuild(
+      nodeId,
+      {
+        image: `${host}/vibemachine/vibemachine`,
+        version: '1.0.0',
+        commit: '',
+        push: false,
+        registry: host,
+        username: null,
+        password: null,
+        manifest_arches: null,
+      },
+      { onProgress: (_p, l) => lines.push(...l) },
+    );
+    expect(events).toEqual([
+      `trust ${host}`,
+      `trust ${host}`,
+      `test ${host} false`,
+      'test registry.example.com false',
+      `trust ${host}`,
+      `build ${host} false`,
+    ]);
+    expect(lines.join('\n')).toMatch(/could not install the master's CA .*no helper image/);
+  });
 });
