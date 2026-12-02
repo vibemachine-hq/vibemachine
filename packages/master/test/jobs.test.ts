@@ -112,6 +112,20 @@ describe('/jobs', () => {
   const projectJob = () =>
     app.jobs!.enqueue({ kind: 'slow', scope: 'project', project_id: project.id, created_by: 'owner' }).job;
 
+  it('filters by dotted kinds with the kind shorthand (VM-284)', async () => {
+    const build = app.jobs!.enqueue({ kind: 'node.image_build', scope: 'global', created_by: 'owner' }).job;
+    const prune = app.jobs!.enqueue({ kind: 'docker.prune', scope: 'global', created_by: 'owner' }).job;
+    for (const [kind, job] of [
+      ['node.image_build', build],
+      ['docker.prune', prune],
+    ] as const) {
+      const res = await call<{ items: Job[] }>('GET', `/jobs?kind=${kind}`);
+      expect(res.status).toBe(200);
+      expect(res.body.items.map((j) => j.id)).toEqual([job.id]);
+    }
+    expect((await call('GET', '/jobs?kind=Bad..kind')).status).toBe(400);
+  });
+
   it('lists newest first with filters; project controllers see their project only', async () => {
     const globalJob = app.jobs!.enqueue({ kind: 'export', scope: 'global', created_by: 'owner' }).job;
     const pj = projectJob();

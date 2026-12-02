@@ -2326,7 +2326,7 @@ owner token is only rate-limited against floods. An idempotent replay (`Idempote
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
 
 ### 17.20 Jobs (long-running operations)
-Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|…), scope
+Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|node.image_build|docker.prune|…; lower snake case, optionally dotted by area, ≤ 40 chars), scope
 (project/node/global), status (queued|running|succeeded|failed|cancelled), progress (0–100 + message), logs,
 result, attempts, max_attempts, created_by, started/ended}`. Long operations return `202 {job_id}`; `vibem job
 ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on the master or are dispatched to

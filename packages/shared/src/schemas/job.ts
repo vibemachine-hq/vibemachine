@@ -8,7 +8,10 @@ import { listQuery } from '../api/list.js';
 import { JsonObject, Timestamp, Ulid, Version } from './common.js';
 import { named } from './registry.js';
 
-/** Known job kinds; extensions may add more (lower snake case). */
+/**
+ * Known job kinds; extensions may add more (lower snake case, optionally dotted by area: `node.image_build`,
+ * `docker.prune`, task VM-284).
+ */
 export const JOB_KINDS = [
   'image_build',
   'mcp_install',
@@ -22,10 +25,15 @@ export const JOB_KINDS = [
   'prune',
   'automation_script',
   'deployment',
+  'node.image_build',
+  'docker.prune',
 ] as const;
 export const JobKind = named(
   'JobKind',
-  z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),
+  z
+    .string()
+    .max(40)
+    .regex(/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/),
   `Job kind, e.g. ${JOB_KINDS.join(', ')}`,
 );
 
