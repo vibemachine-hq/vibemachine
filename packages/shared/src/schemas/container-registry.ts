@@ -307,6 +307,8 @@ export const RegistryUsage = named(
         freed_bytes: z.number().nullable(),
       })
       .nullable(),
+    /** Disk use of the built-in registry's store (every image, the platform's too; VM-292); null otherwise. */
+    builtin: z.object({ bytes: z.number(), blobs: z.int() }).nullable().optional(),
   }),
 );
 export type RegistryUsage = z.infer<typeof RegistryUsage>;
@@ -337,5 +339,7 @@ export const RegistryCleanupResult = z.object({
   freed_bytes: z.number(),
   /** The registry cannot delete (no `DELETE /v2/…/manifests`, e.g. GHCR): nothing was removed. */
   unsupported: z.boolean(),
+  /** Bytes the built-in registry's garbage collection freed after the deletes (VM-292); absent elsewhere. */
+  gc_bytes: z.number().optional(),
 });
 export type RegistryCleanupResult = z.infer<typeof RegistryCleanupResult>;

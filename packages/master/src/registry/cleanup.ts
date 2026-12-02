@@ -50,6 +50,14 @@ export interface RegistryCleanupDeps {
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   catalog: RegistryCatalog;
   now?: () => number;
+  /**
+   * The built-in registry's storage (task VM-292): its disk usage goes into `GET /registry/usage`, and after a cleanup
+   * the job collects the blobs no image references any more (that is what frees the disk).
+   */
+  builtinStore?: {
+    usage(): Promise<{ bytes: number; blobs: number }>;
+    collect(opts?: { graceMs?: number }): Promise<{ blobs: number; bytes: number }>;
+  };
 }
 
 /** Versions newest first: by `created` (unknown last), then by the highest tag. */
@@ -191,6 +199,7 @@ export class RegistryCleanup {
       checked_at: new Date(this.now()).toISOString(),
       error: errors.length ? errors.join('; ').slice(0, 2000) : null,
       last_cleanup: this.lastCleanup(),
+      builtin: this.deps.builtinStore ? await this.deps.builtinStore.usage().catch(() => null) : null,
     };
     this.cache = { at: this.now(), usage };
     return usage;
@@ -317,6 +326,12 @@ export class RegistryCleanup {
         ctx.progress(10 + Math.round((90 * ++done) / plan.length));
       }
       this.cache = null;
+      if (this.deps.builtinStore && !p.dry_run) {
+        // Deleted manifests only drop references; the blobs go here (VM-292). Recent uploads are kept (a push running).
+        const gc = await this.deps.builtinStore.collect();
+        ctx.log(`built-in registry: ${gc.blobs} unreferenced blob(s) removed, ${gc.bytes} bytes freed`);
+        result.gc_bytes = gc.bytes;
+      }
       if (result.failed.length && !result.deleted.length) {
         throw new Error(`no version could be deleted: ${result.failed[0]!.error}`);
       }

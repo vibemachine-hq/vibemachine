@@ -86,13 +86,19 @@ export interface NodeImageRoute {
    * Where a joining machine pulls the node image of an architecture from the registry (task VM-268): the image and a
    * read-only login (null password = anonymous); null = no registry configured.
    */
-  registryPull?: (arch: string) => {
+  registryPull?: (
+    arch: string,
+    /** The `Host` the machine reached the master by: the built-in registry's address (VM-292). */
+    host?: string,
+  ) => {
     image: string;
     registry: string;
     username: string | null;
     password: string | null;
     /** `http` = a plain-HTTP registry (task VM-291); absent = https. */
     scheme?: 'http' | 'https';
+    /** The registry serves the internal CA's certificate (the built-in one, VM-292). */
+    ca?: boolean;
   } | null;
   events?: EventBus;
 }
@@ -106,8 +112,9 @@ function registerNodeImageRoute(app: FastifyInstance, route: NodeImageRoute, noS
   /**
    * `GET /bootstrap/node-registry/<arch>` (task VM-268): where the node image of the machine's architecture is in the
    * registry, as lines for the shell (image, registry host, username, password — those two empty for an anonymous
-   * pull — and the registry's scheme `http`/`https`, task VM-291); bearer = its join token, not used up. 404 when no
-   * registry is configured.
+   * pull — the registry's scheme `http`/`https`, task VM-291, and `ca` when the registry serves the internal CA's
+   * certificate, the built-in one: the script puts the CA into `/etc/docker/certs.d/<host>/ca.crt`, VM-292); bearer =
+   * its join token, not used up. 404 when no registry is configured.
    */
   app.get<{ Params: { arch: string } }>('/bootstrap/node-registry/:arch', async (request, reply) => {
     const text = (code: number, msg: string) => reply.code(code).headers(noStore).type('text/plain').send(`${msg}\n`);
@@ -115,7 +122,7 @@ function registerNodeImageRoute(app: FastifyInstance, route: NodeImageRoute, noS
     if (!secret || !route.joinTokenLive(secret)) return text(401, 'a live node join token is required');
     const want = normalArch(request.params.arch.slice(0, 20));
     if (!/^[a-z0-9_]{1,20}$/.test(want)) return text(400, 'unknown architecture');
-    const pull = route.registryPull?.(want) ?? null;
+    const pull = route.registryPull?.(want, request.headers.host) ?? null;
     if (!pull) return text(404, 'no container registry is configured on this master');
     route.events?.publish({
       type: 'node.registry_pull_served',
@@ -125,7 +132,14 @@ function registerNodeImageRoute(app: FastifyInstance, route: NodeImageRoute, noS
     });
     return text(
       200,
-      [pull.image, pull.registry, pull.username ?? '', pull.password ?? '', pull.scheme ?? 'https'].join('\n'),
+      [
+        pull.image,
+        pull.registry,
+        pull.username ?? '',
+        pull.password ?? '',
+        pull.scheme ?? 'https',
+        pull.ca ? 'ca' : '',
+      ].join('\n'),
     );
   });
   app.get<{ Params: { arch: string } }>('/bootstrap/node-image/:arch', async (request, reply) => {

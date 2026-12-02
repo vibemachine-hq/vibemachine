@@ -31,11 +31,15 @@ import {
   CONFIG_REFS,
   type ConfigRefKind,
 } from '@vibem/shared';
-import { RegistryService } from './registry/service.js';
+import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
 import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-build.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
+import { RegistryTokens } from './registry/builtin/auth.js';
+import { inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
+import { RegistryStore } from './registry/builtin/store.js';
+import { builtinRegistryHost } from './registry/builtin/host.js';
 import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { join } from 'node:path';
@@ -540,7 +544,7 @@ export async function buildApp({
       source: nodeImageSource ?? dockerNodeImageSource(),
       joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
       // The registry service is built further down (it needs the git providers); read when a machine asks.
-      registryPull: (arch) => registryServiceRef?.nodeImagePull(arch) ?? null,
+      registryPull: (arch, host) => registryServiceRef?.nodeImagePull(arch, undefined, host) ?? null,
       ...(bus ? { events: bus } : {}),
     });
   }
@@ -632,6 +636,25 @@ export async function buildApp({
   if (builtinGit instanceof BuiltinGitProvider) {
     registerGitHttp(app, builtinGit, (secret) => tokenService?.resolve(secret)?.grant);
   }
+  // Built-in container registry (task VM-292): the OCI distribution API at /v2/ on this port, served over the same TLS
+  // with the internal CA nodes already trust; only on a master with internal TLS (a real data dir).
+  let builtinRegistry: { store: RegistryStore; tokens: RegistryTokens } | undefined;
+  if (nodeTls && tlsMaterial && db) {
+    const dir = join(env.dataDir, 'registry');
+    builtinRegistry = { store: new RegistryStore(dir), tokens: new RegistryTokens({ dir }) };
+    registerBuiltinRegistry(app, {
+      ...builtinRegistry,
+      apiGrant: (secret) => tokenService?.resolve(secret)?.grant,
+      nodeImageRepo: () => registryServiceRef?.nodeImageRepository() ?? `${BUILTIN_NAMESPACE}/vibemachine`,
+      log: (msg, data) => app.log.info(data, msg),
+    });
+  }
+  // The master's own registry clients reach the built-in registry in process, with a short-lived token of their own.
+  const registryFetch = inProcessFetch(
+    () => (builtinRegistry ? app : undefined),
+    () =>
+      `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'delete'], catalog: true, ttlMs: 300_000 })}`,
+  );
   // Read-only git proxy (tasks VM-236/VM-237): runs of a provider without per-run tokens (Gitea regular mode) fetch
   // their project's provider repos through the master with a per-run read token; the provider credential stays here.
   const gitReadProxy = db ? new GitReadProxy() : undefined;
@@ -2588,13 +2611,16 @@ export async function buildApp({
           ...(nodeService ? { nodes: nodeService } : {}),
           allowInsecure: env.nodeSecretsInsecure === true,
           now,
+          ...(builtinRegistry
+            ? { builtin: { tokens: builtinRegistry.tokens, host: () => builtinRegistryHost(env, process.env) } }
+            : {}),
         });
         registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
         // Node images per architecture in the registry (task VM-279).
         const nodeImages = new NodeImageStatus({
           registry: registryService,
-          lookup: registryTags ?? httpTagLookup(),
+          lookup: registryTags ?? httpTagLookup({ fetch: registryFetch }),
           ...(secretVault ? { vault: secretVault } : {}),
           nodes: { list: () => db.repos.nodes.list() },
           jobs: db.repos.jobs ?? { list: () => [] },
@@ -2606,8 +2632,9 @@ export async function buildApp({
           repos: db.repos,
           registry: registryService,
           ...(secretVault ? { vault: secretVault } : {}),
-          catalog: registryCatalog ?? httpRegistryCatalog(),
+          catalog: registryCatalog ?? httpRegistryCatalog({ fetch: registryFetch }),
           now,
+          ...(builtinRegistry ? { builtinStore: builtinRegistry.store } : {}),
         });
         registerRoute(api, routes.getRegistryUsage, { repos: db.repos }, ({ query }) =>
           registryCleanup.usage(query.refresh === true),

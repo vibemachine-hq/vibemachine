@@ -23,6 +23,8 @@ import {
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { SecretVault } from '../secrets/index.js';
+import type { RegistryTokens } from './builtin/auth.js';
+import { BUILTIN_REGISTRY_ORIGIN } from './builtin/http.js';
 
 /** The node side of the test (NodeService; a fake in unit tests). */
 export interface RegistryNodes {
@@ -45,7 +47,23 @@ export interface RegistryServiceDeps {
   /** `VIBEM_NODE_SECRETS_INSECURE=1`: credentials may travel over plain ws:// (trusted network). */
   allowInsecure?: boolean;
   now?: () => number;
+  /**
+   * The master's own registry (task VM-292); absent = kind builtin is not available here (an in-memory test master)
+   * and behaves like `none`.
+   */
+  builtin?: {
+    /** `host:port` nodes reach the master by (its TLS port), when `registry.url` does not say; null = unknown. */
+    host(): string | null;
+    tokens: RegistryTokens;
+  };
 }
+
+/** Namespace of the built-in registry when `registry.namespace` is not set. */
+export const BUILTIN_NAMESPACE = 'vibemachine';
+/** Login name of master-minted built-in registry tokens (the registry ignores it). */
+export const BUILTIN_USERNAME = 'vibem';
+/** `RegistryTarget.secret` of the built-in registry: no vault secret, the master mints a token per use. */
+const BUILTIN_SECRET = '';
 
 /** The node image of one architecture in the registry (task VM-268): `<registry>/<ns>/vibemachine:<version>-<arch>`. */
 export function nodeImageRef(registry: string, namespace: string, version: string, arch: string): string {
@@ -126,6 +144,32 @@ export class RegistryService {
     let namespace: string | null;
     let username: string | null;
     let secret: string | null;
+    if (r.kind === 'builtin') {
+      const builtin = this.deps.builtin;
+      if (!builtin) {
+        throw conflict(
+          'the built-in registry is not available on this master (no data directory): every node keeps its own images',
+          'not_configured',
+        );
+      }
+      const own = r.url ? new URL(r.url).host : builtin.host();
+      if (!own) {
+        throw conflict(
+          'the address of the built-in registry is unknown: set registry.url to https://<master host>:<port>',
+          'incomplete',
+        );
+      }
+      return {
+        kind: r.kind,
+        source,
+        registry: own,
+        namespace: r.namespace ?? BUILTIN_NAMESPACE,
+        username: BUILTIN_USERNAME,
+        secret: null,
+        pullSecret: null,
+        origin: BUILTIN_REGISTRY_ORIGIN,
+      };
+    }
     if (r.kind === 'gitea') {
       const providers = this.deps.gitProviders.list();
       const entry = r.provider
@@ -160,11 +204,40 @@ export class RegistryService {
   /** Login target of the effective setting; 409 with a reason when it cannot be tested. */
   target(project?: Project): RegistryTarget {
     const { pullSecret: _p, secret, ...where } = this.location(project);
+    if (where.kind === 'builtin') return { ...where, secret: BUILTIN_SECRET };
     if (!secret) throw conflict('no registry token: set registry.secret', 'credentials_missing');
     if (this.deps.vault && !this.deps.vault.get(secret)) {
       throw conflict(`the vault has no secret ${secret} (registry.secret)`, 'credentials_missing');
     }
     return { ...where, secret };
+  }
+
+  /**
+   * The password for a login to `target`: the vault secret's value, or for the built-in registry a token the master
+   * signs now for `repos` (relative to the namespace; pull + push) that expires after `ttlMs`.
+   */
+  password(target: RegistryTarget, use: { sub: string; repos: string[]; ttlMs: number; pullOnly?: boolean }): string {
+    if (target.kind === 'builtin') {
+      const builtin = this.deps.builtin;
+      if (!builtin) throw conflict('the built-in registry is not available on this master', 'not_configured');
+      return builtin.tokens.mint({
+        sub: use.sub,
+        repos: use.repos.map((r) => `${target.namespace}/${r}`.toLowerCase()),
+        actions: use.pullOnly ? ['pull'] : ['pull', 'push'],
+        ttlMs: use.ttlMs,
+      });
+    }
+    if (!this.deps.vault) throw new HttpError(503, 'unavailable', 'the secrets vault is not available on this master');
+    return this.deps.vault.reveal(target.secret);
+  }
+
+  /** The node image repository of the platform setting (`<namespace>/vibemachine`), null without a registry. */
+  nodeImageRepository(): string | null {
+    try {
+      return `${this.locate().namespace}/vibemachine`.toLowerCase();
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -176,6 +249,8 @@ export class RegistryService {
   nodeImagePull(
     arch: string,
     version: string = VERSION,
+    /** The `host:port` the machine reached the master by (the built-in registry is served there). */
+    requestHost?: string,
   ): {
     image: string;
     registry: string;
@@ -183,12 +258,28 @@ export class RegistryService {
     password: string | null;
     /** `http` for a plain-HTTP registry: Docker refuses it unless trusted (VM-291), the join script then hints. */
     scheme: 'http' | 'https';
+    /** The registry serves the internal CA's certificate: the machine trusts it in `/etc/docker/certs.d` (VM-292). */
+    ca: boolean;
   } | null {
     let where: ReturnType<RegistryService['locate']>;
     try {
       where = this.locate();
     } catch {
       return null;
+    }
+    if (where.kind === 'builtin') {
+      const { registry: r } = this.effective();
+      const fromRequest = requestHost && /^[A-Za-z0-9.:[\]-]{1,255}$/.test(requestHost) && !requestHost.includes('..');
+      const registry = !r.url && fromRequest ? requestHost : where.registry;
+      const target = { ...where, registry, secret: BUILTIN_SECRET };
+      return {
+        image: nodeImageRef(registry, where.namespace, version, arch),
+        registry,
+        username: BUILTIN_USERNAME,
+        password: this.password(target, { sub: 'join', repos: ['vibemachine'], ttlMs: 3_600_000, pullOnly: true }),
+        scheme: 'https',
+        ca: true,
+      };
     }
     const pull = where.pullSecret && this.deps.vault?.get(where.pullSecret) ? where.pullSecret : null;
     return {
@@ -197,6 +288,7 @@ export class RegistryService {
       username: pull ? where.username : null,
       password: pull ? this.deps.vault!.reveal(pull) : null,
       scheme: schemeOf(where.origin),
+      ca: false,
     };
   }
 
@@ -209,14 +301,18 @@ export class RegistryService {
     const { vault } = this.deps;
     try {
       const target = this.target(project);
-      if (!vault) return { access: null, reason: 'credentials_missing' };
+      if (!vault && target.kind !== 'builtin') return { access: null, reason: 'credentials_missing' };
       return {
         access: {
           registry: target.registry,
           prefix: registryImagePrefix(target.registry, target.namespace, project.slug),
           base_image: registryBaseImage(target.registry, target.namespace, VERSION),
           username: target.username,
-          password: vault.reveal(target.secret),
+          password: this.password(target, {
+            sub: `project:${project.slug}`,
+            repos: [`${project.slug}-*`, 'vibemachine-run'],
+            ttlMs: 24 * 3_600_000,
+          }),
         },
         reason: null,
       };
@@ -232,7 +328,8 @@ export class RegistryService {
     const target = this.target(project);
     const scheme = schemeOf(this.locate(project).origin);
     const { nodes, vault } = this.deps;
-    if (!nodes || !vault) throw new HttpError(503, 'unavailable', 'registry tests are not available on this master');
+    if (!nodes || (!vault && target.kind !== 'builtin'))
+      throw new HttpError(503, 'unavailable', 'registry tests are not available on this master');
     const node = this.pickNode(nodes, req.node);
     const image = `${target.registry}/${target.namespace}/${REGISTRY_TEST_IMAGE}`;
     const started = this.now();
@@ -240,7 +337,7 @@ export class RegistryService {
       registry: target.registry,
       image,
       username: target.username,
-      password: vault.reveal(target.secret),
+      password: this.password(target, { sub: 'test', repos: ['vibem-registry-test'], ttlMs: 900_000 }),
     });
     return {
       verdict: plainHttpVerdict(res.verdict, res.steps, scheme),

@@ -197,7 +197,13 @@ export function nodeServiceScript(input: {
     '  if [ -n "$REG" ]; then',
     '    R_IMG=$(printf \'%s\\n\' "$REG" | sed -n 1p); R_HOST=$(printf \'%s\\n\' "$REG" | sed -n 2p)',
     '    R_USER=$(printf \'%s\\n\' "$REG" | sed -n 3p); R_PASS=$(printf \'%s\\n\' "$REG" | sed -n 4p)',
-    '    R_SCHEME=$(printf \'%s\\n\' "$REG" | sed -n 5p); REG=',
+    '    R_SCHEME=$(printf \'%s\\n\' "$REG" | sed -n 5p); R_CA=$(printf \'%s\\n\' "$REG" | sed -n 6p); REG=',
+    // The built-in registry (task VM-292) serves the internal CA's certificate: Docker trusts it per registry from
+    // certs.d, read at every pull, so no daemon.json change and no restart.
+    '    if [ "$R_CA" = ca ]; then',
+    '      mkdir -p "/etc/docker/certs.d/$R_HOST" && cp "${VIBEM_CA_FILE:-/etc/vibemachine/ca.pem}" "/etc/docker/certs.d/$R_HOST/ca.crt" \\',
+    '        && echo "trusting the master\'s CA for its registry: /etc/docker/certs.d/$R_HOST/ca.crt"',
+    '    fi',
     '    DC=$(mktemp -d); R_OUT=',
     // Output kept for the plain-HTTP hint (task VM-291): Docker refuses an HTTP registry it was not told to trust.
     '    if [ -z "$R_USER" ] || R_OUT=$(printf \'%s\\n\' "$R_PASS" | docker --config "$DC" login --username "$R_USER" --password-stdin "$R_HOST" 2>&1); then',

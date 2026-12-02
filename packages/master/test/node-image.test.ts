@@ -103,7 +103,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     } as never);
     const anon = await reg('x86_64', join);
     expect(anon.statusCode).toBe(200);
-    expect(anon.body).toBe(`registry.example.com/vm/vibemachine:${VERSION}-amd64\nregistry.example.com\n\n\nhttps\n`);
+    expect(anon.body).toBe(`registry.example.com/vm/vibemachine:${VERSION}-amd64\nregistry.example.com\n\n\nhttps\n\n`);
     // With a read-only pull token: its value, never the write token's.
     const put = await app.inject({
       method: 'POST',
@@ -124,7 +124,7 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     } as never);
     const withLogin = await reg('arm64', join);
     expect(withLogin.body).toBe(
-      `registry.example.com/vm/vibemachine:${VERSION}-arm64\nregistry.example.com\npuller\nread-only-pull-token\nhttps\n`,
+      `registry.example.com/vm/vibemachine:${VERSION}-arm64\nregistry.example.com\npuller\nread-only-pull-token\nhttps\n\n`,
     );
     expect(withLogin.headers['cache-control']).toBe('no-store');
     expect(tokens.resolve(join)?.grant.kind).toBe('join');

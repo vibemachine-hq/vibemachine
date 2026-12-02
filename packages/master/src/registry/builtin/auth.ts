@@ -27,7 +27,7 @@ export const REGISTRY_TOKEN_PREFIX = 'vmreg_';
 export interface RegistryTokenClaims {
   /** Who it was issued for (audit, logs). */
   sub: string;
-  /** Repository names; `x/*` = every repository under `x/`, `*` = all. */
+  /** Repository names; a trailing `*` matches any rest (`ns/proj-*`, `ns/*`), `*` alone = all. */
   repos: string[];
   actions: RegistryAction[];
   /** Expiry, epoch ms. */
@@ -39,7 +39,7 @@ export interface RegistryTokenClaims {
 const b64 = (b: Buffer | string) => Buffer.from(b).toString('base64url');
 
 export const repoMatches = (pattern: string, name: string): boolean =>
-  pattern === '*' || pattern === name || (pattern.endsWith('/*') && name.startsWith(pattern.slice(0, -1)));
+  pattern === name || (pattern.endsWith('*') && name.startsWith(pattern.slice(0, -1)));
 
 /** Signs and verifies registry tokens with a key kept in `<dir>/token.key` (0600; created on first use). */
 export class RegistryTokens {

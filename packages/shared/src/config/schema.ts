@@ -64,8 +64,8 @@ export const AUTO_RESOLVE_MAX_MINUTES = 90 * 24 * 60;
 
 const obj = <S extends z.ZodRawShape>(shape: S) => z.strictObject(shape);
 
-/** Where built images live (task VM-206). */
-export const REGISTRY_KINDS = ['none', 'gitea', 'external'] as const;
+/** Where built images live (task VM-206; `builtin` = the master's own registry, the default since VM-292). */
+export const REGISTRY_KINDS = ['builtin', 'none', 'gitea', 'external'] as const;
 export type RegistryKind = (typeof REGISTRY_KINDS)[number];
 const channelList = z.array(z.enum(NOTIFICATION_CHANNELS));
 /** Free-text prompt block ("additional instructions"), null = none. */
@@ -484,8 +484,10 @@ function build() {
       }),
     }),
     /**
-     * Container registry for built images (task VM-206, SPEC §17.40): `none` = each node keeps its own images (today);
-     * `gitea` = Gitea Packages of a git provider (`provider`, null = the default provider); `external` = any OCI
+     * Container registry for built images (task VM-206, SPEC §17.40): `builtin` (default, VM-292) = the registry the
+     * master serves itself on its port (TLS with the internal CA; `url` overrides the address nodes reach it by,
+     * `namespace` defaults to `vibemachine`, credentials are minted by the master); `none` = each node keeps its own
+     * images; `gitea` = Gitea Packages of a git provider (`provider`, null = the default provider); `external` = any OCI
      * registry at `url`. `namespace` = owner/org the images go under (null with gitea = each project's repo owner),
      * `username` for the registry login (gitea: null = the provider token's user), `secret` = the vault secret with
      * the token or password (packages read/write). Credentials never go in config, only the secret's name.
@@ -1051,7 +1053,7 @@ export const DEFAULT_CONFIG: Config = {
     research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
   registry: {
-    kind: 'none',
+    kind: 'builtin',
     provider: null,
     url: null,
     namespace: null,

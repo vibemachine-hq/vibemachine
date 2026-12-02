@@ -38,7 +38,7 @@ export function runImageTag(image: string): string {
 }
 
 export interface NodeImageBuildDeps {
-  registry: Pick<RegistryService, 'location' | 'target' | 'nodeFor'>;
+  registry: Pick<RegistryService, 'location' | 'target' | 'nodeFor'> & Partial<Pick<RegistryService, 'password'>>;
   nodes: {
     imageBuild(
       nodeId: string,
@@ -146,9 +146,18 @@ export class NodeImageBuilds {
         let password: string | null = null;
         if (p.push) {
           const target = this.deps.registry.target();
-          if (!this.deps.vault) throw new Error('the secrets vault is not available on this master');
           username = target.username;
-          password = this.deps.vault.reveal(target.secret);
+          if (target.kind === 'builtin' && this.deps.registry.password) {
+            // A token the master signs for this build: push of the node and run image repositories, 3 h (VM-292).
+            password = this.deps.registry.password(target, {
+              sub: `image-build:${p.node_id}`,
+              repos: ['vibemachine', 'vibemachine-run'],
+              ttlMs: 3 * 3_600_000,
+            });
+          } else {
+            if (!this.deps.vault) throw new Error('the secrets vault is not available on this master');
+            password = this.deps.vault.reveal(target.secret);
+          }
         }
         const run = p.target === 'run';
         if (run && !this.deps.runImage) throw new Error('this master has no run image to build (VIBEM_RUN_IMAGE)');
