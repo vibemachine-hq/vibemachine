@@ -26,6 +26,7 @@ describe('GET /registry/node-images (task VM-279)', () => {
   let tags: Map<string, { digest: string; size_bytes: number }>;
   let calls: TagLookupInput[];
   let fail: Error | null;
+  let start: (env?: Record<string, string>) => Promise<void>;
 
   beforeEach(async () => {
     db = memoryDb();
@@ -42,17 +43,20 @@ describe('GET /registry/node-images (task VM-279)', () => {
         return Promise.resolve(tags.get(input.tag) ?? null);
       },
     };
-    app = await buildApp({
-      env: loadEnv({ VIBEM_ROLE: 'master' }),
-      logger: createLogger({ level: 'silent', redactor }),
-      redactor,
-      vault: new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 9), redactor }),
-      db,
-      tokens,
-      git: new FakeGitProvider(),
-      registryTags: lookup,
-    });
-    await app.ready();
+    start = async (env = {}) => {
+      app = await buildApp({
+        env: loadEnv({ VIBEM_ROLE: 'master', ...env }),
+        logger: createLogger({ level: 'silent', redactor }),
+        redactor,
+        vault: new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 9), redactor }),
+        db,
+        tokens,
+        git: new FakeGitProvider(),
+        registryTags: lookup,
+      });
+      await app.ready();
+    };
+    await start();
   });
   afterEach(async () => {
     await app.close();
@@ -79,12 +83,19 @@ describe('GET /registry/node-images (task VM-279)', () => {
     });
     expect(res.statusCode, res.body).toBe(200);
   };
-  const job = (nodeId: string, status: string, result: Record<string, unknown> | null = null, error?: string) => {
+  const job = (
+    nodeId: string,
+    status: string,
+    result: Record<string, unknown> | null = null,
+    error?: string,
+    params?: Record<string, unknown>,
+  ) => {
     const j = db.repos.jobs!.create({
       kind: NODE_IMAGE_BUILD_JOB,
       scope: 'node',
       node_id: nodeId,
       created_by: 'owner',
+      ...(params ? { params: params as never } : {}),
     });
     db.repos.jobs!.update(j.id, {
       status: status as never,
@@ -163,6 +174,36 @@ describe('GET /registry/node-images (task VM-279)', () => {
     const after = (await api('GET', '/registry/node-images')).json();
     expect(after.manifest.state).toBe('current');
     expect(after.arches[0]).toMatchObject({ arch: 'amd64', state: 'current', built_on: null });
+  });
+
+  it('target=run (VM-314): the run image tag of VIBEM_RUN_IMAGE with run image builds only; 409 without one', async () => {
+    await configure();
+    const none = await api('GET', '/registry/node-images?target=run');
+    expect(none.statusCode).toBe(409);
+    expect(none.json().error.details).toMatchObject({ reason: 'no_run_image' });
+
+    await app.close();
+    await start({ VIBEM_RUN_IMAGE: 'vibemachine-run:prod-abc' });
+    const pi = db.repos.nodes.create({ name: 'pi', arch: 'aarch64', vibem_version: VERSION });
+    const RUN = 'registry.example.com/vibemachine-hq/vibemachine-run';
+    tags.set('prod-abc-arm64', { digest: `sha256:${'e'.repeat(64)}`, size_bytes: 900_000_000 });
+    job(pi.id, 'succeeded', { image: `${RUN}:prod-abc-arm64`, arch: 'arm64', node_name: 'pi' }, undefined, {
+      target: 'run',
+    });
+    const nodeBuild = job(pi.id, 'running');
+    const body = (await api('GET', '/registry/node-images?target=run')).json();
+    expect(body).toMatchObject({
+      configured: true,
+      version: 'prod-abc',
+      repository: RUN,
+      manifest: { image: `${RUN}:prod-abc`, state: 'missing' },
+    });
+    expect(body.arches[1]).toMatchObject({ arch: 'arm64', state: 'current', built_on: 'pi' });
+    expect(body.arches[0]).toMatchObject({ arch: 'amd64', state: 'missing', job: null });
+    expect(calls.at(-1)).toMatchObject({ name: 'vibemachine-hq/vibemachine-run' });
+    // The node image view ignores run builds and the other way round.
+    const nodes = (await api('GET', '/registry/node-images')).json();
+    expect(nodes.arches[1]).toMatchObject({ arch: 'arm64', state: 'building', job: { id: nodeBuild } });
   });
 
   it('a failing lookup: unknown with the error, never the token', async () => {

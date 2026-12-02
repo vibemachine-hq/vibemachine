@@ -32,14 +32,14 @@ const status = (arches: NodeImagesStatus['arches']): NodeImagesStatus => ({
   arches,
 });
 
-function render(data: NodeImagesStatus, nodes: Node[]) {
+function render(data: NodeImagesStatus, nodes: Node[], target: 'node' | 'run' = 'node') {
   const client = new QueryClient();
-  client.setQueryData(NODE_IMAGES_KEY, data);
+  client.setQueryData([...NODE_IMAGES_KEY, target], data);
   client.setQueryData(NODES_KEYS.list, nodes);
   return renderToString(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <NodeImagesCard />
+        <NodeImagesCard target={target} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -90,7 +90,7 @@ describe('NodeImagesCard (task VM-279)', () => {
       ]),
       [node('N2', 'deck', 'x86_64'), node('N3', 'board', 'riscv64')],
     );
-    expect(html).toContain('vibemachine:<!-- -->0.5.0');
+    expect(html).toContain('vibemachine:0.5.0');
     for (const s of ['current', 'missing', 'building', 'failed', 'unknown']) expect(html).toContain(`>${s}<`);
     expect(html).toContain('sha256:3f9a…d07e');
     expect(html).toContain('412 MB');
@@ -116,9 +116,39 @@ describe('NodeImagesCard (task VM-279)', () => {
       [],
     );
     expect(html).toContain(
-      'No usable registry: no container registry is configured (kind none): every node keeps its own images.<!-- --> Node',
+      'No usable registry: no container registry is configured (kind none): every node keeps its own images. Node',
     );
     expect(html).not.toContain('<table');
+  });
+
+  it('target run (VM-314): "Run images" with the run tag; missing arch builds the run image; no build line', () => {
+    const RUN = 'gitea.example.com/vibemachine-hq/vibemachine-run';
+    const html = render(
+      {
+        ...status([
+          {
+            ...base,
+            arch: 'amd64',
+            image: `${RUN}:prod-abc-amd64`,
+            state: 'missing',
+            nodes: [{ id: 'N2', name: 'deck' }],
+          },
+          { ...base, arch: 'riscv64', image: `${RUN}:prod-abc-riscv64`, state: 'missing' },
+        ]),
+        kind: 'builtin',
+        version: 'prod-abc',
+        repository: RUN,
+      },
+      [node('N2', 'deck', 'x86_64')],
+      'run',
+    );
+    expect(html).toContain('>Run images<');
+    expect(html).toContain('vibemachine-run:prod-abc');
+    expect(html).toContain('Nodes pull it when a run starts');
+    expect(html).toContain('Build on <!-- -->deck');
+    // The owner's build line is for node images only.
+    expect(html).not.toContain('Build on a machine');
+    expect(html).toContain('No riscv64 node has joined.');
   });
 
   it('buildCandidate: the first node that can build, else why none can', () => {

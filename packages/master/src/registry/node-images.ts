@@ -22,6 +22,8 @@ export interface NodeImageStatusDeps {
   jobs: { list(filter: { kind: string }): Job[] };
   /** The master's version (the tags it builds). */
   version: () => string;
+  /** The master's run image tag (`VIBEM_RUN_IMAGE` → `prod-<sha>`, VM-314), null when it has none. */
+  runTag?: () => string | null;
 }
 
 type Lookup = { info: TagInfo | null; error: string | null };
@@ -31,16 +33,24 @@ const ACTIVE = new Set(['queued', 'running']);
 export class NodeImageStatus {
   constructor(private readonly deps: NodeImageStatusDeps) {}
 
-  async status(): Promise<NodeImagesStatus> {
-    const version = this.deps.version();
+  /** `target: 'run'` (VM-314): the master's run image `vibemachine-run:<tag>` instead of the node image. */
+  async status(target: 'node' | 'run' = 'node'): Promise<NodeImagesStatus> {
+    const run = target === 'run';
+    const runTag = run ? (this.deps.runTag?.() ?? null) : null;
+    if (run && !runTag) {
+      throw HttpError.conflict('this master has no run image (VIBEM_RUN_IMAGE is not set)', {
+        reason: 'no_run_image',
+      });
+    }
+    const version = runTag ?? this.deps.version();
     const nodes = this.deps.nodes.list();
     const arches = [...new Set([...NODE_IMAGE_ARCHES, ...nodes.map((n) => normalArch(n.arch))])].sort();
     const byId = new Map(nodes.map((n) => [n.id, n]));
     // The newest job first (the repository's order); the arch from the result, else from the node.
-    // Run image builds (`target: 'run'`, task VM-298) share the job kind but are not node images.
+    // Run image builds (`target: 'run'`, task VM-298) share the job kind: each view takes its own.
     const jobs = this.deps.jobs
       .list({ kind: NODE_IMAGE_BUILD_JOB })
-      .filter((j) => (j.params as { target?: unknown } | null)?.target !== 'run');
+      .filter((j) => ((j.params as { target?: unknown } | null)?.target === 'run') === run);
     const archOf = (j: Job): string | null => {
       const r = j.result as Partial<NodeImageBuildResult> | null;
       if (typeof r?.arch === 'string') return normalArch(r.arch);
@@ -95,8 +105,9 @@ export class NodeImageStatus {
       };
     }
 
-    const repository = `${where.registry}/${where.namespace}/vibemachine`.toLowerCase();
-    const name = `${where.namespace}/vibemachine`.toLowerCase();
+    const repo = run ? 'vibemachine-run' : 'vibemachine';
+    const repository = `${where.registry}/${where.namespace}/${repo}`.toLowerCase();
+    const name = `${where.namespace}/${repo}`.toLowerCase();
     const secret = [where.pullSecret, where.secret].find((s): s is string => !!s && !!this.deps.vault?.get(s));
     const password = secret ? this.deps.vault!.reveal(secret) : null;
     const lookup = async (tag: string): Promise<Lookup> => {

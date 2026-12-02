@@ -201,6 +201,7 @@ export function GlobalSettings() {
               <RegistrySettings rows={rows} editing={editing} layer="global" />
               <RegistryUsageCard />
               <NodeImagesCard />
+              <NodeImagesCard target="run" />
             </>
           ) : section === 'notifications' ? (
             <>

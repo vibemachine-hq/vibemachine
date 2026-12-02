@@ -32,7 +32,7 @@ import {
   type ConfigRefKind,
 } from '@vibem/shared';
 import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
-import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-build.js';
+import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds, runImageTag } from './registry/node-image-build.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
@@ -2680,8 +2680,11 @@ export async function buildApp({
           nodes: { list: () => db.repos.nodes.list() },
           jobs: db.repos.jobs ?? { list: () => [] },
           version: () => loadBuildInfo().version ?? VERSION,
+          runTag: () => (env.runImage ? runImageTag(env.runImage) : null),
         });
-        registerRoute(api, routes.getNodeImages, { repos: db.repos }, () => nodeImages.status());
+        registerRoute(api, routes.getNodeImages, { repos: db.repos }, ({ query }) =>
+          nodeImages.status(query.target ?? 'node'),
+        );
         // Registry cleanup and usage (task VM-317): project images beyond current + previous, daily at 03:30.
         const registryCleanup = new RegistryCleanup({
           repos: db.repos,

@@ -1770,6 +1770,52 @@ test('settings registry: Node images card — not configured, every state, Build
   await build.click();
   await expect(card.getByText(/no build context/).filter({ visible: true })).toBeVisible();
   await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-error-card.png') });
+
+  // Run images (VM-314): the master's vibemachine-run tag per architecture, a missing one builds on a node of it.
+  const runRepo = 'gitea.example.com/vibemachine-hq/vibemachine-run';
+  const runCard = page.locator('section', { hasText: 'Run images' }).filter({ hasText: 'Nodes pull it' });
+  await page.route('**/api/v1/registry/node-images?target=run', (r) =>
+    r.fulfill({
+      json: {
+        configured: true,
+        kind: 'builtin',
+        reason: null,
+        message: null,
+        version: 'prod-3f9a2c1d0e7b',
+        repository: runRepo,
+        manifest: { image: `${runRepo}:prod-3f9a2c1d0e7b`, state: 'missing', error: null },
+        arches: [
+          {
+            ...none,
+            arch: 'amd64',
+            image: `${runRepo}:prod-3f9a2c1d0e7b-amd64`,
+            state: 'missing',
+            nodes: [{ id: 'N9', name: 'steam-deck-in-the-living-room' }],
+          },
+          {
+            ...none,
+            arch: 'arm64',
+            image: `${runRepo}:prod-3f9a2c1d0e7b-arm64`,
+            state: 'current',
+            digest: `sha256:9c1e${'0'.repeat(56)}aa01`,
+            size_bytes: 1_310_000_000,
+            built_on: pi.name,
+            built_at: new Date(Date.now() - 3_600_000).toISOString(),
+            nodes: [{ id: pi.id, name: pi.name }],
+          },
+        ],
+      },
+    }),
+  );
+  await page.reload();
+  await settle(page);
+  await expect(runCard.getByText('vibemachine-run:prod-3f9a2c1d0e7b').first()).toBeVisible();
+  await expect(runCard.getByText('current', { exact: true }).filter({ visible: true })).toBeVisible();
+  // The owner's build line is for node images only.
+  await expect(runCard.getByRole('button', { name: 'Build on a machine…' })).toHaveCount(0);
+  await runCard.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'registry-run-images');
+  await runCard.screenshot({ path: join(SHOTS, info.project.name, 'registry-run-images-card.png') });
 });
 
 test('settings registry: Usage and cleanup — usage per project, last cleanup, Prune with the preview (task VM-318)', async ({
@@ -1947,6 +1993,16 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
   await dialog.screenshot({ path: join(SHOTS, info.project.name, 'node-image-dialog-error-close.png') });
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
+  // The run image (VM-314): same dialog with the run tag; the master refuses as well.
+  await card.getByRole('button', { name: 'Build run image on pi5-master' }).click();
+  const runDialog = page.getByRole('dialog', { name: 'Build run image on pi5-master?' });
+  await expect(runDialog.getByText(/vibemachine-run:<run tag>-/)).toBeVisible();
+  await runDialog.getByRole('button', { name: 'Start build' }).click();
+  await expect(runDialog.locator('p.text-red')).toBeVisible();
+  await check(page, w, info, 'node-image-run-dialog');
+  await runDialog.screenshot({ path: join(SHOTS, info.project.name, 'node-image-run-dialog.png') });
+  await runDialog.getByRole('button', { name: 'Cancel' }).click();
+
   // A running build of this node: progress, link to the job, the action waits.
   const now = new Date().toISOString();
   await page.route('**/api/v1/jobs?*', async (r) => {
@@ -1980,6 +2036,7 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
     '/jobs?job=01JOB00000000000000IMGBLD',
   );
   await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
+  await expect(card.getByRole('button', { name: 'Build run image on pi5-master' })).toBeDisabled();
   await check(page, w, info, 'node-image-running');
   await card.screenshot({ path: join(SHOTS, info.project.name, 'node-image-running-card.png') });
 });

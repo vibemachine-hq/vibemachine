@@ -78,11 +78,15 @@ describe('NodeImageCard (task VM-278)', () => {
     expect(html).toContain('No build on this node yet.');
     expect(html).toContain('Build node image on <!-- -->pi-5');
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Build node image/);
+    // The run image next to it (VM-314).
+    expect(html).toContain('Build run image on <!-- -->pi-5');
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Build run image/);
   });
 
   it('disabled with the reason for an outdated node', () => {
     const html = render(node({ at: new Date().toISOString(), proto: 29 }), null);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Build node image/);
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*><span[^>]*>Build run image/);
     expect(html).toContain('speaks protocol 29');
   });
 

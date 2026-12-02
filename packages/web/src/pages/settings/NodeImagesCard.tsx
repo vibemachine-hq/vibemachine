@@ -3,13 +3,15 @@
  * §17.40): the `vibemachine` node image of every architecture for this version in the platform registry —
  * current (digest, built on, size), missing (Build on <node of that arch>), building (job link) or failed (job log),
  * unknown when the registry lookup failed. A table at desktop width, one card per architecture on phones.
+ * `target="run"` (VM-314): the same for the master's run image `vibemachine-run:<tag>` that nodes of every
+ * architecture pull at run start ("Run images", no build line: a node of that architecture builds it).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Node, NodeImageBootstrap, NodeImagesStatus } from '@vibem/shared';
 import { Copy, Hammer, Terminal } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { api, errorMessage } from '../../lib/api.js';
+import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Tag } from '../controls.js';
@@ -17,6 +19,8 @@ import { imageBuildBlocker } from '../NodeImageCard.js';
 import { useNodeList } from '../NodesPage.js';
 
 export const NODE_IMAGES_KEY = ['registry', 'node-images'] as const;
+
+export type ImageTarget = 'node' | 'run';
 
 type Arch = NodeImagesStatus['arches'][number];
 
@@ -51,10 +55,12 @@ export function buildCandidate(a: Arch, nodes: readonly Node[]): { node: Node | 
   return { node: null, reason: `${ofArch[0]!.name}: ${imageBuildBlocker(ofArch[0]!)}` };
 }
 
-function useNodeImages() {
+function useNodeImages(target: ImageTarget) {
   return useQuery({
-    queryKey: NODE_IMAGES_KEY,
-    queryFn: () => api.ops.getNodeImages({}) as Promise<NodeImagesStatus>,
+    queryKey: [...NODE_IMAGES_KEY, target],
+    queryFn: () => api.ops.getNodeImages(target === 'run' ? { query: { target } } : {}) as Promise<NodeImagesStatus>,
+    // A master without a run image answers 409 no_run_image: shown as a note, not retried.
+    retry: (n, err) => !(err instanceof ApiError && err.status === 409) && n < 2,
     refetchInterval: (q) => (q.state.data?.arches.some((a) => a.state === 'building') ? 5000 : false),
   });
 }
@@ -107,10 +113,24 @@ export function BuildLine({ arch }: { arch: string }) {
 }
 
 /** The action or explanation of one architecture: Build on <node>, the job link, the error. */
-function ArchAction({ arch: a, nodes, builtin }: { arch: Arch; nodes: readonly Node[]; builtin: boolean }) {
+function ArchAction({
+  arch: a,
+  nodes,
+  builtin,
+  target,
+}: {
+  arch: Arch;
+  nodes: readonly Node[];
+  builtin: boolean;
+  target: ImageTarget;
+}) {
   const qc = useQueryClient();
   const start = useMutation({
-    mutationFn: (nodeId: string) => api.ops.buildNodeImage({ params: { id: nodeId }, body: { manifest: true } }),
+    mutationFn: (nodeId: string) =>
+      api.ops.buildNodeImage({
+        params: { id: nodeId },
+        body: { manifest: true, ...(target === 'run' ? { target } : {}) },
+      }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: NODE_IMAGES_KEY });
       void qc.invalidateQueries({ queryKey: ['jobs'] });
@@ -154,7 +174,7 @@ function ArchAction({ arch: a, nodes, builtin }: { arch: Arch; nodes: readonly N
       ) : (
         <span className="break-words text-[12px] text-tx3 md:text-right">{reason}</span>
       )}
-      {!node && builtin ? <BuildLine arch={a.arch} /> : null}
+      {!node && builtin && target === 'node' ? <BuildLine arch={a.arch} /> : null}
       {start.error ? <span className="break-words text-[12px] text-red">{errorMessage(start.error)}</span> : null}
       {start.data ? (
         <Link to={`/jobs?job=${start.data.job_id}`} className="text-[12px] text-blue hover:underline">
@@ -169,28 +189,46 @@ function StatePill({ state }: { state: Arch['state'] }) {
   return <Pill tone={STATE[state].tone}>{STATE[state].label}</Pill>;
 }
 
-export function NodeImagesCard() {
-  const q = useNodeImages();
+export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
+  const q = useNodeImages(target);
   const nodes = useNodeList().data ?? [];
   const d = q.data;
+  const run = target === 'run';
+  const repo = run ? 'vibemachine-run' : 'vibemachine';
+  const noRunImage = q.error instanceof ApiError && q.error.status === 409;
   return (
     <Card>
       <CardHeader
-        title="Node images"
-        right={d ? <span className="truncate font-mono">vibemachine:{d.version}</span> : null}
+        title={run ? 'Run images' : 'Node images'}
+        right={d ? <span className="truncate font-mono">{`${repo}:${d.version}`}</span> : null}
       />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
-        The <span className="font-mono">vibemachine</span> image per architecture (one multi-arch tag). Joining and
-        provisioned machines pull theirs from here; each is built natively by a node of that architecture.
+        {run ? (
+          <>
+            The master&apos;s <span className="font-mono">vibemachine-run</span> image per architecture (one multi-arch
+            tag). Nodes pull it when a run starts, so every architecture of a joined node needs one; each is built
+            natively by a node of that architecture.
+          </>
+        ) : (
+          <>
+            The <span className="font-mono">vibemachine</span> image per architecture (one multi-arch tag). Joining and
+            provisioned machines pull theirs from here; each is built natively by a node of that architecture.
+          </>
+        )}
       </p>
-      {q.error ? (
+      {noRunImage ? (
+        <Note>{errorMessage(q.error)} Nodes then run their own run image.</Note>
+      ) : q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !d ? (
         <Note>Loading…</Note>
       ) : !d.configured ? (
         <Note>
-          {`No usable registry: ${(d.message ?? '').replace(/\.?$/, '.')}`} Node images are stored once a registry is
-          set above; until then machines that join build their image themselves.
+          {`No usable registry: ${(d.message ?? '').replace(/\.?$/, '.')} ${
+            run
+              ? 'Run images are stored once a registry is set above; until then each node runs its own.'
+              : 'Node images are stored once a registry is set above; until then machines that join build their image themselves.'
+          }`}
         </Note>
       ) : (
         <>
@@ -232,13 +270,13 @@ export function NodeImagesCard() {
                   <td className="truncate px-2 py-2.5 font-mono text-[12px] text-tx2">{a.built_on ?? '–'}</td>
                   <td className="px-2 py-2.5 text-right font-mono text-[12px] text-tx2">{sizeText(a.size_bytes)}</td>
                   <td className="px-4 py-2.5 text-right">
-                    <ArchAction arch={a} nodes={nodes} builtin={d.kind === 'builtin'} />
+                    <ArchAction arch={a} nodes={nodes} builtin={d.kind === 'builtin'} target={target} />
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <ul className="divide-y divide-bd md:hidden" aria-label="Node images">
+          <ul className="divide-y divide-bd md:hidden" aria-label={run ? 'Run images' : 'Node images'}>
             {d.arches.map((a) => (
               <li key={a.arch} className="flex flex-col gap-1.5 px-4 py-3 text-[13px]">
                 <div className="flex items-center gap-2">
@@ -252,7 +290,7 @@ export function NodeImagesCard() {
                     <span>{sizeText(a.size_bytes)}</span>
                   </div>
                 ) : null}
-                <ArchAction arch={a} nodes={nodes} builtin={d.kind === 'builtin'} />
+                <ArchAction arch={a} nodes={nodes} builtin={d.kind === 'builtin'} target={target} />
               </li>
             ))}
           </ul>

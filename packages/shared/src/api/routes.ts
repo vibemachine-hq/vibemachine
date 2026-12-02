@@ -2932,9 +2932,10 @@ export const routes = defineRoutes({
     summary:
       'The node image of every architecture (amd64, arm64 and those of joined nodes) for this version in the platform ' +
       'registry: current, missing, building or failed, with the latest build job and the nodes that can build it ' +
-      '(task VM-279)',
+      '(task VM-279); `target=run`: the master\'s run image `vibemachine-run:<tag of VIBEM_RUN_IMAGE>` instead (VM-314)',
     tags: ['nodes'],
     scopes: [O, CG],
+    query: z.object({ target: z.enum(['node', 'run']).optional() }),
     response: NodeImagesStatus,
   },
   getRegistryUsage: {

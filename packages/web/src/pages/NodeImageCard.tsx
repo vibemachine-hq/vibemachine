@@ -5,6 +5,8 @@
  * build of this node with a link to the job. The action is disabled, with the reason in plain text (phones have no
  * tooltips), when the node is offline, speaks a protocol before 30 or has no Docker with BuildKit; everything else
  * (registry setting, build context) the master answers with a 409 that the dialog shows.
+ * "Build run image on <node>" (VM-314) starts the same job with `target: 'run'`: the master's run image
+ * `vibemachine-run:<tag>-<arch>`, which nodes of this architecture pull when a run starts.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IMAGE_BUILD_PROTOCOL, type Job, type Node } from '@vibem/shared';
@@ -114,20 +116,26 @@ function LatestBuild({ job }: { job: Job }) {
 export function NodeImageCard({ node: n }: { node: Node }) {
   const qc = useQueryClient();
   const latest = useLatestBuild(n.id);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<'node' | 'run' | null>(null);
   const [manifest, setManifest] = useState(true);
   const start = useMutation({
-    mutationFn: () => api.ops.buildNodeImage({ params: { id: n.id }, body: { manifest } }),
+    mutationFn: (target: 'node' | 'run') =>
+      api.ops.buildNodeImage({
+        params: { id: n.id },
+        body: { manifest, ...(target === 'run' ? { target } : {}) },
+      }),
     onSuccess: () => {
-      setOpen(false);
+      setOpen(null);
       void qc.invalidateQueries({ queryKey: ['jobs'] });
+      void qc.invalidateQueries({ queryKey: ['registry', 'node-images'] });
     },
   });
   const blocker = imageBuildBlocker(n);
   const close = () => {
-    setOpen(false);
+    setOpen(null);
     start.reset();
   };
+  const run = open === 'run';
   const job = latest.data ?? null;
   const active = job !== null && (job.status === 'queued' || job.status === 'running');
   return (
@@ -136,7 +144,8 @@ export function NodeImageCard({ node: n }: { node: Node }) {
       <p className="px-4 pt-3 text-[12px] text-tx2">
         Builds the <span className="font-mono">vibemachine</span> node image for{' '}
         <span className="font-mono">{n.arch}</span> natively on this node from the master&apos;s version and pushes it
-        to the platform registry, so machines of this architecture can join.
+        to the platform registry, so machines of this architecture can join. The run image (
+        <span className="font-mono">vibemachine-run</span>) is built the same way for runs on this architecture.
       </p>
       {latest.error ? (
         <Note tone="red">{errorMessage(latest.error)}</Note>
@@ -147,8 +156,11 @@ export function NodeImageCard({ node: n }: { node: Node }) {
       ) : null}
       <div className="flex flex-col gap-1.5 border-t border-bd px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <Button disabled={blocker !== null || active} onClick={() => setOpen(true)}>
+          <Button disabled={blocker !== null || active} onClick={() => setOpen('node')}>
             <span className="min-w-0 truncate">Build node image on {n.name}</span>
+          </Button>
+          <Button disabled={blocker !== null || active} onClick={() => setOpen('run')}>
+            <span className="min-w-0 truncate">Build run image on {n.name}</span>
           </Button>
           {start.data ? (
             <Link to={`/jobs?job=${start.data.job_id}`} className="text-[12px] text-blue hover:underline">
@@ -164,12 +176,12 @@ export function NodeImageCard({ node: n }: { node: Node }) {
       </div>
       {open ? (
         <Dialog
-          title={`Build node image on ${n.name}?`}
+          title={`Build ${run ? 'run' : 'node'} image on ${n.name}?`}
           onClose={close}
           actions={
             <>
               <Button onClick={close}>Cancel</Button>
-              <Button kind="primary" disabled={start.isPending} onClick={() => start.mutate()}>
+              <Button kind="primary" disabled={start.isPending} onClick={() => start.mutate(open)}>
                 Start build
               </Button>
             </>
@@ -178,9 +190,12 @@ export function NodeImageCard({ node: n }: { node: Node }) {
           <div className="flex flex-col gap-2">
             <p>
               The node downloads the master&apos;s build context, builds the image with BuildKit and pushes{' '}
-              <span className="break-words font-mono text-[12px]">vibemachine:&lt;version&gt;-{n.arch}</span> to the
-              registry in Settings → Registry. A cold build takes tens of minutes on a small board; progress goes to the
-              job log.
+              <span className="break-words font-mono text-[12px]">
+                {run ? 'vibemachine-run:<run tag>' : 'vibemachine:<version>'}-{n.arch}
+              </span>{' '}
+              to the registry in Settings → Registry.{' '}
+              {run ? 'Nodes of this architecture then pull the master’s run image when a run starts. ' : ''}A cold build
+              takes tens of minutes on a small board; progress goes to the job log.
             </p>
             <label className="flex items-start gap-2 max-md:min-h-11 max-md:items-center">
               <input
