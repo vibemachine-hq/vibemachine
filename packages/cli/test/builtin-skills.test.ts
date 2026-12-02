@@ -38,7 +38,8 @@ describe('built-in skills', () => {
       expect(fm.description, s.name).toMatch(/\bUse (when|whenever|in)\b/);
       const t = skillTokens({ name: s.name, description: fm.description, content: s.content });
       expect(t.always, s.name).toBeLessThan(110);
-      expect(t.on_use, s.name).toBeLessThan(1500);
+      // Owner decision 2026-12-02 (VM-516): the on-use budget is 4000 tokens (node-provision grew with the QEMU step).
+      expect(t.on_use, s.name).toBeLessThan(4000);
       expect(s.content, s.name).not.toMatch(/\\`|\$\{/); // template-literal escapes leaked into the text
     }
   });

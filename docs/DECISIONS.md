@@ -2241,3 +2241,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   gets `continue {waiting, message}` once (event `run.continue_nudge`); the summary is stored either way. A run that
   ends without writing a summary is not nudged. `GET /runs/stats` groups carry `test_tasks {runs, tasks}` (ended test
   runs and the tasks they verified or rejected) so a regression shows on the Usage page and in `vibem run stats`.
+- **2026-12-02 — Built-in skills may cost up to 4000 tokens on use (owner decision, task VM-516).** The on-use budget
+  of a built-in skill (what its body adds when a session loads it) rises from 1500 to 4000 tokens: `node-provision`
+  grew to about 1900 with the QEMU binfmt step (VM-509), and the step belongs in the skill the provisioning agent
+  reads, not in a doc it may not open. The always-loaded part (name and description) keeps its limit of 110 tokens.
