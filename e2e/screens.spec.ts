@@ -6292,6 +6292,20 @@ test('usage: Runs and Average run tiles agree with the runs list; sessions are n
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('usage: the Runs tile shows tasks verified per test run (VM-511)', async ({ page }, info) => {
+  const w = watch(page);
+  // The seed's two ended test runs of Sync Music verified or rejected 3 + 2 tasks.
+  await page.goto(`${base()}/usage`);
+  const tile = page.locator('section:has(> div:text-is("Runs"))');
+  await expect(tile).toContainText('2.5 tasks per test run');
+  await check(page, w, info, 'usage-test-tasks');
+  const stats = await api<{ groups: { key: { mode: string }; test_tasks?: { runs: number; tasks: number } }[] }>(
+    page,
+    '/runs/stats?group_by=mode',
+  );
+  expect(stats.groups.find((g) => g.key.mode === 'test')?.test_tasks).toEqual({ runs: 2, tasks: 5 });
+});
+
 test('search: only query hits are marked, never Markdown bold of a memory body (VM-359)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/search?q=cart`);

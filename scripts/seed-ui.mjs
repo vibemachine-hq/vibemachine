@@ -1174,6 +1174,24 @@ const shots = async (runId, accent, cards) => {
 const olderTest = run(music, 'test', 'succeeded', 300, null, 31_000);
 await shots(olderTest.id, [230, 236, 230], 2);
 const musicTest = run(music, 'test', 'failed', 150, null, 64_000);
+// Tasks the two test runs verified or rejected (task VM-511: tasks per test run on the Usage page): 3 + 2. Only the
+// events (the stats count them), no extra tasks on the boards.
+for (const [testRun, action, n] of [
+  [olderTest, 'verify', 1],
+  [olderTest, 'verify', 2],
+  [olderTest, 'reject', 3],
+  [musicTest, 'verify', 4],
+  [musicTest, 'reject', 5],
+]) {
+  r.events.append({
+    type: 'task.updated',
+    project_id: music.id,
+    actor: `run:${testRun.id}`,
+    summary: `task ${action === 'verify' ? 'verified' : 'rejected'}`,
+    run_id: testRun.id,
+    data: { task: { id: `01JSEEDTESTTASK00000000000${n}` }, action },
+  });
+}
 const suite = (name, n, time, extra = '') =>
   `  <testsuite name="${name}" tests="${n}" time="${time}">\n${Array.from(
     { length: n },
