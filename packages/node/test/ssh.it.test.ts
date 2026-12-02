@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../master/test/db.js';
-import { generateDeployKey, HOST_KEY_FAILURE, KnownHosts, publicKeyOf } from '../../master/src/git/ssh.js';
+import { generateDeployKey, HOST_KEY_FAILURE, KnownHosts, publicKeyOf, sshKeyScan } from '../../master/src/git/ssh.js';
 import { WorkspaceManager, type WorkspaceRepo } from '../src/workspace.js';
 
 const port = process.env.VIBEM_IT_SSH_PORT;
@@ -31,7 +31,10 @@ const repo = (over: Partial<WorkspaceRepo> = {}): WorkspaceRepo => ({
   ...over,
 });
 
-describe.skipIf(!port)('SSH remotes with a deploy key (task 323)', () => {
+// Each test is real ssh + git round trips against the container: 2-3 s on an idle 8-core amd64 run node, 4.2 s under
+// CPU load there (VM-239) — over vitest's 5 s default on the 8 GB arm64 board or beside a gate. The timeout is for
+// that work, not for waiting: readiness is polled (the script's keyscan loop, the new host key below).
+describe.skipIf(!port)('SSH remotes with a deploy key (task 323)', { timeout: 30_000 }, () => {
   let tmp: string;
   const mdb = memoryDb();
   const key = generateDeployKey();
@@ -105,7 +108,15 @@ describe.skipIf(!port)('SSH remotes with a deploy key (task 323)', () => {
       '-c',
       'rm -f /etc/ssh/ssh_host_* && ssh-keygen -A >/dev/null && kill -HUP 1',
     ]);
-    await new Promise((r) => setTimeout(r, 1500));
+    // sshd re-executes on SIGHUP: wait until it offers the new keys (not a fixed sleep, VM-239).
+    const pinned = kh.lines([remote]);
+    for (let i = 0; ; i++) {
+      const keys = await sshKeyScan(sshHost, Number(port)).catch(() => [] as string[]);
+      if (keys.length && keys.every((k) => !pinned.includes(k))) break;
+      if (i >= 100)
+        throw new Error(`sshd did not offer new host keys after the restart (last scan: ${keys.join(', ')})`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
     const input = { projectSlug: 'p', sessionId: 'S2', branch: 'vibem/run-S2', repos: [repo()], ssh: ssh() };
     const err = await wm.prepare(input).then(
       () => null,
