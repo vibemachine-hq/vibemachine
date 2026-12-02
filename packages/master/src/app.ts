@@ -2,6 +2,7 @@ import {
   API_PREFIX,
   ARTIFACT_MAX_BYTES,
   DEFAULT_CONFIG,
+  IMAGE_BUILD_PROTOCOL,
   PROTOCOL_VERSION,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
@@ -32,7 +33,13 @@ import {
   type ConfigRefKind,
 } from '@vibem/shared';
 import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
-import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-build.js';
+import {
+  NODE_IMAGE_BUILD_JOB,
+  NodeImageBuilds,
+  RUN_IMAGE_BUILD_PROTOCOL,
+  runImageTag,
+} from './registry/node-image-build.js';
+import { NODE_UPDATE_JOB, NodeUpdates } from './nodes/node-update.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
@@ -243,7 +250,7 @@ import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService, requiredDevices } from './nodes/devices.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
-import { dockerNodeImageSource, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
+import { dockerNodeImageSource, normalArch, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
@@ -560,6 +567,9 @@ export async function buildApp({
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
   let registryServiceRef: RegistryService | undefined;
+  // Manual node updates (task VM-448) check and build images through these.
+  let nodeImagesRef: NodeImageStatus | undefined;
+  let imageBuildsRef: NodeImageBuilds | undefined;
   if (provision) {
     // The node image for provisioned machines without a registry (task 514).
     registerBootstrapRoutes(app, provision, {
@@ -2671,6 +2681,7 @@ export async function buildApp({
           jobs: db.repos.jobs ?? { list: () => [] },
           version: () => loadBuildInfo().version ?? VERSION,
         });
+        nodeImagesRef = nodeImages;
         registerRoute(api, routes.getNodeImages, { repos: db.repos }, () => nodeImages.status());
         // Registry cleanup and usage (task VM-317): project images beyond current + previous, daily at 03:30.
         const registryCleanup = new RegistryCleanup({
@@ -2753,6 +2764,7 @@ export async function buildApp({
             build: loadBuildInfo(),
             ...(env.runImage ? { runImage: env.runImage } : {}),
           });
+          imageBuildsRef = imageBuilds;
           if (jobs) jobs.register(NODE_IMAGE_BUILD_JOB, imageBuilds.runner());
           registerNodeSourceRoute(api, sourceTarball, bus);
           registerRoute(api, routes.buildNodeImage, { repos: db.repos }, ({ params, body, principal }) => {
@@ -2772,6 +2784,68 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           allowInsecure: env.nodeSecretsInsecure === true,
         });
+        // Manual node update (task VM-448): images via the registry, self-replace, verify.
+        const allowInsecure = env.nodeSecretsInsecure === true;
+        const nodeUpdates = new NodeUpdates({
+          repos: db.repos,
+          nodes: nodeService,
+          build: () => ({ ...masterBuild, version: masterBuild.version ?? VERSION }),
+          ...(env.runImage ? { runImage: env.runImage } : {}),
+          refs: (arch) => {
+            const version = masterBuild.version ?? VERSION;
+            const pull = registryServiceRef?.nodeImagePull(arch, version, undefined, [
+              'vibemachine',
+              'vibemachine-run',
+            ]);
+            if (!pull) return null;
+            const runImage = env.runImage
+              ? pull.image.replace(/\/vibemachine:[^/]*$/, `/vibemachine-run:${runImageTag(env.runImage)}-${arch}`)
+              : null;
+            return {
+              image: pull.image,
+              run_image: runImage ? runImage.toLowerCase() : null,
+              run_image_local: env.runImage ?? null,
+              registry: pull.registry,
+              username: pull.username,
+              password: pull.password,
+            };
+          },
+          exists: async (repo, tag) => {
+            if (!nodeImagesRef) return { found: null, error: 'no registry' };
+            const l = await nodeImagesRef.exists(repo, tag);
+            return l.error ? { found: null, error: l.error } : { found: l.info !== null };
+          },
+          buildImage: async (target, nodeId, ctx) => {
+            if (!imageBuildsRef) throw new Error('node image builds are not available on this master');
+            const node = nodeService.load(nodeId);
+            const r = (await imageBuildsRef.runner()({
+              ...ctx,
+              params: {
+                node_id: nodeId,
+                push: true,
+                manifest: false,
+                arches: [normalArch(node.arch)],
+                ...(target === 'run' ? { target: 'run' } : {}),
+              },
+            })) as { image?: unknown } | undefined;
+            if (typeof r?.image !== 'string') throw new Error('the image build returned no image');
+            return r.image;
+          },
+          builders: (arch, target) =>
+            nodeService
+              .connectedNodes()
+              .filter(
+                (n) =>
+                  normalArch(n.arch) === arch &&
+                  (nodeService.protocolOf(n.id) ?? 0) >=
+                    (target === 'run' ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL) &&
+                  (allowInsecure || nodeService.channelSecure(n.id)),
+              ),
+          ...(bus ? { events: bus } : {}),
+          allowInsecure,
+          now,
+        });
+        if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());
         let autoUpdateTimer: NodeJS.Timeout | undefined;
         const autoUpdateTick = () => {
           const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
@@ -2792,6 +2866,7 @@ export async function buildApp({
           nodeTls ? () => nodeTls.ca() : undefined,
           () => masterBuild,
           (nodeId) => autoUpdater.pendingOf(nodeId),
+          nodeUpdates,
         );
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }

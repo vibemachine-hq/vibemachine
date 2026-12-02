@@ -14,6 +14,7 @@ import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
 import { autoUpdateState, type MasterBuild } from '../nodes/auto-update.js';
+import type { NodeUpdates } from '../nodes/node-update.js';
 import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
 import {
@@ -40,6 +41,8 @@ export function registerNodeRoutes(
   build?: () => MasterBuild,
   /** The node's auto-update in flight (task VM-440). */
   autoUpdatePending?: (nodeId: string) => { version: string; commit: string; since: string } | null,
+  /** Manual node updates (task VM-448); absent = no update state or route. */
+  updates?: NodeUpdates,
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -141,6 +144,7 @@ export function registerNodeRoutes(
             },
           }
         : {}),
+      ...(updates ? { update: updates.state(node) } : {}),
     };
   };
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>
@@ -150,6 +154,10 @@ export function registerNodeRoutes(
     }),
   );
   registerRoute(api, routes.getNode, deps, ({ params }) => withRuns(nodes.load(params.id)));
+  registerRoute(api, routes.updateNodeImage, deps, ({ params, body, principal }) => {
+    if (!jobs || !updates) throw new HttpError(503, 'unavailable', 'node updates are not available on this master');
+    return updates.enqueue(jobs, params.id, body, actorOf(principal));
+  });
   registerRoute(api, routes.getNodeInventory, deps, ({ params }) => nodes.inventory(params.id));
   registerRoute(api, routes.getProjectContainers, deps, ({ params }) => {
     const project = deps.repos.projects.resolve(params.id);

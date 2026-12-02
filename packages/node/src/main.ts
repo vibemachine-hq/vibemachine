@@ -298,6 +298,9 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       dockerSocket: (io.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock',
       log,
     });
+    // An update the master offered when it refused this node's protocol (task VM-448): the node exits only after the
+    // images are pulled and the helper started (it then replaces this container).
+    let offered: Promise<void> | null = null;
     let removal: { plan: SelfRemovePlan; wipe: boolean } | null = null;
     let removed: () => void = () => undefined;
     const removeRequested = new Promise<void>((resolve) => (removed = resolve));
@@ -318,6 +321,25 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
       selfUpdate: (input) => updater.start(input),
+      onUpdateOffer: (offer) => {
+        if (offered) return;
+        offered = updater
+          .start({
+            image: offer.image,
+            registry: offer.registry,
+            username: offer.username,
+            password: offer.password,
+            run_image: offer.run_image ?? null,
+            run_image_local: offer.run_image_local ?? null,
+          })
+          .then(
+            (r) => log(`update offer: helper ${r.helper} replaces ${r.container} with ${r.to_image}`),
+            (err: Error) => {
+              log(`update offer failed: ${err.message}`);
+              offered = null;
+            },
+          );
+      },
       removeSelf: async ({ wipe }) => {
         if (removal) return publicPlan(removal.plan);
         const plan = await remover.plan(wipe);
@@ -365,6 +387,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       await removeNode(caps.runs, remover, plan, wipe, log);
       return 0;
     }
+    if (offered) await offered;
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
     watchdog.stop();

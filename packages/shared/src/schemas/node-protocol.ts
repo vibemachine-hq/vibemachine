@@ -91,6 +91,8 @@ export const NodeHelloInfo = named(
          * deployment to an environment with `deploy.target` runs only on a node that lists it.
          */
         deploy_targets: z.array(z.string().max(64)).max(64).optional(),
+        /** The master's in-process node (task VM-448): it runs the master's own image, so it is never updated. */
+        in_process: z.boolean().optional(),
         /**
          * Entries of `deploy-targets.json` the node refused, with why (VM-257): shown on the node page and in the
          * error of a deployment whose target no node has. `*` = the whole file.
@@ -409,8 +411,35 @@ export const NodeSelfUpdateMessage = z.object({
   registry: z.string().max(300).nullable(),
   username: z.string().max(200).nullable(),
   password: z.string().max(4096).nullable(),
+  /**
+   * The master's run image for this node's arch in the registry (task VM-448, additive): the node pulls it as well and
+   * tags it `run_image_local` (the master's `VIBEM_RUN_IMAGE`, what `run.start.master_image` names). Absent = none.
+   */
+  run_image: z.string().min(1).max(300).nullable().optional(),
+  run_image_local: z.string().min(1).max(300).nullable().optional(),
 });
 export type NodeSelfUpdateMessage = z.infer<typeof NodeSelfUpdateMessage>;
+
+/**
+ * The update offer (task VM-448): the tiny, versioned channel that reaches a node whatever its protocol. When the owner
+ * started a node update (`POST /nodes/:id/image-update`) of a node the master cordons for a protocol mismatch, the master
+ * puts this on the `error {code: "protocol_mismatch"}` message it sends before closing with 4426. The node reads it
+ * straight from the raw JSON (never through the message union, which may change), pulls `image` (and `run_image`,
+ * tagged `run_image_local`) and replaces its own container like `node.self_update`. Never-breaking: later versions only
+ * add fields (`v` grows); a node acts on the fields it knows. The credentials are read-only, short-lived, and travel
+ * only over TLS or loopback.
+ */
+export const NODE_UPDATE_OFFER_VERSION = 1;
+export const NodeUpdateOffer = z.looseObject({
+  v: z.int().min(1),
+  image: z.string().min(1).max(300),
+  registry: z.string().max(300).nullable(),
+  username: z.string().max(200).nullable(),
+  password: z.string().max(4096).nullable(),
+  run_image: z.string().min(1).max(300).nullable().optional(),
+  run_image_local: z.string().min(1).max(300).nullable().optional(),
+});
+export type NodeUpdateOffer = z.infer<typeof NodeUpdateOffer>;
 
 export const NodeSelfUpdateResult = z.object({
   container: z.string(),
@@ -1587,7 +1616,13 @@ export const NodeWelcomeMessage = z.object({
    */
   registry_ca_host: z.string().min(1).max(300).optional(),
 });
-export const NodeErrorMessage = z.object({ type: z.literal('error'), code: z.string(), message: z.string() });
+export const NodeErrorMessage = z.object({
+  type: z.literal('error'),
+  code: z.string(),
+  message: z.string(),
+  /** `protocol_mismatch` only, when the owner started an update of the node (task VM-448). */
+  update: NodeUpdateOffer.optional(),
+});
 /** The master stored every entry of the run up to `seq` (the node may drop them from its spool). */
 export const NodeRunAckMessage = z.object({ type: z.literal('run.ack'), run_id: Ulid, seq: z.int().min(0) });
 /** Master → node. */

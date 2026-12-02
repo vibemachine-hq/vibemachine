@@ -256,6 +256,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   removeVolume: { operationId: 'removeVolume', method: 'DELETE', path: '/nodes/:id/volumes/:volume', body: false },
   wipeNodeAccounts: { operationId: 'wipeNodeAccounts', method: 'POST', path: '/nodes/:id/wipe-accounts', body: false },
   buildNodeImage: { operationId: 'buildNodeImage', method: 'POST', path: '/nodes/:id/image-build', body: true },
+  updateNodeImage: { operationId: 'updateNodeImage', method: 'POST', path: '/nodes/:id/image-update', body: true },
   testRegistry: { operationId: 'testRegistry', method: 'POST', path: '/registry/test', body: true },
   createNodeImageBootstrap: { operationId: 'createNodeImageBootstrap', method: 'POST', path: '/registry/node-image-bootstrap', body: true },
   getNodeImages: { operationId: 'getNodeImages', method: 'GET', path: '/registry/node-images', body: false },

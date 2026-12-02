@@ -184,6 +184,14 @@ const log = (m) => console.log(new Date().toISOString() + ' ' + m);
 })();
 `;
 
+/** `reg:5000/ns/name:tag` → repo `reg:5000/ns/name`, tag `tag` (no tag = `latest`; a digest stays in the repo). */
+export function splitRef(ref: string): { repo: string; tag: string } {
+  const slash = ref.lastIndexOf('/');
+  const colon = ref.lastIndexOf(':');
+  if (colon > slash && !ref.includes('@')) return { repo: ref.slice(0, colon), tag: ref.slice(colon + 1) };
+  return { repo: ref, tag: 'latest' };
+}
+
 export class SelfUpdater {
   private readonly socket: string;
   private running = false;
@@ -228,6 +236,24 @@ export class SelfUpdater {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new SelfUpdateError('pull_failed', input.password ? msg.split(input.password).join('***') : msg);
+    }
+    // The master's run image (task VM-448): pulled and tagged under the name `run.start.master_image` uses, before
+    // the node image check, so a node whose image is current still gets the run image.
+    if (input.run_image) {
+      this.opts.log?.(`self-update: pulling the run image ${input.run_image}`);
+      try {
+        await docker.imagePull(input.run_image, auth);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new SelfUpdateError('pull_failed', input.password ? msg.split(input.password).join('***') : msg);
+      }
+      if (input.run_image_local && input.run_image_local !== input.run_image) {
+        const { repo, tag } = splitRef(input.run_image_local);
+        await docker.json(
+          'POST',
+          `/images/${encodeURIComponent(input.run_image)}/tag?repo=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag)}`,
+        );
+      }
     }
     const next = await docker.json<ImageInspect>('GET', `/images/${encodeURIComponent(input.image)}/json`);
     if (next.Id && next.Id === self.Image) {

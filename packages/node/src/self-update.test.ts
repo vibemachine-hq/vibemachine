@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { recreateBody, SelfUpdater, UPDATE_HELPER_SCRIPT, type SelfInspect } from './self-update.js';
+import { recreateBody, SelfUpdater, splitRef, UPDATE_HELPER_SCRIPT, type SelfInspect } from './self-update.js';
 
 const ID = 'aaaabbbbcccc1111222233334444555566667777888899990000aaaabbbbcccc';
 
@@ -175,6 +175,42 @@ describe('SelfUpdater (VM-439)', () => {
       code: 'pull_failed',
       message: 'pull: unauthorized for pull:***',
     });
+  });
+});
+
+describe('SelfUpdater run image (VM-448)', () => {
+  const input = {
+    image: 'reg.example/vibemachine/vibemachine:0.4.1-amd64',
+    registry: 'reg.example',
+    username: 'pull',
+    password: 's3cret',
+    run_image: 'reg.example/vibemachine/vibemachine-run:prod-bbbb-amd64',
+    run_image_local: 'vibemachine-run:prod-bbbb',
+  };
+
+  it('pulls the run image too and tags it under the master run image name, also when the node image is current', async () => {
+    const docker = fakeDocker();
+    await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker }).start(input);
+    expect(docker.pulls.map((p) => p.ref)).toEqual([input.image, input.run_image]);
+    expect(docker.calls).toContainEqual(
+      expect.objectContaining({
+        method: 'POST',
+        path: `/images/${encodeURIComponent(input.run_image)}/tag?repo=vibemachine-run&tag=prod-bbbb`,
+      }),
+    );
+    const current = fakeDocker({ newId: 'sha256:old' });
+    await expect(new SelfUpdater({ selfContainer: 'x', docker: current }).start(input)).rejects.toMatchObject({
+      code: 'up_to_date',
+    });
+    expect(current.pulls.map((p) => p.ref)).toEqual([input.image, input.run_image]);
+  });
+
+  it('splits image references', () => {
+    expect(splitRef('reg.example:5000/ns/vibemachine-run:prod-b')).toEqual({
+      repo: 'reg.example:5000/ns/vibemachine-run',
+      tag: 'prod-b',
+    });
+    expect(splitRef('reg.example:5000/ns/img')).toEqual({ repo: 'reg.example:5000/ns/img', tag: 'latest' });
   });
 });
 

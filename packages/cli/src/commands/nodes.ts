@@ -52,6 +52,18 @@ export function registryUsageLines(u: RegistryUsage): string[] {
   return out;
 }
 
+/** `vibem node show` update line (task VM-448). */
+export function updateLine(u: NonNullable<Node['update']>): string {
+  const parts = [
+    u.node ? `node ${u.node.from} → ${u.node.to}` : null,
+    u.run_image ? `run image ${u.run_image.from ?? 'none'} → ${u.run_image.to}` : null,
+  ].filter(Boolean);
+  const job = u.job ? ` · last update job ${u.job.id} ${u.job.status}` : '';
+  return u.available
+    ? `available: ${parts.join(', ') || u.reason} (${u.reason}; vibem node update)${job}`
+    : `${u.reason}${job}`;
+}
+
 /** Default `--wait` limit of `vibem node image build`: a cold build on a small board takes tens of minutes. */
 const IMAGE_BUILD_WAIT_S = 3600;
 
@@ -300,6 +312,8 @@ export const nodeCommands: Command[] = [
               ? `${n.auto_update.channel}${n.auto_update.current.commit ? ` · runs ${n.auto_update.current.commit.slice(0, 8)}` : ''}${n.auto_update.target ? ` · target ${n.auto_update.target.version} (${n.auto_update.target.commit.slice(0, 8)})` : ''} · ${n.auto_update.update_available ? 'update available: ' : ''}${n.auto_update.reason}`
               : undefined,
           ],
+          // Manual update (task VM-448): what `vibem node update` would do.
+          ['update', n.update ? updateLine(n.update) : undefined],
           ['version', n.version],
           ['labels', Object.entries(n.labels).map(([k, v]) => `${k}=${v}`)],
           ['taints', n.taints],
@@ -359,9 +373,17 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'update'],
     summary:
-      "apply an update plan as root on a node's machine through a probe there (controllers: the owner approves it; the probe is removed afterwards)",
+      "update the node to the master's image as a job (images via the registry, drain, self-replace, smoke; also a node " +
+      'cordoned for a protocol mismatch, task VM-448); with --step: apply an OS update plan as root through a probe ' +
+      '(controllers: the owner approves it; the probe is removed afterwards)',
     args: [{ name: 'node', required: true }],
     options: {
+      force: {
+        type: 'boolean',
+        description: 'image update: even when nothing differs, and without waiting for active runs (they are lost)',
+      },
+      wait: { type: 'boolean', short: 'w', description: 'image update: follow the job until it ends' },
+      timeout: { type: 'string', value: '<s>', description: 'with --wait: give up after this long (default 3600)' },
       reason: { type: 'string', value: '<text>', description: 'what is updated and why (required)' },
       downtime: {
         type: 'string',
@@ -383,6 +405,24 @@ export const nodeCommands: Command[] = [
     async run(ctx) {
       const reason = ctx.str('reason');
       const downtime = ctx.str('downtime');
+      if (!reason && !downtime && !ctx.strs('step').length) {
+        // The node image update (task VM-448).
+        const timeout = ctx.int('timeout', { min: 10, max: 4 * 3600 });
+        if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
+        const accepted = await ctx.call('updateNodeImage', {
+          params: { id: ctx.arg('node') as string },
+          body: ctx.flag('force') ? { force: true } : {},
+        });
+        const id = accepted.job_id;
+        if (!ctx.flag('wait')) {
+          ctx.print(accepted, () => [
+            `${id}  queued ${accepted.job.kind} (vibem job show ${id}; vibem job logs ${id}; --wait to follow)`,
+          ]);
+          return;
+        }
+        if (!ctx.json) ctx.out(`${id}  queued ${accepted.job.kind}`);
+        return follow(ctx, accepted.job, { timeoutS: timeout ?? 3600 });
+      }
       if (!reason || !downtime) throw new UsageError('--reason and --downtime are required');
       const steps = ctx.strs('step').map(parseStep);
       if (!steps.length) throw new UsageError('give at least one --step "<title>=<command>"');

@@ -1,0 +1,673 @@
+/**
+ * Manual node update (task VM-448, the update part of VM-5; SPEC §4.7.0): the owner moves a node to the master's own
+ * image — `POST /nodes/:id/image-update` / `vibem node update <node>` → job `node.update`:
+ *
+ *   images   `<registry>/<ns>/vibemachine:<version>-<arch>` and the master's run image `…/vibemachine-run:<tag>-<arch>`
+ *            must be in the registry: present → use; missing → built inline on a connected node of that arch (the
+ *            node itself when it can still talk), else the job fails with "no <arch> builder" and the push hint;
+ *   drain    the node is cordoned and the job waits for its active runs to end (`force` does not wait);
+ *   swap     a connected node gets `node.self_update` (with the run image); a node the master refuses for a protocol
+ *            mismatch (4426) gets the update offer on the `error` before its next close — the protocol-independent
+ *            path (`NodeUpdateOffer`), since its restart policy brings it back within a minute;
+ *   verify   the job waits for a new hello on the master's protocol (and build), then runs the smoke: protocol,
+ *            build, Docker (a fresh inventory), the master's run image on the node, GPU/KVM devices it had before;
+ *   report   audit event `node.update {from, to, images, result}`, an inbox item (type `node`) with the outcome, and
+ *            the node back to ready on success.
+ *
+ * The master's in-process node runs the master's own image: a no-op. Keeping the old container until the smoke passed
+ * (and restoring it on a failed smoke) is VM-465; a tiny "hello" run as part of the smoke too.
+ */
+import {
+  JOB_TERMINAL,
+  NODE_UPDATE_OFFER_VERSION,
+  PROTOCOL_VERSION,
+  type Device,
+  type Job,
+  type JsonObject,
+  type Node,
+  type NodeUpdateCheck,
+  type NodeUpdateOffer,
+  type NodeUpdateRequest,
+  type NodeUpdateResult,
+  type NodeUpdateState,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
+import { NODE_IMAGE_BUILD_JOB, runImageTag } from '../registry/node-image-build.js';
+import type { MasterBuild } from './auto-update.js';
+import { nodeImageOfBuild } from './auto-update.js';
+import { normalArch } from './node-image.js';
+import type { NodeService, ProtocolMismatch } from './service.js';
+
+export const NODE_UPDATE_JOB = 'node.update';
+/** The node must have picked up the offer / come back on the new image within this time. */
+export const NODE_UPDATE_OFFER_WAIT_MS = 20 * 60_000;
+export const NODE_UPDATE_RECONNECT_MS = 10 * 60_000;
+/** Running runs may take this long to finish before the update gives up (without `force`). */
+export const NODE_UPDATE_DRAIN_MAX_MS = 6 * 3_600_000;
+/** After the reconnect, the first heartbeat (devices) is awaited this long. */
+const DEVICES_WAIT_MS = 45_000;
+
+const short = (commit: string | null | undefined) => (commit ? commit.slice(0, 8) : null);
+
+/** `0.4.0 (5ff28402, protocol 33)`; parts that are unknown are left out. */
+export function buildLabel(b: { version: string; commit?: string | null; proto?: number | null }): string {
+  const parts = [short(b.commit), b.proto ? `protocol ${b.proto}` : null].filter(Boolean);
+  return parts.length ? `${b.version} (${parts.join(', ')})` : b.version;
+}
+
+export interface UpdateOfferInput {
+  node: Pick<Node, 'vibem_version'>;
+  /** Connected with a hello; null otherwise. */
+  live: { proto: number; commit: string | null; in_process: boolean } | null;
+  mismatch: ProtocolMismatch | null;
+  master: MasterBuild;
+  /** The master's `VIBEM_RUN_IMAGE` (null = none: the run image is not part of updates). */
+  runImage: string | null;
+  /**
+   * The node's run images from its last inventory: tags of images with the `vibem.run-image` label (`prod-<sha>`)
+   * and whether the master's own run image is among its images; null = no inventory.
+   */
+  runImages: { tags: string[]; hasMaster: boolean } | null;
+  /** The latest `node.update` job of the node. */
+  job: Pick<Job, 'id' | 'status' | 'created_at' | 'ended_at'> | null;
+}
+
+/** Whether `POST /nodes/:id/image-update` has something to do (pure, task VM-448). */
+export function updateOffer(input: UpdateOfferInput): NodeUpdateState {
+  const { live, mismatch, master } = input;
+  const to = buildLabel({ version: master.version, commit: master.commit, proto: PROTOCOL_VERSION });
+  const job = input.job
+    ? {
+        id: input.job.id,
+        status: input.job.status,
+        created_at: input.job.created_at,
+        ended_at: input.job.ended_at ?? null,
+      }
+    : null;
+  const base = {
+    node: null,
+    run_image: null,
+    protocol_mismatch:
+      mismatch && !live ? { proto: mismatch.proto, master_proto: PROTOCOL_VERSION, at: mismatch.at } : null,
+    in_process: live?.in_process === true,
+    job,
+  };
+  if (live?.in_process) {
+    return { ...base, available: false, reason: "the master's own node runs the master's image" };
+  }
+  if (job && !(JOB_TERMINAL as readonly string[]).includes(job.status)) {
+    return { ...base, available: false, reason: 'an update is in progress' };
+  }
+  if (!live) {
+    if (!mismatch) return { ...base, available: false, reason: 'not connected' };
+    return {
+      ...base,
+      available: true,
+      reason: `cordoned: protocol ${mismatch.proto} ≠ ${PROTOCOL_VERSION}`,
+      node: { from: buildLabel({ version: mismatch.vibem_version, ...mismatch }), to },
+      run_image: input.runImage ? { from: null, to: runImageTag(input.runImage) } : null,
+    };
+  }
+  const reasons: string[] = [];
+  if (live.proto !== PROTOCOL_VERSION) reasons.push(`protocol ${live.proto} ≠ ${PROTOCOL_VERSION}`);
+  if (input.node.vibem_version !== master.version) {
+    reasons.push(`version ${input.node.vibem_version} ≠ ${master.version}`);
+  }
+  if (master.commit && live.commit && live.commit !== master.commit) {
+    reasons.push(`build ${short(live.commit)} ≠ ${short(master.commit)}`);
+  }
+  const node = reasons.length
+    ? { from: buildLabel({ version: input.node.vibem_version, commit: live.commit, proto: live.proto }), to }
+    : null;
+  let run_image: NodeUpdateState['run_image'] = null;
+  if (input.runImage && input.runImages && !input.runImages.hasMaster) {
+    const tag = runImageTag(input.runImage);
+    const from = input.runImages.tags.find((t) => t !== tag) ?? null;
+    run_image = { from, to: tag };
+    reasons.push(`run image ${from ?? 'missing'} ≠ ${tag}`);
+  }
+  if (!reasons.length) return { ...base, available: false, reason: 'up to date' };
+  return { ...base, available: true, reason: reasons.join('; '), node, run_image };
+}
+
+/** The run images a node has (task VM-448): from its inventory. */
+export function nodeRunImages(
+  inventory: { images: { tags: string[]; labels: Record<string, string> }[] } | null | undefined,
+  masterRunImage: string | null,
+): { tags: string[]; hasMaster: boolean } | null {
+  if (!inventory) return null;
+  const tags = inventory.images
+    .map((i) => i.labels['vibem.run-image'])
+    .filter((t): t is string => typeof t === 'string' && t.length > 0);
+  const hasMaster = !!masterRunImage && inventory.images.some((i) => i.tags.includes(masterRunImage));
+  return { tags: [...new Set(tags)], hasMaster };
+}
+
+/** Where the update pulls from (the registry's read-only pull credentials). */
+export interface UpdateRefs {
+  image: string;
+  run_image: string | null;
+  run_image_local: string | null;
+  registry: string;
+  username: string | null;
+  password: string | null;
+}
+
+export interface NodeUpdatesDeps {
+  repos: Pick<Repositories, 'nodes' | 'runs' | 'inbox'> & Partial<Pick<Repositories, 'jobs' | 'devices'>>;
+  nodes: Pick<
+    NodeService,
+    | 'load'
+    | 'connected'
+    | 'protocolOf'
+    | 'liveBuild'
+    | 'mismatchOf'
+    | 'inProcess'
+    | 'selfUpdate'
+    | 'channelSecure'
+    | 'offerUpdate'
+    | 'withdrawOffer'
+    | 'helloAt'
+    | 'inventory'
+    | 'refreshInventory'
+  >;
+  build: () => MasterBuild;
+  /** The master's `VIBEM_RUN_IMAGE`. */
+  runImage?: string;
+  /** Image refs and pull credentials for `arch` (null = no registry configured). */
+  refs: (arch: string) => UpdateRefs | null;
+  /** Does the registry have `<repo>:<tag>`? null = the lookup failed (with why). */
+  exists: (repo: 'vibemachine' | 'vibemachine-run', tag: string) => Promise<{ found: boolean | null; error?: string }>;
+  /** Builds and pushes the node or run image on `nodeId` (the `node.image_build` runner, inline); returns the ref. */
+  buildImage: (target: 'node' | 'run', nodeId: string, ctx: JobContext) => Promise<string>;
+  /** Connected nodes that can build images of `target` (protocol, secure channel). */
+  builders: (arch: string, target: 'node' | 'run') => Node[];
+  events?: Pick<EventBus, 'publish'>;
+  allowInsecure?: boolean;
+  now?: () => number;
+  /** Poll interval (tests). */
+  pollMs?: number;
+}
+
+const ACTIVE = ['queued', 'starting', 'running'] as const;
+
+class UpdateFailure extends Error {}
+
+export class NodeUpdates {
+  constructor(private readonly deps: NodeUpdatesDeps) {}
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  /** The latest `node.update` job of a node. */
+  latestJob(nodeId: string): Job | null {
+    return this.deps.repos.jobs?.list({ kind: NODE_UPDATE_JOB }).find((j) => j.node_id === nodeId) ?? null;
+  }
+
+  /** `Node.update` for the node views. */
+  state(node: Node): NodeUpdateState {
+    const live = this.deps.nodes.liveBuild(node.id);
+    const runImage = this.deps.runImage ?? null;
+    return updateOffer({
+      node,
+      live: live
+        ? {
+            proto: this.deps.nodes.protocolOf(node.id) ?? PROTOCOL_VERSION,
+            commit: live.commit,
+            in_process: this.deps.nodes.inProcess(node.id),
+          }
+        : null,
+      mismatch: this.deps.nodes.mismatchOf(node.id),
+      master: this.deps.build(),
+      runImage,
+      runImages: nodeRunImages(this.deps.nodes.inventory(node.id).inventory, runImage),
+      job: this.latestJob(node.id),
+    });
+  }
+
+  /** `POST /nodes/:id/image-update`: checks and queues the job. 409 up_to_date / in_process / not_connected / update_running. */
+  enqueue(jobs: JobService, ref: string, body: NodeUpdateRequest, actor: string) {
+    const node = this.deps.nodes.load(ref);
+    const state = this.state(node);
+    if (state.in_process) {
+      throw HttpError.conflict(`${node.name} is the master's own node: it runs the master's image`, {
+        reason: 'in_process',
+      });
+    }
+    if (state.job && !(JOB_TERMINAL as readonly string[]).includes(state.job.status)) {
+      throw HttpError.conflict(`an update of ${node.name} is already running (job ${state.job.id})`, {
+        reason: 'update_running',
+      });
+    }
+    const connected = this.deps.nodes.liveBuild(node.id) !== null;
+    if (!connected && !state.protocol_mismatch) {
+      throw HttpError.conflict(
+        `${node.name} is not connected: an update reaches a node that is connected or refused for its protocol`,
+        { reason: 'not_connected' },
+      );
+    }
+    if (!state.available && !body.force) {
+      throw HttpError.conflict(`${node.name} is up to date (force updates anyway)`, { reason: 'up_to_date' });
+    }
+    if (!this.deps.refs(normalArch(node.arch))) {
+      throw HttpError.conflict('no container registry is configured: node updates pull their images from it', {
+        reason: 'not_configured',
+      });
+    }
+    const { job } = jobs.enqueue(
+      {
+        kind: NODE_UPDATE_JOB,
+        scope: 'node',
+        node_id: node.id,
+        params: { node_id: node.id, force: body.force === true } as JsonObject,
+        max_attempts: 1,
+        created_by: actor,
+      },
+      { reuseActive: true },
+    );
+    return { job_id: job.id, job };
+  }
+
+  runner(): JobRunner {
+    return async (ctx) => {
+      const p = ctx.params as { node_id: string; force?: boolean };
+      try {
+        return (await this.run(ctx, p.node_id, p.force === true)) as unknown as JsonObject;
+      } finally {
+        this.deps.nodes.withdrawOffer(p.node_id, 'the update job ended');
+      }
+    };
+  }
+
+  private async run(ctx: JobContext, nodeId: string, force: boolean): Promise<NodeUpdateResult> {
+    const { nodes, repos } = this.deps;
+    const node = nodes.load(nodeId);
+    const master = this.deps.build();
+    const mismatch = nodes.mismatchOf(node.id);
+    const live = nodes.liveBuild(node.id);
+    const from = {
+      version: mismatch && !live ? mismatch.vibem_version : node.vibem_version,
+      commit: live ? live.commit : (mismatch?.commit ?? null),
+      proto: nodes.protocolOf(node.id) ?? mismatch?.proto ?? null,
+    };
+    const to = { version: master.version, commit: master.commit, proto: PROTOCOL_VERSION };
+    const result: NodeUpdateResult = {
+      node_id: node.id,
+      node_name: node.name,
+      result: 'updated',
+      from,
+      to,
+      images: { node: null, run: null },
+      built: [],
+      smoke: [],
+    };
+    if (nodes.inProcess(node.id)) {
+      ctx.log(`${node.name} is the master's own node: it already runs the master's image — nothing to do`);
+      return { ...result, result: 'no_op' };
+    }
+    const devicesBefore = this.devices(node.id);
+    const statusBefore = node.status;
+    try {
+      const arch = normalArch(mismatch && !live ? mismatch.arch : node.arch);
+      const refs = this.deps.refs(arch);
+      if (!refs) throw new UpdateFailure('no container registry is configured: node updates pull their images from it');
+      result.images = { node: refs.image, run: refs.run_image };
+      ctx.log(
+        `updating ${node.name} from ${buildLabel(from)} to ${buildLabel(to)}: ${refs.image}` +
+          (refs.run_image ? ` and run image ${refs.run_image}` : ''),
+      );
+      ctx.progress(5, 'checking the images in the registry');
+      await this.ensureImage(ctx, 'node', arch, refs.image, node, result);
+      if (refs.run_image) await this.ensureImage(ctx, 'run', arch, refs.run_image, node, result);
+
+      const connected = nodes.liveBuild(node.id) !== null;
+      if (connected) await this.drain(ctx, node, force);
+      ctx.progress(40, 'replacing the node container');
+      const since = this.now();
+      let swapped = true;
+      if (nodes.liveBuild(node.id) !== null) {
+        if (refs.password && !this.deps.allowInsecure && !nodes.channelSecure(node.id)) {
+          throw new UpdateFailure(
+            'the node is connected over plain ws://: registry credentials only travel over TLS or loopback ' +
+              '(connect it with https:// or set VIBEM_NODE_SECRETS_INSECURE=1)',
+          );
+        }
+        try {
+          const r = await nodes.selfUpdate(node.id, {
+            image: refs.image,
+            registry: refs.registry,
+            username: refs.username,
+            password: refs.password,
+            run_image: refs.run_image,
+            run_image_local: refs.run_image_local,
+          });
+          ctx.log(`the node pulled ${r.to_image}; helper ${r.helper} replaces ${r.container} (was ${r.from_image})`);
+        } catch (err) {
+          const reason = err instanceof HttpError ? (err.details as { reason?: string } | undefined)?.reason : null;
+          if (reason !== 'up_to_date') throw new UpdateFailure(errText(err), { cause: err });
+          ctx.log(`the node already runs ${refs.image}${refs.run_image ? '; the run image was pulled' : ''}`);
+          swapped = false;
+        }
+      } else if (nodes.mismatchOf(node.id)) {
+        ctx.log(
+          `${node.name} was refused for protocol ${nodes.mismatchOf(node.id)!.proto}: the update offer goes out when it ` +
+            'connects again (its restart policy brings it back within a minute)',
+        );
+        const offer: NodeUpdateOffer = {
+          v: NODE_UPDATE_OFFER_VERSION,
+          image: refs.image,
+          registry: refs.registry,
+          username: refs.username,
+          password: refs.password,
+          run_image: refs.run_image,
+          run_image_local: refs.run_image_local,
+        };
+        await this.within(
+          ctx,
+          nodes.offerUpdate(node.id, offer, { allowInsecure: this.deps.allowInsecure === true }),
+          NODE_UPDATE_OFFER_WAIT_MS,
+          `${node.name} did not connect within ${NODE_UPDATE_OFFER_WAIT_MS / 60_000} min to take the update offer ` +
+            '(is its container running? docker ps -a on the machine)',
+        );
+        ctx.log('the update offer went out: the node pulls the images and replaces its container');
+      } else {
+        throw new UpdateFailure(`${node.name} is not connected`);
+      }
+
+      ctx.progress(60, 'waiting for the node to come back');
+      await this.waitFor(
+        ctx,
+        () => {
+          const at = nodes.helloAt(node.id);
+          return (
+            at !== null &&
+            (!swapped || at > since) &&
+            nodes.protocolOf(node.id) === PROTOCOL_VERSION &&
+            (!master.commit || nodes.liveBuild(node.id)?.commit === master.commit)
+          );
+        },
+        NODE_UPDATE_RECONNECT_MS,
+        `${node.name} was not back on ${buildLabel(to)} within ${NODE_UPDATE_RECONNECT_MS / 60_000} min: the update ` +
+          'helper rolled back (the new container did not stay up) or the node is down — docker logs vibem-node on ' +
+          'the machine says which',
+      );
+      ctx.log(`${node.name} is back on ${buildLabel(to)}`);
+      ctx.progress(80, 'smoke test');
+      result.smoke = await this.smoke(ctx, node, devicesBefore);
+      for (const c of result.smoke) ctx.log(`smoke ${c.ok ? 'ok' : 'FAILED'}: ${c.name} — ${c.detail}`);
+      const failed = result.smoke.filter((c) => !c.ok);
+      if (failed.length) {
+        throw new UpdateFailure(`smoke failed: ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}`);
+      }
+      const now = repos.nodes.get(node.id);
+      if (now?.status === 'cordoned') repos.nodes.update(node.id, { status: 'ready' });
+      this.report(node, result, null);
+      ctx.progress(100, 'updated');
+      return result;
+    } catch (err) {
+      const why = errText(err);
+      // Back to ready when only the update cordoned it; a protocol-mismatch node stays cordoned.
+      const now = repos.nodes.get(node.id);
+      if (statusBefore === 'ready' && now?.status === 'cordoned' && nodes.protocolOf(node.id) !== null) {
+        repos.nodes.update(node.id, { status: 'ready' });
+      }
+      if (!ctx.signal.aborted) this.report(node, result, why);
+      throw new Error(why, { cause: err });
+    }
+  }
+
+  /** Present → use; missing → build on a node of the arch (the node itself first). */
+  private async ensureImage(
+    ctx: JobContext,
+    target: 'node' | 'run',
+    arch: string,
+    image: string,
+    node: Node,
+    result: NodeUpdateResult,
+  ): Promise<void> {
+    const master = this.deps.build();
+    const what = target === 'node' ? 'node image' : 'run image';
+    const tag = image.slice(image.lastIndexOf(':') + 1);
+    let present: boolean;
+    if (target === 'node' && master.commit) {
+      // A version tag is shared by many commits: only an image a build job of this very commit pushed counts.
+      const jobs = [
+        ...(this.deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? []),
+        ...(this.deps.repos.jobs?.list({ kind: NODE_UPDATE_JOB }) ?? []).flatMap((j) => builtJobs(j)),
+      ];
+      present = nodeImageOfBuild(jobs, arch, master.commit) === image;
+      const found = present ? await this.deps.exists('vibemachine', tag) : null;
+      if (found && found.found === false) present = false;
+    } else {
+      const found = await this.deps.exists(target === 'node' ? 'vibemachine' : 'vibemachine-run', tag);
+      if (found.found === null) ctx.log(`registry lookup of ${image} failed: ${found.error ?? 'unknown'}; building it`);
+      present = found.found === true;
+    }
+    if (present) {
+      ctx.log(`${what} ${image} is in the registry`);
+      return;
+    }
+    const builders = this.deps.builders(arch, target);
+    const builder = builders.find((b) => b.id === node.id) ?? builders[0];
+    if (!builder) {
+      throw new UpdateFailure(
+        `the ${what} ${image} is not in the registry and no connected ${arch} node can build it ("no ${arch} ` +
+          `builder"): connect one (vibem node image build <node>${target === 'run' ? ' --run' : ''}) or push it by ` +
+          `hand: docker tag <image> ${image} && docker push ${image}`,
+      );
+    }
+    ctx.log(`${what} ${image} is not in the registry: building it on ${builder.name}`);
+    const built = await this.deps.buildImage(target, builder.id, ctx);
+    if (built !== image) ctx.log(`note: the build pushed ${built}`);
+    result.built.push({ target, image: built, on: builder.name });
+  }
+
+  private async drain(ctx: JobContext, node: Node, force: boolean): Promise<void> {
+    const { repos } = this.deps;
+    const current = repos.nodes.get(node.id);
+    if (current?.status === 'ready') repos.nodes.update(node.id, { status: 'cordoned' });
+    const active = () => ACTIVE.flatMap((status) => repos.runs.list({ node_id: node.id, status }));
+    if (force) {
+      const n = active().length;
+      if (n) ctx.log(`force: not waiting for ${n} active run(s); they end with the node container`);
+      return;
+    }
+    if (active().length) {
+      ctx.log(`cordoned; waiting for ${active().length} active run(s) to end (force skips this)`);
+      ctx.progress(20, 'waiting for active runs to end');
+    }
+    await this.waitFor(
+      ctx,
+      () => active().length === 0,
+      NODE_UPDATE_DRAIN_MAX_MS,
+      `the active runs of ${node.name} did not end within ${NODE_UPDATE_DRAIN_MAX_MS / 3_600_000} h`,
+    );
+  }
+
+  private devices(nodeId: string): Device[] {
+    return (this.deps.repos.devices?.list(nodeId) ?? []).filter(
+      (d) => (d.kind === 'gpu' || d.kind === 'kvm') && d.connected,
+    );
+  }
+
+  private async smoke(ctx: JobContext, node: Node, devicesBefore: Device[]): Promise<NodeUpdateCheck[]> {
+    const { nodes } = this.deps;
+    const master = this.deps.build();
+    const checks: NodeUpdateCheck[] = [];
+    const proto = nodes.protocolOf(node.id);
+    checks.push({
+      name: 'connected',
+      ok: proto === PROTOCOL_VERSION,
+      detail: proto === null ? 'not connected' : `protocol ${proto}`,
+    });
+    const commit = nodes.liveBuild(node.id)?.commit ?? null;
+    const version = this.deps.repos.nodes.get(node.id)?.vibem_version ?? '';
+    checks.push({
+      name: 'build',
+      ok: version === master.version && (!master.commit || commit === master.commit),
+      detail: buildLabel({ version, commit }),
+    });
+    const fresh = await nodes.refreshInventory(node.id).catch(() => false);
+    const inv = nodes.inventory(node.id).inventory;
+    checks.push({
+      name: 'docker',
+      ok: fresh && !!inv,
+      detail: fresh && inv ? `${inv.containers.length} containers, ${inv.images.length} images` : 'no fresh inventory',
+    });
+    if (this.deps.runImage) {
+      const has = !!inv?.images.some((i) => i.tags.includes(this.deps.runImage!));
+      checks.push({ name: 'run image', ok: has, detail: has ? this.deps.runImage : `${this.deps.runImage} missing` });
+    }
+    if (devicesBefore.length) {
+      const want = devicesBefore.map((d) => d.id);
+      await this.waitFor(
+        ctx,
+        () => want.every((id) => this.devices(node.id).some((d) => d.id === id)),
+        DEVICES_WAIT_MS,
+        null,
+      ).catch(() => undefined);
+      const after = new Set(this.devices(node.id).map((d) => d.id));
+      const missing = devicesBefore.filter((d) => !after.has(d.id));
+      checks.push({
+        name: 'devices',
+        ok: missing.length === 0,
+        detail: missing.length
+          ? `missing: ${missing.map((d) => `${d.kind} ${d.label || d.name}`).join(', ')}`
+          : devicesBefore.map((d) => `${d.kind} ${d.label || d.name}`).join(', '),
+      });
+    }
+    return checks;
+  }
+
+  private report(node: Node, result: NodeUpdateResult, error: string | null): void {
+    const fromProto = result.from.proto ?? '?';
+    const summary = error
+      ? `update of ${node.name} to ${buildLabel(result.to)} failed: ${error}`
+      : `${node.name} updated ${fromProto} → ${result.to.proto}, smoke ok`;
+    this.deps.events?.publish({
+      type: 'node.update',
+      actor: 'system',
+      node_id: node.id,
+      summary: summary.slice(0, 500),
+      data: {
+        node_id: node.id,
+        name: node.name,
+        from: result.from,
+        to: result.to,
+        images: result.images,
+        built: result.built,
+        result: error ? 'failed' : 'updated',
+        ...(error ? { error: error.slice(0, 2000) } : {}),
+      } as unknown as JsonObject,
+    });
+    const item = this.deps.repos.inbox.create({
+      type: 'node',
+      node_id: node.id,
+      title: (error
+        ? `Update of ${node.name} failed`
+        : `${node.name} updated ${fromProto} → ${result.to.proto}, smoke ok`
+      ).slice(0, 200),
+      context: [
+        `**${node.name}**: ${buildLabel(result.from)} → ${buildLabel(result.to)}.`,
+        `Images: ${result.images.node ?? '—'}${result.images.run ? `, run image ${result.images.run}` : ''}.`,
+        ...(result.built.length
+          ? [`Built first: ${result.built.map((b) => `${b.image} on ${b.on}`).join(', ')}.`]
+          : []),
+        ...(result.smoke.length
+          ? ['Smoke:', ...result.smoke.map((c) => `- ${c.ok ? 'ok' : 'FAILED'} ${c.name}: ${c.detail}`)]
+          : []),
+        ...(error
+          ? [
+              '',
+              `Failed: ${error}`,
+              '',
+              'The job log on the node page has every step; `docker logs vibem-node` on the machine has the node side.',
+            ]
+          : []),
+      ]
+        .join('\n')
+        .slice(0, 20_000),
+      urgency: error ? 'normal' : 'low',
+      created_by: 'system',
+    });
+    this.deps.events?.publish({
+      type: 'inbox.created',
+      actor: 'system',
+      node_id: node.id,
+      summary: item.title,
+      data: item as unknown as JsonObject,
+    });
+  }
+
+  private sleep(ctx: JobContext, ms: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (ctx.signal.aborted) return reject(new Error('cancelled'));
+      const t = setTimeout(() => {
+        ctx.signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(t);
+        reject(new Error('cancelled'));
+      };
+      ctx.signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  private async waitFor(ctx: JobContext, ok: () => boolean, maxMs: number, failure: string | null): Promise<void> {
+    const start = this.now();
+    for (;;) {
+      if (ok()) return;
+      if (this.now() - start >= maxMs) throw new UpdateFailure(failure ?? 'timed out');
+      await this.sleep(ctx, this.deps.pollMs ?? 2000);
+    }
+  }
+
+  private async within<T>(ctx: JobContext, promise: Promise<T>, maxMs: number, failure: string): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new UpdateFailure(failure)), maxMs);
+          onAbort = () => reject(new Error('cancelled'));
+          ctx.signal.addEventListener('abort', onAbort, { once: true });
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (onAbort) ctx.signal.removeEventListener('abort', onAbort);
+    }
+  }
+}
+
+/** A succeeded node update's inline builds as pseudo build jobs, so a later update finds their images (VM-448). */
+function builtJobs(j: Job): Job[] {
+  if (j.status !== 'succeeded') return [];
+  const r = j.result as (Partial<NodeUpdateResult> & { built_commits?: Record<string, string> }) | null;
+  return (r?.built ?? [])
+    .filter((b) => b.target === 'node')
+    .map(
+      (b) =>
+        ({
+          ...j,
+          kind: NODE_IMAGE_BUILD_JOB,
+          params: {},
+          result: {
+            pushed: true,
+            image: b.image,
+            arch: b.image.slice(b.image.lastIndexOf('-') + 1),
+            commit: r?.to?.commit ?? null,
+          },
+        }) as unknown as Job,
+    );
+}
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

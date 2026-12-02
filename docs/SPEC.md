@@ -588,6 +588,25 @@ refusal, or not back within 10 min (the helper rolled back, or the node is down)
 running, event `node.auto_update.failed` and the health item `node-auto-update:<node>` with the reason. `auto_update`
 carries `in_progress {version, commit, since}` meanwhile; the node header shows `auto-update <channel> · up to date |
 <build> available | updating to <build> | no target yet` (the reason as tooltip).
+*Manual update (task VM-448, the update part of VM-5):* `POST /nodes/:id/image-update` / `vibem node update <node>`
+[--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
+when the node's protocol, version or build commit differs from the master's, when the master refused it for a
+protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, from its inventory); `force` updates
+anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images: the
+node image of the master's build for the node's arch counts as present when a build job of that commit pushed it (a
+version tag is shared by many commits), the run image `<tag>-<arch>` when the registry has it; a missing one is built
+inline on a connected node of that arch (the node itself first), else the job fails with "no <arch> builder" and the
+manual push hint. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
+gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
+protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
+puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
+of the node's next connect (its restart policy brings it back within a minute). The node reads the offer from the raw
+JSON, so it works across protocols; later versions only add fields. Then the job waits (10 min) for a hello on the
+master's protocol and build and runs the smoke — connected, build, Docker (a fresh inventory), the master's run image
+present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images, built,
+result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure), the node back to ready. A node of a
+protocol without the offer (before VM-448) is updated by hand once. Keeping the old container until the smoke passed
+and restoring it on failure, and a tiny run in the smoke, are VM-465.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what

@@ -1983,3 +1983,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   one task at a time; others go back to ready and `vibem next` gives them out), skips the node's `max_runs` like a
   manual start (it replaces the killed run's slot), and other nodes are tried by name after the same node. Research
   runs count as work runs here too.
+
+- **2026-12-02 — Manual node update: route, CLI and the offer channel (task VM-448, owner request 2026-12-02).** The task
+  names `vibem node update <node>`; `POST /nodes/:id/update` and `vibem node update --step …` already apply OS update
+  plans (VM-196). The image update is `POST /nodes/:id/image-update`, and `vibem node update <node>` runs it unless
+  `--reason/--downtime/--step` are given (then the OS plan, as before). The update offer is sent only when the owner
+  started an update of that node (never to every refused node) and rides on the existing `protocol_mismatch` error,
+  read by nodes from the raw JSON so later protocol changes cannot break it. Images are built inline in the update
+  job (master jobs run one at a time, so waiting on a separate `node.image_build` job would deadlock); the job result
+  records them and later updates count them as present. Nodes of protocols before this change have no offer
+  handler: the Steam Deck is updated by hand once more.

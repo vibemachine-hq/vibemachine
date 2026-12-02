@@ -137,6 +137,7 @@ import {
   MilestoneView,
 } from '../schemas/milestone.js';
 import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
+import { NodeUpdateRequest } from '../schemas/node.js';
 import {
   NodeImageBuildRequest,
   NodeImagesStatus,
@@ -2899,6 +2900,22 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     body: NodeImageBuildRequest,
+    response: JobAccepted,
+    status: 202,
+  },
+  updateNodeImage: {
+    method: 'POST',
+    path: '/nodes/:id/image-update',
+    summary:
+      "Update the node to the master's image, as a job node.update (task VM-448): the node and run images for its arch " +
+      'from the registry (built on a node of that arch when missing), drain (unless force), the node replaces its own ' +
+      'container — also a node cordoned for a protocol mismatch, through the update offer on its next connect — then ' +
+      "the job waits for it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), " +
+      'in_process, not_connected, update_running',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    body: NodeUpdateRequest,
     response: JobAccepted,
     status: 202,
   },
