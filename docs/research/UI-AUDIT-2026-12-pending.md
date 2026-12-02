@@ -267,4 +267,48 @@ Acceptance: e2e of the four states at 1280 and 390.
 - [ ] Prompt builder: "runtime" marker is a bare 10 px word, DESIGN.md §4 `PromptOption` asks for an "enforced by runtime" grey pill (PromptBuilder.tsx:412-415); merge label "Ask the owner about conflicts" wraps to 3 lines.
 - [ ] MCP copy "Servers runs and controllers can use." (mcp/McpSettings.tsx:68) reads as a grammar error.
 - [ ] Preview DNS: "now: 172-25-0-3.sslip.io (default)" in sans; hostnames mono (PreviewDnsSettings.tsx:79).
+- [ ] General / Limits: "dangerous" pill inline for Network (dev/test) but wrapped under the label for merge/research; Effort native select beside the custom Model combobox; Advanced keys cut ("model_policy.providers.claude.mod…") with ~120 px free (label column fixed 240 px); pill text "owner only" (Security) vs "owner-only" (Git, Registry); "Start runs automatically" hint repeats "now off — the scheduler is off — runs start only manually".
+- [ ] Git: providers table — Kind "None (remotes only)" wraps to 3 lines, builtin pills to 2, while the URL column has ~250 px free.
+- [ ] Orange text links on General: "manage accounts →" (Account order card), footer "Activity" and "History & undo" (GeneralSettings.tsx:120, 124, 148) — links are `--blue` (DESIGN.md §2); same on Nodes "Open" (see Nodes block).
 Acceptance: e2e of each section at 1280 and 390 (light and dark).
+
+## E1 — Node page Settings: "Cordon / Drain above" points at buttons that do not exist; task key in help text · bug P2 · M7 · ui,nodes
+
+Screen: `/nodes/pi5-master`, Settings card › Scheduling and › Maintenance, all viewports/themes. The "Cordon / drain" row says "Cordon / Drain above", but the header offers only "Diagnose with controller" and "Remove node…" (`NODE_ACTIONS_OFFERED` false until VM-5) — the hint names absent controls (packages/web/src/pages/NodeSettingsCard.tsx:255). Maintenance help says "Not applied yet (VM-199)" — a task key in the UI (task 430: no roadmap jargon) (packages/shared/src/schemas/node-settings-meta.ts:507). Check against the node-page redesign VM-362/VM-363 before fixing.
+Expected: the hint only when the actions exist (else say how to cordon, e.g. the CLI); help text without task keys.
+Acceptance: e2e node-detail at 1280 and 390 asserts no "above" hint without the buttons and no `VM-\d+` in visible text.
+
+## E2 — Usage: two KPI tiles count "ended runs" differently · bug P3 · M8 · ui,usage
+
+Screen: `/usage` (all ranges), all viewports. "Average run … 8 ended runs" next to "44 % succeeded" (= 4 of 9 ended); later "12 ended runs" next to "31 %" (4 of 13). The sub line counts only runs with a duration (`timed`) (UsagePage.tsx:226 vs :231). Expected: the same count in both tiles, or the label "8 timed runs" (DESIGN.md §4 `KPI`: sub line explains the value).
+Acceptance: unit test of the KPI model with a run without duration; e2e usage at 1280 and 390.
+
+## E3 — Settings save bar on phones floats ~80 px above the tab bar and hides the edited field · bug P3 · M5 · ui,settings,phone
+
+Screen: `/settings` (any section with an unsaved edit), 390 px, light and dark. The unsaved-changes bar floats ~80 px above the bottom tab bar, page content shows through the gap, and the field just edited ("Effort (dev runs)") is half hidden under it. Cause: ui/ConfigEditor.tsx:200 `max-md:bottom-14` added on top of a scroll area that already ends at the tab bar.
+Expected: DESIGN.md §5 Project Settings "sticky Save with change count" — directly above the tab bar, the edited field scrolled into view above it.
+Acceptance: e2e at 390 edits a field and asserts the bar touches the tab bar and the field is visible; 1280 unchanged.
+
+## Nodes — Nodes page and Add node dialog cosmetics · polish P3 · M7 · ui,nodes,polish
+
+- [ ] "Open" link on "Machines being added" rows is orange (pages/provisions/ProvisionPages.tsx:245); links are `--blue`.
+- [ ] At 1920 px the "Machines being added" rows put ~550 px between the name and the pills/actions.
+- [ ] Add node dialog: "Before you start" bullets are "☐" glyphs that look like checkboxes but cannot be ticked; the dialog jumps when switching Autonomous ↔ Manual (title y 211 → 263 at 1280); "Details: docs/INSTALL-NODE.md" path in Inter (mono per DESIGN.md §6) (provisions/AddNodeDialog.tsx:179).
+Acceptance: e2e nodes + Add node dialog at 1280, 390 and 1920.
+
+## Jobs — Jobs screen cosmetics · polish P3 · M8 · ui,jobs,polish
+
+- [ ] Light theme: the job drawer Log panel is a light box (`bg-bg`, tx2) without the orange latest-line cursor — DESIGN.md §2 terminal surface ("terminals and log viewers stay dark in both themes") and §4 `LogViewer` (JobsPage.tsx:337); the red error line of a failed job is indented 16 px relative to the drawer.
+- [ ] Column headers uppercase (JOB, SCOPE, STATUS…) while Nodes, Accounts, Usage, About tables use sentence case.
+- [ ] 1280: Progress text cut ("installing playwri…") while Attempts has spare room.
+- [ ] Phone cards have no Logs / Cancel / Retry and no time — DESIGN.md §5 Jobs phone (`JobsPhone`): running card expanded with Logs/Cancel, failed card with Logs/Retry.
+Acceptance: e2e jobs + drawer at 1280 and 390, light and dark.
+
+## UsageAccounts — Usage and Accounts cosmetics · polish P3 · M8 · ui,usage,accounts,polish
+
+- [ ] Usage "Most expensive runs": duration/tokens/cost/status not in fixed columns — "$1.80", "$1.28", "$0.12" at different x depending on the status pill (UsagePage.tsx:529-534); at 1920 the run label and its numbers are ~750 px apart; Breakdown table ~800 px gap between name and Runs.
+- [ ] Usage 24 h chart: start and end labels both "02:00" with no day.
+- [ ] Usage: task keys ("SHO-1") and Breakdown › Models names in Inter while model names in "Most expensive runs" are mono (DESIGN.md §6 ids mono).
+- [ ] Accounts 1280: secret name cut "CLAUDE_SETUP_TOK…" while Projects has room; in "Logins per node" the secret name is Inter instead of mono.
+- [ ] Shop Board at 1920: the tab-bar divider runs 24 px past the content edge on both sides.
+Acceptance: e2e usage and accounts at 1280, 390 and 1920.
