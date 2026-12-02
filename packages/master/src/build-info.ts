@@ -12,6 +12,8 @@ export interface BuildInfo {
   dirty: boolean | null;
   built_at: string | null;
   image: string | null;
+  /** The commit is tagged `v<version>` (a stable release, VM-438); null = unknown. */
+  release?: boolean | null;
 }
 
 export function loadBuildInfo(
@@ -31,5 +33,6 @@ export function loadBuildInfo(
     dirty: typeof raw.dirty === 'boolean' ? raw.dirty : null,
     built_at: str(raw.built_at),
     image: str(env.VIBEM_IMAGE?.trim()),
+    release: typeof raw.release === 'boolean' ? raw.release : null,
   };
 }

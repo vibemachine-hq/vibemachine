@@ -13,6 +13,8 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
+import { autoUpdateState, type MasterBuild } from '../nodes/auto-update.js';
+import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
 import {
   conformanceEnabled,
@@ -34,6 +36,8 @@ export function registerNodeRoutes(
   jobs?: JobService,
   /** The internal CA of the node channel (task 260); absent = no TLS. */
   ca?: () => { pem: string; fingerprint: string },
+  /** The master's own build (node auto-update target, task VM-438); absent = no auto-update state. */
+  build?: () => MasterBuild,
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -121,6 +125,17 @@ export function registerNodeRoutes(
       runs_resources: nodeRunResources(node, active),
       // Live from the node's hello (VM-257): the master stores no deploy targets.
       deploy_targets: nodes.deployTargetsInfo(node.id),
+      // Auto-update target and state (task VM-438): the master's build, the node's hello and the image build jobs.
+      ...(build
+        ? {
+            auto_update: autoUpdateState({
+              node,
+              live: nodes.liveBuild(node.id),
+              master: build(),
+              jobs: deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? [],
+            }),
+          }
+        : {}),
     };
   };
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>

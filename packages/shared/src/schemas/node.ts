@@ -6,6 +6,25 @@ import { parseWorkWindow } from '../config/schedule.js';
 import { nodeReserveMemoryMb, NODE_RESERVE_DEFAULT } from './node-reserve.js';
 import { NodeEffectiveSettings, NodeSettings, nodeSetting } from './node-settings.js';
 import { NodeEnvVar, NodeMount } from './node-mounts.js';
+import { AUTO_UPDATE_CHANNELS } from './node-settings-meta.js';
+
+/**
+ * Node auto-update state (task VM-438, part A of VM-199; `GET /nodes`, `GET /nodes/:id`): the node's channel
+ * (`maintenance.auto_update`), the build it runs (from its hello; commit null = unknown), the target build of its
+ * channel — `latest` = the master's own build, `stable` = the same only when it is a tagged release — once the registry
+ * has a pushed node image of it for the node's arch, else null, and whether an update is available, with why.
+ */
+export const NodeAutoUpdate = named(
+  'NodeAutoUpdate',
+  z.object({
+    channel: z.enum(AUTO_UPDATE_CHANNELS),
+    current: z.object({ version: z.string(), commit: z.string().nullable() }),
+    target: z.object({ version: z.string(), commit: z.string(), image: z.string() }).nullable(),
+    update_available: z.boolean(),
+    reason: z.string(),
+  }),
+);
+export type NodeAutoUpdate = z.infer<typeof NodeAutoUpdate>;
 
 export * from './node-reserve.js';
 export * from './node-settings.js';
@@ -447,6 +466,8 @@ export const Node = named(
       })
       .nullable()
       .optional(),
+    /** Auto-update state (task VM-438): computed on read; absent from older masters. */
+    auto_update: NodeAutoUpdate.optional(),
     /**
      * What the node's queued/starting/running runs hold (task 277; `GET /nodes`, `GET /nodes/:id`): summed requests
      * against `allocatable`, and per run its requests, limits and live usage from the last heartbeat (`run_stats`,

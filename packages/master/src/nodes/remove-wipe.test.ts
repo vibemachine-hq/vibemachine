@@ -1,4 +1,5 @@
 // Removing a node with a wipe (task VM-275): what the master does with each kind of answer — protocol, plan, silence.
+// Also the hello's build commit kept per connection (task VM-438).
 import { PROTOCOL_VERSION } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TokenService } from '../auth/tokens.js';
@@ -109,5 +110,25 @@ describe('NodeService.remove with a wipe (task VM-275)', () => {
     await check;
     expect(mdb.repos.nodes.get(node.id)).toBeDefined();
     expect(sock.closed).toEqual([]);
+  });
+});
+
+describe('the build a node runs (task VM-438)', () => {
+  it('comes from its hello; unknown for an older node; null while it is not connected', async () => {
+    const node = mdb.repos.nodes.create({ name: 'b', arch: 'arm64' });
+    expect(svc.liveBuild(node.id)).toBeNull();
+    const sock = new FakeSocket();
+    svc.attach(node.id, sock);
+    sock.emit({
+      type: 'hello',
+      proto: PROTOCOL_VERSION,
+      vibem_version: '0.4.0',
+      arch: 'arm64',
+      build_commit: 'abc1234',
+    });
+    await flush();
+    expect(svc.liveBuild(node.id)).toEqual({ commit: 'abc1234' });
+    const old = await connect(PROTOCOL_VERSION - 1, 'old');
+    expect(svc.liveBuild(old.node.id)).toEqual({ commit: null });
   });
 });

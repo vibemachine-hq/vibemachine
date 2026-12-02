@@ -327,6 +327,27 @@ describe('vibem node rm (task VM-274)', () => {
   });
 });
 
+describe('vibem node show: auto-update (task VM-438)', () => {
+  it('shows the channel and why there is no target (this test master runs from sources)', async () => {
+    m.db.repos.nodes.create({ name: 'au-box', arch: 'arm64' });
+    expect((await vibem(['node', 'show', 'au-box'])).out.join('\n')).toContain(
+      'auto-update: off · auto-update is off (maintenance.auto_update)',
+    );
+    const set = await vibem(['node', 'set', 'au-box', '--set', 'maintenance.auto_update=latest']);
+    expect(set.code, set.err.join('\n')).toBe(0);
+    const show = await vibem(['node', 'show', 'au-box']);
+    expect(show.out.join('\n')).toContain(
+      'auto-update: latest · the master runs without a build stamp (from sources): nothing to update to',
+    );
+    const json = await vibem(['node', 'show', 'au-box', '--json']);
+    expect(JSON.parse(json.out.join('\n')).auto_update).toMatchObject({
+      channel: 'latest',
+      target: null,
+      update_available: false,
+    });
+  });
+});
+
 describe('vibem node rm --wipe (task VM-275)', () => {
   const until = async (ok: () => boolean) => {
     const end = Date.now() + 8000;

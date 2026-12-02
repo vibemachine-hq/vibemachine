@@ -206,7 +206,14 @@ export class NodeImageBuilds {
             ? ''
             : `; manifest ${result.manifest.status}${result.manifest.reason ? `: ${result.manifest.reason}` : ''}`),
       );
-      return { ...result, node_id: node.id, node_name: node.name, registry: input.registry } as unknown as JsonObject;
+      // The commit it was built from: node auto-update takes a pushed image of the master's own build (VM-438).
+      return {
+        ...result,
+        node_id: node.id,
+        node_name: node.name,
+        registry: input.registry,
+        commit: input.commit || null,
+      } as unknown as JsonObject;
     };
   }
 }

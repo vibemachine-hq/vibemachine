@@ -553,7 +553,16 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.allow_full_access` (false) | owner-only: full-access projects' runs may come here (§3.4, task VM-36) |
 | `preferred_projects` | +8 in placement for runs of those projects |
 | `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
-| `maintenance.auto_update` (off) | stored; applied by node auto-update (VM-199) |
+| `maintenance.auto_update` (off) | target and state shown (VM-438, below); applying it: VM-439/VM-440 (VM-199) |
+
+*Auto-update target (task VM-438, part A of VM-199):* nodes and the master carry a build stamp (`dist/build-info.json`:
+version, commit, dirty, `release` = the commit is tagged `v<version>`); the node's hello sends `build_commit`
+(protocol 33, additive). `GET /nodes[/:id]` adds `auto_update {channel, current {version, commit}, target {version,
+commit, image} | null, update_available, reason}`: `latest` targets the master's own build, `stable` the same only when
+it is a release; no target while the master runs from sources or an uncommitted build, or until a node image build job
+(VM-277) pushed that commit's image for the node's arch (the job result records the commit). An update is available
+when the connected node's version or commit differs (an unknown commit counts as different). `vibem node show` prints
+it. Nothing is applied yet: the node's self-update (VM-439) and the idle/window trigger (VM-440) follow.
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what

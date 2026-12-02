@@ -182,6 +182,8 @@ interface Connection {
   deployTargets: string[];
   /** Entries the node refused, with why (`hello.capabilities.deploy_targets_refused`, VM-257). */
   deployTargetsRefused: { name: string; reason: string }[];
+  /** The build commit from the hello (task VM-438); null = unknown. */
+  buildCommit?: string | null;
 }
 
 /** First protocol with `node.remove` (wipe the machine on removal, task VM-275). */
@@ -1339,6 +1341,12 @@ export class NodeService {
     return { names: [...conn.deployTargets], refused: conn.deployTargetsRefused.map((r) => ({ ...r })) };
   }
 
+  /** The build a connected node runs, from its hello (task VM-438); null while it is not connected. */
+  liveBuild(nodeId: string): { commit: string | null } | null {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted ? { commit: conn.buildCommit ?? null } : null;
+  }
+
   deployTargetsOf(nodeId: string): string[] {
     const conn = this.connections.get(nodeId);
     return conn?.greeted && conn.proto >= DEPLOY_TARGET_PROTOCOL ? [...conn.deployTargets] : [];
@@ -1913,6 +1921,7 @@ export class NodeService {
     conn.proto = hello.proto;
     conn.deployTargets = hello.capabilities?.deploy_targets ?? [];
     conn.deployTargetsRefused = hello.capabilities?.deploy_targets_refused ?? [];
+    conn.buildCommit = hello.build_commit ?? null;
     const patch: { vibem_version?: string; arch?: string; status?: NodeStatus } = {};
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
     // Nodes report Node's `os.arch()` (`x64`); the master keeps the Docker/release name (`amd64`, VM-198).

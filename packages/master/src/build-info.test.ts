@@ -39,15 +39,29 @@ describe('build info (task 371)', () => {
         commit: 'abc1234def',
         dirty: true,
         built_at: '2026-11-27T03:00:00.000Z',
+        // Not a commit git knows here: unknown (VM-438).
+        release: null,
       });
+      // A release build (node auto-update channel stable, VM-438).
+      const rel = join(dir, 'r.json');
+      execFileSync(process.execPath, [join(root, 'scripts/build-info.mjs'), rel], {
+        env: { ...process.env, VIBEM_BUILD_COMMIT: 'abc1234def', VIBEM_BUILD_RELEASE: '1' },
+      });
+      expect(JSON.parse(readFileSync(rel, 'utf8'))).toMatchObject({ release: true });
       const fromGit = join(dir, 'b.json');
       const env = { ...process.env };
       delete env.VIBEM_BUILD_COMMIT;
       delete env.VIBEM_BUILD_DIRTY;
       delete env.VIBEM_BUILD_TIME;
       execFileSync(process.execPath, [join(root, 'scripts/build-info.mjs'), fromGit], { env });
-      const b = JSON.parse(readFileSync(fromGit, 'utf8')) as { commit: string; dirty: boolean; built_at: string };
+      const b = JSON.parse(readFileSync(fromGit, 'utf8')) as {
+        commit: string;
+        dirty: boolean;
+        built_at: string;
+        release: boolean;
+      };
       expect(b.commit).toMatch(/^[0-9a-f]{40}$/);
+      expect(typeof b.release).toBe('boolean');
       expect(typeof b.dirty).toBe('boolean');
       expect(Date.parse(b.built_at)).not.toBeNaN();
     } finally {
@@ -61,7 +75,13 @@ describe('build info (task 371)', () => {
       const file = join(dir, 'build-info.json');
       writeFileSync(
         file,
-        JSON.stringify({ version: '9.9.9', commit: 'deadbeef', dirty: false, built_at: '2026-11-27T03:00:00.000Z' }),
+        JSON.stringify({
+          version: '9.9.9',
+          commit: 'deadbeef',
+          dirty: false,
+          built_at: '2026-11-27T03:00:00.000Z',
+          release: true,
+        }),
       );
       expect(loadBuildInfo({ VIBEM_IMAGE: 'vibemachine:deploy-abc' }, pathToFileURL(file))).toEqual({
         version: '9.9.9',
@@ -69,6 +89,7 @@ describe('build info (task 371)', () => {
         dirty: false,
         built_at: '2026-11-27T03:00:00.000Z',
         image: 'vibemachine:deploy-abc',
+        release: true,
       });
       expect(loadBuildInfo({}, pathToFileURL(join(dir, 'missing.json')))).toEqual({
         version: VERSION,
@@ -76,6 +97,7 @@ describe('build info (task 371)', () => {
         dirty: null,
         built_at: null,
         image: null,
+        release: null,
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });

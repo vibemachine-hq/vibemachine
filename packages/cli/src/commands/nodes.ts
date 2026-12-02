@@ -293,6 +293,13 @@ export const nodeCommands: Command[] = [
           ['status', n.status],
           ['arch', n.arch],
           ['vibem version', n.vibem_version],
+          // Auto-update (task VM-438): channel, the build it runs, the target and why.
+          [
+            'auto-update',
+            n.auto_update
+              ? `${n.auto_update.channel}${n.auto_update.current.commit ? ` · runs ${n.auto_update.current.commit.slice(0, 8)}` : ''}${n.auto_update.target ? ` · target ${n.auto_update.target.version} (${n.auto_update.target.commit.slice(0, 8)})` : ''} · ${n.auto_update.update_available ? 'update available: ' : ''}${n.auto_update.reason}`
+              : undefined,
+          ],
           ['version', n.version],
           ['labels', Object.entries(n.labels).map(([k, v]) => `${k}=${v}`)],
           ['taints', n.taints],

@@ -1,6 +1,7 @@
 import { arch } from 'node:os';
 import { PROVIDERS } from '@vibem/agent-adapters';
 import { PROTOCOL_VERSION, VERSION, type NodeHelloInfo } from '@vibem/shared';
+import { nodeBuildCommit } from './build-info.js';
 
 /**
  * What this node tells the master about itself (join body and the WS `hello`); `deployTargets` = the names of its node
@@ -14,6 +15,7 @@ export function nodeHello(
   return {
     proto: PROTOCOL_VERSION,
     vibem_version: VERSION,
+    build_commit: nodeBuildCommit(),
     arch: arch(),
     capabilities: {
       providers: [...PROVIDERS],

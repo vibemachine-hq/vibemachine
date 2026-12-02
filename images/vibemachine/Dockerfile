@@ -24,6 +24,7 @@ COPY scripts/build-info.mjs scripts/
 ARG VIBEM_BUILD_COMMIT=""
 ARG VIBEM_BUILD_DIRTY=""
 ARG VIBEM_BUILD_TIME=""
+ARG VIBEM_BUILD_RELEASE=""
 RUN pnpm build
 # Self-contained production bundle of the master (workspace deps injected, dev deps dropped). The bundle keeps the
 # package `files`: dist/ and drizzle/ (SQL migrations, applied at startup from ../../drizzle relative to dist/db/).

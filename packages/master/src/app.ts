@@ -2747,7 +2747,16 @@ export async function buildApp({
         }
       }
       if (db && nodeService) {
-        registerNodeRoutes(api, { repos: db.repos }, nodeService, bus, jobs, nodeTls ? () => nodeTls.ca() : undefined);
+        const masterBuild = loadBuildInfo();
+        registerNodeRoutes(
+          api,
+          { repos: db.repos },
+          nodeService,
+          bus,
+          jobs,
+          nodeTls ? () => nodeTls.ca() : undefined,
+          () => masterBuild,
+        );
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }
       if (provision && db) {

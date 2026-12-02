@@ -71,6 +71,15 @@ export const NodeHelloInfo = named(
     proto: z.int().min(1),
     /** Node software version. */
     vibem_version: z.string().max(64),
+    /**
+     * The commit the node was built from (its `dist/build-info.json`, task VM-438; protocol 33, additive): node
+     * auto-update compares it with the target build. null = unknown (built from sources); absent from older nodes.
+     */
+    build_commit: z
+      .string()
+      .regex(/^[0-9a-f]{7,40}$/)
+      .nullable()
+      .optional(),
     arch: z.string().min(1).max(32),
     /** Free-form capabilities (providers, docker, …); typed fields arrive with their tasks. */
     capabilities: z

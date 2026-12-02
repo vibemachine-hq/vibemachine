@@ -17,7 +17,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -b"
+    "build": "tsc -b && node ../../scripts/build-info.mjs dist/build-info.json"
   },
   "dependencies": {
     "@vibem/agent-adapters": "workspace:*",
