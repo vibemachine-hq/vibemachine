@@ -45,6 +45,45 @@ describe('controller chat (task 406)', () => {
     expect(mergeByTime([message('2026-11-27T09:00:00Z', 'old')], owner).at(-1)).toMatchObject({ text: 'second' });
   });
 
+  it('a message queued during a turn shows once after delivery, at its delivery time (VM-299)', () => {
+    // `GET /activity?type=run.input` is a type prefix: the list also holds the delivery/edit events of the message.
+    const events = [
+      { id: 'E3', type: 'run.input.delivered', ts: '2026-11-27T10:02:00Z', actor: 'system', data: { input_id: 'I1' } },
+      {
+        id: 'E2',
+        type: 'run.input.updated',
+        ts: '2026-11-27T10:01:30Z',
+        actor: 'owner',
+        data: { input_id: 'I1', text: 'edited' },
+      },
+      {
+        id: 'E1',
+        type: 'run.input',
+        ts: '2026-11-27T10:01:00Z',
+        actor: 'owner',
+        data: { input_id: 'I1', text: 'queued' },
+      },
+      {
+        id: 'E0',
+        type: 'run.input',
+        ts: '2026-11-27T10:00:00Z',
+        actor: 'owner',
+        data: { input_id: 'I0', text: 'first' },
+      },
+    ];
+    const delivered = ownerBlocks(events, [
+      { id: 'I1', state: 'delivered', text: 'edited', delivered_at: '2026-11-27T10:02:00Z' },
+      { id: 'I0', state: 'delivered', text: 'first', delivered_at: '2026-11-27T10:00:00Z' },
+    ] as never);
+    expect(delivered.map((b) => [b.key, b.at, b.type === 'owner' ? b.text : ''])).toEqual([
+      ['input-E0', '2026-11-27T10:00:00Z', 'first'],
+      ['input-E1', '2026-11-27T10:02:00Z', 'edited'],
+    ]);
+    // While queued it is left to the Queued block; after a reload (no delivery records) it is still there once.
+    expect(ownerBlocks(events, [{ id: 'I1', state: 'queued', text: 'edited' }] as never)).toHaveLength(1);
+    expect(ownerBlocks(events).map((b) => (b.type === 'owner' ? b.text : ''))).toEqual(['first', 'queued']);
+  });
+
   it('renders the intro without a session and the state with one', () => {
     const render = (data: Run | null, refresh?: () => Promise<Run>) => {
       const c = new QueryClient();

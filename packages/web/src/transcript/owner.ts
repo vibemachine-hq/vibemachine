@@ -15,14 +15,18 @@ export const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
  * The owner's messages of a session (`run.input` activity) as transcript blocks, oldest first. With the delivery
  * records (task VM-173): a message still queued is left out (the Queued block shows it), a delivered one sits where the
  * agent got it (delivery time) with its final text, a dropped one keeps its place and is marked.
+ * Only `run.input` itself is a message: the activity filter `type=run.input` is a type prefix, so the list also holds
+ * `run.input.delivered` / `.dropped` / `.updated` (same `input_id`), which made a queued message show twice once it was
+ * delivered (task VM-299).
  */
 export function ownerBlocks(
-  events: readonly Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'>[],
+  events: readonly (Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'> & { type?: string })[],
   delivery?: readonly RunInputRecord[],
 ): Block[] {
   const byId = new Map((delivery ?? []).map((r) => [r.id, r]));
   const out: Block[] = [];
   for (const e of events) {
+    if (e.type !== undefined && e.type !== 'run.input') continue;
     const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
     const r = id ? byId.get(id) : undefined;
     if (r?.state === 'queued') continue;

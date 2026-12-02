@@ -92,6 +92,25 @@ export function composerReady(p: {
   return !p.att?.busy && !p.att?.problem;
 }
 
+/**
+ * A send lock (task VM-299): `fire` runs the send unless one ran less than `holdMs` ago and `reset` has not been
+ * called since (the composer resets it when its text or `busy` changes, i.e. the send took effect or failed).
+ */
+export function sendOnce(holdMs = 1500, now: () => number = Date.now) {
+  let until = 0;
+  return {
+    fire(fn: () => void): boolean {
+      if (now() < until) return false;
+      until = now() + holdMs;
+      fn();
+      return true;
+    },
+    reset(): void {
+      until = 0;
+    },
+  };
+}
+
 /** The composer's hint line: an optional note, the send keys and — with attachments — paste/drop. */
 export function composerHint(keysHint: string, attachments: boolean): string {
   return attachments ? `${keysHint} · paste or drop images and files` : keysHint;
@@ -120,8 +139,13 @@ export function Composer({
 }: ComposerProps) {
   const area = useRef<HTMLTextAreaElement>(null);
   const ready = composerReady({ text: value, att, busy, closed });
+  // One send per message (task VM-299): Enter + click or a double click arrive before the parent re-renders with
+  // `busy` or a cleared text, so `ready` is stale for the second one. The lock clears when the text or `busy` changes
+  // (the send took effect or failed), else after a short while.
+  const once = useRef(sendOnce());
+  useEffect(() => once.current.reset(), [value, busy]);
   const send = () => {
-    if (ready) onSend();
+    if (ready) once.current.fire(onSend);
   };
   const keys = useComposerKeys(send, onChange);
   // Slash commands (task VM-80): the list is open while the text is `/` plus a name, until Esc for this text.

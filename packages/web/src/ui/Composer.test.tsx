@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { ComposerAttachments } from './Attachments.js';
-import { Composer, ComposerChip, composerHint, composerReady, slashKey } from './Composer.js';
+import { Composer, ComposerChip, composerHint, composerReady, sendOnce, slashKey } from './Composer.js';
 import type { SlashCommand } from './slash.js';
 
 const att = (over: Partial<ComposerAttachments> = {}): ComposerAttachments =>
@@ -101,6 +101,25 @@ describe('Composer (task VM-70)', () => {
     expect(accent).toContain('aria-label="Steer"');
     expect(accent.replace(/<!-- -->/g, '')).toContain('Delivered at the next turn · Enter sends');
     expect(accent).not.toContain('paste or drop');
+  });
+});
+
+describe('Composer send lock (task VM-299)', () => {
+  it('Enter + click or a double click send once; a changed text or busy state, or time, unlocks', () => {
+    let t = 1000;
+    const lock = sendOnce(1500, () => t);
+    let sent = 0;
+    const send = () => sent++;
+    expect(lock.fire(send)).toBe(true);
+    expect(lock.fire(send)).toBe(false); // the second event before the re-render
+    expect(sent).toBe(1);
+    lock.reset(); // text cleared / busy flipped: the next message may go
+    expect(lock.fire(send)).toBe(true);
+    t += 1499;
+    expect(lock.fire(send)).toBe(false);
+    t += 1;
+    expect(lock.fire(send)).toBe(true); // nothing changed (e.g. a no-op send): not locked forever
+    expect(sent).toBe(3);
   });
 });
 
