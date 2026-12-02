@@ -1,5 +1,9 @@
 # UI audit 2026-12 — findings not yet filed (VM-350)
 
+> **Superseded (run 01M8TDH4, 2026-12-02).** These blocks are now a source for `ui-audit-2026-12/build-batch.py`,
+> which deduplicated them against run 01M8TB1F's notes and the open tasks. Use the report (`UI-AUDIT-2026-12.md`) for
+> where each one went: filed as VM-399..VM-408, added to an open task, or batch item B1..B26.
+
 The run guard `tasks_created` (limit 10 per run) stopped run 01M8TA32 at its 11th `vibem task add` and revoked its
 token, so the findings below could not be filed as tasks. Each block is ready to file as one backlog task (type
 bug, labels as given, `--backlog`). One screenshot per block is in `docs/research/ui-audit-2026-12/<block id>-*.png`
