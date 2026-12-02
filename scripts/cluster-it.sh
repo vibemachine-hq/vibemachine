@@ -132,10 +132,12 @@ for pkg in shared node agent-adapters; do
   cp -r "packages/$pkg/dist" "$dest/"
 done
 cp images/vibemachine/entrypoint.sh "$work/root/usr/local/bin/vibem-entrypoint"
+# The role-aware healthcheck (task VM-454); the nodes run it with a short interval (cluster.it.test.ts).
+cp images/vibemachine/healthcheck.sh "$work/root/usr/local/bin/vibem-healthcheck"
 # The recorded provider transcript the nodes' runs replay (VIBEM_TEST_FAKE_RUNTIME, task VM-266).
 mkdir -p "$work/root/app/test-fixtures"
 cp packages/agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl "$work/root/app/test-fixtures/codex.jsonl"
-chmod 755 "$work/root/usr/local/bin/vibem-entrypoint"
+chmod 755 "$work/root/usr/local/bin/vibem-entrypoint" "$work/root/usr/local/bin/vibem-healthcheck"
 tar -C "$work/root" -cf "$work/overlay.tar" .
 
 # The foreign node's tree: the base image's /app/master (pure JS for the node role) under this tree's overlay, owned by

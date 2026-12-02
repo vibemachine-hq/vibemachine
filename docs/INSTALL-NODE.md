@@ -78,6 +78,9 @@ every entry of `VIBEM_PUBLIC_HOSTS` (IP literals as IP addresses, names as DNS n
 
 - `vibem node show <name>` — state, heartbeat, runtimes, resources; `docker compose -p vibem-node logs -f node` on the
   node for its log.
+- `docker ps` on the node shows the container `(healthy)` while its agent is connected to the master (or reconnecting
+  for at most 5 minutes) and reaches Docker; `docker inspect -f '{{json .State.Health}}' <container>` says why not
+  (the same as `vibem-healthcheck` inside the container).
 - Stopping a node: `docker compose -p vibem-node --profile node down` on the node (add `-v` to forget its node token;
   it then needs a new join). A stopped node shows as unreachable and placement skips it.
 - Removing a node: `vibem node rm <name> --confirm-name <name>` (or "Remove node…" on its page) keeps its data on the

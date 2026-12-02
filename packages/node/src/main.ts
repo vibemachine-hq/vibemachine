@@ -34,6 +34,7 @@ import { nodeHello } from './hello.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
+import { checkNodeHealth, NodeHealthWriter, nodeHealthPath } from './health.js';
 import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
 import { SelfUpdater } from './self-update.js';
 import { testUpdateKnobs } from './test-update.js';
@@ -62,6 +63,8 @@ export interface NodeMainIO {
   runStats?: () => Promise<Record<string, { cpu_pct: number | null; memory_mb: number }>>;
   /** Device discovery (task 518); sysfs by default, a fake in tests. */
   devices?: () => Promise<DiscoveredDevice[]>;
+  /** Docker reachability for the health file (tests); default: the local Docker engine (task VM-454). */
+  dockerPing?: () => Promise<void>;
   /** Called with the running agent (tests). */
   onAgent?: (agent: NodeAgent) => void;
   /** Master-down watchdog (task VM-144): HTTP for ntfy/Telegram, Web Push transport and check interval (tests). */
@@ -76,6 +79,8 @@ const USAGE = [
   '        or ~/.config/vibemachine/node.json (0600). An https:// master needs the CA fingerprint printed with the',
   '        join token (also $VIBEM_JOIN_CA_SHA256): the node pins that CA',
   '  run   connect to the master and send heartbeats until stopped (systemd/compose service)',
+  '  health  exit 0 when the running agent is healthy (connected or reconnecting for at most 5 min, Docker',
+  '        reachable), else 1; reads the health file `run` keeps ($VIBEM_NODE_HEALTH_FILE or next to the node config)',
 ];
 
 /** `vibem-node join|run`; returns the exit code (0 ok, 1 error, 2 usage). */
@@ -86,6 +91,16 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     return cmd ? 0 : 2;
   }
   const configPath = nodeConfigPath(io.env);
+  if (cmd === 'health') {
+    if (rest.length) {
+      io.err('vibem-node: health takes no arguments');
+      return 2;
+    }
+    const verdict = await checkNodeHealth(nodeHealthPath(io.env), Date.now());
+    if (verdict.ok) io.out(verdict.detail);
+    else io.err(verdict.detail);
+    return verdict.ok ? 0 : 1;
+  }
   if (cmd === 'join') {
     let values;
     try {
@@ -287,13 +302,23 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     });
     await watchdog.load();
     watchdog.start();
+    // Local health for the image's HEALTHCHECK (task VM-454): `vibem-node health` reads this file.
+    const health = new NodeHealthWriter({
+      path: nodeHealthPath(io.env),
+      dockerPing: fake
+        ? null
+        : (io.dockerPing ??
+          (() => new DockerEngine({ timeoutMs: 5000 }).json('GET', '/version').then(() => undefined))),
+      log,
+    });
+    void health.start();
     // Node deploy targets (task VM-231): the hello advertises their names.
     const targets = await caps.deployTargets.load().catch(() => undefined);
     if (targets?.targets.size) log(`deploy targets: ${caps.deployTargets.names().join(', ')}`);
     // Removal with a wipe (task VM-275): the plan answers the master; the teardown starts after the answer went out.
     const remover = new SelfRemover({
       dataDir: dataDir.root,
-      extraPaths: [configPath, nodeSpoolDir(io.env)],
+      extraPaths: [configPath, nodeSpoolDir(io.env), nodeHealthPath(io.env)],
       selfContainer: containerised ? hostname() : null,
       docker: new DockerEngine(),
       dockerSocket: (io.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock',
@@ -385,6 +410,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       },
       onState: (state) => {
         watchdog.onState(state);
+        health.onState(state);
         io.err(`${new Date().toISOString()} state ${state}`);
       },
     });
@@ -414,6 +440,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       const { plan, wipe } = removal as { plan: SelfRemovePlan; wipe: boolean };
       agent.stop();
       watchdog.stop();
+      await health.stop();
       await removeNode(caps.runs, remover, plan, wipe, log);
       return 0;
     }
@@ -421,6 +448,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
     watchdog.stop();
+    await health.stop();
     // Workspace terminals commit and push what was left before the node goes (task 498).
     await closeTerminals(caps.terminals, (msg) => io.err(msg));
     await caps.runs.drain();

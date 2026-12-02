@@ -546,8 +546,19 @@ describe('node join and channel (task 30)', () => {
     let stop!: () => void;
     const stopSignal = new Promise<void>((r) => (stop = r));
     let agent: NodeAgent | undefined;
-    const running = nodeMain(['run'], { ...io, stopSignal, onAgent: (a) => (agent = a) });
+    const running = nodeMain(['run'], {
+      ...io,
+      stopSignal,
+      onAgent: (a) => (agent = a),
+      dockerPing: () => Promise.resolve(),
+    });
     await until(() => agent?.state === 'connected');
+    // The health file for the image's HEALTHCHECK (task VM-454) follows the agent's state.
+    let healthLine = '';
+    await until(async () => {
+      const code = await nodeMain(['health'], { ...io, out: (l) => (healthLine = l) });
+      return code === 0 && healthLine.startsWith('healthy: connected to the master');
+    });
     stop();
     expect(await running).toBe(0);
     expect((await stat(`${dir}/data/accounts`)).mode & 0o777).toBe(0o700); // data dir created (task 210)

@@ -70,6 +70,11 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `$VIBEM_NODE_NAME`, else the host name; compose sets `master`) and runs the node agent in-process over loopback;
   each start re-registers that node, so no node token is stored (task 32). Role `node` joins once with
   `VIBEM_MASTER_URL` + `VIBEM_JOIN_TOKEN` (node token in `/data/node.json`) and then runs `vibem-node run`.
+  The image's `HEALTHCHECK` (`vibem-healthcheck`) follows the role (task VM-454): master and `master+node` probe
+  `GET /api/v1/health` on `VIBEM_PORT`; `node` runs `vibem-node health`, which reads the health file `vibem-node run`
+  rewrites every 15 s and on every state change (`node-health.json` next to the node config, `$VIBEM_NODE_HEALTH_FILE`):
+  healthy while connected to the master or reconnecting for at most 5 min, Docker answering (`GET /version`; not
+  checked in the test replay mode) and the file at most 90 s old.
 - **Run base image `vibemachine-run`** (multi-arch): git, Node 22, Python 3 + uv, Chromium's system libraries and
   fonts, common build tools, the `vibem` CLI, gitea-mcp (until task 291). Claude Code, Codex, Playwright + its Chromium
   and the npm/PyPI MCP servers are node tools installed on first use (§17.30, §13, decision 45). Projects extend it with

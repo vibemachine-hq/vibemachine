@@ -109,12 +109,13 @@ COPY --from=source --chown=node:node /node-source.tar.gz /app/node-source.tar.gz
 COPY --from=docker-cli /out/docker /usr/local/bin/docker
 COPY --from=docker-cli /out/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx
 COPY --chmod=755 images/vibemachine/entrypoint.sh /usr/local/bin/vibem-entrypoint
+COPY --chmod=755 images/vibemachine/healthcheck.sh /usr/local/bin/vibem-healthcheck
 RUN ln -s /app/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /app/cli/dist/bundle/vibem.mjs \
  && ln -s /app/cli/dist/bundle/vibem-mcp.mjs /usr/local/bin/vibem-mcp \
  && ln -s /app/master/dist/main.js /usr/local/bin/vibem-master && chmod 755 /app/master/dist/main.js
 USER node
 VOLUME ["/data"]
 EXPOSE 3100
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:'+(process.env.VIBEM_PORT||3100)+'/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+# By role (task VM-454): the master's HTTP health, or the node agent's health file in the node role (no port there).
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["vibem-healthcheck"]
 ENTRYPOINT ["/usr/bin/tini", "--", "vibem-entrypoint"]

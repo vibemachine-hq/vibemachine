@@ -2072,3 +2072,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   uses), rounded up to 128 MB, at least 256 MB, from 5 measured runs on, over the newest 50 ended runs by default.
   Apply writes both project overrides; owner decision 2026-12-01 (automatic limits) stays the default until the owner
   applies a suggestion.
+- **2026-12-02 — The image's healthcheck follows the role; a node judges its own health from a state file (task
+  VM-454).** The node role has no HTTP port, so `vibem-node run` writes `node-health.json` next to its config and
+  `vibem-node health` judges it (no port, no master call from the check). Unhealthy: file older than 90 s, Docker not
+  answering, protocol refused (`incompatible`), or not connected to the master for more than 5 min — short master
+  restarts and the agent's reconnect backoff stay healthy, a lasting outage shows. The self-update swap keeps no
+  healthcheck of its own, so an updated container gets the new image's check.

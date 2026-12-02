@@ -98,6 +98,15 @@ function startNode(
       mem,
       '--pids-limit',
       '256',
+      // The image's role-aware healthcheck (task VM-454) from the overlay, polled every 2 s instead of 30 s.
+      '--health-cmd',
+      'vibem-healthcheck',
+      '--health-interval',
+      '2s',
+      '--health-start-period',
+      '5s',
+      '--health-retries',
+      '3',
       ...extra,
       '-e',
       'VIBEM_ROLE=node',
@@ -134,6 +143,16 @@ function startNode(
   });
   execFileSync('docker', ['start', id], { stdio: 'ignore' });
   return name;
+}
+
+/** `docker inspect` health of a container (task VM-454), or undefined without one. */
+function inspectHealth(name: string): { Status: string; Log: { ExitCode: number; Output: string }[] } | undefined {
+  try {
+    const out = execFileSync('docker', ['inspect', '-f', '{{json .State.Health}}', name], { encoding: 'utf8' });
+    return (JSON.parse(out) as { Status: string; Log: { ExitCode: number; Output: string }[] } | null) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** stdout and stderr of a container (the node logs to stderr). */
@@ -219,6 +238,18 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         () => started.map((n) => `${n}:\n${logs(n)}`).join('\n'),
       );
       expect(nodes.map((n) => n.name).sort()).toEqual(['it-1', 'it-2']);
+      // Docker health in the node role (task VM-454): the node agent's own check, not the master's HTTP port.
+      for (const n of ['1', '2']) {
+        const name = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-${n}${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
+        const health = await until(
+          () => {
+            const h = inspectHealth(name);
+            return h?.Status === 'healthy' ? h : undefined;
+          },
+          () => `${name}: ${JSON.stringify(inspectHealth(name))}\n${logs(name)}`,
+        );
+        expect(health.Log.at(-1)?.Output).toMatch(/^healthy: connected to the master/);
+      }
       const ls = vibem('node', 'ls');
       expect(ls).toMatch(/it-1/);
       expect(ls).toMatch(/it-2/);
@@ -529,6 +560,10 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(log).toMatch(/node removal: data wiped/);
       // Its config (the node token) is gone; the data dir is empty.
       expect(() => execFileSync('docker', ['cp', `${container}:/data/node.json`, '-'], { stdio: 'ignore' })).toThrow();
+      // The health file (task VM-454) goes with it.
+      expect(() =>
+        execFileSync('docker', ['cp', `${container}:/data/node-health.json`, '-'], { stdio: 'ignore' }),
+      ).toThrow();
       const listing = execFileSync('sh', ['-c', `docker cp ${container}:${res.wipe.data_dir} - | tar -t`], {
         encoding: 'utf8',
       })
