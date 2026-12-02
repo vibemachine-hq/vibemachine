@@ -398,6 +398,9 @@ describe('provisioning sessions (task 509)', () => {
     expect(linked).toMatchObject({ node_name: 'gpu-box', node_id: joined.node.id });
     // The name is taken now.
     expect((await api('POST', `${path}/join-token`, {}, agent.secret)).status).toBe(409);
+    // A row from before the normalization (`x64`) still passes the smoke's arch check against the probe's `amd64`
+    // (task VM-304).
+    mdb.repos.nodes.update(joined.node.id, { arch: 'x64' });
     const done = (await api('POST', `${path}/finish`, { status: 'done', report: 'ok' }, agent.secret))
       .body as ProvisionSession;
     expect(done).toMatchObject({ status: 'done', node_id: joined.node.id });
