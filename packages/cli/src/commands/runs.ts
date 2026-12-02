@@ -181,12 +181,25 @@ function duration(s: number): string {
 }
 
 /** `vibem run top` text: header, agent line, process table (background jobs marked), ports, child containers. */
+/** `peak 3900 MB of 4096 MB (killed for memory)` for an ended run (task VM-441); undefined while it runs. */
+export function memoryUsed(r: Pick<Run, 'ended_at' | 'resources' | 'resources_used'>): string | undefined {
+  if (!r.ended_at) return undefined;
+  const used = r.resources_used;
+  const limit = used?.limit_mb ?? r.resources?.limits.memory_mb ?? null;
+  const peak = used?.peak_memory_mb ?? null;
+  if (peak === null && limit === null) return undefined;
+  return (
+    `peak ${peak === null ? '—' : `${Math.round(peak)} MB`}${limit === null ? '' : ` of ${limit} MB`}` +
+    (used?.oom ? ' (killed for memory)' : '')
+  );
+}
+
 export function monitorLines(m: RunMonitor, now = Date.now()): string[] {
   const c = m.container;
   const out = [
     `run ${m.run_id} on ${m.node_name}  ${m.status}` +
       (c
-        ? `  container ${c.state}${c.memory_mb !== null ? `, ${c.memory_mb}${c.memory_limit_mb ? `/${c.memory_limit_mb}` : ''} MB` : ''}${c.pids !== null ? `, ${c.pids} pids` : ''}`
+        ? `  container ${c.state}${c.memory_mb !== null ? `, ${c.memory_mb}${c.memory_limit_mb ? `/${c.memory_limit_mb}` : ''} MB` : ''}${c.memory_peak_mb !== undefined ? ` (peak ${c.memory_peak_mb} MB)` : ''}${c.pids !== null ? `, ${c.pids} pids` : ''}`
         : ''),
   ];
   const tool = m.agent.last_tool;
@@ -451,6 +464,8 @@ export const runCommands: Command[] = [
           ['branches', Object.entries(r.branches).map(([repo, b]) => `${repo}: ${String(b)}`)],
           ['commits', r.commits.length || undefined],
           ['usage', usage],
+          // Peak memory against the limit (task VM-441); `—` when the node did not measure it.
+          ['memory', memoryUsed(r)],
           ['session', r.session_ref],
           // Version stamps (SPEC §17.7, task 156).
           [

@@ -1284,6 +1284,13 @@ export const NodeRunExitMessage = z.object({
   git_errors: z.array(z.string().max(2000)).max(50).optional(),
   /** The provider CLI could not be installed on first use (task 259): the master raises an inbox item. */
   tool_failure: z.object({ tool: z.string().max(64), error: z.string().max(2000) }).optional(),
+  /**
+   * The run's peak memory in MB (task VM-441): cgroup `memory.peak` where the node can read it, else the highest
+   * sample; null = not measured. Absent from older nodes.
+   */
+  peak_memory_mb: z.number().nonnegative().nullable().optional(),
+  /** The memory limit the run had (MB). */
+  limit_mb: z.number().positive().nullable().optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

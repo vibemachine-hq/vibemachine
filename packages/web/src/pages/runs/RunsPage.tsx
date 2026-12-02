@@ -24,6 +24,7 @@ import {
   oomRetries,
   parseRunFilter,
   runDuration,
+  peakMemoryText,
   runListQuery,
   runsListKey,
   shortRun,
@@ -237,7 +238,9 @@ function RunRow({ run, href, names, retry }: { run: Run; href: string; names: Ru
         <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={taskCountLabel(run)}>
           {run.task_ids.length || '–'}
         </td>
-        <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2">{runDuration(run) ?? '–'}</td>
+        <td className="px-2 py-2 text-right font-mono text-[12px] text-tx2" title={peakMemoryText(run) ?? undefined}>
+          {runDuration(run) ?? '–'}
+        </td>
         <td className="px-2 py-2 text-right font-mono text-[12px] whitespace-nowrap text-tx2">
           {`${tokens(run.usage.input)} / ${tokens(run.usage.output)}`}
         </td>
@@ -295,6 +298,7 @@ function RunCard({ run, href, names, retry }: { run: Run; href: string; names: R
         <span className="flex gap-3 font-mono text-[11px] text-tx3">
           {dur ? <span>{dur}</span> : null}
           {run.task_ids.length ? <span>{taskCountLabel(run)}</span> : null}
+          {peakMemoryText(run) ? <span>{peakMemoryText(run)}</span> : null}
           <span>{`${tokens(run.usage.input)} in · ${tokens(run.usage.output)} out`}</span>
           {run.usage.cost_usd > 0 ? <span>{usd(run.usage.cost_usd)}</span> : null}
           {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}

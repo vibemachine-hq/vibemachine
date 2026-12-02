@@ -193,3 +193,21 @@ export function oomRetries<R extends Pick<Run, 'id' | 'resources'>>(runs: readon
   }
   return out;
 }
+
+/** `900 MB`, `3.9 GB` (task VM-441). */
+export function memoryText(mb: number): string {
+  return mb < 1024 ? `${Math.round(mb)} MB` : `${(Math.round((mb / 1024) * 10) / 10).toString()} GB`;
+}
+
+/**
+ * "peak 3.9 GB of 4 GB" for an ended run (task VM-441): its node's measurement against its limit; "peak — of 4 GB"
+ * when the node did not measure it (older nodes); null while it runs or without a known limit.
+ */
+export function peakMemoryText(run: Pick<Run, 'status' | 'resources' | 'resources_used'>): string | null {
+  if (LIVE_STATUSES.has(run.status)) return null;
+  const used = run.resources_used ?? null;
+  const limit = used?.limit_mb ?? run.resources?.limits.memory_mb ?? null;
+  const peak = used?.peak_memory_mb ?? null;
+  if (peak === null && limit === null) return null;
+  return `peak ${peak === null ? '—' : memoryText(peak)}${limit === null ? '' : ` of ${memoryText(limit)}`}`;
+}

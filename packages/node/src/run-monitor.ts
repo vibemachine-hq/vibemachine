@@ -6,6 +6,7 @@
  * delta since the previous snapshot of the same run (within a minute), else the average over the process lifetime.
  * Processes the agent left running in the background (re-parented to the container's init) are flagged.
  */
+import type { RunPeaks } from './run-peaks.js';
 import { VIBEM_LABELS, type RunMonitorSnapshot } from '@vibem/shared';
 import type { DockerEngine } from './docker/engine.js';
 import { EGRESS_ROLE_LABEL, runContainerName } from './docker/runtime.js';
@@ -130,6 +131,8 @@ export interface RunMonitorOptions {
   /** Clock ticks per second (`getconf CLK_TCK`; 100 on Linux). */
   hz?: number;
   now?: () => number;
+  /** The run's peak memory so far (task VM-441), recorded by the heartbeat's run stats. */
+  peaks?: Pick<RunPeaks, 'peak'>;
 }
 
 /** Collects {@link RunMonitorSnapshot}s; keeps the previous sample per run for CPU deltas. */
@@ -137,6 +140,7 @@ export class RunMonitor {
   private readonly prev = new Map<string, { at: number; ticks: Map<number, number> }>();
   private readonly hz: number;
   private readonly now: () => number;
+  private readonly peaks: Pick<RunPeaks, 'peak'> | undefined;
 
   constructor(
     private readonly engine: MonitorEngine,
@@ -144,6 +148,7 @@ export class RunMonitor {
   ) {
     this.hz = opts.hz ?? 100;
     this.now = opts.now ?? Date.now;
+    this.peaks = opts.peaks;
   }
 
   async snapshot(runId: string): Promise<RunMonitorSnapshot> {
@@ -183,6 +188,12 @@ export class RunMonitor {
       memory_limit_mb: stats?.limit ? round1(stats.limit / 1024 / 1024) : null,
       pids: stats?.pids ?? null,
     };
+    // The highest memory so far (task VM-441): the recorded peak, or this sample when higher.
+    if (this.peaks) {
+      const now = base.container.memory_mb;
+      const recorded = this.peaks.peak(runId);
+      if (recorded !== null || now !== null) base.container.memory_peak_mb = Math.max(recorded ?? 0, now ?? 0);
+    }
     if (!running) return base;
     let snap: ProcSnapshot;
     try {

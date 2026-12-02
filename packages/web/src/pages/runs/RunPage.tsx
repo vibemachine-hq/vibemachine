@@ -19,7 +19,16 @@ import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
-import { canSteer, canStop, deadlineText, LIVE_STATUSES, oomRetries, runDuration, shortRun } from './model.js';
+import {
+  canSteer,
+  canStop,
+  deadlineText,
+  LIVE_STATUSES,
+  oomRetries,
+  peakMemoryText,
+  runDuration,
+  shortRun,
+} from './model.js';
 import { OomRetryPills } from './OomRetry.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
@@ -283,6 +292,15 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
     v: `in ${tokens(run.usage.input)} · out ${tokens(run.usage.output)} · cache ${tokens(run.usage.cache_read)}`,
   });
   if (run.usage.cost_usd > 0) items.push({ k: 'cost', v: usd(run.usage.cost_usd) });
+  // Peak memory against the limit (task VM-441), once the run ended.
+  const peak = peakMemoryText(run);
+  if (peak) {
+    items.push({
+      k: 'peak memory',
+      v: peak.replace(/^peak /, ''),
+      title: run.resources_used?.oom ? 'Killed for using too much memory' : 'Peak memory of the run and its limit',
+    });
+  }
   items.push({
     k: run.started_at ? 'started' : 'queued',
     v: `${ago(run.started_at ?? run.created_at)}${dur ? ` · ${dur}` : ''}`,

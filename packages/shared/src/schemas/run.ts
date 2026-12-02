@@ -192,6 +192,21 @@ export const RunResources = named(
 export type RunResources = z.infer<typeof RunResources>;
 
 /**
+ * Memory a run used (task VM-441): its peak (cgroup `memory.peak`, else the highest sample the node took; the limit
+ * for a run killed for memory), the effective limit, and whether it was killed for memory. `peak_memory_mb` null =
+ * the node could not measure it (e.g. a host run whose unit was gone).
+ */
+export const RunResourcesUsed = named(
+  'RunResourcesUsed',
+  z.object({
+    peak_memory_mb: z.number().nonnegative().nullable(),
+    limit_mb: z.number().positive().nullable(),
+    oom: z.boolean(),
+  }),
+);
+export type RunResourcesUsed = z.infer<typeof RunResourcesUsed>;
+
+/**
  * Manual control state of a running run (SPEC §17.29, task 184): paused since, and the live limits / time limit the
  * owner or a controller changed (null = as started).
  */
@@ -425,6 +440,8 @@ export const Run = named(
     resources: RunResources.nullable(),
     /** Manual control (pause, live limits, time limit; task 184); null = never controlled. */
     control: RunControlState.nullable(),
+    /** What the run used, from its node's `run.exit` (task VM-441); null while it runs and from older nodes. */
+    resources_used: RunResourcesUsed.nullable(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );
@@ -767,6 +784,8 @@ export const RunMonitorSnapshot = named(
         state: z.string(),
         memory_mb: z.number().nullable(),
         memory_limit_mb: z.number().nullable(),
+        /** The run's highest memory so far (task VM-441); absent from older nodes. */
+        memory_peak_mb: z.number().optional(),
         pids: z.int().nullable(),
       })
       .nullable(),

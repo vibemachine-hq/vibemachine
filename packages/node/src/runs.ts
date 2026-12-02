@@ -5,6 +5,7 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
+import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
@@ -124,6 +125,8 @@ export interface RunChannel {
 
 export interface RunExecutorOptions {
   runtime: Runtime;
+  /** Peak memory per run (task VM-441), recorded by the heartbeat's run stats; reported in `run.exit`. */
+  runPeaks?: RunPeaks;
   /** The `host` runtime (systemd units, SPEC §3.4, task 467) for runs with `runtime: host`; absent = docker only. */
   hostRuntime?: Runtime;
   /** Host setup scripts (task VM-33): run once per project and script hash before host runs. */
@@ -2432,7 +2435,18 @@ export class RunExecutor {
       this.active.delete(run.id);
       await this.dropRunState(run.id);
       await channel.closeRun(run.id).catch(() => undefined);
-      channel.reportRun({ type: 'run.exit', run_id: run.id, at: new Date(this.now()).toISOString(), ...exit, ...git });
+      // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
+      const limitMb = run.resources.mem_limit_mb ?? null;
+      const peak = exitPeak(this.opts.runPeaks?.take(run.id) ?? null, limitMb, exit.oom);
+      channel.reportRun({
+        type: 'run.exit',
+        run_id: run.id,
+        at: new Date(this.now()).toISOString(),
+        ...exit,
+        ...git,
+        peak_memory_mb: peak,
+        limit_mb: limitMb,
+      });
     }
   }
 

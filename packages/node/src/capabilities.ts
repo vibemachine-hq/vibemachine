@@ -59,6 +59,7 @@ import { stat } from 'node:fs/promises';
 import { enginePurgeDocker, hostPurgeFs, purgeProject } from './purge.js';
 import { pruneProviderSessions } from './provider-sessions.js';
 import { RunStatsCollector, type RunStat } from './run-stats.js';
+import type { RunPeaks } from './run-peaks.js';
 import { AccountLogin, LOGIN_TIMEOUT_MS } from './login.js';
 import {
   checkToolConformance,
@@ -142,6 +143,8 @@ export const NODE_CAPABILITIES = [
 export interface NodeCapabilitiesInput {
   /** The node data directory (SPEC §17.30); account wipes act on its `accounts/` under its `locks/`. */
   dataDir: NodeDataDir;
+  /** Peak memory per run, shared with the run stats of the heartbeat (task VM-441). */
+  runPeaks?: RunPeaks;
   env: Readonly<Record<string, string | undefined>>;
   /** Overrides for tests; defaults use the local Docker engine. */
   inventory?: () => Promise<NodeInventory>;
@@ -200,7 +203,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
   const accountLockOpts = { shareSessions: input.env.VIBEM_ACCOUNT_SHARING?.trim() !== '0' };
   const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
   const inventoryEngine = input.inventory ? undefined : engine(10_000);
-  const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000));
+  const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000), {
+    ...(input.runPeaks ? { peaks: input.runPeaks } : {}),
+  });
   const fileBrowser = new FileBrowser(input.dataDir.path('workspaces'));
   const runControl =
     input.runControl ??
@@ -260,6 +265,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     masterUrl: input.env.VIBEM_RUN_MASTER_URL?.trim() || input.masterUrl || 'http://127.0.0.1:3100',
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+    ...(input.runPeaks ? { runPeaks: input.runPeaks } : {}),
     // Docker-in-run (task 97): only with the Docker runtime, through the daemon socket the node itself uses.
     ...(dockerRuntime ? { dockerInRun: { daemonSocket: engine(1000).socketPath } } : {}),
     deployTargets,
@@ -498,8 +504,12 @@ export function nodeDiskLayout(dataDir: NodeDataDir, nix?: Pick<NixManager, 'gc'
 
 /** The heartbeat's disk measurement of a node (`MetricsOptions.diskUsage`), over the local Docker engine. */
 /** Live CPU/memory of this node's run containers for the heartbeat (task 277). */
-export function nodeRunStats(nodeId?: string): () => Promise<Record<string, RunStat>> {
-  const collector = new RunStatsCollector(new DockerEngine({ timeoutMs: 15_000 }), nodeId);
+export function nodeRunStats(nodeId?: string, runPeaks?: RunPeaks): () => Promise<Record<string, RunStat>> {
+  const collector = new RunStatsCollector(
+    new DockerEngine({ timeoutMs: 15_000 }),
+    nodeId,
+    runPeaks ? { runs: runPeaks } : undefined,
+  );
   return () => collector.collect();
 }
 

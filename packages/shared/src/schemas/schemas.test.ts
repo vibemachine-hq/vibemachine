@@ -182,6 +182,7 @@ const run = {
     requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
   },
   control: { paused_at: null, max_run_minutes: 90, cpus: 1.5, memory_mb: 2048 },
+  resources_used: { peak_memory_mb: 1830.5, limit_mb: 4096, oom: false },
 };
 
 const device = {

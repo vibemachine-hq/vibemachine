@@ -4,6 +4,7 @@ import {
   canSteer,
   canStop,
   oomRetries,
+  peakMemoryText,
   parseRunFilter,
   runDuration,
   runListQuery,
@@ -65,5 +66,20 @@ describe('oomRetries (task VM-322)', () => {
     const plain = { id: 'R3', resources: { limits, requests: limits } };
     const map = oomRetries([retry, plain, { id: 'R1', resources: null }]);
     expect([...map.entries()]).toEqual([['R1', retry]]);
+  });
+});
+
+describe('peakMemoryText (task VM-441)', () => {
+  const limits = { cpus: 2, memory_mb: 4096, pids: 1024, disk_gb: 20 };
+  const resources = { limits, requests: limits };
+  it('peak of the limit after the run; a dash from older nodes; nothing while it runs', () => {
+    const used = { peak_memory_mb: 3993.6, limit_mb: 4096, oom: false };
+    expect(peakMemoryText({ status: 'succeeded', resources, resources_used: used })).toBe('peak 3.9 GB of 4 GB');
+    expect(peakMemoryText({ status: 'failed', resources, resources_used: { ...used, peak_memory_mb: 900 } })).toBe(
+      'peak 900 MB of 4 GB',
+    );
+    expect(peakMemoryText({ status: 'succeeded', resources, resources_used: null })).toBe('peak — of 4 GB');
+    expect(peakMemoryText({ status: 'running', resources, resources_used: null })).toBeNull();
+    expect(peakMemoryText({ status: 'succeeded', resources: null, resources_used: null })).toBeNull();
   });
 });

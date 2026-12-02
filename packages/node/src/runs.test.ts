@@ -1,4 +1,5 @@
 // Node run sessions (task 268): workspace → account lease → session env → container → transcript → exit report.
+import { RunPeaks } from './run-peaks.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
@@ -257,10 +258,24 @@ describe('RunExecutor', () => {
     ]);
     expect(reports.map((r) => r.type)).toEqual(['run.status', 'run.exit']);
     expect(exitReport()).toMatchObject({ outcome: 'succeeded', exit_code: 0, reason: 'agent finished' });
+    // Nothing measured its memory here (no run stats): the peak is unknown, the limit is the run's (task VM-441).
+    expect(exitReport()).toMatchObject({ peak_memory_mb: null, limit_mb: 1024 });
     expect(closed).toEqual([RUN]);
     expect(executor.activeRuns()).toEqual([]);
     // The lease was released: the account can be taken again right away.
     (await locks.acquire('codex-pi', 'next', { timeoutMs: 50 })).release();
+  });
+
+  it('reports the peak memory the run stats recorded, and the limit for an OOM kill (task VM-441)', async () => {
+    const peaks = new RunPeaks();
+    const ex = new RunExecutor(executorOptions({ runPeaks: peaks }));
+    ex.attach(channel);
+    peaks.observe(RUN, 777.5);
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await ex.start(run({ account: { id: 'codex-pi', node_login: true } }));
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'succeeded', peak_memory_mb: 777.5, limit_mb: 1024 });
+    expect(peaks.peak(RUN)).toBeNull();
   });
 
   it('MCP servers (task 292): claude gets --mcp-config with a reference-only file, resolved env in secrets', async () => {
