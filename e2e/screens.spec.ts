@@ -1396,7 +1396,7 @@ test('screen accounts: Add account wizard — paste a setup token, test, done (t
   await check(page, w, info, 'account-wizard-method');
   await dialog.getByRole('listitem').filter({ hasText: 'Paste a setup token' }).click();
   await expect(dialog.getByRole('textbox', { name: 'Command' })).toHaveValue('claude setup-token');
-  await dialog.getByLabel('Setup token').fill('sk-ant-oat01-e2e-wizard-token');
+  await dialog.getByLabel('Setup token').fill('sk-ant-oat01-e2e-wizard-token'); // secret-scan: allow (fake)
   await dialog.getByLabel('Name').fill(name);
   await check(page, w, info, 'account-wizard-details');
   await dialog.getByRole('button', { name: 'Add account' }).click();
@@ -1408,7 +1408,7 @@ test('screen accounts: Add account wizard — paste a setup token, test, done (t
   // The credential went into an auto-named vault secret, never visible again.
   const acc = await api<{ secret: string }>(page, `/accounts/${name}`);
   expect(acc.secret).toBe(`VIBEM_ACCOUNT_${name.toUpperCase().replace(/-/g, '_')}`);
-  await expect(page.getByText('sk-ant-oat01-e2e-wizard-token')).toHaveCount(0);
+  await expect(page.getByText('sk-ant-oat01-e2e-wizard-token')).toHaveCount(0); // secret-scan: allow (fake)
   await page.request.delete(`${base()}/api/v1/accounts/${name}`);
 });
 
@@ -1444,7 +1444,7 @@ test('screen accounts: Add account wizard — Claude "Log in here" through a nod
     finished = r.request().postDataJSON();
     // Create the account for real (with a fake token) so the Test step has one.
     const created = await page.request.post(`${base()}/api/v1/accounts`, {
-      data: { provider: 'claude', name, kind: 'subscription', credential: 'sk-ant-oat01-e2e-here' },
+      data: { provider: 'claude', name, kind: 'subscription', credential: 'sk-ant-oat01-e2e-here' }, // secret-scan: allow (fake)
     });
     return r.fulfill({ json: await created.json() });
   });
