@@ -16,11 +16,17 @@ class FakeSocket implements NodeSocket {
   answer: object | null = { ok: true, result: { container: 'vibem-node', volumes: [], data_dir: '/d', notes: [] } };
   /** The answer to `node.self_update` (task VM-439). */
   update: object | null = null;
+  /** The answer to `node.smoke_run` (task VM-468). */
+  smoke: object | null = null;
   send(data: string): void {
     const m = JSON.parse(data) as Record<string, unknown>;
     this.sent.push(m);
     if (m.type === 'node.self_update' && this.update) {
       const reply = { type: 'command.result', request_id: m.request_id, ...this.update };
+      queueMicrotask(() => this.emit(reply));
+    }
+    if (m.type === 'node.smoke_run' && this.smoke) {
+      const reply = { type: 'command.result', request_id: m.request_id, ...this.smoke };
       queueMicrotask(() => this.emit(reply));
     }
     if (m.type === 'node.remove' && this.answer) {
@@ -175,5 +181,46 @@ describe('NodeService.selfUpdate (task VM-439)', () => {
       const old = await connect(PROTOCOL_VERSION - 1, 'old');
       await expect(svc.selfUpdate(old.node.id, input)).rejects.toMatchObject({ details: { reason: 'node_outdated' } });
     }
+  });
+});
+
+describe('NodeService.smokeRun (task VM-468)', () => {
+  it('sends node.smoke_run to a node with the capability and parses its result; refuses one without it', async () => {
+    const plain = await connect(PROTOCOL_VERSION, 'plain');
+    expect(svc.canSmokeRun(plain.node.id)).toBe(false);
+    await expect(svc.smokeRun(plain.node.id, null)).rejects.toMatchObject({ details: { reason: 'node_unsupported' } });
+
+    const node = mdb.repos.nodes.create({ name: 'deck', arch: 'arm64' });
+    const sock = new FakeSocket();
+    svc.attach(node.id, sock);
+    sock.emit({
+      type: 'hello',
+      proto: PROTOCOL_VERSION,
+      vibem_version: '0.4.0',
+      arch: 'arm64',
+      capabilities: { smoke_run: true },
+    });
+    await flush();
+    expect(svc.canSmokeRun(node.id)).toBe(true);
+    const result = {
+      ok: true,
+      runtime: 'docker',
+      image: 'run:1',
+      exit_code: 0,
+      output: ['hello'],
+      duration_ms: 700,
+      error: null,
+    };
+    sock.smoke = { ok: true, result };
+    expect(await svc.smokeRun(node.id, 'run:1')).toEqual(result);
+    expect(sock.sent.find((m) => m.type === 'node.smoke_run')).toEqual({
+      type: 'node.smoke_run',
+      request_id: expect.any(String),
+      image: 'run:1',
+    });
+    sock.smoke = { ok: false, error: { code: 'unsupported', message: 'this node cannot start a hello run' } };
+    await expect(svc.smokeRun(node.id, null)).rejects.toMatchObject({ details: { reason: 'unsupported' } });
+    sock.smoke = { ok: true, result: { ok: 'yes' } };
+    await expect(svc.smokeRun(node.id, null)).rejects.toThrow(/invalid hello run result/);
   });
 });

@@ -51,6 +51,7 @@ import { HostRuntime, hostCommands } from './host/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
+import { SMOKE_RUN_TIMEOUT_MS, smokeRun } from './smoke-run.js';
 import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.js';
 import {
   containerToolInstaller,
@@ -101,6 +102,7 @@ export type NodeCapabilityOptions = Required<
     | 'allowInsecureSecrets'
     | 'inspectHost'
     | 'exec'
+    | 'smokeRun'
   >
 > & {
   /** Tool updates (protocol 8, task 211). */
@@ -147,6 +149,7 @@ export const NODE_CAPABILITIES = [
   'deployTargets',
   'inspectHost',
   'exec',
+  'smokeRun',
 ] as const;
 
 export interface NodeCapabilitiesInput {
@@ -503,6 +506,15 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       }),
     runMonitor: (runId) => monitor.snapshot(runId),
     // Read-only host inspection for diagnostics (task VM-136): a throwaway run-image container, host `/` at `/host`.
+    // The node update smoke's hello run (task VM-468): the run runtime (Docker, or the test replay runtime).
+    smokeRun: (() => {
+      const runtime = input.runtime ?? new DockerRuntime({ engine: engine(SMOKE_RUN_TIMEOUT_MS + 30_000) });
+      return (msg: { image?: string }) =>
+        smokeRun(
+          { runtime, image: () => runImageState.current(), ...(input.nodeId ? { nodeId: input.nodeId } : {}) },
+          msg,
+        );
+    })(),
     inspectHost: (() => {
       const inspector = new HostInspector({
         docker: engine(60_000),

@@ -21,6 +21,7 @@ import {
   NodeRemoveResult,
   NodeSelfUpdateResult,
   NodeUpdateFinishResult,
+  NodeSmokeRunResult,
   ProbeExecResult,
   NODE_EXEC_PROTOCOL,
   NodeExecResult,
@@ -209,6 +210,8 @@ interface Connection {
   greetedAt?: number;
   /** It answers `node.update_finish` (`hello.capabilities.update_finish`, task VM-465). */
   updateFinish?: boolean;
+  /** It answers `node.smoke_run` (`hello.capabilities.smoke_run`, task VM-468). */
+  smokeRun?: boolean;
   /** Its own log can be followed (`hello.capabilities.node_log`, task VM-470). */
   nodeLog?: boolean;
 }
@@ -521,6 +524,37 @@ export class NodeService {
     }
     const parsed = NodeSelfUpdateResult.safeParse(res.result);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid self-update result');
+    return parsed.data;
+  }
+
+  /** Whether the connected node answers `node.smoke_run` (task VM-468). */
+  canSmokeRun(nodeId: string): boolean {
+    const conn = this.connections.get(nodeId);
+    return conn?.greeted === true && conn.smokeRun === true;
+  }
+
+  /**
+   * `node.smoke_run` (task VM-468): the node update smoke's tiny hello run (`echo hello` in a one-off container of
+   * `image`, or the replay runtime in test mode). 409 `node_unsupported` for a node without the capability.
+   */
+  async smokeRun(nodeId: string, image: string | null): Promise<NodeSmokeRunResult> {
+    if (!this.canSmokeRun(nodeId)) {
+      throw HttpError.conflict('the node cannot start a hello run', { reason: 'node_unsupported' });
+    }
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      NODE_SELF_UPDATE_PROTOCOL,
+      'hello run',
+      120_000,
+      (request_id) => ({ type: 'node.smoke_run', request_id, ...(image ? { image } : {}) }),
+    );
+    if (!res.ok) {
+      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not start the hello run', {
+        reason: res.error?.code ?? 'failed',
+      });
+    }
+    const parsed = NodeSmokeRunResult.safeParse(res.result);
+    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid hello run result');
     return parsed.data;
   }
 
@@ -2290,6 +2324,7 @@ export class NodeService {
     conn.buildCommit = hello.build_commit ?? null;
     conn.inProcess = hello.capabilities?.in_process === true;
     conn.updateFinish = hello.capabilities?.update_finish === true;
+    conn.smokeRun = hello.capabilities?.smoke_run === true;
     conn.nodeLog = hello.capabilities?.node_log === true;
     conn.greetedAt = this.now();
     this.mismatches.delete(nodeId);

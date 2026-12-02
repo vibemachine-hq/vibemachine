@@ -695,6 +695,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(job.result!.from.proto).toBe(30);
       expect(job.result!.smoke.length).toBeGreaterThan(0);
       expect(job.result!.smoke.every((c) => c.ok)).toBe(true);
+      // The tiny hello run (VM-468): the node's replay runtime in this test mode.
+      expect(job.result!.smoke).toContainEqual(expect.objectContaining({ name: 'hello run', ok: true }));
       const back = await nodeRow();
       expect(back?.status).toBe('ready');
       expect(back?.update).toMatchObject({ available: false, protocol_mismatch: null });

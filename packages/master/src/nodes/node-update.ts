@@ -10,21 +10,25 @@
  *            mismatch (4426) gets the update offer on the `error` before its next close — the protocol-independent
  *            path (`NodeUpdateOffer`), since its restart policy brings it back within a minute;
  *   verify   the job waits for a new hello on the master's protocol (and build), then runs the smoke: protocol,
- *            build, Docker (a fresh inventory), the master's run image on the node, GPU/KVM devices it had before;
+ *            build, Docker (a fresh inventory), the master's run image on the node, a tiny hello run without a
+ *            provider (`node.smoke_run`, VM-468), GPU/KVM devices it had before;
+ *   finish   the node keeps its old container until the smoke passed (VM-465): confirmed → removed; a failed smoke
+ *            restores it, and the failed container's last log lines go into the failure item (VM-468);
  *   report   audit event `node.update {from, to, images, result}`, an inbox item (type `node`) with the outcome, and
  *            the node back to ready on success.
  *
- * The master's in-process node runs the master's own image: a no-op. Keeping the old container until the smoke passed
- * (and restoring it on a failed smoke) is VM-465; a tiny "hello" run as part of the smoke too.
+ * The master's in-process node runs the master's own image: a no-op.
  */
 import {
   JOB_TERMINAL,
+  NODE_UPDATE_LOG_TAIL,
   NODE_UPDATE_OFFER_VERSION,
   PROTOCOL_VERSION,
   type Device,
   type Job,
   type JsonObject,
   type Node,
+  type NodeSmokeRunResult,
   type NodeUpdateCheck,
   type NodeUpdateOffer,
   type NodeUpdateRequest,
@@ -157,7 +161,7 @@ export interface UpdateRefs {
 }
 
 export interface NodeUpdatesDeps {
-  repos: Pick<Repositories, 'nodes' | 'runs' | 'inbox'> & Partial<Pick<Repositories, 'jobs' | 'devices'>>;
+  repos: Pick<Repositories, 'nodes' | 'runs' | 'inbox'> & Partial<Pick<Repositories, 'jobs' | 'devices' | 'nodeLogs'>>;
   nodes: Pick<
     NodeService,
     | 'load'
@@ -175,6 +179,8 @@ export interface NodeUpdatesDeps {
     | 'refreshInventory'
     | 'canFinishUpdate'
     | 'updateFinish'
+    | 'canSmokeRun'
+    | 'smokeRun'
   >;
   build: () => MasterBuild;
   /** The master's `VIBEM_RUN_IMAGE`. */
@@ -202,6 +208,12 @@ export interface NodeUpdatesDeps {
 const ACTIVE = ['queued', 'starting', 'running'] as const;
 
 class UpdateFailure extends Error {}
+
+/** The node's last log lines for the failure item (task VM-468): what they are and the lines. */
+interface FailureLog {
+  title: string;
+  lines: string[];
+}
 
 export class NodeUpdates {
   constructor(private readonly deps: NodeUpdatesDeps) {}
@@ -321,6 +333,9 @@ export class NodeUpdates {
     const devicesBefore = this.devices(node.id);
     // A node without Docker before the update (e.g. a host-runtime node) is not expected to have it afterwards.
     const dockerBefore = node.last_heartbeat?.docker_ok !== false;
+    let failureLog: FailureLog | null = null;
+    let since = this.now();
+    let swapped = false;
     try {
       const arch = normalArch(mismatch && !live ? mismatch.arch : node.arch);
       const refs = this.deps.refs(arch);
@@ -337,8 +352,8 @@ export class NodeUpdates {
       const connected = nodes.liveBuild(node.id) !== null;
       if (connected) await this.drain(ctx, node, force);
       ctx.progress(40, 'replacing the node container');
-      const since = this.now();
-      let swapped = true;
+      since = this.now();
+      swapped = true;
       if (nodes.liveBuild(node.id) !== null) {
         if (refs.password && !this.deps.allowInsecure && !nodes.channelSecure(node.id)) {
           throw new UpdateFailure(
@@ -414,7 +429,18 @@ export class NodeUpdates {
       const failed = result.smoke.filter((c) => !c.ok);
       if (failed.length) {
         const why = `smoke failed: ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}`;
-        throw new UpdateFailure(`${why}${swapped ? await this.restore(ctx, node) : ''}`);
+        // What the node logged since it came back, in case the node sends no log of its own (read before the restore
+        // brings the old container's lines).
+        failureLog = this.storedLog(node, since);
+        let note = '';
+        if (swapped) {
+          const restored = await this.restore(ctx, node);
+          note = restored.note;
+          if (restored.log?.length) {
+            failureLog = { title: "Last lines of the failed container's log", lines: restored.log };
+          }
+        }
+        throw new UpdateFailure(`${why}${note}`);
       }
       if (swapped) await this.confirm(ctx, node);
       const now = repos.nodes.get(node.id);
@@ -426,7 +452,7 @@ export class NodeUpdates {
       ) {
         repos.nodes.update(node.id, { status: 'ready' });
       }
-      this.report(node, result, null);
+      this.report(node, result, null, null);
       ctx.progress(100, 'updated');
       return result;
     } catch (err) {
@@ -436,7 +462,14 @@ export class NodeUpdates {
       if (now?.status === 'cordoned' && now.cordon_reason === 'image_update' && nodes.protocolOf(node.id) !== null) {
         repos.nodes.update(node.id, { status: 'ready' });
       }
-      if (!ctx.signal.aborted) this.report(node, result, why);
+      // It did not come back (the helper rolled back, or the new container never stayed up): whatever the node logged
+      // since the swap began is the best clue.
+      if (!failureLog && swapped) failureLog = this.storedLog(node, since);
+      if (failureLog) {
+        ctx.log(`${failureLog.title}:`);
+        for (const line of failureLog.lines) ctx.log(`  ${line}`);
+      }
+      if (!ctx.signal.aborted) this.report(node, result, why, failureLog);
       throw new Error(why, { cause: err });
     }
   }
@@ -455,19 +488,27 @@ export class NodeUpdates {
 
   /**
    * The smoke failed: the node restores the old container it kept (task VM-465) and the job waits for it to come
-   * back. Returns the note for the failure message.
+   * back. Returns the note for the failure message and the failed container's last log lines the node sent (VM-468).
    */
-  private async restore(ctx: JobContext, node: Node): Promise<string> {
+  private async restore(ctx: JobContext, node: Node): Promise<{ note: string; log: string[] | null }> {
     const { nodes } = this.deps;
-    if (!nodes.canFinishUpdate(node.id)) return '';
+    if (!nodes.canFinishUpdate(node.id)) return { note: '', log: null };
     const since = this.now();
+    let log: string[] | null = null;
     try {
       const r = await nodes.updateFinish(node.id, false);
+      log = r.log_tail ?? null;
       ctx.log(`restoring the old container: ${r.detail}`);
-      if (r.action !== 'restoring') return `; the old container could not be restored: ${r.detail}`;
+      if (r.action !== 'restoring') return { note: `; the old container could not be restored: ${r.detail}`, log };
     } catch (err) {
-      return `; the old container could not be restored: ${errText(err)}`;
+      return { note: `; the old container could not be restored: ${errText(err)}`, log };
     }
+    const note = await this.waitRestored(ctx, node, since);
+    return { note, log };
+  }
+
+  private async waitRestored(ctx: JobContext, node: Node, since: number): Promise<string> {
+    const { nodes } = this.deps;
     try {
       await this.waitFor(ctx, () => (nodes.helloAt(node.id) ?? 0) > since, NODE_UPDATE_RECONNECT_MS, 'not back');
       const back = buildLabel({
@@ -480,6 +521,14 @@ export class NodeUpdates {
     } catch {
       return '; the old container is being restored but the node is not back yet (docker ps -a on the machine)';
     }
+  }
+
+  /** The node's own log lines the master stored since `since` (task VM-470), newest {@link NODE_UPDATE_LOG_TAIL}. */
+  private storedLog(node: Node, since: number): FailureLog | null {
+    const lines = this.deps.repos.nodeLogs
+      ?.list(node.id, { tail: NODE_UPDATE_LOG_TAIL, notBefore: new Date(since).toISOString() })
+      .map((l) => l.text);
+    return lines?.length ? { title: "The node's log since the update began (last lines)", lines } : null;
   }
 
   /** Present → use; missing → build on a node of the arch (the node itself first). */
@@ -584,6 +633,7 @@ export class NodeUpdates {
     });
     if (!dockerBefore) {
       checks.push({ name: 'docker', ok: true, detail: 'skipped: the node had no Docker before the update' });
+      checks.push(await this.helloRun(node, dockerBefore));
       return checks.concat(await this.deviceCheck(ctx, node, devicesBefore));
     }
     const fresh = await nodes.refreshInventory(node.id).catch(() => false);
@@ -597,7 +647,39 @@ export class NodeUpdates {
       const has = !!inv?.images.some((i) => i.tags.includes(this.deps.runImage!));
       checks.push({ name: 'run image', ok: has, detail: has ? this.deps.runImage : `${this.deps.runImage} missing` });
     }
+    checks.push(await this.helloRun(node, dockerBefore));
     return checks.concat(await this.deviceCheck(ctx, node, devicesBefore));
+  }
+
+  /**
+   * A tiny run without a provider (task VM-468): `echo hello` in a one-off container of the run image through the
+   * node (the replay runtime in test mode). A node that had no Docker before is not failed for having none now.
+   */
+  private async helloRun(node: Node, dockerBefore: boolean): Promise<NodeUpdateCheck> {
+    const { nodes } = this.deps;
+    const name = 'hello run';
+    if (!nodes.canSmokeRun(node.id)) {
+      return { name, ok: true, detail: 'skipped: the node cannot start a hello run (no smoke_run capability)' };
+    }
+    let r: NodeSmokeRunResult;
+    try {
+      r = await nodes.smokeRun(node.id, this.deps.runImage ?? null);
+    } catch (err) {
+      return dockerBefore
+        ? { name, ok: false, detail: errText(err) }
+        : { name, ok: true, detail: `skipped: no Docker before the update (${errText(err)})` };
+    }
+    const what = `${r.runtime}${r.image ? ` ${r.image}` : ''}`;
+    if (r.ok) return { name, ok: true, detail: `${what}: exit 0 in ${(r.duration_ms / 1000).toFixed(1)} s` };
+    if (!dockerBefore && r.runtime === 'docker') {
+      return { name, ok: true, detail: `skipped: no Docker before the update (${r.error ?? 'failed'})` };
+    }
+    const out = r.output.slice(-3).join(' | ');
+    return {
+      name,
+      ok: false,
+      detail: `${what}: ${r.error ?? 'failed'}${out ? ` — output: ${out.slice(0, 300)}` : ''}`,
+    };
   }
 
   /** GPU/KVM devices that were connected before must be connected again (after the first heartbeat). */
@@ -624,7 +706,7 @@ export class NodeUpdates {
     return checks;
   }
 
-  private report(node: Node, result: NodeUpdateResult, error: string | null): void {
+  private report(node: Node, result: NodeUpdateResult, error: string | null, log: FailureLog | null): void {
     const fromProto = result.from.proto ?? '?';
     const summary = error
       ? `update of ${node.name} to ${buildLabel(result.to)} failed: ${error}`
@@ -665,6 +747,9 @@ export class NodeUpdates {
           ? [
               '',
               `Failed: ${error}`,
+              ...(log?.lines.length
+                ? ['', `${log.title}:`, '```', ...log.lines.map((l) => l.replace(/`{3,}/g, "'''").slice(0, 300)), '```']
+                : []),
               '',
               'The job log on the node page has every step; `docker logs vibem-node` on the machine has the node side.',
             ]

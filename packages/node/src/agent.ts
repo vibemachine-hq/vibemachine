@@ -14,6 +14,7 @@ import {
   REDACTED,
   NodeUpdateOffer,
   type NodeUpdateFinishResult,
+  type NodeSmokeRunResult,
   type LogsOpenMessage,
   type NodeAttachment,
   type FilesRequest,
@@ -217,6 +218,8 @@ export interface NodeAgentOptions {
    * `protocol_mismatch` error): the node pulls the images and replaces its container. Called before the 4426 close.
    */
   onUpdateOffer?: (offer: NodeUpdateOffer) => void;
+  /** `node.smoke_run` (task VM-468): the node update smoke's tiny hello run through the run runtime. */
+  smokeRun?: (input: { image?: string }) => Promise<NodeSmokeRunResult>;
   /** `node.update_finish` (task VM-465): confirm (remove the kept old container) or restore it. */
   updateFinish?: (ok: boolean) => Promise<NodeUpdateFinishResult>;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
@@ -762,6 +765,12 @@ export class NodeAgent {
       void this.command(ws, msg.request_id, update && (() => update(input)), 'this node cannot update itself');
       return;
     }
+    if (msg.type === 'node.smoke_run') {
+      const run = this.opts.smokeRun;
+      const input = msg.image ? { image: msg.image } : {};
+      void this.command(ws, msg.request_id, run && (() => run(input)), 'this node cannot start a hello run');
+      return;
+    }
     if (msg.type === 'node.update_finish') {
       const finish = this.opts.updateFinish;
       const ok = msg.ok;
@@ -1135,7 +1144,9 @@ export class NodeAgent {
       return Promise.resolve(this.opts.nodeLog.follow(msg.tail));
     }
     if (!this.opts.containerLogs) {
-      return Promise.reject(Object.assign(new Error('this node does not follow container logs'), { code: 'unsupported' }));
+      return Promise.reject(
+        Object.assign(new Error('this node does not follow container logs'), { code: 'unsupported' }),
+      );
     }
     return this.opts.containerLogs(msg);
   }

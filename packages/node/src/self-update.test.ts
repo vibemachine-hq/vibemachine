@@ -409,6 +409,34 @@ describe('SelfUpdater.finish (VM-465)', () => {
     });
   });
 
+  it("restore sends the failed container's last log lines, token shapes redacted; a log that cannot be read is no failure (VM-468)", async () => {
+    const d = withOld(true);
+    const asked: { id: string; tail?: number }[] = [];
+    const lines = Array.from({ length: 45 }, (_, i) => `line ${i}`);
+    const withLogs = Object.assign(d, {
+      logs: (id: string, opts: { tail?: number }) => {
+        asked.push({ id, ...(opts.tail ? { tail: opts.tail } : {}) });
+        return Promise.resolve(`${lines.join('\n')}\r\nsecret ghp_${'a'.repeat(36)}\n\n`);
+      },
+    });
+    const r = await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker: withLogs, delayMs: 3 }).finish(false);
+    expect(asked).toEqual([{ id: self.Id, tail: 40 }]);
+    expect(r.log_tail).toHaveLength(40);
+    expect(r.log_tail!.at(-2)).toBe('line 44');
+    expect(r.log_tail!.at(-1)).not.toContain('a'.repeat(36));
+    // Read before the restore helper starts (it takes the container away).
+    const firstCreate = d.calls.findIndex((c) => c.path.startsWith('/containers/create?name=vibem-node-restore-'));
+    expect(firstCreate).toBeGreaterThan(-1);
+    const broken = Object.assign(withOld(true), { logs: () => Promise.reject(new Error('no such container')) });
+    const r2 = await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker: broken, delayMs: 3 }).finish(false);
+    expect(r2).toMatchObject({ action: 'restoring' });
+    expect(r2.log_tail).toBeUndefined();
+    // A confirm reads no log.
+    asked.length = 0;
+    expect((await new SelfUpdater({ selfContainer: 'x', docker: withLogs }).finish(true)).log_tail).toBeUndefined();
+    expect(asked).toEqual([]);
+  });
+
   it('passes VIBEM_KEEP_OLD to the swap helper when asked', async () => {
     const d = fakeDocker();
     await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker: d }).start({
