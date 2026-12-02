@@ -76,6 +76,53 @@ this run.
 | 39 | board | Kanban with the Cancelled column or the Classic column set scrolls sideways: the 5th+ columns are cut off at the board's right edge | bug P2 | VM-396 |
 | 40 | board | Kanban and List cards do not show that a run is working on the task (no run/live marker or meta line) | bug P2 | VM-397 |
 
+## Pending findings (verified, not yet filed)
+
+Run 01M8TB1F lost its API token at the run guard before it could file these (34 items). Each is a ready task in
+`docs/research/ui-audit-2026-12/pending/tasks-<group>.json` (title, type, priority, milestone, labels, description
+with screen, viewports, what is wrong, expected with DESIGN.md/mockup reference, likely cause, acceptance with e2e at
+1280/390). File with `python3 docs/research/ui-audit-2026-12/file.py <file>` (writes the key back; at most 10 tasks per
+run), reshoot the screenshots with `shoot.mjs` (screen names are in each description) and attach them with
+`vibem artifact add … --task <KEY>`. `pending/evidence-existing.json` lists more evidence for open tasks (VM-249,
+VM-282, VM-352, VM-353, VM-358, VM-365, VM-369, VM-386).
+
+| # | Group | Finding | Kind | Milestone |
+|---|---|---|---|---|
+| P1 | B | New task: submitting without a title shows the error at the bottom only; the Title field is not marked or focused | bug P3 | M5 |
+| P2 | B | Board (phone and lanes projects): lanes panel fills the first screen, + Task on its own row, no empty state in Lanes, keyboard-only hints on touch | cosmetics P2 | M5 |
+| P3 | B | Project header: "Running: dev run running" and rename/pin icons far from a wrapped long name | cosmetics P3 | M5 |
+| P4 | B | Milestones and dialogs: progress bars do not line up, two different Cancel button styles | cosmetics P3 | M5 |
+| P5 | D | Chats: opening a long chat scrolls the chat list and the chat title out of view, and transcript text shows through a gap above the sticky status bar | bug P2 | M5 |
+| P6 | D | Containers: says 'No containers … on any node right now' while the project's dev run is running and its only node is unreachable | bug P2 | M5 |
+| P7 | D | Repos: the workspace repo card offers a Remove (trash) button that the master always refuses | bug P2 | M5 |
+| P8 | D | Phone: the composer hint says 'Enter sends' although on touch devices Enter inserts a new line | bug P2 | M5 |
+| P9 | D | Workbench Terminal/Browser: 'Open' is enabled with no ready node, then fails with protocol jargon | bug P2 | M5 |
+| P10 | D | Global controller without a session logs a failed request (404 GET /api/v1/controller) on every visit | bug P3 | M5 |
+| P11 | D | Slash menu: the reason a command is unavailable is cut off by the description ellipsis (only a hover title, nothing on phones) | bug P3 | M5 |
+| P12 | D | Workshop: green "active" pill beside "dormant", Chat tab without the mockup's right column and Terminal tab | cosmetics P3 | M5 |
+| P13 | D | Controller, chats and Workbench: composer before the first message, New chat dialog field styles, repo URLs broken mid-word, code viewer header | cosmetics P3 | M5 |
+| P14 | E | Settings: every setting label is a fake button (pointer, hover underline, aria-expanded, tooltip 'where the value comes from') that does nothing | bug P2 | M5 |
+| P15 | E | MCP per-mode matrix and Skills 'Enabled for' leave out the research mode, so mcp.research / skills.research cannot be seen or edited there | bug P2 | M5 |
+| P16 | E | Phone: the MCP matrix's 'chat' column is fully outside the card in a sideways-scrolling table with no cue | bug P2 | M5 |
+| P17 | E | Project Settings: MCP context ~0 for unchecked servers, danger-zone hint squeezed on phone, grey vs white inputs, default-blue checkbox, "Advanced · Advanced", wrapping pills, silent invalid secret name, delete dialog wording, weak danger card, unknown ?setting=, cut search placeholder | cosmetics P3 | M5 |
+| P18 | F | Usage 'Succeeded' counts chat/controller sessions that were stopped as failed runs (Shop 0 %, KPI 44 %) | bug P2 | M8 |
+| P19 | F | Add node › Manual join command uses the browser's origin (127.0.0.1 behind an SSH tunnel) with no warning | bug P2 | M7 |
+| P20 | F | 'Claude subscription — Log in here (recommended)' offers Start with no ready node, then fails with 409 | bug P3 | M5 |
+| P21 | F | Add account method choices are <button role="listitem">: not exposed as buttons | bug P3 | M5 |
+| P22 | F | Nodes and node page: meter lengths, System card layout and TB sizes, phone header/tiles, raw ISO time in self-test, three names for one state, Add node dialog text, GPU name in device dialog | cosmetics P3 | M7 |
+| P23 | F | Jobs: light log panel in the light theme, phone cards without time/attempts/actions, uppercase table headers | cosmetics P3 | M8 |
+| P24 | F | Usage: most expensive runs not in columns and indistinguishable, project select width | cosmetics P3 | M8 |
+| P25 | F | Accounts: limit cells wrap into ragged lines, vault secret name cut, phone row number above the name | cosmetics P3 | M5 |
+| P26 | G | Diagnostics shows 'Node connection ok — pi5-master is ready' and '0 failing' while the node is unreachable and an urgent 'Node connection (pi5-master): failing' health item is open | bug P2 | M8 |
+| P27 | G | Phone: a long API token or secret name pushes Rename/Revoke (Replace/Delete) off the card — the row overflows instead of truncating | bug P2 | M5 |
+| P28 | G | Phone, Danger zone with a switch on: the remaining-time text 'on · 1 h 0 min left' is drawn over the config key 'controllers.allow_approvals' | bug P2 | M5 |
+| P29 | G | Phone: the sticky Save bar floats ~80 px above the tab bar and covers the end of the page even at the bottom of the scroll | bug P2 | M5 |
+| P30 | G | Git providers: 'builtin' shows 5 projects although there are 4 — the hidden global-controller project is counted | bug P3 | M5 |
+| P31 | G | An unknown settings section URL silently renders General while the URL keeps the bogus section | bug P3 | M5 |
+| P32 | G | Settings › Security: Danger banner not a solid red bar, danger hint squeezed on phone, this-device session not first | cosmetics P3 | M5 |
+| P33 | G | Settings content: stale "(All keys)" link, "(M9)" jargon, raw ISO dates in Diagnostics, registry error three times, registry token row, Packages raw enum pill | cosmetics P3 | M8 |
+| P34 | G | Settings layout: mixed link colours, two primary buttons per view, MCP drawer inputs, MCP intro grammar, Advanced key column, model-policy select, Related keys not links, prompt preview edges, phone section nav, skills inner scroller | cosmetics P3 | M5 |
+
 ## Coverage
 
 Run 01M8TA32 (group A, filed): Dashboard, Inbox (list, detail, phone), Activity, Memory, Search, History & undo,
