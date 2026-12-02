@@ -6523,6 +6523,20 @@ test('board: Start run on a task — drawer button, confirm with the preview, er
     const items = taskFilter ? runs.filter((x) => x.task_ids.includes(taskFilter)) : runs;
     return r.fulfill({ json: { items, next_cursor: null } });
   });
+  // Ready nodes for the select: fixed (other tests cordon and change the seeded node).
+  await page.route('**/api/v1/nodes?*', (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({
+          json: {
+            items: [
+              { id: '01JN0DE0000000000000000001', name: 'pi5-master', status: 'ready' },
+              { id: '01JN0DE0000000000000000002', name: 'steamdeck', status: 'cordoned' },
+            ],
+            next_cursor: null,
+          },
+        })
+      : r.fallback(),
+  );
   // The preview: auto places on pi5-master in lane B; a chosen node is full (forceable 409).
   await page.route(`**/api/v1/projects/${shop.id}/runs/preview`, (r) => {
     const body = r.request().postDataJSON() as { task: string; node?: string };
@@ -6589,6 +6603,8 @@ test('board: Start run on a task — drawer button, confirm with the preview, er
   await expect(dialog.getByTestId('start-run-model')).toContainText('lane B model');
   await expect(dialog.getByLabel('Node')).toHaveValue('');
   await expect(dialog.getByLabel('Node').locator('option').first()).toHaveText('Auto (pi5-master)');
+  // Only ready nodes are offered.
+  await expect(dialog.getByLabel('Node').locator('option')).toHaveText(['Auto (pi5-master)', 'pi5-master']);
   await expect(dialog.getByTestId('start-run-lane')).toContainText('Nodes and resources');
   await check(page, w, info, 'start-run-dialog');
   // Dark theme.
