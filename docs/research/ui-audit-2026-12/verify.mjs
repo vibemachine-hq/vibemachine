@@ -327,6 +327,76 @@ const CHECKS = {
     });
   },
 
+  // Screenshots for the findings handed to the controller (batch): plain navigations plus a few interactions.
+  async batch() {
+    const nav = (path, act) => async ({ page, go }) => {
+      await go(path);
+      if (act) await act(page);
+      return { url: page.url().replace(base, '') };
+    };
+    const shots = [
+      ['containers-run', ['light-d'], nav('/projects/shop/containers')],
+      ['git-providers', ['light-d'], nav('/settings?section=git')],
+      ['settings-bogus', ['light-d'], nav('/settings?section=nope')],
+      ['run-not-found', ['light-d'], nav('/projects/shop/runs/01XXXXXXXXXXXXXXXXXXXXXXXX')],
+      ['task-not-found', ['light-d'], nav('/projects/shop/board?task=SHO-999')],
+      ['milestones', ['light-d', 'dark-p'], nav('/projects/sync-music/milestones')],
+      ['security', ['light-d'], nav('/settings?section=security')],
+      ['workshop-chat', ['light-d'], nav('/projects/tcl-tv-cleanup/chats')],
+      ['usage', ['light-d'], nav('/usage')],
+      ['diagnostics', ['light-d'], nav('/settings?section=diagnostics')],
+      [
+        'newtask-empty',
+        ['light-d', 'light-p'],
+        nav('/projects/shop/board', async (page) => {
+          await page.getByRole('button', { name: /Task/ }).first().click();
+          await page.waitForTimeout(600);
+          await page.getByRole('button', { name: /^Create/ }).last().click().catch(() => undefined);
+          await page.waitForTimeout(600);
+        }),
+      ],
+      [
+        'slash-menu',
+        ['light-d', 'light-p'],
+        nav('/projects/shop/chats', async (page) => {
+          const first = page.locator('a[href*="/chats/"]').first();
+          if (await first.count()) await first.click();
+          await page.waitForTimeout(1000);
+          await page.locator('textarea').first().fill('/');
+          await page.waitForTimeout(600);
+        }),
+      ],
+      [
+        'add-account',
+        ['light-d'],
+        nav('/accounts', async (page) => {
+          await page.getByRole('button', { name: /Account/ }).first().click();
+          await page.waitForTimeout(600);
+        }),
+      ],
+    ];
+    for (const [name, variants, fn] of shots)
+      await each(`batch-${name}`, variants, async (args) => {
+        const r = await fn(args);
+        await args.shot();
+        return r;
+      });
+  },
+
+  // Empty master (one blank project `shop`, no node): empty-state shots for the batch.
+  async 'batch-empty'() {
+    for (const [name, path] of [
+      ['repos', '/projects/shop/repos'],
+      ['dashboard', '/'],
+      ['header', '/projects/shop/board'],
+      ['containers', '/projects/shop/containers'],
+    ])
+      await each(`batch-empty-${name}`, ['light-d'], async ({ go, shot }) => {
+        await go(path);
+        await shot();
+      });
+  },
+
   // F1 (group F): Add node › Manual join command uses the browser's origin.
   async 'addnode-origin'() {
     await each('addnode-origin', ['light-d', 'dark-p'], async ({ page, shot, go }) => {

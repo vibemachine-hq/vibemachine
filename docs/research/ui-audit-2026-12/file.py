@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""File curated audit tasks: python3 file.py <tasks.json>. Each item: title, type, priority, labels[], milestone,
+"""File curated audit tasks: python3 file.py <tasks.json> (run from the repo root; shot paths are repo-relative or absolute). Each item: title, type, priority, labels[], milestone,
 description, acc[], shots[[path, name]], key (set after filing; items with key are only re-checked for artifacts)."""
-import json, subprocess, sys
+import json, os, subprocess, sys
+
+os.makedirs('/tmp/audit/lead', exist_ok=True)
 
 path = sys.argv[1]
 items = json.load(open(path))

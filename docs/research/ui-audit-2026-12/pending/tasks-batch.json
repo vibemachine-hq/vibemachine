@@ -1,0 +1,587 @@
+[
+ {
+  "title": "Dashboard on a fresh instance: empty Nodes/Accounts cards offer no action; Live runs text contradicts 'Scheduler is off'",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "dashboard"
+  ],
+  "description": "Screen: Dashboard `/` on a fresh instance (no node, no account, no runs), 1280 and 390, light and dark.\n\nWhat is wrong:\n- \"Nodes\" card: \"No node has joined yet.\" and \"Accounts · 5 h window\": \"No provider account yet.\" — no Add node / Add account action, only the small \"all\" header link (DashboardPage.tsx ~:504, ~:592).\n- \"Live runs\": \"The scheduler starts runs when projects have ready tasks.\" directly under the \"Scheduler is off\" banner, with no node and no account either — the sentence is false for this instance (DashboardPage.tsx ~:286).\n\nExpected: DESIGN.md §6 \"Empty states say what will appear and offer the one next action\" — Add node and Add account buttons in the empty cards; the Live runs empty text names the first real blocker (no node / no account / scheduler off / no ready tasks).\n\nAcceptance: on an empty master the three cards show the right next action; e2e at 1280 and 390.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) on an empty master: Nodes and Accounts cards offer Add node / Add account; the Live runs empty text names the first real blocker"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/G4-dashboard-empty.png",
+    "dashboard-empty-no-actions"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/empty-dashboard-light-d.png",
+    "dashboard-empty-light-1280"
+   ]
+  ]
+ },
+ {
+  "title": "Usage KPIs disagree: 'Succeeded' counts stopped chat/controller sessions as failed runs, and the two tiles count 'ended runs' differently",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M8",
+  "labels": [
+   "ui",
+   "usage"
+  ],
+  "description": "Two counting bugs in the same KPI row of Usage `/usage` (all ranges, all viewports):\n\n**1. Succeeded rate** (run 01M8TB1F):\nScreen: usage — `/usage` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark, 1920 light.\n\n**What is wrong**: Breakdown › Projects: Shop 6 runs, Succeeded '0 %' — its ended runs in the range are a chat 'stopped', a controller 'stopped' and a controller 'failed'; normal ends of interactive sessions count as non-successes. The Runs KPI '15 · 44 % succeeded' and Models rows (sonnet '20 %') are dragged down the same way. Runs ended 'idle' count as active instead.\n\n**Expected**: Success rate only over work runs (dev/test/merge/research) or interactive modes excluded/shown as '—' (like the Global controller row); DESIGN §5 Usage breakdown table should not mislabel sessions as failures.\n\n**Likely cause**: packages/master/src/runs/stamps.ts:87-89 (every ENDED status that is not succeeded/failed goes to 'other') + packages/web/src/pages/UsagePage.tsx:47-49 (successRate = succeeded / (succeeded+failed+other))\n\n**2. Ended-run counts** (run 01M8TA32):\nScreen: `/usage` (all ranges), all viewports. \"Average run … 8 ended runs\" next to \"44 % succeeded\" (= 4 of 9 ended); later \"12 ended runs\" next to \"31 %\" (4 of 13). The sub line counts only runs with a duration (`timed`) (UsagePage.tsx:226 vs :231). Expected: the same count in both tiles, or the label \"8 timed runs\" (DESIGN.md §4 `KPI`: sub line explains the value).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "unit test of the Usage KPI model: stopped chat/controller sessions are not failures; one ended-run count feeds both tiles (or the label says \"timed runs\")",
+   "e2e at 1280 and 390 (light and dark): usage KPI tiles agree with the runs list"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/E2-usage-ended-runs.png",
+    "usage-ended-runs-tiles"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/usage-light-d.png",
+    "usage-kpis-light-1280"
+   ]
+  ]
+ },
+ {
+  "title": "Repos: the workspace repo card offers a Remove (trash) button that the master always refuses",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "repos"
+  ],
+  "description": "Screen: shop-repos (empty master) — `/projects/shop/repos` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: The 'workspace' card (pills workspace, builtin) shows the red trash button 'Remove workspace'. The master answers 409 'the workspace repo cannot be removed (a project has exactly one)', so this is a dead destructive control. Add repo is likewise refused for role workspace ('a project has exactly one workspace repo').\n\n**Expected**: No Remove button on the workspace repo, or a disabled one with that reason as its tooltip (DESIGN §6: no dead or misleading controls).\n\n**Likely cause**: packages/web/src/pages/repos/ReposPage.tsx:275 (Remove is rendered for every role); master rule at packages/master/src/projects/repos.ts:344-345\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): the workspace repo card has no Remove button (or a disabled one with the reason)."
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/batch/empty-repos-light-d.png",
+    "repos-workspace-remove-button"
+   ]
+  ]
+ },
+ {
+  "title": "Containers: 'No containers … on any node right now' while the project's run is active and its only node is unreachable (and with no node at all)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "containers"
+  ],
+  "description": "Screen: shop-containers — `/projects/shop/containers` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: The header says 'Running: dev run running' and the Runs tab shows '1 live', yet the tab shows '0 running · 0 containers · 0 images (0 B) · 0 volumes' and the empty state 'No containers, images or volumes of this project on any node right now.' The only node (pi5-master) is unreachable and has sent no inventory, so its objects are just unknown. The API returns {containers:[],images:[],volumes:[]} and does not say that a node is missing. The empty-state body also repeats its title word for word.\n\n**Expected**: Nodes that are unreachable or have not reported should be named, e.g. 'pi5-master has not reported (offline) — its containers are unknown', and the empty state should not claim that nothing exists. DESIGN §6: 'Empty states say what will appear'.\n\n**Likely cause**: packages/master/src/nodes/service.ts:470-483 (projectInventory skips nodes without an inventory and does not flag them); packages/web/src/pages/containers/ContainersPanel.tsx:135-140\n\nSame screen on a fresh instance (run 01M8TA32): **Containers** `/projects/<slug>/containers`: title \"No containers, images or volumes\", body repeats \"No containers, images or volumes of this project on any node right now.\" With no node it should say a node is needed (Add node) and what creates containers (runs, environments) — DESIGN.md §6.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): with an unreachable node the Containers tab says the node cannot be asked (not \"none\"); with no node it says a node is needed (Add node)"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/batch/containers-run-light-d.png",
+    "containers-none-node-unreachable"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/empty-containers-light-d.png",
+    "containers-empty-instance"
+   ]
+  ]
+ },
+ {
+  "title": "Not-found states are inconsistent: node, task and run 404s, an unknown settings section or ?setting= key",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "web"
+  ],
+  "description": "Screens: not-found states, 1280 and 390, light and dark (UI audit VM-350):\n- Unknown node `/nodes/nope`: bare red \"Node not found.\" — no card, no link back (NodesPage.tsx ~:508).\n- Unknown task `/projects/shop/board?task=SHO-999`: drawer with red \"Task not found.\" (board/TaskDrawer.tsx ~:130).\n- Unknown run `/projects/shop/runs/<bad id>`: card titled \"Run not found\" whose body repeats \"Run not found.\" (runs/RunPage.tsx ~:54: title + errorMessage).\n- Unknown settings section `/settings?section=nope`: silently shows General while the URL keeps `nope`.\n- Good examples: unknown project and unknown route (card + link back).\n\nExpected: a 404 is an empty state (DESIGN.md §6: say what is there and offer the next action) — \"<Thing> not found\" card, one explanatory line, link back; red error text only for real failures. Unknown settings section: replace the URL with the resolved section.\n\n\nMore detail (run 01M8TB1F):\n- Screen: settings-advanced (unknown section) — `/settings/bogus-section` (UI audit VM-350). Seen at: 1280 light.\n  \n  **What is wrong**: /settings/bogus-section (and ?section=bogus) shows 'Settings / General' with General highlighted; the URL stays /settings/bogus-section, no 'not found' note. Project pages show a 'Project not found' card for an unknown slug.\n  \n  **Expected**: A not-found note (like the 'Page not found' card) or a redirect to /settings that fixes the URL.\n  \n  **Likely cause**: packages/web/src/pages/settings/GlobalSettings.tsx:121-122 (unknown raw → 'general')\n- **?setting=<unknown key> silently switches the page to Advanced and stays at the top, with no 'not found' notice** (1280 light, 1280 dark, 390 light, 390 dark): /projects/shop/settings?setting=no.such.key (or a renamed key such as runs.max_minutes) opens 'All 227 settings' at the top with nothing highlighted. Valid keys work: basic keys flash in place, advanced keys open Advanced and scroll to the row. Expected: A short note ('Setting no.such.key does not exist') and Basic/Advanced left unchanged, so stale links from History/Activity do not fail silently. Cause: packages/web/src/pages/settings/SettingsGroups.tsx:137-148 (targetHidden is true for any key missing from the index).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): unknown node, task, run, settings section and ?setting= key use the shared not-found card (or a notice) with a link back; the URL shows the section actually rendered"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/G5-node-not-found.png",
+    "node-not-found-bare-text"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/run-not-found-light-d.png",
+    "run-not-found-repeated"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/task-not-found-light-d.png",
+    "task-not-found-drawer"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/settings-bogus-light-d.png",
+    "settings-unknown-section-general"
+   ]
+  ]
+ },
+ {
+  "title": "Global controller without a session logs a failed request (404 GET /api/v1/controller) on every visit",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "controller"
+  ],
+  "description": "Screen: Global controller `/controller` before its first session (fresh instance), every viewport/theme.\n\nWhat is wrong: every visit logs a console error `404 /api/v1/controller`. Cause: pages/Pages.tsx ~:37 — `load` calls `getGlobalController` directly. Task 526 removed the same 404 for the project controller by checking the run list first (ProjectPage.tsx, ProjectControllerChat).\n\nExpected: no console error on a healthy page; same pre-check as the project controller.\n\nScreen: global-controller (empty master) — `/controller` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: On the empty master, report.json for global-controller lists console 'Failed to load resource: 404' and '404 GET http://127.0.0.1:3112/api/v1/controller'. The project controller avoids this by listing runs first (task 526).\n\n**Expected**: No failed request for the normal empty state, as on the project controller.\n\n**Likely cause**: packages/web/src/pages/Pages.tsx:37 (load calls getGlobalController directly; compare ProjectPage.tsx ProjectControllerChat load)\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) on an empty master: no console error or failed request on /controller before the first session"
+  ],
+  "shots": []
+ },
+ {
+  "title": "First self-test of a fresh install is labelled '(upgrade)'; '1 warnings'; outbox lag '— 0 events behind'; raw ISO times in Diagnostics",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M8",
+  "labels": [
+   "ui",
+   "diagnostics"
+  ],
+  "description": "Screens: Activity `/activity`, Dashboard recent activity, Settings › Diagnostics `/settings?section=diagnostics` on a fresh install.\n\nWhat is wrong:\n- The first self-test of a new instance is labelled an upgrade: \"self-test (upgrade): 0 failing, 1 warnings, 10 ok\" and Diagnostics \"Last self-test just now (after an upgrade, version 0.4.0)\" — nothing was upgraded. Cause: packages/master/src/doctor/service.ts ~:170 (no previous report → `'upgrade'`).\n- \"1 warnings\" — no singular (doctor/service.ts ~:121).\n- Diagnostics \"Event outbox lag — largest lag: — 0 events behind\" (doctor/checks.ts ~:414): dash plus zero.\n\nExpected: trigger `first` (or `start`) for the first run, shown as \"self-test (first start)\"; correct plurals; \"no lag\" when 0.\n\nAlso (run 01M8TB1F): **Diagnostics details show raw ISO timestamps and an empty 'largest lag: —'** (1280 light, 1280 dark, 390 light, 390 dark): 'TLS certificate: ca — valid until 2036-11-29T02:56:12.000Z', 'TLS certificate: server — valid until 2027-12-02T02:56:12.000Z' (raw ISO with milliseconds and Z); 'Event outbox lag — largest lag: — 0 events behind' (a dash where a name is expected when nothing lags). Same on the empty master. Expected: Human dates like the rest of the app ('valid until 2 Dec 2027', owner timezone) and 'no lag' when 0 events are behind. Cause: packages/master/src/doctor/checks.ts:341 (valid until ${c.not_after}) and :414 (largest lag: ${worst[0] || '—'} …).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "unit tests of the doctor trigger (first start) and the texts (plurals, no lag)",
+   "e2e at 1280 and 390 (light and dark): Activity and Diagnostics on an empty master show \"first start\", correct plurals and formatted times"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/G7-diagnostics-first-selftest.png",
+    "diagnostics-first-selftest-upgrade"
+   ]
+  ]
+ },
+ {
+  "title": "Project header on an empty project blames the scheduler and offers Run now although nothing can start",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "projects"
+  ],
+  "description": "Screen: project header on every tab of an empty project (`/projects/<slug>/…`, no tasks, no node, no account), 1280 and 390.\n\nWhat is wrong: the header says \"Waiting: the scheduler is off — runs start only manually\" next to a primary **Run now**; the project has no tasks, no node and no account, so Run now cannot start anything, and its menu offers Auto / Dev / Test / Merge without a hint.\n\nExpected: the reason names the first real blocker (no ready tasks → \"+ Task\"; no node → Add node; no account → Add account) and Run now is disabled with that reason when nothing can start (DESIGN.md §6: say what will appear and offer the one next action).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): an empty project shows the first real blocker (no tasks / node / account) and a disabled Run now with the reason; seeded projects unchanged"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/G11-empty-project-header.png",
+    "empty-project-header"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/empty-header-light-d.png",
+    "empty-project-header-light-1280"
+   ]
+  ]
+ },
+ {
+  "title": "Automations execution log: the failure reason is truncated with no tooltip ('…answe' hides 'answered 502')",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "automations"
+  ],
+  "description": "Screen: `/projects/shop/automations`, 1280 and 390. \"health check http://10.0.1.140:8080/healthz answe…\" hides the essential \"answered 502\"; other truncated spans on the page carry a `title`, this one does not (pages/automations/AutomationsPanel.tsx:302).\nExpected: full reason reachable (title + wrap on phones / expandable row).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): the full failure reason is visible (wrap / expand) or in a title"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/D2-automations.png",
+    "automations-log-reason-cut"
+   ]
+  ]
+ },
+ {
+  "title": "New task: submitting without a title shows the error at the bottom only; the Title field is not marked or focused",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "board"
+  ],
+  "description": "Screen: new-task-dialog — `/projects/shop/board?new=1` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: Clicking 'Create task' with an empty title adds a red 'The title is required.' above the buttons. The Title input stays unstyled (no aria-invalid, no red border) and focus stays on the button. On the phone (full-screen form) and at 800 px height the Title field is scrolled out of view.\n\n**Expected**: Field errors at the field: red border, aria-invalid and focus moved to Title (compare the OwnerCheckCard rule 'red border + alert when empty', DESIGN §4).\n\n**Likely cause**: packages/web/src/pages/board/TaskForm.tsx:290\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): submitting the New task form without a title marks Title invalid (red border, aria-invalid), focuses it and scrolls it into view."
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/batch/newtask-empty-light-d.png",
+    "new-task-empty-title-light-1280"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/newtask-empty-light-p.png",
+    "new-task-empty-title-light-390"
+   ]
+  ]
+ },
+ {
+  "title": "Slash menu: the reason a command is unavailable is cut off by the description ellipsis (only a hover title, nothing on phones)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "controller",
+   "chats"
+  ],
+  "description": "Screen: chat composer slash menu — `/projects/shop/chats/<chat id>` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: The dimmed '/fresh' row reads 'Fresh context: end the session after a summary; the next message starts a fresh one — a chat has…' at 1280 px and 'Fresh context: end the session after a summar…' at 390 px. The reason is appended after the description inside a truncating span, so it is never visible. It exists only as a title attribute, which touch devices do not show.\n\n**Expected**: DESIGN §4 Composer/SlashMenu: 'unavailable rows at 55 % with the reason after the description'. The reason should stay visible, e.g. replace the description or sit on a second line on phones.\n\n**Likely cause**: packages/web/src/ui/Composer.tsx:306-307\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): the slash menu shows why a command is unavailable as visible text (also on phones)."
+  ],
+  "shots": []
+ },
+ {
+  "title": "Add account method choices are <button role=\"listitem\">: not exposed as buttons",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "accounts",
+   "a11y"
+  ],
+  "description": "Screen: accounts (Add account dialog) — `/accounts` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: The five sign-in method tiles override the button role with role=listitem, so assistive tech (and getByRole('button')) does not see them as buttons; the dialog's buttons are only '×' and 'Cancel'.\n\n**Expected**: Native button role kept (wrap each in an <li> inside a <ul>, or use role=radiogroup/radio).\n\n**Likely cause**: packages/web/src/pages/AccountAdd.tsx:231-236\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): the Add account method choices are exposed as buttons (getByRole(\"button\")) inside a proper list."
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/batch/add-account-light-d.png",
+    "add-account-method-list"
+   ]
+  ]
+ },
+ {
+  "title": "Git providers: 'builtin' shows 5 projects although there are 4 — the hidden global-controller project is counted",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "git"
+  ],
+  "description": "Screen: settings-git — `/settings/git` (UI audit VM-350). Seen at: 1280 light, 1280 dark, 390 light, 390 dark.\n\n**What is wrong**: Seeded master: providers table 'builtin … Projects 5'; GET /api/v1/projects lists 4 (shop, sync-music, kvartyrna-bukhhalteriia, tcl-tv-cleanup); the DB also has the internal 'global-controller' project with git_provider=builtin, and the usage query counts every row of projects. Sidebar says 'All projects (4)'. (Empty master: 1, consistent there.)\n\n**Expected**: Count only the projects the owner can see (exclude the global controller's internal project) so numbers match the Projects page.\n\n**Likely cause**: packages/master/src/db/repositories/git-providers.ts:94-100 (usage() counts all projects rows)\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): Git providers counts only visible projects (4 in the seed)."
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/batch/git-providers-light-d.png",
+    "git-providers-builtin-5-projects"
+   ]
+  ]
+ },
+ {
+  "title": "Settings: small bugs — Tools 'Check for updates' disabled without a reason, Skills list a 300 px inner scroller on phones, MCP drawer disabled selects look editable and the drawer is not a dialog",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings"
+  ],
+  "description": "Screens: Settings › Tools `/settings?section=tools`, Skills `?section=skills` (390) and the MCP edit drawer `?section=mcp`, light and dark (UI audit VM-350).\n\n- [ ] Tools: \"Check for updates\" disabled with no reason (ToolsSettings.tsx:109) — add the reason (no ready node).\n- [ ] Phone Skills: list is a 300 px inner scroller with no cue (5 of 11 rows visible) (skills/SkillsPanel.tsx:139).\n- [ ] MCP edit drawer: disabled Scope/Install selects of built-ins render at full contrast in dark (look editable); the `<aside>` lacks `role=\"dialog\"`/`aria-modal`.\n\n(UI audit VM-350, run 01M8TA32; the section-strip item went to VM-353.)\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): Check for updates says why it is disabled; the Skills list is not an inner scroller on phones; disabled MCP drawer selects look disabled and the drawer has role=dialog/aria-modal"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/F3-skills-phone-scroller.png",
+    "skills-phone-inner-scroller"
+   ]
+  ]
+ },
+ {
+  "title": "Project header: cosmetics (every project tab)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "projects",
+   "polish"
+  ],
+  "description": "Screen: project header on every project tab `/projects/<slug>/*` (UI audit VM-350). Cosmetic checklist:\n\n- [ ] Scheduler line \"Running: dev run running\" (label + reason repeat the word); when idle \"Waiting: the scheduler is off — runs start only manually\" sits right under the global \"Scheduler is off — runs start only manually\" banner (same message twice). Cause: packages/web/src/ui/scheduler.tsx:82 + the master's reason text. Expected: one statement (\"Running: dev run\"), no repeat of the banner.\n- [ ] Long names (`/projects/kvartyrna-bukhhalteriia/*`, 1280): when the H1 wraps to two lines the rename/pin icons sit ~130–140 px right of the text end next to Pause. Cause: pages/ProjectPage.tsx:304-308 (wrapped h1 takes the full flex width). Expected: icons follow the name as for \"Shop\".\n- [ ] Workshop (`/projects/tcl-tv-cleanup`): green \"active\" pill next to grey \"dormant\" pill reads as a contradiction (ProjectPage.tsx:311-314). Expected: one state pill.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of Shop, the long-name project and the workshop: every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/Header-long-name-icons.png",
+    "project-header-long-name-icons"
+   ]
+  ]
+ },
+ {
+  "title": "Board and Milestones: cosmetics (toolbar, Lanes panel on phones, List, drawer, milestone cards, dialog buttons)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "board",
+   "polish"
+  ],
+  "description": "Screens: Board `/projects/<slug>/board` (Kanban, Lanes, List; drawer, Board settings popover) and Milestones `/projects/<slug>/milestones` (UI audit VM-350). Cosmetic checklist:\n\n- [ ] Phone (projects with three views — Kanban/Lanes/List): \"+ Task\" wraps alone onto its own row above the search (BoardPage.tsx:364-406); Shop keeps it on row 1. Expected: stable toolbar.\n- [ ] The \"All labels\" select is shown with no other option (no task has labels) (BoardPage.tsx:436); List view header \"MS\" is an unexplained abbreviation and shows \"—\" in every row (BoardPage.tsx:1152). Expected: hide/disable empty filters; header \"Milestone\".\n- [ ] Task drawer at 390: every field stacks label over value, 11 fields take ~520 px before the description (TaskDrawer.tsx:192-245); the drawer never shows the task's lane although card and list show \"LANE B\". Expected: compact two-column grid; lane as a field (DESIGN.md §4 `TaskDrawer` fields grid).\n- [ ] **Phone: the Lanes panel fills the whole first screen above every board view, so the Kanban starts below the fold** (390 light, 390 dark): At 390 px on sync-music, the LANES chip, the hint, 'Change max lanes…' / '+ Lane (limit reached)' and the two lane cards stack to about 470 CSS px (y≈313 to 782). The board toolbar only starts at y≈796 CSS px, right at the bottom of the 844 px viewport, and the first card at y≈1060. This happens in Kanban, List and Lanes alike. The full-page shot is 3304 device px tall where shop's is 1688. Expected: Board fills the rest of the page; phone keeps the screen height for its columns (task VM-73, DESIGN §5 Board/Phone). On phones the lane cards could collapse into a one-line summary, or show only in the Lanes view. Cause: packages/web/src/pages/board/BoardPage.tsx:209-216 (LanesPanel rendered above every view).\n- [ ] **Lanes view with no matching task shows a blank grid with no 'No task matches' message** (1280 light, 1280 dark, 390 light, 390 dark): With a search that matches nothing ('0 of 6'), the List view shows 'No task matches · Try other filters' and Kanban shows 'Empty' per column. The Lanes view shows only empty lane rows with no text. Expected: The same empty state as the List view (EmptyState 'No task matches'). Cause: packages/web/src/pages/board/BoardPage.tsx:252-260 (lanes branch has no shown.length === 0 case).\n- [ ] **Phone: Board settings popover shows keyboard-only hints (Alt+←/→, Alt+↑) on a touch screen** (390 light, 390 dark): On a 390 px touch device the Board popover ends with 'Move a focused card with Alt+←/→ (next column) and Alt+↑ (backlog → ready), or with its ⋮ menu.' It names no touch gesture (long-press drag, switcher tabs as drop targets). Expected: On phones, hint at the touch moves from DESIGN §5 Board 'Moving cards' (long-press 350 ms, drop on switcher tabs, ⋮ menu) instead of the keyboard shortcuts. Cause: packages/web/src/pages/board/BoardPage.tsx (BoardSettings hint text, ~line 540).\n- [ ] **Milestone cards: progress bars end at different x positions depending on the width of the 'n/m pct' label** (1280 light, 1280 dark, 390 light, 390 dark): On a throwaway copy with 3 milestones, the M0 bar ('0/0 0%') and the M2 bar ('0/1 0%') end at x≈1171, but the M1 bar ('12/14 86%') ends at x≈1150. The bars in the stacked cards do not line up. Expected: Aligned bars: a fixed-width, right-aligned tabular label (mono) after a bar of equal width (DESIGN §4 MilestoneCard / SegmentedProgress). Cause: packages/web/src/pages/milestones/MilestonesPage.tsx (card progress row: flex-1 bar + auto-width label).\n- [ ] **Dialog Cancel buttons differ: New milestone uses a grey filled Cancel, New task an outlined transparent one** (1280 light, 1280 dark): 'New milestone' footer: Cancel on s2 fill next to the orange 'Create milestone'. 'New task' footer: Cancel with border only and no fill. Same role, two looks. Expected: One secondary Button style for dialog Cancel (DESIGN §4 Button / Dialog). Cause: packages/web/src/pages/board/TaskForm.tsx:304 (hand-rolled class instead of the shared secondary Button).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of the board views, drawer, Board settings and Milestones (+ New milestone / New task dialogs): every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/Board-phone-toolbar.png",
+    "board-phone-toolbar"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/milestones-light-d.png",
+    "milestones-light-1280"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/milestones-dark-p.png",
+    "milestones-dark-390"
+   ]
+  ]
+ },
+ {
+  "title": "Controller, Chats, workshop chat and Workbench files/repos: cosmetics",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "controller",
+   "chats",
+   "polish"
+  ],
+  "description": "Screens: project/global Controller, Chats (list, New chat dialog), workshop Chat tab `/projects/tcl-tv-cleanup/chats`, Repos and Workbench Files (UI audit VM-350). Cosmetic checklist:\n\n- [ ] \"turn finished 02:44\" uses HH:mm while message lines use HH:mm:ss (transcript/Transcript.tsx:619 `clock()`); DESIGN.md §4 `TranscriptMessage`: HH:mm:ss.\n- [ ] `/projects/shop/chats` → New chat, 1280 and 390: \"Model\" is a custom combobox (s2 fill, mono, small chevron), \"Effort\" and \"Node\" are native selects (s1, sans, native chevron) (pages/chats/ChatsPage.tsx:266-288). Expected: one control style per dialog (DESIGN.md §2 inputs on s1).\n- [ ] **Chats** `/projects/<slug>/chats` with no chat: the dashed \"Pick a chat or start a new one\" box sits inside the Card with ~40 px above and 0 px below, its bottom dashes touching the card border (double frame). Cause: pages/chats/ChatsPage.tsx ~:141 (`EmptyState` with `mt-10` inside `<Card>`). Expected: centred with equal padding, or no card around it.\n- [ ] **Workshop Chat tab lacks the mockup's right column (runbooks, attached repos, chat summaries) and the Terminal tab; the tab order mixes in product tabs** (1280 light, 1280 dark): The Chat tab is the plain Chats page (list + 'Pick a chat or start a new one' placeholder) under the 'Where we left off' strip. There is no right column with RunbookCards, attached repos with fetch state and memory chat summaries, and no composer to start chatting directly. The tabs are Chat · Files · Runbooks · Memory · Controller · Board · Runs · Repos · Automations · Containers · Settings, with no Terminal tab. Expected: DESIGN 'Workshop page' (§ Fourth batch) / Workshop.dc.html: tabs Chat (default) · Files · Runbooks · Memory · Terminal · Settings; SummaryStrip above the chat; right column with RunbookCards (Run now, schedule/trigger, ask|auto, last run), attached repos with fetch state and memory · chat summaries. Either build it or record the deviation in DESIGN/CONFORMANCE (CONFORMANCE row 51 still says 'missing'). Cause: packages/web/src/pages/ProjectPage.tsx:62-75 (WORKSHOP_ORDER), :238-241.\n- [ ] **Controller before its first message: no model chip in the composer; on phones the only explanatory line is truncated and the CLI hint wraps inside '-p'** (1280 light, 1280 dark, 390 light, 390 dark): With no session the composer has only the paperclip/image icons and Send. The model · effort chip is missing, so the owner cannot see which model the first message will use (with a session it shows 'claude-sonnet-5-5 · medium'). At 390 px the status bar reads 'controller:sync-mu…  Your first message starts the ses…'. The intro's inline code wraps as 'vibem controller say \"…\" -' / 'p sync-music'. Expected: DESIGN §4 Composer: 'right — the model · effort chip' (the project's effective controller model before a session). The status line should wrap or drop the scope on phones, and inline code should not break inside a flag (white-space:nowrap on short code spans). Cause: packages/web/src/pages/controller/ControllerChat.tsx:612-622 (chip only when run exists), :88.\n- [ ] **RepoCard remote URL breaks mid-word ('…upstream-docs.gi' / 't', '…organisatio' / 'n-name')** (1280 light, 1280 dark, 390 light, 390 dark): Remote values use break-all, so 'https://gitea.example.com/docs/upstream-docs.git' wraps as '…upstream-docs.gi' + 't' even though the card has room to break at a '/'. Expected: Break at '/' boundaries (overflow-wrap:anywhere on segments, or <wbr> after '/'), or a single line with ellipsis + title/copy. Cause: packages/web/src/pages/repos/ReposPage.tsx:284 (break-all).\n- [ ] **Code viewer header shows the raw MIME type ('6.3 KB · text/x-typescript'), no line count and no 'modified' pill for an M file; the repo select clips the name with no ellipsis** (1280 light, 1280 dark, 390 light, 390 dark): Opening the M-flagged pay.ts shows '6.3 KB · text/x-typescript' with Path/Download buttons; there is no language name, no line count and no modified pill. The repo select shows 'shop-frontend-storefront-web-' hard-cut, and on phones it takes only about 60 % of the width. Checked with route-mocked file APIs because the seeded node is offline. Expected: DESIGN §4 CodeViewer: 'header (path, modified pill, language · lines · size, Open in chat, Download)'; WbFiles.dc.html. Cause: packages/web/src/pages/workbench/FileViewer.tsx:133.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of the controller (before and after the first message), Chats (empty, list, New chat), workshop Chat, Repos and a file in Files: every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/ControllerCosmetics-phone.png",
+    "controller-phone"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/ChatsDialog-new-chat.png",
+    "new-chat-dialog-fields"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/Gpolish-chats-empty-box.png",
+    "chats-empty-box"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/workshop-chat-light-d.png",
+    "workshop-chat-tab"
+   ]
+  ]
+ },
+ {
+  "title": "Automations tab (rules, schedules, environments): cosmetics",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "automations",
+   "polish"
+  ],
+  "description": "Screen: Project › Automations `/projects/<slug>/automations` and its dialogs (UI audit VM-350). Cosmetic checklist:\n\n- [ ] Four orange primary buttons in one view (\"+ Rule\", \"+ Schedule\", \"Deploy\", disabled \"Request deploy\") while \"+ Environment\" is secondary (AutomationsPanel.tsx:80, SchedulesSection.tsx:139 vs EnvironmentsSection.tsx:130). DESIGN.md §4 `Button`: one primary per view; the add actions share one style.\n- [ ] Dialog inputs differ: New rule / schedule / environment use filled `bg-bg` 40 px inputs, Add a repository `bg-s1` 36 px (INPUT constants in AutomationsPanel.tsx:357, SchedulesSection.tsx:285, EnvironmentsSection.tsx:393, also workshop/RunbooksPage.tsx:38, NewWorkshop.tsx:65). DESIGN.md §2: inputs on `--s1`, control height 32; one shared input class.\n- [ ] Phone: rule/schedule names truncated (\"Redeploy dev after a s…\", \"Щомісячне зняття …\") because switch + \"on\" + 2–3 44 px buttons share the title row (AutomationsPanel.tsx:175). Expected: actions on their own row on phones.\n- [ ] Environments empty state: inline code `docker compose up -d --build` breaks across lines (\"up\" / \"-d --build\"); keep commands unbroken.\n- [ ] **Environment dialog: the 'Ask for approval before each deploy' checkbox is browser-default blue instead of the accent** (1280 light, 1280 dark, 390 light, 390 dark): Edit prod shows a checked blue (#0075FF-style) native checkbox. Other checkboxes (Skills enabled-for, Notifications, Task form) use accent-[var(--ac)] orange. Expected: Accent-coloured checkbox like the rest of the app (DESIGN §2: --ac is the primary/selection colour). Cause: packages/web/src/pages/environments/EnvironmentsSection.tsx:533 (className='size-4' without accent-[var(--ac)]).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of project-automations and the rule/schedule/environment dialogs: every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/D2-automations.png",
+    "automations-tab"
+   ]
+  ]
+ },
+ {
+  "title": "Project Settings: cosmetics (MCP context, danger zone, setting rows, secrets, delete dialog, search placeholder)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "polish"
+  ],
+  "description": "Screen: Project › Settings `/projects/<slug>/settings?section=…` (UI audit VM-350). Cosmetic checklist:\n\n- [ ] Danger zone (phone): the \"Turn off after\" hint is squeezed into a ~100 px column beside the select, 9 lines tall (ui/DangerSwitches.tsx:131 `flex-1 min-w-0` without a basis). Expected: hint wraps below the select at full width.\n- [ ] The \"dangerous\" pill wraps to its own line under \"Network (merge runs)\" / \"Network (research runs)\" but sits inline for dev/test → uneven rows (ui/SettingField.tsx:1398-1401).\n- [ ] Phone: the settings search placeholder embeds the full project name and is cut mid-word without ellipsis (\"Search settings of Квартирна бухгалтерія — об\") (ui/SettingsSearch.tsx:32). Expected: short placeholder (\"Search settings\").\n- [ ] Full machine access card: the \"Settings\" link is orange (pages/settings/FullAccessCard.tsx:90 `text-ac`); links are `--blue` (DESIGN.md §2).\n- [ ] Delete project dialog copy: \"9 memory\" → \"9 memory entries\".\n- [ ] **MCP 'Context per session' shows a green '~0' for dev/test although both servers are unchecked (cost unknown)** (1280 light, 1280 dark, 390 light, 390 dark): dev has context7 and gitea switched on, test has playwright and gitea, yet the footer reads '~0' in the 'cheap' colour with '2 unchecked' below it. The empty master shows the same. '~0' reads as 'free', but the real figure is unknown until Refresh costs runs. Expected: When every enabled server is unchecked, show '?' or 'unknown' (or '≥ 0') instead of a toned '~0'. Only colour a total when it is known (DESIGN §5 MCP: per-server context cost). Cause: packages/web/src/pages/mcp/ProjectMcp.tsx:121-135 (schema_tokens summed over checked servers only, toned by tokenTone).\n- [ ] **Settings search results say 'Advanced · Advanced' for keys of the Advanced group** (1280 light, 1280 dark, 390 light, 390 dark): Typing 'budget' lists 'Dynamic context budget  Advanced · Advanced', 'Repo map budget  Advanced · Advanced', 'Code search budget  Advanced · Advanced': the group name 'Advanced' plus the ' · Advanced' tier suffix. Expected: Show the tier suffix only when the group is not itself 'Advanced' (e.g. 'Advanced' once). Cause: packages/web/src/ui/SettingsSearch.tsx:66-67.\n- [ ] **Add secret: an invalid name only greys out 'Save secret'; the rule hint stays grey and no error says why** (1280 light, 1280 dark, 390 light, 390 dark): With name 'my secret with spaces!' and a value typed in, Save secret stays disabled while the hint 'Letters, digits and _; not starting with a digit.' stays tx3 grey. Nothing turns red or names the problem. The Rule and Schedule dialogs do state their problem ('Give the rule a name.'). Expected: Mark the field and the hint red (or show 'Not a valid name: …') once the name is invalid, like the other dialogs. Cause: packages/web/src/pages/settings/VaultSettings.tsx:365-492 (SecretDialog).\n- [ ] **Delete project dialog: '1 run still live — stop them' (wrong number) and the red note is indented 16 px past the rest of the dialog** (1280 light, 1280 dark, 390 light, 390 dark): With one live run the note reads '1 run still live — stop them before deleting.', and it starts at x≈243 while every other line starts at x≈227 (the Note keeps its card padding inside the dialog). Expected: 'stop it' for one run, and the note aligned with the dialog text. Cause: packages/web/src/pages/settings/DeleteProject.tsx:145-147.\n- [ ] **Danger zone card: the warning is regular weight and the red tint is barely visible (4 %), while the mockup has a bold warning and a 7 % tint** (1280 light, 1280 dark, 390 light, 390 dark): 'Dangerous: a prompt-injected or misbehaving agent could …' is 13 px regular red, and the card background is almost the same as a normal card in both themes. Expected: DESIGN 'Danger zone switches': 'card with --red border/tint … warning text in bold red'. Mockup Security.dc.html:76-78 uses a color-mix 7 % tint and font-weight 700. Cause: packages/web/src/ui/DangerSwitches.tsx:17 (4 % tint), :25 (no font-bold).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of every project settings section: every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/ProjectSettings-danger-phone.png",
+    "project-settings-danger-phone"
+   ]
+  ]
+ },
+ {
+  "title": "Memory: cosmetics (orange decision tag, phone chip row)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "memory",
+   "polish"
+  ],
+  "description": "Screen: Project › Memory `/projects/<slug>/memory` (UI audit VM-350). Cosmetic checklist:\n\n- [ ] Kind tag \"decision\" is orange-tinted (pages/memory/MemoryPage.tsx:58 `decision: 'ac'`); DESIGN.md §1 reserves orange for the primary action, active tab and owner counters.\n- [ ] Phone: the kind chip row scrolls sideways, \"Notes\" sits entirely off-screen with no overflow cue while \"Superseded\" wraps to the next line. Expected: chips wrap (or a scroll fade).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of project-memory: every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/Memory-decision-pill.png",
+    "memory-decision-pill"
+   ]
+  ]
+ },
+ {
+  "title": "Workshop Runbooks: cards stretch to the tallest, schedule policy shown for on-demand runbooks",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "workshop",
+   "polish"
+  ],
+  "description": "Screen: `/projects/tcl-tv-cleanup/runbooks` (UI audit VM-350).\n\n- [ ] `/projects/tcl-tv-cleanup/runbooks`, 1280: \"Firmware check\" is stretched to the height of \"Re-apply debloat\" (~100 px empty) and offers \"When scheduled: ask first | auto\" although it runs \"on demand only\" (workshop/RunbooksPage.tsx:79 grid, :214-224). Expected: cards size to content (`items-start`); policy switch only with a schedule (DESIGN.md §4 `RunbookCard`).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of workshop-runbooks: cards size to content; the policy switch only with a schedule"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/Runbooks-cards.png",
+    "runbook-cards"
+   ]
+  ]
+ },
+ {
+  "title": "Global Settings sections: cosmetics (All keys, Automations, Skills, Notifications, Diagnostics, Packages, Prompt builder, MCP, Preview DNS, General, Git, Security, Registry, Tools)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "polish"
+  ],
+  "description": "Screens: global Settings `/settings?section=…` (UI audit VM-350). Cosmetic checklist:\n\n- [ ] All keys: mono keys truncated in a narrow column while half the row is empty (`modes.test.min_minutes_for_new_ta…`; three keys all read `notifications.allow_approvals_cha…`); help \"?\" wraps alone to its own line; model-policy rules editor cramped (`when` JSON ellipsized, effort select on its own row); custom model picker beside native selects.\n- [ ] Automations: two primary buttons (\"+ Rule\", \"+ Schedule\"); RuleCard clauses drawn three ways (WHEN filled pill, IF outlined chip, THEN plain text) with grey keywords — DESIGN.md §4 `RuleCard`: bordered chips, keyword in orange micro caps.\n- [ ] Skills: two orange buttons (\"New skill\", \"Override globally\"); Custom/Overrides empty state is a small dashed card with the right pane gone.\n- [ ] Notifications: Telegram \"Chat id\" input ~23 px higher than \"Bot token\" in the same row.\n- [ ] Diagnostics: raw ISO \"valid until 2036-11-29T02:38:59.000Z\"; \"Account claude-max: ok, logged in on 0 nodes\" reads like a problem (doctor/checks.ts:382).\n- [ ] Packages: \"Agents asking for more: [catalog]\" shows a raw enum (packages/PackagesPanel.tsx:102); nixpkgs revision shown twice.\n- [ ] Prompt builder: \"runtime\" marker is a bare 10 px word, DESIGN.md §4 `PromptOption` asks for an \"enforced by runtime\" grey pill (PromptBuilder.tsx:412-415); merge label \"Ask the owner about conflicts\" wraps to 3 lines.\n- [ ] MCP copy \"Servers runs and controllers can use.\" (mcp/McpSettings.tsx:68) reads as a grammar error.\n- [ ] Preview DNS: \"now: 172-25-0-3.sslip.io (default)\" in sans; hostnames mono (PreviewDnsSettings.tsx:79).\n- [ ] General / Limits: \"dangerous\" pill inline for Network (dev/test) but wrapped under the label for merge/research; Effort native select beside the custom Model combobox; Advanced keys cut (\"model_policy.providers.claude.mod…\") with ~120 px free (label column fixed 240 px); pill text \"owner only\" (Security) vs \"owner-only\" (Git, Registry); \"Start runs automatically\" hint repeats \"now off — the scheduler is off — runs start only manually\".\n- [ ] Git: providers table — Kind \"None (remotes only)\" wraps to 3 lines, builtin pills to 2, while the URL column has ~250 px free.\n- [ ] Orange text links on General: \"manage accounts →\" (Account order card), footer \"Activity\" and \"History & undo\" (GeneralSettings.tsx:120, 124, 148) — links are `--blue` (DESIGN.md §2); same on Nodes \"Open\" (see Nodes block).\n- [ ] **DangerBanner is a pale red tint with an outlined red 'Turn off', not the solid red bar with white text and white button** (1280 light, 1280 dark, 390 light, 390 dark): With 'Controllers may approve gated actions' on (throwaway master): banner background is a light/dark red tint, title in tx, time in tx2, button outlined red. Time format also differs from the card: banner '1 h 00 min left', card 'on · 1 h 0 min left'. Expected: DESIGN §4 DangerBanner: 'global full-width --red bar … white \"Turn off now\"'; § Danger zone switches: '--red bar (white text, remaining time, white \"Turn off now\" button)'. One time format. Cause: packages/web/src/shell/Shell.tsx:488-505 (tinted banner, outlined button).\n- [ ] **Phone Danger zone: the 'Turn off after' hint is squeezed into a ~100 px third column (8 lines)** (390 light, 390 dark): Footer row 'Turn off after [1 hour ▾]' keeps the hint 'Turning a switch on asks for your password · every change is audited · a red banner shows on every page while one is on.' beside the select, so it wraps into a narrow column of 8 lines while the select floats mid-row. Expected: Hint below the select on narrow screens (flex-wrap with basis-full). Cause: packages/web/src/ui/DangerSwitches.tsx:115-131 (min-w-0 flex-1 span in the same row).\n- [ ] **Active sessions: 'this device' row is not pinned first and is shorter than the others** (1280 light, 1280 dark): Light: 'this device' is the first row, dark: second (sessions with the same 'just now' sort arbitrarily). Its row is 37 px high (no Sign out button) vs 49 px for the others. Expected: Current session always first; equal row heights (reserve the button column). DESIGN Security: sessions table with 'this device' pill. Cause: packages/web/src/pages/settings/SecuritySettings.tsx:214-235.\n- [ ] **Tools footnote points to 'tools.exclude (All keys)' — the All keys section no longer exists** (1280 light, 1280 dark, 390 light, 390 dark): Footer of 'Installed on nodes': 'exclusions per node: tools.exclude (All keys).' All keys was folded into General › Advanced (task 548) and is not in the sub-nav. Expected: '(General › Advanced)' as a link to /settings?setting=tools.exclude (DESIGN Fourth batch, task 548: All keys is gone from the sub-nav). Cause: packages/web/src/pages/settings/ToolsSettings.tsx:260.\n- [ ] **Preview DNS shows roadmap jargon '(M9)' in the UI** (1280 light, 1280 dark, 390 light, 390 dark): 'TLS: previews are plain HTTP until public HTTPS is set up (M9).' Expected: No milestone codes in the UI (task 430: 'no roadmap jargon in the UI', see LATER comment in GlobalSettings.tsx:100); e.g. '… until public HTTPS is set up (coming later).' Cause: packages/web/src/pages/settings/PreviewDnsSettings.tsx:150.\n- [ ] **Registry page repeats the same 'address of the built-in registry is unknown' error three times** (1280 light, 1280 dark, 390 light, 390 dark): The red Address line, the 'Usage and cleanup' card and the 'Node images' card each spell out 'the address of the built-in registry is unknown: set registry.url to https://<master host>:<port>' (cards prefix 'No usable registry:'). The note text (13 px) is also larger than the card description above it (12 px) in Node images. Expected: One error at the Address row; the two cards say briefly 'needs a usable registry (see above)'. Same body size within a card. Cause: packages/web/src/pages/settings/RegistryUsageCard.tsx:156, packages/web/src/pages/settings/NodeImagesCard.tsx:182/192.\n- [ ] **Registry kind switch: the 'Registry token' row does not follow the setting-row layout and differs between gitea and external** (1280 light, 390 dark): Kind gitea: label 'Token with package read/write' above the Paste value / Use existing secret segmented; kind external: label 'Password or token' inline left of it. The row has no help icon, no DEFAULT/GLOBAL badge and its control starts at the card's left edge while every other row has label | control | badge columns. 'Registry: Gitea provider' is a free text field ('default provider') instead of a pick list of the configured providers. Expected: Same SettingField layout as the rows above (DESIGN §4 ConfigTable/SettingField, task 547) and the same label placement for both kinds; provider as a select of /git/providers. Cause: packages/web/src/pages/settings/RegistrySettings.tsx.\n- [ ] **Two primary (orange) buttons in one view: '+ Rule' and '+ Schedule'; Git has '+ Provider' and 'Test connection'** (1280 light, 1280 dark, 390 light, 390 dark): Automations: '+ Rule' and '+ Schedule' both filled accent. Git: '+ Provider' (header) and 'Test connection' (Test a remote) both accent-filled (the latter disabled pale orange). Expected: One primary per view (DESIGN §4 Button: 'primary (orange, one per view)'); the second action secondary.\n- [ ] **MCP drawer inputs use the page background (--bg), so placeholders 'linear', 'npx', '1.2.3' read like filled values** (1280 light, 390 dark): New MCP server drawer: every input/textarea is filled with --bg (#F5F6F8 light) and the placeholders in tx3 look like entered text ('Name: linear', 'Command: npx'). The Add secret / Create token dialogs use white (--s1) inputs. Prompt builder selects/textareas and the danger password field use bg-bg too. Expected: Inputs on --s1 with a 1 px --bd border (DESIGN §2 tokens: --s1 'cards, sidebar, drawer, inputs'), consistently across dialogs and drawers. Cause: packages/web/src/pages/mcp/McpDrawer.tsx:38-40; packages/web/src/pages/prompts/PromptBuilder.tsx:38,393,446; packages/web/src/ui/DangerSwitches.tsx:217.\n- [ ] **Setting help: 'Related' keys are plain text, not links** (1280 light, 1280 dark): Help of Model (dev runs): 'Related modes.dev.effort model_policy.rules' rendered as mono text; no way to jump to them. Expected: Each related key links to ?setting=<key> (the page already supports scrolling and flashing a key, task 550).\n- [ ] **Prompt builder preview blocks have no provenance colour edge; hard-wrapped prompt text renders ragged** (1280 light, 1280 dark, 390 light, 390 dark): Preview blocks ('title 5', 'protocol 967', 'dev.steps 466') are plain bordered boxes; the source lines are hard-wrapped at ~110 chars with indented continuations, so in the 360-560 px column every sentence breaks twice ('…project's repos' / 'checked out on…', '  `vibem next` …'). Expected: DESIGN §4 PromptBlock: mono text with a 3 px left border in the provenance colour, header '## name · layer · tokens'; reflow soft-wrapped lines in the preview (or keep the source unwrapped). Cause: packages/web/src/pages/prompts/PromptBuilder.tsx:224-239.\n- [ ] **Phone: settings sections are one 1500 px swipe strip of 18 entries; the 'General 1' count is unexplained** (390 light, 390 dark): At 390 px the sub-nav becomes a single horizontal row (scrollWidth 1522 px in 366 px) of 17 sections plus 'History & undo' styled as one of them; only 5 entries are visible, the rest are found by swiping (fade cue only). 'General' carries a bare '1' (global override count, explained only by a title tooltip that touch users never see). Expected: A section picker that shows all sections on a phone (e.g. a select or a 2-column grid / list page) and a labelled count ('1 override') or none. DESIGN §4 SettingsSubNav. Cause: packages/web/src/pages/settings/GlobalSettings.tsx:162-175.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of each settings section (with a danger switch on for Security): every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/SettingsCosmetics-automations.png",
+    "settings-automations"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/security-light-d.png",
+    "settings-security-banner"
+   ]
+  ]
+ },
+ {
+  "title": "Nodes, node page and Add node dialog: cosmetics",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M7",
+  "labels": [
+   "ui",
+   "nodes",
+   "polish"
+  ],
+  "description": "Screens: Nodes `/nodes`, node page `/nodes/<id>/<tab>`, Add node dialog (UI audit VM-350; check against VM-363 before fixing the Settings tab). Cosmetic checklist:\n\n- [ ] \"Open\" link on \"Machines being added\" rows is orange (pages/provisions/ProvisionPages.tsx:245); links are `--blue`.\n- [ ] At 1920 px the \"Machines being added\" rows put ~550 px between the name and the pills/actions.\n- [ ] Add node dialog: \"Before you start\" bullets are \"☐\" glyphs that look like checkboxes but cannot be ticked; the dialog jumps when switching Autonomous ↔ Manual (title y 211 → 263 at 1280); \"Details: docs/INSTALL-NODE.md\" path in Inter (mono per DESIGN.md §6) (provisions/AddNodeDialog.tsx:179).\n- [ ] **Resource meters: CPU/RAM/Temp bars have different lengths in one card** (1280 light, 1280 dark, 390 light, 390 dark, 1920 light): Each ResourceMeter is its own 3-column grid with an 'auto' value column, so the track ends where the value text starts: on the node Overview Live card (1920 px) CPU ends at x≈1296, RAM at ≈1232 ('4.5/8 GB'), Temp at ≈1260; same on the phone Nodes card and node overview. Expected: Bars of one card share one track length (fixed value column or a shared grid), DESIGN §4 ResourceMeter. Cause: packages/web/src/ui/kit.tsx:203 (grid-cols-[44px_1fr_auto] per row).\n- [ ] **Node › System: Docker section is a bare heading plus a small centred dashed box under the System card** (1280 light, 1280 dark, 390 light, 390 dark, 1920 light): 'Docker' is a page-level H2 outside any card, followed by '0 running · 0 containers…' and a ~390 px dashed 'No containers, images or volumes' box centred in the left column — unlike every other block on the tab (cards with headers). Expected: A Docker card like the System / Node image cards (header + count line + empty text), DESIGN §5 Containers 'Node page gets the same in a Docker section'. Cause: packages/web/src/pages/NodesPage.tsx:560-563.\n- [ ] **Node › System › Disks: long mount path hides its filesystem; TB-sized disks shown as '2050.8 GB free of 3710.9 GB'** (1280 light, 1280 dark, 390 light, 390 dark): '/mnt/very/long/mount/point/for/the/backup/disk/of/th…' — the fs type (btrfs) is inside the truncated span and lost (tooltip shows only the path); sizes mix precision ('293 GB free of 468.8 GB') and never switch to TB. Expected: fs type kept visible (truncate only the path), consistent units (3.6 TB). Cause: packages/web/src/pages/NodeSystemCard.tsx:12 (gb()) and :95-96.\n- [ ] **Node header on the phone: Diagnose / Remove buttons split the facts line** (390 light, 390 dark): Order is name + pencil + pill, chips (arm64 · 4 cores · 7.9 GB), then the two buttons, then 'NVIDIA GeForce RTX 4060 Ti · 16 GB', runtimes, vibem, heartbeat — the facts are cut in two by the action row. Expected: Facts together under the name, actions after them (DESIGN §5 Node detail NodeHeader: facts line, then actions). Cause: packages/web/src/pages/NodesPage.tsx:848-863 (actions div inside the first flex-wrap row, max-md:w-full).\n- [ ] **Node overview on the phone: stat tile sub lines truncated, package versions break mid-token** (390 light, 390 dark): Health tile 'no heartbeat since 11 mi…', Updates tile '1 security · reboot requir…'; Pending updates 'docker-ce 5:28.5.2-1~deb' / 'ian.12~bookworm' broken inside the version. Expected: Sub lines wrap (2 lines) in the 2-column tile grid; versions wrap at '→' or stack from/to.\n- [ ] **Node self-test shows a raw ISO timestamp: 'pi5-master is offline (last heartbeat 2026-12-02T03:11:07.327Z)'** (1280 light, 1280 dark): The failing Node connection check prints the raw heartbeat ISO string; the rest of the page says 'heartbeat 2 min ago'. Expected: Relative/local time ('last heartbeat 2 min ago' or '03:11') like the header and banner. Cause: packages/master/src/doctor/checks.ts:264.\n- [ ] **Node state named three ways and RAM shown two ways on one page** (1280 light, 1280 dark, 390 light, 390 dark): Same node: pill/banner 'unreachable', Health tile 'offline', Node image card 'The node is offline', self-test 'is offline', Machines being added 'offline'; header chip '7.9 GB' vs Live/Nodes list '4.5/8 GB'. Expected: One word per state (the StatusPill's 'unreachable') and one RAM rounding (7.9 GB) across the node pages. Cause: packages/web/src/pages/NodesPage.tsx (OverviewTab Health tile), NodeImageCard.tsx.\n- [ ] **GPU is 'NVIDIA GeForce RTX 4060 Ti' in the list but 'Device: NVIDIA 0x2786 (nvidia)' in its Edit dialog** (1280 light): Devices list title uses the GPU model; the Edit dialog title and Label placeholder use the raw PCI name 'NVIDIA 0x2786 (nvidia)'. Expected: Same display name in list and dialog.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) (+1920) of nodes, every node tab and the Add node dialog: every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/Nodes-add-node-dialog.png",
+    "add-node-dialog"
+   ]
+  ]
+ },
+ {
+  "title": "Jobs: cosmetics (light log panel, phone cards, table headers, progress text)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M8",
+  "labels": [
+   "ui",
+   "jobs",
+   "polish"
+  ],
+  "description": "Screen: Jobs `/jobs` and the job drawer (UI audit VM-350). Cosmetic checklist:\n\n- [ ] Light theme: the job drawer Log panel is a light box (`bg-bg`, tx2) without the orange latest-line cursor — DESIGN.md §2 terminal surface (\"terminals and log viewers stay dark in both themes\") and §4 `LogViewer` (JobsPage.tsx:337); the red error line of a failed job is indented 16 px relative to the drawer.\n- [ ] Column headers uppercase (JOB, SCOPE, STATUS…) while Nodes, Accounts, Usage, About tables use sentence case.\n- [ ] 1280: Progress text cut (\"installing playwri…\") while Attempts has spare room.\n- [ ] Phone cards have no Logs / Cancel / Retry and no time — DESIGN.md §5 Jobs phone (`JobsPhone`): running card expanded with Logs/Cancel, failed card with Logs/Retry.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) of jobs and the drawer (running and failed job): every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/Jobs-drawer-light.png",
+    "jobs-drawer-light-log"
+   ]
+  ]
+ },
+ {
+  "title": "Usage and Accounts: cosmetics (expensive runs columns, chart labels, mono ids, project select, limit cells, secret names)",
+  "type": "bug",
+  "priority": 3,
+  "milestone": "M8",
+  "labels": [
+   "ui",
+   "usage",
+   "accounts",
+   "polish"
+  ],
+  "description": "Screens: Usage `/usage` and Accounts `/accounts` (UI audit VM-350). Cosmetic checklist:\n\n- [ ] Usage \"Most expensive runs\": duration/tokens/cost/status not in fixed columns — \"$1.80\", \"$1.28\", \"$0.12\" at different x depending on the status pill (UsagePage.tsx:529-534); at 1920 the run label and its numbers are ~750 px apart; Breakdown table ~800 px gap between name and Runs.\n- [ ] Usage 24 h chart: start and end labels both \"02:00\" with no day.\n- [ ] Usage: task keys (\"SHO-1\") and Breakdown › Models names in Inter while model names in \"Most expensive runs\" are mono (DESIGN.md §6 ids mono).\n- [ ] Accounts 1280: secret name cut \"CLAUDE_SETUP_TOK…\" while Projects has room; in \"Logins per node\" the secret name is Inter instead of mono.\n- [ ] Shop Board at 1920: the tab-bar divider runs 24 px past the content edge on both sides.\n- [ ] **Usage project select stretches to the longest project name** (1280 light, 1280 dark, 1920 light): With the long Cyrillic project the 'All projects' select is ~440 px wide at 1280 (half the row); on the empty master it is ~100 px — the control width depends on data. Expected: Fixed/max width select (e.g. 240 px) with truncated options, DESIGN §5 Usage (chips and a project select in one row).\n- [ ] **Accounts limit cells wrap into ragged three-line text with a dangling separator; vault secret cut** (1280 light, 1280 dark, 390 light, 390 dark): 5 h / Weekly cells: 'from provider · 5 min ago' / '· 512k tok via' / 'VibeMachine' (1280) or '… 10 min ago ·' then mono '512k tok via VibeMachine' (phone) — mixed sans/mono, separator at a line start/end; Nodes cell 'CLAUDE_SETUP_TOK…' truncated at 1280; phone position number '1' sits above the name baseline. Expected: Source line and 'n tok via VibeMachine' as two separate lines (no '·' between), secret name not truncated (title or wrap), number aligned with the name. Cause: packages/web/src/pages/AccountsPage.tsx:406-407.\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark) (+1920) of usage and accounts: every item above holds"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/UsageAccounts-usage-1920.png",
+    "usage-1920"
+   ],
+   [
+    "docs/research/ui-audit-2026-12/batch/usage-light-d.png",
+    "usage-light-1280"
+   ]
+  ]
+ },
+ {
+  "title": "UI audit follow-up: states the VM-350 audit could not cover (live node, Workbench files, setup wizard, PWA, long lists, 1440 px)",
+  "type": "research",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "research",
+   "qa"
+  ],
+  "description": "Follow-up of VM-350 (report docs/research/UI-AUDIT-2026-12.md, section \"Not covered\"). The seeded throwaway master has no live node and no repo checkout, so these were not audited:\n- Live states that need a connected node: Run › Live, Take over, Workbench Terminal and Browser streams, Containers with running containers, node live metrics (use the cluster test node in replay mode, VM-266, or a route-mocked node).\n- Workbench Files: tree, file viewer, diff vs main, image compare (needs a project with a checked-out repo).\n- First-run setup wizard (before the owner password is set), Login lockout, PWA install and notification-permission flows (M6).\n- Very long lists (hundreds of tasks, runs, inbox items, memory entries) and very long free text in every field (titles, labels, node names, URLs).\n- Live updates over time: WS events fading in, list reordering under the cursor, toasts.\n- 1440 px for every screen (only 1280/1920 were shot) and 1920 light.\nMethod and tools: docs/research/ui-audit-2026-12/ (shoot.mjs, verify.mjs, start-master.sh, reviewer-brief.md). Mind the run guard: a research run may create 10 tasks; hand the rest to the controller as a `vibem task bulk` file (see build-batch.py).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).",
+  "acc": [
+   "every gap listed is checked at 1280 and 390, light and dark, or listed as still not covered with the reason",
+   "findings filed as tasks with screenshots (bugs one each, cosmetics per screen), no duplicates"
+  ],
+  "shots": []
+ }
+]
