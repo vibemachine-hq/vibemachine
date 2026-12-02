@@ -21,6 +21,7 @@ import type { Scheduler, SchedulerPass } from '../../src/scheduler/service.js';
 import { listenOnTestPort } from '../ports.js';
 import { BareGitProvider, git, serveGit } from './git-server.js';
 import { ProcessRuntime } from './process-runtime.js';
+import { neutralProbe } from '../neutral-probe.js';
 
 const KIT = join(import.meta.dirname, '..', '..', '..', 'agent-adapters', 'testkit', 'install.mjs');
 const CLI_BUILD = join(import.meta.dirname, '..', '..', '..', 'cli', 'build.mjs');
@@ -253,6 +254,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     const url = `http://${host}:${port}`;
     const nodeLog: string[] = [];
     const node = startLocalNode({
+      probe: neutralProbe,
       log: (msg: string) => nodeLog.push(msg),
       nodes: app.nodes!,
       url,

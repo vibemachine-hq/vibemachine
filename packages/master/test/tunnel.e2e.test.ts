@@ -20,6 +20,7 @@ import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { freeTestPort } from './ports.js';
+import { neutralProbe } from './neutral-probe.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -130,6 +131,7 @@ async function setup(
   let nodeId: string;
   if (opts.local) {
     const local = startLocalNode({
+      probe: neutralProbe,
       nodes: app.nodes!,
       url,
       name: 'pi',

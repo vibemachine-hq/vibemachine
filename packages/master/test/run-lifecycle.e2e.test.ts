@@ -18,6 +18,7 @@ import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
+import { neutralProbe } from './neutral-probe.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -76,6 +77,7 @@ async function setup(
   const runtime = new FakeRuntime();
   const installs: string[] = [];
   const local = startLocalNode({
+    probe: neutralProbe,
     nodes: app.nodes!,
     url,
     name: 'pi',

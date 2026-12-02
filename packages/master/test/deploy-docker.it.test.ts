@@ -20,6 +20,7 @@ import { startLocalNode } from '../src/nodes/local.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { freeTestPort } from './ports.js';
+import { neutralProbe } from './neutral-probe.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
 const IMAGE = 'vibemachine-run:dev';
@@ -91,6 +92,7 @@ describe.skipIf(!enabled)('deployments in real Docker (task 160)', () => {
     });
     const url = `http://127.0.0.1:${port}`;
     const local = startLocalNode({
+      probe: neutralProbe,
       nodes: app.nodes!,
       url,
       name: 'pi',

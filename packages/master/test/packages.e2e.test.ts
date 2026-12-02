@@ -15,6 +15,7 @@ import type { NixpkgsSource } from '../src/packages/nixpkgs.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
+import { neutralProbe } from './neutral-probe.js';
 
 const REV = 'c'.repeat(40);
 const PIN = 'e'.repeat(40);
@@ -148,6 +149,7 @@ async function setup() {
   const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
   const url = `http://127.0.0.1:${port}`;
   const local = startLocalNode({
+    probe: neutralProbe,
     nodes: app.nodes!,
     url,
     name: 'pi',

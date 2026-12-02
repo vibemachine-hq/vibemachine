@@ -19,6 +19,7 @@ import { startLocalNode } from '../src/nodes/local.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { freeTestPort } from './ports.js';
+import { neutralProbe } from './neutral-probe.js';
 
 const enabled = process.env.VIBEM_IT_DOCKER === '1';
 /** Real provider runs (task 270 acceptance; costs a tiny bit of the owner's limits): `VIBEM_IT_REAL=codex,claude`. */
@@ -88,6 +89,7 @@ describe.skipIf(!enabled)('a dev run in real Docker with the mock Codex CLI (tas
     });
     const url = `http://127.0.0.1:${port}`;
     const local = startLocalNode({
+      probe: neutralProbe,
       nodes: app.nodes!,
       url,
       name: 'pi',
@@ -217,6 +219,7 @@ async function stack(opts: {
     ? execFileSync('hostname', ['-I'], { encoding: 'utf8' }).trim().split(/\s+/)[0]
     : undefined;
   const local = startLocalNode({
+    probe: neutralProbe,
     nodes: app.nodes!,
     url,
     name: 'pi',

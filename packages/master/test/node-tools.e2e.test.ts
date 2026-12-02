@@ -21,6 +21,7 @@ import { ToolUpdateScheduler } from '../src/tools/updates.js';
 import { Redactor } from '../src/redact.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
+import { neutralProbe } from './neutral-probe.js';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -71,6 +72,7 @@ async function setup(
   const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
   const url = `http://127.0.0.1:${port}`;
   const local = startLocalNode({
+    probe: neutralProbe,
     nodes: app.nodes!,
     url,
     name: 'pi',
