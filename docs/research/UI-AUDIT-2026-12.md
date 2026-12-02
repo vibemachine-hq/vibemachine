@@ -56,6 +56,7 @@ this run.
 | 28 | Dashboard | meter label wraps, `16 %` vs `43%`, phone run meta wraps | cosmetics P3 | VM-383 |
 | 29 | Projects | short name truncated by its pills, cramped columns | cosmetics P3 | VM-384 |
 | 30 | Transcript | usage line without separators | cosmetics P3 | VM-385 |
+| 31 | Shell, 1920 px | content width differs per page (Activity/Global controller full width, rest 1240 px) | cosmetics P3 | VM-386 |
 
 ## Coverage
 
