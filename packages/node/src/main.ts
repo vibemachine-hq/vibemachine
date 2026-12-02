@@ -35,6 +35,7 @@ import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
 import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
 import { SelfUpdater } from './self-update.js';
+import { testUpdateKnobs } from './test-update.js';
 import type { RunExecutor } from './runs.js';
 import type { PushTransport } from '@vibem/shared/webpush';
 
@@ -292,12 +293,22 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       log,
     });
     // Self-update (task VM-439): a helper container of the new image swaps this container.
-    const updater = new SelfUpdater({
+    const realUpdater = new SelfUpdater({
       selfContainer: containerised ? hostname() : null,
       docker: new DockerEngine(),
       dockerSocket: (io.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock',
       log,
     });
+    // Test-only update knobs (task VM-466): an old protocol in the hello, a fake container swap.
+    const knobs = testUpdateKnobs(io.env, dataDir.root);
+    if (knobs instanceof Error) {
+      io.err(`vibem-node: ${knobs.message}`);
+      return 1;
+    }
+    if (knobs.protocol() !== null || knobs.selfUpdate) {
+      io.err(`${new Date().toISOString()} TEST MODE: node update knobs (protocol ${knobs.protocol() ?? 'real'})`);
+    }
+    const updater = knobs.selfUpdate ? { start: knobs.selfUpdate } : realUpdater;
     // An update the master offered when it refused this node's protocol (task VM-448): the node exits only after the
     // images are pulled and the helper started (it then replaces this container).
     let offered: Promise<void> | null = null;
@@ -308,7 +319,11 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       master: cfg.master,
       token: cfg.token,
       hello: () =>
-        nodeHello({ active_runs: caps.runs.activeRuns() }, caps.deployTargets.names(), caps.deployTargets.refused()),
+        nodeHello(
+          { active_runs: caps.runs.activeRuns(), ...(knobs.protocol() !== null ? { proto: knobs.protocol()! } : {}) },
+          caps.deployTargets.names(),
+          caps.deployTargets.refused(),
+        ),
       heartbeat: () => metrics.collect(),
       // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
       mountCheck: (source) => mountSourceProblem(source, { dataDir: dataDir.root }),

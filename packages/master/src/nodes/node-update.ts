@@ -187,6 +187,11 @@ export interface NodeUpdatesDeps {
   builders: (arch: string, target: 'node' | 'run') => Node[];
   events?: Pick<EventBus, 'publish'>;
   allowInsecure?: boolean;
+  /**
+   * Test only (`VIBEM_TESTING=1` + `VIBEM_TEST_NODE_UPDATE_IMAGES=present`, cluster tests, task VM-466): the images
+   * count as present without a registry lookup — the cluster's nodes have no Docker to build or pull them.
+   */
+  assumeImagesPresent?: boolean;
   now?: () => number;
   /** Poll interval (tests). */
   pollMs?: number;
@@ -254,9 +259,11 @@ export class NodeUpdates {
       throw HttpError.conflict(`${node.name} is up to date (force updates anyway)`, { reason: 'up_to_date' });
     }
     if (!this.deps.refs(normalArch(node.arch))) {
-      throw HttpError.conflict('no container registry is configured: node updates pull their images from it', {
-        reason: 'not_configured',
-      });
+      throw HttpError.conflict(
+        'no usable container registry (none configured, or the built-in registry has no address: set registry.url): ' +
+          'node updates pull their images from it',
+        { reason: 'not_configured' },
+      );
     }
     const { job } = jobs.enqueue(
       {
@@ -310,6 +317,8 @@ export class NodeUpdates {
       return { ...result, result: 'no_op' };
     }
     const devicesBefore = this.devices(node.id);
+    // A node without Docker before the update (e.g. a host-runtime node) is not expected to have it afterwards.
+    const dockerBefore = node.last_heartbeat?.docker_ok !== false;
     const statusBefore = node.status;
     try {
       const arch = normalArch(mismatch && !live ? mismatch.arch : node.arch);
@@ -397,7 +406,7 @@ export class NodeUpdates {
       );
       ctx.log(`${node.name} is back on ${buildLabel(to)}`);
       ctx.progress(80, 'smoke test');
-      result.smoke = await this.smoke(ctx, node, devicesBefore);
+      result.smoke = await this.smoke(ctx, node, devicesBefore, dockerBefore);
       for (const c of result.smoke) ctx.log(`smoke ${c.ok ? 'ok' : 'FAILED'}: ${c.name} — ${c.detail}`);
       const failed = result.smoke.filter((c) => !c.ok);
       if (failed.length) {
@@ -431,6 +440,10 @@ export class NodeUpdates {
   ): Promise<void> {
     const master = this.deps.build();
     const what = target === 'node' ? 'node image' : 'run image';
+    if (this.deps.assumeImagesPresent) {
+      ctx.log(`TEST MODE: ${what} ${image} assumed present (VIBEM_TEST_NODE_UPDATE_IMAGES)`);
+      return;
+    }
     const tag = image.slice(image.lastIndexOf(':') + 1);
     let present: boolean;
     if (target === 'node' && master.commit) {
@@ -494,7 +507,12 @@ export class NodeUpdates {
     );
   }
 
-  private async smoke(ctx: JobContext, node: Node, devicesBefore: Device[]): Promise<NodeUpdateCheck[]> {
+  private async smoke(
+    ctx: JobContext,
+    node: Node,
+    devicesBefore: Device[],
+    dockerBefore: boolean,
+  ): Promise<NodeUpdateCheck[]> {
     const { nodes } = this.deps;
     const master = this.deps.build();
     const checks: NodeUpdateCheck[] = [];
@@ -511,6 +529,10 @@ export class NodeUpdates {
       ok: version === master.version && (!master.commit || commit === master.commit),
       detail: buildLabel({ version, commit }),
     });
+    if (!dockerBefore) {
+      checks.push({ name: 'docker', ok: true, detail: 'skipped: the node had no Docker before the update' });
+      return checks.concat(await this.deviceCheck(ctx, node, devicesBefore));
+    }
     const fresh = await nodes.refreshInventory(node.id).catch(() => false);
     const inv = nodes.inventory(node.id).inventory;
     checks.push({
@@ -522,6 +544,12 @@ export class NodeUpdates {
       const has = !!inv?.images.some((i) => i.tags.includes(this.deps.runImage!));
       checks.push({ name: 'run image', ok: has, detail: has ? this.deps.runImage : `${this.deps.runImage} missing` });
     }
+    return checks.concat(await this.deviceCheck(ctx, node, devicesBefore));
+  }
+
+  /** GPU/KVM devices that were connected before must be connected again (after the first heartbeat). */
+  private async deviceCheck(ctx: JobContext, node: Node, devicesBefore: Device[]): Promise<NodeUpdateCheck[]> {
+    const checks: NodeUpdateCheck[] = [];
     if (devicesBefore.length) {
       const want = devicesBefore.map((d) => d.id);
       await this.waitFor(

@@ -61,6 +61,8 @@ function startNode(
   n: string,
   join: { token: string; ca: string },
   foreign?: { platform: string; image: string; overlay: string },
+  /** More `KEY=value` env of the node (test knobs). */
+  extraEnv: string[] = [],
 ): string {
   const name = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-${n}${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
   const master = `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100`;
@@ -119,6 +121,7 @@ function startNode(
       'VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl',
       '-e',
       'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=20000',
+      ...extraEnv.flatMap((e) => ['-e', e]),
       foreign ? foreign.image : env.VIBEM_IT_CLUSTER_IMAGE!,
     ],
     { encoding: 'utf8' },
@@ -488,6 +491,86 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         .filter((l) => l.trim() && l.replace(/\/$/, '').split('/').length > 1);
       expect(listing).toEqual([]);
       expect((await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items.map((n) => n.name)).not.toContain('it-wipe');
+    },
+  );
+
+  it(
+    'node update: an old-protocol node is cordoned; vibem node update reaches it through the update offer, it comes back and the smoke passes (VM-466)',
+    { timeout: 400_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-old' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      // An "old" node: protocol 30 in its hello (test knob) and a fake container swap that records what it pulled.
+      const container = startNode('old', { token: created.body.secret, ca: created.body.ca_fingerprint! }, undefined, [
+        'VIBEM_TEST_PROTOCOL=30',
+        'VIBEM_TEST_FAKE_SELF_UPDATE=1',
+        'VIBEM_NODE_DATA=/data/node',
+      ]);
+      const state = (c: string) =>
+        execFileSync('docker', ['inspect', '-f', '{{.State.Status}}', c], { encoding: 'utf8' }).trim();
+      interface UpdateRow extends NodeRow {
+        update?: { available: boolean; reason: string; protocol_mismatch: { proto: number } | null };
+      }
+      const nodeRow = async () =>
+        (await api<{ items: UpdateRow[] }>('GET', '/nodes')).body.items.find((n) => n.name === 'it-old');
+      // The master cordons it and closes with 4426; the node stops (no restart policy here: the test restarts it).
+      const refused = await until(
+        async () => {
+          const n = await nodeRow();
+          return n?.status === 'cordoned' && n.update?.protocol_mismatch && state(container) === 'exited'
+            ? n
+            : undefined;
+        },
+        () => logs(container),
+      );
+      expect(refused.update).toMatchObject({ available: true, protocol_mismatch: { proto: 30 } });
+      expect(refused.update!.reason).toMatch(/^cordoned: protocol 30 ≠ \d+$/);
+      expect(logs(container)).toMatch(/master refused the node/);
+
+      // The built-in registry needs the address nodes reach the master by (the image refs name it).
+      const reg = await api('PATCH', '/config', { registry: { url: `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100` } });
+      expect(reg.status, JSON.stringify(reg.body)).toBe(200);
+      const accepted = JSON.parse(vibem('node', 'update', 'it-old', '--json')) as { job_id: string };
+      // Its restart policy would bring it back: it connects with protocol 30 again and gets the update offer.
+      execFileSync('docker', ['start', container], { stdio: 'ignore' });
+      await until(
+        () => (state(container) === 'exited' && /update offer: helper/.test(logs(container)) ? true : undefined),
+        () => logs(container),
+      );
+      const asked = JSON.parse(
+        execFileSync('sh', ['-c', `docker cp ${container}:/data/node/test-self-update.json - | tar -xO`], {
+          encoding: 'utf8',
+        }),
+      ) as { image: string; registry: string; password_set: boolean };
+      expect(asked.image).toMatch(/\/vibemachine:[^:]+-(amd64|arm64)$/);
+      expect(asked.image.startsWith(`${asked.registry}/`)).toBe(true);
+      // The update helper would start the new container now; the updated node speaks the master's protocol.
+      execFileSync('docker', ['start', container], { stdio: 'ignore' });
+      interface JobRow {
+        status: string;
+        error: string | null;
+        result: { result: string; from: { proto: number }; smoke: { name: string; ok: boolean }[] } | null;
+      }
+      const job = await until(
+        async () => {
+          const j = (await api<JobRow>('GET', `/jobs/${accepted.job_id}`)).body;
+          return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
+        },
+        () => logs(container),
+        240_000,
+      );
+      expect(job.status, `${job.error ?? ''}\n${logs(container)}`).toBe('succeeded');
+      expect(job.result!.result).toBe('updated');
+      expect(job.result!.from.proto).toBe(30);
+      expect(job.result!.smoke.length).toBeGreaterThan(0);
+      expect(job.result!.smoke.every((c) => c.ok)).toBe(true);
+      const back = await nodeRow();
+      expect(back?.status).toBe('ready');
+      expect(back?.update).toMatchObject({ available: false, protocol_mismatch: null });
+      const inbox = await api<{ items: { title: string }[] }>('GET', '/inbox?limit=50');
+      expect(inbox.body.items.map((i) => i.title)).toContainEqual(
+        expect.stringMatching(/^it-old updated 30 → \d+, smoke ok$/),
+      );
     },
   );
 

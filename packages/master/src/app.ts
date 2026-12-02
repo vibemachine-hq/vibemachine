@@ -2843,6 +2843,9 @@ export async function buildApp({
               ),
           ...(bus ? { events: bus } : {}),
           allowInsecure,
+          // Test only (cluster tests, task VM-466): nodes there have no Docker to build or pull the images.
+          assumeImagesPresent:
+            process.env.VIBEM_TESTING === '1' && process.env.VIBEM_TEST_NODE_UPDATE_IMAGES === 'present',
           now,
         });
         if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());
