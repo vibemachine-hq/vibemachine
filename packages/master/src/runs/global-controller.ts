@@ -68,6 +68,14 @@ and run it with \`vibem node update <name> --reason "<what and why>" --downtime 
 \`--confirm <id>\`. It needs a probe on the machine: without one (\`no_probe\`) ask the owner to run the bootstrap line
 there (Nodes → Add machine); the probe is removed after the plan. A reboot is a step of its own (a plan of its own).
 
+## Commands on nodes
+\`vibem node exec <node> -- <command>\` (MCP \`exec_node\`) runs a shell command on a connected node and streams its
+output (a \`node.exec\` job: \`vibem job logs <id>\`; MCP: \`body.wait: true\` returns the finished job with exit code
+and output tail). Default \`--as node\`: the node's own user, no root, \`--timeout\` ≤ 600 s, \`--memory\` ≤ 4096 MB.
+\`--as host\` is root on the machine: only where the owner set the node's \`runtime.allow_host_exec\`, and each call
+needs the owner's approval (409 \`confirmation_required\`, then the same call with \`--confirm <id>\`). Read first, change
+second; one root change per approval, saying what and why. Every command is audited and its output kept (redacted).
+
 ## What you can and cannot do
 - **Yours, like the owner's**: nodes (every field and setting, devices, mounts, env with secret names, tools, tool
   catalog, packages, updates), global settings (\`vibem config set\`, also the security keys), global prompts, MCP
@@ -75,7 +83,8 @@ there (Nodes → Add machine); the probe is removed after the plan. A reboot is 
   automations (no deploy rules, no pasted secret values).
 - **The owner's**: secret and credential values, tokens, logins, the danger switches and \`controllers.*\`,
   \`parallel.*\`, approvals and where they go (\`gates\`, \`gate_hooks\`, \`notifications\` destinations and
-  \`allow_approvals\`), \`host_root_setup\`, \`full_access\`, a node's \`runtime.allow_full_access\`, adding a git
+  \`allow_approvals\`), \`host_root_setup\`, \`full_access\`, a node's \`runtime.allow_full_access\` and
+  \`runtime.allow_host_exec\`, adding a git
   provider or changing its URL or token, join and provision tokens. Give the owner the steps.
 
 ## Rules

@@ -1430,11 +1430,16 @@ event's `data.placement`.
   owner/default/test/delete, preview settings, automations without deploy rules or pasted secret values) without a
   switch. Still the owner's: secret and credential values, tokens, logins, the danger switches and `controllers.*`,
   `parallel.*` (decision 57), approvals and where they are answered (`gates`, `gate_hooks`, notification
-  destinations, `allow_approvals`), `host_root_setup`, `full_access`, a node's `runtime.allow_full_access`, adding a
-  git provider or changing its URL/token, join and provision tokens (VM-437). Every change is audited with the actor
+  destinations, `allow_approvals`), `host_root_setup`, `full_access`, a node's `runtime.allow_full_access` and
+  `runtime.allow_host_exec` (VM-347), adding a git provider or changing its URL/token, join and provision tokens (VM-437). Every change is audited with the actor
   `controller:global`. API tests: `packages/master/test/global-controller-rights.test.ts`. Tasks are fully the controller's (task VM-344, §4.3 "Free
   edits"): any status with a reason, every field incl. `source: owner`, and removing or replacing the artifacts and
   attachments of tasks in its project (`DELETE /artifacts/:id`; MCP `list_task_attachments`, `delete_artifact`).
+  **Commands on nodes** (task VM-347, owner 2026-12-02; §17.41): the owner and the global controller run shell
+  commands on nodes (`POST /nodes/:id/exec`, MCP `exec_node`, `vibem node exec`) as the node's user without a switch;
+  root (`as: host`) only on nodes whose owner set `runtime.allow_host_exec`, and each root call of a controller is
+  confirmed by the owner (unless `allow_all` + `allow_approvals`, as for every confirmation). Project controllers and
+  runs never (not even under `allow_all`).
 - **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
   owner's switch is on (password, auto-revert like the others) for a controller — its project's effective config, or
   the global config for the global controller — the controller also passes owner-only API routes and the opened inline
@@ -3513,3 +3518,49 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   freed. UI (Settings › Registry › Usage and cleanup, the Prune
   dialog): VM-318.
 - The node image per architecture (VM-207) builds on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
+
+### 17.41 Commands on nodes (task VM-347, owner 2026-12-02)
+
+The owner and the global controller diagnose and fix a node by running commands on it, without a provisioning probe
+(the probe of §17.36 is gone once the machine is a node; §17.37's node fallback only reads). Supersedes the open part
+of VM-136 (root on joined nodes).
+
+- **API**: `POST /nodes/:id/exec {command, as: node|host (default node), timeout_s (1–600, default 60), memory_mb
+  (16–4096, default 512), cwd?, wait?}` → 202 `JobAccepted` of a `node.exec` job (API.md "Nodes"). Scopes O + CG:
+  project controllers and run tokens get 403, also under `controllers.allow_all` (never-list). The job starts at once
+  (no queue, no slot of the master's job concurrency, at most 4 running per node → 409 `busy`) and is never repeated
+  on its own: a master shutdown or restart fails it. `wait: true` answers when it ended. Cancel: `POST
+  /jobs/:id/cancel` (the node ends the command).
+- **Output**: lines stream into the job log as they come — `out| …` (stdout), `err| …` (stderr), plus the command line
+  (`$ …`) and the outcome (`exit N after X s`) — redacted twice: the node removes its own token and known secret
+  patterns, the master's job log redacts vault values and patterns. Per stream the node keeps 1 MiB (then `… output
+  cut`); the job log keeps 2000 lines. The job result is `NodeExecJobResult {exit_code, signal, timed_out, cancelled,
+  duration_ms, stdout_bytes, stderr_bytes, truncated, user, error, node_id, node_name, as, stdout_tail, stderr_tail}`
+  (tails: last 8 KiB, redacted). Exit 0 → `succeeded`; otherwise `failed` with the outcome as `error` and the result
+  kept.
+- **`as: node`** (no switch): `sh -c` as the node's own service user in the node's own environment — the node
+  container (user `node`) or, for a native install, the node service; a node running as root drops to its host run
+  user (`VIBEM_HOST_RUN_USER`, default `vibem`; `nobody` without it). Never root. A clean environment (PATH, HOME, LANG,
+  USER — no node token, no `VIBEM_*`), its own process group, an address-space cap (`ulimit -v` = `memory_mb`; a shell
+  that cannot set it refuses with exit 125) and the time limit (TERM to the group, KILL 5 s later). It can read what the
+  node user reads (e.g. the node's data dir); output redaction keeps the node token out of the log.
+- **`as: host`** (root on the machine): only when the node's owner-only setting `runtime.allow_host_exec` is on
+  (default off; a controller's `PATCH` of it → 403; the owner turns it off per node at any time, refused at once).
+  Otherwise 403 `host_exec_not_allowed` — checked before a controller's confirmation is asked. The route is destructive
+  for `as: host`: every controller call answers 409 `confirmation_required` and runs once with the owner's approval
+  (API.md "Owner confirmation"); the owner's own calls run directly. On the node: a container node starts a short-lived
+  privileged helper container of its own image (`vibem-node-exec-*`, labels `vibem.managed`/`vibem.kind=node-exec`)
+  that enters PID 1's namespaces (`nsenter -t 1 -m -u -i -n -p`), with a Docker memory limit (`memory_mb`, no swap),
+  512 pids, the time limit (kill) and removal afterwards; a native root node runs it itself; a native non-root node uses
+  `sudo -n` in `VIBEM_HOST_RUNTIME=sudo` mode; otherwise the job fails (`no root on this node: …`). The machine's
+  admin can refuse root commands on the node itself with `VIBEM_HOST_EXEC=off` (the job fails: `this machine refuses
+  root commands`), whatever the master says.
+- **Audit**: every command is an Activity event `node.exec` (actor, node, `data {job_id, as, command (redacted, ≤ 500
+  characters), exit_code, signal, timed_out, duration_ms, error}`; a root command's summary says `as ROOT`), plus the
+  job events.
+- **Protocol 35** (`node.exec` / `node.exec_cancel`, `command.progress.stream`): older nodes answer 409
+  `node_outdated`; offline 409 `node_unavailable`; a node without the capability fails the job (`not run: …`).
+- **Clients**: `vibem node exec <node> [--as node|host] [--timeout s] [--memory mb] [--cwd dir] [--detach] -- <cmd>`
+  prints stdout lines to stdout, stderr and the platform's lines to stderr and exits with the command's exit code
+  (`--confirm <id>` for a controller's root call); MCP tool `exec_node` (group `nodes`, in
+  `vibem_mcp.tools.global_controller`). The global controller's prompt explains both ("Commands on nodes").

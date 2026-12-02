@@ -2046,3 +2046,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cleanup. The master's `run.stop` for an idle run cannot reach a node that is down, so a kept state expires 14 days
   after the run went idle (`keptSessionTtlMs`) and its dir is reaped then; a run with run state too (died during a
   resumed turn) is salvaged as before, which also drops its kept state.
+
+- **2026-12-02 — Commands on nodes; root only where the owner allows it, approved per call (task VM-347, owner request
+  2026-12-02; supersedes VM-136's open root part).** The owner and the global controller run shell commands on nodes
+  (`POST /nodes/:id/exec`, `vibem node exec`, MCP `exec_node`; SPEC §17.41). `as: node` runs as the node's own
+  non-root user with no switch; `as: host` is root on the machine. Choices the request left open: a **dedicated**
+  owner-only node setting `runtime.allow_host_exec` (default off) rather than reusing `runtime.allow_full_access`,
+  which hands a machine to project runs — a different grant; the per-call approval for controllers is the existing
+  destructive-route confirmation (destructive when `as: host`), so the exception for `controllers.allow_all` +
+  `allow_approvals` (VM-290) applies to it like to every confirmation, not `allow_approvals` alone; owners never
+  confirm. A command is a job that starts at once (`JobService.startNow`: outside the master's one job slot, at most
+  4 per node) and is never repeated by a master restart (a root command must not re-run on its own); its output is
+  the job log (`out| ` / `err| ` lines) and a failing command fails the job with its result kept. Limits: 600 s
+  (task), memory 16–4096 MB, default 512 MB — `as: node` via `ulimit -v` (address space; the node's own container
+  shares its cgroup), `as: host` via the helper's Docker memory limit. Root on a container node goes through a
+  short-lived privileged helper of the node image entering PID 1's namespaces with `nsenter` (the node container
+  itself stays unprivileged); a native root node runs root commands itself and drops `as: node` ones to its run user
+  (`vibem`, else nobody). The node redacts its own token from the output (the `node` user can read its config) and
+  can refuse root regardless of the master with `VIBEM_HOST_EXEC=off`. Project controllers and runs never get the
+  route, also not under `allow_all` (never-list).
