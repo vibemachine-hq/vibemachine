@@ -68,6 +68,12 @@ export interface RuntimeSpec {
    * looks it up when missing).
    */
   devices?: readonly { path: string; readonly: boolean; gid?: number }[];
+  /**
+   * GPUs the master gave the run (task VM-272): the vendor's passthrough on top of `devices` (which already hold their
+   * render nodes). Docker: NVIDIA via `DeviceRequests` + `NVIDIA_VISIBLE_DEVICES` (by `index`), AMD adds `/dev/kfd`.
+   * The host runtime has no GPU passthrough: the master refuses such runs there.
+   */
+  gpus?: readonly RuntimeGpu[];
   /** Labels for ownership (`vibem.run=<id>`); listing only shows labelled instances. */
   labels?: Readonly<Record<string, string>>;
   /** User inside the container (default: the image's user, non-root in `vibemachine-run`). */
@@ -94,6 +100,14 @@ export interface RuntimeSpec {
    * way out is an egress proxy that allows these hosts; `network` is ignored. See `RuntimeEgress`.
    */
   egress?: RuntimeEgress;
+}
+
+export interface RuntimeGpu {
+  vendor: 'nvidia' | 'amd' | 'intel' | 'other';
+  /** The vendor tool's index (`nvidia-smi`); NVIDIA passthrough needs it. */
+  index: number | null;
+  /** Its render node (`/dev/dri/renderD128`). */
+  path: string;
 }
 
 export interface RuntimeEgress {

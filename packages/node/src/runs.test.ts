@@ -189,6 +189,33 @@ describe('RunExecutor', () => {
     expect(exitReport()).toMatchObject({ outcome: 'stopped' });
   });
 
+  it('GPUs (task VM-272): docker runs pass them to the runtime; the host runtime fails such a run', async () => {
+    const devices = [
+      {
+        path: '/dev/dri/renderD128',
+        kind: 'gpu' as const,
+        label: 'gpu0',
+        protect: 'none' as const,
+        gpu: { vendor: 'nvidia' as const, index: 0 },
+      },
+    ];
+    runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+    await executor.start(run({ devices }));
+    await until(() => runtime.started.length === 1);
+    expect(runtime.started[0]!.gpus).toEqual([{ vendor: 'nvidia', index: 0, path: '/dev/dri/renderD128' }]);
+    expect(runtime.started[0]!.devices).toEqual([{ path: '/dev/dri/renderD128', readonly: false }]);
+    await until(() => exitReport() !== undefined);
+
+    reports.length = 0;
+    const host = new FakeRuntime();
+    const ex = new RunExecutor({ ...(executor as unknown as { opts: RunExecutorOptions }).opts, hostRuntime: host });
+    ex.attach(channel);
+    await ex.start(run({ runtime: 'host', devices }));
+    await until(() => exitReport() !== undefined);
+    expect(host.started).toHaveLength(0);
+    expect(exitReport()).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/no GPU passthrough/) });
+  });
+
   it('a Codex node-login run sends the account windows from its session rollout (task 540)', async () => {
     const day = join(data.accountDir('codex-pi'), 'codex', 'sessions', '2026', '11', '29');
     mkdirSync(day, { recursive: true });

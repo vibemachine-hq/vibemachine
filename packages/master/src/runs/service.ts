@@ -475,6 +475,14 @@ export class RunService {
           { reason: 'runtime_network', runtime, policy },
         );
       }
+      // The host runtime has no GPU passthrough (task VM-272): a GPU run there would start without its GPUs.
+      if (gpu) {
+        throw HttpError.conflict(
+          `${mode} runs of ${project.slug} use runtime host, which cannot pass GPUs into a run; ` +
+            `use runtime docker or drop the GPU request (${task?.requirements?.gpu ? `task ${task.key}` : 'resources.limits.gpu'})`,
+          { reason: 'runtime_gpu', runtime },
+        );
+      }
     }
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
     const wanted = interactive?.profile;

@@ -143,7 +143,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   dev); the run records `runtime`. A node offers `host` when it runs as root on a systemd host (`VIBEM_HOST_RUNTIME`
   `auto` default, `on`, `sudo` for development, `off`; never inside a container) and reports `runtimes` in its
   heartbeat (older nodes: docker only); placement skips nodes without the wanted runtime. Host runs need network
-  policy `full` (allowlists/`none` need the egress sidecar → 409 `runtime_network`), have no manual control (pause,
+  policy `full` (allowlists/`none` need the egress sidecar → 409 `runtime_network`) and no GPU request (no GPU
+  passthrough → 409 `runtime_gpu`, task VM-272), have no manual control (pause,
   live limits, kill) yet, report image `host`, and the UI marks them with a `host` badge (`root` for root runs).
   Run user and files (task 468): a root node runs host sessions as `VIBEM_HOST_RUN_USER` (default the dedicated
   system user `vibem`, created by the install — never the host's login user, whose home a run could read; `root`
@@ -725,8 +726,15 @@ an exclusive GPU when no other active run holds its lock (`lock_run_id`), a shar
 (`x86: gpu: needs 1 nvidia GPU with ≥ 8000 MB VRAM: none free (gpu0 in use by run …)`). Dispatch picks the GPUs in
 index order, locks or counts them until `run.exit` and puts them on `run.start.devices` as `kind: gpu` with
 `gpu {vendor, index}` (409 `gpu_unavailable` when they went in the meantime: the run fails like a device refusal).
-Passthrough to the container (NVIDIA `DeviceRequests`) is VM-190 part B; until then the render node is passed like a
-device. Limitation: `tasks/next` and the scheduler do not hold GPU tasks back for a free GPU yet (devices do, VM-2).
+*GPU passthrough (task VM-272, part B of VM-190):* the node turns the run's `kind: gpu` devices into the Docker
+runtime's passthrough. Every GPU's render node is passed like a device (read-write, the run user joins its host group).
+NVIDIA: `HostConfig.DeviceRequests [{Driver: nvidia, Count: 0, DeviceIDs: [<nvidia-smi index>…], Capabilities:
+[[gpu]]}]` (what `docker run --gpus` sends; nvidia-container-toolkit injects the device nodes and driver libraries) and
+`NVIDIA_VISIBLE_DEVICES=<indexes>`; an NVIDIA GPU without an index fails the run (`… has no nvidia-smi index …`)
+instead of starting it without the GPU. AMD: `/dev/kfd` (once, for ROCm/HSA) plus the GPU's render node. Intel and
+other vendors: the render node. The host runtime has no GPU passthrough: the master refuses a GPU run whose mode uses
+runtime `host` (409 `runtime_gpu`) and a node fails one it gets from an older master. Checked with the fake Docker
+engine (request body shape); real hardware is an owner check. Limitation: `tasks/next` and the scheduler do not hold GPU tasks back for a free GPU yet (devices do, VM-2).
 *Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
 node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
 — `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive

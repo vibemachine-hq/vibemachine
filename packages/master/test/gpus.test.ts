@@ -179,3 +179,30 @@ describe('GPU requests (VM-271)', () => {
     ).toMatchObject({ share: 'exclusive', max_shared_runs: null });
   });
 });
+
+describe('GPU runs on the host runtime (VM-272)', () => {
+  it('are refused with 409 runtime_gpu: the host runtime has no GPU passthrough', async () => {
+    const p = project();
+    db.repos.projects.update(p.id, {
+      config_overrides: {
+        runtime: { dev: 'host' },
+        network: { dev: { policy: 'full' } },
+        resources: { limits: { gpu: { count: 1 } } },
+      },
+    } as never);
+    db.repos.repos.create({ project_id: p.id, name: 'workspace', role: 'workspace', remote: '/tmp/none' } as never);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/projects/ml/runs',
+      headers: { authorization: `Bearer ${owner}` },
+      payload: { mode: 'dev' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toMatchObject({
+      error: {
+        message: expect.stringMatching(/runtime host, which cannot pass GPUs into a run.*resources\.limits\.gpu/),
+        details: { reason: 'runtime_gpu', runtime: 'host' },
+      },
+    });
+  });
+});

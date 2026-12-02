@@ -33,6 +33,7 @@ import {
   type RunPushRepoResult,
   type Runtime,
   type RuntimeMount,
+  type RuntimeGpu,
   type RuntimeSpec,
   type RuntimeHandle,
   type ScriptRunResult,
@@ -2128,6 +2129,11 @@ export class RunExecutor {
       }
       // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
       // else the node's own with a warning.
+      // GPUs (task VM-272): the host runtime cannot pass them; the master refuses such runs, an older master may not.
+      const gpus = runGpus(run.devices);
+      if (entry.host && gpus.length) {
+        throw new Error('the host runtime has no GPU passthrough: run GPU work with runtime docker');
+      }
       const image = run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
       const stamps = this.versionStamps(run.provider, session.tools[run.provider], image);
       const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
@@ -2190,6 +2196,7 @@ export class RunExecutor {
         ...(run.devices?.length && !entry.host
           ? { devices: run.devices.map((d) => ({ path: d.path, readonly: d.protect === 'readonly' })) }
           : {}),
+        ...(gpus.length ? { gpus } : {}),
         limits: {
           memoryMb: run.resources.mem_limit_mb,
           cpus: run.resources.cpus,
@@ -3017,6 +3024,13 @@ export class OutputTail {
   text(): string {
     return this.lines.join('\n');
   }
+}
+
+/** The run's GPUs for the runtime's passthrough (task VM-272): its `kind: gpu` devices that carry vendor facts. */
+export function runGpus(devices: NodeRunStartMessage['run']['devices']): RuntimeGpu[] {
+  return (devices ?? []).flatMap((d) =>
+    d.kind === 'gpu' && d.gpu ? [{ vendor: d.gpu.vendor, index: d.gpu.index, path: d.path }] : [],
+  );
 }
 
 /**

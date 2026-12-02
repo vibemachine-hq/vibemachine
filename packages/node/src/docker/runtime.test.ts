@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DockerApiError, FrameDecoder, tarFiles } from './engine.js';
 import { DockerRuntime, MEMORY_HIGH_LABEL, OOM_MARKER, runContainerName, secretsLine } from './runtime.js';
-import { OOM_CHILD_NOTE } from '@vibem/shared';
+import { OOM_CHILD_NOTE, type RuntimeSpec } from '@vibem/shared';
 import { outcomeOf } from '../runs.js';
 
 /** The parts of the create body the tests read. */
@@ -677,5 +677,94 @@ describe('DockerRuntime memory.high (task VM-130)', () => {
     await failing.start(spec);
     await failing.start(spec);
     expect(logs).toEqual([expect.stringMatching(/memory\.high not set \(EACCES\)/)]);
+  });
+});
+
+describe('DockerRuntime GPU passthrough (task VM-272)', () => {
+  const spec = {
+    runId: '01RUNGPU',
+    image: 'vibemachine-run:dev',
+    argv: ['x'],
+    env: { A: '1' },
+    cwd: '/w',
+    devices: [{ path: '/dev/dri/renderD128', readonly: false, gid: 992 }],
+  };
+  type Body = { Env: string[]; HostConfig: Record<string, unknown> };
+  const body = (over: Partial<RuntimeSpec>) => new DockerRuntime().createBody({ ...spec, ...over }) as unknown as Body;
+  const devicePaths = (b: Body) => ((b.HostConfig.Devices ?? []) as { PathOnHost: string }[]).map((d) => d.PathOnHost);
+
+  it('NVIDIA: DeviceRequests for the nvidia driver by index with the gpu capability, NVIDIA_VISIBLE_DEVICES', () => {
+    const b = body({
+      gpus: [
+        { vendor: 'nvidia', index: 0, path: '/dev/dri/renderD128' },
+        { vendor: 'nvidia', index: 2, path: '/dev/dri/renderD130' },
+      ],
+    });
+    expect(b.HostConfig.DeviceRequests).toEqual([
+      { Driver: 'nvidia', Count: 0, DeviceIDs: ['0', '2'], Capabilities: [['gpu']] },
+    ]);
+    expect(b.Env).toContain('NVIDIA_VISIBLE_DEVICES=0,2');
+    expect(b.Env).toContain('A=1');
+    // Render nodes stay passed (the one missing from devices is added); no /dev/kfd.
+    expect(devicePaths(b)).toEqual(['/dev/dri/renderD128', '/dev/dri/renderD130']);
+  });
+
+  it('an NVIDIA GPU without an nvidia-smi index fails instead of starting without it', () => {
+    expect(() => body({ gpus: [{ vendor: 'nvidia', index: null, path: '/dev/dri/renderD128' }] })).toThrow(
+      /NVIDIA GPU \/dev\/dri\/renderD128 has no nvidia-smi index/,
+    );
+  });
+
+  it('AMD: /dev/kfd (read-write, once) plus the render nodes; Intel and others: render node only; no DeviceRequests', () => {
+    const amd = body({
+      gpus: [
+        { vendor: 'amd', index: 0, path: '/dev/dri/renderD128' },
+        { vendor: 'amd', index: 1, path: '/dev/dri/renderD129' },
+      ],
+    });
+    expect(amd.HostConfig.Devices).toEqual([
+      { PathOnHost: '/dev/dri/renderD128', PathInContainer: '/dev/dri/renderD128', CgroupPermissions: 'rw' },
+      { PathOnHost: '/dev/dri/renderD129', PathInContainer: '/dev/dri/renderD129', CgroupPermissions: 'rw' },
+      { PathOnHost: '/dev/kfd', PathInContainer: '/dev/kfd', CgroupPermissions: 'rw' },
+    ]);
+    expect(amd.HostConfig).not.toHaveProperty('DeviceRequests');
+    expect(amd.Env.some((e) => e.startsWith('NVIDIA_'))).toBe(false);
+    for (const vendor of ['intel', 'other'] as const) {
+      const b = body({ gpus: [{ vendor, index: null, path: '/dev/dri/renderD128' }] });
+      expect(devicePaths(b)).toEqual(['/dev/dri/renderD128']);
+      expect(b.HostConfig).not.toHaveProperty('DeviceRequests');
+    }
+    // No GPUs: nothing GPU-specific.
+    const plain = body({});
+    expect(plain.HostConfig).not.toHaveProperty('DeviceRequests');
+    expect(devicePaths(plain)).toEqual(['/dev/dri/renderD128']);
+  });
+
+  it('start looks up the host group of /dev/kfd with the render node', async () => {
+    const calls: { path: string; body?: Body & { Cmd?: string[] } }[] = [];
+    const engine = {
+      json: (method: string, path: string, b?: Body & { Cmd?: string[] }) => {
+        calls.push({ path, ...(b ? { body: b } : {}) });
+        if (method === 'POST' && path.startsWith('/containers/create?name=vibem-devstat-'))
+          return Promise.resolve({ Id: 'H1' });
+        if (method === 'POST' && path === '/containers/H1/wait') return Promise.resolve({ StatusCode: 0 });
+        if (method === 'POST' && path.startsWith('/containers/create')) return Promise.resolve({ Id: 'C1' });
+        return Promise.resolve({});
+      },
+      logs: () => Promise.resolve('/dev/dri/renderD128 992\n/dev/kfd 992\n'),
+      attach: () => Promise.reject(new Error('stop here')),
+    };
+    const rt = new DockerRuntime({ engine: engine as never });
+    await expect(
+      rt.start({
+        ...spec,
+        devices: [{ path: '/dev/dri/renderD128', readonly: false }],
+        gpus: [{ vendor: 'amd', index: 0, path: '/dev/dri/renderD128' }],
+      }),
+    ).rejects.toThrow('stop here');
+    const helper = calls.find((c) => c.path.startsWith('/containers/create?name=vibem-devstat-'))!.body!;
+    expect(helper.Cmd).toEqual(['-c', '%n %g', '/dev/dri/renderD128', '/dev/kfd']);
+    const created = calls.find((c) => c.path.startsWith('/containers/create?name=vibem-run-'))!.body!;
+    expect(created.HostConfig.GroupAdd).toEqual(['992']);
   });
 });

@@ -17,6 +17,7 @@ import type {
   RuntimeExit,
   RuntimeHandle,
   RuntimeInstance,
+  RuntimeGpu,
   RuntimeSpec,
 } from '@vibem/shared';
 import { egressHost, projectNetworkName, VIBEM_LABELS } from '@vibem/shared';
@@ -136,8 +137,10 @@ export class DockerRuntime implements Runtime {
   }
 
   /** The Engine API body of `POST /containers/create` for a spec (exported for tests). */
-  createBody(spec: RuntimeSpec): Record<string, unknown> {
-    if (!spec.image) throw new Error('docker runtime needs spec.image');
+  createBody(input: RuntimeSpec): Record<string, unknown> {
+    if (!input.image) throw new Error('docker runtime needs spec.image');
+    const spec = withGpuDevices(input);
+    const gpu = gpuPassthrough(spec.gpus ?? []);
     const network = spec.egress ? runNetworkName(spec.runId) : (spec.network ?? 'bridge');
     if (network === 'host') throw new Error('runs never use the host network');
     // `container:<id>` would join another container's namespaces; only plain and VibeMachine networks (task 236).
@@ -154,9 +157,12 @@ export class DockerRuntime implements Runtime {
       // Docker's init (Init: true) is PID 1 and the run image's own tini entrypoint runs below it: as a subreaper it
       // still reaps zombies and stops warning on stderr (task 248). Images without tini ignore the variable.
       // Secrets never go into Env (task 252): the entrypoint reads them from the first stdin line.
-      Env: Object.entries({ TINI_SUBREAPER: '1', ...spec.env, ...(secrets ? { VIBEM_SECRETS_STDIN: '1' } : {}) }).map(
-        ([k, v]) => `${k}=${v}`,
-      ),
+      Env: Object.entries({
+        TINI_SUBREAPER: '1',
+        ...spec.env,
+        ...gpu.env,
+        ...(secrets ? { VIBEM_SECRETS_STDIN: '1' } : {}),
+      }).map(([k, v]) => `${k}=${v}`),
       WorkingDir: spec.cwd,
       ...(spec.user ? { User: spec.user } : {}),
       Labels: {
@@ -224,12 +230,15 @@ export class DockerRuntime implements Runtime {
               ...(deviceGroups(spec.devices, root).length ? { GroupAdd: deviceGroups(spec.devices, root) } : {}),
             }
           : {}),
+        // NVIDIA GPUs (task VM-272): the nvidia container runtime injects the chosen GPUs' device nodes and driver libs.
+        ...(gpu.deviceRequests.length ? { DeviceRequests: gpu.deviceRequests } : {}),
       },
     };
   }
 
   async start(input: RuntimeSpec): Promise<RuntimeHandle> {
-    const spec = await this.withDeviceGids(input);
+    // GPU device nodes (AMD `/dev/kfd`, task VM-272) join the devices first, so their host groups are looked up too.
+    const spec = await this.withDeviceGids(withGpuDevices(input));
     const name = runContainerName(spec.runId);
     // A leftover container of the same run (crashed node) is replaced.
     await this.engine.json('DELETE', `/containers/${name}?force=1`).catch(ignoreNotFound);
@@ -773,6 +782,50 @@ export function parseDeviceGids(out: string, paths: readonly string[]): Map<stri
     if (m && wanted.has(m[1]!)) found.set(m[1]!, Number(m[2]));
   }
   return found;
+}
+
+/** AMD's compute interface (ROCm/HSA): shared by all AMD GPUs, the render node picks the card. */
+export const AMD_KFD = '/dev/kfd';
+
+/**
+ * The spec with the device nodes its GPUs need besides their render nodes (task VM-272): AMD GPUs `/dev/kfd`
+ * (read-write), and each GPU's render node when the caller left it out. NVIDIA's own nodes come with `DeviceRequests`.
+ */
+export function withGpuDevices(spec: RuntimeSpec): RuntimeSpec {
+  const gpus = spec.gpus ?? [];
+  if (!gpus.length) return spec;
+  const devices = [...(spec.devices ?? [])];
+  const add = (path: string) => {
+    if (!devices.some((d) => d.path === path)) devices.push({ path, readonly: false });
+  };
+  for (const g of gpus) add(g.path);
+  if (gpus.some((g) => g.vendor === 'amd')) add(AMD_KFD);
+  return { ...spec, devices };
+}
+
+/**
+ * Docker passthrough of the run's GPUs (task VM-272). NVIDIA: one `DeviceRequests` entry for the nvidia driver with the
+ * GPUs' `nvidia-smi` indexes and the `gpu` capability (what `docker run --gpus` sends), plus `NVIDIA_VISIBLE_DEVICES`
+ * for images whose runtime reads only the variable. An NVIDIA GPU without an index cannot be named: the run fails
+ * rather than starting without it. AMD, Intel and other GPUs need only device nodes ({@link withGpuDevices}).
+ */
+export function gpuPassthrough(gpus: readonly RuntimeGpu[]): {
+  deviceRequests: { Driver: string; Count: number; DeviceIDs: string[]; Capabilities: string[][] }[];
+  env: Record<string, string>;
+} {
+  const nvidia = gpus.filter((g) => g.vendor === 'nvidia');
+  if (!nvidia.length) return { deviceRequests: [], env: {} };
+  const missing = nvidia.find((g) => g.index === null);
+  if (missing) {
+    throw new Error(
+      `NVIDIA GPU ${missing.path} has no nvidia-smi index on this node; it cannot be passed into the run`,
+    );
+  }
+  const ids = [...new Set(nvidia.map((g) => String(g.index)))];
+  return {
+    deviceRequests: [{ Driver: 'nvidia', Count: 0, DeviceIDs: ids, Capabilities: [['gpu']] }],
+    env: { NVIDIA_VISIBLE_DEVICES: ids.join(',') },
+  };
 }
 
 /** Supplementary groups for the devices' host gids (none for root runs or gid 0). */
