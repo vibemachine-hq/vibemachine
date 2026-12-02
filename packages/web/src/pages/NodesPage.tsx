@@ -1436,7 +1436,6 @@ function DevicesCard({ node }: { node: Node }) {
                     {gpuFacts(d.gpu)}
                   </div>
                 ) : null}
-                {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
                 {(() => {
                   const use = d.kind === 'gpu' && d.connected ? gpuUsageText(gpuUsageOf(node, d)) : null;
                   return use ? (
@@ -1445,6 +1444,7 @@ function DevicesCard({ node }: { node: Node }) {
                     </div>
                   ) : null;
                 })()}
+                {d.gpu?.unavailable ? <div className="text-[12px] text-yellow">{d.gpu.unavailable}</div> : null}
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
                 <Pill tone={d.expose ? 'green' : 'gray'}>{d.expose ? 'exposed' : 'not exposed'}</Pill>

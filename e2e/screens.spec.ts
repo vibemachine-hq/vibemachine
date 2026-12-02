@@ -2179,6 +2179,9 @@ test('node detail: devices — discovered list and the settings dialog (tasks 51
   await settle(page);
   const card = page.locator('section', { hasText: 'Devices' }).filter({ hasText: 'backup stick' });
   await expect(card.getByText('unplugged', { exact: true })).toBeVisible();
+  // Task VM-191: the GPU's live use from the node's last heartbeat.
+  await expect(card.getByTestId('gpu-usage')).toHaveText('in use 64 % · 6.0 GB / 16.0 GB VRAM');
+  await card.screenshot({ path: join(SHOTS, info.project.name, 'node-devices-gpu-usage.png') });
   await card.getByRole('button', { name: 'Edit FTDI FT232R USB UART' }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByText('serial · unplugged · 0403:6001 @1-2')).toBeVisible();
