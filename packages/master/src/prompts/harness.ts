@@ -89,6 +89,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '4f19f692fe2ca70f695a9919722c0cf0062b15280c24cc3fa680784749406d92', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
     '815390b2000cb29c9c9f906121ed371b05e9388d5af93d44e63e5000bb169ba3', // task VM-276 (commit before wait-owner; the item carries the pushed build)
     '46ab68c3bda60f167e1f3b1e884a4410569e98a37e66a9d81879bb9d106aa045', // task VM-225 (research tasks for a question: --for)
+    '4c14b08abcdeb8c8580f9438e20e77dc8b29ad6ac659d2ed34a54835b2b8286d', // task VM-523 (file design tasks with --type design --for)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',

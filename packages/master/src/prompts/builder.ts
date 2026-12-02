@@ -202,6 +202,7 @@ ${OWNER_CHECK}
    than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
    on its own — do not send it to review. A question to investigate, not code:
    \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
+   Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A duplicate a run filed: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; other tasks: via the controller.
 ${step6}`;
   return { id: 'dev.steps', text, options };

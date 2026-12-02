@@ -36,7 +36,7 @@ import type { EventBus } from '../events/bus.js';
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
-  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config' | 'devices' | 'nodes'>>;
+  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts'>>;
 
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };
@@ -584,7 +584,57 @@ export class TaskService {
       });
     });
     this.publish('task.created', task, who, `${task.key} created: ${task.title}`);
+    // A design filed for a task (VM-523): the asking task waits for it, so its implementation follows the design.
+    if (task.type === 'design' && task.for_task_id) this.waitForDesign(task, who);
     return task;
+  }
+
+  /** The asking task of a design task gets a dependency on it (VM-523), once. */
+  private waitForDesign(design: Task, who: TaskActor): void {
+    const asking = design.for_task_id ? this.repos.tasks.get(design.for_task_id) : undefined;
+    if (!asking || asking.depends_on.includes(design.id) || ['done', 'cancelled'].includes(asking.status)) return;
+    const updated = this.repos.tasks.update(asking.id, { depends_on: [...asking.depends_on, design.id] }) ?? asking;
+    this.publish('task.updated', updated, who, `${asking.key} waits for its design ${design.key}`, {
+      fields: ['depends_on'],
+      action: 'waits_for_design',
+      from_task: design.key,
+    });
+  }
+
+  /**
+   * The owner's review item of a design (VM-523): a design run sent its design task to review — screenshots, the
+   * proposal folder and the run's handoff. VM-218 acts on the answer (Approve / Request changes).
+   */
+  private designReviewItem(task: Task, who: Extract<TaskActor, { kind: 'run' }>, note?: string): InboxItem {
+    const shots = (this.repos.artifacts?.list({ project_id: task.project_id }) ?? [])
+      .filter((a) => a.kind === 'screenshot' && a.task_ids.includes(task.id))
+      .slice(0, 20);
+    const context = [
+      `A design run finished **${task.key} ${task.title}** and sent it to review.`,
+      `Proposal: \`docs/design/proposals/${task.key}/\` on the run's branch (merged into the merge branch after the run).`,
+      shots.length
+        ? `## Screenshots\n${shots.map((a) => `- [${a.name}](/api/v1/artifacts/${a.id}/content)`).join('\n')}`
+        : 'No screenshots were attached to the task.',
+      task.handoff?.trim() ? `## Summary (the run's handoff)\n${task.handoff.trim()}` : '',
+      note?.trim() ? `## Note\n${note.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+      .slice(0, TEXT_MAX);
+    return this.repos.inbox.create({
+      project_id: task.project_id,
+      type: 'approval',
+      gate: 'design',
+      title: `Review the design ${task.key}: ${task.title}`.slice(0, 200),
+      context,
+      options: [
+        { key: 'approve', label: 'Approve' },
+        { key: 'changes', label: 'Request changes' },
+      ],
+      task_ids: [task.id, ...(task.for_task_id ? [task.for_task_id] : [])],
+      run_id: who.runId,
+      created_by: who.actor,
+    });
   }
 
   update(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
@@ -1106,6 +1156,10 @@ export class TaskService {
         if (this.opts.requireTestVerification?.(task.project_id) === false) {
           const why = 'Test verification is off for this project (require_test_verification: false).';
           return this.applyAction(task, 'verify', who, now, created, note ? `${note}\n\n${why}` : why);
+        }
+        // A design run's finished design goes to the owner too (VM-523).
+        if (task.type === 'design' && who.kind === 'run' && who.mode === 'design') {
+          created.push(this.designReviewItem(task, who, note));
         }
         return repos.tasks.update(task.id, { status: 'review' });
       case 'verify': {

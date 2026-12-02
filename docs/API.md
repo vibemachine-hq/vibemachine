@@ -283,7 +283,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 - `depends_on` may reference tasks of any project (no self-dependency, no cycles → 400); `parent_id` and
   `milestone_id` must belong to the same project. Deleting a task removes it from other tasks' `depends_on` and
   detaches its subtasks (and the tasks filed for it); keys are never reused.
-- `for_task_id` (VM-225, `vibem task add --type research --for <KEY>`): the asking task, same project, not the task
+- `for_task_id` (VM-225, `vibem task add --type research --for <KEY>`; a `design` task filed for `<KEY>` also adds itself to `<KEY>`'s `depends_on`, VM-523): the asking task, same project, not the task
   itself; `null` detaches. When the task goes to review (`POST /tasks/:id/review`), `Findings of <KEY> (<title>):
   <handoff>` is put in front of the asking task's handoff (`task.updated`, `action: findings`). `allow_tasks`
   (`--allow-tasks` / `--no-allow-tasks`): a side run (research) working on the task may file tasks outside its mode's

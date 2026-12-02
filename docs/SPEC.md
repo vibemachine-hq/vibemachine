@@ -1223,8 +1223,11 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   task (and its for-task) as artifacts; the run hands the task to review, never done. MCP `playwright`, skills
   `vibem-protocol` and `ui-testing`; `prompt_builder.design` like research. With two side modes, a side slot without a ready task
   is `idle` in `GET /scheduler` before any reason to wait (scheduler off, paused), and the project header shows only
-  side slots that are not idle. Still open under VM-217: the UI (VM-522),
-  the owner's inbox item on finish and the dependency of the asking task (VM-523), Claude artifacts and Codex image
+  side slots that are not idle. **Finish (VM-523):** when a design run sends its design task to
+  review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
+  task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
+  handoff; VM-218 acts on the answer. A design task filed `--for <KEY>` makes `<KEY>` depend on it, so the
+  implementation waits for the design (the dev harness says so). Still open: Claude artifacts and Codex image
   generation (VM-524).
 - **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
