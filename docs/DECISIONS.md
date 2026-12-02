@@ -1826,3 +1826,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the run is active; a task left in `review` returns to the pool when it ends. With the setting at 1 `vibem next`
   claims nothing (behaviour unchanged). Extra sessions of a project take their slots in the project's turn of the pass,
   like lane runs.
+
+- **2026-12-02 — Read-proxy wiring for regular-mode runs (task VM-237).** The dispatcher issues the proxy read token only
+  for runs (not scripts or terminals) whose provider repos got node-only credentials, for the repos in those
+  credentials (proxy name = last path segment of the remote). The session env carries the token as
+  `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` **without** `VIBEM_GIT_ORIGIN`, so nodes (also older ones, which ignore the new
+  `VIBEM_GIT_PROXY`) never use it for their own git — no node protocol bump. The node builds the proxy URL from its
+  run master URL (the one runs already use for the API), so it works behind the CA-pinned plain-http port too. The
+  proxy resolves names and the provider credential per run project (`cloneUrl/authorization` get the grant's run).
+  The Gitea regular-mode degraded note now says runs fetch through the proxy and only the Gitea MCP server is missing
+  (VM-238), instead of dropping the line, so Settings › Git still names what regular mode lacks.
+

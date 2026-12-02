@@ -353,8 +353,13 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   (`capabilities.scoped_tokens` false, `issueScopedToken` → 403 `unauthorized` naming regular mode; revoking is a
   no-op). Runs then get no Gitea credential inside their container; the master hands the provider's own token to the
   run's node only (`VIBEM_GIT_REMOTE_CREDS`, like a repo credential, stripped before the container starts), so the
-  node clones, fetches and pushes the project's provider repos (task VM-178); scoped in-container access without admin
-  rights is VM-146. `check()` is ok
+  node clones, fetches and pushes the project's provider repos (task VM-178). Inside the run the provider repos fetch
+  through the master's **read-only git proxy** (`/git-proxy/<name>.git`, tasks VM-236/VM-237): at dispatch the run gets
+  a proxy read token (`VIBEM_GIT_USER=vibem-run`, `VIBEM_GIT_TOKEN`, `VIBEM_GIT_PROXY=/git-proxy`, no
+  `VIBEM_GIT_ORIGIN`, so the node keeps using the provider credential for its own git) limited to the project's
+  provider repos and revoked at run end; the node points the run's provider remotes at `<master URL>/git-proxy/<name>.git`
+  (session `url.….insteadOf`) and the session credential helper answers only for those proxy URLs. Pushes from the run
+  stay impossible (dead push URL; the proxy refuses receive-pack). The Gitea MCP server in regular mode is VM-238. `check()` is ok
   in both modes and reports `mode` and the degraded features; Settings › Git shows them.
   Remote names: `<slug>-<repo name>` under the owner (e.g. `sync-music-code`), lowercased, `[a-z0-9_.-]`, ≤ 100
   chars (a hash suffix keeps cut names distinct). `<slug>-<repo>` is ambiguous (project `a-b` + repo `c` and project

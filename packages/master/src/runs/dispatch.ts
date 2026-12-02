@@ -51,6 +51,7 @@ import { REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js'
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
+import { READ_PROXY_PREFIX, readProxyName, type GitReadProxy } from '../git/read-proxy.js';
 import { claimedByOtherTests, testRunScope } from '../tasks/test-scope.js';
 
 export interface NodeRunDispatcherOptions {
@@ -82,6 +83,11 @@ export interface NodeRunDispatcherOptions {
   events?: EventBus;
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
   redactor?: Redactor;
+  /**
+   * The master's read-only git proxy (task VM-237): a run of a provider without per-run tokens (Gitea regular mode)
+   * gets a proxy read token for its provider repos, so it can fetch from inside its container; revoked at run end.
+   */
+  readProxy?: Pick<GitReadProxy, 'issue' | 'revoke'>;
   /** Git provider for run-scoped repo credentials (task 269); without scoped tokens runs clone anonymously. */
   git?: Pick<GitProvider, 'capabilities' | 'issueScopedToken' | 'revokeScopedTokens'> &
     Partial<Pick<GitProvider, 'gitCredential'>> & { readonly name?: string };
@@ -682,6 +688,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         ...runGitTokenNames(run.id),
       });
       if (!issued) return;
+      Object.assign(issued, this.readProxyEnv(run, issued));
       this.gitEnv.set(run.id, issued);
       this.gitPrincipal.set(run.id, payload.project_slug);
     } catch (err) {
@@ -690,6 +697,28 @@ export class NodeRunDispatcher implements RunDispatcher {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  /**
+   * Fetch access through the master's read proxy for a run that got node-only provider credentials (task VM-237,
+   * Gitea regular mode): a proxy read token limited to those repos. `VIBEM_GIT_USER`/`VIBEM_GIT_TOKEN` reach the
+   * container; there is no `VIBEM_GIT_ORIGIN`, so the node never uses the token for its own git. `VIBEM_GIT_PROXY` (the
+   * path prefix on the master) tells the node to point the container's provider remotes at the proxy.
+   */
+  private readProxyEnv(run: Run, issued: Readonly<Record<string, string>>): Record<string, string> {
+    const raw = issued[REMOTE_CREDS_ENV];
+    if (!this.opts.readProxy || !raw || issued.VIBEM_GIT_TOKEN) return {};
+    let creds: RemoteCredential[];
+    try {
+      creds = JSON.parse(raw) as RemoteCredential[];
+    } catch {
+      return {};
+    }
+    const names = [...new Set(creds.map((c) => readProxyName(c.remote)).filter((n): n is string => !!n))];
+    if (names.length === 0) return {};
+    const read = this.opts.readProxy.issue(run.id, names);
+    this.opts.redactor?.addSecret(read.token);
+    return { VIBEM_GIT_USER: read.username, VIBEM_GIT_TOKEN: read.token, VIBEM_GIT_PROXY: READ_PROXY_PREFIX };
   }
 
   /**
@@ -828,6 +857,7 @@ export class NodeRunDispatcher implements RunDispatcher {
   /** The run ended: forget its git credentials and revoke its tokens at the provider (best effort, task 238). */
   private endGit(runId: string): void {
     this.gitEnv.delete(runId);
+    this.opts.readProxy?.revoke(runId);
     const run = this.opts.repos.runs.get(runId);
     const git = run ? this.git(run.project_id) : this.opts.git;
     // The principal is the project's slug; after a master restart the in-memory map is empty, but the names derive

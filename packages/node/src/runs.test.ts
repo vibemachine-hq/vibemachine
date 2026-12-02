@@ -20,6 +20,7 @@ import {
   imageCliVersion,
   OutputTail,
   outcomeOf,
+  readProxyUrl,
   RunExecutor,
   runDockerSocketPath,
   type RunChannel,
@@ -3352,5 +3353,17 @@ describe('resolveRunImage (task VM-298)', () => {
     });
     expect(broken).toMatchObject({ image: 'a:1', state: 'warn' });
     expect(broken.detail).toMatch(/could not look up the master's run image b:2 \(docker down\)/);
+  });
+});
+
+describe('readProxyUrl (VM-237)', () => {
+  it('builds the proxy URL from the run master URL; nothing without a path and a token', () => {
+    const env = { VIBEM_GIT_PROXY: '/git-proxy', VIBEM_GIT_TOKEN: 'vgr_x' };
+    expect(readProxyUrl('http://10.0.1.5:3200', env)).toBe('http://10.0.1.5:3200/git-proxy');
+    expect(readProxyUrl('http://master:3200/base/', env)).toBe('http://master:3200/base/git-proxy');
+    expect(readProxyUrl('http://master:3200', { VIBEM_GIT_PROXY: '/git-proxy' })).toBeUndefined();
+    expect(readProxyUrl('http://master:3200', { VIBEM_GIT_TOKEN: 'vgr_x' })).toBeUndefined();
+    expect(readProxyUrl('http://master:3200', { ...env, VIBEM_GIT_PROXY: '//evil.test/x' })).toBeUndefined();
+    expect(readProxyUrl('not a url', env)).toBeUndefined();
   });
 });

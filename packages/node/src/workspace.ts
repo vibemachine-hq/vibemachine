@@ -180,6 +180,13 @@ export interface PrepareInput {
    * `credentials.origin`. The session credential helper answers only for allowed remotes of this origin.
    */
   gitOrigin?: string;
+  /**
+   * The master's read-only git proxy (`<master>/git-proxy`, task VM-237) for repos with node-only provider credentials
+   * (`remoteCredentials`, Gitea regular mode): inside the run those repos fetch through it
+   * (`url.<proxy>/<name>.git.insteadOf`), and the session credential helper answers for the proxy URLs with the run's
+   * proxy read token (`VIBEM_GIT_TOKEN`) instead of the provider's.
+   */
+  readProxy?: string;
 }
 
 /** Where session repos start instead of their merge branch heads (VM-255). */
@@ -496,18 +503,25 @@ export class WorkspaceManager {
       .filter((_, i) => !prepared[i]!.pushAllowed)
       .map((r) => ({ name: r.name, remote: r.remote }));
     const helper = join(metaDir, 'git-credential-vibem');
+    // Repos fetched through the master's read proxy (task VM-237): their remotes are rewritten inside the run.
+    const proxied = readProxyRewrites(input.readProxy, repos, input.remoteCredentials);
     // Reads (fetch/pull/ls-remote) work for every session repo: the run's token is read-only (task 238), push denial
     // is the dead pushurl + pushInsteadOf below and the provider refusing the token (task 300).
     await writeFile(
       helper,
-      credentialHelperScript(
-        repos.map((r) => r.remote),
-        input.gitOrigin ?? input.credentials?.origin,
-      ),
+      proxied.length > 0
+        ? credentialHelperScript(
+            proxied.map((p) => p.proxy),
+            input.readProxy,
+          )
+        : credentialHelperScript(
+            repos.map((r) => r.remote),
+            input.gitOrigin ?? input.credentials?.origin,
+          ),
     );
     await chmod(helper, 0o755);
     const gitconfig = join(metaDir, 'gitconfig');
-    await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes));
+    await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes, proxied));
     if (!state) {
       const next: SessionState = {
         branch: input.branch,
@@ -1207,10 +1221,36 @@ echo "password=$VIBEM_GIT_TOKEN"
 `;
 }
 
+/**
+ * Remote rewrites to the master's read proxy (task VM-237): every http(s) repo with node-only credentials fetches from
+ * `<proxy>/<last path segment of its remote>.git` (the name the master granted). None without a proxy.
+ */
+export function readProxyRewrites(
+  proxy: string | undefined,
+  repos: readonly Pick<WorkspaceRepo, 'name' | 'remote'>[],
+  remoteCreds: Readonly<Record<string, GitCredentials>> | undefined,
+): { remote: string; proxy: string }[] {
+  if (!proxy || !/^https?:\/\//.test(proxy)) return [];
+  const base = proxy.replace(/\/+$/, '');
+  const out: { remote: string; proxy: string }[] = [];
+  for (const r of repos) {
+    if (!remoteCreds?.[r.name] || !/^https?:\/\//.test(r.remote)) continue;
+    const name = new URL(r.remote).pathname
+      .split('/')
+      .filter(Boolean)
+      .pop()
+      ?.replace(/\.git$/, '');
+    if (name && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name))
+      out.push({ remote: r.remote, proxy: `${base}/${name}.git` });
+  }
+  return out;
+}
+
 function sessionGitConfig(
   helper: string,
   denied: readonly { name: string; remote: string }[],
   allowed: readonly string[],
+  proxied: readonly { remote: string; proxy: string }[] = [],
 ): string {
   const q = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   // Pushes to a denied remote are rewritten to the dead URL here, where the run cannot remove the rule (the repo's
@@ -1232,6 +1272,8 @@ function sessionGitConfig(
     '[safe]',
     '\tdirectory = *',
     ...rewrites,
+    // Fetches of provider repos go through the master's read proxy (VM-237); pushes keep the dead push URL above.
+    ...proxied.flatMap((p) => [`[url ${q(p.proxy)}]`, `\tinsteadOf = ${q(p.remote)}`]),
   ].join('\n')}\n`;
 }
 

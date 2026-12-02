@@ -44,8 +44,8 @@ export interface GiteaProviderOptions {
  * Scoped in-container access without admin rights: VM-146.
  */
 export const GITEA_REGULAR_DEGRADED = [
-  'No per-run Gitea tokens (machine accounts need a site-admin token): nodes clone and push with this token, ' +
-    'but agents cannot fetch, push or use the Gitea MCP server from inside a run (VM-146).',
+  'No per-run Gitea tokens (machine accounts need a site-admin token): nodes clone and push with this token; ' +
+    "runs fetch through the master's read-only git proxy (VM-237) but cannot use the Gitea MCP server (VM-238).",
   'Repos are created only for the token user or an organisation it may create repos in.',
 ];
 

@@ -1872,6 +1872,7 @@ export class RunExecutor {
       credentials = gitCredentials(secrets);
       remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
       ssh = sshCredentials(secrets);
+      const readProxy = readProxyUrl(this.opts.masterUrl, secrets);
       begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
       ws = await this.opts.workspace.prepare({
         projectSlug: run.project_slug,
@@ -1879,6 +1880,7 @@ export class RunExecutor {
         branch: run.branch,
         repos: run.repos,
         asRoot: run.as_root,
+        ...(readProxy ? { readProxy } : {}),
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
@@ -2840,6 +2842,23 @@ export const KNOWN_HOSTS_ENV = 'VIBEM_GIT_KNOWN_HOSTS';
 export function sshCredentials(env: Readonly<Record<string, string>>): SshCredentials | undefined {
   const key = env[SSH_KEY_ENV];
   return key ? { key, knownHosts: env[KNOWN_HOSTS_ENV] ?? '' } : undefined;
+}
+
+/**
+ * The master's read-only git proxy for the run (task VM-237): the master sends its path (`VIBEM_GIT_PROXY`, e.g.
+ * `/git-proxy`) with a proxy read token when its provider mints no per-run tokens; the run reaches it under the node's
+ * master URL, like the API. Undefined without one.
+ */
+export function readProxyUrl(masterUrl: string, env: Readonly<Record<string, string>>): string | undefined {
+  const path = env.VIBEM_GIT_PROXY;
+  if (!path || !/^\/[A-Za-z0-9/_-]*$/.test(path) || !env.VIBEM_GIT_TOKEN) return undefined;
+  try {
+    const base = new URL(masterUrl);
+    if (base.protocol !== 'http:' && base.protocol !== 'https:') return undefined;
+    return `${base.origin}${base.pathname.replace(/\/+$/, '')}${path}`;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Session env variable with the credentials of generic remotes (task 332): node-only, never in the container. */

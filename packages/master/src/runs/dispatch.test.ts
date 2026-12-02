@@ -1,4 +1,5 @@
 // Node run dispatch (task 268): run.start payload, run.status/run.exit reports, run token in the session env.
+import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
 import { Redactor } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -653,6 +654,63 @@ describe('NodeRunDispatcher git (task 269)', () => {
     expect(
       d3.sessionEnv({ id: run3.id, project_id: project.id, node_id: nodeId }).VIBEM_GIT_REMOTE_CREDS,
     ).toBeUndefined();
+  });
+
+  it('regular mode with the read proxy: a proxy read token for the provider repos only, revoked at run end (VM-237)', async () => {
+    const git = new FakeGitProvider();
+    git.capabilities.scopedTokens = false;
+    await git.createRepo({ name: 'alpha-workspace' } as never);
+    const remote = git.repos.get('alpha-workspace')!.cloneUrl;
+    mdb.repos.repos.update(mdb.repos.repos.list(project.id)[0]!.id, { remote });
+    // A generic remote with its own credential gets no proxy access (the provider does not host it).
+    mdb.repos.repos.create({
+      project_id: project.id,
+      name: 'ext',
+      role: 'code',
+      remote: 'http://other/x.git',
+      credential: 'X',
+    } as never);
+    const readProxy = new GitReadProxy();
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      redactor,
+      git,
+      readProxy,
+    });
+    const run = mkRun();
+    await d.start(run);
+    const env = d.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId });
+    expect(env).toMatchObject({ VIBEM_GIT_USER: READ_PROXY_USER, VIBEM_GIT_PROXY: '/git-proxy' });
+    // No origin: the node never uses the proxy token for its own git; it keeps the provider credential.
+    expect(env.VIBEM_GIT_ORIGIN).toBeUndefined();
+    expect(JSON.parse(env.VIBEM_GIT_REMOTE_CREDS!)).toHaveLength(1);
+    const grant = readProxy.access(env.VIBEM_GIT_TOKEN!);
+    expect(grant).toMatchObject({ runId: run.id });
+    expect([...grant!.repos]).toEqual(['alpha-workspace']);
+    expect(redactor.redactString(env.VIBEM_GIT_TOKEN!)).not.toContain(env.VIBEM_GIT_TOKEN!);
+    // The run ends: the token is dead.
+    d.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'succeeded',
+      reason: 'done',
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+    });
+    expect(readProxy.access(env.VIBEM_GIT_TOKEN!)).toBeUndefined();
+    // With per-run provider tokens nothing goes through the proxy.
+    git.capabilities.scopedTokens = true;
+    const run2 = mkRun();
+    await d.start(run2);
+    const env2 = d.sessionEnv({ id: run2.id, project_id: project.id, node_id: nodeId });
+    expect(env2.VIBEM_GIT_PROXY).toBeUndefined();
+    expect(readProxy.access(env2.VIBEM_GIT_TOKEN!)).toBeUndefined();
   });
 
   it('issues a project-scoped git token for the session env, records pushed branches and commits at exit', async () => {

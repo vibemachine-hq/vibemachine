@@ -15,10 +15,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 /** Where a repo lives upstream and how the master authenticates there. */
 export interface ReadProxyUpstream {
-  /** The repo's clone URL (`https://gitea.example.com/org/shop-code.git`), or undefined when the provider has none. */
-  cloneUrl(repo: string): Promise<string | undefined>;
-  /** The `authorization` header value for the provider (e.g. Basic with the regular token). */
-  authorization(): Promise<string | undefined>;
+  /**
+   * The repo's clone URL (`https://gitea.example.com/org/shop-code.git`), or undefined when the provider has none;
+   * `runId` is the run the token was issued to (its project decides where the repo lives, VM-237).
+   */
+  cloneUrl(repo: string, runId: string): Promise<string | undefined>;
+  /** The `authorization` header value for the provider (e.g. Basic with the regular token) for the run's project. */
+  authorization(runId: string): Promise<string | undefined>;
 }
 
 interface Grant {
@@ -106,9 +109,9 @@ async function serve(
       .send({ error: { code: 'unauthorized', message: 'git credentials required' } });
   }
   // Unknown and foreign repos look the same (no probing for names).
-  const base = grant.repos.has(repo) ? await upstream.cloneUrl(repo) : undefined;
+  const base = grant.repos.has(repo) ? await upstream.cloneUrl(repo, grant.runId) : undefined;
   if (!base) return fail(reply, 404, 'not_found', 'repository not found');
-  const auth = await upstream.authorization();
+  const auth = await upstream.authorization(grant.runId);
   const target = new URL(`${base.replace(/\/+$/, '')}${rest}${url.search}`);
   const headers: Record<string, string> = {
     'user-agent': String(request.headers['user-agent'] ?? 'git/vibem-proxy'),
@@ -140,4 +143,18 @@ async function serve(
   const body = request.body as NodeJS.ReadableStream | undefined;
   if (request.method === 'POST' && body && typeof body.pipe === 'function') body.pipe(up);
   else up.end();
+}
+
+/** The name a repo has under the proxy (`/git-proxy/<name>.git`): the last path segment of its remote, without `.git`. */
+export function readProxyName(remote: string): string | undefined {
+  try {
+    const name = new URL(remote).pathname
+      .split('/')
+      .filter(Boolean)
+      .pop()
+      ?.replace(/\.git$/, '');
+    return name && /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(name) ? name : undefined;
+  } catch {
+    return undefined;
+  }
 }

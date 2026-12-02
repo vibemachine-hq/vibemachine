@@ -593,6 +593,64 @@ describe('generic remotes with their own credential (task 332)', () => {
   });
 });
 
+describe('fetch through the master read proxy (VM-237)', () => {
+  it('inside the run provider repos fetch from the proxy with the run token; the provider credential stays on the node', async () => {
+    const ws = remote('ws', { 'README.md': 'ws\n' });
+    remote('code', { 'a.txt': 'v1\n' });
+    let provider: HttpGitServer | undefined;
+    let proxy: HttpGitServer | undefined;
+    await listenOnTestPort(async (port) => {
+      provider = await startHttpGit(remotes, port, { username: 'machine', password: 'regular-tok' });
+    });
+    await listenOnTestPort(async (port) => {
+      // The proxy stand-in serves the same repos under its own credential (the run's proxy read token).
+      proxy = await startHttpGit(remotes, port, { username: 'vibem-run', password: 'vgr_run1' });
+    });
+    try {
+      const codeUrl = `${provider!.url}/code.git`;
+      const http = new WorkspaceManager(join(tmp, 'proxy-node'), undefined, { protocols: ['file', 'http'] });
+      const repos = [
+        repo({ name: 'workspace', role: 'workspace', path: '.', remote: ws }),
+        repo({ name: 'code', remote: codeUrl, push_allow: [] }),
+      ];
+      const node = { username: 'machine', token: 'regular-tok', origin: provider!.url };
+      const p = await http.prepare({
+        projectSlug: 'p',
+        sessionId: 'P1',
+        branch: 'vibem/run-P1',
+        repos,
+        remoteCredentials: { code: node },
+        readProxy: `${proxy!.url}/`,
+      });
+      const code = p.repos.find((r) => r.name === 'code')!;
+      const config = await readFile(join(p.metaDir, 'gitconfig'), 'utf8');
+      expect(config).toContain(`[url "${proxy!.url}/code.git"]\n\tinsteadOf = "${codeUrl}"`);
+      expect(await readFile(join(p.metaDir, 'git-credential-vibem'), 'utf8')).not.toContain('regular-tok');
+      // A new commit upstream; the run fetches it like the agent would (session env + the run's token only).
+      const work = join(remotes, 'code-seed');
+      await writeFile(join(work, 'a.txt'), 'v2\n');
+      git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-am', 'upstream');
+      git(work, 'push', '--quiet', join(remotes, 'code.git'), 'main');
+      const providerCalls = provider!.seen.length;
+      const runEnv = { ...p.env, VIBEM_GIT_USER: 'vibem-run', VIBEM_GIT_TOKEN: 'vgr_run1' };
+      const fetched = await runGit(code.dir, runEnv, 'fetch', 'origin', 'main');
+      expect(fetched.code, fetched.out).toBe(0);
+      expect(git(code.dir, 'log', '-1', '--format=%s', 'FETCH_HEAD')).toBe('upstream');
+      expect(proxy!.seen).toContain('vibem-run:vgr_run1');
+      expect(provider!.seen.length).toBe(providerCalls);
+      // Another token fails; a push from the run still goes nowhere.
+      expect(
+        (await runGit(code.dir, { ...runEnv, VIBEM_GIT_TOKEN: 'vgr_other' }, 'fetch', 'origin', 'main')).code,
+      ).toBe(1);
+      expect((await runGit(code.dir, runEnv, 'push', 'origin', 'HEAD:refs/heads/x')).code).toBe(1);
+      expect(provider!.seen.length).toBe(providerCalls);
+    } finally {
+      await provider?.close();
+      await proxy?.close();
+    }
+  });
+});
+
 describe('node-side merges (task 333)', () => {
   /** Commits `files` on `branch` of the bare remote, starting from `from` (default: the branch itself or main). */
   function commitOn(bare: string, branch: string, files: Record<string, string>, from = branch, msg = 'change') {
