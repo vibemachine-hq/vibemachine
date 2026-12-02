@@ -1,0 +1,518 @@
+[
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "settings-diagnostics",
+  "path": "/settings/diagnostics",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Diagnostics shows 'Node connection ok — pi5-master is ready' and '0 failing' while the node is unreachable and an urgent 'Node connection (pi5-master): failing' health item is open",
+  "wrong": "Seeded master at 03:10-03:25: Settings > Diagnostics header '0 failing · 2 warnings · 15 ok', Node pi5-master > Node connection 'ok · pi5-master is ready' (GET /api/v1/doctor report finished 03:02:17). At the same time GET /api/v1/nodes says pi5-master 'unreachable', About/Packages show a red 'unreachable' pill, the top bar shows '3 health' and the inbox (type=health) holds 'Node connection (pi5-master): failing' (urgent, created 03:05). The page only renders the last self-test report and never reflects the newer failing result of the same check; the owner who opens Diagnostics from the health pill sees everything green. Same page also marks 'Account codex-pi: limited, logged in on 1 node' and 'Account claude-max: logged in on 0 nodes' as ok (green).",
+  "expected": "Diagnostics reflects the current state of each check (or at least marks a check that has an open failing health item, e.g. 'failing since 03:05 — last self-test 03:02 said ok') so the summary never says 0 failing while health items are open. DESIGN HealthItem / SPEC §17.37. Related to VM-352 (stale self-test vs live health), but this is the Diagnostics page itself.",
+  "cause": "packages/web/src/pages/settings/DiagnosticsSettings.tsx:21 (renders only api.ops.getDoctor() = last self-test report; open health items are not merged)",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/G/shots/d-light-diag-now-node.png",
+   "/tmp/audit/G/shots/d-light-inbox-health.png",
+   "/var/tmp/VibeMachine-shots/audit/dark-p/settings-diagnostics.png"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "settings-tokens / settings-secrets",
+  "path": "/settings/tokens",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Phone: a long API token or secret name pushes Rename/Revoke (Replace/Delete) off the card — the row overflows instead of truncating",
+  "wrong": "390 px, token 'laptop-cli-with-a-rather-long-descriptive-name-for-the-work-machine': the name runs past the card edge, the Rename button shows as a sliver at the right edge and Revoke is off-screen (table 479 px wide inside a 364 px overflow-x-auto wrapper, Revoke right edge at x=476 of 390). Same for secret 'GITHUB_PERSONAL_ACCESS_TOKEN_FOR_THE_RELEASE_PIPELINE_MIRROR': name cut by the card, only half the edit button visible, Replace and ✕ hidden. Only a horizontal swipe inside the card (no scroll cue) reaches the actions. The RevealOnce box also wraps its ✕ onto a line of its own. Desktop truncates correctly ('laptop-cli-with-a-rather-long-descrip…').",
+  "expected": "On phones the name wraps or truncates within the card and the actions stay visible (DESIGN Secrets/ApiTokens tables; touch rows). The mobile rule `max-md:max-w-none` keeps `truncate` (nowrap) without a width limit, so the table grows.",
+  "cause": "packages/web/src/pages/settings/VaultSettings.tsx:589 (token name td: truncate + max-md:max-w-none) and :147 (secret name td, same classes)",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/G/crops/p-dark-tokens-overflow.png",
+   "/tmp/audit/G/crops/p-light-secrets-overflow.png",
+   "/tmp/audit/G/shots/d-light-token-created.png"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "settings-security",
+  "path": "/settings/security",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Phone, Danger zone with a switch on: the remaining-time text 'on · 1 h 0 min left' is drawn over the config key 'controllers.allow_approvals'",
+  "wrong": "Turned on 'Controllers may approve gated actions' on the throwaway master (3119). At 390 px the row shows the mono key 'controllers.allow_approvals' running under the red mono 'on · 1 h 0 min left' — the two texts overlap. The key span neither wraps nor truncates; the time span is shrink-0 beside it.",
+  "expected": "Time-left on its own line (or below the title) on narrow screens; key truncates/wraps. DESIGN § Danger zone switches: each switch row has title, key in mono, what it unlocks, remaining time in red.",
+  "cause": "packages/web/src/ui/DangerSwitches.tsx:92 (key span, no truncate/break) with :97 (shrink-0 time span in the same flex row)",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/G/crops/p-dark-danger-overlap.png",
+   "/tmp/audit/G/shots/p-dark-danger-card.png"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "settings-general (also Prompt builder, project Settings)",
+  "path": "/settings",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Phone: the sticky Save bar floats ~80 px above the tab bar and covers the end of the page even at the bottom of the scroll",
+  "wrong": "With 1 unsaved change at 390 px, scrolled to the very end (scrollTop = max): the bar sits at y 650-712 while the tab bar starts at 791; the 'Every change is versioned — see Activity and History & undo' footer (y 676-694) and the bottom of the Trusted networks card are under the bar and cannot be scrolled into view. Sticky insets count from the scroll container's padding edge, so the container's 76 px bottom padding plus the bar's bottom-14 (56 px) are added up.",
+  "expected": "The bar rests just above the tab bar and never hides content at the scroll end (DESIGN task 376: one sticky Save bar). Use bottom-0 inside the padded scroller (or drop the extra offset).",
+  "cause": "packages/web/src/ui/ConfigEditor.tsx:200 (max-md:bottom-14) with packages/web/src/shell/Shell.tsx:151 (max-md:pb-[76px]); same pattern packages/web/src/pages/prompts/PromptBuilder.tsx:264",
+  "priority": 2,
+  "screenshots": [
+   "/tmp/audit/G/crops/p-light-savebar-overlap.png",
+   "/tmp/audit/G/shots/d-savebar-bottom.png"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "settings-git",
+  "path": "/settings/git",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Git providers: 'builtin' shows 5 projects although there are 4 — the hidden global-controller project is counted",
+  "wrong": "Seeded master: providers table 'builtin … Projects 5'; GET /api/v1/projects lists 4 (shop, sync-music, kvartyrna-bukhhalteriia, tcl-tv-cleanup); the DB also has the internal 'global-controller' project with git_provider=builtin, and the usage query counts every row of projects. Sidebar says 'All projects (4)'. (Empty master: 1, consistent there.)",
+  "expected": "Count only the projects the owner can see (exclude the global controller's internal project) so numbers match the Projects page.",
+  "cause": "packages/master/src/db/repositories/git-providers.ts:94-100 (usage() counts all projects rows)",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-git-projects5.png",
+   "/var/tmp/VibeMachine-shots/audit/dark-d/settings-git.png"
+  ]
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "screen": "settings-advanced (unknown section)",
+  "path": "/settings/bogus-section",
+  "variants": [
+   "light-d"
+  ],
+  "title": "An unknown settings section URL silently renders General while the URL keeps the bogus section",
+  "wrong": "/settings/bogus-section (and ?section=bogus) shows 'Settings / General' with General highlighted; the URL stays /settings/bogus-section, no 'not found' note. Project pages show a 'Project not found' card for an unknown slug.",
+  "expected": "A not-found note (like the 'Page not found' card) or a redirect to /settings that fixes the URL.",
+  "cause": "packages/web/src/pages/settings/GlobalSettings.tsx:121-122 (unknown raw → 'general')",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/shots/d-light-settings-bogus.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-tools",
+  "path": "/settings/tools",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Tools footnote points to 'tools.exclude (All keys)' — the All keys section no longer exists",
+  "wrong": "Footer of 'Installed on nodes': 'exclusions per node: tools.exclude (All keys).' All keys was folded into General › Advanced (task 548) and is not in the sub-nav.",
+  "expected": "'(General › Advanced)' as a link to /settings?setting=tools.exclude (DESIGN Fourth batch, task 548: All keys is gone from the sub-nav).",
+  "cause": "packages/web/src/pages/settings/ToolsSettings.tsx:260",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-tools-allkeys.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-preview",
+  "path": "/settings/preview",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Preview DNS shows roadmap jargon '(M9)' in the UI",
+  "wrong": "'TLS: previews are plain HTTP until public HTTPS is set up (M9).'",
+  "expected": "No milestone codes in the UI (task 430: 'no roadmap jargon in the UI', see LATER comment in GlobalSettings.tsx:100); e.g. '… until public HTTPS is set up (coming later).'",
+  "cause": "packages/web/src/pages/settings/PreviewDnsSettings.tsx:150",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-preview-m9.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-diagnostics",
+  "path": "/settings/diagnostics",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Diagnostics details show raw ISO timestamps and an empty 'largest lag: —'",
+  "wrong": "'TLS certificate: ca — valid until 2036-11-29T02:56:12.000Z', 'TLS certificate: server — valid until 2027-12-02T02:56:12.000Z' (raw ISO with milliseconds and Z); 'Event outbox lag — largest lag: — 0 events behind' (a dash where a name is expected when nothing lags). Same on the empty master.",
+  "expected": "Human dates like the rest of the app ('valid until 2 Dec 2027', owner timezone) and 'no lag' when 0 events are behind.",
+  "cause": "packages/master/src/doctor/checks.ts:341 (valid until ${c.not_after}) and :414 (largest lag: ${worst[0] || '—'} …)",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-diag-iso.png",
+   "/var/tmp/VibeMachine-shots/audit-empty/light-d/settings-diagnostics.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-security",
+  "path": "/settings/security",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Phone Danger zone: the 'Turn off after' hint is squeezed into a ~100 px third column (8 lines)",
+  "wrong": "Footer row 'Turn off after [1 hour ▾]' keeps the hint 'Turning a switch on asks for your password · every change is audited · a red banner shows on every page while one is on.' beside the select, so it wraps into a narrow column of 8 lines while the select floats mid-row.",
+  "expected": "Hint below the select on narrow screens (flex-wrap with basis-full).",
+  "cause": "packages/web/src/ui/DangerSwitches.tsx:115-131 (min-w-0 flex-1 span in the same row)",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/p-light-danger-turnoff.png",
+   "/var/tmp/VibeMachine-shots/audit/dark-p/settings-security.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "danger banner (all pages)",
+  "path": "/settings/security",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "DangerBanner is a pale red tint with an outlined red 'Turn off', not the solid red bar with white text and white button",
+  "wrong": "With 'Controllers may approve gated actions' on (throwaway master): banner background is a light/dark red tint, title in tx, time in tx2, button outlined red. Time format also differs from the card: banner '1 h 00 min left', card 'on · 1 h 0 min left'.",
+  "expected": "DESIGN §4 DangerBanner: 'global full-width --red bar … white \"Turn off now\"'; § Danger zone switches: '--red bar (white text, remaining time, white \"Turn off now\" button)'. One time format.",
+  "cause": "packages/web/src/shell/Shell.tsx:488-505 (tinted banner, outlined button)",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-danger-banner.png",
+   "/tmp/audit/G/crops/d-dark-danger-banner.png",
+   "/tmp/audit/G/shots/p-light-banner.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-registry",
+  "path": "/settings/registry",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Registry page repeats the same 'address of the built-in registry is unknown' error three times",
+  "wrong": "The red Address line, the 'Usage and cleanup' card and the 'Node images' card each spell out 'the address of the built-in registry is unknown: set registry.url to https://<master host>:<port>' (cards prefix 'No usable registry:'). The note text (13 px) is also larger than the card description above it (12 px) in Node images.",
+  "expected": "One error at the Address row; the two cards say briefly 'needs a usable registry (see above)'. Same body size within a card.",
+  "cause": "packages/web/src/pages/settings/RegistryUsageCard.tsx:156, packages/web/src/pages/settings/NodeImagesCard.tsx:182/192",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-registry-repeat.png",
+   "/var/tmp/VibeMachine-shots/audit/light-p/settings-registry.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-registry",
+  "path": "/settings/registry",
+  "variants": [
+   "light-d",
+   "dark-p"
+  ],
+  "title": "Registry kind switch: the 'Registry token' row does not follow the setting-row layout and differs between gitea and external",
+  "wrong": "Kind gitea: label 'Token with package read/write' above the Paste value / Use existing secret segmented; kind external: label 'Password or token' inline left of it. The row has no help icon, no DEFAULT/GLOBAL badge and its control starts at the card's left edge while every other row has label | control | badge columns. 'Registry: Gitea provider' is a free text field ('default provider') instead of a pick list of the configured providers.",
+  "expected": "Same SettingField layout as the rows above (DESIGN §4 ConfigTable/SettingField, task 547) and the same label placement for both kinds; provider as a select of /git/providers.",
+  "cause": "packages/web/src/pages/settings/RegistrySettings.tsx",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-registry-gitea-token.png",
+   "/tmp/audit/G/crops/d-light-registry-external-token.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-packages",
+  "path": "/settings/packages",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Packages intro ends with a raw enum pill 'Agents asking for more: catalog' and shows the nixpkgs revision twice",
+  "wrong": "Header: 'Nix packages every project gets … Agents asking for more: [catalog]' (the packages policy value as a gray pill, unexplained). The revision appears in the header ('nixpkgs 0dc498bfe4 · nixos-26.05' + Sync now) and again in the 'nixpkgs and store' card ('0dc498bf…2603193 (nixos-26.05)' + Update…). No store usage meter.",
+  "expected": "Plain words ('agents may install only catalog packages — change') with a link to the setting; one RevisionChip next to Update… and a store UsageMeter (DESIGN § Packages).",
+  "cause": "packages/web/src/pages/packages/PackagesPanel.tsx:102",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-packages-catalog.png",
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-packages.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-general",
+  "path": "/settings",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Links in General are orange (accent) in some places and blue elsewhere",
+  "wrong": "'manage accounts →' (Account order) and the footer 'Activity' / 'History & undo' are orange text-ac links; on the same page 'Prompt builder', '29 more', 'Show' and the sub-nav 'History & undo' are blue.",
+  "expected": "Links blue (DESIGN §2: --blue = links; orange only for primary action, active marker and owner counters).",
+  "cause": "packages/web/src/pages/settings/GeneralSettings.tsx:120,124,148",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-general-footer-links.png",
+   "/tmp/audit/G/crops/d-light-general-manage-accounts.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-automations / settings-git",
+  "path": "/settings/automations",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Two primary (orange) buttons in one view: '+ Rule' and '+ Schedule'; Git has '+ Provider' and 'Test connection'",
+  "wrong": "Automations: '+ Rule' and '+ Schedule' both filled accent. Git: '+ Provider' (header) and 'Test connection' (Test a remote) both accent-filled (the latter disabled pale orange).",
+  "expected": "One primary per view (DESIGN §4 Button: 'primary (orange, one per view)'); the second action secondary.",
+  "cause": null,
+  "priority": 3,
+  "screenshots": [
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-automations.png",
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-git.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-mcp (Add server drawer) / Prompt builder",
+  "path": "/settings/mcp",
+  "variants": [
+   "light-d",
+   "dark-p"
+  ],
+  "title": "MCP drawer inputs use the page background (--bg), so placeholders 'linear', 'npx', '1.2.3' read like filled values",
+  "wrong": "New MCP server drawer: every input/textarea is filled with --bg (#F5F6F8 light) and the placeholders in tx3 look like entered text ('Name: linear', 'Command: npx'). The Add secret / Create token dialogs use white (--s1) inputs. Prompt builder selects/textareas and the danger password field use bg-bg too.",
+  "expected": "Inputs on --s1 with a 1 px --bd border (DESIGN §2 tokens: --s1 'cards, sidebar, drawer, inputs'), consistently across dialogs and drawers.",
+  "cause": "packages/web/src/pages/mcp/McpDrawer.tsx:38-40; packages/web/src/pages/prompts/PromptBuilder.tsx:38,393,446; packages/web/src/ui/DangerSwitches.tsx:217",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-mcp-drawer.png",
+   "/tmp/audit/G/shots/d-light-secret-drawer.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-mcp",
+  "path": "/settings/mcp",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "MCP intro sentence is ungrammatical: 'Servers runs and controllers can use.'",
+  "wrong": "'Servers runs and controllers can use. Projects switch them per mode; …'",
+  "expected": "'Servers that runs and controllers can use.' or 'MCP servers available to runs and controllers.'",
+  "cause": "packages/web/src/pages/mcp/McpSettings.tsx:68",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-mcp-copy.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-advanced",
+  "path": "/settings?section=advanced",
+  "variants": [
+   "light-d",
+   "dark-d"
+  ],
+  "title": "Advanced: the ~32 % label column truncates config keys and wraps labels while the row has ~350 px empty before the badge",
+  "wrong": "Keys cut with ellipsis: 'modes.test.min_minutes_for_new_ta…', 'modes.merge.min_minutes_for_new_t…', 'modes.research.min_minutes_for_ne…', 'model_policy.providers.claude.mod…'; labels like 'No new task in the last … (dev runs)' and 'Network (merge runs) [dangerous]' wrap to 2-3 lines (help icon or pill on its own line) though the space between the control and the DEFAULT badge is empty. The label also contains a literal '…'.",
+  "expected": "Full key visible (it is the identifier owners search for); wider label column or wrap the key instead of truncating (DESIGN task 548: label | control | badges).",
+  "cause": "packages/web/src/ui/SettingField.tsx:1364 (label column minmax(180px,32%); key line truncates)",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-adv-labels.png",
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-general.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-advanced",
+  "path": "/settings?section=advanced",
+  "variants": [
+   "light-d",
+   "dark-d"
+  ],
+  "title": "Model policy rules editor: the effort select drops to an unlabeled line of its own under each rule",
+  "wrong": "Each rule card: 'set [provider: keep ▾] [model ▾]' then a lone 'high ▾' / 'low ▾' select on the next line without a label; only rule 5 shows 'effort: keep'. The when-clause is a truncated JSON string.",
+  "expected": "Effort on the 'set' line with the same 'effort:' prefix as provider/model, e.g. 'effort: high'.",
+  "cause": null,
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-adv-model-policy.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-general",
+  "path": "/settings",
+  "variants": [
+   "light-d",
+   "dark-d"
+  ],
+  "title": "Setting help: 'Related' keys are plain text, not links",
+  "wrong": "Help of Model (dev runs): 'Related modes.dev.effort model_policy.rules' rendered as mono text; no way to jump to them.",
+  "expected": "Each related key links to ?setting=<key> (the page already supports scrolling and flashing a key, task 550).",
+  "cause": null,
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-dark-help-related.png",
+   "/tmp/audit/G/shots/p-light-help.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-prompts",
+  "path": "/settings/prompts",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Prompt builder preview blocks have no provenance colour edge; hard-wrapped prompt text renders ragged",
+  "wrong": "Preview blocks ('title 5', 'protocol 967', 'dev.steps 466') are plain bordered boxes; the source lines are hard-wrapped at ~110 chars with indented continuations, so in the 360-560 px column every sentence breaks twice ('…project's repos' / 'checked out on…', '  `vibem next` …').",
+  "expected": "DESIGN §4 PromptBlock: mono text with a 3 px left border in the provenance colour, header '## name · layer · tokens'; reflow soft-wrapped lines in the preview (or keep the source unwrapped).",
+  "cause": "packages/web/src/pages/prompts/PromptBuilder.tsx:224-239",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-prompt-preview.png",
+   "/var/tmp/VibeMachine-shots/audit/dark-wide/settings-prompts.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-security",
+  "path": "/settings/security",
+  "variants": [
+   "light-d",
+   "dark-d"
+  ],
+  "title": "Active sessions: 'this device' row is not pinned first and is shorter than the others",
+  "wrong": "Light: 'this device' is the first row, dark: second (sessions with the same 'just now' sort arbitrarily). Its row is 37 px high (no Sign out button) vs 49 px for the others.",
+  "expected": "Current session always first; equal row heights (reserve the button column). DESIGN Security: sessions table with 'this device' pill.",
+  "cause": "packages/web/src/pages/settings/SecuritySettings.tsx:214-235",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/crops/d-light-sessions.png",
+   "/var/tmp/VibeMachine-shots/audit/dark-d/settings-security.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings (phone section nav)",
+  "path": "/settings",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Phone: settings sections are one 1500 px swipe strip of 18 entries; the 'General 1' count is unexplained",
+  "wrong": "At 390 px the sub-nav becomes a single horizontal row (scrollWidth 1522 px in 366 px) of 17 sections plus 'History & undo' styled as one of them; only 5 entries are visible, the rest are found by swiping (fade cue only). 'General' carries a bare '1' (global override count, explained only by a title tooltip that touch users never see).",
+  "expected": "A section picker that shows all sections on a phone (e.g. a select or a 2-column grid / list page) and a labelled count ('1 override') or none. DESIGN §4 SettingsSubNav.",
+  "cause": "packages/web/src/pages/settings/GlobalSettings.tsx:162-175",
+  "priority": 3,
+  "screenshots": [
+   "/tmp/audit/G/shots/p-light-nav-top.png",
+   "/var/tmp/VibeMachine-shots/audit/light-p/settings-about.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "screen": "settings-skills",
+  "path": "/settings/skills",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "title": "Phone: the skills list is a 300 px inner scroller inside the scrolling page",
+  "wrong": "Only 5 of 11 skills are visible; the rest scroll inside a max-h-[300px] box (scrollHeight 655) above the skill editor — a nested scroll area on a touch page.",
+  "expected": "Full list on phones (or list → detail navigation), no nested scroller.",
+  "cause": "packages/web/src/pages/skills/SkillsPanel.tsx:139",
+  "priority": 3,
+  "screenshots": [
+   "/var/tmp/VibeMachine-shots/audit/light-p/settings-skills.png"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": "VM-365",
+  "screen": "settings-general / settings-notifications",
+  "path": "/settings",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "title": "More 12 h times: Morning digest '08:30 AM' and quiet hours '11:00 PM' time inputs in General and Notifications",
+  "wrong": "General › Notifications 'Morning digest 08:30 AM'; Notifications › Other notification keys 'Morning digest 08:30 AM'; Schedule quiet hours '11:00 PM – 08:00 AM' (native time inputs follow the browser locale).",
+  "expected": "24 h like the rest of the app.",
+  "cause": null,
+  "priority": 3,
+  "screenshots": [
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-notifications.png",
+   "/var/tmp/VibeMachine-shots/audit/light-d/settings-general.png"
+  ]
+ }
+]
