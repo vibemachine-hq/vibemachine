@@ -156,6 +156,36 @@ export const ProvisionTokenCreated = named(
 );
 export type ProvisionTokenCreated = z.infer<typeof ProvisionTokenCreated>;
 
+/**
+ * A join or provisioning token the global controller created (task VM-437): the answer carries no value; the token and
+ * its line are in an owner-only inbox item (`inbox_item_id`, `GET /inbox/:id/secret`), which the owner copies from.
+ */
+export const TokenSentToInbox = named(
+  'TokenSentToInbox',
+  z.object({
+    /** The join token's API token id, or the provisioning token's id. */
+    id: Ulid,
+    name: z.string(),
+    expires_at: Timestamp.nullable(),
+    inbox_item_id: Ulid,
+    sent_to: z.literal('owner_inbox'),
+  }),
+);
+export type TokenSentToInbox = z.infer<typeof TokenSentToInbox>;
+
+/** `POST /nodes/tokens`: the token for the owner, a reference to the owner's inbox item for the global controller. */
+export const NodeJoinTokenResult = named('NodeJoinTokenResult', z.union([NodeJoinTokenCreated, TokenSentToInbox]));
+export type NodeJoinTokenResult = z.infer<typeof NodeJoinTokenResult>;
+
+/** `POST /nodes/provision-tokens`: like `NodeJoinTokenResult`. */
+export const ProvisionTokenResult = named('ProvisionTokenResult', z.union([ProvisionTokenCreated, TokenSentToInbox]));
+export type ProvisionTokenResult = z.infer<typeof ProvisionTokenResult>;
+
+/** Whether a token answer went to the owner's inbox (task VM-437) instead of carrying the value. */
+export function sentToInbox(value: object): value is TokenSentToInbox {
+  return (value as { sent_to?: unknown }).sent_to === 'owner_inbox';
+}
+
 /** `GET /nodes/ca` (public, task 260): the internal CA certificate nodes pin. */
 export const NodeCa = named('NodeCa', z.object({ pem: z.string(), fingerprint: z.string() }));
 export type NodeCa = z.infer<typeof NodeCa>;

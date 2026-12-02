@@ -303,7 +303,7 @@ describe('openDatabase', () => {
   it('committed migrations match the drizzle schema (run db:generate after schema changes)', () => {
     const { sqlite, close } = openDatabase({ path: ':memory:' });
     try {
-      expect(tables.length).toBe(49);
+      expect(tables.length).toBe(50);
       for (const table of tables) {
         const config = getTableConfig(table);
         const columns = (sqlite.pragma(`table_info(${config.name})`) as { name: string }[]).map((c) => c.name);

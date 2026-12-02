@@ -46,6 +46,7 @@ import type {
   DeviceProtect,
   InboxAnswer,
   InboxMessage,
+  InboxSecretEntry,
   InboxOption,
   InboxStatus,
   InboxType,
@@ -453,6 +454,8 @@ export const inboxItems = sqliteTable(
     dedup_key: text('dedup_key'),
     /** Health items (task VM-145): the owner muted the key's check until then (ISO); null = not muted. */
     muted_until: text('muted_until'),
+    /** The item has an owner-only value in `inbox_secrets` (task VM-437). */
+    has_owner_value: bool('has_owner_value').notNull().default(false),
     status: text('status').$type<InboxStatus>().notNull().default('open'),
     auto_resolve_after: integer('auto_resolve_after'),
     auto_resolve_at: text('auto_resolve_at'),
@@ -648,6 +651,19 @@ export const provisionTokens = sqliteTable('provision_tokens', {
   expires_at: text('expires_at').notNull(),
   used_at: text('used_at'),
   created_by: text('created_by').notNull(),
+  created_at: text('created_at').notNull(),
+});
+
+/**
+ * Owner-only values of inbox items (task VM-437): the join token or bootstrap line a global controller created. Kept
+ * out of `inbox_items` so no item read, event or notification can carry them; read only by `GET /inbox/:id/secret`
+ * (owner) and deleted when the item closes.
+ */
+export const inboxSecrets = sqliteTable('inbox_secrets', {
+  inbox_id: text('inbox_id')
+    .primaryKey()
+    .references(() => inboxItems.id, { onDelete: 'cascade' }),
+  entries: json<InboxSecretEntry[]>('entries').notNull(),
   created_at: text('created_at').notNull(),
 });
 

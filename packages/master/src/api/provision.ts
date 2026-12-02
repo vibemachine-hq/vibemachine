@@ -8,19 +8,25 @@ import { normalArch, type NodeImageSource } from '../nodes/node-image.js';
 import type { ProbeService } from '../nodes/probes.js';
 import type { ProvisionService } from '../nodes/provision.js';
 import type { ProvisionSessionService } from '../nodes/provision-sessions.js';
+import type { InboxService } from '../inbox/service.js';
 import { actorOf } from './actor.js';
+import { sendProvisionTokenToInbox, viaOwnerInbox } from './token-inbox.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
-/** `POST /nodes/provision-tokens` (owner; SPEC §17.36, task 420). */
+/** `POST /nodes/provision-tokens` (owner and global controller; SPEC §17.36, tasks 420/VM-437). */
 export function registerProvisionApi(
   api: FastifyInstance,
   deps: RegisterDeps,
   provision: ProvisionService,
   events?: EventBus,
+  /** The owner's inbox: bootstrap lines of the global controller go there (task VM-437); absent = 503 for it. */
+  inbox?: () => InboxService | undefined,
 ): void {
   registerRoute(api, routes.createProvisionToken, deps, ({ body, principal, request }) => {
     const actor = actorOf(principal);
+    const ownerInbox = inbox?.();
+    const toInbox = viaOwnerInbox(principal, ownerInbox);
     const created = provision.create(body, actor, request.headers.host);
     events?.publish({
       type: 'node.provision_token',
@@ -28,7 +34,8 @@ export function registerProvisionApi(
       summary: `provisioning token for "${created.name}" created (expires ${created.expires_at})`,
       data: { id: created.id, name: created.name, expires_at: created.expires_at },
     });
-    return created;
+    // The global controller never sees the line (task VM-437): it goes to the owner's inbox.
+    return toInbox ? sendProvisionTokenToInbox(ownerInbox, created, actor) : created;
   });
 }
 

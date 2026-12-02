@@ -1441,7 +1441,7 @@ event's `data.placement`.
   switch. Still the owner's: secret and credential values, tokens, logins, the danger switches and `controllers.*`,
   `parallel.*` (decision 57), approvals and where they are answered (`gates`, `gate_hooks`, notification
   destinations, `allow_approvals`), `host_root_setup`, `full_access`, a node's `runtime.allow_full_access` and
-  `runtime.allow_host_exec` (VM-347), adding a git provider or changing its URL/token, join and provision tokens (VM-437). Every change is audited with the actor
+  `runtime.allow_host_exec` (VM-347), adding a git provider or changing its URL/token. Every change is audited with the actor
   `controller:global`. API tests: `packages/master/test/global-controller-rights.test.ts`. Tasks are fully the controller's (task VM-344, §4.3 "Free
   edits"): any status with a reason, every field incl. `source: owner`, and removing or replacing the artifacts and
   attachments of tasks in its project (`DELETE /artifacts/:id`; MCP `list_task_attachments`, `delete_artifact`).
@@ -1450,6 +1450,16 @@ event's `data.placement`.
   root (`as: host`) only on nodes whose owner set `runtime.allow_host_exec`, and each root call of a controller is
   confirmed by the owner (unless `allow_all` + `allow_approvals`, as for every confirmation). Project controllers and
   runs never (not even under `allow_all`).
+  **Join and provisioning tokens** (task VM-437, owner 2026-12-02): the global controller creates node join tokens
+  (`POST /nodes/tokens`) and provisioning tokens (`POST /nodes/provision-tokens`) without a switch, but never sees
+  their value: its answer is `201 {id, name, expires_at, inbox_item_id, sent_to: owner_inbox}`. The token and the
+  line to run (join command and its Docker variant; the `curl … | sudo sh` bootstrap line) go to an owner-only global
+  inbox item (type `node`, option Done, auto-resolving when the token expires; flag `has_owner_value`). The value is
+  stored apart from the item (table `inbox_secrets`), so no item read, list, event, Activity entry, notification or
+  controller transcript carries it; only the owner reads it (`GET /inbox/:id/secret`, the inbox's "Show the line"),
+  and it is deleted when the item closes (answered, resolved or expired). Project controllers and runs get 403, also
+  under `allow_all` (both routes and the secret read stay on the never-list). The node image build line
+  (`POST /registry/node-image-bootstrap`, a scoped registry token) stays the owner's.
 - **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
   owner's switch is on (password, auto-revert like the others) for a controller — its project's effective config, or
   the global config for the global controller — the controller also passes owner-only API routes and the opened inline

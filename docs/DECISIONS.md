@@ -2091,3 +2091,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   258) behind protocol 36 plus the `node_log` capability; the stream is NDJSON so the master can redact and filter it
   line by line. `vibem node logs -f` on a node that cannot be followed prints the stored lines and why, exit 0
   (reading the log is the point; the reason is on stderr).
+
+- **2026-12-02 — Join and provisioning tokens of the global controller go to the owner's inbox (task VM-437, split
+  from VM-346).** The global controller creates node join and provisioning tokens by its standing scope (routes
+  `[O, CG]`), but the value never reaches it: the answer is a reference (`TokenSentToInbox`), the token and its line
+  go to an owner-only inbox item. Choices: the value lives in its own table (`inbox_secrets`), not in the item, so
+  every existing path that serialises items (API reads and lists, `inbox.created`/`inbox.resolved` event data,
+  Activity, push/ntfy/Telegram notifications, discuss messages to controllers) stays clean by construction; the item
+  carries only the flag `has_owner_value` (a `*_secret` key would be masked by the event redactor). The owner reads it
+  with a new owner-only `GET /inbox/:id/secret` (on `ALLOW_ALL_NEVER_OPS`), behind a "Show the line" button. Item type
+  `node` (not `owner_task`, whose context the inbox parses as an owner checklist), one option Done, auto-resolving at
+  the token's expiry; the value is deleted whenever the item closes. Both create operations stay on
+  `ALLOW_ALL_NEVER_OPS`: the global controller passes by scope, so the never-list only keeps project controllers out
+  under `allow_all`. The node image build line (`createNodeImageBootstrap`) is unchanged and stays owner-only until
+  the owner asks for it.

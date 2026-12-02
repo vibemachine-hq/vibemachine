@@ -255,6 +255,28 @@ describe('re-login items (task 555)', () => {
     expect(html).toContain('Store a fresh credential for claude-main');
   });
 
+  it('an item with an owner-only value (VM-437) offers "Show the line" while open, never the value itself', () => {
+    const tokenItem = item({
+      id: '01JITEM0000000000000000077',
+      project_id: null,
+      type: 'node',
+      title: 'Node join token "deck" for you',
+      context: 'The global controller created a single-use node join token.',
+      options: [{ key: 'done', label: 'Done' }],
+      default_option: 'done',
+      has_owner_value: true,
+      created_by: 'controller:global',
+    });
+    const html = render(`/inbox?item=${tokenItem.id}`, [tokenItem], (c) => {
+      c.setQueryData(inboxItemKey(tokenItem.id), tokenItem);
+    });
+    expect(html).toContain('>Only for you<');
+    expect(html).toContain('Show the line');
+    const closed = { ...tokenItem, status: 'resolved' as const, has_owner_value: false };
+    const after = render(`/inbox?item=${closed.id}`, [], (c) => c.setQueryData(inboxItemKey(closed.id), closed));
+    expect(after).not.toContain('Show the line');
+  });
+
   it('a provisioning plan approval links its session page and offers the agent message box (VM-205)', () => {
     const plan = item({
       id: '01JITEM0000000000000000077',

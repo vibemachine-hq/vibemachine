@@ -107,6 +107,7 @@ import {
   ControllerRequestResult,
   InboxDiscussResult,
   InboxItem,
+  InboxSecret,
   InboxListQuery,
   InboxMessageCreate,
   InboxMuteRequest,
@@ -275,9 +276,9 @@ import {
   ApiTokenCreated,
   ApiTokenPatch,
   NodeCa,
-  NodeJoinTokenCreated,
+  NodeJoinTokenResult,
   ProvisionTokenCreate,
-  ProvisionTokenCreated,
+  ProvisionTokenResult,
 } from '../schemas/token.js';
 import { Probe, ProbeRegistered, ProbeRegisterRequest } from '../schemas/probe.js';
 import {
@@ -1251,6 +1252,17 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: InboxItem,
+  },
+  getInboxSecret: {
+    method: 'GET',
+    path: '/inbox/:id/secret',
+    summary:
+      'The owner-only value of an item (`has_owner_value`, task VM-437): the join token or bootstrap line a global ' +
+      'controller created; 404 when the item has none or is closed (the value is dropped then)',
+    tags: ['inbox'],
+    scopes: [O],
+    params: IdParams,
+    response: InboxSecret,
   },
   addInboxMessage: {
     method: 'POST',
@@ -3390,22 +3402,25 @@ export const routes = defineRoutes({
   createNodeJoinToken: {
     method: 'POST',
     path: '/nodes/tokens',
-    summary: 'Create a single-use node join token (with the internal CA fingerprint to pin)',
+    summary:
+      'Create a single-use node join token (with the internal CA fingerprint to pin). The global controller gets no ' +
+      'value: the token and the join line go to an owner-only inbox item (task VM-437)',
     tags: ['nodes'],
-    scopes: [O],
+    scopes: [O, CG],
     body: NodeJoinTokenCreate,
-    response: NodeJoinTokenCreated,
+    response: NodeJoinTokenResult,
     status: 201,
   },
   createProvisionToken: {
     method: 'POST',
     path: '/nodes/provision-tokens',
     summary:
-      'Create a one-time provisioning token for the autonomous bootstrap line (SPEC §17.36; 1 h, single use; 409 without node TLS)',
+      'Create a one-time provisioning token for the autonomous bootstrap line (SPEC §17.36; 1 h, single use; 409 ' +
+      'without node TLS). The global controller gets no value: the line goes to an owner-only inbox item (task VM-437)',
     tags: ['nodes'],
-    scopes: [O],
+    scopes: [O, CG],
     body: ProvisionTokenCreate,
-    response: ProvisionTokenCreated,
+    response: ProvisionTokenResult,
     status: 201,
   },
   registerProbe: {

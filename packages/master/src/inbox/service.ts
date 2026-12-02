@@ -11,6 +11,7 @@ import {
   HEALTH_ONE_SHOT_DAYS,
   ANSWERED_ASSUMPTION_PREFIX,
   addActiveMinutes,
+  AUTO_RESOLVE_MAX_MINUTES,
   DEFAULT_CONFIG,
   ownerTimeZone,
   resolveConfig,
@@ -21,6 +22,8 @@ import {
   type InboxCreate,
   type InboxItem,
   type InboxListQuery,
+  type InboxSecret,
+  type InboxSecretEntry,
   type InboxType,
   type JsonObject,
   type Task,
@@ -56,6 +59,8 @@ const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE]);
 
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';
+/** The only option of an owner-only value's item (task VM-437). */
+export const SECRET_DONE = 'done';
 const AUTO_RESOLVE_TYPES = ['question', 'decision', 'proposal', 'blocked'] as const;
 type AutoResolveType = (typeof AUTO_RESOLVE_TYPES)[number];
 
@@ -373,6 +378,61 @@ export class InboxService {
       this.publish('inbox.created', item, input.actor, item.title);
       return item;
     });
+  }
+
+  /**
+   * An owner-only value for the owner (task VM-437): a global inbox item (type `node`, option Done) whose
+   * `entries` — e.g. a join token and its line — only `secret()` returns to the owner. The item, its event and its
+   * notifications carry only `has_owner_value`; the value is dropped when the item closes, at the latest when it
+   * auto-resolves at `expiresAt` (the token is useless then).
+   */
+  raiseSecret(input: {
+    title: string;
+    context: string;
+    entries: InboxSecretEntry[];
+    actor: string;
+    expiresAt: string | null;
+  }): InboxItem {
+    const minutes =
+      input.expiresAt === null
+        ? null
+        : Math.min(
+            AUTO_RESOLVE_MAX_MINUTES,
+            Math.max(1, Math.ceil((Date.parse(input.expiresAt) - this.now()) / 60_000)),
+          );
+    return this.atomic(() => {
+      const item = this.repos.inbox.create({
+        project_id: null,
+        type: 'node',
+        title: input.title.slice(0, 200),
+        context: input.context.slice(0, TEXT_MAX),
+        options: [{ key: SECRET_DONE, label: 'Done' }],
+        default_option: SECRET_DONE,
+        urgency: 'normal',
+        blocking: false,
+        task_ids: [],
+        run_id: null,
+        gate: null,
+        auto_resolve_after: minutes,
+        auto_resolve_at:
+          minutes === null
+            ? null
+            : minutes < AUTO_RESOLVE_MAX_MINUTES && input.expiresAt
+              ? input.expiresAt
+              : new Date(this.now() + minutes * 60_000).toISOString(),
+        secret: input.entries,
+        created_by: input.actor,
+      });
+      this.publish('inbox.created', item, input.actor, item.title);
+      return item;
+    });
+  }
+
+  /** The owner-only value of an open item (task VM-437); 404 when it has none (any more). Owner check: the route. */
+  secret(id: string): InboxSecret {
+    const entries = this.repos.inbox.get(id) ? this.repos.inbox.secret(id) : undefined;
+    if (!entries) throw HttpError.notFound('this inbox item holds no value (none, or it was closed)');
+    return { item_id: id, entries };
   }
 
   /** Resolves a used confirmation (task 147) without further side effects. */

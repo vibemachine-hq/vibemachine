@@ -33,6 +33,7 @@ import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button } from './controls.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
+import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -911,6 +912,45 @@ function ReloginAction({ accountId, nodeId }: { accountId: string; nodeId: strin
 }
 
 /** A provisioning plan's approval (task VM-205): the session link and the agent message box, when it is one. */
+/**
+ * The owner-only value of an item (task VM-437): a join token or bootstrap line the global controller created. Fetched
+ * only when the owner asks for it, never part of the item; gone once the item is closed.
+ */
+function SecretSection({ itemId }: { itemId: string }) {
+  const [shown, setShown] = useState(false);
+  const secret = useQuery({
+    queryKey: ['inbox', itemId, 'secret'],
+    queryFn: () => api.ops.getInboxSecret({ params: { id: itemId } }),
+    enabled: shown,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  });
+  return (
+    <Section label="Only for you">
+      {!shown ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={() => setShown(true)}>Show the line</Button>
+          <span className="text-[12px] text-tx3">A credential: copy it to the machine, then mark this item Done.</span>
+        </div>
+      ) : secret.isPending ? (
+        <p className="text-[13px] text-tx3">Loading…</p>
+      ) : secret.isError ? (
+        <Note tone="red">{errorMessage(secret.error)}</Note>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {secret.data.entries.map((e) => (
+            <div key={e.label} className="flex min-w-0 flex-col gap-1">
+              <span className="text-[12px] text-tx2">{e.label}</span>
+              <CommandBlock text={e.value} label={e.label} />
+            </div>
+          ))}
+        </div>
+      )}
+    </Section>
+  );
+}
+
 function ProvisionSection({ itemId }: { itemId: string }) {
   return (
     <ProvisionInboxLink itemId={itemId}>
@@ -1016,6 +1056,8 @@ function DetailCard({
       ) : null}
 
       {item.gate === 'confirm' && item.project_id === null ? <ProvisionSection itemId={item.id} /> : null}
+
+      {open && item.has_owner_value ? <SecretSection itemId={item.id} /> : null}
 
       {ownerCheck ? (
         <Section label="Steps">

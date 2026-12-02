@@ -1,6 +1,6 @@
-import type { InboxItem, InboxOption, InboxStatus, InboxType, Urgency } from '@vibem/shared';
+import type { InboxItem, InboxOption, InboxSecretEntry, InboxStatus, InboxType, Urgency } from '@vibem/shared';
 import { and, asc, desc, eq, gt, isNull, lte } from 'drizzle-orm';
-import { inboxItems } from '../schema.js';
+import { inboxItems, inboxSecrets } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 export interface InboxInput {
@@ -23,6 +23,10 @@ export interface InboxInput {
   dedup_key?: string | null;
   auto_resolve_after?: number | null;
   auto_resolve_at?: string | null;
+  /**
+   * An owner-only value (task VM-437): stored apart from the item (`inbox_secrets`), the item gets `has_owner_value`.
+   */
+  secret?: InboxSecretEntry[];
   /** Default `owner`. */
   created_by?: string;
 }
@@ -41,7 +45,7 @@ export interface InboxListFilter {
 export function inboxRepository({ db, newId, now }: RepoContext) {
   return {
     create(input: InboxInput): InboxItem {
-      return db
+      const item = db
         .insert(inboxItems)
         .values({
           id: newId(),
@@ -59,6 +63,7 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           account_id: input.account_id ?? null,
           node_id: input.node_id ?? null,
           dedup_key: input.dedup_key ?? null,
+          has_owner_value: input.secret !== undefined,
           status: 'open',
           auto_resolve_after: input.auto_resolve_after ?? null,
           auto_resolve_at: input.auto_resolve_at ?? null,
@@ -69,6 +74,15 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
         })
         .returning()
         .get();
+      if (input.secret !== undefined) {
+        db.insert(inboxSecrets).values({ inbox_id: item.id, entries: input.secret, created_at: now() }).run();
+      }
+      return item;
+    },
+
+    /** The owner-only value of an item (task VM-437), while it has one. */
+    secret(id: string): InboxSecretEntry[] | undefined {
+      return db.select().from(inboxSecrets).where(eq(inboxSecrets.inbox_id, id)).get()?.entries;
     },
 
     /** Open items whose auto-resolve time has come (oldest deadline first). */
@@ -122,9 +136,12 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
     update(id: string, patch: InboxUpdate): InboxItem | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
+      // A closed item drops its owner-only value (task VM-437): it is only kept while the owner may still copy it.
+      const closing = values.status !== undefined && values.status !== 'open';
+      if (closing) db.delete(inboxSecrets).where(eq(inboxSecrets.inbox_id, id)).run();
       return db
         .update(inboxItems)
-        .set({ ...values, ...bump() })
+        .set({ ...values, ...(closing ? { has_owner_value: false } : {}), ...bump() })
         .where(eq(inboxItems.id, id))
         .returning()
         .get();

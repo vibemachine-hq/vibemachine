@@ -105,7 +105,9 @@ export const ALLOW_ALL_NEVER_OPS: ReadonlySet<string> = new Set([
   'wipeNodeAccounts',
   // Commands on nodes (task VM-347): owner and global controller only, never a project controller.
   'execNode',
-  // Provisioning: root on new machines and join tokens (VM-290 handoff: never, not partly opened).
+  // Provisioning: root on new machines and join tokens (VM-290 handoff: never, not partly opened). The global
+  // controller creates join and provisioning tokens by its standing scope (task VM-437), but never sees the value:
+  // it goes to an owner-only inbox item, which only the owner reads.
   'createNodeJoinToken',
   'createProvisionToken',
   'listProbes',
@@ -125,6 +127,7 @@ export const ALLOW_ALL_NEVER_OPS: ReadonlySet<string> = new Set([
   'startProvisionAgent',
   'createProvisionJoinToken',
   'cancelProvision',
+  'getInboxSecret',
   // The owner's conversation with sessions: a controller must not speak as the owner.
   'takeoverRun',
   'releaseRun',

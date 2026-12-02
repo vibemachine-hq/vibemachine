@@ -9,7 +9,9 @@ import type { JobService } from '../jobs/index.js';
 import type { DeviceService } from '../nodes/devices.js';
 import type { PruneParams } from '../nodes/prune.js';
 import type { Principal } from '../auth/routes.js';
+import type { InboxService } from '../inbox/service.js';
 import { actorOf } from './actor.js';
+import { sendJoinTokenToInbox, viaOwnerInbox } from './token-inbox.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
@@ -53,6 +55,8 @@ export function registerNodeRoutes(
   address?: Omit<BootstrapUrlInput, 'requestHost' | 'certHosts'> & { certHosts?: () => string[] },
   /** The node agents' own logs (task VM-470); absent = empty logs. */
   logs?: NodeLogService,
+  /** The owner's inbox: join tokens of the global controller go there (task VM-437); absent = 503 for it. */
+  inbox?: () => InboxService | undefined,
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -319,7 +323,9 @@ export function registerNodeRoutes(
   registerRoute(api, routes.unsetNodeEnv, deps, ({ params, principal }) =>
     nodes.unsetEnv(params.id, params.name, actorOf(principal)),
   );
-  registerRoute(api, routes.createNodeJoinToken, deps, ({ body, request }) => {
+  registerRoute(api, routes.createNodeJoinToken, deps, ({ body, request, principal }) => {
+    const ownerInbox = inbox?.();
+    const toInbox = viaOwnerInbox(principal, ownerInbox);
     const fingerprint = ca ? ca().fingerprint : null;
     const where = bootstrapUrl({
       requestHost: request.headers.host,
@@ -328,13 +334,15 @@ export function registerNodeRoutes(
       certHosts: address?.certHosts?.() ?? [],
       listenPort: address?.listenPort ?? 3100,
     });
-    return {
+    const created = {
       ...nodes.createJoinToken(body),
       ca_fingerprint: fingerprint,
       // The node joins over the master's TLS on the same port when it has the internal CA (task 260).
       master_url: fingerprint ? where.origin.replace(/^http:/i, 'https:') : where.origin,
       master_url_warning: where.warning,
     };
+    // The global controller never sees the token (task VM-437): it goes to the owner's inbox.
+    return toInbox ? sendJoinTokenToInbox(ownerInbox, created, actorOf(principal)) : created;
   });
   registerRoute(api, routes.getNodeCa, deps, () => {
     if (!ca) throw HttpError.notFound('this master serves no TLS for nodes (VIBEM_NODE_TLS=0)');
