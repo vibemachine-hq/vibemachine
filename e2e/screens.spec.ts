@@ -1688,6 +1688,14 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
   const sessions = runs.items.filter((r) => !work.has(r.mode) && r.status === 'running').length;
   expect(sessions).toBeGreaterThan(0);
   const note = ` · ${sessions} session${sessions === 1 ? '' : 's'}`;
+  // The seeded node gets no heartbeats: late in a long run it is offline and the summary says "no run slots while no
+  // node is ready". The list is kept fresh, as the other node tests do.
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map(freshNode) } });
+  });
 
   await page.goto(`${base()}/nodes`);
   const summary = page.getByTestId('nodes-run-summary');
