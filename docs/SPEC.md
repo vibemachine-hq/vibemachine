@@ -410,8 +410,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   task 532 — the dependency's run branch is already merged, so work goes on and one test run verifies both; merge
   tasks still wait for `done`), requirements satisfiable on the
   current node, mode matches; order by priority, milestone order, `source=owner` first on ties, then age.
-  Per mode (task 20): dev = `ready` tasks with mode dev|any; test = `review` tasks to verify plus `ready` tasks with
-  mode test|any; merge = `ready` merge tasks (merge tasks never go to dev runs; a merge task the merge run handed to
+  Per mode (task 20): dev = `ready` tasks with mode dev|any; test = `review` tasks to verify only (VM-467: a test run may not
+  start or complete a `ready` task, so none is offered, whatever its mode; `any` = a dev run may take it, a test run
+  verifies it in review; when every review task is claimed by other test sessions the answer is empty); merge = `ready` merge tasks (merge tasks never go to dev runs; a merge task the merge run handed to
   `review` is verified by a test run like any other task, task 56). A missing dependency counts as
   not done; tasks without a milestone come after all milestones. Placement is a hook (all tasks placeable until M2).
 - **Parent tasks** (task VM-108): a task with open subtasks (`parent_id` children not yet `cancelled` or at

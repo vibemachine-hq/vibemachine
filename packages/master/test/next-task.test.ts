@@ -117,17 +117,27 @@ describe('ordering', () => {
 });
 
 describe('modes', () => {
-  it('dev takes ready dev|any work; test takes review tasks and ready test|any work; merge takes merge tasks', async () => {
+  it('dev takes ready dev|any work; test takes review tasks only (VM-467); merge takes merge tasks', async () => {
     const devOnly = await create({ title: 'dev', mode: 'dev', priority: 1 });
     const testOnly = await create({ title: 'test', mode: 'test', priority: 2 });
     const merge = await create({ title: 'merge', type: 'merge', priority: 0 });
     expect(await nextKey('?mode=dev')).toBe(devOnly.key);
-    expect(await nextKey('?mode=test')).toBe(testOnly.key);
+    expect(await nextKey('?mode=test')).toBeNull(); // ready work is never offered to a test run, even mode=test
+    expect(testOnly.status).toBe('ready');
     expect(await nextKey('?mode=merge')).toBe(merge.key);
     await call('POST', `/tasks/${devOnly.key}/start`);
     await call('POST', `/tasks/${devOnly.key}/review`);
-    expect(await nextKey('?mode=test')).toBe(devOnly.key); // priority 1 < 2
+    expect(await nextKey('?mode=test')).toBe(devOnly.key);
     expect(await nextKey('?mode=dev')).toBeNull();
+  });
+
+  it('a ready P1 mode=any feature and a P2 review task: a test run gets the review task; only the feature → nothing (VM-467)', async () => {
+    const feature = await create({ title: 'feature', type: 'feature', mode: 'any', priority: 1 });
+    expect(await nextKey('?mode=test')).toBeNull();
+    const reviewed = await create({ title: 'reviewed', priority: 2 });
+    mdb.repos.tasks.update(reviewed.id, { status: 'review' });
+    expect(await nextKey('?mode=test')).toBe(reviewed.key);
+    expect(await nextKey('?mode=dev')).toBe(feature.key);
   });
 
   it('a merge task the merge run handed to review is verified by a test run, never by a dev run (task 56)', async () => {
@@ -145,6 +155,7 @@ describe('modes', () => {
   it("run tokens get their run's mode; asking for another mode → 403", async () => {
     await create({ title: 'dev work', mode: 'dev' });
     const t = await create({ title: 'test work', mode: 'test' });
+    mdb.repos.tasks.update(t.id, { status: 'review' });
     expect(await nextKey('', runToken('test'))).toBe(t.key);
     expect(await nextKey('', runToken('dev'))).toBe('SM-1');
     expect((await call('GET', '/projects/sync-music/tasks/next?mode=test', undefined, runToken('dev'))).status).toBe(
