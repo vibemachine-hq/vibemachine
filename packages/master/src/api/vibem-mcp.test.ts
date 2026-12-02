@@ -97,6 +97,28 @@ describe('vibem-mcp over HTTP (task 144)', () => {
   });
 });
 
+describe('vibem-mcp task edits by controllers (task VM-344)', () => {
+  it('update_task takes status + reason; the controller sees delete_artifact', async () => {
+    const created = await call('create_task', { id: 'shop', body: { title: 'Relayed', source: 'owner' } }, ctlShop);
+    const key = created.body.result.structuredContent.key as string;
+    expect(created.body.result.structuredContent.source).toBe('owner');
+    const tools = (await rpc('tools/list', undefined, ctlShop)).body.result.tools as any[];
+    const update = tools.find((t) => t.name === 'update_task');
+    expect(Object.keys(update.inputSchema.properties.body.properties)).toEqual(
+      expect.arrayContaining(['status', 'reason', 'source', 'attempts']),
+    );
+    expect(tools.map((t) => t.name)).toEqual(expect.arrayContaining(['delete_artifact', 'list_task_attachments']));
+    const short = await call('update_task', { id: key, body: { status: 'backlog', reason: 'later' } }, ctlShop);
+    expect(short.body.result.isError).toBe(true);
+    const moved = await call(
+      'update_task',
+      { id: key, body: { status: 'backlog', reason: 'parked until the owner decides' } },
+      ctlShop,
+    );
+    expect(moved.body.result.structuredContent).toMatchObject({ status: 'backlog' });
+  });
+});
+
 describe('vibem-mcp tools/list by scope (task 352)', () => {
   it('owner sees owner-only tools, a controller does not; node tokens are refused', async () => {
     const listOf = async (bearer: string) =>
