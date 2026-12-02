@@ -789,7 +789,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
           <span>
             {plan.approved_at
               ? `approved by ${plan.approved_by} ${ago(plan.approved_at)}`
-              : `${revised ? 'revised ' : ''}proposed ${ago(plan.proposed_at)}`}
+              : `${revised ? 'revision ' : ''}proposed ${ago(plan.proposed_at)}`}
             {' · '}
             <span className="font-mono">{stepProgress(plan.steps)}</span>
           </span>
@@ -934,7 +934,7 @@ function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetai
     >
       <p className="text-[13px] text-tx2">
         {kept.size
-          ? `${[...kept].join(', ')} ${kept.size === 1 ? 'stays' : 'stay'} as done; the agent goes on with the new steps. `
+          ? `${[...kept].join(', ')} ${kept.size === 1 ? 'stays as it is' : 'stay as they are'}; the agent goes on with the new steps. `
           : ''}
         The agent executes the steps without danger. Steps that touch the network, disks or the kernel run only once you
         approve them — here or later on this page.

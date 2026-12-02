@@ -259,7 +259,7 @@ describe('provisioning pages', () => {
     });
     const html = render('/nodes/provisions/01PROV', (c) => c.setQueryData(PROVISION_KEYS.detail('01PROV'), s));
     expect(html).toContain('Approve revised plan…');
-    expect(html).toContain('revised proposed');
+    expect(html).toContain('revision proposed');
     expect(html).toMatch(/Revised plan: (<!-- -->)?s1, s2/);
     expect(html).toContain('Kept from the plan');
     expect(html).toContain('New steps to approve');
