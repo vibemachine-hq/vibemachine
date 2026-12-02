@@ -59,7 +59,7 @@ beforeEach(() => {
   mdb = memoryDb();
   const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
-  vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' });
+  vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' }); // secret-scan: allow (fake)
   const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
   accounts.create({ provider: 'claude', name: 'c', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
   connected = new Set();
