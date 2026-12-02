@@ -3577,3 +3577,35 @@ of VM-136 (root on joined nodes).
   prints stdout lines to stdout, stderr and the platform's lines to stderr and exits with the command's exit code
   (`--confirm <id>` for a controller's root call); MCP tool `exec_node` (group `nodes`, in
   `vibem_mcp.tools.global_controller`). The global controller's prompt explains both ("Commands on nodes").
+
+### 17.42 The node agent's own log (task VM-470, part 2 of VM-449, owner 2026-12-02)
+
+When a node has a problem the owner reads what the node said, also after it disconnected or was cordoned.
+
+- **On the node**: everything the node daemon (`vibem-node run`, the `vibem-node` container or service) writes to
+  stderr also goes into a rolling buffer of the last 500 lines: `NodeLogLine {seq, at, level, text}` — `seq` counts
+  from 1 per node process (`boot`, a random id), `at` from the line's own ISO time prefix (else the time it was
+  written), `level` `error` / `warn` / `info` from the words of the line (an explicit `error:` / `warn:` prefix wins),
+  `text` redacted (token shapes and the node's own token) and cut at 2000 characters.
+- **Channel (protocol 36)**: `hello.log` carries the whole buffer `{boot, lines}` (≤ 500), each heartbeat message the
+  lines since the last one (`heartbeat.log`, only to masters of protocol ≥ 36; older masters ignore the hello field).
+  The master stores the hello's lines **before** the protocol check, so a node refused for a protocol mismatch still
+  leaves the lines that say why. `hello.capabilities.node_log: true` = the node can be followed live: master → node
+  `logs.open {source: node, tail}` (`container` ignored) answered like a container follow (task 258) with NDJSON
+  `NodeLogLine`s on the tunnel stream — the last `tail` lines of the buffer, then each new one; the node ends a
+  follower that falls 1 MB behind.
+- **Master**: table `node_log_lines`; each `(node, boot, seq)` is stored once (a reconnect re-sends the buffer), the
+  text redacted again with the master's redactor (vault values, patterns), at most 500 lines per node and nothing
+  older than 24 h (by receipt time); a deleted node drops its lines.
+- **API**: `GET /nodes/:id/logs?tail&level` (O + CG) → `NodeLogs {node_id, node_name, lines, connected, live,
+  live_reason, received_at}` — the stored lines, oldest first (default 200, at most 500; `level` = that level or
+  worse). `follow=true` streams `application/x-ndjson` lines from the connected node, redacted and filtered on the
+  master, until the client disconnects; it ends when the node disconnects. 409 `node_unavailable` (not connected) /
+  `node_outdated` (protocol < 36 or no capability): older nodes have no log at all.
+- **Clients**: node page tab **Logs** — level filter (All / Warnings / Errors), Live (follow; off and explained when the
+  node cannot be followed), Download of the shown lines (`<node>-node-<time>.log`, the CLI's line format); a
+  disconnected node shows a note that these are the last lines it sent. `vibem node logs <node> [--tail n] [--level
+  l] [-f]` prints `<ISO time>  LEVEL  text`; `-f` follows and, when the node cannot be followed, prints the stored
+  lines and why (exit 0).
+- **Not covered**: the master's in-process node (`master+node`) has no node log of its own (its log is the master's);
+  lines a node wrote before `run` started (join) are not in the buffer.

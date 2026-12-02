@@ -134,7 +134,13 @@ export class TunnelClient {
    * Follows a container's log on the node (`logs.open`, task 258); resolves with the log bytes once the node opened
    * it. The body ends when the container stops; destroying it stops the node side.
    */
-  async logs(req: { container: string; tail: number; allowUnmanaged?: boolean }): Promise<Readable> {
+  async logs(req: {
+    container: string;
+    tail: number;
+    allowUnmanaged?: boolean;
+    /** `node`: the node agent's own log as NDJSON lines (protocol 36, task VM-470). */
+    source?: 'node';
+  }): Promise<Readable> {
     const id = this.reserve();
     const stream = this.bodyStream(id);
     const head = this.awaitResponse(id, stream);
@@ -144,6 +150,7 @@ export class TunnelClient {
       container: req.container,
       tail: req.tail,
       ...(req.allowUnmanaged ? { allow_unmanaged: true } : {}),
+      ...(req.source ? { source: req.source } : {}),
     });
     await head;
     return stream.body!;

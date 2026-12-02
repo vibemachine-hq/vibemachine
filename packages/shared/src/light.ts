@@ -17,6 +17,13 @@ export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
 export { reserveExplanation } from './schemas/node-reserve.js';
 export {
+  NODE_LOG_KEEP_LINES,
+  NODE_LOG_LEVELS,
+  formatNodeLogLine,
+  logLevelAtLeast,
+  type NodeLogLevel,
+} from './schemas/node-log-rules.js';
+export {
   NODE_SETTINGS,
   NODE_SETTING_GROUPS,
   formatNodeSetting,

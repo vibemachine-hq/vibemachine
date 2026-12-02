@@ -118,6 +118,27 @@ r.devices.create({
   dev_path: null,
   connected: false,
 });
+// The node agent's own log as the master kept it (task VM-470): every level, a long line, non-Latin text.
+r.nodeLogs.append(
+  node.id,
+  'seed-boot',
+  [
+    ['info', 'data dir /var/lib/vibemachine/node'],
+    ['info', 'vibem CLI bundle /var/lib/vibemachine/node/cli/vibem-0.4.0.tgz'],
+    ['info', 'state connecting'],
+    ['warn', 'disconnected (1006): retry in 2 s'],
+    ['info', 'state connected'],
+    [
+      'error',
+      'image pull failed: vibemachine-run:0.4.0: no space left on device (write /var/lib/docker/tmp/GetImageBlob482913: [REDACTED])',
+    ],
+    ['info', `inventory: 14 containers, 9 images, 6 volumes, 3 networks; ${'layer sha256:4f2a… '.repeat(12)}`],
+    ['warn', 'disk 91 % full on / — the disk GC runs at 90 %'],
+    ['info', 'деплой у «бухгалтерія»: ціль prod-pi готова'],
+    ['info', 'run 01JRUN0000000000000000000 started (claude, 2048 MB)'],
+  ].map(([level, text], i) => ({ seq: i + 1, at: new Date(now - (10 - i) * 60_000).toISOString(), level, text })),
+  new Date(now - 30_000).toISOString(),
+);
 r.nodes.update(node.id, {
   last_heartbeat: {
     at: new Date(now - 5000).toISOString(),

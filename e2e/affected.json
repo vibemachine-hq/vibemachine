@@ -21,6 +21,7 @@
         "packages/web/src/pages/NodeSettingsCard.tsx",
         "packages/web/src/pages/NodeMountsPanel.tsx",
         "packages/web/src/pages/NodeSystemCard.tsx",
+        "packages/web/src/pages/NodeLogsCard.tsx",
         "packages/web/src/pages/NodeImageCard.tsx",
         "packages/web/src/pages/NodeUpdateCard.tsx",
         "packages/web/src/pages/NodeDeployTargetsCard.tsx",
