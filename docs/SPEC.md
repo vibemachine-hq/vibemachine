@@ -801,7 +801,13 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   counting a task attempt (`placement refused on this node: …` is not the task's fault); its task goes back to `ready`.
   The node page (Mounts & env) and `vibem node show` / `vibem node mount ls` show each mount as present / missing (with
   the reason) / unknown.
-- Limitation: workspace terminals do not get node mounts yet (follow-up task).
+- **Workspace terminals** (task VM-222) get the mounts and env of scope mode `terminal` like a run: the master puts
+  them on `terminal.open` (`workspace.node_mounts`, `workspace.node_env`), secret-backed env goes with the terminal's
+  session env (lowest layer, only secrets scoped to the project); the node checks the sources before the checkout (a
+  missing required one refuses the terminal: `the workspace could not be prepared: placement refused on this node:
+  required mount …`, a missing optional one is skipped and logged) and binds them into the terminal's container.
+  Choosing a node, a node that reported a required `terminal` mount missing is passed over (`<node>: required mount
+  <source> missing (<problem>)`; 409 when it was named). Run terminals use the run's container and its mounts.
 
 ### 4.8 Device (node resource)
 `id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),

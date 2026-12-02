@@ -3080,6 +3080,25 @@ export async function buildApp({
               revoke: (slug, tokenName) => runDispatcher?.revokeTerminalGit(slug, tokenName) ?? Promise.resolve(),
             },
             merge: (t) => runDispatcher?.mergeTerminal(t),
+            // Node env vars backed by vault secrets (task VM-222): only secrets scoped to the terminal's project.
+            ...(secretVault
+              ? {
+                  nodeSecretEnv: (vars: { name: string; secret: string }[], projectId: string) => {
+                    const out: Record<string, string> = {};
+                    for (const e of vars) {
+                      try {
+                        out[e.name] = secretVault.reveal(e.secret, { projectId });
+                      } catch (err) {
+                        app.log.warn(
+                          { env: e.name, secret: e.secret, err: (err as Error).message },
+                          'node env secret not delivered to a terminal',
+                        );
+                      }
+                    }
+                    return out;
+                  },
+                }
+              : {}),
             ...(accountService
               ? {
                   accountEnv: (accountId, projectId) =>

@@ -20,6 +20,7 @@ function setup(
     listed?: NodeTerminal[];
     ended?: { id: string; pushed: { repo: string; branch: string; commits: number }[] }[];
     merged?: unknown[];
+    nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
   } = {},
 ) {
   const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' } as never);
@@ -95,6 +96,7 @@ function setup(
     events: { publish: (e: { type: string; summary?: string }) => events.push(e) } as never,
     newId: () => ID,
     ...(opts.merged ? { merge: (t: unknown) => void opts.merged!.push(t) } : {}),
+    ...(opts.nodeSecretEnv ? { nodeSecretEnv: opts.nodeSecretEnv } : {}),
   });
   ref.service = service;
   return {
@@ -317,6 +319,83 @@ describe('workspace terminals with a provider account (task 496)', () => {
     ).rejects.toMatchObject({
       statusCode: 403,
     });
+  });
+});
+
+describe('node mounts and env in workspace terminals (task VM-222)', () => {
+  it('sends the mounts and plain env of scope mode terminal; secret env goes with the session env, below git', async () => {
+    const revealed: [string, string][] = [];
+    const t = setup({
+      nodeSecretEnv: (vars, projectId) => {
+        for (const v of vars) revealed.push([v.secret, projectId]);
+        return Object.fromEntries(vars.map((v) => [v.name, `value-of-${v.secret}`]));
+      },
+    });
+    const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
+    db.repos.nodes.update(t.node.id, {
+      mounts: [
+        { id: 'm1', source: '/srv/data', target: '/data', mode: 'ro', scope: { modes: ['terminal'] }, required: true },
+        { id: 'm2', source: '/srv/models', target: '/models', mode: 'rw', scope: {}, required: false },
+        { id: 'm3', source: '/srv/dev', target: '/dev-only', mode: 'ro', scope: { modes: ['dev'] }, required: false },
+        {
+          id: 'm4',
+          source: '/srv/other',
+          target: '/other',
+          mode: 'ro',
+          scope: { projects: [other.id] },
+          required: false,
+        },
+      ],
+      env: [
+        { name: 'PLAIN', value: '1', scope: {} },
+        { name: 'DEV_ONLY', value: 'x', scope: { modes: ['dev'] } },
+        { name: 'API_KEY', secret: 'API_KEY', scope: { modes: ['terminal'], projects: ['shop'] } },
+      ],
+    } as never);
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    const ws = t.sent!.workspace as { node_mounts?: unknown; node_env?: unknown };
+    expect(ws.node_mounts).toEqual([
+      { source: '/srv/data', target: '/data', readonly: true, required: true },
+      { source: '/srv/models', target: '/models', readonly: false, required: false },
+    ]);
+    expect(ws.node_env).toEqual({ PLAIN: '1' });
+    expect(revealed).toEqual([['API_KEY', t.project.id]]);
+    expect(t.seenEnv).toEqual({ API_KEY: 'value-of-API_KEY', VIBEM_GIT_TOKEN: 'read', VIBEM_GIT_PUSH_TOKEN: 'push' });
+  });
+
+  it('a node without matching mounts or env sends none', async () => {
+    const t = setup();
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    expect(t.sent!.workspace).not.toHaveProperty('node_mounts');
+    expect(t.sent!.workspace).not.toHaveProperty('node_env');
+  });
+
+  it('a node that reported a required terminal mount missing takes no workspace terminal', async () => {
+    const t = setup();
+    db.repos.nodes.update(t.node.id, {
+      mounts: [
+        { id: 'm1', source: '/srv/data', target: '/data', mode: 'ro', scope: { modes: ['terminal'] }, required: true },
+      ],
+    } as never);
+    db.repos.nodes.recordHeartbeat(t.node.id, {
+      mount_sources: [{ source: '/srv/data', present: false, problem: 'does not exist' }],
+    });
+    await expect(t.service.open({ kind: 'workspace', project: 'shop' }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringMatching(/pi: required mount \/srv\/data missing \(does not exist\)/),
+    });
+    await expect(t.service.open({ kind: 'workspace', project: 'shop', node: 'pi' }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      message: 'node pi: required mount /srv/data missing (does not exist)',
+    });
+    // A required mount of another mode does not hold terminals back.
+    db.repos.nodes.update(t.node.id, {
+      mounts: [
+        { id: 'm1', source: '/srv/data', target: '/data', mode: 'ro', scope: { modes: ['dev'] }, required: true },
+      ],
+    } as never);
+    await t.service.open({ kind: 'workspace', project: 'shop' }, 'owner');
+    expect(t.calls).toContain('terminal.open');
   });
 });
 

@@ -1209,6 +1209,17 @@ export class RunExecutor {
       await this.dropTerminalState(spec.id);
     };
     try {
+      // The node's automatic mounts (task VM-222): checked first, like a run's, so a missing required source refuses
+      // the terminal before anything is cloned.
+      let nodeMounts: RuntimeMount[] = [];
+      if (spec.node_mounts?.length) {
+        const tools = this.opts.dataDir.path?.('tools');
+        const checked = await checkNodeMounts(spec.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
+        if (checked.refused) throw new Error(`${PLACEMENT_REFUSED_PREFIX}${checked.refused}`);
+        nodeMounts = checked.mounts;
+        if (checked.skipped.length)
+          this.opts.log?.(`terminal ${spec.id}: node mounts skipped: ${checked.skipped.join('; ')}`);
+      }
       const secrets = await channel.requestSecrets(spec.id);
       const credentials = gitCredentials(secrets);
       const remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`terminal ${spec.id}: ${msg}`));
@@ -1245,9 +1256,10 @@ export class RunExecutor {
         argv: ['sleep', 'infinity'],
         // No secrets in the container config (task 252: Docker keeps Env on disk): the project's secrets go into the
         // shell's exec env only (`env` below); the node pushes with its own credentials.
-        env: { ...ws.env, ...session.env, ...plan.env, VIBEM_TERMINAL_ID: spec.id },
+        // The node env is the lowest layer (task VM-222), as for runs.
+        env: { ...spec.node_env, ...ws.env, ...session.env, ...plan.env, VIBEM_TERMINAL_ID: spec.id },
         cwd: ws.dir,
-        mounts: [...ws.mounts, ...session.mounts],
+        mounts: [...ws.mounts, ...session.mounts, ...nodeMounts],
         limits: { memoryMb: spec.memory_mb, cpus: 2, pids: 512 },
         labels: managedLabels({
           kind: 'terminal',
@@ -2805,6 +2817,9 @@ export interface WorkspaceShellSpec {
   account?: { id: string; name?: string | undefined; provider: RunStart['provider']; node_login: boolean };
   /** The owner opens it as root (task 533): Docker's default capabilities, so apt/su work in the root shell. */
   root?: boolean;
+  /** The node's mounts and plain env of scope mode `terminal` (task VM-222), as on `run.start`. */
+  node_mounts?: RunStart['node_mounts'];
+  node_env?: RunStart['node_env'];
 }
 
 /** Network of a terminal's container (task 491): the project's policy like its runs. */

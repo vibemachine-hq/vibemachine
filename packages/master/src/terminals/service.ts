@@ -24,6 +24,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { ALLOW_UNMANAGED_LABEL } from '../nodes/docker-actions.js';
 import type { NodeService } from '../nodes/index.js';
+import { requiredMountRefusal, runNodeMounts } from '../nodes/mounts.js';
 import { TERMINAL_PROTOCOL } from '../nodes/service.js';
 import type { TunnelTerminal, TunnelTerminalHandlers } from '../nodes/tunnel.js';
 import { runStartRepo } from '../runs/dispatch.js';
@@ -43,6 +44,11 @@ export interface TerminalGit {
 export interface TerminalServiceDeps {
   repos: Pick<Repositories, 'nodes' | 'runs' | 'projects' | 'repos'> &
     Partial<Pick<Repositories, 'config' | 'accounts' | 'events'>>;
+  /**
+   * Values of the node env vars backed by vault secrets (task VM-222): only secrets scoped to the project; one that
+   * cannot be revealed is left out.
+   */
+  nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
   /** Auth env of a vault-backed account for a project (task 496; AccountService.sessionEnv). */
   accountEnv?: (accountId: string, projectId: string) => Record<string, string>;
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
@@ -53,6 +59,13 @@ export interface TerminalServiceDeps {
   newId: () => string;
   log?: (msg: string, data?: Record<string, unknown>) => void;
 }
+
+/** What node mounts and env scopes match for a project's workspace terminal (scope mode `terminal`, task VM-222). */
+const terminalScope = (project: { id: string; slug: string }) => ({
+  projectId: project.id,
+  projectSlug: project.slug,
+  mode: 'terminal' as const,
+});
 
 /** Network of a terminal's container (task 491; `terminal.open` `network`). */
 type TerminalNetwork = NonNullable<NodeTerminalOpenMessage['terminal']['network']>;
@@ -273,10 +286,13 @@ export class TerminalService {
    * Why a node takes no workspace terminal now (node settings `runtime.allowed_modes` and
    * `max_runs_per_mode.terminal`, task VM-134), or null.
    */
-  private terminalRefusal(node: Node): string | null {
+  private terminalRefusal(node: Node, project: { id: string; slug: string }): string | null {
     if (!nodeSetting(node.settings, 'runtime.allowed_modes').includes('terminal')) {
       return 'workspace terminals not allowed (node setting runtime.allowed_modes)';
     }
+    // A required node mount of the terminal's scope the node reported missing (task VM-222, like runs: VM-226).
+    const mount = requiredMountRefusal(node, terminalScope(project));
+    if (mount) return mount;
     const cap = nodeSetting(node.settings, 'max_runs_per_mode.terminal');
     if (cap === null) return null;
     const open = [...this.workspaces.values()].filter((w) => w.node_id === node.id).length;
@@ -294,15 +310,15 @@ export class TerminalService {
           reason: 'node_unsupported',
         });
       }
-      const refused = this.terminalRefusal(node);
+      const refused = this.terminalRefusal(node, project);
       if (refused) throw HttpError.conflict(`node ${node.name}: ${refused}`, { reason: 'node_settings' });
     } else {
       const capable = this.capable()
         .filter((n) => n.status === 'ready')
         .sort((a, b) => a.name.localeCompare(b.name));
-      const ready = capable.filter((n) => this.terminalRefusal(n) === null);
+      const ready = capable.filter((n) => this.terminalRefusal(n, project) === null);
       if (!ready[0]) {
-        const why = capable.map((n) => `${n.name}: ${this.terminalRefusal(n)}`).join('; ');
+        const why = capable.map((n) => `${n.name}: ${this.terminalRefusal(n, project)}`).join('; ');
         throw HttpError.conflict(
           `no ready node ${capable.length ? `takes workspace terminals (${why})` : `supports terminals (protocol ${TERMINAL_PROTOCOL})`}`,
           { reason: 'node_unavailable' },
@@ -337,6 +353,12 @@ export class TerminalService {
     if (account && !account.node_login) {
       env = { ...env, ...this.deps.accountEnv?.(account.id, project.id) };
     }
+    // The node's mounts and env of scope mode `terminal` (task VM-222). Secret-backed env goes with the session env as
+    // its lowest layer (only secrets scoped to the project); plain env and mounts go on the open message.
+    const nodeMounts = runNodeMounts(node, terminalScope(project));
+    if (nodeMounts.secret_env.length) {
+      env = { ...this.deps.nodeSecretEnv?.(nodeMounts.secret_env, project.id), ...env };
+    }
     const session: WorkspaceSession = {
       id,
       project_id: project.id,
@@ -362,6 +384,8 @@ export class TerminalService {
         repos,
         memory_mb: req.memory_mb ?? WORKSPACE_TERMINAL_MEMORY_MB,
         ...(account ? { account } : {}),
+        ...(nodeMounts.node_mounts ? { node_mounts: nodeMounts.node_mounts } : {}),
+        ...(nodeMounts.node_env ? { node_env: nodeMounts.node_env } : {}),
       },
       network: this.network(project.id, true),
     };

@@ -896,6 +896,20 @@ export const RunStartRepo = z.object({
 });
 export type RunStartRepo = z.infer<typeof RunStartRepo>;
 
+/** The node's automatic mounts matching a run or workspace terminal (task VM-135, VM-222), as sent to the node. */
+export const StartNodeMounts = z
+  .array(
+    z.object({
+      source: z.string().min(1).max(1000),
+      target: z.string().min(1).max(1000),
+      readonly: z.boolean(),
+      required: z.boolean(),
+    }),
+  )
+  .max(50);
+/** The node's plain env vars matching a run or workspace terminal (task VM-135, VM-222): the lowest env layer. */
+export const StartNodeEnv = z.record(z.string().max(128), z.string().max(4096));
+
 /** Master → node (protocol 21, task 480): start a terminal (a TTY `exec` of a shell in a container; result `NodeTerminal`). */
 export const NodeTerminalOpenMessage = z.object({
   type: z.literal('terminal.open'),
@@ -940,6 +954,13 @@ export const NodeTerminalOpenMessage = z.object({
             node_login: z.boolean(),
           })
           .optional(),
+        /**
+         * The node's mounts and plain env of scope mode `terminal` (task VM-222): checked and bound like a run's (a
+         * missing required source refuses the terminal); secret-backed node env comes with the session env. Older
+         * masters send none.
+         */
+        node_mounts: StartNodeMounts.optional(),
+        node_env: StartNodeEnv.optional(),
       })
       .optional(),
     /**
@@ -1136,22 +1157,12 @@ export const NodeRunStartMessage = z.object({
      * `required` source fails the run before its container starts, a missing optional one is skipped. Older masters
      * send none.
      */
-    node_mounts: z
-      .array(
-        z.object({
-          source: z.string().min(1).max(1000),
-          target: z.string().min(1).max(1000),
-          readonly: z.boolean(),
-          required: z.boolean(),
-        }),
-      )
-      .max(50)
-      .optional(),
+    node_mounts: StartNodeMounts.optional(),
     /**
      * Plain env vars of the node matching this run (task VM-135); the lowest env layer (the workspace, master and CLI
      * env win). Secret-backed ones come with `secrets.request`.
      */
-    node_env: z.record(z.string().max(128), z.string().max(4096)).optional(),
+    node_env: StartNodeEnv.optional(),
     network: z.object({
       policy: z.enum(['full', 'allowlist', 'none']),
       allow: z.array(z.string().max(255)).max(500),

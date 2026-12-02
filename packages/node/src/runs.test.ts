@@ -911,6 +911,75 @@ describe('RunExecutor', () => {
     await shell.close();
   });
 
+  it('workspace terminal with node mounts and env (task VM-222): checked sources bound, plain env lowest', async () => {
+    const TERM = '01M8T0000000000000000000NM';
+    const shared = join(tmp, 'shared-t');
+    await mkdir(shared, { recursive: true });
+    runtime.script({ hang: true });
+    const shell = await executor.workspaceShell({
+      id: TERM,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      branch: `vibem/term-${TERM.toLowerCase()}`,
+      repos: [],
+      memory_mb: 512,
+      node_mounts: [
+        { source: shared, target: '/data/shared', readonly: true, required: true },
+        { source: join(tmp, 'absent-t'), target: '/srv/absent', readonly: true, required: false },
+      ],
+      node_env: { HF_HOME: '/data/shared', VIBEM_TERMINAL_ID: 'evil' },
+    });
+    const spec = runtime.started[0]!;
+    expect(spec.mounts).toEqual(
+      expect.arrayContaining([{ source: shared, target: '/data/shared', readonly: true, keepOwner: true }]),
+    );
+    expect(spec.mounts!.some((m) => m.target === '/srv/absent')).toBe(false);
+    expect(spec.env.HF_HOME).toBe('/data/shared');
+    expect(spec.env.VIBEM_TERMINAL_ID).toBe(TERM);
+    await shell.close();
+  });
+
+  it('a missing required node mount refuses the workspace terminal before the checkout (task VM-222)', async () => {
+    const TERM = '01M8T0000000000000000000NR';
+    const prepared: string[] = [];
+    const opts = (executor as unknown as { opts: RunExecutorOptions }).opts;
+    const ex = new RunExecutor({
+      ...opts,
+      workspace: {
+        ...opts.workspace,
+        prepare: (input) => {
+          prepared.push(input.sessionId);
+          return opts.workspace.prepare(input);
+        },
+      },
+    });
+    ex.attach(channel);
+    await expect(
+      ex.workspaceShell({
+        id: TERM,
+        project_id: PROJECT,
+        project_slug: 'alpha',
+        branch: `vibem/term-${TERM.toLowerCase()}`,
+        repos: [],
+        memory_mb: 512,
+        node_mounts: [{ source: join(tmp, 'nope-t'), target: '/data/x', readonly: true, required: true }],
+      }),
+    ).rejects.toThrow(/placement refused on this node: required mount .*nope-t.* missing/);
+    expect(prepared).toEqual([]);
+    expect(runtime.started).toHaveLength(0);
+    // The id is free again: a terminal without the mount opens.
+    runtime.script({ hang: true });
+    const shell = await ex.workspaceShell({
+      id: TERM,
+      project_id: PROJECT,
+      project_slug: 'alpha',
+      branch: `vibem/term-${TERM.toLowerCase()}`,
+      repos: [],
+      memory_mb: 512,
+    });
+    await shell.close();
+  });
+
   it('a closing workspace terminal commits leftovers in its container before the push (task 495)', async () => {
     const TERM = '01M8T0000000000000000000AC';
     const branch = `vibem/term-${TERM.toLowerCase()}`;
