@@ -33,6 +33,7 @@ import { CredentialDialog } from './AccountAdd.js';
 import { DeviceLoginDialog } from './AccountLogins.js';
 import { Button } from './controls.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
+import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
@@ -823,6 +824,15 @@ function ReloginAction({ accountId, nodeId }: { accountId: string; nodeId: strin
   );
 }
 
+/** A provisioning plan's approval (task VM-205): the session link and the agent message box, when it is one. */
+function ProvisionSection({ itemId }: { itemId: string }) {
+  return (
+    <ProvisionInboxLink itemId={itemId}>
+      {(body) => <Section label="Provisioning session">{body}</Section>}
+    </ProvisionInboxLink>
+  );
+}
+
 function DetailCard({
   item,
   project,
@@ -915,6 +925,8 @@ function DetailCard({
           <ReloginAction accountId={item.account_id} nodeId={item.node_id ?? null} />
         </Section>
       ) : null}
+
+      {item.gate === 'confirm' && item.project_id === null ? <ProvisionSection itemId={item.id} /> : null}
 
       {ownerCheck ? (
         <Section label="Steps">

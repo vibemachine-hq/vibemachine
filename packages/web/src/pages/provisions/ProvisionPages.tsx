@@ -18,7 +18,7 @@ import type {
   ProvisionSessionDetail,
   ProvisionStep,
 } from '@vibem/shared';
-import { ArrowLeft, ShieldAlert } from 'lucide-react';
+import { ArrowLeft, ExternalLink, ShieldAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -414,7 +414,16 @@ export function ProvisionDetail() {
  * questions ("which fix: push to GitHub, publish an image or Docker CE?") reach a running agent at once and wake an
  * idle one (`POST /runs/:id/input`, like `vibem run say`). Plan approval and rejection stay on the plan card.
  */
-function AgentMessageBox({ session: s, runId }: { session: ProvisionSessionDetail; runId: string }) {
+function AgentMessageBox({
+  session: s,
+  runId,
+  inline = false,
+}: {
+  session: Pick<ProvisionSession, 'id'>;
+  runId: string;
+  /** In another card (the inbox drawer, VM-205): not pinned to the page bottom. */
+  inline?: boolean;
+}) {
   const qc = useQueryClient();
   const [text, setText] = useDraft(`provision:${s.id}`);
   const att = useComposerAttachments(`provision:${s.id}`);
@@ -434,7 +443,9 @@ function AgentMessageBox({ session: s, runId }: { session: ProvisionSessionDetai
   return (
     // Phone: the shell keeps 76 px for the bottom nav under the sticky box; a page-coloured shadow fills that strip.
     <Composer
-      className="sticky bottom-0 z-10 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]"
+      className={
+        inline ? '' : 'sticky bottom-0 z-10 border-t border-bd bg-bg pt-2 pb-1 max-md:shadow-[0_28px_0_0_var(--bg)]'
+      }
       label="Message the provisioning agent"
       sendLabel="Send to the agent"
       value={text}
@@ -448,6 +459,36 @@ function AgentMessageBox({ session: s, runId }: { session: ProvisionSessionDetai
       note="Reaches the agent at once; an idle agent picks it up and continues"
       error={say.error ? errorMessage(say.error) : null}
     />
+  );
+}
+
+/**
+ * The inbox drawer of a provisioning plan's approval item (task VM-205): the session that raised it (matched by its
+ * `inbox_id`) — a link to its page and, while its agent runs, the message box to answer the agent's questions. Nothing
+ * for other confirmation items.
+ */
+export function ProvisionInboxLink({
+  itemId,
+  children: wrap = (body) => body,
+}: {
+  itemId: string;
+  /** Wraps the content (a drawer section); not called when the item is no provisioning plan's. */
+  children?: (body: ReactNode) => ReactNode;
+}) {
+  const sessions = useSessions();
+  const s = sessions.data?.find((x) => x.inbox_id === itemId);
+  if (!s) return null;
+  return wrap(
+    <div className="flex flex-col gap-2">
+      <Link
+        to={`/nodes/provisions/${s.id}`}
+        className="inline-flex min-w-0 items-center gap-1.5 self-start text-[13px] font-[600] break-words text-ac hover:underline"
+      >
+        <ExternalLink size={14} aria-hidden="true" className="shrink-0" />
+        {`Open the session page: ${s.probe_name}`}
+      </Link>
+      {s.run_id && !ENDED.has(s.status) ? <AgentMessageBox session={s} runId={s.run_id} inline /> : null}
+    </div>,
   );
 }
 

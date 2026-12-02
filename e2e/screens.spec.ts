@@ -3383,6 +3383,80 @@ test('provisioning: the owner answers the agent from the session page (VM-202)',
   expect(w.problems).toEqual([]);
 });
 
+test('provisioning: the plan approval in the inbox links its session and messages the agent (VM-205)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  const runs = await api<{ items: { id: string }[] }>(page, '/runs?limit=1');
+  const runId = runs.items[0]!.id;
+  // The seed has no plan card: an open item becomes the plan's confirmation, and the session points at it, its agent
+  // running.
+  const open = await api<{ items: { id: string }[] }>(page, '/inbox?status=open&limit=1');
+  const itemId = open.items[0]!.id;
+  await page.route(`**/api/v1/inbox/${itemId}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as Record<string, unknown>;
+      await r.fulfill({
+        response: res,
+        json: {
+          ...body,
+          type: 'approval',
+          gate: 'confirm',
+          project_id: null,
+          task_ids: [],
+          title: 'Approve the provisioning plan for "gpu box"',
+          context:
+            'Turn gpu-box into a node: Docker, the vibem user, the NVIDIA driver and the node service.\n\n' +
+            's1. Install Docker\n   why: Runs need a container runtime.\n   changes: docker.io',
+          options: [
+            { key: 'approve', label: 'Approve' },
+            { key: 'reject', label: 'Reject' },
+          ],
+        },
+      });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  await page.route('**/api/v1/provisions?*', async (r) => {
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { items: { id: string }[] };
+      const items = body.items.map((s) =>
+        s.id === gpu.id ? { ...s, status: 'awaiting_approval', run_id: runId, inbox_id: itemId } : s,
+      );
+      await r.fulfill({ response: res, json: { ...body, items } });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  const sent: unknown[] = [];
+  await page.route(`**/api/v1/runs/${runId}/input`, async (r) => {
+    sent.push(r.request().postDataJSON());
+    await r.fulfill({ status: 200, json: { id: runId } });
+  });
+  await page.goto(`${base()}/inbox?item=${itemId}`);
+  await settle(page);
+  const link = page.getByRole('link', { name: 'Open the session page: gpu box' });
+  await expect(link).toBeVisible();
+  const box = page.getByRole('textbox', { name: 'Message the provisioning agent' });
+  await expect(box).toBeVisible();
+  await box.fill('Use Docker CE from docker.com — не из пакетов Debian, please.');
+  await check(page, w, info, 'inbox-provision-plan');
+  await page.getByRole('button', { name: 'Send to the agent' }).click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toEqual({ text: 'Use Docker CE from docker.com — не из пакетов Debian, please.' });
+  // One click to the session page.
+  await link.click();
+  await expect(page).toHaveURL(new RegExp(`/nodes/provisions/${gpu.id}$`));
+  await expect(page.getByRole('heading', { name: 'Provisioning gpu box' })).toBeVisible();
+  expect(w.problems).toEqual([]);
+});
+
 test('provisioning: Retry a failed step and Reopen a done one, with their dialogs (VM-294)', async ({ page }, info) => {
   const w = watch(page);
   const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
