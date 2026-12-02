@@ -1488,6 +1488,14 @@ test('screen node detail', async ({ page }, info) => {
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
   await check(page, w, info, 'node-detail');
+  // Every tab by its own URL (VM-221); the tab row marks the current one.
+  for (const tab of ['resources', 'runs', 'devices', 'settings', 'system']) {
+    await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/${tab}`);
+    await expect(
+      page.getByRole('navigation', { name: 'Node sections' }).locator('[aria-current="page"]'),
+    ).toHaveAttribute('href', new RegExp(`/${tab}$`));
+    await check(page, w, info, `node-detail-${tab}`);
+  }
 });
 
 test('settings registry: a plain-HTTP registry URL shows the insecure-registries note (VM-291)', async ({
@@ -1811,7 +1819,7 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
     await r.fulfill({ response: res, json: n });
   });
   // Protocol 27: the action is disabled with the reason.
-  await page.goto(`${base()}/nodes/${id}`);
+  await page.goto(`${base()}/nodes/${id}/system`);
   await settle(page);
   const card = page.locator('section', { hasText: 'Node image' }).filter({ hasText: 'Build node image on' });
   await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
@@ -1876,7 +1884,7 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
 test('node detail: devices — discovered list and the settings dialog (tasks 518, 521)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
-  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}`);
+  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/devices`);
   await settle(page);
   const card = page.locator('section', { hasText: 'Devices' }).filter({ hasText: 'backup stick' });
   await expect(card.getByText('unplugged', { exact: true })).toBeVisible();
@@ -1922,7 +1930,7 @@ test('node detail: Settings — every group, a knob dialog with an error, save a
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
-  await page.goto(`${base()}/nodes/${id}`);
+  await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
   const card = page.getByTestId('node-settings').locator('..');
   const groups = card.getByRole('radiogroup', { name: 'Settings group' });
@@ -2088,7 +2096,7 @@ test('node detail: Settings → Mounts & env — empty, add dialogs with errors,
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
-  await page.goto(`${base()}/nodes/${id}`);
+  await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
   const card = page.getByTestId('node-settings').locator('..');
   await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
@@ -2178,7 +2186,7 @@ test('node detail: Mounts & env shows whether the node found each source (VM-226
       // The poll outlived the test (page closing).
     }
   });
-  await page.goto(`${base()}/nodes/${id}`);
+  await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
   const card = page.getByTestId('node-settings').locator('..');
   await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
@@ -2238,7 +2246,7 @@ test('node detail: Docker table with long names (tasks 365, 390)', async ({ page
       },
     }),
   );
-  await page.goto(`${base()}/nodes/${node.id}`);
+  await page.goto(`${base()}/nodes/${node.id}/system`);
   await settle(page);
   await page.getByText('syncmusic-it-c5260f0c1d2e-web-1').filter({ visible: true }).first().scrollIntoViewIfNeeded();
   // Only #main scrolls: the document never grows past the viewport (the sr-only header escaped, task 390).

@@ -20,6 +20,8 @@ import {
   validateLabel,
   validateTaint,
   validateWindow,
+  nodeTab,
+  nodeTiles,
 } from './NodesPage.js';
 
 const NOW = Date.now();
@@ -224,11 +226,13 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('No node has joined yet');
   });
 
-  it('renders the detail: actions, resources, runs, placement, disk and devices', () => {
-    const html = render('/nodes/01N1', (c) => {
-      c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
-      c.setQueryData(NODES_KEYS.detail('01N1'), node());
-    });
+  it('renders the detail as tabs (VM-221): header facts, Overview, Resources, Runs, Devices, Settings', () => {
+    const at = (path: string) =>
+      render(path, (c) => {
+        c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
+        c.setQueryData(NODES_KEYS.detail('01N1'), node());
+      });
+    const html = at('/nodes/01N1');
     // Cordon/drain buttons appear once the master has the routes; until then nothing (no developer hint, task 349).
     if (NODE_ACTIONS_OFFERED) {
       expect(html).toContain('Cordon');
@@ -236,25 +240,78 @@ describe('NodesPage (task 71)', () => {
     }
     expect(html).not.toContain('task 96');
     expect(html).not.toContain('Uncordon');
+    // Tabs, deep-linkable; Overview is current at /nodes/:id.
+    expect(html).toContain('aria-label="Node sections"');
+    for (const [path, label] of [
+      ['resources', 'Resources'],
+      ['runs', 'Runs'],
+      ['devices', 'Devices &amp; GPUs'],
+      ['settings', 'Settings'],
+      ['system', 'System'],
+    ]) {
+      expect(html).toContain(`href="/nodes/01N1/${path}"`);
+      expect(html).toContain(label);
+    }
+    expect(html).toMatch(/aria-current="page"[^>]*>Overview/);
+    // Header facts: the GPU and the runtimes.
+    expect(html).toContain('data-testid="node-facts"');
+    expect(html).toContain('runtimes');
+    // Overview: warnings, tiles, the active run with its link.
     expect(html).toContain('reserve.cpus (4) is not below the node total (4)');
-    expect(html).toContain('Allocatable');
-    expect(html).toContain('6.0 GB');
-    expect(html).toContain('Per-run max');
+    expect(html).toContain('data-testid="node-tiles"');
     expect(html).toContain('href="/projects/shop/runs/01RUN0000000000000000ABCD"');
     expect(html).toMatch(/cpu(<!-- -->)? (<!-- -->)?120%/);
+    expect(html).not.toContain('data-testid="node-settings"');
+
+    const res = at('/nodes/01N1/resources');
+    expect(res).toContain('Allocatable');
+    expect(res).toContain('6.0 GB');
+    expect(res).toContain('Per-run max');
+    expect(res).toContain('Workspaces');
+    expect(res).toMatch(/aria-current="page"[^>]*>Resources/);
+
     // Node settings (task VM-134): the Resources group first; labels and windows are in Scheduling.
-    expect(html).toContain('data-testid="node-settings"');
-    expect(html).toContain('Max runs');
-    expect(html).toContain('runs.oom_score_adj');
-    expect(html).toContain('Workspaces');
-    expect(html).toContain('FTDI serial');
+    const settings = at('/nodes/01N1/settings');
+    expect(settings).toContain('data-testid="node-settings"');
+    expect(settings).toContain('Max runs');
+    expect(settings).toContain('runs.oom_score_adj');
+
+    const devices = at('/nodes/01N1/devices');
+    expect(devices).toContain('FTDI serial');
     // GPU facts and why runs cannot use it (task VM-189).
-    expect(html).toContain('NVIDIA GeForce RTX 4060 Ti');
-    expect(html).toContain('16 GB VRAM · nvidia 550.54.14 · #0');
-    expect(html).toContain('Docker has no nvidia runtime: install nvidia-container-toolkit');
-    expect(html).toContain('>exposed<');
-    expect(html).toContain('0403:6001:A1');
-    expect(html).toContain('>all projects<');
+    expect(devices).toContain('NVIDIA GeForce RTX 4060 Ti');
+    expect(devices).toContain('16 GB VRAM · nvidia 550.54.14 · #0');
+    expect(devices).toContain('Docker has no nvidia runtime: install nvidia-container-toolkit');
+    expect(devices).toContain('>exposed<');
+    expect(devices).toContain('0403:6001:A1');
+    expect(devices).toContain('>all projects<');
+    // An unknown tab shows the Overview.
+    expect(at('/nodes/01N1/nope')).toContain('data-testid="node-tiles"');
+  });
+
+  it('nodeTab and the Overview tiles (VM-221)', () => {
+    expect(nodeTab(undefined)).toBe('overview');
+    expect(nodeTab('settings')).toBe('settings');
+    expect(nodeTab('terminals')).toBe('overview');
+    const n = node();
+    const tiles = nodeTiles(n, [{ status: 'ok' }, { status: 'warn' }]);
+    expect(tiles.map((t) => t.label)).toEqual(['Health', 'Load', 'Runs', 'Updates']);
+    expect(tiles[0]).toMatchObject({ value: 'warnings', tone: 'yellow' });
+    expect(nodeTiles(n, null)[0]).toMatchObject({ value: '–', sub: 'no self-test yet' });
+    const stale = { ...n, last_heartbeat: { ...n.last_heartbeat, at: new Date(Date.now() - 600_000).toISOString() } };
+    expect(nodeTiles(stale as typeof n, [])[0]).toMatchObject({ value: 'offline', tone: 'red' });
+  });
+
+  it('an unreachable node shows the banner on every tab', () => {
+    const stale = node();
+    const html = render('/nodes/01N1/settings', (c) =>
+      c.setQueryData(NODES_KEYS.detail('01N1'), {
+        ...stale,
+        last_heartbeat: { ...stale.last_heartbeat, at: new Date(Date.now() - 600_000).toISOString() },
+      }),
+    );
+    expect(html).toContain('Unreachable — last heartbeat');
+    expect(html).toContain('Values below are the last known ones');
   });
 
   it('shows a device path once (task 522)', () => {

@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node } from '@vibem/shared';
 import { reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { Fragment, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
@@ -35,12 +35,13 @@ import {
   StatusPill,
   tempTone,
   toneVar,
+  SCROLL_FADE,
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { runSlots, useGlobalEffectiveConfig } from '../ui/slots.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
-import { NodeChecksCard } from './settings/DiagnosticsSettings.js';
+import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
@@ -243,7 +244,7 @@ export function NodesPage() {
     <Routes>
       <Route index element={<NodeList />} />
       <Route path="provisions/:id" element={<ProvisionDetail />} />
-      <Route path=":id" element={<NodeDetail />} />
+      <Route path=":id/:tab?" element={<NodeDetail />} />
     </Routes>
   );
 }
@@ -493,8 +494,25 @@ function NodeCard({ node: n }: { node: Node }) {
 
 // ── Detail ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+/** The node detail tabs (VM-221, design VM-220): deep-linkable as `/nodes/:id/<tab>`; Overview at `/nodes/:id`. */
+export const NODE_TABS = [
+  { path: 'overview', label: 'Overview' },
+  { path: 'resources', label: 'Resources' },
+  { path: 'runs', label: 'Runs' },
+  { path: 'devices', label: 'Devices & GPUs' },
+  { path: 'settings', label: 'Settings' },
+  { path: 'system', label: 'System' },
+] as const;
+export type NodeTab = (typeof NODE_TABS)[number]['path'];
+
+/** The tab of a URL segment; unknown or none = Overview. */
+export function nodeTab(segment: string | undefined): NodeTab {
+  return NODE_TABS.find((t) => t.path === segment)?.path ?? 'overview';
+}
+
 function NodeDetail() {
-  const { id = '' } = useParams();
+  const { id = '', tab: segment } = useParams();
+  const tab = nodeTab(segment);
   const q = useNode(id);
   const back = (
     <Link to="/nodes" className="mb-2 inline-flex h-8 items-center gap-1.5 text-[13px] text-tx2 hover:text-tx">
@@ -514,44 +532,305 @@ function NodeDetail() {
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       <div>
         {back}
-        <NodeHeader node={n} />
+        <NodeHeader node={n} nav={<NodeTabs node={n} tab={tab} />} />
       </div>
-      {n.effective_resources.warnings.length > 0 && (
-        <Card className="border-[color-mix(in_srgb,var(--yellow)_45%,var(--bd))] px-4 py-2.5">
-          <ul className="text-[13px] text-yellow">
-            {n.effective_resources.warnings.map((w) => (
-              <li key={w}>{w}</li>
-            ))}
-          </ul>
-        </Card>
+      <StateBanner node={n} />
+      {tab === 'overview' ? (
+        <OverviewTab node={n} />
+      ) : tab === 'resources' ? (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <Warnings node={n} />
+            <ResourcesCard node={n} />
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            <DiskCard node={n} />
+          </div>
+        </div>
+      ) : tab === 'runs' ? (
+        <RunsCard node={n} />
+      ) : tab === 'devices' ? (
+        <DevicesCard node={n} />
+      ) : tab === 'settings' ? (
+        <NodeSettingsCard node={n} />
+      ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="flex min-w-0 flex-col gap-4">
+            <NodeSystemCard node={n} />
+            <section aria-label="Docker" className="flex min-w-0 flex-col gap-2">
+              <h2 className="text-[15px] font-[650]">Docker</h2>
+              <ContainersPanel nodeId={n.id} />
+            </section>
+          </div>
+          <div className="flex min-w-0 flex-col gap-4">
+            <NodeImageCard node={n} />
+            <NodeDeployTargetsCard node={n} />
+          </div>
+        </div>
       )}
-      {/* Docker sits in the main column right under Devices (row 2), the side column spans both rows: no gap below
-          the shorter column on desktop, and on phones it still comes after the side cards (task 349). */}
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-[auto_1fr]">
-        <div className="flex min-w-0 flex-col gap-4 lg:col-start-1 lg:row-start-1">
-          <ResourcesCard node={n} />
-          <RunsCard node={n} />
-          <DevicesCard node={n} />
-          <NodeSettingsCard node={n} />
-          <NodeSystemCard node={n} />
-        </div>
-        <div className="flex min-w-0 flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
-          <LiveCard node={n} />
-          <NodeChecksCard nodeId={n.id} />
-          <DiskCard node={n} />
-          <NodeImageCard node={n} />
-          <NodeDeployTargetsCard node={n} />
-        </div>
-        <section aria-label="Docker" className="flex min-w-0 flex-col gap-2 lg:col-start-1 lg:row-start-2">
-          <h2 className="text-[15px] font-[650]">Docker</h2>
-          <ContainersPanel nodeId={n.id} />
-        </section>
+    </div>
+  );
+}
+
+/** The tab row under the header: counts on Runs and Devices, a dot on Overview while OS updates are pending. */
+function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
+  const updates = n.last_heartbeat?.system?.updates?.count ?? 0;
+  const count = (path: NodeTab): number | null =>
+    path === 'runs' ? (n.runs_resources?.runs.length ?? 0) : path === 'devices' ? n.devices.length : null;
+  return (
+    <nav
+      aria-label="Node sections"
+      className={`-mx-4 mt-2 -mb-3 flex gap-1 overflow-x-auto border-t border-bd px-4 ${SCROLL_FADE}`}
+    >
+      {NODE_TABS.map((t) => {
+        const on = t.path === tab;
+        const c = count(t.path);
+        return (
+          <Link
+            key={t.path}
+            to={`/nodes/${encodeURIComponent(n.id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
+            aria-current={on ? 'page' : undefined}
+            className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap ${
+              on ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
+            }`}
+          >
+            {t.label}
+            {c ? <span className="ml-1.5 font-mono text-[11px] text-tx3">{c}</span> : null}
+            {t.path === 'overview' && updates > 0 ? (
+              <span
+                className="ml-1.5 inline-block h-[7px] w-[7px] rounded-full bg-yellow align-[1px]"
+                title={`${plural(updates, 'OS update')} pending`}
+              />
+            ) : null}
+            {on && <span className="absolute inset-x-2 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />}
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+/** Unreachable / cordoned / draining as a banner over every tab (VM-220): what it means for runs. */
+function StateBanner({ node: n }: { node: Node }) {
+  const state = nodeState(n);
+  if (state !== 'unreachable' && state !== 'cordoned' && state !== 'draining') return null;
+  const red = state === 'unreachable';
+  const hb = n.last_heartbeat?.at;
+  return (
+    <div
+      role="status"
+      className="flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5"
+      style={{
+        borderColor: `color-mix(in srgb, ${toneVar(red ? 'red' : 'yellow')} 45%, transparent)`,
+        background: `color-mix(in srgb, ${toneVar(red ? 'red' : 'yellow')} 9%, transparent)`,
+      }}
+    >
+      <AlertTriangle size={15} className={`mt-0.5 shrink-0 ${red ? 'text-red' : 'text-yellow'}`} aria-hidden="true" />
+      <div className="min-w-0 text-[13px]">
+        <p className="font-semibold">
+          {red
+            ? `Unreachable${hb ? ` — last heartbeat ${ago(hb)}` : ' — no heartbeat yet'}`
+            : state === 'cordoned'
+              ? 'Cordoned — no new runs'
+              : 'Draining — no new runs; active runs finish'}
+        </p>
+        <p className="mt-0.5 text-[12px] text-tx2">
+          {red
+            ? 'New runs go to other nodes; runs that were on it are marked lost after the grace period. Values below are the last known ones.'
+            : `${plural(activeRuns(n), 'active run')} on it ${activeRuns(n) === 1 ? 'finishes' : 'finish'} normally.`}
+        </p>
       </div>
     </div>
   );
 }
 
-function NodeHeader({ node: n }: { node: Node }) {
+function Warnings({ node: n }: { node: Node }) {
+  if (!n.effective_resources.warnings.length) return null;
+  return (
+    <Card className="border-[color-mix(in_srgb,var(--yellow)_45%,var(--bd))] px-4 py-2.5">
+      <ul className="text-[13px] text-yellow">
+        {n.effective_resources.warnings.map((w) => (
+          <li key={w}>{w}</li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+/** Overview (VM-220): the glance — health, load, runs, updates — then live meters, runs, pending updates, self-test. */
+function OverviewTab({ node: n }: { node: Node }) {
+  return (
+    <div className="flex flex-col gap-4">
+      <Warnings node={n} />
+      <StatTiles node={n} />
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col gap-4">
+          <LiveCard node={n} />
+          <RunsCard node={n} />
+          <PendingUpdatesCard node={n} />
+        </div>
+        <div className="flex min-w-0 flex-col gap-4">
+          <NodeChecksCard nodeId={n.id} />
+          <PlacementSummary node={n} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Health (the self-test's checks of this node), load per core, runs against the run limit, pending OS updates. */
+export function nodeTiles(
+  n: Pick<Node, 'last_heartbeat' | 'capacity' | 'effective_resources' | 'runs_resources' | 'status'>,
+  checks: readonly { status: string }[] | null,
+): { label: string; value: string; sub: string; tone: 'green' | 'yellow' | 'red' | null }[] {
+  const hb = n.last_heartbeat;
+  const fails = checks?.filter((c) => c.status === 'fail').length ?? 0;
+  const warns = checks?.filter((c) => c.status === 'warn').length ?? 0;
+  const offline = nodeState(n) === 'unreachable';
+  const cores = hb?.cpus ?? n.effective_resources.totals.cpus;
+  const load = hb?.load?.[0];
+  const runs = n.runs_resources?.runs.length ?? 0;
+  const u = hb?.system?.updates;
+  return [
+    {
+      label: 'Health',
+      value: offline ? 'offline' : !checks ? '–' : fails ? 'failing' : warns ? 'warnings' : 'ok',
+      sub: offline
+        ? `no heartbeat ${hb?.at ? `since ${ago(hb.at)}` : 'yet'}`
+        : !checks
+          ? 'no self-test yet'
+          : checks.length
+            ? `${plural(checks.length, 'check')}${fails ? ` · ${fails} failing` : warns ? ` · ${plural(warns, 'warning')}` : ''}`
+            : 'no checks for this node yet',
+      tone: offline || fails ? 'red' : warns ? 'yellow' : checks ? 'green' : null,
+    },
+    {
+      label: 'Load',
+      value: typeof load === 'number' ? `${load.toFixed(1)}${cores ? ` / ${cores}` : ''}` : '–',
+      sub: [
+        typeof hb?.cpu === 'number' ? `${Math.round(hb.cpu)} % CPU` : null,
+        typeof hb?.temperature === 'number' ? `${Math.round(hb.temperature)} °C` : null,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      tone: null,
+    },
+    {
+      label: 'Runs',
+      value: `${runs} / ${n.capacity.max_runs}`,
+      sub: runs >= n.capacity.max_runs ? 'full: the next run goes elsewhere' : `${plural(runs, 'active run')}`,
+      tone: runs >= n.capacity.max_runs ? 'yellow' : null,
+    },
+    {
+      label: 'Updates',
+      value: u ? String(u.count) : '–',
+      sub: !u
+        ? 'not checked yet'
+        : u.count
+          ? `${u.security} security${u.reboot_required ? ' · reboot required' : ''}`
+          : `checked ${ago(u.checked_at)}`,
+      tone: u && (u.count > 0 || u.reboot_required) ? 'yellow' : null,
+    },
+  ];
+}
+
+function StatTiles({ node: n }: { node: Node }) {
+  const doctor = useDoctor();
+  const report = doctor.data?.report;
+  const checks = report ? report.checks.filter((c) => c.node_id === n.id) : null;
+  return (
+    <div className="grid grid-cols-4 gap-3 max-md:grid-cols-2 max-md:gap-2" data-testid="node-tiles">
+      {nodeTiles(n, checks).map((t) => (
+        <div
+          key={t.label}
+          className="flex min-w-0 flex-col gap-1 rounded-lg border border-bd bg-s1 px-3.5 py-3"
+          style={{
+            borderColor:
+              t.tone && t.tone !== 'green' ? `color-mix(in srgb, ${toneVar(t.tone)} 50%, var(--bd))` : undefined,
+          }}
+        >
+          <span className="text-[11px] font-semibold tracking-[.06em] text-tx3 uppercase">{t.label}</span>
+          <span
+            className="font-mono text-[20px] leading-tight font-semibold max-md:text-[18px]"
+            style={{ color: t.tone ? toneVar(t.tone) : undefined }}
+          >
+            {t.value}
+          </span>
+          <span className="truncate text-[12px] text-tx2" title={t.sub}>
+            {t.sub}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The node's pending OS updates (task VM-37) on the Overview; applying them goes through the global controller. */
+function PendingUpdatesCard({ node: n }: { node: Node }) {
+  const u = n.last_heartbeat?.system?.updates;
+  if (!u || (u.count === 0 && !u.reboot_required)) return null;
+  const shown = u.packages.slice(0, 8);
+  return (
+    <Card>
+      <CardHeader title="Pending updates" right={u.manager ? <Tag>{u.manager}</Tag> : null} />
+      <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
+        Checked {ago(u.checked_at)} (read-only, every 6 h). Ask the global controller to apply them: you approve the
+        exact commands.
+      </p>
+      <ul className="divide-y divide-bd">
+        {shown.map((p) => (
+          <li key={p.name} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 px-4 py-2 text-[13px]">
+            <span className="min-w-0 truncate font-[600]">{p.name}</span>
+            <span className="ml-auto min-w-0 text-right font-mono text-[12px] break-all text-tx2">
+              {p.from ? `${p.from} → ` : ''}
+              {p.to}
+            </span>
+          </li>
+        ))}
+        {u.count > shown.length ? (
+          <li className="px-4 py-2 text-[12px] text-tx3">… and {u.count - shown.length} more (System tab)</li>
+        ) : null}
+        {u.reboot_required ? <li className="px-4 py-2 text-[12px] text-yellow">The host asks for a reboot.</li> : null}
+      </ul>
+    </Card>
+  );
+}
+
+/** Labels, taints and work windows at a glance; edited in the Settings tab. */
+function PlacementSummary({ node: n }: { node: Node }) {
+  const rows: [string, string][] = [
+    [
+      'labels',
+      Object.entries(n.labels)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(' · ') || '—',
+    ],
+    ['taints', n.taints.join(' · ') || '—'],
+    ['work windows', n.work_windows.join(', ') || 'always'],
+  ];
+  return (
+    <Card>
+      <CardHeader
+        title="Placement"
+        right={
+          <Link to={`/nodes/${encodeURIComponent(n.id)}/settings`} className="text-blue hover:underline">
+            Settings →
+          </Link>
+        }
+      />
+      <dl className="grid grid-cols-[104px_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-4 py-3 text-[12px]">
+        {rows.map(([k, v]) => (
+          <Fragment key={k}>
+            <dt className="text-tx3">{k}</dt>
+            <dd className="min-w-0 font-mono break-words text-tx">{v}</dd>
+          </Fragment>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const action = useMutation({
@@ -602,17 +881,9 @@ function NodeHeader({ node: n }: { node: Node }) {
           )}
         </div>
       </div>
-      <div className="mt-1.5 flex flex-wrap gap-x-3 text-[12px] text-tx3">
-        <span className="font-mono">vibem {n.vibem_version || '?'}</span>
-        <span>heartbeat {ago(hb?.at)}</span>
-        {hb?.clis &&
-          Object.entries(hb.clis).map(([k, v]) => (
-            <span key={k} className="font-mono">
-              {k} {v}
-            </span>
-          ))}
-      </div>
+      <NodeFacts node={n} />
       {action.error && !confirm ? <p className="mt-2 text-[12px] text-red">{errorMessage(action.error)}</p> : null}
+      {nav}
       {confirm && (
         <Dialog
           title={`Drain ${n.name}?`}
@@ -631,6 +902,42 @@ function NodeHeader({ node: n }: { node: Node }) {
         </Dialog>
       )}
     </Card>
+  );
+}
+
+/** The facts line of the header (VM-220): GPU, runtimes, the agent's version and the heartbeat. */
+function NodeFacts({ node: n }: { node: Node }) {
+  const hb = n.last_heartbeat;
+  const gpus = n.devices.filter((d) => d.kind === 'gpu');
+  const runtimes = hb?.runtimes ?? ['docker'];
+  return (
+    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2" data-testid="node-facts">
+      <span className="min-w-0 break-words">
+        {gpus.length ? (
+          <span className="font-mono text-tx">
+            {gpus
+              .map((g) =>
+                g.gpu ? `${g.gpu.model}${g.gpu.vram_mb ? ` · ${Math.round(g.gpu.vram_mb / 1024)} GB` : ''}` : g.name,
+              )
+              .join(', ')}
+          </span>
+        ) : (
+          <span className="text-tx3">no GPU</span>
+        )}
+      </span>
+      <span className="inline-flex items-center gap-1">
+        runtimes
+        {runtimes.map((r) => (
+          <Tag key={r}>{r}</Tag>
+        ))}
+      </span>
+      <span>
+        vibem <span className="font-mono text-tx">{n.vibem_version || '?'}</span>
+      </span>
+      <span className="text-tx3" title={hb?.at ? new Date(hb.at).toLocaleString() : undefined}>
+        heartbeat {ago(hb?.at)}
+      </span>
+    </div>
   );
 }
 

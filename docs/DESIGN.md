@@ -354,7 +354,9 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 - **History & undo** (`History`): entity-type + project selects; version list of the selected entity; diff between
   two versions with actor/time/event id and **Revert to vN** (creates a new version); `UndoPreview` card for "undo by
   actor / time range" — conflicting later owner edits stay unchecked with a yellow notice.
-- **Node detail** (proposal VM-220, `docs/design/proposals/VM-220/`, awaiting the owner's approval): `NodeHeader`
+- **Node detail** (VM-220 design, approved 2026-12-02, `docs/design/proposals/VM-220/`; built by VM-221: header, tabs at
+  `/nodes/:id/<tab>`, Overview, state banners — VM-362; the regrouped Settings tab — VM-363; no Terminals tab, the node
+  page has no terminals function): `NodeHeader`
   (status dot + name + status pill; facts line arch · cores, RAM, GPU or "no GPU", runtimes, run user, agent version ·
   protocol, heartbeat; Diagnose, Cordon/Uncordon, Drain…, ⋮ rename/remove) over `NodeTabs` Overview · Resources · Runs
   · Devices & GPUs · Terminals · Settings · System (counts, an attention dot). Overview = `StatTile`s Health / Load /
