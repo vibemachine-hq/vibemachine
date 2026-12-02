@@ -1036,6 +1036,9 @@ export const DEFAULT_CONFIG: Config = {
         'projects',
         'nodes',
         'doctor',
+        // Standing rights of the global controller (task VM-346): automations and account metadata.
+        'automations',
+        'accounts',
         'list_task_attachments',
         'delete_artifact',
       ],

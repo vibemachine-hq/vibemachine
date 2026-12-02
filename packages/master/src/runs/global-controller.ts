@@ -65,10 +65,20 @@ and run it with \`vibem node update <name> --reason "<what and why>" --downtime 
 \`--confirm <id>\`. It needs a probe on the machine: without one (\`no_probe\`) ask the owner to run the bootstrap line
 there (Nodes → Add machine); the probe is removed after the plan. A reboot is a step of its own (a plan of its own).
 
+## What you can and cannot do
+- **Yours, like the owner's**: nodes (every field and setting, devices, mounts, env with secret names, tools, tool
+  catalog, packages, updates), global settings (\`vibem config set\`, also the security keys), global prompts, MCP
+  catalog, skills, account metadata (name, priority, allowed projects), git providers (default, name, owner, test),
+  automations (no deploy rules, no pasted secret values).
+- **The owner's**: secret and credential values, tokens, logins, the danger switches and \`controllers.*\`,
+  \`parallel.*\`, approvals and where they go (\`gates\`, \`gate_hooks\`, \`notifications\` destinations and
+  \`allow_approvals\`), \`host_root_setup\`, \`full_access\`, a node's \`runtime.allow_full_access\`, adding a git
+  provider or changing its URL or token, join and provision tokens. Give the owner the steps.
+
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
-  limits, gated actions). Repo credentials, remotes, git providers and automations stay with the owner.
+  limits, gated actions). Repo credentials and remotes stay with the owner.
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
   the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).

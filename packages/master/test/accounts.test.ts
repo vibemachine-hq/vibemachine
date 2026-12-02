@@ -118,7 +118,7 @@ describe('/accounts', () => {
     ]);
   });
 
-  it('is owner only, except that the global controller reads accounts (task 427)', async () => {
+  it('is owner only, except that the global controller reads accounts and edits their metadata (tasks 427, VM-346)', async () => {
     const run = mdb.repos.runs.create({
       project_id: project.id,
       mode: 'dev',
@@ -138,7 +138,14 @@ describe('/accounts', () => {
     expect(listed.status).toBe(200);
     expect(JSON.stringify(listed.body)).toContain('main');
     expect((await call('GET', `/accounts/${acc.id}`, undefined, global)).status).toBe(200);
-    expect((await call('PATCH', `/accounts/${acc.id}`, { priority: 5 }, global)).status).toBe(403);
+    // Metadata yes (VM-346), the credential never.
+    const meta = await call('PATCH', `/accounts/${acc.id}`, { priority: 5, allowed_projects: [project.slug] }, global);
+    expect(meta.status, JSON.stringify(meta.body)).toBe(200);
+    expect(meta.body).toMatchObject({ priority: 5 });
+    expect(mdb.repos.events.list({ type: 'account.updated' }).at(-1)?.actor).toBe('controller:global');
+    for (const body of [{ credential: 'sk-x' }, { secret: 'OTHER' }]) {
+      expect((await call('PATCH', `/accounts/${acc.id}`, body, global)).status, JSON.stringify(body)).toBe(403);
+    }
     expect((await call('DELETE', `/accounts/${acc.id}`, undefined, global)).status).toBe(403);
     expect(
       (await call('POST', '/accounts', { provider: 'codex', name: 'y', kind: 'subscription' }, global)).status,
@@ -146,6 +153,8 @@ describe('/accounts', () => {
     const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
     expect((await call('GET', '/accounts', undefined, ctl)).status).toBe(403);
     expect((await call('GET', `/accounts/${acc.id}`, undefined, ctl)).status).toBe(403);
+    expect((await call('PATCH', `/accounts/${acc.id}`, { priority: 1 }, ctl)).status).toBe(403);
+    expect((await call('PATCH', `/accounts/${acc.id}`, { priority: 1 }, runToken)).status).toBe(403);
   });
 });
 

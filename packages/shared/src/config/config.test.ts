@@ -130,6 +130,8 @@ describe('defaults', () => {
       'projects',
       'nodes',
       'doctor',
+      'automations',
+      'accounts',
       ...artifactTools,
     ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox', 'push_run']);

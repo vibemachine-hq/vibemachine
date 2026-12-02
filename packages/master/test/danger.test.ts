@@ -106,6 +106,9 @@ const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
   'terminal.network': { terminal: { network: 'project' } },
 };
 
+/** Security keys the global controller still cannot change on the global layer without a switch (VM-346). */
+const GLOBAL_KEPT = ['gates', 'gate_hooks', 'notifications'] as const;
+
 describe('danger switches (task 319)', () => {
   it('off by default: controllers get 403 for approvals and every security key', async () => {
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
@@ -114,7 +117,10 @@ describe('danger switches (task 319)', () => {
     for (const [key, patch] of Object.entries(SECURITY_PATCH)) {
       const res = await call('PATCH', '/projects/shop/config', patch, ctl);
       expect([key, res.status]).toEqual([key, 403]);
-      expect([key, (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([key, 403]);
+    }
+    // The global controller's standing rights on the global layer (VM-346) leave it the approval keys only.
+    for (const key of GLOBAL_KEPT) {
+      expect([key, (await call('PATCH', '/config', SECURITY_PATCH[key], globalCtl)).status]).toEqual([key, 403]);
     }
   });
 
@@ -146,8 +152,10 @@ describe('danger switches (task 319)', () => {
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, project: 'shop' });
     for (const [key, patch] of Object.entries(SECURITY_PATCH)) {
       expect([key, (await call('PATCH', '/projects/shop/config', patch, ctl)).status]).toEqual([key, 200]);
-      // The project switch does not open the global layer.
-      expect([key, (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([key, 403]);
+    }
+    // The project switch does not open the global layer.
+    for (const key of GLOBAL_KEPT) {
+      expect([key, (await call('PATCH', '/config', SECURITY_PATCH[key], globalCtl)).status]).toEqual([key, 403]);
     }
   });
 
@@ -249,9 +257,10 @@ describe('danger switches (task 319)', () => {
 
   it('allow_all opens parallel.* and the security keys, audited with the switch named; never controllers.*, host_root_setup or runs (VM-264)', async () => {
     const lanes = { parallel: { max_lanes: 1 } };
-    // Off: parallel.* is the owner's (decision 57), and so are the security keys.
+    // Off: parallel.* is the owner's (decision 57), and so are the approval keys (the rest is the global
+    // controller's standing right, VM-346).
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
-    expect((await call('PATCH', '/config', SECURITY_PATCH.network!, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', SECURITY_PATCH.gates, globalCtl)).status).toBe(403);
     // allow_security_changes alone does not open parallel.*.
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
@@ -261,7 +270,7 @@ describe('danger switches (task 319)', () => {
     expect(on.status).toBe(200);
     expect(on.body.active).toEqual([expect.objectContaining({ switch: 'allow_all', layer: 'global' })]);
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
-    expect((await call('PATCH', '/config', SECURITY_PATCH.network!, globalCtl)).status).toBe(200);
+    expect((await call('PATCH', '/config', SECURITY_PATCH.gates, globalCtl)).status).toBe(200);
     // The global switch reaches the project layer too (it is part of the project's effective config).
     expect((await call('PATCH', '/projects/shop/config', { parallel: { max_lanes: 2 } }, ctl)).status).toBe(200);
     const changed = mdb.repos.events.list({ type: 'config.changed' }).filter((e) => e.actor !== 'owner');
@@ -329,5 +338,48 @@ describe('danger switches (task 319)', () => {
     nowMs += 3 * 60 * 60_000;
     expect(svc.revertExpiredDanger()).toBe(1);
     expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({});
+  });
+});
+
+describe('global controller standing rights on the global layer (task VM-346)', () => {
+  it('changes the security keys without a switch, audited as controller:global; never the approval keys or strict ones', async () => {
+    const open = Object.keys(SECURITY_PATCH).filter((k) => !(GLOBAL_KEPT as readonly string[]).includes(k));
+    expect(open.length).toBeGreaterThan(5);
+    for (const key of open) {
+      const patch = SECURITY_PATCH[key as keyof typeof SECURITY_PATCH];
+      const res = await call('PATCH', '/config', patch, globalCtl);
+      expect([key, res.status, JSON.stringify(res.body).slice(0, 200)]).toEqual([key, 200, expect.any(String)]);
+    }
+    const changed = mdb.repos.events.list({ type: 'config.changed' }).filter((e) => e.actor === 'controller:global');
+    expect(changed).toHaveLength(open.length);
+    // Ordinary notification keys are open; destinations, the approve-link URL and approval switches are not.
+    expect((await call('PATCH', '/config', { notifications: { digest: '09:00' } }, globalCtl)).status).toBe(200);
+    for (const notifications of [
+      { allow_approvals: false },
+      { allow_approvals_channels: { ntfy: true } },
+      { ntfy: { topic: 'elsewhere' } },
+      { telegram: { chat_id: '123' } },
+      { ui_url: 'https://example.com' },
+    ]) {
+      const res = await call('PATCH', '/config', { notifications }, globalCtl);
+      expect([JSON.stringify(notifications), res.status]).toEqual([JSON.stringify(notifications), 403]);
+    }
+    // Strict: switches, lanes (decision 57), the host root setup and full access.
+    for (const patch of [
+      { controllers: { allow_all: false } },
+      { parallel: { max_lanes: 2 } },
+      { host_root_setup: 'id' },
+    ]) {
+      expect([JSON.stringify(patch), (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([
+        JSON.stringify(patch),
+        403,
+      ]);
+    }
+    // A project controller and a run keep the old rules, on their layer and the global one.
+    expect((await call('PATCH', '/projects/shop/config', SECURITY_PATCH.network, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/config', SECURITY_PATCH.network, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/config', SECURITY_PATCH.network, runSecret)).status).toBe(403);
+    // The global controller on a project layer: no standing right there.
+    expect((await call('PATCH', '/projects/shop/config', SECURITY_PATCH.network, globalCtl)).status).toBe(403);
   });
 });
