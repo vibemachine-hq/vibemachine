@@ -1,12 +1,13 @@
 import type { ActivityEvent, InboxItem, Project, Task, TaskBulkResult } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
+import { RunService } from '../runs/service.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -134,15 +135,12 @@ describe('tasks CRUD (task 19)', () => {
     expect(await add({ title: 'T' }, runToken('test'))).toMatchObject({ source: 'test' });
   });
 
-  it('patches fields (not status) and deletes, cleaning dependencies and children', async () => {
+  it('patches fields and deletes, cleaning dependencies and children', async () => {
     const a = await add({ title: 'A' });
     const b = await add({ title: 'B', depends_on: [a.key], parent_id: a.key });
-    const patched = await call<Task>('PATCH', `/tasks/${a.key}`, {
-      title: 'A2',
-      priority: 0,
-      status: 'done',
-      labels: ['x'],
-    });
+    // A status needs a reason (task VM-344).
+    expect((await call('PATCH', `/tasks/${a.key}`, { title: 'A2', status: 'done' })).status).toBe(400);
+    const patched = await call<Task>('PATCH', `/tasks/${a.key}`, { title: 'A2', priority: 0, labels: ['x'] });
     expect(patched.body).toMatchObject({ title: 'A2', priority: 0, status: 'ready', labels: ['x'] });
     expect((await call('DELETE', `/tasks/${a.key}`)).status).toBe(200);
     expect((await call('GET', `/tasks/${a.key}`)).status).toBe(404);
@@ -479,5 +477,184 @@ describe('GET /tasks/lookup (task VM-159)', () => {
     const many = Array.from({ length: 101 }, (_, i) => `SM-${i + 1}`).join(',');
     expect((await call('GET', `/tasks/lookup?keys=${many}`)).status).toBe(400);
     expect((await call('GET', '/tasks/lookup?keys=SM-1', undefined, token)).status).toBe(403);
+  });
+});
+
+describe('owner and controllers edit tasks freely (task VM-344)', () => {
+  const ctl = () => tokens.create({ scope: `controller:${project.id}` }).secret;
+  const setStatus = (key: string, status: string, reason: string | undefined, bearer: string) =>
+    call<Task & { error?: { code: string; message: string } }>(
+      'PATCH',
+      `/tasks/${key}`,
+      { status, ...(reason === undefined ? {} : { reason }) },
+      bearer,
+    );
+  const run = (mode: 'dev' | 'test', status: 'running' | 'queued', taskIds: string[]) =>
+    mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status,
+      task_ids: taskIds,
+    } as never);
+
+  it('a controller sets any status with a reason; history and Activity record it', async () => {
+    const c = ctl();
+    const t = await add({ title: 'Anything' });
+    expect((await setStatus(t.key, 'review', undefined, c)).status).toBe(400);
+    expect((await setStatus(t.key, 'review', 'too short', c)).body.error?.message).toMatch(/at least 10/);
+    // Every status from every other status, through the whole set.
+    const order = [
+      'in_progress',
+      'review',
+      'ready',
+      'waiting',
+      'ready',
+      'verified',
+      'in_progress',
+      'blocked',
+      'review',
+    ];
+    for (const to of [...order, 'done', 'backlog', 'cancelled', 'waiting', 'done', 'ready', 'cancelled', 'ready']) {
+      const r = await setStatus(t.key, to, `controller moves it to ${to}`, c);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.status).toBe(to);
+      expect(r.body.done_at === null).toBe(to !== 'done');
+    }
+    const moves = events().filter((e) => (e.data as { action?: string }).action === 'set_status');
+    expect(moves).toHaveLength(17);
+    expect(moves[0]).toMatchObject({
+      actor: expect.stringMatching(/^controller/),
+      summary: `${t.key}: controller set status ready → in_progress: controller moves it to in_progress`,
+      data: { from: 'ready', to: 'in_progress', note: 'controller moves it to in_progress' },
+    });
+    // Each version in the task history links the event that says what happened.
+    const history = await call<{ items: { event_seq: number | null; data: { status: string } }[] }>(
+      'GET',
+      `/history?entity=task&id=${t.id}`,
+    );
+    expect(history.status).toBe(200);
+    const newest = history.body.items[0]!;
+    expect(newest.data.status).toBe('ready');
+    expect(events().find((e) => e.seq === newest.event_seq)?.summary).toBe(
+      `${t.key}: controller set status cancelled → ready: controller moves it to ready`,
+    );
+    // The same status is no move.
+    expect((await setStatus(t.key, 'ready', 'still ready, nothing to do', c)).status).toBe(200);
+    expect(events().filter((e) => (e.data as { action?: string }).action === 'set_status')).toHaveLength(17);
+    // A reason alone is refused.
+    expect((await call('PATCH', `/tasks/${t.key}`, { reason: 'a reason without status' }, c)).status).toBe(400);
+  });
+
+  it('blocked and verified open their inbox items; leaving resolves them; requests release their waiters', async () => {
+    const c = ctl();
+    const t = await add({ title: 'Inbox follows' });
+    await setStatus(t.key, 'blocked', 'needs the owner to decide', c);
+    const open = () => mdb.repos.inbox.list({ project_id: project.id, status: 'open' });
+    expect(open().map((i) => [i.type, i.context])).toEqual([['blocked', 'needs the owner to decide']]);
+    await setStatus(t.key, 'verified', 'the owner looked at it already', c);
+    expect(open().map((i) => i.type)).toEqual(['approval']);
+    await setStatus(t.key, 'ready', 'back for one more pass', c);
+    expect(open()).toEqual([]);
+    // A request set to done releases the task waiting on it.
+    const caller = await add({ title: 'Caller' });
+    const req = await add({ title: 'Request', type: 'request' });
+    mdb.repos.tasks.update(caller.id, { status: 'waiting', waiting_on: req.id });
+    await setStatus(req.key, 'done', 'delivered by hand already', c);
+    expect(mdb.repos.tasks.get(caller.id)).toMatchObject({ status: 'ready', waiting_on: null });
+  });
+
+  it('a running run holding the task is steered; a queued one drops it; others are left alone', async () => {
+    const steered: [string, string][] = [];
+    const spy = vi.spyOn(RunService.prototype, 'steer').mockImplementation(async (r, text) => {
+      steered.push([r.id, text]);
+      return r;
+    });
+    try {
+      const c = ctl();
+      const t = await add({ title: 'Held' });
+      const other = await add({ title: 'Other' });
+      const dev = run('dev', 'running', [t.id]);
+      const queued = run('dev', 'queued', [t.id, other.id]);
+      const bystander = run('test', 'running', [other.id]);
+      await act(t.key, 'start');
+      const r = await setStatus(t.key, 'ready', 'no run should hold this one', c);
+      expect(r.status).toBe(200);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(steered).toEqual([
+        [
+          dev.id,
+          `[VibeMachine] The controller set ${t.key} from in_progress to ready: no run should hold this one\n` +
+            'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.',
+        ],
+      ]);
+      expect(steered.some(([id]) => id === bystander.id)).toBe(false);
+      expect(mdb.repos.runs.get(queued.id)?.task_ids).toEqual([other.id]);
+      expect(mdb.repos.runs.get(dev.id)?.task_ids).toEqual([t.id]);
+      // A test run holding a review task is steered off it as well.
+      const tr = run('test', 'running', [other.id]);
+      await setStatus(other.key, 'review', 'ready for a test run now', c);
+      await new Promise((resolve) => setImmediate(resolve));
+      steered.length = 0;
+      await setStatus(other.key, 'backlog', 'not now, parked for later', c);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(steered.map(([id]) => id).sort()).toEqual([bystander.id, tr.id].sort());
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a controller sets every field incl. source owner and attempts; a run cannot', async () => {
+    const c = ctl();
+    const m = mdb.repos.milestones.create({ project_id: project.id, key: 'M1', title: 'One' });
+    const parent = await add({ title: 'Parent' });
+    const dep = await add({ title: 'Dep' });
+    const t = await add({ title: 'Relayed', source: 'owner' }, c);
+    expect(t).toMatchObject({ source: 'owner', created_by: expect.stringMatching(/^controller/) });
+    const patch = {
+      title: 'Relayed (owner asked)',
+      description: 'The owner asked for it in chat.',
+      acceptance: ['works'],
+      type: 'bug',
+      priority: 0,
+      milestone_id: m.id,
+      parent_id: parent.key,
+      depends_on: [dep.key],
+      labels: ['a', 'b'],
+      mode: 'test',
+      requirements: { devices: ['gpu'] },
+      model_override: { dev: 'claude-opus-5-5' },
+      owner_review: true,
+      attempts: 2,
+      max_attempts: 5,
+      source: 'controller',
+    };
+    const r = await call<Task>('PATCH', `/tasks/${t.key}`, patch, c);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body).toMatchObject({
+      ...patch,
+      parent_id: parent.id,
+      depends_on: [dep.id],
+    });
+    expect((await call<Task>('PATCH', `/tasks/${t.key}`, { source: 'owner' }, c)).body.source).toBe('owner');
+    // Runs: none of the owner/controller-only fields, and no owner source.
+    const dev = runToken('dev');
+    for (const body of [
+      { source: 'agent' },
+      { attempts: 0 },
+      { status: 'done', reason: 'a run tries to close it' },
+      { owner_review: false },
+    ]) {
+      const res = await call('PATCH', `/tasks/${t.key}`, body, dev);
+      expect(res.status, JSON.stringify(body)).toBe(403);
+    }
+    expect((await call('POST', '/projects/sync-music/tasks', { title: 'x', source: 'owner' }, dev)).status).toBe(400);
+  });
+
+  it('deleting a task stays unconfirmed for controllers (decision 2026-11-27, task 147)', async () => {
+    const t = await add({ title: 'Delete me' });
+    expect((await call('DELETE', `/tasks/${t.key}`, undefined, ctl())).status).toBe(200);
   });
 });

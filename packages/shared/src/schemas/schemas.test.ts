@@ -398,8 +398,16 @@ describe('request schemas', () => {
     expect(TaskCreate.safeParse({ title: 'x', status: 'done' }).success).toBe(false);
   });
 
-  it('task patch does not carry status', () => {
-    expect(TaskPatch.parse({ status: 'done', title: 'y' })).toEqual({ title: 'y' });
+  it('task patch carries status with a reason, source and attempts (VM-344)', () => {
+    expect(TaskPatch.parse({ status: 'done', reason: 'owner asked for it', title: 'y' })).toEqual({
+      status: 'done',
+      reason: 'owner asked for it',
+      title: 'y',
+    });
+    expect(TaskPatch.safeParse({ status: 'nope' }).success).toBe(false);
+    expect(TaskPatch.parse({ source: 'owner', attempts: 0 })).toEqual({ source: 'owner', attempts: 0 });
+    expect(TaskPatch.safeParse({ source: 'someone' }).success).toBe(false);
+    expect(TaskPatch.safeParse({ attempts: -1 }).success).toBe(false);
   });
 
   it('bulk ops are discriminated by op', () => {

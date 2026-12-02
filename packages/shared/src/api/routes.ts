@@ -889,7 +889,7 @@ export const routes = defineRoutes({
   updateTask: {
     method: 'PATCH',
     path: '/tasks/:id',
-    summary: 'Update task fields (not status)',
+    summary: 'Update task fields; owner/controller also status (with reason), source and attempts (task VM-344)',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
@@ -2114,9 +2114,9 @@ export const routes = defineRoutes({
   deleteArtifact: {
     method: 'DELETE',
     path: '/artifacts/:id',
-    summary: 'Remove an artifact',
+    summary: 'Remove an artifact (controllers: of their project, task VM-344)',
     tags: ['artifacts'],
-    scopes: [O],
+    scopes: [O, C],
     params: IdParams,
     response: OkResponse,
   },

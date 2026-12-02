@@ -15,6 +15,7 @@ import {
   type TaskPatch,
   type TaskPreview,
   type TaskStatus,
+  STATUS_REASON_MIN,
   TASK_KEY_PATTERN,
   TASK_LOOKUP_MAX,
 } from '@vibem/shared';
@@ -70,6 +71,11 @@ export interface TaskServiceOptions {
    * have it, else none (every task is dev/test work, as before side modes).
    */
   sideModes?: (projectId: string) => SideRoute[];
+  /**
+   * Tells an active run holding a task that the owner or a controller set the task's status (task VM-344): the steer
+   * path, so the run leaves the task properly instead of being orphaned. Called after the change, fire and forget.
+   */
+  steerRun?: (runId: string, text: string) => void;
 }
 
 /** Modes for next-task selection: the work modes and the side modes (VM-112). */
@@ -131,7 +137,18 @@ const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
  * Fields only the owner or a controller may change on an existing task (task 126): they gate the owner review, the
  * attempt budget, which kind of run picks the task and what it costs. A run changing them gets 403.
  */
-const RUN_LOCKED_FIELDS = ['owner_review', 'max_attempts', 'mode', 'model_override', 'requirements'] as const;
+const RUN_LOCKED_FIELDS = [
+  'owner_review',
+  'max_attempts',
+  'mode',
+  'model_override',
+  'requirements',
+  // Owner/controller only (task VM-344): a run moves status through its actions and never re-labels a task's origin.
+  'status',
+  'reason',
+  'source',
+  'attempts',
+] as const;
 
 /**
  * Tasks (SPEC §4.3): CRUD with dependency/parent/milestone validation, the status machine with role rules,
@@ -414,8 +431,13 @@ export class TaskService {
   private doCreate(projectId: string, input: ParsedCreate, who: TaskActor, aliases?: Map<string, string>): Task {
     // Run-created tasks always carry the run's source (API.md); the body cannot spoof it (task 126).
     const source = who.kind === 'run' ? defaultSource(who) : (input.source ?? defaultSource(who));
-    if (who.kind !== 'owner' && (source === 'owner' || input.source === 'owner')) {
-      throw new HttpError(400, 'validation_failed', 'only the owner can create tasks with source "owner"');
+    // Controllers relay owner requests with `source: owner` (task VM-344); runs never claim the owner's voice.
+    if (who.kind === 'run' && (source === 'owner' || input.source === 'owner')) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        'only the owner or a controller can create tasks with source "owner"',
+      );
     }
     if (who.kind === 'run') {
       // A run may tighten the gates of a task it files, never loosen them or choose its model.
@@ -558,6 +580,18 @@ export class TaskService {
         throw new HttpError(403, 'forbidden', `a run cannot change ${locked.join(', ')}`, { fields: locked });
       }
     }
+    const statusSet = patch.status !== undefined && patch.status !== task.status;
+    if (patch.status !== undefined && (patch.reason?.trim().length ?? 0) < STATUS_REASON_MIN) {
+      throw new HttpError(
+        400,
+        'validation_failed',
+        `setting a status needs a reason of at least ${STATUS_REASON_MIN} characters`,
+        { field: 'reason' },
+      );
+    }
+    if (patch.reason !== undefined && patch.status === undefined) {
+      throw new HttpError(400, 'validation_failed', 'reason goes with status', { field: 'reason' });
+    }
     const updated = this.opts.db.transaction(() => {
       const values: Parameters<Repos['tasks']['update']>[1] = {};
       for (const k of ['title', 'description', 'acceptance', 'type', 'priority', 'mode', 'requirements'] as const) {
@@ -566,6 +600,8 @@ export class TaskService {
       if (patch.model_override !== undefined) values.model_override = patch.model_override;
       if (patch.owner_review !== undefined) values.owner_review = patch.owner_review;
       if (patch.max_attempts !== undefined) values.max_attempts = patch.max_attempts;
+      if (patch.source !== undefined) values.source = patch.source;
+      if (patch.attempts !== undefined) values.attempts = patch.attempts;
       if (patch.labels !== undefined) values.labels = normLabels(patch.labels);
       if (patch.depends_on !== undefined) {
         values.depends_on = this.resolveDeps(task.project_id, patch.depends_on, task.id, aliases);
@@ -577,14 +613,95 @@ export class TaskService {
         values.milestone_id = this.checkMilestone(task.project_id, patch.milestone_id);
       return this.repos.tasks.update(task.id, values) ?? task;
     });
-    const fields = Object.keys(patch).filter((k) => patch[k as keyof TaskPatch] !== undefined);
+    const fields = Object.keys(patch).filter(
+      (k) => k !== 'status' && k !== 'reason' && patch[k as keyof TaskPatch] !== undefined,
+    );
     if (fields.length > 0) {
       this.publish('task.updated', updated, who, `${task.key} updated (${fields.join(', ')})`, { fields });
       if (task.milestone_id && task.milestone_id !== updated.milestone_id) {
         this.opts.milestoneTouched?.(task.milestone_id, who.actor);
       }
     }
+    return statusSet ? this.setStatus(updated, patch.status!, patch.reason!.trim(), who) : updated;
+  }
+
+  /**
+   * The owner or a controller sets a task's status directly (task VM-344): any transition, with a reason. The
+   * bookkeeping follows the target (started/done timestamps, `waiting_on`; `blocked` and `verified` open their inbox
+   * items like `block`/`verify`, items of the old status are resolved), requests release their waiters, parents
+   * settle, and active runs holding the task are steered off it. Recorded as "<who> set status X → Y: reason".
+   */
+  private setStatus(task: Task, to: TaskStatus, reason: string, who: TaskActor): Task {
+    const from = task.status;
+    const now = new Date().toISOString();
+    const created: InboxItem[] = [];
+    const updated =
+      this.opts.db.transaction(() => {
+        const repos = this.repos;
+        const base = {
+          status: to,
+          done_at: to === 'done' ? (task.done_at ?? now) : null,
+          ...(to === 'waiting' ? {} : { waiting_on: null }),
+          ...(to === 'in_progress' && !task.started_at ? { started_at: now } : {}),
+        };
+        if (to === 'blocked') created.push(this.blockedItem(task, who, reason));
+        if (to === 'verified') {
+          created.push(
+            repos.inbox.create({
+              project_id: task.project_id,
+              type: 'approval',
+              title: `Approve ${task.key}: ${task.title}`.slice(0, 200),
+              context: reason,
+              options: [
+                { key: 'approve', label: 'Approve (done)' },
+                { key: 'reject', label: 'Reject (back to ready)' },
+              ],
+              default_option: 'approve',
+              task_ids: [task.id],
+              created_by: who.actor,
+            }),
+          );
+        }
+        return repos.tasks.update(task.id, base);
+      }) ?? task;
+    const resolved = this.resolveStaleItems(task, updated.status, created, false);
+    const by = who.kind === 'owner' ? 'owner' : 'controller';
+    this.publish('task.updated', updated, who, `${task.key}: ${by} set status ${from} → ${to}: ${reason}`, {
+      action: 'set_status',
+      from,
+      to,
+      note: reason,
+    });
+    if (task.type === 'request' && (to === 'done' || to === 'cancelled')) {
+      this.releaseWaiters(updated, to, reason, who);
+    }
+    this.announceItems(task, updated, who, created, resolved);
+    if (updated.parent_id) this.settleParent(updated.parent_id, updated);
+    this.steerHolders(updated, from, to, reason, by);
     return updated;
+  }
+
+  /**
+   * Active work runs that hold the task in their `task_ids` (task VM-344). A running one is steered off it (or told to
+   * check it, when the task stays in its hands); one not running yet (queued, starting, idle) cannot hear a steer, so
+   * the task is taken out of its `task_ids` unless it was set back to in_progress — it then picks work with `vibem
+   * next` like any run.
+   */
+  private steerHolders(task: Task, from: TaskStatus, to: TaskStatus, reason: string, by: string): void {
+    const holders = ACTIVE_RUN.flatMap((status) =>
+      this.repos.runs.list({ project_id: task.project_id, status }),
+    ).filter((r) => r.mode !== 'controller' && r.mode !== 'chat' && r.task_ids.includes(task.id));
+    const keep = to === 'in_progress' || (to === 'review' && from === 'in_progress');
+    const next = keep
+      ? 'Check whether it still needs your work before you go on.'
+      : 'Stop working on it: commit what you have, write its handoff and take your next task with `vibem next`.';
+    const text = `[VibeMachine] The ${by} set ${task.key} from ${from} to ${to}: ${reason}\n${next}`;
+    for (const run of holders) {
+      if (run.status === 'running') this.opts.steerRun?.(run.id, text);
+      else if (to !== 'in_progress') {
+        this.repos.runs.update(run.id, { task_ids: run.task_ids.filter((id) => id !== task.id) });
+      }
+    }
   }
 
   delete(task: Task, who: TaskActor): void {
@@ -785,21 +902,7 @@ export class TaskService {
         // A task a run acts on is the run's task (task 301): summaries, memory links, handoff enforcement and
         // `vibem next` of that run follow `run.task_ids`.
         if (who.kind === 'run') this.claimForRun(who.runId, task.id);
-        // Inbox items follow the task (task 127): a `blocked` item lives while the task is blocked, an `approval`
-        // item while it is verified. Leaving that status (or blocking again) resolves the old items.
-        const stale = this.repos.inbox
-          .list({ project_id: task.project_id, status: 'open' })
-          .filter(
-            (i) =>
-              i.task_ids.includes(task.id) &&
-              !created.some((c) => c.id === i.id) &&
-              ((i.type === 'blocked' && (next?.status !== 'blocked' || action === 'block')) ||
-                (i.type === 'approval' && i.gate === null && next?.status !== 'verified')),
-          );
-        for (const i of stale) {
-          const r = this.repos.inbox.update(i.id, { status: 'resolved' });
-          if (r) resolved.push(r);
-        }
+        resolved.push(...this.resolveStaleItems(task, next?.status ?? task.status, created, action === 'block'));
         return next;
       }) ?? task;
     const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
@@ -819,6 +922,35 @@ export class TaskService {
     ) {
       this.releaseWaiters(updated, updated.status, note, who);
     }
+    this.announceItems(task, updated, who, created, resolved);
+    // The subtask's events come first, then its parent's completion (same transaction).
+    if (settledParent) this.settleParent(settledParent, updated);
+    return updated;
+  }
+
+  /**
+   * Inbox items follow the task (task 127): a `blocked` item lives while the task is blocked, an `approval` item while
+   * it is verified. Leaving that status (or blocking again: `reblock`) resolves the old items.
+   */
+  private resolveStaleItems(task: Task, status: TaskStatus, created: InboxItem[], reblock: boolean): InboxItem[] {
+    const stale = this.repos.inbox
+      .list({ project_id: task.project_id, status: 'open' })
+      .filter(
+        (i) =>
+          i.task_ids.includes(task.id) &&
+          !created.some((c) => c.id === i.id) &&
+          ((i.type === 'blocked' && (status !== 'blocked' || reblock)) ||
+            (i.type === 'approval' && i.gate === null && status !== 'verified')),
+      );
+    const resolved: InboxItem[] = [];
+    for (const i of stale) {
+      const r = this.repos.inbox.update(i.id, { status: 'resolved' });
+      if (r) resolved.push(r);
+    }
+    return resolved;
+  }
+
+  private announceItems(task: Task, updated: Task, who: TaskActor, created: InboxItem[], resolved: InboxItem[]): void {
     for (const item of resolved) {
       this.opts.events?.publish({
         type: 'inbox.resolved',
@@ -837,9 +969,6 @@ export class TaskService {
         data: item,
       });
     }
-    // The subtask's events come first, then its parent's completion (same transaction).
-    if (settledParent) this.settleParent(settledParent, updated);
-    return updated;
   }
 
   private applyAction(

@@ -1019,6 +1019,9 @@ export const DEFAULT_CONFIG: Config = {
         'list_pause_points',
         'create_pause_point',
         'delete_pause_point',
+        // A controller removes or replaces a task's artifacts (task VM-344).
+        'list_task_attachments',
+        'delete_artifact',
       ],
       chat: ['tasks', 'milestones', 'inbox', 'memory', 'search', 'config', 'runs', 'prompts'],
       global_controller: [
@@ -1033,6 +1036,8 @@ export const DEFAULT_CONFIG: Config = {
         'projects',
         'nodes',
         'doctor',
+        'list_task_attachments',
+        'delete_artifact',
       ],
     },
   },

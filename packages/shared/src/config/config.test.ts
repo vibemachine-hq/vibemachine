@@ -117,14 +117,20 @@ describe('defaults', () => {
       'list_pause_points',
       'create_pause_point',
       'delete_pause_point',
+      'list_task_attachments',
+      'delete_artifact',
     ]);
     // Lanes are per project (task 474): the global controller keeps decision 61's set, plus the self-test (VM-30); it
-    // has the pause point tools through its `projects` group (VM-175).
+    // has the pause point tools through its `projects` group (VM-175). Both remove task artifacts (VM-344).
+    const artifactTools = ['list_task_attachments', 'delete_artifact'];
     expect(c.vibem_mcp.tools.global_controller).toEqual([
-      ...c.vibem_mcp.tools.controller.filter((g) => g !== 'lanes' && !g.includes('pause_point')),
+      ...c.vibem_mcp.tools.controller.filter(
+        (g) => g !== 'lanes' && !g.includes('pause_point') && !artifactTools.includes(g),
+      ),
       'projects',
       'nodes',
       'doctor',
+      ...artifactTools,
     ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox', 'push_run']);
     expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);

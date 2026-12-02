@@ -191,11 +191,23 @@ export const TaskCreate = named(
 );
 export type TaskCreate = z.input<typeof TaskCreate>;
 
-/** `PATCH /tasks/:id` — status changes go through the action endpoints. */
+/** Shortest reason a status set through `PATCH /tasks/:id` takes (task VM-344). */
+export const STATUS_REASON_MIN = 10;
+
+/**
+ * `PATCH /tasks/:id`. Runs move status through the action endpoints. The owner and controllers may also set `status`
+ * (any transition, with a `reason` of at least {@link STATUS_REASON_MIN} characters), `source` (incl. `owner`) and
+ * `attempts` (task VM-344); a run sending them gets 403.
+ */
 export const TaskPatch = named(
   'TaskPatch',
   z
     .object({
+      status: TaskStatus,
+      /** Why the status is set (required with `status`); recorded in the task history and Activity. */
+      reason: BodyText,
+      source: TaskSource,
+      attempts: z.int().min(0),
       title: TitleText,
       description: BodyText,
       acceptance: z.array(BodyText),
