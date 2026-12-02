@@ -76,7 +76,7 @@ const bytes = (vs: readonly RegistryImageVersion[]) => vs.reduce((s, v) => s + (
 
 export class RegistryCleanup {
   private readonly now: () => number;
-  private cache: { at: number; usage: RegistryUsage } | null = null;
+  private cache: { at: number; usage: RegistryUsage; setting: string } | null = null;
 
   constructor(private readonly deps: RegistryCleanupDeps) {
     this.now = deps.now ?? Date.now;
@@ -162,7 +162,9 @@ export class RegistryCleanup {
 
   /** `GET /registry/usage`: per project, cached for 5 minutes (`refresh` measures again). */
   async usage(refresh = false): Promise<RegistryUsage> {
-    if (!refresh && this.cache && this.now() - this.cache.at < USAGE_CACHE_MS) {
+    // The cache holds for one setting: switching the registry (kind, address) measures again (VM-292).
+    const setting = this.settingKey();
+    if (!refresh && this.cache && this.cache.setting === setting && this.now() - this.cache.at < USAGE_CACHE_MS) {
       return { ...this.cache.usage, last_cleanup: this.lastCleanup() };
     }
     let configured: { reason: string | null; message: string | null } = { reason: null, message: null };
@@ -201,8 +203,18 @@ export class RegistryCleanup {
       last_cleanup: this.lastCleanup(),
       builtin: this.deps.builtinStore ? await this.deps.builtinStore.usage().catch(() => null) : null,
     };
-    this.cache = { at: this.now(), usage };
+    this.cache = { at: this.now(), usage, setting };
     return usage;
+  }
+
+  /** The platform setting's location (or its refusal) as a cache key. */
+  private settingKey(): string {
+    try {
+      const { kind, registry, namespace, username, secret } = this.deps.registry.locate();
+      return JSON.stringify([kind, registry, namespace, username, secret]);
+    } catch (err) {
+      return `error:${(err as Error).message}`;
+    }
   }
 
   private lastCleanup(): RegistryUsage['last_cleanup'] {

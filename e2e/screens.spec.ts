@@ -1561,13 +1561,19 @@ test('settings registry: Node images card — not configured, every state, Build
   page,
 }, info) => {
   const w = watch(page);
-  // The seeded master has no registry: the card explains it.
-  await page.goto(`${base()}/settings?section=registry`);
-  await settle(page);
+  // Kind none (the default is the built-in registry since VM-292): the card explains it.
+  const setRegistry = (registry: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { registry } });
+  expect((await setRegistry({ kind: 'none' })).ok()).toBe(true);
   const card = page.locator('section', { hasText: 'Node images' }).filter({ hasText: 'per architecture' });
-  await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
-  await card.scrollIntoViewIfNeeded();
-  await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-none-card.png') });
+  try {
+    await page.goto(`${base()}/settings?section=registry`);
+    await settle(page);
+    await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+    await card.scrollIntoViewIfNeeded();
+    await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-node-images-none-card.png') });
+  } finally {
+    await setRegistry(null);
+  }
 
   // A configured registry (fixture): every state; the seeded node (arm64) is a build candidate once it is current.
   const nodes = await api<{ items: (Item & { name: string })[] }>(page, '/nodes');
@@ -1671,13 +1677,19 @@ test('settings registry: Usage and cleanup — usage per project, last cleanup, 
   page,
 }, info) => {
   const w = watch(page);
-  // The seeded master has no registry: the card explains it.
-  await page.goto(`${base()}/settings?section=registry`);
-  await settle(page);
+  // Kind none (the default is the built-in registry since VM-292): the card explains it.
+  const setRegistry = (registry: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { registry } });
+  expect((await setRegistry({ kind: 'none' })).ok()).toBe(true);
   const card = page.locator('section', { hasText: 'Usage and cleanup' });
-  await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
-  await card.scrollIntoViewIfNeeded();
-  await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-usage-none-card.png') });
+  try {
+    await page.goto(`${base()}/settings?section=registry`);
+    await settle(page);
+    await expect(card.getByText(/No usable registry: no container registry is configured/)).toBeVisible();
+    await card.scrollIntoViewIfNeeded();
+    await card.screenshot({ path: join(SHOTS, info.project.name, 'registry-usage-none-card.png') });
+  } finally {
+    await setRegistry(null);
+  }
 
   // A configured registry (fixture): a long list with long and non-Latin names, a failed last cleanup.
   const names = [
