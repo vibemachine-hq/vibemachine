@@ -2029,3 +2029,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cordons are migrated to `protocol_mismatch` (before this the master only cordoned for mismatches and updates, and
   updates lift their own), so the cordoned Steam Deck comes back by itself on its next compatible hello; `POST
   /nodes/:id/cordon` ships too (an owner cordon is needed to test that it survives); drain stays with VM-5.
+
+- **2026-12-02 — The manual node update cordons with its own reason `image_update` (merge task VM-476).** VM-448's
+  `POST /nodes/:id/image-update` and VM-450's cordon reasons landed in parallel: the update cordoned without a reason
+  and set any cordoned node back to `ready` afterwards, which would lift an owner's cordon. It now cordons with
+  `cordon_reason: image_update` and lifts only that one and, after a successful update, `protocol_mismatch` (the node
+  is back on a compatible build); an owner's or a drain's cordon stays. Node problems show it as "Cordoned for an
+  update".
