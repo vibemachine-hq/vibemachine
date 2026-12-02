@@ -183,6 +183,26 @@ describe('DashboardPage (task 61)', () => {
     expect(html).not.toContain('/0');
   });
 
+  it('accounts card: limited until a future reset; ok once the reset passed (VM-452)', () => {
+    const acc = (name: string, until: number) =>
+      ({
+        id: name,
+        name,
+        provider: 'claude',
+        priority: 0,
+        state: 'limited',
+        limited_until: new Date(Date.now() + until).toISOString(),
+        usage_windows: { five_hour: { window_start: null } },
+      }) as unknown as Account;
+    const html = render((c) => c.setQueryData(DASH_KEYS.accounts, [acc('still-limited', 3_600_000)]));
+    expect(html).toContain('>limited<');
+    expect(html).toContain('until ');
+    const reset = render((c) => c.setQueryData(DASH_KEYS.accounts, [acc('reset-passed', -60_000)]));
+    expect(reset).toContain('reset-passed');
+    expect(reset).not.toContain('>limited<');
+    expect(reset).not.toContain('until ');
+  });
+
   it('empty states say what will appear', () => {
     const html = render((c) => {
       c.setQueryData(DASH_KEYS.runs, []);

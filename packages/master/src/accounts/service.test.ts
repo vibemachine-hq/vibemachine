@@ -273,6 +273,48 @@ describe('AccountService state from transcripts', () => {
     expect(mdb.repos.inbox.get(items[0]!.id)?.context).toMatch(/Recovered after .*: set back to ok by owner\./);
   });
 
+  it('limited goes back to ok once limited_until passed (list/get) and on a successful result (VM-452)', () => {
+    const acc = svc.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' }, 'owner');
+    const run = runOf(acc.id);
+    svc.observe(run, { kind: 'limit', message: 'usage limit', reason: 'usage', resetAt: '2026-11-25T13:00:00.000Z' });
+    // Inside the window: still limited, on every read.
+    clock = Date.parse('2026-11-25T12:59:59.000Z');
+    expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: '2026-11-25T13:00:00.000Z' });
+    expect(svc.list()[0]).toMatchObject({ state: 'limited' });
+    // An error result says nothing about the limit.
+    svc.observe(run, { kind: 'result', ok: false, summary: 'limit' });
+    expect(svc.load(acc.id).state).toBe('limited');
+    // The reset passed: list and get report ok and store it, with one account.state event limited → ok.
+    clock = Date.parse('2026-11-25T13:00:00.000Z');
+    expect(svc.list()[0]).toMatchObject({ state: 'ok', limited_until: null, state_reason: null });
+    expect(mdb.repos.accounts.get(acc.id)).toMatchObject({ state: 'ok', limited_until: null });
+    expect(svc.load(acc.id).state).toBe('ok');
+    let states = mdb.repos.events.list({ type: 'account.state', order: 'asc' });
+    expect(states.map((e) => e.summary)).toEqual([
+      'account claude-a: ok → limited until 2026-11-25T13:00:00.000Z',
+      'account claude-a: limited → ok (the limit window reset)',
+    ]);
+    expect(states[1]!.data).toMatchObject({ previous: 'limited', account: { state: 'ok' } });
+
+    // A successful result of a run of a limited account clears the limit before its reset.
+    svc.observe(run, { kind: 'limit', message: 'usage limit', reason: 'usage', resetAt: '2026-11-25T18:00:00.000Z' });
+    expect(mdb.repos.accounts.get(acc.id)?.state).toBe('limited');
+    svc.observe(run, { kind: 'result', ok: true });
+    expect(mdb.repos.accounts.get(acc.id)).toMatchObject({ state: 'ok', limited_until: null });
+    states = mdb.repos.events.list({ type: 'account.state', order: 'asc' });
+    expect(states.at(-1)).toMatchObject({
+      summary: `account claude-a: limited → ok (run ${run.id} succeeded)`,
+      run_id: run.id,
+      data: { previous: 'limited' },
+    });
+    // Another result on an ok account publishes nothing more; exhausted/invalid are not touched by results.
+    svc.observe(run, { kind: 'result', ok: true });
+    mdb.repos.accounts.update(acc.id, { state: 'exhausted' });
+    svc.observe(run, { kind: 'result', ok: true });
+    expect(svc.load(acc.id).state).toBe('exhausted');
+    expect(mdb.repos.events.list({ type: 'account.state' })).toHaveLength(states.length);
+  });
+
   it('ignores runs without an account', () => {
     const run = runOf(null);
     svc.observe(run, { kind: 'error', message: 'x', reason: 'auth' });

@@ -27,6 +27,15 @@ export function providerWindow(
   };
 }
 
+/**
+ * The state to show (task VM-452): `limited` whose `limited_until` has passed is `ok` — the master stores that on its
+ * next read, but a page loaded before the reset must not keep a red pill.
+ */
+export function shownState(a: Pick<Account, 'state' | 'limited_until'>, now = Date.now()): Account['state'] {
+  if (a.state !== 'limited') return a.state;
+  return a.limited_until && Date.parse(a.limited_until) > now ? 'limited' : 'ok';
+}
+
 /** "just now" / "3 min ago" / "2 h ago" / "3 d ago". */
 export function ageLabel(iso: string, now = Date.now()): string {
   const m = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
