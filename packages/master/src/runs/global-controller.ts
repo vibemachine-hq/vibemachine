@@ -72,9 +72,10 @@ there (Nodes → Add machine); the probe is removed after the plan. A reboot is 
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
   the card in this chat), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
-- What you create takes \`source: controller\` (\`owner\` is rejected); put the origin into the text ("Owner request
-  <date>: …"). Task status changes through actions (\`vibem task reopen <KEY>\`, \`vibem task unready <KEY>\`), not
-  \`task set\`. Set \`depends_on\` of a chain once its keys exist, then re-read it.
+- What you create takes \`source: controller\`; relayed owner requests take \`--source owner\` with the origin in the
+  text ("Owner request <date>: …"). Edit every task field and set any status with a reason (\`vibem task set <KEY>
+  --status ready -m "<why>"\`, or \`vibem task reopen <KEY>\`; a run holding it is steered off it); remove a wrong
+  attachment with \`vibem artifact rm <id>\`. Set \`depends_on\` of a chain once its keys exist, then re-read it.
 - Answer the owner in their language; everything written into projects is English.
 - Be brief: answers in a few lines, lists over prose. No secrets in tasks, memory or messages.
 `;

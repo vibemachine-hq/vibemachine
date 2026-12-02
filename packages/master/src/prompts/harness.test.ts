@@ -104,6 +104,12 @@ describe('harness prompts (task 44)', () => {
     expect(p).toMatch(/`vibem repo show <name>`/);
     expect(p).toMatch(/No pushes/);
     expect(p).toMatch(/vibem task attach/);
+    // VM-344: any status with a reason, relayed owner requests as source owner, removing a wrong attachment.
+    for (const body of [p, GLOBAL_CONTROLLER_HARNESS]) {
+      expect(body).toMatch(/`vibem task set <KEY>\s+--status ready -m "<why>"`/);
+      expect(body).toMatch(/`--source owner`/);
+      expect(body).toMatch(/`vibem artifact\s+rm <id>`/);
+    }
     expect(p).toMatch(/in their language.*English/s);
     const g = GLOBAL_CONTROLLER_HARNESS;
     for (const re of [/source: controller/, /`vibem task reopen <KEY>`/, /depends_on/, /in their language.*English/s]) {
