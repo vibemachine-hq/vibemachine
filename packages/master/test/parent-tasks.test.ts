@@ -105,8 +105,8 @@ describe('parent tasks with open subtasks (task VM-108)', () => {
     await act(parent.key, 'review', dev);
     // Split after it went to review (the VM-101 case).
     await add({ title: 'Late child', parent_id: parent.key });
-    // A test run gets the (mode any) subtask, never the parent.
-    expect(await next(runToken('test'), 'test')).toBe('SM-2');
+    // A test run is never handed the parent (nor the ready subtask, VM-467).
+    expect(await next(runToken('test'), 'test')).toBeNull();
     const verify = await act(parent.key, 'verify', runToken('test'));
     expect(verify.status).toBe(409);
     const reject = await act(parent.key, 'reject', runToken('test'), 'no implementation of its own');

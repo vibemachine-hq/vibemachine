@@ -93,8 +93,8 @@ describe('selectMode over tasks and runs', () => {
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
     expect(pick()).toMatchObject({
       mode: 'dev',
-      // A ready task of mode any is work for test runs too (`vibem next` in a test run).
-      inputs: { dev_work: true, test_work: true, review: 0, dev_runs_since_test: 1, last_test_at: hoursAgo(3) },
+      // Ready work is never test work (VM-467).
+      inputs: { dev_work: true, test_work: false, review: 0, dev_runs_since_test: 1, last_test_at: hoursAgo(3) },
     });
     for (const title of ['A', 'B']) db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
     expect(pick()).toMatchObject({ mode: 'test', reason: '2 tasks in review (threshold 2)' });

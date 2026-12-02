@@ -220,15 +220,8 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             : mode === 'dev'
               ? and(ne(tasks.type, 'merge'), eq(tasks.status, 'ready'), inArray(tasks.mode, ['dev', 'any']), notSide)
               : // Test runs verify every task in review — merge tasks too (a merge run hands its task to review, task 56).
-                or(
-                  eq(tasks.status, 'review'),
-                  and(
-                    ne(tasks.type, 'merge'),
-                    eq(tasks.status, 'ready'),
-                    inArray(tasks.mode, ['test', 'any']),
-                    notSide,
-                  ),
-                );
+                // Never ready work (VM-467): a test run may not start or complete a ready task, whatever its mode.
+                eq(tasks.status, 'review');
       return db
         .select({ id: tasks.id })
         .from(tasks)
