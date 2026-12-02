@@ -55,7 +55,7 @@ describe('NodeSettingsCard (task VM-134)', () => {
     expect(scheduling).toContain('gpu=none');
     expect(scheduling).toContain('Mon-Fri 09:00-18:00');
     expect(scheduling).toContain('Cordon / Drain above');
-    expect(render(n, 'maintenance')).toContain('Not applied yet (VM-199)');
+    expect(render(n, 'maintenance')).toContain('latest = the master&#x27;s own build, stable = tagged releases only');
   });
 
   it('marks what the owner set', () => {

@@ -22,6 +22,8 @@ export const NodeAutoUpdate = named(
     target: z.object({ version: z.string(), commit: z.string(), image: z.string() }).nullable(),
     update_available: z.boolean(),
     reason: z.string(),
+    /** The update in flight (task VM-440): the node is cordoned until it is back on this build. */
+    in_progress: z.object({ version: z.string(), commit: z.string(), since: Timestamp }).nullable().optional(),
   }),
 );
 export type NodeAutoUpdate = z.infer<typeof NodeAutoUpdate>;

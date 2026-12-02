@@ -38,6 +38,8 @@ export function registerNodeRoutes(
   ca?: () => { pem: string; fingerprint: string },
   /** The master's own build (node auto-update target, task VM-438); absent = no auto-update state. */
   build?: () => MasterBuild,
+  /** The node's auto-update in flight (task VM-440). */
+  autoUpdatePending?: (nodeId: string) => { version: string; commit: string; since: string } | null,
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -128,12 +130,15 @@ export function registerNodeRoutes(
       // Auto-update target and state (task VM-438): the master's build, the node's hello and the image build jobs.
       ...(build
         ? {
-            auto_update: autoUpdateState({
-              node,
-              live: nodes.liveBuild(node.id),
-              master: build(),
-              jobs: deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? [],
-            }),
+            auto_update: {
+              ...autoUpdateState({
+                node,
+                live: nodes.liveBuild(node.id),
+                master: build(),
+                jobs: deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? [],
+              }),
+              in_progress: autoUpdatePending?.(node.id) ?? null,
+            },
           }
         : {}),
     };

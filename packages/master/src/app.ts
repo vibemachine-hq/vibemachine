@@ -36,6 +36,7 @@ import { NODE_IMAGE_BUILD_JOB, NodeImageBuilds } from './registry/node-image-bui
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
+import { NodeAutoUpdater } from './nodes/auto-updater.js';
 import { RegistryTokens } from './registry/builtin/auth.js';
 import { inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
 import { RegistryStore } from './registry/builtin/store.js';
@@ -2748,6 +2749,26 @@ export async function buildApp({
       }
       if (db && nodeService) {
         const masterBuild = loadBuildInfo();
+        // Node auto-update (task VM-440): idle nodes in their window move to the channel's target build.
+        const autoUpdater = new NodeAutoUpdater({
+          repos: db.repos,
+          nodes: nodeService,
+          build: () => masterBuild,
+          pull: (arch, version) => registryServiceRef?.nodeImagePull(arch, version) ?? null,
+          ...(bus ? { events: bus } : {}),
+          allowInsecure: env.nodeSecretsInsecure === true,
+        });
+        let autoUpdateTimer: NodeJS.Timeout | undefined;
+        const autoUpdateTick = () => {
+          const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
+          const tz = ownerTimeZone(resolveConfig({ global }).config.schedule.timezone);
+          autoUpdater.tick(tz).catch((err: unknown) => api.log.warn({ err }, 'node auto-update failed'));
+        };
+        api.addHook('onReady', async () => {
+          autoUpdateTimer = setInterval(autoUpdateTick, 60_000);
+          autoUpdateTimer.unref();
+        });
+        api.addHook('onClose', async () => clearInterval(autoUpdateTimer));
         registerNodeRoutes(
           api,
           { repos: db.repos },
@@ -2756,6 +2777,7 @@ export async function buildApp({
           jobs,
           nodeTls ? () => nodeTls.ca() : undefined,
           () => masterBuild,
+          (nodeId) => autoUpdater.pendingOf(nodeId),
         );
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }

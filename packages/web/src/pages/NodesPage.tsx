@@ -934,11 +934,26 @@ function NodeFacts({ node: n }: { node: Node }) {
       <span>
         vibem <span className="font-mono text-tx">{n.vibem_version || '?'}</span>
       </span>
+      {n.auto_update && n.auto_update.channel !== 'off' ? (
+        <span title={n.auto_update.reason} data-testid="auto-update">
+          auto-update <span className="font-mono text-tx">{n.auto_update.channel}</span> ·{' '}
+          {autoUpdateText(n.auto_update)}
+        </span>
+      ) : null}
       <span className="text-tx3" title={hb?.at ? new Date(hb.at).toLocaleString() : undefined}>
         heartbeat {ago(hb?.at)}
       </span>
     </div>
   );
+}
+
+/** The auto-update state in a few words (task VM-440); the full reason is the tooltip. */
+export function autoUpdateText(a: NonNullable<Node['auto_update']>): ReactNode {
+  const build = (t: { version: string; commit: string }) => `${t.version} (${t.commit.slice(0, 8)})`;
+  if (a.in_progress) return <span className="text-blue">{`updating to ${build(a.in_progress)}`}</span>;
+  if (a.update_available && a.target) return <span className="text-yellow">{`${build(a.target)} available`}</span>;
+  if (a.target) return a.reason === 'up to date' ? 'up to date' : a.reason;
+  return <span className="text-tx3">no target yet</span>;
 }
 
 /**

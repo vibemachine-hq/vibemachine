@@ -3967,6 +3967,61 @@ test('node detail: Remove node… — Wipe the machine, then what stays (VM-275)
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: auto-update state in the header — channel, available, updating (VM-440)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string }[] }>(page, '/nodes');
+  const nodeId = nodes.items[0]!.id;
+  const set = (value: string | null) =>
+    page.request.patch(`${base()}/api/v1/nodes/${nodeId}`, {
+      data: { settings: { 'maintenance.auto_update': value } },
+    });
+  try {
+    await page.goto(`${base()}/nodes/${nodeId}`);
+    await settle(page);
+    // Off (the default): nothing in the header.
+    await expect(page.getByTestId('auto-update')).toHaveCount(0);
+    expect((await set('latest')).ok()).toBe(true);
+    await page.reload();
+    await settle(page);
+    const state = page.getByTestId('auto-update');
+    // This seeded master has no node image of its build in the registry: no target, the tooltip says why.
+    await expect(state).toContainText('auto-update latest · no target yet');
+    expect(await state.getAttribute('title')).toMatch(/nothing to update to|no node image|without a build stamp/);
+    // What the node answers once a target exists (stubbed: the seeded master builds no node images).
+    const target = {
+      version: '0.4.1',
+      commit: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      image: 'reg/vibemachine:0.4.1-arm64',
+    };
+    let extra: Record<string, unknown> = {
+      update_available: true,
+      reason: 'runs 0.4.0 (aaaaaaaa); 0.4.1 (bbbbbbbb) is available',
+    };
+    await page.route(`**/api/v1/nodes/${nodeId}`, async (r) => {
+      if (r.request().method() !== 'GET') return r.fallback();
+      const res = await r.fetch();
+      const body = (await res.json()) as { auto_update: Record<string, unknown> };
+      await r.fulfill({ response: res, json: { ...body, auto_update: { ...body.auto_update, target, ...extra } } });
+    });
+    await page.reload();
+    await settle(page);
+    await expect(state).toContainText('auto-update latest · 0.4.1 (bbbbbbbb) available');
+    await check(page, w, info, 'node-auto-update-available');
+    extra = {
+      update_available: true,
+      reason: 'runs 0.4.0 (aaaaaaaa); 0.4.1 (bbbbbbbb) is available',
+      in_progress: { version: '0.4.1', commit: target.commit, since: new Date().toISOString() },
+    };
+    await page.reload();
+    await settle(page);
+    await expect(state).toContainText('updating to 0.4.1 (bbbbbbbb)');
+    await check(page, w, info, 'node-auto-update-updating');
+    expect(w.problems).toEqual([]);
+  } finally {
+    await set(null);
+  }
+});
+
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({
   page,
 }, info) => {

@@ -504,7 +504,7 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     group: 'maintenance',
     label: 'Auto-update channel',
     description:
-      'Which node agent releases the node installs by itself (off = only by hand). Not applied yet (VM-199): nodes update by hand.',
+      "Which builds the node installs by itself while idle, inside its prune window (else its work windows): latest = the master's own build, stable = tagged releases only, off = only by hand. Needs a node image of that build in the registry; the node header shows the target and why.",
     type: 'enum',
     options: AUTO_UPDATE_CHANNELS,
     default: 'off',

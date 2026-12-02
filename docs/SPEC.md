@@ -553,7 +553,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.allow_full_access` (false) | owner-only: full-access projects' runs may come here (§3.4, task VM-36) |
 | `preferred_projects` | +8 in placement for runs of those projects |
 | `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
-| `maintenance.auto_update` (off) | target and state shown (VM-438, below); applying it: VM-439/VM-440 (VM-199) |
+| `maintenance.auto_update` (off) | the node updates itself to its channel's target when idle, in its window (VM-199, below) |
 
 *Auto-update target (task VM-438, part A of VM-199):* nodes and the master carry a build stamp (`dist/build-info.json`:
 version, commit, dirty, `release` = the commit is tagged `v<version>`); the node's hello sends `build_commit`
@@ -571,6 +571,15 @@ settings — env, labels, command, user, mounts and volumes (the node token in `
 policy, limits, networks, minus what the old image set so the new image's defaults apply — starts it and, after a
 settle time (20 s), removes the old one only if the new one still runs without restarts; otherwise it removes the new
 one and renames and starts the old one (rollback). Native installs answer `unsupported`; the same image `up_to_date`.
+*Applying it (task VM-440, part C):* every minute the master checks ready, connected nodes whose state has an update
+available: one without queued/starting/running runs, inside its `maintenance.prune_window` (when set, else its work
+windows; none = any time, owner time zone) is cordoned and sent `node.self_update` with the registry's read-only pull
+credentials (never over plain ws:// unless `VIBEM_NODE_SECRETS_INSECURE=1`); at most one attempt per target build per
+6 h. Back on the target build (its hello) → uncordoned, event `node.auto_update.finished`, health item resolved. A
+refusal, or not back within 10 min (the helper rolled back, or the node is down) → uncordoned, the old version keeps
+running, event `node.auto_update.failed` and the health item `node-auto-update:<node>` with the reason. `auto_update`
+carries `in_progress {version, commit, since}` meanwhile; the node header shows `auto-update <channel> · up to date |
+<build> available | updating to <build> | no target yet` (the reason as tooltip).
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what
