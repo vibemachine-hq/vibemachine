@@ -1658,10 +1658,12 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
-      // Device tasks (VM-2) get a run of their own on a node with their devices.
+      // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
       deviceTask: (project, lane) => {
         const next = new TaskService({ db, laneScope }).next(project.id, 'dev', lane === undefined ? {} : { lane });
-        return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
+        return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
+          ? next.task.key
+          : null;
       },
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,

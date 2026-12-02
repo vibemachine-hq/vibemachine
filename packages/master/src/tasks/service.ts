@@ -3,6 +3,7 @@ import {
   isSideMode,
   type CrossProjectRequest,
   type CrossProjectRequestResult,
+  type GpuRequest,
   type InboxItem,
   type JsonObject,
   type RunMode,
@@ -25,7 +26,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
-import { pickDevices, requiredDevices } from '../nodes/devices.js';
+import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
@@ -280,6 +281,19 @@ export class TaskService {
       );
   }
 
+  /** Whether a ready node has the GPUs of `req` usable and free for the project's runs (task VM-435). */
+  private gpusAvailable(projectId: string, req: GpuRequest): boolean {
+    const { devices, nodes } = this.repos;
+    if (!devices || !nodes) return false;
+    const active = (runId: string) => {
+      const run = this.repos.runs.get(runId);
+      return !!run && (ACTIVE_RUN as readonly string[]).includes(run.status);
+    };
+    return nodes
+      .list()
+      .some((n) => n.status === 'ready' && 'picked' in pickGpus(devices.list(n.id), req, projectId, null, active));
+  }
+
   private select(
     projectId: string,
     mode: NextMode,
@@ -297,6 +311,14 @@ export class TaskService {
     const devicesReady = (t: Task) => {
       const labels = requiredDevices(t);
       return labels.length === 0 || (!context.runId && this.devicesAvailable(t.project_id, labels));
+    };
+    // GPU tasks (VM-435) likewise: a run has only the GPUs it was started with (`run.resources.gpu`), so it takes a
+    // GPU task only when those cover the task's request; anyone else sees one only while a ready node can give it.
+    const gpusReady = (t: Task) => {
+      const req = t.requirements?.gpu;
+      if (!req) return true;
+      if (!context.runId) return this.gpusAvailable(t.project_id, req);
+      return gpuRequestCovers(repos.runs.get(context.runId)?.resources?.gpu, req);
     };
     let found: Task | null = null;
     // A run's own unfinished task comes first (task 301): a `--task` run, or the task it already started.
@@ -352,6 +374,7 @@ export class TaskService {
         depsDone(t) &&
         this.openSubtasks(t).length === 0 &&
         devicesReady(t) &&
+        gpusReady(t) &&
         placeable(t, context)
       ) {
         found = t;

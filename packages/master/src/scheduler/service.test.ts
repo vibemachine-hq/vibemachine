@@ -736,6 +736,74 @@ describe('GPU requests in placement (VM-271)', () => {
     expect(plain.resources?.gpu).toBeUndefined();
   });
 
+  it('GPU tasks wait for a free GPU; the scheduler starts the run for them on the GPU node (VM-435)', async () => {
+    node('pi', 5);
+    const x86 = node('x86', 5);
+    const devices = new DeviceService({
+      repos: mdb.repos,
+      runActive: (id) => mdb.repos.runs.get(id)?.ended_at == null,
+    });
+    devices.sync(x86.id, [GPU(0, 12282)]);
+    const g = mdb.repos.devices.list(x86.id)[0]!;
+    const p = project('ml', { work: false });
+    const gpuTask = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'train',
+      priority: 0,
+      requirements: { gpu: { count: 1, vendor: 'nvidia', min_vram_mb: 8000 } },
+    } as never);
+    const tasks = new TaskService({ db: mdb });
+    const s = scheduler({
+      deviceTask: (pr, lane) => {
+        const next = new TaskService({ db: mdb }).next(pr.id, 'dev', lane === undefined ? {} : { lane });
+        return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
+          ? next.task.key
+          : null;
+      },
+    });
+
+    // Not exposed yet: no node can give it, so there is no work and nothing starts.
+    expect(tasks.next(p.id, 'dev').task).toBeNull();
+    expect((await s.tick()).started).toEqual([]);
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+
+    // Exposed (a device.updated): the next pass starts a run for exactly that task, on x86, with the GPU request.
+    mdb.repos.devices.update(g.id, { expose: true, all_projects: true });
+    const pass = await s.tick();
+    expect(pass.started).toHaveLength(1);
+    const run = mdb.repos.runs.get(pass.started[0]!.run)!;
+    expect(run.task_ids).toEqual([gpuTask.id]);
+    expect(run.node_id).toBe(x86.id);
+    expect(run.resources?.gpu).toEqual({ count: 1, vendor: 'nvidia', min_vram_mb: 8000 });
+    expect(tasks.next(p.id, 'dev', { runId: run.id }).task?.id).toBe(gpuTask.id);
+
+    // Dispatch locks the exclusive GPU: a second GPU task waits while the first run holds it.
+    devices.acquireGpus(run.id, x86.id, run.resources!.gpu, p.id);
+    const second = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'evaluate',
+      priority: 0,
+      requirements: { gpu: { count: 1, vendor: 'nvidia' } },
+    } as never);
+    const plain = mdb.repos.tasks.create({ project_id: p.id, title: 'docs', priority: 3 } as never);
+    expect(tasks.next(p.id, 'dev').task?.id).toBe(plain.id);
+    // A run started without a GPU never takes a GPU task (its container has none) ...
+    const other = await runs.start(p, { node: 'pi' }, 'owner');
+    expect(tasks.next(p.id, 'dev', { runId: other.id }).task?.id).toBe(plain.id);
+    // ... while the GPU run's GPU covers the second task: it may take it after its own.
+    mdb.repos.tasks.update(gpuTask.id, { status: 'review' } as never);
+    expect(tasks.next(p.id, 'dev', { runId: run.id }).task?.id).toBe(second.id);
+    // A task asking for more than the run has (two GPUs, other vendor, more VRAM) is skipped.
+    mdb.repos.tasks.update(second.id, { requirements: { gpu: { count: 1, min_vram_mb: 16000 } } } as never);
+    expect(tasks.next(p.id, 'dev', { runId: run.id }).task?.id).toBe(plain.id);
+
+    // The GPU run ends (run.exit → run.ended): the GPU is free again, the waiting task counts.
+    mdb.repos.tasks.update(second.id, { requirements: { gpu: { count: 1, vendor: 'nvidia' } } } as never);
+    expect(tasks.next(p.id, 'dev').task?.id).toBe(plain.id);
+    mdb.repos.runs.update(run.id, { status: 'succeeded', ended_at: new Date(now).toISOString() } as never);
+    expect(tasks.next(p.id, 'dev').task?.id).toBe(second.id);
+  });
+
   it('the config resources.limits.gpu applies to work runs without a task requirement', async () => {
     node('pi', 5);
     const p = project('cfg', { work: false });

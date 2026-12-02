@@ -197,6 +197,17 @@ export function runGpuRequest(
   );
 }
 
+/**
+ * Whether GPUs a run got for `have` also serve a task asking for `want` (task VM-435): at least as many, of its vendor
+ * when it names one, with at least the VRAM it needs.
+ */
+export function gpuRequestCovers(have: GpuRequest | null | undefined, want: GpuRequest): boolean {
+  const vram = (r: GpuRequest) => Math.max(r.min_vram_mb ?? 0, r.vram_mb ?? 0);
+  return (
+    !!have && have.count >= want.count && (!want.vendor || have.vendor === want.vendor) && vram(have) >= vram(want)
+  );
+}
+
 /** The labels of the devices a task requires (`requirements.devices`), trimmed; empty when none. */
 export function requiredDevices(task: { requirements?: { devices?: readonly string[] } | null } | undefined): string[] {
   return (task?.requirements?.devices ?? []).map((l) => l.trim()).filter(Boolean);
