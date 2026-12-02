@@ -5271,6 +5271,25 @@ test('rename an MCP server in its drawer and a skill through its SKILL.md name (
   expect(w.problems).toEqual([]);
 });
 
+test('usage: the Tokens tile sub line adds up to its value, cache included (VM-366)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/usage`);
+  // The KPI card: label, value, sub line.
+  const tile = page.locator('section:has(> div:text-is("Tokens"))');
+  await expect(tile).toContainText(/ cache/);
+  const num = (t: string) => {
+    const m = /([\d.]+)([kM]?)/.exec(t)!;
+    return Number(m[1]) * (m[2] === 'M' ? 1e6 : m[2] === 'k' ? 1e3 : 1);
+  };
+  const value = num((await tile.locator('.font-mono').innerText()).trim());
+  const sub = (await tile.locator('.line-clamp-2').innerText()).replace(/\s+/g, ' ');
+  const parts = sub.split(' · ');
+  expect(parts.map((p) => p.replace(/^[\d.]+[kM]? /, ''))).toEqual(['in', 'out', 'cache']);
+  const sum = parts.map(num).reduce((a, b) => a + b, 0);
+  expect(Math.abs(sum - value) / value).toBeLessThan(0.05);
+  await check(page, w, info, 'usage-tokens-subline');
+});
+
 test('search: only query hits are marked, never Markdown bold of a memory body (VM-359)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/search?q=cart`);

@@ -6,7 +6,7 @@
  */
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Account, Run, RunGroup, RunStats, Task, UsageReport } from '@vibem/shared';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
@@ -32,6 +32,15 @@ type Metric = 'cost' | 'tokens';
 /** All tokens of a usage record or run group (input, output and cache). */
 export function totalTokens(u: { input: number; output: number; cache_read: number; cache_write: number }): number {
   return u.input + u.output + u.cache_read + u.cache_write;
+}
+
+/**
+ * Parts of the Tokens tile's sub line (task VM-366): input, output and — when there is any — cache read + write, so
+ * the line accounts for the whole `totalTokens` value shown above it.
+ */
+export function tokenParts(u: { input: number; output: number; cache_read: number; cache_write: number }): string[] {
+  const cache = u.cache_read + u.cache_write;
+  return [`${tokens(u.input)} in`, `${tokens(u.output)} out`, ...(cache > 0 ? [`${tokens(cache)} cache`] : [])];
 }
 
 /** `2h 5m`, `14m`, `40s`; `—` without a value. */
@@ -218,7 +227,20 @@ export function UsagePage() {
         <Kpi
           label="Tokens"
           value={sum ? tokens(totalTokens(sum)) : '…'}
-          sub={sum ? `${tokens(sum.input)} in · ${tokens(sum.output)} out` : null}
+          sub={
+            sum ? (
+              <span title={tokenParts(sum).join(' · ')}>
+                {tokenParts(sum).map((p, i) => (
+                  // Wraps between the parts only (phone: the tile is half the width).
+                  <Fragment key={p}>
+                    {i > 0 ? ' · ' : null}
+                    <span className="whitespace-nowrap">{p}</span>
+                  </Fragment>
+                ))}
+              </span>
+            ) : null
+          }
+          wrap
         />
         <Kpi
           label="Runs"

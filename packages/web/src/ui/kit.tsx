@@ -170,12 +170,23 @@ export function CardHeader({ title, right }: { title: ReactNode; right?: ReactNo
 }
 
 /** KPI tile: label, mono 24 px value, sub line. */
-export function Kpi({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
+export function Kpi({
+  label,
+  value,
+  sub,
+  wrap = false,
+}: {
+  label: string;
+  value: ReactNode;
+  sub?: ReactNode;
+  /** The sub line may wrap to two lines instead of being cut (a breakdown that must stay readable, VM-366). */
+  wrap?: boolean;
+}) {
   return (
     <Card className="px-4 py-3">
       <div className="truncate text-[12px] text-tx2">{label}</div>
       <div className="mt-0.5 font-mono text-[24px] leading-8 font-semibold">{value}</div>
-      {sub ? <div className="truncate text-[12px] text-tx3">{sub}</div> : null}
+      {sub ? <div className={`${wrap ? 'line-clamp-2' : 'truncate'} text-[12px] text-tx3`}>{sub}</div> : null}
     </Card>
   );
 }

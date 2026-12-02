@@ -5,7 +5,16 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { shortDuration, sinceFor, successRate, sumGroups, totalTokens, UsagePage, usageBuckets } from './UsagePage.js';
+import {
+  shortDuration,
+  sinceFor,
+  successRate,
+  sumGroups,
+  tokenParts,
+  totalTokens,
+  UsagePage,
+  usageBuckets,
+} from './UsagePage.js';
 
 const group = (over: Partial<RunGroup>): RunGroup => ({
   key: {},
@@ -68,6 +77,12 @@ describe('usage helpers', () => {
     const s = sumGroups([group({}), group({ succeeded: 0, failed: 1, cost_usd: 0.25, cache_read: 1000 })]);
     expect(s).toMatchObject({ runs: 2, succeeded: 1, failed: 1, cost_usd: 0.75, duration_ms: 120_000, timed: 2 });
     expect(totalTokens(s)).toBe(1300);
+    // The Tokens tile's sub line accounts for the whole total, cache included (VM-366).
+    expect(tokenParts(s)).toEqual(['200 in', '100 out', '1.0k cache']);
+    expect(tokenParts({ input: 388_000, output: 78_000, cache_read: 900_000, cache_write: 234_000 }).join(' · ')).toBe(
+      '388k in · 78k out · 1.1M cache',
+    );
+    expect(tokenParts(group({}))).toEqual(['100 in', '50 out']);
     expect(sinceFor('24h', Date.parse('2026-12-01T10:20:30Z'))).toBe('2026-11-30T10:20:00.000Z');
   });
 });
@@ -129,6 +144,7 @@ describe('UsagePage', () => {
   it('shows KPIs, the chart, the project breakdown and the most expensive runs', () => {
     const html = render('/usage');
     expect(html).toContain('$12.50');
+    expect(html).toContain('title="100 in · 50 out"');
     expect(html).toContain('excl. 2 unpriced');
     expect(html).toContain('75 %');
     expect(html).toContain('10m'); // average run
