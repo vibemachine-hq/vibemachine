@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canSteer, canStop, parseRunFilter, runDuration, runListQuery, shortRun } from './model.js';
+import { activeTestSessions, canSteer, canStop, parseRunFilter, runDuration, runListQuery, shortRun } from './model.js';
 
 describe('runs list model (task 66)', () => {
   it('parses filters from the URL, ignoring unknown values', () => {
@@ -35,5 +35,13 @@ describe('runs list model (task 66)', () => {
     expect(canSteer({ status: 'running', provider: 'claude' })).toBe(true);
     expect(canSteer({ status: 'running', provider: 'codex' })).toBe(false);
     expect(canSteer({ status: 'starting', provider: 'claude' })).toBe(false);
+  });
+
+  it('counts active test sessions for the parallel-sessions note (VM-333)', () => {
+    const r = (mode: string, status: string) => ({ mode, status }) as never;
+    expect(
+      activeTestSessions([r('test', 'running'), r('test', 'queued'), r('test', 'succeeded'), r('dev', 'running')]),
+    ).toBe(2);
+    expect(activeTestSessions([])).toBe(0);
   });
 });

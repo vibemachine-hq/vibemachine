@@ -300,6 +300,23 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/config', on)).status).toBe(200);
   });
 
+  it('parallel.max_test_sessions defaults to 1 and is owner-only (VM-333)', async () => {
+    const view = await call<{ effective: { parallel: { max_test_sessions: number } } }>(
+      'GET',
+      '/projects/shop/config?effective=1',
+    );
+    expect(view.body.effective.parallel.max_test_sessions).toBe(1);
+    const two = { parallel: { max_test_sessions: 2 } };
+    expect((await call('PATCH', '/config', two, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', two, runSecret)).status).toBe(403);
+    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
+    expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_test_sessions: 9 } })).status).toBe(400);
+    expect((await call('PATCH', '/projects/shop/config', two)).status).toBe(200);
+    expect((await call('PATCH', '/config', two)).status).toBe(200);
+  });
+
   it('the sweep turns expired switches off and audits the auto-revert', async () => {
     await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, project: 'shop', revert_after_minutes: 1 });
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: 120 });

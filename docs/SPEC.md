@@ -814,7 +814,7 @@ workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep 
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
-parallel: { max_lanes: 1, concurrent_test: false }   # §17.35 parallel lanes per project; 1 = one stream; concurrent_test = test sessions beside dev (VM-183); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
+parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 }   # §17.35 parallel lanes per project; 1 = one stream; concurrent_test = test sessions beside dev (VM-183); max_test_sessions = parallel test sessions splitting the review queue (VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
@@ -2770,6 +2770,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 - Test sessions stay exclusive by default (no dev lane runs while a test session runs) so tests see merged `main`.
   `parallel.concurrent_test` (config, global/project, **default false**, owner-only like `parallel.max_lanes`; task
   VM-183, owner 2026-11-30) lets them run **beside dev**: see "Test sessions beside dev" below.
+  `parallel.max_test_sessions` (default 1, owner-only; task VM-333) lets several test sessions of a project split its
+  review queue: see "Parallel test sessions" below.
 - Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
   dashboard shows lane usage); lanes are closed automatically when their task set is done.
 - UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
@@ -2810,6 +2812,27 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
   serialized queue (conflict → merge task). The scheduler status reads "… — test running beside dev
   (concurrent_test)" while both run.
+- Parallel test sessions (task VM-333, owner 2026-12-01; `parallel.max_test_sessions`, config global/project,
+  integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.max_lanes`, controllers only
+  under `controllers.allow_all`): when a test is due, the scheduler starts up to `max_test_sessions` test sessions of
+  the project, each one counting toward `cluster.max_parallel_runs`, node `max_runs`, resource fit and account limits
+  like any run (placement picks a node per session). A session beyond the first starts only while at least
+  **2 unclaimed review tasks per session** wait (`target = min(max_test_sessions, ⌊unclaimed / 2⌋)`, counting the
+  sessions already running) — never an empty test run; "unclaimed" = in `review` and held by no active run of the
+  project (a test session that took it, a dev or merge run still working on it). Further sessions also start later
+  beside running ones, on the same rule, as review tasks arrive. They never start beside a merge run or while a
+  merge of an ended run is in flight (the first one of a pass keeps today's rules). Without `concurrent_test` they
+  run only on an otherwise idle project — beside each other but never beside dev runs; with it they run beside dev
+  like a single session. The review queue is split by **claims**: with `max_test_sessions` > 1 a test run's
+  `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
+  a review task an active test session holds is not offered to another one, not listed in another session's run
+  context, and a test run's action on it is refused (409 `claimed_by_test_session`). Claims last while the holding
+  run is active (queued, starting, running, idle); a task it leaves in `review` is free for the next session. The
+  as-of-start rule of "Test sessions beside dev" applies to every parallel session. Each test run's prompt gets a
+  block saying other test runs share the queue and to take tasks only through `vibem next`. Every session's branch
+  goes through the serialized merge queue as usual. The scheduler status groups them — "2 test sessions running",
+  `projects[].test_sessions` = the number of active test sessions — and the Runs page lists them like other runs
+  of the project.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
 "Add node" offers two ways:

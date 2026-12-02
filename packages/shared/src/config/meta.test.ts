@@ -166,6 +166,16 @@ describe('setting metadata (task 546)', () => {
     expect(DEFAULT_CONFIG.parallel.concurrent_test).toBe(false);
   });
 
+  it('shows parallel.max_test_sessions (VM-333): a slider 1–8, default 1', () => {
+    const entry = settingsIndex().find((e) => e.path === 'parallel.max_test_sessions');
+    expect(entry).toMatchObject({ default: 1 });
+    expect(settingMeta('parallel.max_test_sessions')).toMatchObject({
+      group: 'resources',
+      control: { kind: 'slider', min: 1, max: 8 },
+    });
+    expect(DEFAULT_CONFIG.parallel.max_test_sessions).toBe(1);
+  });
+
   it('prefers exact patterns and fills placeholders', () => {
     expect(matchSettingPattern('inbox.auto_resolve_minutes.*.*', 'inbox.auto_resolve_minutes.question.low')).toEqual([
       'question',

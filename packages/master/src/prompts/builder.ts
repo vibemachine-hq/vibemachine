@@ -103,6 +103,8 @@ export interface HarnessInput {
   fullAccess?: boolean;
   /** Test sessions run beside dev runs (`parallel.concurrent_test`, task VM-183): a test run's block says so. */
   concurrentTest?: boolean;
+  /** Parallel test sessions (`parallel.max_test_sessions` > 1, task VM-333): a test run's block says so. */
+  parallelTests?: boolean;
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -114,6 +116,13 @@ export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
   merged like every other run's (a conflict becomes a merge task).
 - A failure in code that changed after this run started may come from a newer merge: check \`git log\` before you
   reject a task for it.`;
+
+/** The block of a test run that may share the review queue with other test runs (task VM-333). */
+export const PARALLEL_TESTS_BLOCK = `## Other test runs share the review queue
+\`parallel.max_test_sessions\` is above 1: several test runs of this project may verify the review queue at once.
+- Take tasks only through \`vibem next\`: it hands each review task to one test run. A task listed in your run context
+  may go to another run first — then \`vibem next\` skips it; verify or reject only the tasks it gave you.
+- Commit fixes on your own branch as usual; every test run's branch is merged through the same queue.`;
 
 /** The prompt block of a full-access project (task VM-36). */
 export const FULL_ACCESS_BLOCK = `## Full machine access
@@ -284,6 +293,9 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
   if (mode === 'test' && input.concurrentTest) {
     out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.concurrent_test'] });
+  }
+  if (mode === 'test' && input.parallelTests) {
+    out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.max_test_sessions'] });
   }
   if (forbid.length > 0) {
     out.push({

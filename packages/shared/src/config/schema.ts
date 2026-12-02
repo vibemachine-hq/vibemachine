@@ -716,6 +716,11 @@ function build() {
        * true = dev runs keep starting while one runs and it starts while dev runs are active. Owner-only.
        */
       concurrent_test: z.boolean(),
+      /**
+       * Test sessions of the project at once (task VM-333, owner 2026-12-01): 1 (default) = one; more split the review
+       * queue between concurrent test runs, each started only when enough unclaimed review tasks wait. Owner-only.
+       */
+      max_test_sessions: z.number().int().min(1).max(8),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1103,7 +1108,7 @@ export const DEFAULT_CONFIG: Config = {
   transcripts: { keep_per_mode: 100 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
-  parallel: { max_lanes: 1, concurrent_test: false },
+  parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {

@@ -94,6 +94,8 @@ export const SchedulerStatus = named(
         cannot_start: z.object({ reason: z.string(), since: z.string() }).optional(),
         /** Pending pause points and the one that paused the project (task VM-175); absent when there are none. */
         pause: PauseState.optional(),
+        /** Active test sessions of the project (task VM-333: several with `parallel.max_test_sessions`); absent at 0. */
+        test_sessions: z.number().int().nonnegative().optional(),
       }),
     ),
   }),

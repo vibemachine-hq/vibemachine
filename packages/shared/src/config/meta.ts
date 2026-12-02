@@ -1015,6 +1015,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       effect: 'immediate',
     },
+    'parallel.max_test_sessions': {
+      label: 'Parallel test sessions',
+      description:
+        'How many test sessions of one project may verify its review queue at once. 1 = one session takes the ' +
+        'whole queue; more split it (each review task goes to one session) and start only when at least 2 ' +
+        'unclaimed review tasks wait per session. Each session takes a run slot, node resources and an account.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      risk: 'careful',
+      effect: 'immediate',
+    },
   }),
 
   ...group('tools', {

@@ -50,6 +50,8 @@ export const SCHEDULER_MIN_GAP_MS = 5_000;
 /** Runs closer than this belong to one stretch of work (slice fairness). */
 const STREAK_GAP_MS = 10 * 60_000;
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
+/** Unclaimed review tasks per test session before a further parallel one starts (task VM-333). */
+export const TASKS_PER_TEST_SESSION = 2;
 const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
 /** Events after which a pass may find new work or a free slot. */
 const TRIGGER =
@@ -81,6 +83,12 @@ export interface SchedulerOptions {
    * before it; so does a merge run (task VM-195), whose task the in-flight merge may settle.
    */
   merging?: (projectId: string) => boolean;
+  /**
+   * Review tasks a further test session could take now (task VM-333: in `review`, held by no active run). With
+   * `parallel.max_test_sessions` > 1 a further session starts only while at least {@link TASKS_PER_TEST_SESSION} per
+   * session wait; without it no further session starts.
+   */
+  testBacklog?: (projectId: string) => number;
   /** Pending pause points and the one that paused the project (task VM-175), shown in the status. */
   pauseState?: (project: Project) => PauseState | null;
   now?: () => number;
@@ -235,17 +243,27 @@ export class Scheduler {
       const config = this.projectConfig(project);
       const concurrent = config.parallel.concurrent_test;
       const testing = running.some((r) => r.mode === 'test');
-      if (!concurrent) {
-        // One stream without lanes: any active work run makes the project busy.
-        if (lanes.length === 0 && running.length > 0) continue;
-        // Test sessions run exclusively by default (SPEC §17.35): nothing else starts beside one.
-        if (testing) continue;
-      }
+      // Test sessions run exclusively by default (SPEC §17.35): beside one only further test sessions start
+      // (`parallel.max_test_sessions`, task VM-333).
+      const testsOnly = !concurrent && testing;
+      if (!concurrent && !testing && lanes.length === 0 && running.length > 0) continue; // one stream: busy
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
+      if (testsOnly) {
+        const more = this.moreTestSessions(project, config, running, 0);
+        if (more === 0) continue;
+        const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
+        candidates.push({
+          project,
+          lastRunAt: lastRunAt(runs),
+          yields: streakMs(runs, now) >= config.cluster.slice_hours * 3_600_000,
+          starts: this.testStarts(more, lanes),
+        });
+        continue;
+      }
       const choice = this.opts.selectMode(project, config);
       const mode = choice.mode;
       if (mode === null) continue;
@@ -262,6 +280,10 @@ export class Scheduler {
       // A merge run waits while merges of ended runs are in flight (VM-195): the one that just ended may have merged the
       // branch, which settles its merge task — another merge run would find nothing to do.
       if (mode === 'merge' && this.opts.merging?.(project.id)) starts = starts.filter((st) => st.body.mode === 'dev');
+      // A test session starting now may bring parallel ones (task VM-333) when enough review tasks wait for them.
+      if (!concurrent && mode === 'test' && starts.length > 0) {
+        starts = [...starts, ...this.testStarts(this.moreTestSessions(project, config, running, 1), lanes)];
+      }
       if (starts.length === 0) continue;
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({
@@ -381,15 +403,17 @@ export class Scheduler {
         projects.push({ project_id: project.id, slug: project.slug, state, reason, ...(pause ? { pause } : {}) });
       const running = active.filter((r) => r.project_id === project.id);
       if (running.length > 0) {
+        const tests = running.filter((r) => r.mode === 'test').length;
         const beside =
-          running.some((r) => r.mode === 'test') &&
-          running.some((r) => r.mode !== 'test') &&
-          this.projectConfig(project).parallel.concurrent_test;
+          tests > 0 && running.some((r) => r.mode !== 'test') && this.projectConfig(project).parallel.concurrent_test;
+        // Parallel test sessions (task VM-333) read as one group: "2 test sessions, dev run running".
+        const parts = running.filter((r) => r.mode !== 'test' || tests === 1).map((r) => `${r.mode} run`);
+        if (tests > 1) parts.unshift(`${tests} test sessions`);
         entry(
           'running',
-          `${running.map((r) => `${r.mode} run`).join(', ')} running` +
-            (beside ? ' — test running beside dev (concurrent_test)' : ''),
+          `${parts.join(', ')} running` + (beside ? ' — test running beside dev (concurrent_test)' : ''),
         );
+        if (tests > 0) projects[projects.length - 1]!.test_sessions = tests;
         continue;
       }
       if (project.status === 'paused') {
@@ -563,7 +587,10 @@ export class Scheduler {
     const starts: Candidate['starts'] = [];
     const laneOpt = (lane: Lane | null) => (lanes.length > 0 ? { lane } : {});
     const canTest = !testing && !this.opts.merging?.(project.id);
-    if (mode === 'test' && canTest) starts.push({ body: { mode: 'test' }, ...laneOpt(null) });
+    if (mode === 'test' && canTest) {
+      starts.push({ body: { mode: 'test' }, ...laneOpt(null) });
+      starts.push(...this.testStarts(this.moreTestSessions(project, config, running, 1), lanes));
+    } else if (testing) starts.push(...this.testStarts(this.moreTestSessions(project, config, running, 0), lanes));
     // Dev streams: open lanes, then the main stream; at most `parallel.max_lanes` dev runs of the project.
     const devRuns = running.filter((r) => r.mode === 'dev');
     let room = config.parallel.max_lanes - devRuns.length;
@@ -589,6 +616,30 @@ export class Scheduler {
         ? `dev work waits in paused lanes: ${paused.map((l) => `${l.key} (${l.paused!.reason})`).join(', ')}`
         : 'no stream can start its dev work',
     };
+  }
+
+  /**
+   * How many further test sessions may start beside the project's `running` ones and `starting` new ones (task VM-333,
+   * SPEC §17.35): up to `parallel.max_test_sessions` in all, while at least {@link TASKS_PER_TEST_SESSION} unclaimed
+   * review tasks wait per session (never an empty test run), never beside a merge run or while a merge of an ended run
+   * is in flight.
+   */
+  private moreTestSessions(project: Project, config: Config, running: readonly Run[], starting: number): number {
+    const max = config.parallel.max_test_sessions;
+    if (max <= 1 || !this.opts.testBacklog) return 0;
+    if (running.some((r) => r.mode === 'merge') || this.opts.merging?.(project.id)) return 0;
+    const sessions = running.filter((r) => r.mode === 'test').length + starting;
+    if (sessions === 0) return 0;
+    const target = Math.min(max, Math.floor(this.opts.testBacklog(project.id) / TASKS_PER_TEST_SESSION));
+    return Math.max(0, target - sessions);
+  }
+
+  /** `n` test-session starts (on the main stream when the project has lanes). */
+  private testStarts(n: number, lanes: readonly Lane[]): Candidate['starts'] {
+    return Array.from({ length: n }, () => ({
+      body: { mode: 'test' as const },
+      ...(lanes.length > 0 ? { lane: null } : {}),
+    }));
   }
 
   /** Projects with an active run whose stretch of work reached their slice. */

@@ -174,3 +174,9 @@ export function runLimits(run: Pick<Run, 'control' | 'resources'>): { cpus: numb
     memory_mb: run.control?.memory_mb ?? run.resources?.limits.memory_mb ?? null,
   };
 }
+
+/** Active test sessions among the listed runs (task VM-333: several with `parallel.max_test_sessions`). */
+export function activeTestSessions(runs: readonly Pick<Run, 'mode' | 'status'>[]): number {
+  const active: readonly string[] = STATUS_GROUPS.find((g) => g.key === 'active')!.statuses;
+  return runs.filter((r) => r.mode === 'test' && active.includes(r.status)).length;
+}

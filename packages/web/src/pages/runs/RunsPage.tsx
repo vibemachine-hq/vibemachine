@@ -18,6 +18,7 @@ import { FailedStep } from './RunLog.js';
 import { useRunActivity, WaitingChip } from '../../ui/activity.js';
 import { useNodeList } from '../NodesPage.js';
 import {
+  activeTestSessions,
   LIST_MODES,
   parseRunFilter,
   runDuration,
@@ -88,6 +89,8 @@ export function RunsPage({ project }: { project: Project }) {
   const runs = q.data?.pages.flatMap((p) => p.items) ?? [];
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   const filtered = filter.group !== 'all' || filter.mode !== null;
+  // Parallel test sessions (task VM-333) read as one group above the list.
+  const tests = activeTestSessions(runs);
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -120,6 +123,15 @@ export function RunsPage({ project }: { project: Project }) {
             : ''}
         </span>
       </div>
+
+      {tests > 1 && !(filter.group === 'active' && filter.mode === 'test') ? (
+        <p className="mb-3 text-[13px] text-tx2" data-testid="test-sessions">
+          {tests} test sessions are verifying the review queue in parallel.{' '}
+          <Link to={`${base}?status=active&mode=test`} className="text-ac hover:underline">
+            Show them
+          </Link>
+        </p>
+      ) : null}
 
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>

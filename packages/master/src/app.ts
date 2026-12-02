@@ -199,6 +199,7 @@ import {
 } from './observability/index.js';
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService } from './tasks/index.js';
+import { unclaimedReview } from './tasks/test-scope.js';
 import {
   InlineSecrets,
   redactExceptSecretInputs,
@@ -1531,6 +1532,8 @@ export async function buildApp({
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
+      // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait.
+      testBacklog: (projectId: string) => unclaimedReview(db.repos, projectId),
       // Side modes (VM-112): a side run starts only when a task of its types is ready.
       sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
       now,

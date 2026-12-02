@@ -26,8 +26,10 @@ import { checkVersion, HttpError } from '../errors.js';
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
-import { testRunScope } from './test-scope.js';
+import { claimedByOtherTests, testRunScope } from './test-scope.js';
 import type { EventBus } from '../events/bus.js';
+
+const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
   Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config'>>;
@@ -236,6 +238,17 @@ export class TaskService {
       lane?: string | null;
     } = {},
   ): { task: Task | null; answers: InboxItem[] } {
+    // A test run takes its task atomically (task VM-333): the choice and the claim are one transaction, so two
+    // parallel test sessions asking at once never get the same review task.
+    if (mode === 'test' && context.runId) return this.opts.db.transaction(() => this.select(projectId, mode, context));
+    return this.select(projectId, mode, context);
+  }
+
+  private select(
+    projectId: string,
+    mode: NextMode,
+    context: { runId?: string; lane?: string | null },
+  ): { task: Task | null; answers: InboxItem[] } {
     const repos = this.repos;
     // A dependency in `review` already unblocks dev and test work (task 532): its run branch is merged, so the next
     // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
@@ -279,6 +292,9 @@ export class TaskService {
       (!focus || focus.has(id)) && (!scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id)));
     // A test session beside dev (VM-183) verifies only what was merged when it started.
     const testScope = mode === 'test' ? testRunScope(repos, run) : null;
+    // Parallel test sessions (VM-333): a review task another active test session holds is not offered.
+    const parallelTests = mode === 'test' && run?.mode === 'test' && this.maxTestSessions(projectId) > 1;
+    const claimed = parallelTests ? claimedByOtherTests(repos, projectId, run.id) : null;
     // Candidates come ranked from the database (task 295); only those looked at are loaded.
     for (const id of found
       ? []
@@ -289,6 +305,7 @@ export class TaskService {
       if (
         t &&
         (!testScope || testScope(t)) &&
+        !claimed?.has(t.id) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0 &&
         placeable(t, context)
@@ -298,10 +315,20 @@ export class TaskService {
       }
     }
     const task = found;
+    // The session holds what it was given until it ends (verified, rejected or left in review for the next session).
+    if (task && parallelTests && run) this.claimForRun(run.id, task.id);
     const answers = task
       ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
       : [];
     return { task, answers };
+  }
+
+  /** `parallel.max_test_sessions` of the project (task VM-333); 1 without a config repository. */
+  private maxTestSessions(projectId: string): number {
+    const config = this.repos.config;
+    return config
+      ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.max_test_sessions
+      : 1;
   }
 
   /** The project's enabled side modes (VM-112). */
@@ -590,6 +617,24 @@ export class TaskService {
     return this.atomic(() => this.doAct(task, action, who, note, opts));
   }
 
+  /**
+   * Parallel test sessions (task VM-333): a test run may not act on a task another active test session of the project
+   * holds — each review task is verified by one session.
+   */
+  private checkTestClaim(task: Task, runId: string): void {
+    const run = this.repos.runs.get(runId);
+    if (run?.mode !== 'test' || run.task_ids.includes(task.id) || this.maxTestSessions(task.project_id) <= 1) return;
+    const holder = ACTIVE_RUN.flatMap((status) =>
+      this.repos.runs.list({ project_id: task.project_id, mode: 'test', status }),
+    ).find((r) => r.id !== runId && r.task_ids.includes(task.id));
+    if (holder) {
+      throw HttpError.conflict(`${task.key} is verified by test run ${holder.id}; take your tasks with vibem next`, {
+        reason: 'claimed_by_test_session',
+        run_id: holder.id,
+      });
+    }
+  }
+
   private claimForRun(runId: string, taskId: string): void {
     const run = this.repos.runs.get(runId);
     if (run && !run.task_ids.includes(taskId)) this.repos.runs.update(runId, { task_ids: [...run.task_ids, taskId] });
@@ -704,6 +749,7 @@ export class TaskService {
       const original = this.checkRunCancel(task, who, note, opts.duplicateOf);
       note = `Duplicate of ${original.key}: ${note!.trim()}`;
     } else if (!opts.force) this.checkAction(task, action, who);
+    if (!opts.force && who.kind === 'run') this.checkTestClaim(task, who.runId);
     const from = task.status;
 
     const now = new Date().toISOString();

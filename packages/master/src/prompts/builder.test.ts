@@ -218,6 +218,15 @@ describe('effectiveHarness (task 142)', () => {
     expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Dev runs work beside this test run');
   });
 
+  it('parallel test sessions (VM-333): a test run is told to take tasks only through vibem next; only above 1', () => {
+    const project = mdb.repos.projects.create({ slug: 'shared', name: 'Shared' });
+    expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('Other test runs share the review queue');
+    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    expect(effectiveHarness(mdb.repos, p, 'test').text).toContain('## Other test runs share the review queue');
+    expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Other test runs share the review queue');
+  });
+
   it('a draft replaces the edited layer only; block texts make up the harness (task 143)', () => {
     const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
     mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.' } } as never);

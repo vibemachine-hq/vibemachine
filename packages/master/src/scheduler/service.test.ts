@@ -12,6 +12,7 @@ import { selectMode } from '../runs/mode.js';
 import { RunService } from '../runs/service.js';
 import { SecretVault } from '../secrets/vault.js';
 import { TaskService } from '../tasks/index.js';
+import { unclaimedReview } from '../tasks/test-scope.js';
 import { BudgetMonitor } from '../usage/budget.js';
 import { UsageService } from '../usage/service.js';
 import { Scheduler, streakMs, type SchedulerOptions } from './service.js';
@@ -783,6 +784,181 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
     concurrent(false);
     const late = review('late');
     expect(tasks.next(p.id, 'test', { runId: test.id }).task?.id).toBe(late.id);
+  });
+});
+
+describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
+  let p: Project;
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  const tests = () => active().filter((r) => r.mode === 'test');
+  const configure = (max: number, extra: object = {}) =>
+    setGlobal({
+      cluster: { max_parallel_runs: 8 },
+      alternation: { test_review_threshold: 1 },
+      parallel: { max_test_sessions: max },
+      ...extra,
+    });
+  const review = (title: string) =>
+    mdb.repos.tasks.create({ project_id: p.id, title, status: 'review' } as never) as { id: string; key: string };
+  const sched = (over: Partial<SchedulerOptions> = {}) =>
+    scheduler({ testBacklog: (id) => unclaimedReview(mdb.repos, id), ...over });
+
+  beforeEach(() => {
+    node('pi', 8);
+    p = project('shop', { work: false });
+  });
+
+  it('default 1: one test session however long the review queue is (unchanged)', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_review_threshold: 1 } });
+    for (let i = 0; i < 6; i += 1) review(`r${i}`);
+    const s = sched();
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect((await s.tick()).started).toHaveLength(0);
+    expect(s.status().projects[0]).toMatchObject({ reason: 'test run running', test_sessions: 1 });
+  });
+
+  it('max 2 with >= 4 eligible review tasks starts 2 sessions in one pass; never a third', async () => {
+    configure(2);
+    for (let i = 0; i < 4; i += 1) review(`r${i}`);
+    const s = sched();
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test', 'test']);
+    expect((await s.tick()).started).toHaveLength(0);
+    expect(tests()).toHaveLength(2);
+    expect(s.status().projects[0]).toMatchObject({
+      state: 'running',
+      reason: '2 test sessions running',
+      test_sessions: 2,
+    });
+  });
+
+  it('max 3 with too few tasks starts only as many sessions as the queue feeds; more as tasks arrive', async () => {
+    configure(3);
+    for (let i = 0; i < 3; i += 1) review(`r${i}`);
+    const s = sched();
+    // 3 tasks: one session (a second needs 2 unclaimed per session).
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect((await s.tick()).started).toHaveLength(0);
+    // A fourth task: 4 unclaimed feed two sessions — the second starts beside the first.
+    review('r3');
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    // Tasks the sessions claimed do not count: 2 claimed, 2 unclaimed + 2 new = 4 < 6 → no third.
+    const svc = new TaskService({ db: mdb });
+    for (const t of tests()) svc.next(p.id, 'test', { runId: t.id });
+    review('r4');
+    review('r5');
+    expect(unclaimedReview(mdb.repos, p.id)).toBe(4);
+    expect((await s.tick()).started).toHaveLength(0);
+    review('r6');
+    review('r7');
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect(tests()).toHaveLength(3);
+  });
+
+  it('extra sessions count toward cluster.max_parallel_runs and node caps', async () => {
+    configure(4, { cluster: { max_parallel_runs: 2 } });
+    for (let i = 0; i < 8; i += 1) review(`r${i}`);
+    expect((await sched().tick()).started).toHaveLength(2);
+    configure(4);
+    const busy = mdb.repos.nodes.list()[0]!;
+    mdb.repos.nodes.update(busy.id, { capacity: { ...busy.capacity, max_runs: 3 } } as never);
+    const pass = await sched().tick();
+    expect(pass.started).toHaveLength(1);
+    expect(tests()).toHaveLength(3);
+  });
+
+  it('never beside a merge run or while a merge is in flight; with concurrent_test off never beside dev', async () => {
+    configure(2);
+    for (let i = 0; i < 4; i += 1) review(`r${i}`);
+    let merging = true;
+    const s = sched({ merging: () => merging });
+    // A merge in flight: the first session starts as today, no parallel one.
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect((await s.tick()).started).toHaveLength(0);
+    merging = false;
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    // Ready dev work waits: test sessions stay exclusive against dev without concurrent_test.
+    mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
+    expect((await s.tick()).started).toHaveLength(0);
+    expect(active().map((r) => r.mode)).toEqual(['test', 'test']);
+    // A merge run of the project: no test session starts beside it.
+    for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+    await runs.start(p, { mode: 'merge' }, 'owner');
+    configure(2, { parallel: { max_test_sessions: 2, concurrent_test: true } });
+    expect((await s.tick()).started).toHaveLength(0);
+  });
+
+  it('with concurrent_test on: parallel sessions start beside dev, and further ones beside a running session', async () => {
+    configure(2, { parallel: { max_test_sessions: 2, concurrent_test: true } });
+    for (let i = 0; i < 3; i += 1) review(`r${i}`);
+    mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
+    const s = sched();
+    expect((await s.tick()).started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
+    review('r3');
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect(s.status().projects[0]!.reason).toBe(
+      '2 test sessions, dev run running — test running beside dev (concurrent_test)',
+    );
+  });
+});
+
+describe('review task claims of parallel test sessions (VM-333)', () => {
+  let p: Project;
+  const testRun = () =>
+    mdb.repos.runs.create({ project_id: p.id, mode: 'test', provider: 'claude', model: 'm', effort: 'low' } as never);
+  const actor = (run: Run) => ({ kind: 'run' as const, actor: `run:${run.id}`, runId: run.id, mode: 'test' as const });
+
+  beforeEach(() => {
+    p = project('shop', { work: false });
+    setGlobal({ parallel: { max_test_sessions: 3 } });
+    for (let i = 0; i < 9; i += 1)
+      mdb.repos.tasks.create({ project_id: p.id, title: `r${i}`, status: 'review' } as never);
+  });
+
+  it('concurrent vibem next calls of three sessions never hand out a task twice', async () => {
+    const sessions = [testRun(), testRun(), testRun()];
+    const svc = new TaskService({ db: mdb });
+    const handed = new Map<string, string>();
+    // Every session asks at once, round after round, and verifies what it got.
+    for (let round = 0; round < 5; round += 1) {
+      const got = await Promise.all(
+        sessions.map(async (run) => ({ run, task: svc.next(p.id, 'test', { runId: run.id }).task })),
+      );
+      for (const { run, task } of got) {
+        if (!task) continue;
+        expect(handed.get(task.id) ?? run.id).toBe(run.id);
+        handed.set(task.id, run.id);
+      }
+      for (const { run, task } of got) if (task) svc.act(task, 'verify', actor(run));
+    }
+    expect(handed.size).toBe(9);
+    // Each session got a share, and a run holds the tasks it was given.
+    for (const run of sessions) expect(mdb.repos.runs.get(run.id)!.task_ids.length).toBe(3);
+  });
+
+  it('a task another active session holds cannot be acted on; it is free again when that session ends', () => {
+    const [a, b] = [testRun(), testRun()];
+    const svc = new TaskService({ db: mdb });
+    const task = svc.next(p.id, 'test', { runId: a.id }).task!;
+    expect(svc.next(p.id, 'test', { runId: b.id }).task!.id).not.toBe(task.id);
+    expect(() => svc.act(mdb.repos.tasks.get(task.id)!, 'verify', actor(b))).toThrow(/verified by test run/);
+    // a ends with the task still in review: b may take it.
+    mdb.repos.runs.update(a.id, { status: 'failed', ended_at: new Date().toISOString() } as never);
+    const ids = new Set<string>();
+    for (let t = svc.next(p.id, 'test', { runId: b.id }).task; t && !ids.has(t.id);) {
+      ids.add(t.id);
+      svc.act(t, 'verify', actor(b));
+      t = svc.next(p.id, 'test', { runId: b.id }).task;
+    }
+    expect(ids.has(task.id)).toBe(true);
+  });
+
+  it('max_test_sessions 1: next does not claim and two test runs may see the same task (unchanged)', () => {
+    setGlobal({});
+    const [a, b] = [testRun(), testRun()];
+    const svc = new TaskService({ db: mdb });
+    const first = svc.next(p.id, 'test', { runId: a.id }).task!;
+    expect(mdb.repos.runs.get(a.id)!.task_ids).toEqual([]);
+    expect(svc.next(p.id, 'test', { runId: b.id }).task!.id).toBe(first.id);
   });
 });
 

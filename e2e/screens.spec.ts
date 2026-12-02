@@ -2019,6 +2019,52 @@ test('settings: test sessions beside dev — owner-only switch, default off (VM-
   await check(page, w, info, 'settings-concurrent-test-page');
 });
 
+test('settings: parallel test sessions — owner-only slider, default 1 (VM-333)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?setting=parallel.max_test_sessions`);
+  await settle(page);
+  const row = page.locator('[data-setting="parallel.max_test_sessions"]');
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('Parallel test sessions');
+  await expect(row.getByRole('slider')).toHaveValue('1');
+  await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-max-test-sessions.png') });
+  await check(page, w, info, 'settings-max-test-sessions-page');
+});
+
+test('runs list: parallel test sessions read as a group with a filter link (VM-333)', async ({ page }, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const listed = (
+    await api<{ items: (Item & { mode: string; status: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
+  ).items;
+  const live = listed.find((r) => r.status === 'running')!;
+  // Two running test sessions beside the seeded runs (the seed has one test run per project at most).
+  const sessions = ['A', 'B'].map((x) => ({
+    ...live,
+    id: `01M8T24N5K6QK4FE9S20TEST0${x}`,
+    mode: 'test',
+    task_ids: [],
+  }));
+  await page.route('**/api/v1/runs?*', async (r) => {
+    const url = new URL(r.request().url());
+    if (url.searchParams.get('project') !== shop.id || url.searchParams.has('cursor')) return r.continue();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    await r.fulfill({ response: res, json: { ...body, items: [...sessions, ...body.items] } });
+  });
+  await page.goto(`${base()}/projects/shop/runs`);
+  await settle(page);
+  const note = page.getByTestId('test-sessions');
+  await expect(note).toContainText('2 test sessions are verifying the review queue in parallel.');
+  await note.getByRole('link', { name: 'Show them' }).click();
+  await expect(page).toHaveURL(/status=active&mode=test/);
+  await settle(page);
+  await expect(page.getByTestId('test-sessions')).toHaveCount(0);
+  await page.goBack();
+  await settle(page);
+  await check(page, w, info, 'runs-test-sessions');
+});
+
 test('project settings: the host root setup field sits in Safety next to the host setup script (VM-35)', async ({
   page,
 }, info) => {

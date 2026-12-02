@@ -1814,3 +1814,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rename keeps the scope); an environment-scoped secret is left out of everything a project's runs can reach (the run
   env and node env vars), so a run cannot read prod credentials even when the same secret also names the project.
   Variables are plain environment data (versioned with it, part of a rollback); anything secret belongs in the vault.
+
+- **2026-12-02 — Parallel test sessions split the review queue (task VM-333, owner request 2026-12-01).** New
+  owner-only key `parallel.max_test_sessions` (1–8, default 1 = unchanged; controllers only under
+  `controllers.allow_all`, like `parallel.*`). A session beyond the first starts only while at least 2 unclaimed review
+  tasks wait per session (target `min(max, ⌊unclaimed/2⌋)` including the running ones), so no test run starts empty;
+  extra sessions never start beside a merge run or while a merge is in flight, and without `concurrent_test` never
+  beside dev. The split needs no new storage: a test run's `vibem next` claims its task by adding it to the run's
+  `task_ids` inside the same transaction as the choice (SQLite serializes writers), other active test runs skip it,
+  their run context leaves it out and their task actions on it get 409 `claimed_by_test_session`. A claim lasts while
+  the run is active; a task left in `review` returns to the pool when it ends. With the setting at 1 `vibem next`
+  claims nothing (behaviour unchanged). Extra sessions of a project take their slots in the project's turn of the pass,
+  like lane runs.
