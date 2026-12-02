@@ -11,6 +11,7 @@ import {
   successRate,
   runsSub,
   sumGroups,
+  testTasksSub,
   tokenParts,
   totalTokens,
   UsagePage,
@@ -50,6 +51,18 @@ const usagePoint = (bucket: string, cost: number, input: number) => ({
 });
 
 describe('usage helpers', () => {
+  it('sums tasks per test run over the groups (task VM-511)', () => {
+    const sum = sumGroups([
+      group({ test_tasks: { runs: 3, tasks: 4 } }),
+      group({}),
+      group({ test_tasks: { runs: 2, tasks: 13 } }),
+    ]);
+    expect(sum.test_tasks).toEqual({ runs: 5, tasks: 17 });
+    expect(testTasksSub(sum)).toBe('3.4 tasks per test run');
+    expect(testTasksSub({ test_tasks: { runs: 2, tasks: 2 } })).toBe('1 task per test run');
+    expect(testTasksSub(sumGroups([group({})]))).toBeNull();
+  });
+
   it('fills empty buckets and sums the models of one bucket', () => {
     const b = usageBuckets({
       since: '2026-12-01T10:20:00.000Z',

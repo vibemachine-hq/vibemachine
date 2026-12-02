@@ -235,6 +235,7 @@ import {
   RunPreview,
   RunStart,
   RunSummary,
+  RunSummaryResult,
   RunTranscript,
   RunLog,
   RunLogQuery,
@@ -2120,7 +2121,7 @@ export const routes = defineRoutes({
     scopes: [R],
     params: IdParams,
     body: RunSummary,
-    response: OkResponse,
+    response: RunSummaryResult,
   },
 
   // ── Usage (SPEC §17.8) ────────────────────────────────────────────────────

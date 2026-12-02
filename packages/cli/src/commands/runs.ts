@@ -404,6 +404,7 @@ export const runCommands: Command[] = [
           'tokens out',
           'cost $',
           'peak MB p50/p95/max',
+          'tasks/test run',
         ),
         ...s.groups.map((g) =>
           line(
@@ -420,6 +421,8 @@ export const runCommands: Command[] = [
             g.peak_memory
               ? `${Math.round(g.peak_memory.p50_mb)}/${Math.round(g.peak_memory.p95_mb)}/${Math.round(g.peak_memory.max_mb)} (${g.peak_memory.runs})`
               : '-',
+            // Tasks verified or rejected per ended test run (task VM-511).
+            g.test_tasks?.runs ? `${(g.test_tasks.tasks / g.test_tasks.runs).toFixed(1)} (${g.test_tasks.runs})` : '-',
           ),
         ),
         `${s.total} run${s.total === 1 ? '' : 's'}`,

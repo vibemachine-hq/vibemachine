@@ -102,6 +102,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'fba2afd652862c74609f66e5104a4996b361ba078eca4c35432b9f0d5dba875e', // task VM-154 (vibem run push saves work early)
     'df69337a98fcb91b62a3cfc980df63a8ce91fb38990d24f26a95626a5198b9ba', // task VM-244 (needs-you points and others' tasks go to vibem controller request)
     'a243de459dfb0ece4174a721d631ff25081cc32b56bf8ce159d95d65d9ff4171', // task VM-276 (commit before wait-owner; the item carries the pushed build)
+    '02e8dfb1444c81003096515b0007bb5984a102880109485326d851a042784791', // task VM-511 (test runs loop vibem next until the queue is empty)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

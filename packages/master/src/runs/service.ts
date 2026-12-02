@@ -64,6 +64,7 @@ import {
   type WantedResources,
 } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
+import { settledByRuns } from './test-continuation.js';
 import {
   attachmentsSuffix,
   messageWithAttachments,
@@ -120,7 +121,7 @@ export interface RunDispatcher {
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
-    Partial<Pick<Repositories, 'repos' | 'devices'>>;
+    Partial<Pick<Repositories, 'repos' | 'devices' | 'events'>>;
   accounts?: Pick<AccountService, 'select'>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -308,7 +309,19 @@ export class RunService {
     const runs = this.list(query, restrictTo).filter(
       (r) => (!query.provider || r.provider === query.provider) && (!query.model || r.model === query.model),
     );
-    return groupRuns(runs, fields);
+    // Tasks verified or rejected per test run (task VM-511), from the runs' own task events.
+    const tests = runs.filter((r) => r.mode === 'test' && ENDED_RUN_STATUSES.has(r.status));
+    const events = this.opts.repos.events;
+    let settled: Map<string, number> | undefined;
+    if (tests.length > 0 && events) {
+      const since = tests.reduce((min, r) => (r.created_at < min ? r.created_at : min), tests[0]!.created_at);
+      const projects = new Set(tests.map((r) => r.project_id));
+      settled = new Map();
+      for (const project of projects.size === 1 ? projects : [undefined]) {
+        for (const [run, ids] of settledByRuns({ events }, project, since)) settled.set(run, ids.size);
+      }
+    }
+    return groupRuns(runs, fields, settled);
   }
 
   load(id: string): Run {

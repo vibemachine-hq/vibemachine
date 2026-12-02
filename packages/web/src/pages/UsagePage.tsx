@@ -90,7 +90,24 @@ export function sumGroups(groups: readonly RunGroup[]): Omit<RunGroup, 'key'> {
     timed: 0,
   };
   for (const g of groups) for (const k of Object.keys(t) as (keyof typeof t)[]) t[k] += g[k] ?? 0;
-  return t;
+  // Tasks verified or rejected per ended test run (task VM-511).
+  const tested = groups.filter((g) => g.test_tasks);
+  if (tested.length === 0) return t;
+  const test_tasks = { runs: 0, tasks: 0 };
+  for (const g of tested) {
+    test_tasks.runs += g.test_tasks!.runs;
+    test_tasks.tasks += g.test_tasks!.tasks;
+  }
+  return { ...t, test_tasks };
+}
+
+/** "3.4 tasks per test run" (task VM-511), or null without an ended test run. */
+export function testTasksSub(g: Pick<RunGroup, 'test_tasks'>): string | null {
+  const t = g.test_tasks;
+  if (!t || t.runs === 0) return null;
+  const mean = t.tasks / t.runs;
+  const n = mean.toFixed(mean >= 10 || Number.isInteger(mean) ? 0 : 1);
+  return `${n} task${n === '1' ? '' : 's'} per test run`;
 }
 
 export interface UsageBucket {
@@ -263,10 +280,19 @@ export function UsagePage() {
           sub={
             sum ? (
               <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
-                {runsSub(sum)}
+                <span className="whitespace-nowrap">{runsSub(sum)}</span>
+                {testTasksSub(sum) ? (
+                  <span
+                    title={`${sum.test_tasks!.tasks} tasks verified or rejected in ${sum.test_tasks!.runs} ended test runs`}
+                  >
+                    {' · '}
+                    <span className="whitespace-nowrap">{testTasksSub(sum)}</span>
+                  </span>
+                ) : null}
               </span>
             ) : null
           }
+          wrap
         />
         <Kpi
           label="Average run"

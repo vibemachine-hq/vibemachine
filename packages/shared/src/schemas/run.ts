@@ -588,6 +588,11 @@ export const RunGroup = named(
     timed: z.int(),
     /** Peak memory of the group's runs that measured it (`resources_used`, task VM-442); null when none did. */
     peak_memory: PeakMemoryStats.nullable().optional(),
+    /**
+     * Ended test runs of the group and the tasks they verified or rejected (task VM-511); mean per test run =
+     * tasks / runs. Absent when the group has no ended test run.
+     */
+    test_tasks: z.object({ runs: z.int(), tasks: z.int() }).optional(),
   }),
 );
 export type RunGroup = z.infer<typeof RunGroup>;
@@ -708,6 +713,19 @@ export type NextModeView = z.infer<typeof NextModeView>;
 /** `POST /runs/:id/summary` */
 export const RunSummary = named('RunSummary', z.object({ text: NonEmptyString }));
 export type RunSummary = z.input<typeof RunSummary>;
+
+/**
+ * `POST /runs/:id/summary` answer: stored. `continue` (task VM-511) — a test run that wrote its summary while review
+ * tasks still wait for it and time is left is told once to go on with `vibem next`.
+ */
+export const RunSummaryResult = named(
+  'RunSummaryResult',
+  z.object({
+    ok: z.literal(true),
+    continue: z.object({ waiting: z.int(), message: z.string() }).optional(),
+  }),
+);
+export type RunSummaryResult = z.infer<typeof RunSummaryResult>;
 
 /** `GET /runs/:id/transcript` (task 39). */
 export const RunTranscriptQuery = named(

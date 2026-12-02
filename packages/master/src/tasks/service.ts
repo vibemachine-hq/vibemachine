@@ -268,6 +268,14 @@ export class TaskService {
     return this.select(projectId, mode, context);
   }
 
+  /**
+   * How many tasks `next` could still give a test run (task VM-511): its own unfinished ones plus the review tasks it
+   * may take — counted, not claimed. The end-of-run guard asks it before a test run's summary.
+   */
+  testBacklog(projectId: string, runId: string): number {
+    return this.select(projectId, 'test', { runId, count: true }).count ?? 0;
+  }
+
   /** Whether a ready node has every device of `labels` usable and free for the project's runs (VM-2). */
   private devicesAvailable(projectId: string, labels: readonly string[]): boolean {
     const { devices, nodes } = this.repos;
@@ -299,8 +307,8 @@ export class TaskService {
   private select(
     projectId: string,
     mode: NextMode,
-    context: { runId?: string; lane?: string | null; explain?: boolean },
-  ): { task: Task | null; answers: InboxItem[]; reason?: string } {
+    context: { runId?: string; lane?: string | null; explain?: boolean; count?: boolean },
+  ): { task: Task | null; answers: InboxItem[]; reason?: string; count?: number } {
     const repos = this.repos;
     // A dependency in `review` already unblocks dev and test work (task 532): its run branch is merged, so the next
     // task builds on it and one test run verifies both. Merge tasks still wait for `done`.
@@ -323,6 +331,9 @@ export class TaskService {
       return gpuRequestCovers(repos.runs.get(context.runId)?.resources?.gpu, req);
     };
     let found: Task | null = null;
+    // `count` (VM-511): every actionable task is counted instead of returning the first; nothing is claimed.
+    let count = 0;
+    const seen = new Set<string>();
     // A run's own unfinished task comes first (task 301): a `--task` run, or the task it already started.
     const run = context.runId ? repos.runs.get(context.runId) : undefined;
     const ownStatuses: readonly string[] =
@@ -346,6 +357,11 @@ export class TaskService {
         depsDone(t) &&
         this.openSubtasks(t).length === 0
       ) {
+        if (context.count) {
+          count++;
+          seen.add(t.id);
+          continue;
+        }
         found = t;
         break;
       }
@@ -379,10 +395,15 @@ export class TaskService {
         gpusReady(t) &&
         placeable(t, context)
       ) {
+        if (context.count) {
+          if (!seen.has(t.id)) count++;
+          continue;
+        }
         found = t;
         break;
       }
     }
+    if (context.count) return { task: null, answers: [], count };
     const task = found;
     if (!task && context.explain) {
       // Why nothing is actionable (VM-505): each skipped candidate's first blocker, else what is open in scope.

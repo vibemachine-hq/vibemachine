@@ -231,11 +231,12 @@ function testSteps(o: Builder['test']): HarnessBlock {
   if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.test.max_tasks) options.push('prompt_builder.test.max_tasks');
   const step2 = step(
     2,
-    `Verify every task in review, oldest first, up to ${o.max_tasks} in this run — the run context lists them (\`vibem task ls --status review\` for the rest). For each, check its acceptance criteria yourself: run it, use it, try edge cases and failure paths. Reading the diff or the tests is not enough.`,
+    `Verify every task in review, up to ${o.max_tasks} in this run, in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
   );
+  // The loop ends only on one of three conditions (task VM-511: test runs kept ending after one task).
   const step6 = step(
     6,
-    `Finish when every listed task is verified or rejected (or ${o.max_tasks} are done) and the suites have run — not after the first task.`,
+    `End the loop only when \`vibem next\` has no task for you, ${o.max_tasks} tasks are verified or rejected in this run, or \`vibem next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the three ended the run and how many tasks you verified and rejected.`,
   );
   let step5 = '5. You may add or fix tests; product code changes belong to development runs (file a task).';
   if (!o.may_write_tests) {

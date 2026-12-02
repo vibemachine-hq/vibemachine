@@ -136,4 +136,29 @@ describe('version stamp helpers (task 156)', () => {
       [null, 1, 0, 0],
     ]);
   });
+
+  it('counts the tasks ended test runs verified or rejected per group (task VM-511)', () => {
+    const id = (n: number) => `01M8A00000000000000000000${n}`;
+    const stats = groupRuns(
+      [
+        run({ id: id(1), mode: 'test', model: 'sonnet' }),
+        run({ id: id(2), mode: 'test', model: 'sonnet', status: 'failed' }),
+        run({ id: id(3), mode: 'test', model: 'sonnet', status: 'running' }),
+        run({ id: id(4), mode: 'test', model: 'opus' }),
+        run({ id: id(5), mode: 'dev', model: 'dev-model' }),
+      ],
+      ['model'],
+      new Map([
+        [id(1), 1],
+        [id(2), 4],
+        [id(3), 9],
+        [id(4), 16],
+      ]),
+    );
+    const by = (m: string) => stats.groups.find((g) => g.key.model === m);
+    // The running test run does not count yet.
+    expect(by('sonnet')?.test_tasks).toEqual({ runs: 2, tasks: 5 });
+    expect(by('opus')?.test_tasks).toEqual({ runs: 1, tasks: 16 });
+    expect(by('dev-model')?.test_tasks).toBeUndefined();
+  });
 });
