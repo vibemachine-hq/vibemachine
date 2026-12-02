@@ -2723,9 +2723,12 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   (global; default auto for claude/codex, 24 h; unlisted tools are `notify`); every 10 min the master queues a
   `tool_update` job for each connected protocol-8 node whose last check is older than the interval (`POST
   /nodes/:id/tools/check` / `vibem tool check` now). The job asks the registry (npm, `VIBEM_NPM_REGISTRY`) from the
-  master: `auto` installs through `tools.update`, `notify` opens one `node` inbox item per tool/version/node with the
-  install command, `manual` does nothing; a failed automatic update keeps the old version and opens one inbox item per
-  version. Tools not installed on a node are left to their first use (task 259). Project pins (task 280): config
+  master: `auto` installs through `tools.update`, `notify` makes the update a line of the updates digest (§4.5, one
+  `update` item, task VM-486; its **Update all** = `POST /updates/apply`, job param `apply`), `manual` does nothing;
+  successful automatic updates go into the day's summary item. An available or installed update is information, never
+  a health problem: only failed updates are a problem (task VM-488) — one `health` item per node
+  (`tool-update-failed@<node>`) listing what failed, old versions kept, rewritten by each check and resolved by the next
+  check without failures. Tools not installed on a node are left to their first use (task 259). Project pins (task 280): config
   `tools.pins {<tool>: "<x.y.z>"}` (any layer); `run.start` carries them, the node installs a missing pinned version
   (smoke-tested, `current` untouched; a run start waits for a running update of that tool) and puts
   `tools/<name>/<pinned>/bin` on the session PATH; the run's `stamps.cli_version` is the pinned version. Updates keep

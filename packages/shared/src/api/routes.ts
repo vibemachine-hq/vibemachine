@@ -232,6 +232,7 @@ import {
   RunSteerRequest,
   RunStopRequest,
   NextModeView,
+  RunPreview,
   RunStart,
   RunSummary,
   RunTranscript,
@@ -1801,6 +1802,17 @@ export const routes = defineRoutes({
     body: RunStart,
     response: Run,
     status: 201,
+  },
+  previewRun: {
+    method: 'POST',
+    path: '/projects/:id/runs/preview',
+    summary:
+      'What a start with this body would do now: mode and why, provider/model/effort, node, lane (nothing is created; refusals as the start)',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: ProjectParams,
+    body: RunStart,
+    response: RunPreview,
   },
   getNextMode: {
     method: 'GET',

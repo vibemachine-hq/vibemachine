@@ -185,7 +185,7 @@ describe('tool updates over the node channel (task 211)', () => {
     );
   });
 
-  it('scheduled tool_update jobs act on tools.policy: auto installs, notify asks once, failures keep the old version', async () => {
+  it('scheduled tool_update jobs act on tools.policy: auto installs and reports per pass, notify lists in one item with Update all, failures keep the old version (VM-488)', async () => {
     const { call, app, db, dataDir, setLatest } = await setup();
     await call('POST', '/nodes/pi/tools/codex/update', {}); // 0.172.0 installed; claude stays uninstalled
     const check = async () => {
@@ -197,6 +197,7 @@ describe('tool updates over the node channel (task 211)', () => {
     };
     const open = () => db.repos.inbox.list({ status: 'open' }).map((i) => i.title);
     const digest = () => db.repos.inbox.list({ status: 'open', type: 'update' });
+    const items = (type: 'node' | 'health') => db.repos.inbox.list({ status: 'open', type });
 
     // auto (default for codex): the new version is installed; claude is left to its first use. The day's summary
     // of automatic updates (VM-486) gets the line — resolved, not a health item.
@@ -210,18 +211,34 @@ describe('tool updates over the node channel (task 211)', () => {
     expect(summary[0]).toMatchObject({ status: 'resolved', title: 'Updated codex 0.172.0 → 0.175.0 on pi' });
     expect(db.repos.inbox.list({ type: 'health' })).toEqual([]);
 
-    // A broken release: the old version stays, one red health item per version.
+    // A broken release: the old version stays; one health item per node lists the failures, however many checks
+    // (task VM-488).
     setLatest('0.180.0');
     expect((await check()).tools.codex?.outcome).toBe('failed');
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
     await check();
-    expect(open().filter((t) => t.startsWith('Tool update failed: codex 0.180.0 on pi'))).toHaveLength(1);
-    expect(db.repos.inbox.list({ status: 'open', type: 'health' })).toHaveLength(1);
+    const failedItems = items('health').filter((i) => i.title.startsWith('Tool updates failed on pi'));
+    expect(failedItems.map((i) => i.title)).toEqual(['Tool updates failed on pi: codex']);
+    expect(failedItems[0]!.context).toContain('- codex 0.180.0 (kept 0.175.0): ');
+    expect(items('health')).toHaveLength(1);
 
-    // notify: a line of the one updates digest (type update, not health), nothing installed.
+    // Per-version failure items of earlier versions are retired by the next check (task VM-488).
+    const node = db.repos.nodes.list().find((n) => n.name === 'pi')!;
+    const legacy = db.repos.inbox.create({
+      type: 'health',
+      node_id: node.id,
+      title: 'Tool update failed: playwright 1.65.2 on pi (kept 1.65.1)',
+      context: 'The automatic update of playwright to 1.65.2 failed.',
+      dedup_key: `tool-update-failed:playwright@1.65.2@${node.id}`,
+    });
+
+    // notify: a line of the one updates digest (type update, not health), nothing installed; the failure item
+    // resolves (this check had no failed update).
     expect((await call('PATCH', '/config', { tools: { policy: { codex: 'notify' } } })).status).toBe(200);
     setLatest('0.176.0');
     expect((await check()).tools.codex?.outcome).toBe('notified');
+    expect(db.repos.inbox.get(legacy.id)?.status).toBe('resolved');
+    expect(items('health')).toEqual([]);
     expect((await check()).tools.codex?.outcome).toBe('notified');
     expect(digest()).toHaveLength(1);
     expect(digest()[0]).toMatchObject({ title: 'Updates available: codex 0.176.0 on pi', urgency: 'low' });
@@ -237,7 +254,6 @@ describe('tool updates over the node channel (task 211)', () => {
     expect((await call('POST', '/nodes/pi/tools/codex/update', { version: '0.177.0' })).status).toBe(200);
     expect(digest()).toEqual([]);
     expect(db.repos.inbox.get(first)!.status).toBe('resolved');
-    expect(open().filter((t) => t.startsWith('Tool update failed: codex 0.180.0'))).toHaveLength(1); // not reached yet
     await call('POST', '/nodes/pi/tools/codex/rollback', { version: '0.175.0' });
 
     // "Update all" installs the offered versions (smoke-tested) and the digest resolves itself.

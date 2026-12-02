@@ -17,7 +17,7 @@ const base: ModeInput = {
   devRunsSinceTest: 0,
   lastTestAt: null,
   now: NOW,
-  alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5 },
+  alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5, review_gate: true },
 };
 
 describe('chooseMode (SPEC §6.2)', () => {
@@ -87,7 +87,7 @@ describe('selectMode over tasks and runs', () => {
     expect(runCounters(db.repos, project.id)).toEqual({ devRunsSinceTest: 1, lastTestAt: hoursAgo(3), tested: true });
 
     const tasks = new TaskService({ db });
-    const alternation = { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 2 };
+    const alternation = { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 2, review_gate: true };
     const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW);
     expect(pick()).toMatchObject({ mode: null, reason: /no work/ });
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);

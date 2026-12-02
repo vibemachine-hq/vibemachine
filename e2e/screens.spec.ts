@@ -6870,3 +6870,359 @@ test('run details: a research run that raised its task limit shows "Task limit r
   await expect(row).toBeVisible();
   await check(page, w, info, 'run-guard-raise');
 });
+
+test('board: Start run on a task — drawer button, confirm with the preview, errors in place, card and list ⋮ (VM-499)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
+  const shop = projects.items.find((p) => p.slug === 'shop')!;
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, `/projects/${shop.id}/tasks?limit=1`);
+  const t0 = seeded.items[0]!;
+  const id = (n: number) => `01JSTARTTASK000000000000${String(n).padStart(2, '0')}`;
+  const runId = (n: number) => `01JSTARTRVN000000000000${String(n).padStart(3, '0')}`;
+  const task = (n: number, over: Record<string, unknown>) => ({
+    ...t0,
+    id: id(n),
+    key: `VM-${910 + n}`,
+    priority: 1,
+    labels: [],
+    depends_on: [],
+    parent_id: null,
+    milestone_id: null,
+    owner_review: false,
+    attempts: 0,
+    waiting_on: null,
+    handoff: null,
+    assumptions: [],
+    version: 1,
+    ...over,
+  });
+  const tasks = [
+    task(1, { status: 'ready', title: 'Імпорт показників лічильників: старт агента прямо з картки задачі' }),
+    task(2, { status: 'review', title: 'Cart badge shows the stale count after login' }),
+    task(3, { status: 'in_progress', title: 'Checkout: VAT per country (a run holds it)' }),
+    task(4, { status: 'done', title: 'Product schema' }),
+  ];
+  const now = new Date().toISOString();
+  const run = (n: number, taskN: number, mode = 'dev') => ({
+    id: runId(n),
+    project_id: shop.id,
+    mode,
+    status: 'running',
+    provider: 'claude',
+    model: 'claude-opus-5-5',
+    effort: 'high',
+    task_ids: [id(taskN)],
+    commits: [],
+    node_id: null,
+    lane_id: null,
+    created_at: now,
+    started_at: now,
+    ended_at: null,
+  });
+  const runs = [run(1, 3)];
+  const starts: unknown[] = [];
+  await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
+    r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
+  );
+  await page.route('**/api/v1/tasks/VM-91*', (r) => {
+    const key = new URL(r.request().url()).pathname.split('/').pop();
+    const t = tasks.find((x) => x.key === key);
+    return r.request().method() === 'GET' && t ? r.fulfill({ json: t }) : r.fallback();
+  });
+  await page.route('**/api/v1/runs?*', (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const q = decodeURIComponent(new URL(r.request().url()).search);
+    const taskFilter = /filter\[task_ids\]=([0-9A-Z]+)/.exec(q)?.[1];
+    if (!taskFilter && !q.includes(`project=${shop.id}`)) return r.fallback();
+    const items = taskFilter ? runs.filter((x) => x.task_ids.includes(taskFilter)) : runs;
+    return r.fulfill({ json: { items, next_cursor: null } });
+  });
+  // Ready nodes for the select: fixed (other tests cordon and change the seeded node).
+  await page.route('**/api/v1/nodes?*', (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({
+          json: {
+            items: [
+              { id: '01JN0DE0000000000000000001', name: 'pi5-master', status: 'ready' },
+              { id: '01JN0DE0000000000000000002', name: 'steamdeck', status: 'cordoned' },
+            ],
+            next_cursor: null,
+          },
+        })
+      : r.fallback(),
+  );
+  // The preview: auto places on pi5-master in lane B; a chosen node is full (forceable 409).
+  await page.route(`**/api/v1/projects/${shop.id}/runs/preview`, (r) => {
+    const body = r.request().postDataJSON() as { task: string; node?: string };
+    if (body.node) {
+      return r.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'conflict',
+            message:
+              'no node can take the run: pi5-master: not enough allocatable resources (memory: 2048 MB requested by 2 runs + 4096 MB > 5120 MB)',
+            details: {
+              reason: 'no_placement',
+              forceable: true,
+              force_node: 'pi5-master',
+              overcommit: 'not enough allocatable resources (memory: 2048 MB requested by 2 runs + 4096 MB > 5120 MB)',
+            },
+          },
+        },
+      });
+    }
+    const review = body.task === 'VM-912';
+    return r.fulfill({
+      json: {
+        mode: review ? 'test' : 'dev',
+        mode_reason: review ? 'task in review' : 'task',
+        provider: 'claude',
+        model: review ? 'claude-sonnet-5-5' : 'claude-opus-5-5',
+        effort: review ? 'low' : 'high',
+        model_reason: review ? 'mode profile' : 'lane B model',
+        node: { id: '01JN0DE0000000000000000001', name: 'pi5-master' },
+        lane: review ? null : { id: '01JLANE0000000000000000001', key: 'B', name: 'Nodes and resources' },
+        runtime: 'docker',
+        overcommit: null,
+        placement: ['pi5-master: chosen'],
+      },
+    });
+  });
+  await page.route(`**/api/v1/projects/${shop.id}/runs`, (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    const body = r.request().postDataJSON() as { task: string };
+    starts.push(body);
+    const n = tasks.find((t) => t.key === body.task)!;
+    const created = {
+      ...run(
+        10 + starts.length,
+        Number(n.key.slice(3)) - 910,
+        (n as { status?: unknown }).status === 'review' ? 'test' : 'dev',
+      ),
+      status: 'queued',
+    };
+    runs.unshift(created);
+    return r.fulfill({ status: 201, json: created });
+  });
+
+  const drawer = page.locator('[aria-label="Task details"]');
+  const dialog = page.getByRole('dialog', { name: /Start a run on/ });
+  const openDialog = async () => {
+    await page.goto(`${base()}/projects/shop/board?task=VM-911`);
+    await expect(drawer.getByRole('button', { name: 'Start run…' })).toBeVisible();
+    await drawer.getByRole('button', { name: 'Start run…' }).click();
+    await expect(dialog.getByTestId('start-run-mode')).toContainText('task');
+  };
+  // Drawer of a ready task: Start run…
+  await openDialog();
+  await expect(dialog.getByTestId('start-run-mode')).toContainText('dev');
+  await expect(dialog.getByTestId('start-run-model')).toContainText('claude · claude-opus-5-5 · high');
+  await expect(dialog.getByTestId('start-run-model')).toContainText('lane B model');
+  await expect(dialog.getByLabel('Node')).toHaveValue('');
+  await expect(dialog.getByLabel('Node').locator('option').first()).toHaveText('Auto (pi5-master)');
+  // Only ready nodes are offered.
+  await expect(dialog.getByLabel('Node').locator('option')).toHaveText(['Auto (pi5-master)', 'pi5-master']);
+  await expect(dialog.getByTestId('start-run-lane')).toContainText('Nodes and resources');
+  await check(page, w, info, 'start-run-dialog');
+  // Dark theme.
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await openDialog();
+  await check(page, w, info, 'start-run-dialog-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  await openDialog();
+  // A chosen node that is full: the refusal in place, Start anyway for the owner, Start run disabled.
+  await dialog.getByLabel('Node').selectOption({ label: 'pi5-master' });
+  await expect(dialog.getByRole('alert')).toContainText('not enough allocatable resources');
+  await expect(dialog.getByTestId('start-anyway')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Start run', exact: true })).toBeDisabled();
+  await check(page, w, info, 'start-run-dialog-refused');
+  // Back to auto, Start run: POST {task}, the dialog closes, the note links the run, the drawer shows the run on it.
+  await dialog.getByLabel('Node').selectOption('');
+  await expect(dialog.getByTestId('start-run-lane')).toContainText('Nodes and resources');
+  await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(starts).toEqual([{ task: 'VM-911' }]);
+  const started = drawer.getByRole('status').filter({ hasText: 'Dev run started.' });
+  await expect(started).toBeVisible();
+  await expect(started.getByRole('link', { name: 'Open the run' })).toHaveAttribute(
+    'href',
+    `/projects/shop/runs/${runId(11)}`,
+  );
+  await expect(drawer.getByRole('link', { name: /Run on it/ })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Start run…' })).toHaveCount(0);
+  await check(page, w, info, 'start-run-started');
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  await expect(drawer.getByRole('link', { name: /Run on it/ })).toBeVisible();
+  await check(page, w, info, 'start-run-held-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  // A done task offers nothing.
+  await page.goto(`${base()}/projects/shop/board?task=VM-914`);
+  await expect(drawer.getByText('Product schema')).toBeVisible();
+  await expect(drawer.getByTestId('task-start-run')).toHaveCount(0);
+
+  // Kanban card ⋮: Start run… on the review task (a test run), the run link on a held one, nothing on a done one.
+  await page.goto(`${base()}/projects/shop/board`);
+  if (phone) await page.getByRole('tab', { name: /Review/ }).click();
+  await page.getByRole('button', { name: 'Move VM-912 to…' }).click();
+  const menu = page.getByRole('menu', { name: 'VM-912 actions' });
+  await expect(menu.getByRole('menuitem', { name: 'Start run…' })).toBeVisible();
+  await check(page, w, info, 'start-run-card-menu');
+  await menu.getByRole('menuitem', { name: 'Start run…' }).click();
+  await expect(dialog.getByTestId('start-run-mode')).toContainText('task in review');
+  await expect(dialog.getByTestId('start-run-lane')).toContainText('none (test run)');
+  await check(page, w, info, 'start-run-card-dialog');
+  await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(starts).toEqual([{ task: 'VM-911' }, { task: 'VM-912' }]);
+  await expect(page.getByRole('status').filter({ hasText: 'Test run started.' })).toBeVisible();
+  if (phone) await page.getByRole('tab', { name: /In progress/ }).click();
+  await page.getByRole('button', { name: 'Move VM-913 to…' }).click();
+  await expect(
+    page.getByRole('menu', { name: 'VM-913 actions' }).getByRole('menuitem', { name: 'Open the dev run' }),
+  ).toHaveAttribute('href', `/projects/shop/runs/${runId(1)}`);
+  await page.keyboard.press('Escape');
+  if (phone) await page.getByRole('tab', { name: /Done/ }).click();
+  await page.getByRole('button', { name: 'Move VM-914 to…' }).click();
+  await expect(page.getByRole('menu', { name: 'VM-914 actions' }).getByText('Run', { exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // List rows: a ⋮ where there is a run to start or to open, none on a done task.
+  await page.goto(`${base()}/projects/shop/board?view=list`);
+  await expect(page.getByRole('button', { name: 'Actions for VM-911' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Actions for VM-/ })).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Actions for VM-914' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Actions for VM-911' }).click();
+  await expect(
+    page.getByRole('menu', { name: 'VM-911 actions' }).getByRole('menuitem', { name: 'Open the dev run' }),
+  ).toBeVisible();
+  await check(page, w, info, 'start-run-list-menu');
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  await page.getByRole('button', { name: 'Actions for VM-911' }).click();
+  await check(page, w, info, 'start-run-list-menu-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
+test('inbox: open node info items are gray — their options and Resolve in the row, no Got it (VM-488)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&limit=1');
+  const at = new Date().toISOString();
+  const base0 = {
+    ...seeded.items[0],
+    type: 'node',
+    status: 'open',
+    urgency: 'low',
+    blocking: false,
+    project_id: null,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    task_ids: [],
+    gate: null,
+    default_option: null,
+    answer: null,
+    muted_until: null,
+    auto_resolve_after: null,
+    auto_resolve_at: null,
+    thread: [],
+    created_by: 'system',
+    created_at: at,
+    updated_at: at,
+  };
+  const items = new Map<string, Record<string, unknown>>([
+    [
+      '01KT00XXPDATES0000000000A1',
+      {
+        ...base0,
+        id: '01KT00XXPDATES0000000000A1',
+        title: 'Tool updates available: 3 on master, steamdeck',
+        context:
+          '- master: playwright 1.65.1 → 1.65.2, playwright-firefox 1.65.1 → 1.65.2\n- steamdeck: playwright-webkit 1.65.1 → 1.65.2\n\nThese tools have the update policy `notify`. Update all installs every update listed here (smoke-tested; running sessions keep their version).',
+        options: [{ key: 'update_all', label: 'Update all' }],
+        dedup_key: 'tool-updates-available',
+      },
+    ],
+    [
+      '01KT00XXPDATES0000000000A2',
+      {
+        ...base0,
+        id: '01KT00XXPDATES0000000000A2',
+        title: 'Tools updated on master, steamdeck: 4 updates',
+        context:
+          '- master: claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0\n- steamdeck: claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0\n\nInstalled and smoke-tested by the scheduled tool check (policy `auto`). Nothing to do — this note resolves on its own.',
+        options: [],
+        dedup_key: 'tool-updates:2026-12-02T03:00:00.000Z',
+        auto_resolve_after: 4320,
+        auto_resolve_at: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+      },
+    ],
+  ]);
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const status = url.searchParams.get('status');
+    const type = url.searchParams.get('type');
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const extra = [...items.values()].filter((i) => (!type || type === 'node') && i.status === status);
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  const posted: unknown[] = [];
+  for (const id of items.keys()) {
+    await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: items.get(id) }));
+    await page.route(`**/api/v1/inbox/${id}/answer`, (r) => {
+      posted.push(['answer', id, r.request().postDataJSON()]);
+      items.set(id, {
+        ...items.get(id)!,
+        status: 'resolved',
+        answer: { option: 'update_all', text: null, by: 'owner', at },
+      });
+      return r.fulfill({ json: items.get(id) });
+    });
+    await page.route(`**/api/v1/inbox/${id}/resolve`, (r) => {
+      posted.push(['resolve', id]);
+      items.set(id, { ...items.get(id)!, status: 'resolved' });
+      return r.fulfill({ json: items.get(id) });
+    });
+  }
+  const row = (title: string) => page.locator('article').filter({ hasText: title }).first();
+  const available = row('Tool updates available: 3 on master, steamdeck');
+  const updated = row('Tools updated on master, steamdeck: 4 updates');
+  for (const theme of ['light', 'dark'] as const) {
+    if (theme === 'dark') await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+    await page.goto(`${base()}/inbox?type=node`);
+    await settle(page);
+    await expect(available).toBeVisible();
+    // Not red: the gray edge of info items, no Got it.
+    const edge = await available.evaluate((el) => getComputedStyle(el).borderLeftColor);
+    const red = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--red').trim());
+    expect(edge).not.toBe(red);
+    await expect(available.getByTestId('got-it')).toHaveCount(0);
+    await expect(available.getByRole('button', { name: 'Update all', exact: true })).toBeVisible();
+    await expect(updated.getByRole('button', { name: 'Resolve', exact: true })).toBeVisible();
+    await check(page, w, info, `inbox-tool-updates${theme === 'dark' ? '-dark' : ''}`);
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  // The detail reads as a note with one line per node.
+  await updated.getByRole('button').first().click();
+  await expect(page.getByText('claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0').first()).toBeVisible();
+  await check(page, w, info, 'inbox-tool-updates-detail');
+  await page.goto(`${base()}/inbox?type=node`);
+  await settle(page);
+  await available.getByRole('button', { name: 'Update all', exact: true }).click();
+  await expect(available).toHaveCount(0);
+  await updated.getByRole('button', { name: 'Resolve', exact: true }).click();
+  await expect(updated).toHaveCount(0);
+  expect(posted).toEqual([
+    ['answer', '01KT00XXPDATES0000000000A1', { option: 'update_all' }],
+    ['resolve', '01KT00XXPDATES0000000000A2'],
+  ]);
+});

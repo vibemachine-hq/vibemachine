@@ -1,6 +1,6 @@
 /**
  * Task drawer (task 63, DESIGN §4 `TaskDrawer`): 380 px right panel (full screen on phones) with key + status, title,
- * the status actions the owner may take now, a fields grid, description, acceptance checklist, handoff (mono block),
+ * the status actions the owner may take now, Start run (task VM-499), a fields grid, description, acceptance checklist, handoff (mono block),
  * assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -26,6 +26,7 @@ import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Field, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { StartRunAction } from './StartRun.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
 import {
   ACTION_LABEL,
@@ -46,6 +47,19 @@ import {
 
 export const taskRunsKey = (id: string) => ['runs', 'task', id] as const;
 export const taskInboxKey = (id: string) => ['inbox', 'task', id] as const;
+
+/** The task's runs (newest first), shared by the Runs section and Start run (a run holding the task). */
+export function useTaskRuns(taskId: string) {
+  return useQuery({
+    queryKey: taskRunsKey(taskId),
+    queryFn: async () =>
+      (
+        (await api.ops.listRuns({ query: { filter: { task_ids: taskId }, limit: 50 } })) as {
+          items: Run[];
+        }
+      ).items,
+  });
+}
 
 export function TaskDrawer({
   project,
@@ -174,6 +188,7 @@ function DrawerBody({
   const dependents = all.filter((t) => t.depends_on.includes(task.id)).sort(byPriority);
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
   const closed = task.status === 'done' || task.status === 'verified';
+  const taskRuns = useTaskRuns(task.id);
   return (
     <>
       <div className="px-4 py-3">
@@ -189,6 +204,7 @@ function DrawerBody({
         ) : null}
       </div>
       <StatusActions task={task} />
+      <StartRunAction task={task} project={project} runs={taskRuns.data} />
       <div className="px-4 pb-3 empty:hidden">
         <PauseAfter projectId={project.id} target={{ kind: 'task', id: task.id, key: task.key, status: task.status }} />
       </div>
@@ -394,15 +410,7 @@ function DependencyRow({ id, local, onOpen }: { id: string; local: Task | undefi
 }
 
 function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
-  const runs = useQuery({
-    queryKey: taskRunsKey(task.id),
-    queryFn: async () =>
-      (
-        (await api.ops.listRuns({ query: { filter: { task_ids: task.id }, limit: 50 } })) as {
-          items: Run[];
-        }
-      ).items,
-  });
+  const runs = useTaskRuns(task.id);
   const list = runs.data ?? [];
   const commits = list.flatMap((r) => r.commits.map((c) => ({ ...c, run: r.id })));
   return (

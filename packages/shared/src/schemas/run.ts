@@ -645,6 +645,33 @@ export const RunStart = named(
 );
 export type RunStart = z.input<typeof RunStart>;
 
+/**
+ * `POST /projects/:id/runs/preview` (task VM-499): what `POST /projects/:id/runs` with the same body would start now —
+ * the same checks and placement, nothing created. Refusals are the start's own errors (409 `no_placement`, …).
+ */
+export const RunPreview = named(
+  'RunPreview',
+  z.object({
+    mode: z.enum(SCHEDULED_MODES),
+    /** Why this mode (`task in review`, `merge task`, `forced test`, …). */
+    mode_reason: z.string(),
+    provider: Provider,
+    model: z.string(),
+    effort: z.enum(EFFORTS),
+    /** Why this model (`mode profile`, a policy rule, a task override, the lane model). */
+    model_reason: z.string(),
+    node: z.object({ id: Ulid, name: z.string() }),
+    /** The lane the run belongs to (dev runs of a lane task), null = the main stream. */
+    lane: z.object({ id: Ulid, key: z.string(), name: z.string() }).nullable(),
+    runtime: z.string(),
+    /** Set when `force` overcommits the node: what is short. */
+    overcommit: z.string().nullable(),
+    /** One line per node: why it was taken or refused. */
+    placement: z.array(z.string()),
+  }),
+);
+export type RunPreview = z.infer<typeof RunPreview>;
+
 /** `GET /projects/:id/next-mode` (task 47): the mode a run started now without `mode` would get (SPEC §6.2). */
 export const NextModeView = named(
   'NextModeView',
