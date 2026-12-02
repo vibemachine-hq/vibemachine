@@ -247,10 +247,16 @@ import {
   scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import { registerDeviceRoutes, registerNodeRoutes, registerNodeSourceRoute } from './api/nodes.js';
+import {
+  registerDeviceRoutes,
+  registerNodeHistoryRoute,
+  registerNodeRoutes,
+  registerNodeSourceRoute,
+} from './api/nodes.js';
 import { UpdateDigest } from './updates/digest.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
+import { NodeResourceHistory } from './nodes/resource-history.js';
 import { actorOf } from './api/actor.js';
 import { runNodeMounts } from './nodes/mounts.js';
 import {
@@ -791,11 +797,13 @@ export async function buildApp({
         onError: (err, job) => app.log.error({ err, job_id: job.id }, 'job bookkeeping failed'),
       })
     : undefined;
+  // Node resource history (task VM-310): heartbeats folded into 1m/15m buckets, pruned by the gc job.
+  const nodeHistory = db ? new NodeResourceHistory({ repo: db.repos.nodeSamples, now }) : undefined;
   if (jobs && db) {
     jobs.register(
       'gc',
       // Transcript retention is built with the transcript service below; gc runs only after the app is ready.
-      gcRunner(db.repos, now, artifactService, () => transcriptRetention),
+      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory),
     );
     // Daily gc (retention of history, artifacts and transcripts, task VM-7): an hour after the start, then every day.
     let gcTimer: NodeJS.Timeout | undefined;
@@ -2029,6 +2037,7 @@ export async function buildApp({
       stopOnNode: (nodeId, runId, reason) => nodeService.stopRun(nodeId, runId, reason),
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
+    nodeService.history = nodeHistory;
     // GPU VRAM per run (task VM-191): a run above its GPU request's vram_mb is warned or stopped (gpu.enforce_vram).
     nodeService.vram = new NodeVramMonitor({
       repos: db.repos,
@@ -3007,6 +3016,7 @@ export async function buildApp({
           return { jobs: queued };
         });
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
+        if (nodeHistory) registerNodeHistoryRoute(api, { repos: db.repos }, nodeService, nodeHistory);
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);

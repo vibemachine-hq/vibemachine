@@ -24,6 +24,13 @@ export {
   type NodeLogLevel,
 } from './schemas/node-log-rules.js';
 export {
+  NODE_HISTORY_KEEP_MS,
+  NODE_HISTORY_RESOLUTIONS,
+  NODE_HISTORY_STEP_MS,
+  nodeHistoryResolutionFor,
+  type NodeHistoryResolution,
+} from './schemas/node-resource-history-rules.js';
+export {
   NODE_SETTINGS,
   NODE_SETTING_GROUPS,
   formatNodeSetting,

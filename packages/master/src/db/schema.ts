@@ -891,6 +891,38 @@ export const nodePurges = sqliteTable(
 );
 
 /**
+ * Node resource history (task VM-310): heartbeats folded into `1m` / `15m` buckets — sums and counts per value (a
+ * heartbeat without the value does not count), highest CPU / memory / temperature, totals as last reported. The `gc`
+ * job removes buckets past their resolution's retention; a deleted node drops its history.
+ */
+export const nodeSamples = sqliteTable(
+  'node_samples',
+  {
+    node_id: text('node_id')
+      .notNull()
+      .references(() => nodes.id, { onDelete: 'cascade' }),
+    by: text('by').$type<'1m' | '15m'>().notNull(),
+    /** Bucket start, ISO. */
+    at: text('at').notNull(),
+    heartbeats: integer('heartbeats').notNull().default(0),
+    cpu_sum: real('cpu_sum').notNull().default(0),
+    cpu_n: integer('cpu_n').notNull().default(0),
+    cpu_max: real('cpu_max'),
+    load_sum: real('load_sum').notNull().default(0),
+    load_n: integer('load_n').notNull().default(0),
+    mem_used_sum: real('mem_used_sum').notNull().default(0),
+    mem_n: integer('mem_n').notNull().default(0),
+    mem_used_max: real('mem_used_max'),
+    mem_total_mb: real('mem_total_mb'),
+    disk_used_sum: real('disk_used_sum').notNull().default(0),
+    disk_n: integer('disk_n').notNull().default(0),
+    disk_total_mb: real('disk_total_mb'),
+    temp_max: real('temp_max'),
+  },
+  (t) => [primaryKey({ columns: [t.node_id, t.by, t.at] }), index('node_samples_by_at_idx').on(t.by, t.at)],
+);
+
+/**
  * The node agents' own logs (task VM-470): the last lines each node shipped (on hello and with heartbeats), redacted;
  * the service keeps at most 500 lines / 24 h per node. `(node_id, boot, seq)` is stored once; a deleted node drops
  * its lines.

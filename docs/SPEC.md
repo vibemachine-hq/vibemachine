@@ -2158,8 +2158,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Metrics**: per run/task/project/account: tokens, cost, duration, success; per node: resource history.
   The **Usage** page (`/usage`, task VM-8/VM-309) shows them for 24 h / 7 d / 30 d and optionally one project: KPI
   tiles (cost, tokens, runs with success share, average run time), cost or tokens per hour/day (`GET /usage`), a
-  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. Node resource history
-  is VM-310.
+  breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. **Node resource
+  history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
+  temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
+  each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes
+  buckets past their retention; a deleted node drops its history. `GET /nodes/:id/history` serves them; the node's
+  Resources tab charts CPU, memory and disk for 1 h / 24 h / 7 d / 30 d.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (later): Gitea issue/webhook → task, CI failure → task.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

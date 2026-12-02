@@ -4,7 +4,7 @@ import type { Account, UsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { shownState } from '../ui/limits.js';
+import { nextLimitReset, shownState } from '../ui/limits.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
 import {
@@ -172,6 +172,25 @@ describe('AccountsPage (task 71)', () => {
     expect(shownState({ state: 'limited', limited_until: null }, NOW)).toBe('ok');
     expect(shownState({ state: 'exhausted', limited_until: null }, NOW)).toBe('exhausted');
     expect(shownState({ state: 'invalid', limited_until: at(-1) }, NOW)).toBe('invalid');
+  });
+
+  it('nextLimitReset: the earliest reset still ahead, for the re-render at that moment (VM-482)', () => {
+    const at = (ms: number) => new Date(NOW + ms).toISOString();
+    expect(nextLimitReset(undefined, NOW)).toBeNull();
+    expect(
+      nextLimitReset(
+        [
+          { state: 'limited', limited_until: at(-1000) },
+          { state: 'limited', limited_until: at(90_000) },
+          { state: 'limited', limited_until: at(30_000) },
+          { state: 'limited', limited_until: null },
+          { state: 'exhausted', limited_until: at(5_000) },
+          { state: 'ok', limited_until: at(1_000) },
+        ],
+        NOW,
+      ),
+    ).toBe(NOW + 30_000);
+    expect(nextLimitReset([{ state: 'limited', limited_until: at(0) }], NOW)).toBeNull();
   });
 
   it('empty pool says how to add an account', () => {

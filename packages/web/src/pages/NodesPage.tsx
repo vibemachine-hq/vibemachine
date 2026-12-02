@@ -46,6 +46,7 @@ import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
+import { NodeHistoryCard } from './NodeHistoryCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
@@ -572,6 +573,7 @@ function NodeDetail() {
           <div className="flex min-w-0 flex-col gap-4">
             <Warnings node={n} />
             <ResourcesCard node={n} />
+            <NodeHistoryCard node={n} />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <DiskCard node={n} />

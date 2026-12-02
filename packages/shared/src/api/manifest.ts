@@ -253,6 +253,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listNodes: { operationId: 'listNodes', method: 'GET', path: '/nodes', body: false },
   getNode: { operationId: 'getNode', method: 'GET', path: '/nodes/:id', body: false },
   getNodeLogs: { operationId: 'getNodeLogs', method: 'GET', path: '/nodes/:id/logs', body: false },
+  getNodeHistory: { operationId: 'getNodeHistory', method: 'GET', path: '/nodes/:id/history', body: false },
   getNodeInventory: { operationId: 'getNodeInventory', method: 'GET', path: '/nodes/:id/inventory', body: false },
   getContainerLogs: { operationId: 'getContainerLogs', method: 'GET', path: '/nodes/:id/containers/:container/logs', body: false },
   inspectContainer: { operationId: 'inspectContainer', method: 'GET', path: '/nodes/:id/containers/:container', body: false },

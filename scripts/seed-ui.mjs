@@ -139,6 +139,32 @@ r.nodeLogs.append(
   ].map(([level, text], i) => ({ seq: i + 1, at: new Date(now - (10 - i) * 60_000).toISOString(), level, text })),
   new Date(now - 30_000).toISOString(),
 );
+// Resource history (task VM-310): 30 days of 15-minute buckets and 24 h of 1-minute buckets, a daily CPU wave, memory
+// creeping up, disk filling slowly; the node was offline for 20 minutes two hours ago (a gap in the lines).
+db.transaction(() => {
+  const wave = (ms) => 0.5 + 0.5 * Math.sin((ms / 86_400_000) * 2 * Math.PI);
+  const jitter = (ms) => (Math.sin(ms / 7_919_000) + Math.sin(ms / 1_303_000)) / 2;
+  const values = (ms, ago) => ({
+    cpu: Math.max(2, Math.min(98, 12 + 55 * wave(ms) + 15 * jitter(ms))),
+    load1: 0.3 + 3 * wave(ms),
+    mem_used_mb: 3200 + 1800 * wave(ms) + 300 * jitter(ms) - ago / 3_600_000,
+    mem_total_mb: 8064,
+    disk_used_mb: 180_000 - (ago / 86_400_000) * 1500,
+    disk_total_mb: 480_000,
+    temperature: 48 + 18 * wave(ms),
+  });
+  for (const [by, step, keep] of [
+    ['15m', 15 * 60_000, 30 * 86_400_000],
+    ['1m', 60_000, 86_400_000],
+  ]) {
+    for (let at = Math.floor((now - keep) / step) * step; at <= now; at += step) {
+      const ago = now - at;
+      if (ago > 100 * 60_000 && ago < 120 * 60_000) continue;
+      for (let i = 0; i < 2; i++)
+        r.nodeSamples.add(node.id, by, new Date(at).toISOString(), values(at + i * 20_000, ago));
+    }
+  }
+});
 r.nodes.update(node.id, {
   last_heartbeat: {
     at: new Date(now - 5000).toISOString(),

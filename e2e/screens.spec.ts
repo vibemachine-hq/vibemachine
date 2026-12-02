@@ -1677,6 +1677,32 @@ test('screen node detail', async ({ page }, info) => {
   }
 });
 
+test('node detail: resource history charts CPU, memory and disk over a range (VM-310)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/resources`);
+  for (const m of ['CPU', 'Memory', 'Disk']) {
+    await expect(page.getByRole('img', { name: new RegExp(`^${m} use, 24h: latest \\d+%`) })).toBeVisible();
+  }
+  // The seeded node was offline 100–120 minutes ago: the CPU line is drawn in more than one piece.
+  const cpu = page.getByRole('img', { name: /^CPU use, 24h/ });
+  expect(await cpu.locator('path').count()).toBeGreaterThan(1);
+  await expect(page.getByTestId('history-memory')).toHaveText(/^\d+% · [\d.]+ GB of 7\.9 GB$/);
+  // Hover shows the bucket's time and values.
+  await expect(page.getByTestId('history-at')).toHaveText('Averages per minute');
+  await cpu.scrollIntoViewIfNeeded();
+  const box = (await cpu.boundingBox())!;
+  await cpu.hover({ position: { x: box.width * 0.5, y: box.height / 2 } });
+  await expect(page.getByTestId('history-at')).toHaveText(/^\d{1,2}:\d{2}/);
+  await expect(page.getByTestId('history-cpu')).toHaveText(/^\d+% · peak \d+%$/);
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'node-history-hover.png') });
+  await check(page, w, info, 'node-history-24h');
+  await page.getByRole('radio', { name: '30d' }).click();
+  await expect(page.getByRole('img', { name: /^Disk use, 30d: latest \d+%/ })).toBeVisible();
+  await check(page, w, info, 'node-history-30d');
+  expect(w.problems).toEqual([]);
+});
+
 test('nodes: the run slot summary counts like the Dashboard KPI, controller sessions apart (VM-358)', async ({
   page,
 }, info) => {
@@ -3883,12 +3909,44 @@ test('accounts: a limited account shows ok once its reset passed, until HH:MM wh
   await page.goto(`${base()}/accounts`);
   await settle(page);
   await expect(page.getByText('limited', { exact: true }).filter({ visible: true })).toHaveCount(1);
-  await expect(page.getByText(/^until \d\d?:\d\d( [AP]M)?$/).filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByText(/^until (\w{3} )?\d\d?:\d\d( [AP]M)?$/).filter({ visible: true })).toHaveCount(1);
   await check(page, w, info, 'accounts-limit-reset');
   await page.goto(`${base()}/`);
   await settle(page);
   await expect(page.getByText('limited', { exact: true }).filter({ visible: true })).toHaveCount(1);
   await check(page, w, info, 'dashboard-limit-reset');
+});
+
+test('accounts: a page left open across a limit reset turns limited into ok without a reload (VM-482)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The first account's limit resets 6 s after the page loads; the master has not re-read it (the mocked list keeps
+  // returning the stored `limited`), so only the page's own clock can turn the pill.
+  let until: string | null = null;
+  await page.route(/\/api\/v1\/accounts(\?.*)?$/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    until ??= new Date(Date.now() + 6_000).toISOString();
+    const items = body.items.map((a, i) =>
+      i === 0
+        ? { ...a, state: 'limited', limited_until: until, state_reason: null }
+        : // The seed's other limited account would keep its pill: shown ok here, only one account counts.
+          a.state === 'limited'
+          ? { ...a, state: 'ok', limited_until: null, state_reason: null }
+          : a,
+    );
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  for (const path of ['/accounts', '/']) {
+    until = null;
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const limited = page.getByText('limited', { exact: true }).filter({ visible: true });
+    await expect(limited).toHaveCount(1);
+    await expect(limited).toHaveCount(0, { timeout: 12_000 });
+    await check(page, w, info, `limit-reset-live${path === '/' ? '-dashboard' : ''}`);
+  }
 });
 
 test('settings: add a secret in the dialog, see it in the table, delete it (task 386)', async ({ page }, info) => {
