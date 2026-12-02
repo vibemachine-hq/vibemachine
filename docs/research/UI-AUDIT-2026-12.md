@@ -78,8 +78,29 @@ this run.
 
 ## Coverage
 
-To be filled in at the end of the run.
+Run 01M8TA32 (group A, filed): Dashboard, Inbox (list, detail, phone), Activity, Memory, Search, History & undo,
+Command palette, Projects, Transcript rendering — 1280/390, light/dark.
+
+Run 01M8TB1F (tree `b43be973` + merge of 01M8TA32; `shoot.mjs` over a seeded master and an empty master, 150 seeded
+screens × light/dark × 1280/390 plus 75 empty-master screens × 4, 27 screens at 1920 dark; six reviewer passes with
+their own Playwright scripts for drawers, dialogs, menus and edge data on throwaway copies of the seed):
+
+| Group | Screens | State |
+|---|---|---|
+| B | Board Kanban / Lanes / List (shop, sync-music, long Cyrillic name, workshop), task drawer, New task, filters, Board popover, Milestones (+ `?m=`), New milestone | reviewed; VM-395..397 filed, 4 items pending |
+| C | Runs list (4 projects), every run kind × status × tab, Stop / Take over / Limits / Kill dialogs, Run now menu, artifacts compare | reviewed; VM-389..394 filed |
+| D | Project and Global controller, Chats, Workshop home/chat, Workbench Files/Browser/Terminal, Runbooks, Containers, Repos | see pending/ |
+| E | Project Settings (General, MCP, Skills, Prompts, Packages, Registry, Secrets, Danger zone), Automations + Schedules + Environments | see pending/ |
+| F | Nodes, node page (6 tabs), Accounts (+ logins), Jobs, Usage (3 views), 1920 | see pending/ |
+| G | Global Settings (18 sections incl. Registry, Diagnostics, Updates, All keys), More, Not found, empty first-run states, 1920 | see pending/ |
+| Lead | Login (wrong password, light/dark, 1280/390): fine; 1920 px pass of the main screens | VM-386 filed |
 
 ## Not covered
 
-To be filled in at the end of the run.
+- Live updates over time (WS events fading in, reorder under the cursor), PWA install/push (M6 owner acceptance),
+  real terminals/browser panes with a running workspace (the seed has no live container), the setup wizard on a
+  fresh install (only reachable before the owner password is set), drag and drop on the board, provisioning session
+  pages with a real probe.
+- 1440 px was not shot separately (1280 and 1920 bracket it); 1920 only in dark.
+- Findings of groups D–G and four of group B could not be filed by run 01M8TB1F (run guard, see above): they are in
+  `pending/` for the next run.
