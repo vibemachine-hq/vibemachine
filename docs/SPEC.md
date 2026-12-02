@@ -1906,6 +1906,15 @@ requests are never touched; navigations are network-first with the cached app sh
 then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files
 stale-while-revalidate. "Install app" appears in the sidebar footer / phone More page while the browser offers it;
 Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
+**Self-update after a deploy (task VM-343, always on, no setting):** every web build has a build id (compiled into the
+bundle, written to `build-id.json` and stamped into `sw.js`, so each build is a new service worker that activates at
+once with skipWaiting + clients.claim and a fresh shell cache). The master names the id of the UI it serves in
+`GET /health` (`web_build`). The page compares it with its own at start, on focus or visibility, after the event stream
+reconnects and every 2 minutes; when they differ it reloads itself on the same URL (main-column scroll restored). It
+never reloads mid-edit — a dialog (or `data-edit-scope` drawer) the owner typed or toggled in, a composer with text or
+attachments, a focused field with typed text, or a save/send/upload in flight: a non-blocking banner "VibeMachine was
+updated — Reload" shows instead and the page reloads by itself once the edit ends. At most one automatic reload per
+build id per tab (sessionStorage); if the id still differs afterwards only the banner stays.
 
 1. **Login** (only outside trusted networks).
 2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.

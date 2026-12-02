@@ -294,7 +294,7 @@ import {
   type TranscriptStore,
 } from './transcripts/index.js';
 import { Scheduler } from './scheduler/service.js';
-import { registerWebUi } from './web.js';
+import { registerWebUi, webBuildReader } from './web.js';
 import { registerFileRoutes } from './api/files.js';
 import { registerVibemMcp } from './api/vibem-mcp.js';
 import { noNodeFits, runResources } from './runs/resources.js';
@@ -3181,11 +3181,17 @@ export async function buildApp({
       }
       if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
       if (db && authService) await registerVibemMcp(api, { ...(env.mcpTools ? { tools: env.mcpTools } : {}) });
-      api.get('/health', async (): Promise<Health> => ({
-        status: 'ok',
-        role: env.role,
-        uptime_s: Math.floor((now() - startedAt) / 1000),
-      }));
+      const webBuild = webBuildReader(webRoot);
+      api.get('/health', async (_request, reply): Promise<Health> => {
+        // Pages poll it for the UI's build id (task VM-343): never from a cache.
+        reply.header('cache-control', 'no-store');
+        return {
+          status: 'ok',
+          role: env.role,
+          uptime_s: Math.floor((now() - startedAt) / 1000),
+          web_build: webBuild(),
+        };
+      });
       const build = loadBuildInfo();
       api.get('/version', async (): Promise<VersionInfo> => ({
         version: build.version,

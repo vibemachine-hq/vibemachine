@@ -3,6 +3,10 @@
   "specs": ["e2e/setup.spec.ts", "e2e/setup-git.spec.ts", "e2e/inline-secrets.spec.ts"],
   "rules": [
     {
+      "paths": ["packages/web/src/lib/update.ts", "packages/web/vite.config.ts", "packages/web/public/sw.js"],
+      "grep": "self-update"
+    },
+    {
       "paths": ["packages/web/src/pages/InboxPage.tsx", "packages/web/src/pages/OwnerCheck.tsx"],
       "grep": "inbox|owner check"
     },

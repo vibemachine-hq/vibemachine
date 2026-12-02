@@ -10,6 +10,11 @@ export const Health = named(
     status: z.enum(['ok', 'degraded']),
     role: z.enum(ROLES),
     uptime_s: z.number().min(0),
+    /**
+     * Build id of the web UI this master serves (`build-id.json` of the web build, task VM-343); null = no built UI.
+     * An open page compares it with its own and reloads itself when they differ.
+     */
+    web_build: z.string().nullable().optional(),
   }),
 );
 export type Health = z.infer<typeof Health>;

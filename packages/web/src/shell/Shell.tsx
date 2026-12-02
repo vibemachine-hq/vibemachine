@@ -36,6 +36,7 @@ import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { promptInstall, useInstallState } from '../lib/pwa.js';
+import { useBuildWatch, type UpdateState } from '../lib/update.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner } from '../ui/scheduler.js';
@@ -120,6 +121,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const inbox = useOpenInboxCount();
   const live = useLiveState();
   const title = titleOf(pathname);
+  // A deploy since this page loaded (task VM-343): reload by itself, or the banner while the owner is mid-edit.
+  const update = useBuildWatch(useQueryClient(), live);
 
   const [pageTitle, setPageTitle] = useState<string | null>(null);
   useEffect(() => {
@@ -143,6 +146,7 @@ export function Shell({ children }: { children: ReactNode }) {
           live={live}
         />
         {live === 'reconnecting' && <ReconnectBanner />}
+        {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
         <DangerBanner />
         {/* Task 530: where runs would start — the Dashboard and project pages. */}
         {pathname === '/' || pathname.startsWith('/projects/') ? <SchedulerBanner /> : null}
@@ -534,6 +538,35 @@ export function ReconnectBanner() {
         <strong className="font-semibold">Reconnecting to the master…</strong>{' '}
         <span className="text-tx2">Live updates pause meanwhile; nothing is lost.</span>
       </span>
+    </div>
+  );
+}
+
+/** A newer build is deployed (task VM-343): non-blocking, the page reloads by itself once the edit ends (`held`). */
+export function UpdateBanner({ state, onReload }: { state: Exclude<UpdateState, 'current'>; onReload: () => void }) {
+  return (
+    <div
+      role="status"
+      data-testid="update-banner"
+      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-bd px-6 py-2 text-tx max-md:px-3"
+      style={{ background: 'color-mix(in srgb, var(--ac) 12%, transparent)' }}
+    >
+      <RefreshCw size={14} className="shrink-0 text-ac" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <strong className="font-semibold">VibeMachine was updated</strong>{' '}
+        <span className="text-tx2">
+          {state === 'held'
+            ? '— the page reloads by itself when you finish this edit.'
+            : '— reload to use the new version.'}
+        </span>
+      </span>
+      <button
+        type="button"
+        onClick={onReload}
+        className="inline-flex h-7 shrink-0 items-center rounded-md bg-ac px-2.5 text-[12px] font-medium text-ac-tx hover:bg-ac2 max-md:h-9"
+      >
+        Reload
+      </button>
     </div>
   );
 }

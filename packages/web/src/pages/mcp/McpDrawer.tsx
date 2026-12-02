@@ -149,6 +149,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
 
   return (
     <aside
+      data-edit-scope
       aria-label={creating ? 'Add MCP server' : `MCP server ${server.name}`}
       className="fixed inset-y-0 right-0 z-40 flex w-[420px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
     >

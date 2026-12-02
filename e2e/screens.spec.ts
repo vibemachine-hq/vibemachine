@@ -6452,3 +6452,150 @@ test('board: tasks waiting for the owner sit below a "Waiting for you" divider i
   await waiting.getByTestId('owner-wait-note').first().click();
   await expect(page).toHaveURL(new RegExp(`/inbox\\?item=${item(3)}`));
 });
+
+/** Serves `/api/v1/health` with `web_build` from `id()` (a fake deploy, VM-343); the rest stays real. */
+async function fakeBuild(page: Page, id: () => string): Promise<void> {
+  await page.route(/\/api\/v1\/health(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const health = (await response.json()) as Record<string, unknown>;
+    return route.fulfill({ response, json: { ...health, web_build: id() } });
+  });
+}
+
+/** Counts the page's full loads (a self-reload is one more). */
+function countLoads(page: Page): { n: number } {
+  const loads = { n: 0 };
+  page.on('load', () => loads.n++);
+  return loads;
+}
+
+const askForUpdate = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+test('self-update: an idle page reloads once on a new build, keeps route and scroll, no reload loop (VM-343)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const real = (await api<{ web_build: string | null }>(page, '/health')).web_build;
+  expect(real, 'the built UI names its build id').toMatch(/^[A-Za-z0-9._-]+$/);
+  // Every build ships its own service worker (the id is stamped into sw.js).
+  expect(await (await page.request.get(`${base()}/sw.js`)).text()).toContain(`vibem-shell-\${BUILD}`);
+  expect(await (await page.request.get(`${base()}/sw.js`)).text()).toContain(`const BUILD = '${real}'`);
+  let served = real!;
+  await fakeBuild(page, () => served);
+  const loads = countLoads(page);
+  const url = `${base()}/activity?q=`;
+  await page.goto(url);
+  await settle(page);
+  // The service worker of this build took over at once (skipWaiting + clients.claim) with its own shell cache.
+  if (await page.evaluate(() => window.isSecureContext && 'serviceWorker' in navigator)) {
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10_000 });
+    expect(await page.evaluate(() => caches.keys())).toContain(`vibem-shell-${real}`);
+  }
+  const top = await page.evaluate(() => {
+    const main = document.getElementById('main')!;
+    main.scrollTop = Math.min(300, main.scrollHeight - main.clientHeight);
+    return main.scrollTop;
+  });
+  expect(loads.n).toBe(1);
+  // A deploy: the master now serves another build. The next check reloads the page by itself.
+  served = 'fake-build-2';
+  await Promise.all([page.waitForEvent('load'), askForUpdate(page)]);
+  await settle(page);
+  expect(page.url()).toBe(url);
+  await expect.poll(() => page.evaluate(() => document.getElementById('main')!.scrollTop)).toBeGreaterThan(top - 3);
+  // Still the old bundle after the reload (a cache in between): only the banner, no second reload.
+  const banner = page.getByTestId('update-banner');
+  await expect(banner).toContainText('VibeMachine was updated');
+  await expect(banner.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await askForUpdate(page);
+  await page.waitForTimeout(1500);
+  expect(loads.n).toBe(2);
+  await check(page, w, info, 'update-banner-stuck');
+  await page.unroute(/\/api\/v1\/health(\?.*)?$/);
+});
+
+test('self-update: mid-edit (dialog, composer) the banner shows and the page reloads once the edit ends (VM-343)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const real = (await api<{ web_build: string | null }>(page, '/health')).web_build!;
+  let served = real;
+  await fakeBuild(page, () => served);
+  const loads = countLoads(page);
+  const banner = page.getByTestId('update-banner');
+
+  // 1. An unsaved dialog: ticked a checkbox in the node's Allowed modes dialog.
+  const id = (await api<{ items: Item[] }>(page, '/nodes')).items[0]!.id;
+  await page.goto(`${base()}/nodes/${id}/settings`);
+  await settle(page);
+  await page
+    .getByTestId('node-settings')
+    .locator('[data-key="runtime.allowed_modes"]')
+    .getByRole('button', { name: 'Edit Allowed modes' })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+  served = 'fake-build-dialog';
+  await askForUpdate(page);
+  await expect(banner).toContainText('VibeMachine was updated');
+  await expect(banner).toContainText('reloads by itself when you finish this edit');
+  await page.waitForTimeout(2500);
+  expect(loads.n).toBe(1);
+  await expect(dialog).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'update-banner-held-viewport.png') });
+  await check(page, w, info, 'update-banner-held');
+  // Cancel ends the edit: the page reloads by itself, on the same route.
+  await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', { name: 'Cancel' }).click()]);
+  await settle(page);
+  expect(new URL(page.url()).pathname).toBe(`/nodes/${id}/settings`);
+  expect(loads.n).toBe(2);
+
+  // 2. A typed composer message: held until the text is sent or cleared.
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const before = loads.n;
+  const text = page.getByRole('textbox', { name: /message/i }).last();
+  await text.fill('half-typed message');
+  await text.blur();
+  served = 'fake-build-composer';
+  await askForUpdate(page);
+  await expect(banner).toContainText('reloads by itself when you finish this edit');
+  await page.waitForTimeout(2500);
+  expect(loads.n).toBe(before);
+  await Promise.all([page.waitForEvent('load'), text.fill('')]);
+  await settle(page);
+  expect(new URL(page.url()).pathname).toBe('/controller');
+
+  // 3. A save, send or upload in flight (a held mutation): no reload until it finished.
+  await page.goto(`${base()}/nodes/${id}/settings`);
+  await settle(page);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route(new RegExp(`/api/v1/nodes/${id}$`), async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    await gate;
+    return route.abort();
+  });
+  await page
+    .getByTestId('node-settings')
+    .locator('[data-key="runtime.allowed_modes"]')
+    .getByRole('button', { name: 'Edit Allowed modes' })
+    .click();
+  await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const held = loads.n;
+  served = 'fake-build-upload';
+  await askForUpdate(page);
+  await expect(banner).toContainText('reloads by itself when you finish this edit');
+  await page.waitForTimeout(2000);
+  expect(loads.n).toBe(held);
+  release();
+  await page.unroute(new RegExp(`/api/v1/nodes/${id}$`));
+  // The failed save keeps the dialog open: still mid-edit until it is closed.
+  await Promise.all([
+    page.waitForEvent('load'),
+    dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: 5_000 }),
+  ]);
+  expect(w.problems.filter((p) => !p.includes('/api/v1/nodes/'))).toEqual([]);
+  await page.unroute(/\/api\/v1\/health(\?.*)?$/);
+});

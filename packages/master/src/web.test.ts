@@ -1,10 +1,10 @@
 // Web UI serving (task 60): files, SPA fallback, cache headers, no traversal, API paths untouched.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { findWebRoot, registerWebUi } from './web.js';
+import { findWebRoot, registerWebUi, webBuildReader } from './web.js';
 
 let dir: string;
 let app: FastifyInstance;
@@ -50,6 +50,22 @@ describe('web UI serving (task 60)', () => {
     const unknown = await app.inject({ url: '/api/v1/nope' });
     expect(unknown.statusCode).toBe(404);
     expect(unknown.headers['content-type']).toMatch(/json/);
+  });
+
+  it('webBuildReader: the build id of build-id.json, re-read when the file changes, null when absent or bad (VM-343)', () => {
+    const read = webBuildReader(dir);
+    expect(read()).toBeNull();
+    const file = join(dir, 'build-id.json');
+    writeFileSync(file, JSON.stringify({ id: 'abc123-mx1' }));
+    utimesSync(file, 1000, 1000);
+    expect(read()).toBe('abc123-mx1');
+    writeFileSync(file, JSON.stringify({ id: 'def456-mx2' }));
+    utimesSync(file, 2000, 2000);
+    expect(read()).toBe('def456-mx2');
+    writeFileSync(file, JSON.stringify({ id: '<script>' }));
+    utimesSync(file, 3000, 3000);
+    expect(read()).toBeNull();
+    expect(webBuildReader(null)()).toBeNull();
   });
 
   it('findWebRoot: VIBEM_WEB_DIR first, null without an index.html', () => {
