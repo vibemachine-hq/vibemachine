@@ -107,7 +107,7 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
     const url = URL.createObjectURL(new Blob([nodeLogText(lines)], { type: 'text/plain' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${n.name}-node-${new Date().toISOString().slice(0, 19).replace(/:/g, '')}.log`;
+    a.download = `${n.name}-node-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '').replace('T', '-')}.log`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };

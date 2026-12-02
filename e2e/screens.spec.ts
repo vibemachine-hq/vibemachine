@@ -4359,7 +4359,7 @@ test('node logs: the last lines a disconnected node sent, level filter, download
     page.waitForEvent('download'),
     page.getByRole('button', { name: 'Download the shown lines' }).click(),
   ]);
-  expect(download.suggestedFilename()).toMatch(new RegExp(`^${node.name}-node-\\d{8}T\\d{6}\\.log$`));
+  expect(download.suggestedFilename()).toMatch(new RegExp(`^${node.name}-node-\\d{8}-\\d{6}\\.log$`));
   const text = readFileSync(await download.path(), 'utf8')
     .split('\n')
     .filter(Boolean);
