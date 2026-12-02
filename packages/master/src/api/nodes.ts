@@ -187,7 +187,7 @@ export function registerNodeRoutes(
     nodes.patch(params.id, body, ifMatch, actorOf(principal)),
   );
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
-  registerRoute(api, routes.deleteNode, deps, ({ params, principal }) => {
+  registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {
     const node = nodes.load(params.id);
     const active = deps.repos.runs
       .list({ node_id: node.id })
@@ -203,7 +203,7 @@ export function registerNodeRoutes(
         { reason: 'node_busy', runs: active.map((r) => r.id) },
       );
     }
-    return nodes.remove(node.id, actorOf(principal));
+    return nodes.remove(node.id, actorOf(principal), { wipe: query.wipe === true });
   });
   registerRoute(api, routes.addNodeMount, deps, ({ params, body, principal }) =>
     nodes.addMount(params.id, body, actorOf(principal)),

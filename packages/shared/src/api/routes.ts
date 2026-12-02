@@ -163,7 +163,7 @@ import {
   ToolCatalogNameParams,
 } from '../schemas/node.js';
 import { Device, DevicePatch } from '../schemas/device.js';
-import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate } from '../schemas/node-protocol.js';
+import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate, NodeRemoveResult } from '../schemas/node-protocol.js';
 import {
   ContainerLogsQuery,
   DockerActionResult,
@@ -3233,12 +3233,24 @@ export const routes = defineRoutes({
     method: 'DELETE',
     path: '/nodes/:id',
     summary:
-      'Remove a joined node (task VM-274): its token is revoked and its record deleted; the machine keeps its data',
+      'Remove a joined node (task VM-274): its token is revoked and its record deleted; the machine keeps its data, ' +
+      'unless `wipe` (task VM-275): the node then stops its runs, deletes its data dir and removes its own container',
     tags: ['nodes'],
     scopes: [O, CG],
     destructive: true,
     params: NodeParams,
-    response: z.object({ id: z.string(), name: z.string(), removed: z.literal(true) }),
+    query: z.object({ wipe: QueryFlag.optional() }),
+    response: z.object({
+      id: z.string(),
+      name: z.string(),
+      removed: z.literal(true),
+      /** The node accepted the wipe (task VM-275); false = its data stays (not asked, offline, older or built in). */
+      wiped: z.boolean(),
+      /** What the node is wiping, when it does. */
+      wipe: NodeRemoveResult.optional(),
+      /** What stays and why (`pi-1 is offline: its data stays on the machine`, a native service unit to disable). */
+      notes: z.array(z.string()),
+    }),
   },
   removeNodeMount: {
     method: 'DELETE',

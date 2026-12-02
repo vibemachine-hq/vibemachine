@@ -943,26 +943,39 @@ function NodeFacts({ node: n }: { node: Node }) {
 
 /**
  * "Remove node…" (task VM-274): confirmed by typing the node's name. The master revokes its token and deletes the
- * record; the machine keeps its data and the node process until the owner stops it there (wipe: VM-275).
+ * record. Keep data (default): the machine keeps its data and the node process until the owner stops it there. Wipe
+ * (task VM-275): an online node kills its runs, deletes its data dir, config and own container; what stays (an offline
+ * or older node keeps everything) is shown before the dialog closes.
  */
 function RemoveNode({ node: n }: { node: Node }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
+  const [mode, setMode] = useState<'keep' | 'wipe'>('keep');
   const remove = useMutation({
-    mutationFn: () => api.ops.deleteNode({ params: { id: n.id } }),
-    onSuccess: () => {
-      setOpen(false);
+    mutationFn: () =>
+      api.ops.deleteNode({ params: { id: n.id }, ...(mode === 'wipe' ? { query: { wipe: true } } : {}) }),
+    onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['nodes'] });
-      void navigate('/nodes');
+      // Notes (what stays on the machine) are shown first; otherwise straight back to the list.
+      if (res.notes.length === 0) {
+        setOpen(false);
+        void navigate('/nodes');
+      }
     },
   });
   const close = () => {
+    if (remove.data) {
+      void navigate('/nodes');
+      return;
+    }
     setOpen(false);
     setTyped('');
+    setMode('keep');
     remove.reset();
   };
+  const done = remove.data;
   return (
     <>
       <Button kind="danger" onClick={() => setOpen(true)}>
@@ -970,45 +983,88 @@ function RemoveNode({ node: n }: { node: Node }) {
       </Button>
       {open ? (
         <Dialog
-          title={`Remove ${n.name}?`}
+          title={done ? `${n.name} removed` : `Remove ${n.name}?`}
           onClose={close}
           actions={
-            <>
-              <Button onClick={close}>Cancel</Button>
-              <Button
-                kind="danger"
-                disabled={remove.isPending || typed.trim() !== n.name}
-                onClick={() => remove.mutate()}
-              >
-                Remove node
+            done ? (
+              <Button kind="primary" onClick={close}>
+                Done
               </Button>
-            </>
+            ) : (
+              <>
+                <Button onClick={close}>Cancel</Button>
+                <Button
+                  kind="danger"
+                  disabled={remove.isPending || typed.trim() !== n.name}
+                  onClick={() => remove.mutate()}
+                >
+                  {mode === 'wipe' ? 'Remove and wipe' : 'Remove node'}
+                </Button>
+              </>
+            )
           }
         >
-          <div className="flex flex-col gap-2">
-            <p>
-              Its token is revoked and it leaves the cluster. Runs keep their history; its devices, mounts and settings
-              go. A node with active runs is refused while it is online — drain it first.
-            </p>
-            <p>
-              The machine keeps its data and the node process: stop it there (for example{' '}
-              <span className="break-all font-mono text-[12px]">docker compose -p vibem-node down</span>). Joining again
-              creates a new node.
-            </p>
-            <label className="flex flex-col gap-1">
-              <span>
-                Type <b className="break-all font-mono">{n.name}</b> to confirm
-              </span>
-              <input
-                value={typed}
-                onChange={(e) => setTyped(e.target.value)}
-                aria-label="Node name to confirm"
-                autoComplete="off"
-                className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"
-              />
-            </label>
-            {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
-          </div>
+          {done ? (
+            <div className="flex flex-col gap-2" data-testid="node-removed">
+              <p>
+                {done.wiped
+                  ? `The machine is wiping ${done.wipe?.data_dir ?? 'its node data'}${done.wipe?.container ? ` and removing container ${done.wipe.container}` : ''}.`
+                  : 'Its data stays on the machine.'}
+              </p>
+              <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] text-tx2" aria-label="What stays">
+                {done.notes.map((note) => (
+                  <li key={note} className="break-words">
+                    {note}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              <p>
+                Its token is revoked and it leaves the cluster. Runs keep their history; its devices, mounts and
+                settings go. A node with active runs is refused while it is online — drain it first.
+              </p>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[12px] text-tx2">On the machine</span>
+                <div>
+                  <Segmented
+                    label="On the machine"
+                    value={mode}
+                    options={['keep', 'wipe'] as const}
+                    labels={{ keep: 'Keep data', wipe: 'Wipe the machine' }}
+                    onChange={setMode}
+                  />
+                </div>
+              </div>
+              {mode === 'keep' ? (
+                <p>
+                  The machine keeps its data and the node process: stop it there (for example{' '}
+                  <span className="break-all font-mono text-[12px]">docker compose -p vibem-node down</span>). Joining
+                  again creates a new node.
+                </p>
+              ) : (
+                <p className="text-red">
+                  The node kills its runs and deletes everything it keeps on the machine — workspaces with unpushed
+                  work, logins, caches, tools, its config — then removes its own container and its vibem- volumes. An
+                  offline or older node keeps its data. Docker images stay.
+                </p>
+              )}
+              <label className="flex flex-col gap-1">
+                <span>
+                  Type <b className="break-all font-mono">{n.name}</b> to confirm
+                </span>
+                <input
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                  aria-label="Node name to confirm"
+                  autoComplete="off"
+                  className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"
+                />
+              </label>
+              {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
+            </div>
+          )}
         </Dialog>
       ) : null}
     </>

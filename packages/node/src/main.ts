@@ -32,6 +32,8 @@ import { nodeHello } from './hello.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
+import { publicPlan, SelfRemover, type SelfRemovePlan } from './self-remove.js';
+import type { RunExecutor } from './runs.js';
 import type { PushTransport } from '@vibem/shared/webpush';
 
 export interface NodeMainIO {
@@ -275,6 +277,18 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     // Node deploy targets (task VM-231): the hello advertises their names.
     const targets = await caps.deployTargets.load().catch(() => undefined);
     if (targets?.targets.size) log(`deploy targets: ${caps.deployTargets.names().join(', ')}`);
+    // Removal with a wipe (task VM-275): the plan answers the master; the teardown starts after the answer went out.
+    const remover = new SelfRemover({
+      dataDir: dataDir.root,
+      extraPaths: [configPath, nodeSpoolDir(io.env)],
+      selfContainer: containerised ? hostname() : null,
+      docker: new DockerEngine(),
+      dockerSocket: (io.env.DOCKER_HOST ?? '').replace(/^unix:\/\//, '') || '/var/run/docker.sock',
+      log,
+    });
+    let removal: { plan: SelfRemovePlan; wipe: boolean } | null = null;
+    let removed: () => void = () => undefined;
+    const removeRequested = new Promise<void>((resolve) => (removed = resolve));
     const agent = new NodeAgent({
       master: cfg.master,
       token: cfg.token,
@@ -291,6 +305,15 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
       ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
+      removeSelf: async ({ wipe }) => {
+        if (removal) return publicPlan(removal.plan);
+        const plan = await remover.plan(wipe);
+        removal = { plan, wipe };
+        log(`node removed by the master${wipe ? ' with a wipe' : ''}: stopping in a moment`);
+        // The answer goes out when this resolves; the master then closes the channel. Start a little later.
+        setTimeout(removed, REMOVE_GRACE_MS);
+        return publicPlan(plan);
+      },
       log: (msg) => {
         if (/^(disconnected|connect failed|master refused)/.test(msg)) watchdog.noteReason(msg);
         log(msg);
@@ -318,9 +341,16 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       }, 500);
     });
     try {
-      await Promise.race([io.stopSignal ?? new Promise<void>(() => undefined), incompatible]);
+      await Promise.race([io.stopSignal ?? new Promise<void>(() => undefined), incompatible, removeRequested]);
     } finally {
       clearInterval(check);
+    }
+    if (removal) {
+      const { plan, wipe } = removal as { plan: SelfRemovePlan; wipe: boolean };
+      agent.stop();
+      watchdog.stop();
+      await removeNode(caps.runs, remover, plan, wipe, log);
+      return 0;
     }
     const code = agent.state === 'incompatible' ? 1 : 0;
     agent.stop();
@@ -356,4 +386,31 @@ async function spoolUnwritable(env: Readonly<Record<string, string | undefined>>
       'directory (the node container uses -e HOME=/data) or VIBEM_NODE_SPOOL_DIR'
     );
   }
+}
+
+/** Time between answering `node.remove` and starting the teardown (the master stores the answer and hangs up). */
+const REMOVE_GRACE_MS = 1500;
+
+/**
+ * The teardown of a removed node (task VM-275): its runs are killed and their containers reaped, the data dir, config
+ * and spool deleted (with a wipe), then its own container removed — which ends this process when it is in one.
+ */
+export async function removeNode(
+  runs: Pick<RunExecutor, 'activeRuns' | 'stop' | 'reapOrphans' | 'drain'>,
+  remover: Pick<SelfRemover, 'wipe' | 'removeContainer'>,
+  plan: SelfRemovePlan,
+  wipe: boolean,
+  log: (msg: string) => void,
+): Promise<void> {
+  const active = runs.activeRuns();
+  if (active.length) log(`node removal: stopping ${active.length} run(s)`);
+  await Promise.all(active.map((id) => runs.stop(id, 'the node was removed', true).catch(() => false)));
+  await runs.reapOrphans().catch((err: Error) => log(`node removal: reaping run containers failed: ${err.message}`));
+  await runs.drain();
+  if (wipe) {
+    const errors = await remover.wipe();
+    log(`node removal: data ${errors.length ? `wiped with ${errors.length} error(s)` : 'wiped'} (${plan.data_dir})`);
+  }
+  await remover.removeContainer(plan);
+  log('node removal: done; the node exits');
 }

@@ -3913,6 +3913,60 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+test('node detail: Remove node… — Wipe the machine, then what stays (VM-275)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // The seeded node stays: the master's answer is stubbed (the CLI e2e and master tests remove for real).
+  const asked: string[] = [];
+  await page.route(new RegExp(`/api/v1/nodes/${node.id}(\\?.*)?$`), async (r) => {
+    if (r.request().method() !== 'DELETE') return r.fallback();
+    asked.push(new URL(r.request().url()).search);
+    await r.fulfill({
+      status: 200,
+      json: {
+        id: node.id,
+        name: node.name,
+        removed: true,
+        wiped: true,
+        wipe: {
+          container: 'vibem-node',
+          volumes: ['vibem-node-data'],
+          data_dir: '/var/lib/vibemachine/node',
+          notes: [],
+        },
+        notes: [
+          'its compose project vibem-node stays defined (docker compose -p vibem-node down there tidies it)',
+          'Docker images stay on the machine (docker image prune -a there frees them)',
+        ],
+      },
+    });
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Remove node…' }).click();
+  const dialog = page.getByRole('dialog');
+  const choice = dialog.getByRole('radiogroup', { name: 'On the machine' });
+  await expect(choice.getByRole('radio', { name: 'Keep data' })).toHaveAttribute('aria-checked', 'true');
+  await choice.getByRole('radio', { name: 'Wipe the machine' }).click();
+  await expect(dialog).toContainText('deletes everything it keeps on the machine');
+  await expect(dialog).not.toContainText('The machine keeps its data');
+  const confirm = dialog.getByRole('button', { name: 'Remove and wipe' });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel('Node name to confirm').fill(node.name);
+  await check(page, w, info, 'node-remove-wipe');
+  await confirm.click();
+  await expect(dialog.getByTestId('node-removed')).toContainText(
+    'The machine is wiping /var/lib/vibemachine/node and removing container vibem-node.',
+  );
+  await expect(dialog.getByRole('list', { name: 'What stays' }).getByRole('listitem')).toHaveCount(2);
+  expect(asked).toEqual(['?wipe=true']);
+  await check(page, w, info, 'node-remove-wiped');
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(page).toHaveURL(/\/nodes$/);
+  expect(w.problems).toEqual([]);
+});
+
 test('add node: an agent that cannot start keeps the dialog with the reason, retry and Start anyway (VM-179)', async ({
   page,
 }, info) => {

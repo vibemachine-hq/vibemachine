@@ -79,5 +79,7 @@ every entry of `VIBEM_PUBLIC_HOSTS` (IP literals as IP addresses, names as DNS n
 - `vibem node show <name>` — state, heartbeat, runtimes, resources; `docker compose -p vibem-node logs -f node` on the
   node for its log.
 - Stopping a node: `docker compose -p vibem-node --profile node down` on the node (add `-v` to forget its node token;
-  it then needs a new join). Cordon, drain and removing a node from the master are task 96; until then a stopped node
-  shows as unreachable and placement skips it.
+  it then needs a new join). A stopped node shows as unreachable and placement skips it.
+- Removing a node: `vibem node rm <name> --confirm-name <name>` (or "Remove node…" on its page) keeps its data on the
+  machine; add `--wipe` (or choose "Wipe the machine") and an online node deletes its data dir, config and container
+  itself (tasks VM-274/VM-275).

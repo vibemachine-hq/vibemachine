@@ -59,6 +59,7 @@ import type {
   NodeRegistryTestResult,
   NodeSessionsPruneMessage,
   NodeSessionsPruneResult,
+  NodeRemoveResult,
   RunMonitorSnapshot,
 } from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
@@ -179,6 +180,12 @@ export interface NodeAgentOptions {
    * absent = the node does nothing about it.
    */
   trustRegistry?: (host: string) => Promise<void>;
+  /**
+   * `node.remove` (protocol 33, task VM-275): the owner removed this node and wipes the machine. Resolves with the plan
+   * (answered to the master first) and starts the teardown itself only afterwards. Only the `vibem-node` daemon sets
+   * it — never the master's in-process node.
+   */
+  removeSelf?: (input: { wipe: boolean }) => Promise<NodeRemoveResult>;
   /** `project.purge` (protocol 20, task 452): removes a purged project's data on this node. */
   purgeProject?: (input: PurgeInput) => Promise<PurgeResult>;
   /** `sessions.prune` (protocol 31, task VM-7): deletes provider session files of runs past transcript retention. */
@@ -683,6 +690,12 @@ export class NodeAgent {
       const purge = this.opts.purgeProject;
       const input = { project_id: msg.project_id, slug: msg.slug };
       void this.command(ws, msg.request_id, purge && (() => purge(input)), 'this node cannot purge projects');
+      return;
+    }
+    if (msg.type === 'node.remove') {
+      const remove = this.opts.removeSelf;
+      const input = { wipe: msg.wipe };
+      void this.command(ws, msg.request_id, remove && (() => remove(input)), 'this node cannot remove itself');
       return;
     }
     if (msg.type === 'sessions.prune') {

@@ -13,7 +13,7 @@ import {
 } from '@vibem/shared';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeUpdateMonitor } from './updates.js';
-import { MasterToNodeMessage as MasterToNodeMessageSchema } from '@vibem/shared';
+import { MasterToNodeMessage as MasterToNodeMessageSchema, NodeRemoveResult } from '@vibem/shared';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
@@ -184,6 +184,10 @@ interface Connection {
   deployTargetsRefused: { name: string; reason: string }[];
 }
 
+/** First protocol with `node.remove` (wipe the machine on removal, task VM-275). */
+export const NODE_REMOVE_PROTOCOL = 33;
+/** The node acknowledges a removal before it starts deleting. */
+const NODE_REMOVE_TIMEOUT_MS = 30_000;
 /** First protocol with `docker.action` (task 233). */
 export const DOCKER_ACTIONS_PROTOCOL = 4;
 /** First protocol with session secrets and `accounts.wipe` (task 214). */
@@ -1649,9 +1653,51 @@ export class NodeService {
    * Removes a joined node (task VM-274): its node tokens are revoked and its record deleted (runs keep their history
    * with no node; devices, mounts and settings go with it), its channel is closed. The machine keeps its data and the
    * node process, which can no longer connect; joining again creates a new node. Audited as `node.removed`.
+   *
+   * `wipe` (task VM-275): first the connected node is told (`node.remove`) and acknowledges what it will delete — its
+   * runs, data dir and own container — and does so once the channel closes. An offline, older or built-in node cannot:
+   * it is removed anyway with its data kept, and the result's `notes` say why. A node that does not answer in time keeps
+   * its record (504), so the owner can try again or remove it keeping its data.
    */
-  remove(ref: string, actor = 'owner'): { id: string; name: string; removed: true } {
+  async remove(
+    ref: string,
+    actor = 'owner',
+    opts: { wipe?: boolean } = {},
+  ): Promise<{
+    id: string;
+    name: string;
+    removed: true;
+    wiped: boolean;
+    wipe?: NodeRemoveResult;
+    notes: string[];
+  }> {
     const node = this.load(ref);
+    const notes: string[] = [];
+    let wipe: NodeRemoveResult | undefined;
+    if (opts.wipe) {
+      const proto = this.protocolOf(node.id);
+      if (proto === null) {
+        notes.push(`${node.name} is offline: its data stays on the machine (remove it there)`);
+      } else if (proto < NODE_REMOVE_PROTOCOL) {
+        notes.push(`${node.name} speaks protocol ${proto} and cannot wipe itself: its data stays on the machine`);
+      } else {
+        const res = await this.request<NodeCommandResultMessage>(
+          node.id,
+          NODE_REMOVE_PROTOCOL,
+          'node removal',
+          NODE_REMOVE_TIMEOUT_MS,
+          (request_id) => ({ type: 'node.remove', request_id, wipe: true }),
+        );
+        const parsed = res.ok ? NodeRemoveResult.safeParse(res.result ?? {}) : null;
+        if (parsed?.success) {
+          wipe = parsed.data;
+          notes.push(...wipe.notes);
+        } else {
+          const why = res.ok ? 'it gave no plan' : (res.error?.message ?? 'refused');
+          notes.push(`${node.name} cannot wipe itself (${why}): its data stays on the machine`);
+        }
+      }
+    }
     this.opts.db.transaction(() => {
       for (const t of this.repos.apiTokens.list({ scope: `node:${node.id}` })) this.repos.apiTokens.delete(t.id);
       this.repos.nodes.delete(node.id);
@@ -1665,10 +1711,18 @@ export class NodeService {
       type: 'node.removed',
       actor,
       node_id: node.id,
-      summary: `node ${node.name} removed (its data stays on the machine)`,
-      data: { node_id: node.id, name: node.name, wiped: false },
+      summary: wipe
+        ? `node ${node.name} removed; the machine wipes its node data and container`
+        : `node ${node.name} removed (its data stays on the machine)`,
+      data: {
+        node_id: node.id,
+        name: node.name,
+        wiped: !!wipe,
+        ...(wipe ? { container: wipe.container, volumes: wipe.volumes, data_dir: wipe.data_dir } : {}),
+        ...(notes.length ? { notes } : {}),
+      },
     });
-    return { id: node.id, name: node.name, removed: true };
+    return { id: node.id, name: node.name, removed: true, wiped: !!wipe, ...(wipe ? { wipe } : {}), notes };
   }
 
   /** Attaches the WS of an authenticated node (`node:<id>` token). */

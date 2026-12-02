@@ -63,13 +63,7 @@ describe('mount sources on the node channel (task VM-226)', () => {
       { source: '/mnt/usb', present: false, problem: 'source /mnt/usb is missing on this node' },
     ]);
 
-    // A protocol-31 node would reject the unknown message: it gets none.
-    const old = mdb.repos.nodes.create({ name: 'old', arch: 'arm64' });
-    svc.addMount(old.id, { source: '/srv/x', target: '/x' });
-    const s31 = new FakeSocket();
-    svc.attach(old.id, s31);
-    s31.emit({ type: 'hello', proto: 31, vibem_version: '0.4.0', arch: 'arm64' });
-    expect(s31.sent.map((m) => m.type)).toContain('welcome');
-    expect(s31.watches()).toEqual([]);
+    // Protocol 31 nodes (no `mounts.watch`) are no longer accepted since protocol 33 (task VM-275): every connected
+    // node speaks it.
   });
 });

@@ -1,6 +1,6 @@
 // CLI node commands (task 30): join token, a node that joins and heartbeats, visible in `vibem node ls|show`.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
+import { NodeAgent, joinMaster, nodeHello, type NodeAgentOptions } from '../../node/src/index.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -324,6 +324,88 @@ describe('vibem node rm (task VM-274)', () => {
     } finally {
       agent.stop();
     }
+  });
+});
+
+describe('vibem node rm --wipe (task VM-275)', () => {
+  const until = async (ok: () => boolean) => {
+    const end = Date.now() + 8000;
+    while (!ok() && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+    expect(ok()).toBe(true);
+  };
+  async function joinAgent(name: string, removeSelf?: NodeAgentOptions['removeSelf']) {
+    const tok = await vibem(['node', 'token', 'create', '--name', name]);
+    const joined = await joinMaster({ master: m.url, joinToken: tok.out[1] as string, name, hello: nodeHello() });
+    const agent = new NodeAgent({
+      master: m.url,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      initialBackoffMs: 20,
+      ...(removeSelf ? { removeSelf } : {}),
+    });
+    agent.start();
+    await until(() => agent.state === 'connected');
+    return { agent, id: joined.node.id };
+  }
+
+  it('the node answers its plan first, then the master removes it; audited wiped: true', async () => {
+    const asked: { wipe: boolean }[] = [];
+    const { agent, id } = await joinAgent('box-wipe', (input) => {
+      asked.push(input);
+      return Promise.resolve({
+        container: 'vibem-node',
+        volumes: ['vibem-node-data'],
+        data_dir: '/var/lib/vibemachine/node',
+        notes: ['Docker images stay on the machine'],
+      });
+    });
+    try {
+      const dry = await vibem(['node', 'rm', 'box-wipe', '--wipe']);
+      expect(dry.out.join('\n')).toContain('with --wipe the node (when online) kills its runs');
+      expect(dry.out.at(-1)).toBe('to remove it: vibem node rm box-wipe --confirm-name box-wipe --wipe');
+      expect(asked).toEqual([]);
+      const rm = await vibem(['node', 'rm', 'box-wipe', '--confirm-name', 'box-wipe', '--wipe']);
+      expect(rm.code, rm.err.join('\n')).toBe(0);
+      expect(asked).toEqual([{ wipe: true }]);
+      expect(rm.out).toEqual([
+        'node box-wipe removed; the machine wipes /var/lib/vibemachine/node and container vibem-node',
+        '  note: Docker images stay on the machine',
+      ]);
+      expect(m.db.repos.nodes.get(id)).toBeUndefined();
+      const audit = m.db.repos.events.list({ type: 'node.removed' } as never) as unknown as {
+        data: Record<string, unknown>;
+      }[];
+      expect(audit.map((e) => e.data).find((d) => d.name === 'box-wipe')).toMatchObject({
+        wiped: true,
+        container: 'vibem-node',
+        volumes: ['vibem-node-data'],
+      });
+    } finally {
+      agent.stop();
+    }
+  });
+
+  it('a node that cannot wipe itself and an offline node are removed keeping their data, with a note', async () => {
+    const { agent } = await joinAgent('box-plain');
+    try {
+      const rm = await vibem(['node', 'rm', 'box-plain', '--confirm-name', 'box-plain', '--wipe', '--json']);
+      expect(rm.code, rm.err.join('\n')).toBe(0);
+      expect(JSON.parse(rm.out.join('\n'))).toMatchObject({
+        removed: true,
+        wiped: false,
+        notes: ['box-plain cannot wipe itself (this node cannot remove itself): its data stays on the machine'],
+      });
+    } finally {
+      agent.stop();
+    }
+    m.db.repos.nodes.create({ name: 'box-off', arch: 'arm64' } as never);
+    const off = await vibem(['node', 'rm', 'box-off', '--confirm-name', 'box-off', '--wipe']);
+    expect(off.code, off.err.join('\n')).toBe(0);
+    expect(off.out).toEqual([
+      'node box-off removed (its data stays on the machine)',
+      '  note: box-off is offline: its data stays on the machine (remove it there)',
+    ]);
   });
 });
 

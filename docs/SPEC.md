@@ -508,6 +508,15 @@ transcript_ref, session_ref (provider session id, for resume), context_tokens / 
 `id, name, arch, status (ready|cordoned|draining|unreachable), labels {}, taints [], capacity {max_runs,
 min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
+*Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
+"Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. By default
+the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
+online node answers its plan first, then — once the master hung up — kills its runs and reaps their containers, deletes
+its data dir's contents (workspaces, accounts, caches, tools), its config and spool, and removes its own container with
+its `vibem-*` named volumes (a short-lived helper of the node image, Docker socket only, waits for the container to go
+and deletes them; other volumes stay). A native install stops and exits (its service unit stays to disable). An offline,
+older or built-in node is removed keeping its data, and the answer's `notes` say what stays (also a compose project and
+Docker images); the dialog shows them before it closes.
 
 #### 4.7.0 Node settings (task VM-134, owner 2026-11-29)
 Every resource, runtime, scheduling and maintenance knob of a node is one entry of the shared catalog

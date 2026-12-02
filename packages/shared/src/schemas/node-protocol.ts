@@ -360,6 +360,32 @@ export const NodeProjectPurgeMessage = z.object({
 export type NodeProjectPurgeMessage = z.infer<typeof NodeProjectPurgeMessage>;
 
 /**
+ * Master → node (protocol 33, task VM-275): the owner removed this node and asked to wipe the machine. The node answers
+ * `command.result` first (`NodeRemoveResult`), then stops its runs and removes their containers, deletes its data dir,
+ * and removes its own container (its `vibem-*` named volumes with it); a native install stops and exits instead. Only
+ * sent with `wipe: true` (a node removed keeping its data is not told, task VM-274).
+ */
+export const NodeRemoveMessage = z.object({
+  type: z.literal('node.remove'),
+  request_id: z.string().min(1).max(64),
+  wipe: z.boolean(),
+});
+export type NodeRemoveMessage = z.infer<typeof NodeRemoveMessage>;
+
+/** `command.result.result` of `node.remove`: what the node is about to do. */
+export const NodeRemoveResult = z.object({
+  /** Its own container (name), removed last; null = not in a container (native install). */
+  container: z.string().nullable(),
+  /** Named volumes of that container that go with it (`vibem-*` only). */
+  volumes: z.array(z.string()),
+  /** The data dir it deletes. */
+  data_dir: z.string(),
+  /** What stays behind and needs the owner (a native service unit, a compose definition). */
+  notes: z.array(z.string()),
+});
+export type NodeRemoveResult = z.infer<typeof NodeRemoveResult>;
+
+/**
  * Master → node (protocol 31, task VM-7): delete the provider session files the platform created for runs whose
  * transcripts retention removed — the CLI's conversation under the account dir (`accounts/<id>/claude/projects/<cwd>/
  * <session>.jsonl` and its `<session>/` dir, `todos/<session>-agent-<x>.json`; `accounts/<id>/codex/sessions/<y>/<m>/<d>/
@@ -1540,6 +1566,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeImageBuildMessage,
   NodeImageBuildCancelMessage,
   NodeProjectPurgeMessage,
+  NodeRemoveMessage,
   NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,

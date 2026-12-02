@@ -872,28 +872,47 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'rm'],
     summary:
-      'remove a joined node (its token is revoked, its record deleted; the machine keeps its data); without --confirm-name only says what happens',
+      'remove a joined node (its token is revoked, its record deleted; the machine keeps its data unless --wipe); without --confirm-name only says what happens',
     args: [{ name: 'node', required: true }],
     options: {
       'confirm-name': { type: 'string', value: '<name>', description: 'type the node name to remove it' },
+      wipe: {
+        type: 'boolean',
+        description:
+          'also wipe the machine (task VM-275): the node stops its runs, deletes its data dir and removes its own container',
+      },
     },
     write: true,
     async run(ctx) {
       const ref = ctx.arg('node') as string;
       const node = await ctx.call('getNode', { params: { id: ref } });
       const typed = ctx.str('confirm-name');
+      const wipe = ctx.flag('wipe');
       if (typed !== node.name) {
         if (typed !== undefined) throw new UsageError(`--confirm-name must be ${node.name}`, ctx.command);
-        ctx.print({ id: node.id, name: node.name, removed: false }, () => [
+        ctx.print({ id: node.id, name: node.name, removed: false, wipe }, () => [
           `would remove node ${node.name} (${node.id}): its token is revoked and its record deleted;`,
-          'runs keep their history, its devices, mounts and settings go; the machine keeps its data and the node',
-          'process (stop it there, e.g. docker compose -p vibem-node down); joining again creates a new node.',
-          `to remove it: vibem node rm ${ref} --confirm-name ${node.name}`,
+          'runs keep their history, its devices, mounts and settings go;',
+          ...(wipe
+            ? [
+                'with --wipe the node (when online) kills its runs, deletes its data dir (workspaces, accounts, caches,',
+                'tools), its config and its own container with its vibem- volumes; an offline or older node keeps its data.',
+              ]
+            : [
+                'the machine keeps its data and the node process (stop it there, e.g. docker compose -p vibem-node down,',
+                'or add --wipe); joining again creates a new node.',
+              ]),
+          `to remove it: vibem node rm ${ref} --confirm-name ${node.name}${wipe ? ' --wipe' : ''}`,
         ]);
         return;
       }
-      const res = await ctx.call('deleteNode', { params: { id: node.id } });
-      ctx.print(res, () => [`node ${res.name} removed (its data stays on the machine)`]);
+      const res = await ctx.call('deleteNode', { params: { id: node.id }, ...(wipe ? { query: { wipe: true } } : {}) });
+      ctx.print(res, () => [
+        res.wiped
+          ? `node ${res.name} removed; the machine wipes ${res.wipe?.data_dir ?? 'its data'}${res.wipe?.container ? ` and container ${res.wipe.container}` : ''}`
+          : `node ${res.name} removed (its data stays on the machine)`,
+        ...res.notes.map((n) => `  note: ${n}`),
+      ]);
     },
   },
   {

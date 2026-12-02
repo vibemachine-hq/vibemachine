@@ -1,0 +1,113 @@
+// Removing a node with a wipe (task VM-275): what the master does with each kind of answer — protocol, plan, silence.
+import { PROTOCOL_VERSION } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TokenService } from '../auth/tokens.js';
+import { EventBus } from '../events/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { memoryDb } from '../../test/db.js';
+import { NODE_REMOVE_PROTOCOL, NodeService, type NodeSocket } from './service.js';
+
+class FakeSocket implements NodeSocket {
+  sent: Record<string, unknown>[] = [];
+  closed: string[] = [];
+  private msg: ((d: unknown) => void)[] = [];
+  /** The answer to `node.remove`; null = silence. */
+  answer: object | null = { ok: true, result: { container: 'vibem-node', volumes: [], data_dir: '/d', notes: [] } };
+  send(data: string): void {
+    const m = JSON.parse(data) as Record<string, unknown>;
+    this.sent.push(m);
+    if (m.type === 'node.remove' && this.answer) {
+      const reply = { type: 'command.result', request_id: m.request_id, ...this.answer };
+      queueMicrotask(() => this.emit(reply));
+    }
+  }
+  close(_code?: number, reason?: string): void {
+    this.closed.push(reason ?? '');
+  }
+  on(event: 'message' | 'close', listener: (d: unknown) => void): unknown {
+    if (event === 'message') this.msg.push(listener);
+    return this;
+  }
+  emit(m: object): void {
+    for (const l of this.msg) l(JSON.stringify(m));
+  }
+}
+
+const flush = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+};
+
+let mdb: MasterDatabase;
+let svc: NodeService;
+beforeEach(() => {
+  mdb = memoryDb();
+  svc = new NodeService({
+    db: mdb,
+    tokens: new TokenService({ repos: mdb.repos }),
+    events: new EventBus({ repos: mdb.repos }),
+    helloTimeoutMs: 60_000,
+  });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  svc.stop();
+  mdb.close();
+});
+
+async function connect(proto: number, name = 'pi') {
+  const node = mdb.repos.nodes.create({ name, arch: 'arm64' });
+  const sock = new FakeSocket();
+  svc.attach(node.id, sock);
+  sock.emit({ type: 'hello', proto, vibem_version: '0.4.0', arch: 'arm64' });
+  await flush();
+  return { node, sock };
+}
+
+describe('NodeService.remove with a wipe (task VM-275)', () => {
+  it('asks the node first, then removes it; without a wipe the node is not asked', async () => {
+    expect(NODE_REMOVE_PROTOCOL).toBe(PROTOCOL_VERSION);
+    const { node, sock } = await connect(PROTOCOL_VERSION);
+    const res = await svc.remove(node.id, 'owner', { wipe: true });
+    expect(res).toMatchObject({ removed: true, wiped: true, wipe: { container: 'vibem-node', data_dir: '/d' } });
+    expect(sock.sent.filter((m) => m.type === 'node.remove')).toEqual([
+      { type: 'node.remove', request_id: expect.any(String), wipe: true },
+    ]);
+    expect(sock.closed).toEqual(['node removed']);
+    expect(mdb.repos.nodes.get(node.id)).toBeUndefined();
+
+    const plain = await connect(PROTOCOL_VERSION, 'keep');
+    expect(await svc.remove(plain.node.id)).toMatchObject({ wiped: false, notes: [] });
+    expect(plain.sock.sent.some((m) => m.type === 'node.remove')).toBe(false);
+  });
+
+  it('an older node or a node without a plan keeps its data, with a note; a refusal says why', async () => {
+    const old = await connect(PROTOCOL_VERSION - 1, 'old');
+    expect(await svc.remove(old.node.id, 'owner', { wipe: true })).toMatchObject({
+      wiped: false,
+      notes: [`old speaks protocol ${PROTOCOL_VERSION - 1} and cannot wipe itself: its data stays on the machine`],
+    });
+    expect(old.sock.sent.some((m) => m.type === 'node.remove')).toBe(false);
+    const odd = await connect(PROTOCOL_VERSION, 'odd');
+    odd.sock.answer = { ok: true, result: { nope: 1 } };
+    expect((await svc.remove(odd.node.id, 'owner', { wipe: true })).notes).toEqual([
+      'odd cannot wipe itself (it gave no plan): its data stays on the machine',
+    ]);
+    const busy = await connect(PROTOCOL_VERSION, 'busy');
+    busy.sock.answer = { ok: false, error: { code: 'failed', message: 'disk on fire' } };
+    expect((await svc.remove(busy.node.id, 'owner', { wipe: true })).notes).toEqual([
+      'busy cannot wipe itself (disk on fire): its data stays on the machine',
+    ]);
+  });
+
+  it('a node that does not answer keeps its record (504), so the owner can try again', async () => {
+    const { node, sock } = await connect(PROTOCOL_VERSION);
+    sock.answer = null;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const pending = svc.remove(node.id, 'owner', { wipe: true });
+    const check = expect(pending).rejects.toMatchObject({ statusCode: 504 });
+    await vi.advanceTimersByTimeAsync(30_000);
+    await check;
+    expect(mdb.repos.nodes.get(node.id)).toBeDefined();
+    expect(sock.closed).toEqual([]);
+  });
+});
