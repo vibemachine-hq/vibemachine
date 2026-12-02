@@ -1942,3 +1942,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   "Runs cannot start" health item (owner-fixable reasons, VM-117) with a mount-specific fix line instead of a second
   item kind; it resolves when a run starts after the node reports the path. A start-time refusal (race) counts no task
   attempt: the release step skips attempts for `placement refused on this node: …` reasons.
+
+- **2026-12-02 — Controllers edit tasks freely (task VM-344, owner request 2026-12-02).** Extends task 19's rule
+  "owner/controller `done` from any open status": the owner and controllers set any status through `PATCH /tasks/:id`
+  (`status` + a required `reason` of ≥ 10 characters), and every field incl. `source` (controllers may write `owner`
+  for relayed owner requests; runs still cannot, they keep their own source) and `attempts`; they remove and replace
+  task artifacts of their project (`DELETE /artifacts/:id`, project-confined like every controller call). Choices:
+  the status set is one PATCH rather than a new action, so the MCP `update_task` and `vibem task set --status -m`
+  carry it with no new tool; the bookkeeping is the target status's (an inbox item for `blocked`/`verified`, waiters
+  of a request released) so a moved task looks like one that got there by the actions. A run holding the task is
+  steered off it through the existing steer path (fire and forget after the commit; a steer failure never fails the
+  change), never stopped — ending runs properly means steering them (owner feedback 2026-12-02); a run not running
+  yet loses the task from its `task_ids` instead. The task text calls task delete "a confirmed destructive call as
+  today", but today it is not: the 2026-11-27 decision (task 147) keeps deleting tasks unconfirmed, so it stays as it
+  is (assumption recorded on VM-344; flag `deleteTask` destructive if the owner wants a confirmation). Approvals,
+  security keys and danger switches stay owner-only unless `controllers.allow_all` (decisions 51/57, VM-264).
