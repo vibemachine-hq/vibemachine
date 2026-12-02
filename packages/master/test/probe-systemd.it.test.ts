@@ -360,7 +360,8 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
         ).out;
       const before = await snapshot();
       expect(before).toContain('/var/lib/vibemachine/node vibem:vibem');
-      const dockerCalls = (await inBox('wc -l < /tmp/docker.log')).out.trim();
+      const dockerLog = async () => (await inBox('cat /tmp/docker.log')).out.split('\n').filter(Boolean);
+      const callsBefore = (await dockerLog()).length;
 
       // The recipe's steps as the provisioning agent reads them.
       const steps = [...recipe.matchAll(/^## (s\d+)\. (.+)\nwhy: (.+)\nchanges: (.+)\n```sh\n([\s\S]*?)\n```/gm)].map(
@@ -413,6 +414,8 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
           .join('\n')
           .trim(),
       ];
+      // The second probe's inventory may ask the (stub) docker for its version; the recipe steps call docker never.
+      const callsBeforeSteps = (await dockerLog()).length;
       for (const [i, script] of scripts.entries()) {
         const r = await as('POST', '/exec', { command: { script }, step: `s${i + 1}` });
         expect(r.body, script).toMatchObject({ ok: true, exit_code: 0 });
@@ -422,6 +425,7 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
       const again = await as('POST', '/join-token', {});
       expect(again.status).toBe(409);
       expect(JSON.stringify(again.body)).toContain('name_taken');
+      expect((await dockerLog()).slice(callsBeforeSteps)).toEqual([]);
       const done = await as('POST', '/finish', { status: 'done', report: 'recipe re-applied', node_id: node.id });
       expect(done.body).toMatchObject({ status: 'done', node_id: node.id });
       await app.provisions!.settled(sid);
@@ -434,9 +438,18 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
         'second probe removed',
       );
 
-      // Nothing changed: same users, data dir (owner, mode, mtime), stub docker, units; no docker call at all.
+      // Nothing changed: same users, data dir (owner, mode, mtime), stub docker, units. The only docker calls of the
+      // whole re-apply are read-only or throwaway: the probe inventory's `--version` and the after-join smoke test's
+      // `run --rm` — no node container started, removed or pulled again.
       expect(await snapshot()).toBe(before);
-      expect((await inBox('wc -l < /tmp/docker.log')).out.trim()).toBe(dockerCalls);
+      const added = (await dockerLog()).slice(callsBefore);
+      expect(
+        added.filter(
+          (l) => l !== '--version' && !l.startsWith('run --rm --memory 64m --network none --entrypoint true '),
+        ),
+        added.join('\n'),
+      ).toEqual([]);
+      expect(added.filter((l) => l.startsWith('run --rm '))).toHaveLength(1);
       expect(mdb.repos.nodes.list().map((n) => [n.id, n.name])).toEqual([[node.id, 'test-box']]);
       const after = mdb.repos.provisionSessions.get(sid)!;
       expect(after.smoke?.checks.find((c) => c.name === 'container')).toMatchObject({ ok: true });
