@@ -145,6 +145,39 @@ async function serve(
   else up.end();
 }
 
+/**
+ * The master's upstream (task VM-237): the grant's run decides the project; a name resolves to that project's provider
+ * repo (no own credential, provider access) of the same proxy name, and the master authenticates with the project's
+ * git provider credential.
+ */
+export function projectReadProxyUpstream(
+  repos: {
+    runs: { get(id: string): { project_id: string } | undefined };
+    repos: {
+      list(projectId: string): readonly { remote: string; credential: string | null; provider_access: boolean }[];
+    };
+  },
+  gitFor: (projectId: string) => {
+    gitCredential?(): Promise<{ username: string; password: string } | null | undefined>;
+  },
+): ReadProxyUpstream {
+  const projectOfRun = (runId: string) => repos.runs.get(runId)?.project_id;
+  return {
+    cloneUrl: async (name, runId) => {
+      const projectId = projectOfRun(runId);
+      if (!projectId) return undefined;
+      return repos.repos
+        .list(projectId)
+        .find((r) => !r.credential && r.provider_access && readProxyName(r.remote) === name)?.remote;
+    },
+    authorization: async (runId) => {
+      const projectId = projectOfRun(runId);
+      const cred = projectId ? await gitFor(projectId).gitCredential?.() : undefined;
+      return cred ? `Basic ${Buffer.from(`${cred.username}:${cred.password}`).toString('base64')}` : undefined;
+    },
+  };
+}
+
 /** The name a repo has under the proxy (`/git-proxy/<name>.git`): the last path segment of its remote, without `.git`. */
 export function readProxyName(remote: string): string | undefined {
   try {

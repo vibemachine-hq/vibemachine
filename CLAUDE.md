@@ -34,7 +34,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master
   profile as `vibem-test-compose` on port 3119, checks `/api/v1/health` and tears it down.
 - Git provider integration (task 14): `scripts/gitea-it.sh` starts a throwaway `vibem-test-gitea` (512 MB, port 3118),
-  runs `packages/master/test/gitea.it.test.ts` against it (an admin and a regular user) and removes it. Without Docker
+  runs `packages/master/test/gitea.it.test.ts` against it (an admin and a regular user; the regular user's run clones
+  through the master's read proxy, VM-238) and removes it. Without Docker
   (run containers) `VIBEM_TEST_GITEA_BIN=<gitea binary>` runs the binary in a temp dir instead (task VM-178).
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
   `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts` against it and removes it.

@@ -687,16 +687,50 @@ export class NodeRunDispatcher implements RunDispatcher {
       const issued = await this.issueRepoTokens(run.project_id, payload.project_slug, payload.repos, {
         ...runGitTokenNames(run.id),
       });
-      if (!issued) return;
-      Object.assign(issued, this.readProxyEnv(run, issued));
-      this.gitEnv.set(run.id, issued);
-      this.gitPrincipal.set(run.id, payload.project_slug);
+      if (issued) {
+        Object.assign(issued, this.readProxyEnv(run, issued));
+        this.gitEnv.set(run.id, issued);
+        this.gitPrincipal.set(run.id, payload.project_slug);
+      }
     } catch (err) {
       this.opts.log?.('run git credentials could not be issued', {
         run_id: run.id,
         error: err instanceof Error ? err.message : String(err),
       });
     }
+    this.dropGiteaMcp(run, payload);
+  }
+
+  /**
+   * The Gitea MCP server needs a Gitea URL and a per-run Gitea token in the session env (`VIBEM_GITEA_URL`,
+   * `VIBEM_GIT_TOKEN`). A run without them — Gitea regular mode, where `VIBEM_GIT_TOKEN` is only the read proxy's git
+   * token, or a provider that failed to issue tokens — does not get the server at all (task VM-238, SPEC §17.33): it is
+   * neither installed on the node nor told to the provider CLI, and the run log says why.
+   */
+  private dropGiteaMcp(run: Run, payload: NodeRunStartMessage['run']): void {
+    if (this.gitEnv.get(run.id)?.VIBEM_GITEA_URL) return;
+    const needsGitea = (e: { env?: Readonly<Record<string, string>> | null }) =>
+      Object.values(e.env ?? {}).some((v) => typeof v === 'string' && v.includes('${VIBEM_GITEA_URL}'));
+    const dropped = (payload.mcp_servers ?? []).filter(needsGitea).map((s) => s.name);
+    if (dropped.length === 0) return;
+    const kept = payload.mcp_servers!.filter((s) => !needsGitea(s));
+    if (kept.length) payload.mcp_servers = kept;
+    else delete payload.mcp_servers;
+    if (payload.mcp_installs) {
+      const installs = payload.mcp_installs.filter((i) => !dropped.includes(i.name));
+      if (installs.length) payload.mcp_installs = installs;
+      else delete payload.mcp_installs;
+    }
+    const regular = !!this.gitEnv.get(run.id)?.[REMOTE_CREDS_ENV];
+    this.opts.runLog?.record(run.id, {
+      step: 'dispatch',
+      state: 'info',
+      detail:
+        `MCP server${dropped.length > 1 ? 's' : ''} ${dropped.join(', ')} left out: ` +
+        (regular
+          ? 'the Gitea token is not a site admin (regular mode), so runs get no per-run Gitea token (VM-238)'
+          : 'the run has no Gitea URL and token'),
+    });
   }
 
   /**

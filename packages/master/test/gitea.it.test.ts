@@ -19,8 +19,16 @@ import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
 import type { Run } from '@vibem/shared';
 import { NodeRunDispatcher } from '../src/runs/dispatch.js';
-import { gitCredentials, remoteCredentials } from '../../node/src/runs.js';
-import { nodeCredentials } from '../../node/src/workspace.js';
+import Fastify from 'fastify';
+import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from '../src/git/read-proxy.js';
+import { freeTestPort } from './ports.js';
+import { gitCredentials, readProxyUrl, REMOTE_CREDS_ENV, remoteCredentials } from '../../node/src/runs.js';
+import {
+  credentialHelperScript,
+  nodeCredentials,
+  readProxyRewrites,
+  sessionGitConfig,
+} from '../../node/src/workspace.js';
 
 const run = promisify(execFile);
 const url = process.env.VIBEM_IT_GITEA_URL;
@@ -464,7 +472,12 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
    * Task VM-178: a project created on an added (non-env) Gitea provider, run through the real dispatcher: the session
    * env must let the node clone and push the provisioned repos with provider tokens, no repo credential.
    */
-  async function addedProviderRun(providerToken: string, providerOwner: string | undefined, slugName: string) {
+  async function addedProviderRun(
+    providerToken: string,
+    providerOwner: string | undefined,
+    slugName: string,
+    readProxy?: GitReadProxy,
+  ) {
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
     const db = memoryDb();
@@ -501,6 +514,7 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
       git: new NoGitProvider(),
       gitFor: providers,
       log: (msg, data) => logged.push(`${msg} ${JSON.stringify(data ?? {})}`),
+      ...(readProxy ? { readProxy } : {}),
     });
     const nodeId = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never).id;
     const r = db.repos.runs.create({
@@ -559,6 +573,110 @@ describe.skipIf(!url || !token)('GiteaProvider against a real Gitea (task 14)', 
         await nodeCloneAndPush(t.ws.remote, t.env, `vibem/run-${t.runId}`);
       } finally {
         const user = new GiteaProvider({ url: baseUrl, token: () => userToken });
+        await user.deleteRepo(`${t.p.slug}-workspace`).catch(() => false);
+        t.db.close();
+      }
+    },
+    120_000,
+  );
+
+  it.skipIf(!userToken)(
+    'a non-admin user end to end (VM-238): the run clones its repo through the read proxy, cannot push or reach other repos, loses access at run end',
+    async () => {
+      const readProxy = new GitReadProxy();
+      const t = await addedProviderRun(userToken!, undefined, 'It Proxy Regular', readProxy);
+      const user = new GiteaProvider({ url: baseUrl, token: () => userToken });
+      const app = Fastify({ logger: false });
+      try {
+        // The master's proxy, wired like buildApp does (the grant's run → its project → provider repo + credential).
+        registerGitReadProxy(
+          app,
+          readProxy,
+          projectReadProxyUpstream(t.db.repos, (id) => t.providers.forProject(id)),
+        );
+        const port = await freeTestPort();
+        await app.listen({ host: '127.0.0.1', port });
+        const master = `http://127.0.0.1:${port}`;
+        // What reaches the container: a proxy read token, never the Gitea token (the node strips the provider creds).
+        const container = Object.fromEntries(Object.entries(t.env).filter(([k]) => k !== REMOTE_CREDS_ENV));
+        expect(container).toMatchObject({ VIBEM_GIT_USER: 'vibem-run', VIBEM_GIT_PROXY: '/git-proxy' });
+        expect(JSON.stringify(container)).not.toContain(userToken!);
+        expect(container.VIBEM_GITEA_URL).toBeUndefined(); // no Gitea MCP server in regular mode
+        // The node clones and pushes the run branch with the provider credential (VM-178), so the repo has content.
+        const branch = `vibem/run-${t.runId}`;
+        await nodeCloneAndPush(t.ws.remote, t.env, branch);
+
+        // The run side, with the node's own session git config: provider remote → <master>/git-proxy/<name>.git.
+        const proxy = readProxyUrl(master, t.env);
+        expect(proxy).toBe(`${master}/git-proxy`);
+        const repos = [{ name: t.ws.name, remote: t.ws.remote }];
+        const proxied = readProxyRewrites(proxy, repos, remoteCredentials(t.env));
+        expect(proxied).toHaveLength(1);
+        const dir = await mkdtemp(join(tmpdir(), 'vibem-gitea-it-run-'));
+        tmp.push(dir);
+        const helper = join(dir, 'git-credential-vibem');
+        await writeFile(
+          helper,
+          credentialHelperScript(
+            proxied.map((p) => p.proxy),
+            proxy,
+          ),
+          { mode: 0o755 },
+        );
+        const gitconfig = join(dir, 'gitconfig');
+        await writeFile(gitconfig, sessionGitConfig(helper, [], [], proxied));
+        const runEnv = {
+          PATH: process.env.PATH ?? '',
+          HOME: dir,
+          GIT_CONFIG_GLOBAL: gitconfig,
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_TERMINAL_PROMPT: '0',
+          VIBEM_GIT_USER: container.VIBEM_GIT_USER!,
+          VIBEM_GIT_TOKEN: container.VIBEM_GIT_TOKEN!,
+        };
+        const g = (...a: string[]) => run('git', a, { cwd: dir, env: runEnv });
+        // Clone by the provider URL the repo has in the workspace; the rewrite sends it through the proxy.
+        await g('clone', '-q', '-b', branch, t.ws.remote, 'w');
+        expect((await g('-C', 'w', 'log', '-1', '--format=%s')).stdout.trim()).toBe('run');
+        expect((await g('-C', 'w', 'ls-remote', '--heads', 'origin')).stdout).toContain(`refs/heads/${branch}`);
+        expect((await g('-C', 'w', 'fetch', '-q', 'origin')).stderr).toBe('');
+        // Pushes through the proxy are refused (the session config has no dead push URL here, so this is the proxy).
+        await writeFile(join(dir, 'w', 'PUSH.md'), 'x\n');
+        await g('-C', 'w', 'add', '.');
+        await g('-C', 'w', 'commit', '-qm', 'push attempt');
+        await expect(g('-C', 'w', 'push', '-q', proxied[0]!.proxy, 'HEAD:refs/heads/from-run')).rejects.toThrow();
+        expect(await user.getRepo(`${t.p.slug}-workspace`)).toBeTruthy();
+        const nodeGit = nodeCredentials({
+          ...remoteCredentials(t.env)[t.ws.name]!,
+          origin: new URL(t.ws.remote).origin,
+        });
+        const heads = await run('git', [...nodeGit.args, 'ls-remote', '--heads', t.ws.remote], {
+          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...nodeGit.env },
+        });
+        expect(heads.stdout).not.toContain('from-run');
+        // Another repo of the same Gitea user is not reachable with the run's token (404 like an unknown name).
+        await user.createRepo({ name: 'it-proxy-other' });
+        // The session helper gives no credentials for it; even with the run's token in the URL the proxy says 404.
+        await expect(g('ls-remote', `${proxy}/it-proxy-other.git`)).rejects.toThrow(/could not read Username/);
+        const other = new URL(`${proxy}/it-proxy-other.git`);
+        other.username = container.VIBEM_GIT_USER!;
+        other.password = container.VIBEM_GIT_TOKEN!;
+        await expect(g('ls-remote', other.toString())).rejects.toThrow(/not found|404/i);
+        // The run ends: the proxy token is revoked.
+        t.dispatcher.onExit(t.db.repos.runs.get(t.runId)!.node_id!, {
+          type: 'run.exit',
+          run_id: t.runId,
+          outcome: 'succeeded',
+          reason: 'done',
+          exit_code: 0,
+          oom: false,
+          killed: false,
+          at: new Date().toISOString(),
+        });
+        await expect(g('-C', 'w', 'fetch', '-q', 'origin')).rejects.toThrow();
+      } finally {
+        await app.close();
+        await user.deleteRepo('it-proxy-other').catch(() => false);
         await user.deleteRepo(`${t.p.slug}-workspace`).catch(() => false);
         t.db.close();
       }

@@ -4,7 +4,7 @@
  * of the run image. Seeded on
  * master start when missing; an owner's edits of a seeded entry are kept. Env values reference run env vars
  * (`${VAR}`), never secrets: the gitea server gets the run's repo-scoped, read-only git token (`VIBEM_GIT_TOKEN`, task 238) and the git
- * provider URL (`VIBEM_GITEA_URL`, in the session env with a gitea provider, task 292) — a run without them skips the server.
+ * provider URL (`VIBEM_GITEA_URL`, in the session env with a gitea provider, task 292) — a run without them skips the server; the dispatcher already leaves it out of such runs (Gitea regular mode, VM-238).
  */
 import type { McpServerInput } from '../db/repositories/schedules.js';
 import type { Config, McpServer, RunMode } from '@vibem/shared';

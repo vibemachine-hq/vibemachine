@@ -1246,7 +1246,7 @@ export function readProxyRewrites(
   return out;
 }
 
-function sessionGitConfig(
+export function sessionGitConfig(
   helper: string,
   denied: readonly { name: string; remote: string }[],
   allowed: readonly string[],

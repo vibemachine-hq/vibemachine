@@ -166,7 +166,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   compactProjectController: { operationId: 'compactProjectController', method: 'POST', path: '/projects/:id/controller/compact', body: true },
   compactGlobalController: { operationId: 'compactGlobalController', method: 'POST', path: '/controller/compact', body: true },
   inputRun: { operationId: 'inputRun', method: 'POST', path: '/runs/:id/input', body: true },
-  listRunInputs: { operationId: 'listRunInputs', method: 'GET', path: '/runs/:id/inputs', body: false },
+  getRunInputs: { operationId: 'getRunInputs', method: 'GET', path: '/runs/:id/inputs', body: false },
   editRunInput: { operationId: 'editRunInput', method: 'PATCH', path: '/runs/:id/inputs/:input_id', body: true },
   removeRunInput: { operationId: 'removeRunInput', method: 'DELETE', path: '/runs/:id/inputs/:input_id', body: false },
   controlRun: { operationId: 'controlRun', method: 'POST', path: '/runs/:id/control', body: true },

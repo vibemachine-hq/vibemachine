@@ -359,7 +359,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `VIBEM_GIT_ORIGIN`, so the node keeps using the provider credential for its own git) limited to the project's
   provider repos and revoked at run end; the node points the run's provider remotes at `<master URL>/git-proxy/<name>.git`
   (session `url.….insteadOf`) and the session credential helper answers only for those proxy URLs. Pushes from the run
-  stay impossible (dead push URL; the proxy refuses receive-pack). The Gitea MCP server in regular mode is VM-238. `check()` is ok
+  stay impossible (dead push URL; the proxy refuses receive-pack). The **Gitea MCP server is not available in regular mode** (task VM-238): it needs a Gitea API token scoped to
+  the run, which only an admin token can mint; the dispatcher leaves it out of such runs (not installed, not given to
+  the provider CLI; the run log's dispatch step says why) — use an admin token for it. `check()` is ok
   in both modes and reports `mode` and the degraded features; Settings › Git shows them.
   Remote names: `<slug>-<repo name>` under the owner (e.g. `sync-music-code`), lowercased, `[a-z0-9_.-]`, ≤ 100
   chars (a hash suffix keeps cut names distinct). `<slug>-<repo>` is ambiguous (project `a-b` + repo `c` and project

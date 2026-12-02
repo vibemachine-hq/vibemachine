@@ -2,6 +2,7 @@
 # Git provider integration test (task 14): starts a throwaway Gitea (container vibem-test-gitea, memory capped,
 # port 3118 by default), creates an admin + token + organisation and a regular (non-admin) user + token, runs
 # packages/master/test/gitea.it.test.ts against it and removes it (no volume: data lives in the container only).
+# The regular user also covers run access in regular mode end to end: a clone through the master's read proxy (VM-238).
 #
 # Without Docker (run containers, task VM-178): VIBEM_TEST_GITEA_BIN=<path to a gitea binary> runs the binary
 # instead, with its data in a temporary directory that is removed afterwards.
