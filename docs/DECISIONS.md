@@ -1983,3 +1983,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   one task at a time; others go back to ready and `vibem next` gives them out), skips the node's `max_runs` like a
   manual start (it replaces the killed run's slot), and other nodes are tried by name after the same node. Research
   runs count as work runs here too.
+
+- **2026-12-02 — Diagnostics read joined nodes through the node, read-only (task VM-136, owner answer 2026-12-02,
+  option a).** A machine that became a node has no probe any more (task 511), so \`vibem diag inspect --node\` reads it
+  through the node: one command in a throwaway container of the node's run image with the host's \`/\` read-only at
+  \`/host\`, non-root, no capabilities, no network (protocol 34 \`host.inspect\`, audited \`node.inspect\`, owner and
+  global controller only). Root commands and fixes on nodes come through the owner-approved node exec (task VM-347),
+  not through this path. Choices the answer left open: the container user is \`nobody\` plus group \`adm\` (gid 4) so the
+  journal and \`/var/log\` are readable on Debian-family hosts; the run image gains \`systemd\` (for \`journalctl\` only,
+  ~15 MB); \`via: auto\` prefers a connected probe (root) and falls back to the node; the inspection guard (reading
+  commands only) applies to both ways.

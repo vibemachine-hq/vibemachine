@@ -6,7 +6,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defaultWebSocketFactory, ProbeClient, type ProbeRunFn } from '@vibem/node';
+import { defaultWebSocketFactory, joinMaster, NodeAgent, nodeHello, ProbeClient, type ProbeRunFn } from '@vibem/node';
 import type {
   DiagnosticsInspectResult,
   DoctorState,
@@ -290,5 +290,64 @@ describe('diagnose with controller (task VM-30)', () => {
     expect([res.status, res.body.error?.details?.reason]).toEqual([409, 'no_probe']);
     expect(res.body.error!.message).toMatch(/bootstrap line/);
     expect((await api('POST', '/diagnostics/inspect', { command: { argv: ['id'] } }, ctl)).status).toBe(400);
+  });
+
+  it('a joined node without a probe is read through the node: read-only, audited, owner and global controller only (VM-136)', async () => {
+    const nodes = (app as unknown as { nodes: { createJoinToken(i: { name: string }): { secret: string } } }).nodes;
+    const joined = await joinMaster({
+      master: `http://127.0.0.1:${port}`,
+      joinToken: nodes.createJoinToken({ name: 'pi' }).secret,
+      name: 'pi',
+      hello: nodeHello(),
+    });
+    const asked: { command: unknown; timeout_s: number }[] = [];
+    const agent = new NodeAgent({
+      master: `http://127.0.0.1:${port}`,
+      token: joined.token,
+      hello: () => nodeHello(),
+      heartbeat: () => ({}),
+      initialBackoffMs: 20,
+      inspectHost: (input) => {
+        asked.push(input);
+        return Promise.resolve(result('Dec 02 pi dockerd[812]: API listen on /run/docker.sock\n'));
+      },
+    });
+    agent.start();
+    try {
+      await until(() => agent.state === 'connected');
+      const res = await api<DiagnosticsInspectResult>(
+        'POST',
+        '/diagnostics/inspect',
+        { node: 'pi', command: { argv: ['journalctl', '-D', '/host/var/log/journal', '-u', 'docker'] }, timeout_s: 20 },
+        ctl,
+      );
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body).toMatchObject({ via: 'node', probe_id: null, node_id: joined.node.id, node_name: 'pi' });
+      expect(res.body.result.stdout).toMatch(/API listen/);
+      expect(asked).toEqual([
+        { command: { argv: ['journalctl', '-D', '/host/var/log/journal', '-u', 'docker'] }, timeout_s: 20 },
+      ]);
+      const audit = mdb.repos.events.list({ types: ['node.inspect'], limit: 5 });
+      expect(audit.map((e) => [e.actor, e.node_id])).toEqual([['controller:global', joined.node.id]]);
+      // Still reading commands only; and a fix still needs a probe (root).
+      const sneaky = await api('POST', '/diagnostics/inspect', { node: 'pi', command: { script: 'reboot' } }, ctl);
+      expect([sneaky.status, sneaky.body.error?.details?.reason]).toEqual([422, 'not_inspection']);
+      const fix = await api(
+        'POST',
+        '/diagnostics/fix',
+        { node: 'pi', reason: 'r', steps: [{ title: 't', command: { argv: ['systemctl', 'restart', 'docker'] } }] },
+        owner,
+      );
+      expect([fix.status, fix.body.error?.details?.reason]).toEqual([409, 'no_probe']);
+      // Project controllers and run tokens do not get the route.
+      const tokens = new TokenService({ repos: mdb.repos });
+      const project = mdb.repos.projects.create({ slug: 'demo', name: 'Demo' });
+      const pctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+      const body = { node: 'pi', command: { argv: ['uptime'] } };
+      expect((await api('POST', '/diagnostics/inspect', body, pctl)).status).toBe(403);
+      expect(asked).toHaveLength(1);
+    } finally {
+      agent.stop();
+    }
   });
 });

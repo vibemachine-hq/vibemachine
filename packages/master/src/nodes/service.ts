@@ -17,8 +17,11 @@ import {
   MasterToNodeMessage as MasterToNodeMessageSchema,
   NodeRemoveResult,
   NodeSelfUpdateResult,
+  ProbeExecResult,
   type NodeSelfUpdateMessage,
+  type ProbeCommand,
 } from '@vibem/shared';
+import { describeCommand } from './probes.js';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
@@ -191,6 +194,10 @@ interface Connection {
   buildCommit?: string | null;
 }
 
+/** First protocol with `host.inspect` (read-only host inspection through the node, task VM-136). */
+export const HOST_INSPECT_PROTOCOL = 34;
+/** Time a node gets beyond the command's own limit (container create, start, log read, removal). */
+const HOST_INSPECT_GRACE_MS = 45_000;
 /** First protocol with `node.remove` (wipe the machine on removal, task VM-275). */
 export const NODE_REMOVE_PROTOCOL = 33;
 /** First protocol with `node.self_update` (task VM-439). */
@@ -540,6 +547,56 @@ export class NodeService {
       request_id,
       ...action,
     }));
+  }
+
+  /**
+   * Read-only host inspection through the node (task VM-136): one diagnostic command in a throwaway container on the
+   * node's machine (host `/` read-only at `/host`, non-root, no capabilities, no network). For machines without a
+   * provisioning probe (`DiagnosticsService.inspect`). 409 `node_unavailable` / `node_outdated` (protocol < 34) /
+   * `node_unsupported`; a Docker failure on the node is a 502. Audited as `node.inspect` with the command and outcome.
+   */
+  async inspectHost(
+    ref: string,
+    command: ProbeCommand,
+    timeoutS: number,
+    actor: string,
+  ): Promise<{ node_id: string; node_name: string; result: ProbeExecResult }> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      HOST_INSPECT_PROTOCOL,
+      'host inspection',
+      timeoutS * 1000 + HOST_INSPECT_GRACE_MS,
+      (request_id) => ({ type: 'host.inspect', request_id, command, timeout_s: timeoutS }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    const parsed = res.ok ? ProbeExecResult.safeParse(res.result ?? {}) : null;
+    if (!parsed?.success) {
+      throw new HttpError(
+        502,
+        'unavailable',
+        `${node.name} could not inspect its host: ${res.ok ? 'malformed result' : (res.error?.message ?? 'failed')}`,
+        { reason: res.error?.code ?? 'failed' },
+      );
+    }
+    const result = parsed.data;
+    const shown = describeCommand(command);
+    this.opts.events?.publish({
+      type: 'node.inspect',
+      actor,
+      node_id: node.id,
+      summary: `inspect ${node.name} (read-only): ${shown.length > 200 ? `${shown.slice(0, 199)}…` : shown} → ${result.error ?? (result.timed_out ? 'timed out' : `exit ${result.exit_code ?? result.signal}`)}`,
+      data: {
+        node_id: node.id,
+        command: shown,
+        exit_code: result.exit_code,
+        timed_out: result.timed_out,
+        error: result.error,
+      },
+    });
+    return { node_id: node.id, node_name: node.name, result };
   }
 
   /**

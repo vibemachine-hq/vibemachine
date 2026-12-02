@@ -3150,6 +3150,18 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`).
   \`vibem-master doctor --fix\` makes the data dir private again (go-rwx), lists the remaining problems with their hints
   and re-runs the checks.
+  *Joined nodes without a probe (task VM-136, owner decision 2026-12-02):* task 511 removes the probe once a machine
+  became a node, so \`POST /diagnostics/inspect\` reads such a machine **through its node** instead (\`via: auto\`, the
+  default: the probe when the machine has a connected one, else the node; \`via: probe|node\` forces one). The node runs
+  the command in a throwaway container of its run image (protocol 34 \`host.inspect\`): the host's \`/\` read-only at
+  \`/host\`, user \`nobody\` plus group \`adm\` (gid 4: the journal and \`/var/log\` on Debian-family hosts), no
+  capabilities, no new privileges, no network, read-only root filesystem with a 16 MB \`/tmp\`, 128 MB, 64 pids, the
+  request's time limit, output cut at 256 KiB per stream; the container is removed afterwards. It can read logs and
+  configuration (\`journalctl -D /host/var/log/journal\`, \`cat /host/etc/fstab\`) but not root-only files, and
+  \`systemctl\`/\`docker\` do not work there. The same inspection guard applies (reading commands only), every call is
+  audited as \`node.inspect\`, and only the owner and the global controller may call it. Fixes still need root: a
+  probe (the bootstrap line) — the owner-approved node exec (task VM-347) will be the other way. An offline node
+  without a probe answers 409 \`no_probe\`.
 
 - **Health items** (task VM-125, part A): inbox type `health` ("System health"), raised and resolved by code — never by
   an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,

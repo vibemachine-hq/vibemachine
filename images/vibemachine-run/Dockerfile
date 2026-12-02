@@ -39,11 +39,13 @@ ENV UV_LINK_MODE=copy \
     DISABLE_AUTOUPDATER=1 \
     CI=1 \
     LANG=C.UTF-8
-# Base tools: git + ssh, build tools, Python 3, search/JSON helpers, tini as PID 1.
+# Base tools: git + ssh, build tools, Python 3, search/JSON helpers, tini as PID 1. `systemd` only for `journalctl`:
+# the node's read-only host inspection runs in this image and reads the host journal (`-D /host/var/log/journal`,
+# task VM-136); nothing here runs systemd.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       git openssh-client ca-certificates curl jq ripgrep less procps unzip xz-utils zip file \
-      build-essential pkg-config python3 python3-venv python3-dev tini \
+      build-essential pkg-config python3 python3-venv python3-dev tini systemd \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
 # pnpm and yarn shims on PATH (task VM-89): no `corepack enable` per run; the package manager a project pins is

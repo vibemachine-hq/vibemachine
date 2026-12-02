@@ -1378,7 +1378,7 @@ export const routes = defineRoutes({
     method: 'POST',
     path: '/diagnostics/inspect',
     summary:
-      "Run a read-only command as root on a node's machine through its probe (journal, service status, container state; audited, inspection commands only)",
+      "Run a read-only command on a node's machine: as root through its probe, or without one read-only through the node (host / at /host, non-root, no network; journal, logs, configs; audited, inspection commands only)",
     tags: ['doctor'],
     scopes: [O, CG],
     body: DiagnosticsInspectRequest,
