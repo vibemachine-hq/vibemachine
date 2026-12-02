@@ -624,10 +624,11 @@ const prodEnv = r.environments.create({
   deploy: { kind: 'script', command: './deploy/prod.sh --tag "$(git rev-parse --short HEAD)"', timeout_minutes: 30 },
 });
 let pendingDeploy = null;
-for (const [env, status, by] of [
-  [devEnv, 'failed', 'owner'],
-  [devEnv, 'succeeded', 'automation:redeploy-dev'],
-  [prodEnv, 'pending_approval', 'controller:shop'],
+// Sources (VM-316): a long branch name, the merge branch heads, a tag.
+for (const [env, status, by, source] of [
+  [devEnv, 'failed', 'owner', { branch: 'feature/checkout-with-a-really-long-branch-name-for-the-new-payment-flow' }],
+  [devEnv, 'succeeded', 'automation:redeploy-dev', null],
+  [prodEnv, 'pending_approval', 'controller:shop', { tag: 'v1.4.0' }],
 ]) {
   const d = r.environments.createDeployment({
     project_id: shop.id,
@@ -635,6 +636,7 @@ for (const [env, status, by] of [
     environment: env.name,
     status,
     triggered_by: by,
+    source,
   });
   // Ran deployments have a job (Job log link), the gated one waits on an approval item (task 436).
   const ran = status !== 'pending_approval';

@@ -2,11 +2,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   commitsLine,
+  deploySource,
   envState,
   formProblem,
   healthBody,
   healthTitle,
   parseVars,
+  redeployable,
+  sourceLabel,
   targetSuggestions,
   varsText,
 } from './EnvironmentsSection.js';
@@ -92,5 +95,53 @@ describe('node deploy target in the form (VM-301)', () => {
       ] as never),
     ).toEqual(['api', 'db', 'web']);
     expect(targetSuggestions([])).toEqual([]);
+  });
+
+  it('labels what a deployment deployed (VM-316)', () => {
+    expect(sourceLabel(null)).toBe('heads');
+    expect(sourceLabel({ branch: 'feature/checkout' })).toBe('branch feature/checkout');
+    expect(sourceLabel({ tag: 'v1.4.0' })).toBe('tag v1.4.0');
+    expect(sourceLabel({ commit: { workspace: 'a3f9c2e81b7d', web: '0123456789' } })).toBe(
+      'commits workspace@a3f9c2e web@0123456',
+    );
+    expect(sourceLabel({ deployment: '01M8AAAAAAAAAAAAAAAAABCDEF' })).toBe('redeploy of …ABCDEF');
+    expect(sourceLabel({ deployment: '01M8AAAAAAAAAAAAAAAAABCDEF' }, '01M8AAAAAAAAAAAAAAAAABCDEF')).toBe(
+      'rollback to …ABCDEF',
+    );
+    expect(sourceLabel({ external: { artifact: 'shop:1.4' } })).toBe('external shop:1.4');
+    expect(sourceLabel({ external: {} })).toBe('external');
+  });
+
+  it('turns the deploy dialog into the API source, or says what is wrong (VM-316)', () => {
+    const f = { kind: 'heads' as const, ref: '', commits: {}, deployment: '' };
+    expect(deploySource(f)).toEqual({});
+    expect(deploySource({ ...f, kind: 'branch', ref: ' feature/a-very-long-branch-name ' })).toEqual({
+      source: { branch: 'feature/a-very-long-branch-name' },
+    });
+    expect(deploySource({ ...f, kind: 'tag', ref: 'v1.4.0' })).toEqual({ source: { tag: 'v1.4.0' } });
+    expect(deploySource({ ...f, kind: 'branch', ref: '' })).toEqual({ error: 'Branch: name one.' });
+    for (const bad of ['-rf', 'a..b', 'x.lock', 'dir/', 'end.', 'sp ace']) {
+      expect(deploySource({ ...f, kind: 'tag', ref: bad })).toHaveProperty('error');
+    }
+    expect(deploySource({ ...f, kind: 'commit', commits: { workspace: ' A3F9C2E ', web: '' } })).toEqual({
+      source: { commit: { workspace: 'a3f9c2e' } },
+    });
+    expect(deploySource({ ...f, kind: 'commit', commits: { web: '' } })).toEqual({
+      error: 'Commits: give a commit for at least one repo.',
+    });
+    expect(deploySource({ ...f, kind: 'commit', commits: { web: 'xyz1234' } })).toEqual({
+      error: 'web: expected a commit id (7–64 hex digits).',
+    });
+    expect(deploySource({ ...f, kind: 'deployment', deployment: '01M8X' })).toEqual({
+      source: { deployment: '01M8X' },
+    });
+    expect(deploySource({ ...f, kind: 'deployment' })).toHaveProperty('error');
+  });
+
+  it('offers a redeploy only of finished deployments that recorded commits (VM-316)', () => {
+    expect(redeployable({ status: 'succeeded', commits: { workspace: 'a3f9c2e' } })).toBe(true);
+    expect(redeployable({ status: 'failed', commits: { workspace: 'a3f9c2e' } })).toBe(true);
+    expect(redeployable({ status: 'failed', commits: {} })).toBe(false);
+    expect(redeployable({ status: 'running', commits: { workspace: 'a3f9c2e' } })).toBe(false);
   });
 });

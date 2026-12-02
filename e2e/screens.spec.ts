@@ -5686,6 +5686,65 @@ test('rename an environment from its edit dialog; deploy rules follow (VM-103)',
   expect(w.problems).toEqual([]);
 });
 
+test('deploy an environment from a chosen source; rows show each source (VM-316)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/projects/shop/automations`);
+  await settle(page);
+  const section = page.getByRole('region', { name: 'Environments' });
+  // Each deployment row and the Last deploy rows name their source; a long branch name is truncated, whole in the tooltip.
+  const long = 'branch feature/checkout-with-a-really-long-branch-name-for-the-new-payment-flow';
+  await expect(section.getByLabel(`Source: ${long}`).first()).toBeVisible();
+  await expect(section.getByLabel('Source: tag v1.4.0').first()).toBeVisible();
+  await expect(section.getByLabel('Source: heads').first()).toBeVisible();
+  await check(page, w, info, 'environment-sources');
+  // Deploy opens the source choice, merge branch heads by default.
+  await section.getByRole('button', { name: 'Deploy', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Deploy dev' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: /Merge branch heads/ })).toBeChecked();
+  await dialog.getByRole('radio', { name: /^Branch/ }).check();
+  const branch = dialog.getByRole('textbox', { name: 'Branch' });
+  await branch.fill('feature/..bad');
+  await expect(dialog.getByText('Branch: not a valid branch name.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Deploy', exact: true })).toBeDisabled();
+  await branch.fill('feature/checkout-with-a-really-long-branch-name-for-the-new-payment-flow');
+  await expect(dialog.getByRole('button', { name: 'Deploy', exact: true })).toBeEnabled();
+  await check(page, w, info, 'environment-deploy-branch');
+  // The seeded shop has no repos: answer its repo list with two, one with a long name.
+  await page.route(/\/api\/v1\/projects\/[^/]+\/repos(\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { id: '01M8REPO0000000000000000WS', name: 'workspace', merge_to: 'main' },
+          { id: '01M8REPO0000000000000000PA', name: 'payment-service-with-a-long-name', merge_to: 'release/2026' },
+        ],
+        next_cursor: null,
+      },
+    }),
+  );
+  await dialog.getByRole('radio', { name: /^Commits/ }).check();
+  await expect(dialog.getByRole('textbox', { name: 'Commit of workspace' })).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Commit of workspace' }).fill('xyz');
+  await expect(dialog.getByText('workspace: expected a commit id (7–64 hex digits).')).toBeVisible();
+  await dialog.getByRole('textbox', { name: 'Commit of workspace' }).fill('a3f9c2e');
+  await check(page, w, info, 'environment-deploy-commits');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  // Redeploy on a past row preselects that deployment.
+  await section
+    .getByRole('button', { name: /^Redeploy dev/ })
+    .first()
+    .click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: /Earlier deployment/ })).toBeChecked();
+  await expect(dialog.getByRole('combobox', { name: 'Deployment' })).toBeVisible();
+  await check(page, w, info, 'environment-redeploy');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  // A gated environment with a deployment waiting cannot be deployed again meanwhile.
+  await expect(section.getByRole('button', { name: 'Request deploy' })).toBeDisabled();
+  expect(w.problems).toEqual([]);
+});
+
 test('set and clear the node deploy target of an environment (VM-301)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/projects/shop/automations`);

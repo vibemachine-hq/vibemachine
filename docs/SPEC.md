@@ -2215,7 +2215,10 @@ others their merge branch; none → failed), `{commit {repo: sha}}` (named repos
 `{deployment: id}` (exactly the commits a previous deployment of the project recorded: re-deploy, rollback,
 promotion); the deployment stores it as `source` (null = the merge branch heads) next to the `commits` it checked out.
 The node checks out the commits itself (`script.run.checkout`, protocol 32; tags fetched by name, an unknown full
-commit id fetched once). *Rollback (VM-256):* every environment version is kept in the entity history (§17.18) and a
+commit id fetched once). In the web UI (VM-316) Deploy opens a source choice (merge branch heads by default; branch,
+tag, commit per repo, or an earlier deployment of the environment — a deployment row's Redeploy preselects it), and
+deployment rows and the card's Last deploy show the source (`heads`, `branch …`, `tag …`, `commits …`, `redeploy of
+…`, `rollback to …`, `external …`). *Rollback (VM-256):* every environment version is kept in the entity history (§17.18) and a
 deployment records the version it ran with (`environment_version`); `POST /environments/:id/rollback {to?}` (`vibem
 rollback`) re-deploys a succeeded deployment (default the one before the newest succeeded) — its commits with the
 deploy action and health check of its version — as a new deployment with `rollback_of`; the gate applies, secrets
