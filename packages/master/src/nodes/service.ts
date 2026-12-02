@@ -102,6 +102,9 @@ import { normalArch } from './node-image.js';
 import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
 import { withEnv, withMount, withoutEnv, withoutMount } from './mounts.js';
+
+/** Nodes that report their mount sources (`mounts.watch`, task VM-226). */
+const MOUNTS_WATCH_PROTOCOL = 32;
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
 
@@ -1536,6 +1539,7 @@ export class NodeService {
     const node = this.load(ref);
     const { mounts, added } = withMount(node.mounts ?? [], input, this.opts.mountForbidden);
     const updated = this.repos.nodes.update(node.id, { mounts }) ?? node;
+    this.sendMountsWatch(node.id);
     this.auditMounts(updated, actor, `mount ${added.id} added: ${added.source} → ${added.target} (${added.mode})`, {
       mount: added,
     });
@@ -1547,6 +1551,7 @@ export class NodeService {
     const node = this.load(ref);
     const { mounts, removed } = withoutMount(node.mounts ?? [], mountRef);
     const updated = this.repos.nodes.update(node.id, { mounts }) ?? node;
+    this.sendMountsWatch(node.id);
     this.auditMounts(updated, actor, `mount ${removed.id} removed: ${removed.source} → ${removed.target}`, {
       mount: removed,
     });
@@ -1871,6 +1876,7 @@ export class NodeService {
       at: new Date(this.now()).toISOString(),
     });
     this.sendWatchdog(nodeId, conn);
+    this.sendMountsWatch(nodeId, conn, false);
     try {
       this.onConnected?.(nodeId);
     } catch {
@@ -1995,6 +2001,22 @@ export class NodeService {
   /** Sends the current watchdog settings to every connected node that speaks protocol 27 (settings changed). */
   refreshWatchdog(): void {
     for (const [nodeId, conn] of this.connections) if (conn.greeted) this.sendWatchdog(nodeId, conn);
+  }
+
+  /**
+   * The node's configured mount sources (task VM-226, protocol ≥ 32): after `welcome` and on every mount change; the
+   * node answers with their presence in its heartbeats, which placement reads.
+   */
+  private sendMountsWatch(
+    nodeId: string,
+    conn: Connection | undefined = this.connections.get(nodeId),
+    /** false (after `welcome`): a node without mounts gets nothing; a change always tells (an empty list stops it). */
+    empty = true,
+  ): void {
+    if (!conn?.greeted || conn.proto < MOUNTS_WATCH_PROTOCOL) return;
+    const sources = [...new Set((this.repos.nodes.get(nodeId)?.mounts ?? []).map((m) => m.source))].slice(0, 100);
+    if (!sources.length && !empty) return;
+    this.send(conn.socket, { type: 'mounts.watch', sources });
   }
 
   private sendWatchdog(nodeId: string, conn: Connection): void {

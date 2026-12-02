@@ -10,7 +10,7 @@
  * (`capacity.max_runs`), free RAM ≥ `capacity.min_free_ram_mb`, temperature < `capacity.max_temp_c`, not throttled
  * now, resource fit (§4.7.1), a usable account. Unknown telemetry (no heartbeat yet) does not refuse. A run whose task
  * requires devices (`requirements.devices`, VM-2) goes only to a node that has each of them usable and free, checked
- * right after the taints.
+ * right after the taints; then the node's own required mounts of the run's scope that it reported missing (VM-226).
  *
  * Score (higher wins, ties by name): +10 per matching `prefer` label, +5 locality (the node ran this project recently,
  * so its mirrors and caches are warm), −3 per active run, −5 × load per core, −5 for a `PreferNoSchedule` taint.
@@ -67,6 +67,11 @@ export interface PlacementInput<A> {
    * the project, not locked by another run), else why not (`device "dvd": it is not plugged in`). Absent = none.
    */
   deviceRefusal?: (node: Node) => string | null;
+  /**
+   * The node's required mounts for this run (task VM-226): why the node cannot take it (a required mount source it
+   * reported missing in its last heartbeat), else null. Unknown presence (an older node) does not refuse.
+   */
+  mountRefusal?: (node: Node) => string | null;
 }
 
 export interface PlacementResult<A> {
@@ -172,6 +177,11 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
     const deviceShort = input.deviceRefusal?.(node) ?? null;
     if (deviceShort !== null) {
       refuse(deviceShort);
+      continue;
+    }
+    const mountShort = input.mountRefusal?.(node) ?? null;
+    if (mountShort !== null) {
+      refuse(mountShort);
       continue;
     }
     if (!node.effective_resources.disk.accepting_runs) {

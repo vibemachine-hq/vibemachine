@@ -675,6 +675,66 @@ describe('stuck placement (task VM-117)', () => {
   });
 });
 
+describe('node mount sources in placement (VM-226)', () => {
+  const DATA = { id: 'm1', source: '/srv/datasets', target: '/data', mode: 'ro' as const, scope: {}, required: true };
+  const report = (nodeId: string, present: boolean) =>
+    mdb.repos.nodes.update(nodeId, {
+      last_heartbeat: {
+        at: new Date(now).toISOString(),
+        mount_sources: [
+          { source: DATA.source, present, problem: present ? null : `source ${DATA.source} is missing on this node` },
+        ],
+      },
+    } as never);
+
+  it('a node that reported a required mount missing is skipped; the run goes to the other node', async () => {
+    const a = node('a-box', 5);
+    const b = node('b-box', 5);
+    mdb.repos.nodes.update(a.id, { mounts: [DATA] } as never);
+    report(a.id, false);
+    const p = project('hw');
+    // a-box would win by name; its missing mount sends the run to b-box.
+    const run = await runs.start(p, {}, 'owner');
+    expect(run.node_id).toBe(b.id);
+    // Present again: a-box takes runs again (it sorts first).
+    report(a.id, true);
+    expect((await runs.start(p, { node: 'a-box' }, 'owner')).node_id).toBe(a.id);
+    // A mount scoped to another project does not concern this one.
+    mdb.repos.nodes.update(a.id, { mounts: [{ ...DATA, scope: { projects: ['other'] } }] } as never);
+    report(a.id, false);
+    expect((await runs.start(p, { node: 'a-box' }, 'owner')).node_id).toBe(a.id);
+    // An older node that never reported is not refused.
+    mdb.repos.nodes.update(b.id, { mounts: [DATA], last_heartbeat: { at: new Date(now).toISOString() } } as never);
+    expect((await runs.start(p, { node: 'b-box' }, 'owner')).node_id).toBe(b.id);
+  });
+
+  it('no node has it: nothing starts, the reason names the mount; one health item, resolved once the path is back', async () => {
+    const a = node('a-box', 5);
+    mdb.repos.nodes.update(a.id, { mounts: [DATA] } as never);
+    report(a.id, false);
+    project('hw');
+    const raised: string[] = [];
+    const resolved: string[] = [];
+    const s = scheduler({
+      stuck: { raise: (_p, reason) => raised.push(reason), resolve: (p) => resolved.push(p.slug) },
+    });
+    const pass = await s.tick();
+    expect(pass.started).toEqual([]);
+    expect(pass.refused[0]!.reason).toMatch(
+      /a-box: required mount \/srv\/datasets missing \(source \/srv\/datasets is missing on this node\)/,
+    );
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+    now += 11 * 60_000;
+    await s.tick();
+    expect(raised).toHaveLength(1);
+    expect(raised[0]).toMatch(/required mount \/srv\/datasets/);
+    // The node reports the path: the next pass starts the run and resolves the item.
+    report(a.id, true);
+    expect((await s.tick()).started).toHaveLength(1);
+    expect(resolved).toEqual(['hw']);
+  });
+});
+
 describe('side modes (VM-112)', () => {
   const sideWork: SchedulerOptions['sideWork'] = (p, mode) =>
     new TaskService({ db: mdb }).next(p.id, mode).task !== null;

@@ -5,6 +5,7 @@
  * Protocol 5 (task 214): `requestSecrets(runId)` fetches a session's env over the channel (kept in memory, redacted
  * from the run's spool) and `accounts.wipe` removes node-local logins.
  */
+import { mountSourceProblem } from './node-mounts.js';
 import type { RegistryTestInput } from './registry-test.js';
 import { createRequire } from 'node:module';
 import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
@@ -119,6 +120,11 @@ export interface NodeAgentOptions {
   token: string;
   hello: () => NodeHelloInfo;
   heartbeat: () => Promise<NodeHeartbeat> | NodeHeartbeat;
+  /**
+   * Why a configured mount source cannot be mounted now, null = present (task VM-226: the heartbeat's
+   * `mount_sources` for the sources of `mounts.watch`). Default: the run-start rules without the data dir.
+   */
+  mountCheck?: (source: string) => Promise<string | null>;
   connect?: WebSocketFactory;
   /** First reconnect delay (default 1 s), doubled per failed attempt up to `maxBackoffMs` (default 30 s). */
   initialBackoffMs?: number;
@@ -291,6 +297,8 @@ const OPEN = 1;
 export class NodeAgent {
   private ws: WebSocketLike | undefined;
   private heartbeatTimer: NodeJS.Timeout | undefined;
+  /** Mount sources the master asked about (`mounts.watch`, task VM-226). */
+  private mountSources: string[] = [];
   private inventoryTimer: NodeJS.Timeout | undefined;
   private reconnectTimer: NodeJS.Timeout | undefined;
   private connectTimer: NodeJS.Timeout | undefined;
@@ -423,6 +431,10 @@ export class NodeAgent {
       void Promise.resolve(this.opts.watchdog?.configure(msg)).catch((err: Error) =>
         this.opts.log?.(`watchdog: ${err.message}`),
       );
+      return;
+    }
+    if (msg.type === 'mounts.watch') {
+      this.mountSources = [...new Set(msg.sources)];
       return;
     }
     if (msg.type === 'watchdog.ack') {
@@ -947,9 +959,21 @@ export class NodeAgent {
     if (this.ws && this.ws.readyState === OPEN) void this.beat(this.ws);
   }
 
+  /** The watched mount sources as this node sees them now. */
+  private async mountPresence(): Promise<NonNullable<NodeHeartbeat['mount_sources']>> {
+    const check = this.opts.mountCheck ?? ((source: string) => mountSourceProblem(source));
+    return Promise.all(
+      this.mountSources.map(async (source) => {
+        const problem = await check(source).catch((err: Error) => err.message);
+        return { source, present: problem === null, problem: problem === null ? null : problem.slice(0, 500) };
+      }),
+    );
+  }
+
   private async beat(ws: WebSocketLike): Promise<void> {
     try {
       const heartbeat = await this.opts.heartbeat();
+      if (this.mountSources.length) heartbeat.mount_sources = await this.mountPresence();
       // The node's clock: the master derives the clock skew from it (self-test, task VM-121).
       if (this.ws === ws && ws.readyState === OPEN) {
         this.send({ type: 'heartbeat', heartbeat: { ...heartbeat, at: new Date().toISOString() } });

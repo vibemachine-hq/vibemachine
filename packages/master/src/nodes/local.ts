@@ -18,6 +18,7 @@ import {
   nodeDiskUsage,
   nodeRunStats,
   nodeHello,
+  mountSourceProblem,
   closeTerminals,
   TranscriptSpool,
   type AgentState,
@@ -180,6 +181,8 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
       active_runs: caps.runs.activeRuns(),
     }),
     heartbeat: () => metrics.collect(),
+    // Configured mount sources (task VM-226): the run-start rules, the data dir never mountable.
+    mountCheck: (source) => mountSourceProblem(source, { dataDir: opts.dataDir.root }),
     onAccountsChanged: () => metrics.invalidateAccounts(),
     ...caps,
     ...(opts.spoolDir ? { spool: new TranscriptSpool(opts.spoolDir) } : {}),

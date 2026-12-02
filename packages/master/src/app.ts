@@ -1593,9 +1593,11 @@ export async function buildApp({
               '',
               /per-run max/.test(reason)
                 ? "Fix: lower the project's run limits (Settings → Resources: `resources.limits.*`) to fit a node's per-run max, or raise the node's resources."
-                : /account/.test(reason)
-                  ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
-                  : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
+                : /required mount/.test(reason)
+                  ? 'Fix: create the missing path on the node (the nodes above name it), or make the mount optional / remove it (node page → Mounts & env). The node reports the path with its next heartbeat; runs then start.'
+                  : /account/.test(reason)
+                    ? 'Fix: log an account in again or wait for its limit to reset (Accounts).'
+                    : "Fix: give a node the required labels/runtime (node page → Placement), or change the project's placement settings.",
               '',
               'This item resolves itself when a run of the project starts.',
             ].join('\n'),

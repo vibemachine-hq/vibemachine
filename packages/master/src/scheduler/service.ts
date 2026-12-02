@@ -697,8 +697,9 @@ export const STUCK_AFTER_MS = 10 * 60_000;
 
 /**
  * Refusals only the owner can fix (task VM-117): run limits above a node's per-run max, missing labels/devices/runtime,
+ * a required node mount whose source is missing (VM-226),
  * no usable account. Busy nodes, full slots and offline nodes (the self-test reports those) are not counted.
  */
 export function ownerFixable(reason: string): boolean {
-  return /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runtime|device/i.test(reason);
+  return /per-run max|no usable (\w+ )?account|labels: needs|no \w+ runtime|device|required mount/i.test(reason);
 }

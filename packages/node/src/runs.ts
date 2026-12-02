@@ -9,6 +9,7 @@ import { checkNodeMounts } from './node-mounts.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import { renderMcpConfig, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import {
+  PLACEMENT_REFUSED_PREFIX,
   managedLabels,
   planRunNetwork,
   SCRIPT_OUTPUT_MAX_BYTES,
@@ -1848,7 +1849,7 @@ export class RunExecutor {
         const checked = await checkNodeMounts(run.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
         if (checked.refused) {
           report('placement', 'failed', { detail: checked.refused });
-          exit = { ...exit, outcome: 'failed', reason: `placement refused on this node: ${checked.refused}` };
+          exit = { ...exit, outcome: 'failed', reason: `${PLACEMENT_REFUSED_PREFIX}${checked.refused}` };
           this.opts.log?.(`run ${run.id}: ${exit.reason}`);
           return;
         }

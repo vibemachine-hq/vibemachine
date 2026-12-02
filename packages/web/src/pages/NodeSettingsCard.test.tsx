@@ -123,6 +123,25 @@ describe('NodeSettingsCard (task VM-134)', () => {
     expect(html).toContain('m1 · modes dev, test');
     expect(html).toContain('shared model weights');
     expect(html).toContain('m2 · projects shop · skipped when missing');
+    // Presence as the node last reported it (VM-226): nothing while unknown.
+    expect(html).not.toContain('>present<');
+    expect(html).not.toContain('>missing<');
+    const reported = render(
+      {
+        ...n,
+        last_heartbeat: {
+          ...n.last_heartbeat,
+          mount_sources: [
+            { source: '/srv/models', present: true, problem: null },
+            { source: '/mnt/nas/out', present: false, problem: 'source /mnt/nas/out is missing on this node' },
+          ],
+        },
+      } as Node,
+      'mounts',
+    );
+    expect(reported).toContain('>present<');
+    expect(reported).toContain('>missing<');
+    expect(reported).toContain('title="source /mnt/nas/out is missing on this node"');
     expect(html).toContain('secret HUB_TOKEN');
     expect(html).toContain('Remove mount /mnt/out');
     expect(html).not.toContain('undefined');

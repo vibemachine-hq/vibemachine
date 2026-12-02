@@ -112,6 +112,15 @@ export type NodeSystemInfo = z.infer<typeof NodeSystemInfo>;
  * Last heartbeat (SPEC §3.3). The node protocol is specified in detail later; known fields are typed, unknown
  * fields are kept.
  */
+/** One configured mount source as the node sees it (task VM-226). */
+export const NodeMountPresence = z.object({
+  source: z.string().min(1).max(1000),
+  present: z.boolean(),
+  /** Why it cannot be mounted (missing, refused); null when present. */
+  problem: z.string().max(500).nullable(),
+});
+export type NodeMountPresence = z.infer<typeof NodeMountPresence>;
+
 export const NodeHeartbeat = named(
   'NodeHeartbeat',
   z.looseObject({
@@ -156,6 +165,12 @@ export const NodeHeartbeat = named(
     devices: z.array(DiscoveredDevice).max(200).optional(),
     /** System facts (task VM-133), at most once a minute; older nodes send none. */
     system: NodeSystemInfo.optional(),
+    /**
+     * Presence of the node's configured mount sources (task VM-226), for the sources the master named in
+     * `mounts.watch`: checked with the run-start rules (exists, a dir or file, not a login or the data dir). Absent from
+     * older nodes = unknown (placement does not refuse on it).
+     */
+    mount_sources: z.array(NodeMountPresence).max(100).optional(),
   }),
 );
 export type NodeHeartbeat = z.infer<typeof NodeHeartbeat>;

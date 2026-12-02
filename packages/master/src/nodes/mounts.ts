@@ -15,6 +15,7 @@ import {
   normalMountPath,
   nodeScopeMatches,
   pathWithin,
+  type Node,
   type NodeEnvVar,
   type NodeMount,
   type NodeMountScope,
@@ -148,4 +149,23 @@ export function runNodeMounts(
 /** Forbidden-tree check for stored mounts too (a master data dir configured later): kept as a helper. */
 export function mountSourceStillAllowed(m: NodeMount, extraForbidden: readonly string[]): boolean {
   return nodeMountSourceProblem(m.source, extraForbidden) === null && nodeMountTargetProblem(m.target) === null;
+}
+
+/**
+ * Placement (task VM-226): the first required mount of the run's scope whose source the node reported missing in its
+ * last heartbeat (`mount_sources`), as the node's refusal line; null when none is (or the node never reported).
+ */
+export function requiredMountRefusal(
+  node: Pick<Node, 'mounts' | 'last_heartbeat'>,
+  target: NodeScopeTarget,
+): string | null {
+  const reported = node.last_heartbeat?.mount_sources;
+  if (!reported?.length) return null;
+  const byPath = new Map(reported.map((r) => [r.source, r]));
+  for (const m of node.mounts ?? []) {
+    if (!m.required || !nodeScopeMatches(m.scope, target)) continue;
+    const seen = byPath.get(m.source);
+    if (seen && !seen.present) return `required mount ${m.source} missing (${seen.problem ?? 'not present'})`;
+  }
+  return null;
 }

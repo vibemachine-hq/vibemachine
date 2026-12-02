@@ -50,6 +50,8 @@ import { sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { pickDevices, requiredDevices } from '../nodes/devices.js';
+import { requiredMountRefusal } from '../nodes/mounts.js';
+import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
 import {
   resolveRunResources,
@@ -1667,6 +1669,12 @@ export class RunService {
         projectSlug: project.slug,
         ...(fullAccess ? { fullAccess } : {}),
         ...(devices.length ? { deviceRefusal } : {}),
+        mountRefusal: (node: Node) =>
+          requiredMountRefusal(node, {
+            projectId: project.id,
+            projectSlug: project.slug,
+            mode: (runMode ?? 'dev') as NodeScopeTarget['mode'],
+          }),
       });
     const result = attempt(force);
     const explain = explainPlacement(result);

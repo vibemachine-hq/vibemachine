@@ -1432,6 +1432,16 @@ export const NodeWatchdogConfigMessage = z.object({
 });
 export type NodeWatchdogConfigMessage = z.infer<typeof NodeWatchdogConfigMessage>;
 
+/**
+ * The node's configured mount sources (task VM-226, protocol ≥ 32): sent after `welcome` and whenever the node's mounts
+ * change; the node then reports their presence in every heartbeat (`mount_sources`). An empty list stops the reports.
+ */
+export const NodeMountsWatchMessage = z.object({
+  type: z.literal('mounts.watch'),
+  sources: z.array(z.string().min(1).max(1000)).max(100),
+});
+export type NodeMountsWatchMessage = z.infer<typeof NodeMountsWatchMessage>;
+
 export const WatchdogEvent = z.object({
   id: z.string().min(1).max(64),
   kind: z.literal('master_unreachable'),
@@ -1504,6 +1514,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeErrorMessage,
   NodeRunAckMessage,
   NodeWatchdogConfigMessage,
+  NodeMountsWatchMessage,
   NodeWatchdogAckMessage,
   NodeDockerActionMessage,
   NodeSecretsResultMessage,

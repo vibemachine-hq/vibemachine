@@ -2147,6 +2147,51 @@ test('node detail: Settings → Mounts & env — empty, add dialogs with errors,
   expect(w.problems).toEqual([]);
 });
 
+test('node detail: Mounts & env shows whether the node found each source (VM-226)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const long = '/mnt/nas/very-long-shared-directory-name-for-datasets/計算結果/2026-11-30/models-and-checkpoints';
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as Record<string, unknown> & { last_heartbeat?: Record<string, unknown> };
+      await r.fulfill({
+        response: res,
+        json: {
+          ...body,
+          mounts: [
+            { id: 'm1', source: '/srv/models', target: '/data/models', mode: 'ro', scope: {}, required: true },
+            { id: 'm2', source: long, target: '/data/out', mode: 'rw', scope: { modes: ['dev'] }, required: true },
+          ],
+          last_heartbeat: {
+            ...(body.last_heartbeat ?? {}),
+            mount_sources: [
+              { source: '/srv/models', present: true, problem: null },
+              { source: long, present: false, problem: `source ${long} is missing on this node` },
+            ],
+          },
+        },
+      });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.getByTestId('node-settings').locator('..');
+  await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
+  const panel = page.getByTestId('node-mounts');
+  await panel.scrollIntoViewIfNeeded();
+  await expect(panel.locator('[data-mount="m1"]').getByText('present', { exact: true })).toBeVisible();
+  await expect(panel.locator('[data-mount="m2"]').getByText('missing', { exact: true })).toBeVisible();
+  await check(page, w, info, 'node-mounts-presence');
+  // The panel alone, readable at a glance (the full page is long).
+  await panel.screenshot({ path: join(SHOTS, info.project.name, 'node-mounts-presence-panel.png') });
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Docker table with long names (tasks 365, 390)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: (Item & { name?: string })[] }>(page, '/nodes');

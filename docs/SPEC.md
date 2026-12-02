@@ -673,8 +673,18 @@ Per node, host paths and env vars passed into runs automatically. Node fields `m
   sources inside its own container, so it must see them at the same path (like its data dir: add the volume to the
   node service).
 - Built-in mounts the node always adds (`/vibem/tools` ro, `/vibem/cache` rw) are listed read-only, not editable.
-- Limitation: the master cannot see node paths, so a missing required source is found when the run starts on the node,
-  not at placement; workspace terminals do not get node mounts yet (follow-up task).
+- **Presence at placement** (task VM-226): the master names the node's configured sources in `mounts.watch` (after
+  `welcome` when it has mounts, and on every add/remove; protocol ≥ 32) and the node reports them in every heartbeat as
+  `mount_sources [{source, present, problem}]`, checked by the run-start rules (exists, a dir or file, not a login or
+  its data dir). Placement refuses a node whose **required** mount of the run's scope it reported missing
+  (`<node>: required mount <source> missing (<problem>)`, after the devices filter); a node that never reported
+  (older) is not refused. When no node can take the run, the scheduler records the reason and — owner-fixable — raises
+  the project's "Runs cannot start" health item after 10 min, resolved by the next run that starts (once a node reports
+  the path). A run a node still refuses at start (the path vanished after its heartbeat) ends `failed` without
+  counting a task attempt (`placement refused on this node: …` is not the task's fault); its task goes back to `ready`.
+  The node page (Mounts & env) and `vibem node show` / `vibem node mount ls` show each mount as present / missing (with
+  the reason) / unknown.
+- Limitation: workspace terminals do not get node mounts yet (follow-up task).
 
 ### 4.8 Device (node resource)
 `id, node_id, kind (usb|block|serial|kvm|gpu|other), match {vendor, product, serial, path}, label, connected (bool),

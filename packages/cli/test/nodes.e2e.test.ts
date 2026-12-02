@@ -213,7 +213,7 @@ describe('vibem node', () => {
       ]);
       expect(added.code, added.err.join('\n')).toBe(0);
       const mounts = await vibem(['node', 'mount', 'ls', 'pi-5']);
-      expect(mounts.out).toContain('m1  /srv/models → /data/models  ro  modes dev, test  required');
+      expect(mounts.out).toContain('m1  /srv/models → /data/models  ro  modes dev, test  required  presence unknown');
       expect(mounts.out.some((l) => l.startsWith('(node)  /vibem/cache  rw  built in'))).toBe(true);
       const forbidden = await vibem(['node', 'mount', 'add', 'pi-5', '/home/pi/.claude', '--target', '/data/c']);
       expect(forbidden.code).toBe(1);

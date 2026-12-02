@@ -2,11 +2,11 @@
  * Releasing a run's tasks (task VM-128): a task that is still `in_progress` when the run holding it ends would never be
  * given out again (dev candidates are `ready` tasks; an `in_progress` task is only picked by its own run). When a run
  * ends in a terminal state, its `in_progress` tasks go back to `ready` — handoff and assumptions kept, a line saying
- * which run released them first in the handoff, `attempts + 1` only when the run failed (a lost run or one the owner
- * stopped is not the task's fault). {@link reconcileOrphanTasks} does the same for `in_progress` tasks no active run
+ * which run released them first in the handoff, `attempts + 1` only when the run failed (a lost run, one the owner
+ * stopped or one a node refused at start — `placement refused on this node: …`, VM-226 — is not the task's fault). {@link reconcileOrphanTasks} does the same for `in_progress` tasks no active run
  * holds (master restarts, runs that vanished), at startup and periodically.
  */
-import type { JsonObject, Run, RunStatus, Task } from '@vibem/shared';
+import { PLACEMENT_REFUSED_PREFIX, type JsonObject, type Run, type RunStatus, type Task } from '@vibem/shared';
 import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -23,7 +23,8 @@ const HOLDING: readonly RunStatus[] = ['queued', 'starting', 'running', 'idle'];
 const HANDOFF_MAX = 65_536;
 
 function release(deps: ReleaseDeps, task: Task, run: Pick<Run, 'id' | 'status'> | null, reason: string, actor: string) {
-  const counts = run?.status === 'failed';
+  // A node refusing the run at start (a required mount gone since its heartbeat, VM-226) is not the task's fault.
+  const counts = run?.status === 'failed' && !reason.includes(PLACEMENT_REFUSED_PREFIX);
   const at = new Date((deps.now ?? Date.now)()).toISOString();
   const line = run
     ? `Released from run ${run.id} (${run.status}: ${reason}) at ${at}; continue from this handoff.`

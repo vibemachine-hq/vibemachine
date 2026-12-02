@@ -1882,3 +1882,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   reports its new state at its next own check (≤ 6 h); the call's answer carries the re-read `updates_after` at once.
   Steps and outputs are node activity events (not appended to the `node-recipe-<node>` runbook: a recipe is the setup
   to re-apply, not a log).
+
+- **2026-12-02 — Placement knows node mount sources (task VM-226, owner request 2026-12-01).** Mounts are configured
+  per node, so the master asks each node about its own sources (`mounts.watch`) and the node answers in its heartbeat
+  (`mount_sources`) with the same rules it applies at run start — no new node API, no file contents, an additive message
+  (protocol 32 nodes; older ones simply report nothing and are never refused on it). A required mount reported missing
+  refuses only that node; a run of its scope then goes to a node without that mount, which is what "skip the node
+  instead of failing the run" means for per-node configuration. The owner-facing signal reuses the scheduler's
+  "Runs cannot start" health item (owner-fixable reasons, VM-117) with a mount-specific fix line instead of a second
+  item kind; it resolves when a run starts after the node reports the path. A start-time refusal (race) counts no task
+  attempt: the release step skips attempts for `placement refused on this node: …` reasons.

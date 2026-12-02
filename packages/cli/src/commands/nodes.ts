@@ -3,6 +3,7 @@ import type { ApiToken, DevicePatch, Node, NodeImagesStatus, NodeSystemInfo, Reg
 import {
   formatNodeSetting,
   NODE_BUILTIN_MOUNTS,
+  nodeMountPresence,
   nodeScopeLabel,
   NODE_SETTING_GROUPS,
   NODE_SETTINGS,
@@ -308,6 +309,12 @@ export const nodeCommands: Command[] = [
           ['vibem disk', diskLine(n)],
           ['warnings', n.effective_resources.warnings],
           ['devices', n.devices.map((d) => `${d.kind} ${d.label || d.id}`)],
+          [
+            'mounts',
+            (n.mounts ?? []).map(
+              (m) => `${m.source} → ${m.target}${m.required ? ' (required)' : ''}: ${presenceText(n, m.source)}`,
+            ),
+          ],
           // Read-only (VM-257): the owner's deploy-targets.json on the node, as its hello listed it.
           [
             'deploy targets',
@@ -995,6 +1002,12 @@ function scopeOf(ctx: Context): { projects?: string[]; modes?: never[] } {
   return { ...(projects.length ? { projects } : {}), ...(modes.length ? { modes: modes as never[] } : {}) };
 }
 
+/** `present`, `missing: <why>` or `presence unknown` as the node last reported the source (task VM-226). */
+function presenceText(n: Node, source: string): string {
+  const p = nodeMountPresence(n.last_heartbeat, source);
+  return p.state === 'present' ? 'present' : p.state === 'missing' ? `missing: ${p.problem ?? ''}` : 'presence unknown';
+}
+
 /** `vibem node mount ls` lines: the node's own mounts (not editable), then the owner's. */
 function mountLines(n: Node): string[] {
   return [
@@ -1006,6 +1019,7 @@ function mountLines(n: Node): string[] {
         m.mode,
         nodeScopeLabel(m.scope),
         m.required ? 'required' : 'optional',
+        presenceText(n, m.source),
         m.description ? oneLine(m.description, 60) : '',
       ),
     ),
