@@ -5,7 +5,7 @@
  * long-non-ASCII-name states.
  */
 import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from '@playwright/test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
@@ -4332,6 +4332,64 @@ test('nodes: the main problem in the list, every problem on the node page (VM-46
   await expect(card.getByRole('listitem').first()).toContainText('since 3 h ago');
   await expect(card.getByRole('button', { name: 'Uncordon' })).toBeVisible();
   await check(page, w, info, 'node-problems');
+  expect(w.problems).toEqual([]);
+});
+
+test('node logs: the last lines a disconnected node sent, level filter, download, live follow (VM-470)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const node = (await api<{ items: { id: string; name: string }[] }>(page, '/nodes')).items[0]!;
+  await page.goto(`${base()}/nodes/${node.id}/logs`);
+  await settle(page);
+  await expect(page.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
+  const log = page.getByRole('log', { name: 'Node log' });
+  // The seeded node never connected to this master: the lines it sent last, and no Live.
+  await expect(log.getByRole('listitem')).toHaveCount(10);
+  await expect(page.getByText(`${node.name} is not connected`)).toBeVisible();
+  await expect(log).toContainText('деплой у «бухгалтерія»: ціль prod-pi готова');
+  await expect(page.getByRole('switch', { name: 'Live' })).toBeDisabled();
+  await check(page, w, info, 'node-logs');
+  await page.getByRole('radio', { name: 'Errors' }).click();
+  await expect(log.getByRole('listitem')).toHaveCount(1);
+  await expect(log.getByRole('listitem')).toContainText('image pull failed');
+  await page.getByRole('radio', { name: 'Warnings' }).click();
+  await expect(log.getByRole('listitem')).toHaveCount(3);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download the shown lines' }).click(),
+  ]);
+  expect(download.suggestedFilename()).toMatch(new RegExp(`^${node.name}-node-\\d{8}T\\d{6}\\.log$`));
+  const text = readFileSync(await download.path(), 'utf8')
+    .split('\n')
+    .filter(Boolean);
+  expect(text).toHaveLength(3);
+  expect(text[0]).toMatch(/^\S+Z {2}WARN {3}disconnected \(1006\)/);
+
+  // A connected node of protocol 36 (stubbed): Live follows its NDJSON stream.
+  const live = (seq: number, level: string, text: string) =>
+    JSON.stringify({ seq, at: new Date(Date.now() - (3 - seq) * 1000).toISOString(), level, text });
+  await page.route(/\/api\/v1\/nodes\/[^/]+\/logs\?/, async (r) => {
+    if (r.request().url().includes('follow=true')) {
+      return r.fulfill({
+        contentType: 'application/x-ndjson',
+        body: `${live(1, 'info', 'state connected')}\n${live(2, 'error', 'heartbeat failed: socket hang up')}\n`,
+      });
+    }
+    const res = await r.fetch();
+    const body = (await res.json()) as Record<string, unknown>;
+    return r.fulfill({ response: res, json: { ...body, connected: true, live: true, live_reason: null } });
+  });
+  await page.reload();
+  await settle(page);
+  await page.getByRole('radio', { name: 'All' }).click();
+  await expect(page.getByText(`${node.name} is not connected`)).toHaveCount(0);
+  await page.getByRole('switch', { name: 'Live' }).click();
+  await expect(log.getByRole('listitem')).toHaveCount(2);
+  await expect(log).toContainText('heartbeat failed: socket hang up');
+  // The stub's stream ends at once, as when the node disconnects.
+  await expect(page.getByText('The live follow ended: the node disconnected.')).toBeVisible();
+  await check(page, w, info, 'node-logs-live');
   expect(w.problems).toEqual([]);
 });
 

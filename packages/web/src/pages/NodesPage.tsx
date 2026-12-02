@@ -44,6 +44,7 @@ import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
 import { NodeSystemCard } from './NodeSystemCard.js';
+import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
 import { NodeImageCard } from './NodeImageCard.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
@@ -528,6 +529,7 @@ export const NODE_TABS = [
   { path: 'devices', label: 'Devices & GPUs' },
   { path: 'settings', label: 'Settings' },
   { path: 'system', label: 'System' },
+  { path: 'logs', label: 'Logs' },
 ] as const;
 export type NodeTab = (typeof NODE_TABS)[number]['path'];
 
@@ -580,6 +582,8 @@ function NodeDetail() {
         <DevicesCard node={n} />
       ) : tab === 'settings' ? (
         <NodeSettingsCard node={n} />
+      ) : tab === 'logs' ? (
+        <NodeLogsCard node={n} />
       ) : (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">
