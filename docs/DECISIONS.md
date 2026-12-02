@@ -2036,3 +2036,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `cordon_reason: image_update` and lifts only that one and, after a successful update, `protocol_mismatch` (the node
   is back on a compatible build); an owner's or a drain's cordon stays. Node problems show it as "Cordoned for an
   update".
+
+- **2026-12-02 — Idle sessions' kept state is persisted; it expires after 14 days (task VM-288).** A node restart
+  reaped the session dirs of idle interactive sessions (their run state is dropped at idle, the kept entry lived in
+  memory only), and with them the CLI's conversation of sessions without a node login (`<provider>-config`), so a
+  resume found no conversation. Of the two options in the task, the kept state is now written next to the run states
+  (`<runStateDir>/kept/<id>.json`) and reloaded at start (dir kept, session shells work again) rather than moving the
+  config dir out of the session dir: the worktree must survive too, and a dir outside the session would need its own
+  cleanup. The master's `run.stop` for an idle run cannot reach a node that is down, so a kept state expires 14 days
+  after the run went idle (`keptSessionTtlMs`) and its dir is reaped then; a run with run state too (died during a
+  resumed turn) is salvaged as before, which also drops its kept state.
