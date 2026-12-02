@@ -1677,6 +1677,32 @@ test('screen node detail', async ({ page }, info) => {
   }
 });
 
+test('node detail: resource history charts CPU, memory and disk over a range (VM-310)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  await page.goto(`${base()}/nodes/${nodes.items[0]!.id}/resources`);
+  for (const m of ['CPU', 'Memory', 'Disk']) {
+    await expect(page.getByRole('img', { name: new RegExp(`^${m} use, 24h: latest \\d+%`) })).toBeVisible();
+  }
+  // The seeded node was offline 100–120 minutes ago: the CPU line is drawn in more than one piece.
+  const cpu = page.getByRole('img', { name: /^CPU use, 24h/ });
+  expect(await cpu.locator('path').count()).toBeGreaterThan(1);
+  await expect(page.getByTestId('history-memory')).toHaveText(/^\d+% · [\d.]+ GB of 7\.9 GB$/);
+  // Hover shows the bucket's time and values.
+  await expect(page.getByTestId('history-at')).toHaveText('Averages per minute');
+  await cpu.scrollIntoViewIfNeeded();
+  const box = (await cpu.boundingBox())!;
+  await cpu.hover({ position: { x: box.width * 0.5, y: box.height / 2 } });
+  await expect(page.getByTestId('history-at')).toHaveText(/^\d{1,2}:\d{2}/);
+  await expect(page.getByTestId('history-cpu')).toHaveText(/^\d+% · peak \d+%$/);
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'node-history-hover.png') });
+  await check(page, w, info, 'node-history-24h');
+  await page.getByRole('radio', { name: '30d' }).click();
+  await expect(page.getByRole('img', { name: /^Disk use, 30d: latest \d+%/ })).toBeVisible();
+  await check(page, w, info, 'node-history-30d');
+  expect(w.problems).toEqual([]);
+});
+
 test('nodes: the run slot summary counts like the Dashboard KPI, controller sessions apart (VM-358)', async ({
   page,
 }, info) => {
