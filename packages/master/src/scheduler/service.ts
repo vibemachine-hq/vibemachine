@@ -628,11 +628,12 @@ export class Scheduler {
       const runs = active.filter((r) => r.project_id === project.id && r.mode === mode).length;
       const max = config.modes[mode].concurrency;
       const slot = (state: SchedulerProjectState, reason: string) => out.push({ mode, state, reason, runs });
+      // Nothing to do is idle before any reason to wait (VM-521): a side mode without work never "waits".
       const why = this.sideWaits(project, config, ctx);
       if (runs > 0) {
         slot('running', `${runs} ${mode} run${runs === 1 ? '' : 's'} running (at most ${max})`);
-      } else if (why) slot('waiting', why);
-      else if (!this.opts.sideWork?.(project, mode)) slot('idle', `no ready ${mode} task`);
+      } else if (!this.opts.sideWork?.(project, mode)) slot('idle', `no ready ${mode} task`);
+      else if (why) slot('waiting', why);
       else {
         const refused = this.reported.get(`${project.id}:${mode}`);
         if (refused) slot('waiting', refused);

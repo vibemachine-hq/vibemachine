@@ -6793,10 +6793,12 @@ test('research side mode: runs list mode, the side slot under the project header
       page,
       '/scheduler',
     );
-    expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual(['research']);
+    expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual(['research', 'design']);
     await page.goto(`${base()}/projects/shop/board?type=research`);
     await settle(page);
-    await expect(page.getByTestId('project-side-line')).toContainText('Research ·');
+    await expect(page.locator('[data-testid="project-side-line"][data-mode="research"]')).toContainText('Research ·');
+    // Design has no ready task here: its idle slot is not shown (VM-521).
+    await expect(page.locator('[data-testid="project-side-line"][data-mode="design"]')).toHaveCount(0);
     // Board: only research tasks.
     await expect(page.getByLabel('Type')).toHaveValue('research');
     await expect(page.getByText('Compare message queues for the order events').first()).toBeVisible();
