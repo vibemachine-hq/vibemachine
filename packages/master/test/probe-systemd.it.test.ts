@@ -339,4 +339,109 @@ describe.skipIf(!probeDir)('bootstrap line on a systemd machine with the real pr
       expect((await exec('id -u')).status).toBe(409);
     },
   );
+  it(
+    'the node recipe re-applied from a new provisioning session changes nothing; the node stays joined (VM-216)',
+    { timeout: 300_000 },
+    async () => {
+      // The first provisioning left a node, its recipe and a machine without the probe.
+      const node = mdb.repos.nodes.getByName('test-box')!;
+      expect(node).toBeTruthy();
+      const firstSession = mdb.repos.provisionSessions.list().find((x) => x.node_id === node.id)!;
+      expect(firstSession.recipe_runbook_id).toBeTruthy();
+      const recipe = mdb.repos.runbooks.get(firstSession.recipe_runbook_id!)!.prompt;
+      // What the machine looks like: users, the node data dir, the stub docker, units — not the stub's call log.
+      const snapshot = async () =>
+        (
+          await inBox(
+            'sha256sum /etc/passwd /etc/group /etc/shadow /usr/local/bin/docker; ' +
+              "stat -c '%n %U:%G %a %Y' /var/lib/vibemachine/node /home/vibem; " +
+              'ls -A /etc/systemd/system | sort; ls -A /etc/vibemachine /usr/local/lib/vibemachine 2>&1 | sort',
+          )
+        ).out;
+      const before = await snapshot();
+      expect(before).toContain('/var/lib/vibemachine/node vibem:vibem');
+      const dockerCalls = (await inBox('wc -l < /tmp/docker.log')).out.trim();
+
+      // The recipe's steps as the provisioning agent reads them.
+      const steps = [...recipe.matchAll(/^## (s\d+)\. (.+)\nwhy: (.+)\nchanges: (.+)\n```sh\n([\s\S]*?)\n```/gm)].map(
+        (m) => ({ title: m[2]!, why: m[3]!, changes: m[4]!, script: m[5]! }),
+      );
+      expect(steps.map((x) => x.title)).toEqual(['vibem user and data dir', 'Node service']);
+      // The node service script is only its first line in the recipe: a re-apply would need a new join token.
+      const serviceLine = steps[1]!.script.split('\n').find((l) => l.startsWith('# vibem node service for'));
+      expect(serviceLine).toMatch(/issue a new one with `vibem provision join-token <id>`/);
+
+      // A new probe on the same machine (the first one removed itself) and a new session.
+      const { token } = (await api('POST', '/nodes/provision-tokens', { name: 'test box' })) as { token: string };
+      const installed = await inBox(`curl -fsSL http://${master}/bootstrap/${token} | sh`);
+      expect(installed.code, installed.out).toBe(0);
+      await until(async () => (await probes())[0]?.status === 'connected', 60_000, 'second probe');
+      const [probe] = await probes();
+      const project = mdb.repos.projects.getBySlug('internal-it')!;
+      const run = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'chat',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+      });
+      const agent = tokens.create({ scope: `run:${run.id}` }).secret;
+      const created = await call('POST', '/provisions', { probe_id: probe!.id, agent: false });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const sid = (created.body as ProvisionSession).id;
+      app.provisions!.attachRun(sid, run.id);
+      const as = (method: string, path: string, body?: unknown) =>
+        call(method, `/provisions/${sid}${path}`, body, agent);
+      const plan = await as('POST', '/plan', {
+        summary: 'Re-apply node-recipe-test-box',
+        steps: steps.map(({ title, why, changes }) => ({ title, why, changes })),
+      });
+      expect(plan.body).toMatchObject({ status: 'awaiting_approval' });
+      expect(
+        (await call('POST', `/inbox/${(plan.body as ProvisionSession).inbox_id!}/answer`, { option: 'approve' }))
+          .status,
+      ).toBe(200);
+      await until(async () => mdb.repos.provisionSessions.get(sid)?.status === 'executing', 10_000, 'approval');
+
+      // Every recipe script runs again as root and succeeds; the node service line is left out (its result holds).
+      const scripts = [
+        steps[0]!.script,
+        steps[1]!.script
+          .split('\n')
+          .filter((l) => l !== serviceLine)
+          .join('\n')
+          .trim(),
+      ];
+      for (const [i, script] of scripts.entries()) {
+        const r = await as('POST', '/exec', { command: { script }, step: `s${i + 1}` });
+        expect(r.body, script).toMatchObject({ ok: true, exit_code: 0 });
+        await as('POST', `/steps/s${i + 1}`, { status: 'done' });
+      }
+      // No new join token for a machine that is a node already.
+      const again = await as('POST', '/join-token', {});
+      expect(again.status).toBe(409);
+      expect(JSON.stringify(again.body)).toContain('name_taken');
+      const done = await as('POST', '/finish', { status: 'done', report: 'recipe re-applied', node_id: node.id });
+      expect(done.body).toMatchObject({ status: 'done', node_id: node.id });
+      await app.provisions!.settled(sid);
+      await until(
+        async () =>
+          (
+            await inBox('ls /etc/vibemachine /usr/local/lib/vibemachine 2>&1 | grep -c "No such" || true')
+          ).out.trim() === '2',
+        30_000,
+        'second probe removed',
+      );
+
+      // Nothing changed: same users, data dir (owner, mode, mtime), stub docker, units; no docker call at all.
+      expect(await snapshot()).toBe(before);
+      expect((await inBox('wc -l < /tmp/docker.log')).out.trim()).toBe(dockerCalls);
+      expect(mdb.repos.nodes.list().map((n) => [n.id, n.name])).toEqual([[node.id, 'test-box']]);
+      const after = mdb.repos.provisionSessions.get(sid)!;
+      expect(after.smoke?.checks.find((c) => c.name === 'container')).toMatchObject({ ok: true });
+      expect(after.probe_removed_at).toBeTruthy();
+      expect(await probes()).toEqual([]);
+    },
+  );
 });

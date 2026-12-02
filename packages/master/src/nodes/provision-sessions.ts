@@ -118,10 +118,14 @@ export function nodeNameOf(name: string): string {
 const MAX_STEP_SCRIPTS = 40;
 const MAX_SCRIPT_CHARS = 16_000;
 
+const RECIPE_TOKEN_HINT = ' — issue a new one with `vibem provision join-token <id>` and run its script';
+
 /** A script as the recipe keeps it: the node service script only as its first line (it carries the join token). */
 export function recipeScript(script: string): string {
   if (script.startsWith(NODE_SERVICE_MARK)) {
-    return `${script.split('\n')[0]} — issue a new one with \`vibem provision join-token <id>\` and run its script`;
+    // A recipe re-applied as written runs this line again (a comment): keep the hint once (task VM-216).
+    const first = script.split('\n')[0]!.split(RECIPE_TOKEN_HINT)[0]!;
+    return `${first}${RECIPE_TOKEN_HINT}`;
   }
   return script.length > MAX_SCRIPT_CHARS ? `${script.slice(0, MAX_SCRIPT_CHARS)}\n# … (cut)` : script;
 }

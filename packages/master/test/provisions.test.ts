@@ -887,6 +887,135 @@ describe('provisioning sessions (task 509)', () => {
     expect(await probes()).toEqual([]);
   });
 
+  it('the node recipe re-applied on the joined machine: same scripts again, the node service held back, the same node (VM-216)', async () => {
+    // A machine whose scripts only change what is missing (as the recipe asks): the second pass must find it all there.
+    const state = new Set<string>();
+    const changes: string[] = [];
+    const machine = (text: string): ProbeExecResult => {
+      for (const [mark, thing] of [
+        ['useradd', 'user vibem'],
+        ['mkdir -p /var/lib/vibemachine/node', 'data dir'],
+        ['docker run -d --name vibem-node', 'node container'],
+      ] as const) {
+        if (text.includes(mark) && !state.has(thing)) {
+          state.add(thing);
+          changes.push(thing);
+        }
+      }
+      return ok('done\n');
+    };
+    const steps = [
+      { title: 'vibem user and data dir', why: 'Runs use it.', changes: 'system user vibem, the node data dir' },
+      { title: 'Node service', why: 'Joins the master.', changes: 'vibem-node container' },
+    ];
+    const userScript =
+      'id -u vibem >/dev/null 2>&1 || useradd --system --create-home vibem\n' +
+      'mkdir -p /var/lib/vibemachine/node && chown vibem: /var/lib/vibemachine/node';
+
+    // First provisioning: user and data dir, node service, join, done → recipe saved, probe removed.
+    const ran1: string[] = [];
+    const first = await connectedProbe(ran1, machine);
+    const agent1 = runToken();
+    const s1 = (await api('POST', '/provisions', { probe_id: first.id, agent: false })).body as ProvisionSession;
+    app.provisions!.attachRun(s1.id, agent1.id);
+    const p1 = `/provisions/${s1.id}`;
+    expect((await api('POST', `${p1}/plan`, { summary: 'user, node service', steps }, agent1.secret)).status).toBe(200);
+    expect((await api('POST', `${p1}/approve`, {})).status).toBe(200);
+    expect(
+      (await api('POST', `${p1}/exec`, { step: 's1', command: { script: userScript } }, agent1.secret)).status,
+    ).toBe(200);
+    await api('POST', `${p1}/steps/s1`, { status: 'done' }, agent1.secret);
+    const join = (await api('POST', `${p1}/join-token`, {}, agent1.secret)).body as { script: string };
+    const secret = /VIBEM_JOIN='([^']+)'/.exec(join.script)![1]!;
+    expect(
+      (await api('POST', `${p1}/exec`, { step: 's2', command: { script: join.script } }, agent1.secret)).status,
+    ).toBe(200);
+    const joined = (
+      await api(
+        'POST',
+        '/nodes/join',
+        { token: secret, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' } },
+        '',
+      )
+    ).body as { node: { id: string } };
+    await api('POST', `${p1}/steps/s2`, { status: 'done' }, agent1.secret);
+    await api('POST', `${p1}/finish`, { status: 'done', report: 'joined' }, agent1.secret);
+    await app.provisions!.settled(s1.id);
+    first.probe.stop();
+    expect(changes).toEqual(['user vibem', 'data dir', 'node container']);
+    const recipeId = mdb.repos.provisionSessions.get(s1.id)!.recipe_runbook_id!;
+    const recipe = mdb.repos.runbooks.get(recipeId)!.prompt;
+    expect(recipe).not.toContain(secret);
+
+    // The recipe as a provisioning agent reads it: each step with its title, why, changes and scripts.
+    const parsed = [...recipe.matchAll(/^## (s\d+)\. (.+)\nwhy: (.+)\nchanges: (.+)\n```sh\n([\s\S]*?)\n```/gm)].map(
+      (m) => ({ id: m[1]!, title: m[2]!, why: m[3]!, changes: m[4]!, script: m[5]! }),
+    );
+    expect(parsed.map((p) => [p.id, p.title])).toEqual([
+      ['s1', 'vibem user and data dir'],
+      ['s2', 'Node service'],
+    ]);
+    expect(parsed[0]!.script).toBe(userScript);
+    // The node service script is kept only as its first line: a re-apply must issue a new join token.
+    expect(parsed[1]!.script).toMatch(
+      /^# vibem node service for gpu-box .* issue a new one with `vibem provision join-token <id>`/,
+    );
+
+    // Second pass on the same machine: a new probe and session, the recipe's plan approved again.
+    const changedBefore = changes.length;
+    const ran2: string[] = [];
+    const second = await connectedProbe(ran2, machine);
+    const agent2 = runToken();
+    const s2 = (await api('POST', '/provisions', { probe_id: second.id, agent: false })).body as ProvisionSession;
+    app.provisions!.attachRun(s2.id, agent2.id);
+    const p2 = `/provisions/${s2.id}`;
+    const plan = await api(
+      'POST',
+      `${p2}/plan`,
+      {
+        summary: 'Re-apply node-recipe-gpu-box',
+        steps: parsed.map(({ title, why, changes: c }) => ({ title, why, changes: c })),
+      },
+      agent2.secret,
+    );
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    expect((await api('POST', `${p2}/approve`, {})).status).toBe(200);
+    // The recipe's user step runs again as written.
+    const r1 = await api('POST', `${p2}/exec`, { step: 's1', command: { script: parsed[0]!.script } }, agent2.secret);
+    expect(r1.body).toMatchObject({ ok: true, exit_code: 0 });
+    expect(ran2).toContain(userScript);
+    // The node service step: its result holds (the node is joined under that name), so no new token is issued.
+    const again = await api('POST', `${p2}/join-token`, {}, agent2.secret);
+    expect(again.status).toBe(409);
+    expect(JSON.stringify(again.body)).toContain('name_taken');
+    await api('POST', `${p2}/steps/s1`, { status: 'done' }, agent2.secret);
+    await api('POST', `${p2}/steps/s2`, { status: 'skipped', note: 'gpu-box is joined already' }, agent2.secret);
+    const done = await api(
+      'POST',
+      `${p2}/finish`,
+      { status: 'done', report: 'recipe re-applied, nothing changed', node_id: joined.node.id },
+      agent2.secret,
+    );
+    expect(done.body).toMatchObject({ status: 'done', node_id: joined.node.id });
+    await app.provisions!.settled(s2.id);
+    second.probe.stop();
+
+    // Nothing changed on the machine; the node is the same one; the recipe is replaced, not duplicated; probe gone.
+    expect(changes.length).toBe(changedBefore);
+    expect(ran2.some((c) => c.includes('docker run -d --name vibem-node'))).toBe(false);
+    expect(mdb.repos.nodes.list().map((n) => [n.id, n.name])).toEqual([[joined.node.id, 'gpu-box']]);
+    const after = mdb.repos.provisionSessions.get(s2.id)!;
+    expect(after.smoke?.status).toBe('passed');
+    expect(after.probe_removed_at).toEqual(expect.any(String));
+    expect(await probes()).toEqual([]);
+    const recipeProject = mdb.repos.runbooks.get(after.recipe_runbook_id!)!.project_id;
+    const recipes = mdb.repos.runbooks.list(recipeProject).filter((r) => r.name === 'node-recipe-gpu-box');
+    expect(recipes.map((r) => r.id)).toEqual([after.recipe_runbook_id]);
+    // The re-applied recipe keeps the user step; the skipped node service step is left out.
+    expect(recipes[0]!.prompt).toContain('## s1. vibem user and data dir');
+    expect(recipes[0]!.prompt).not.toContain('## s2.');
+  });
+
   it('cancel closes the probe session; a master restart re-opens the active ones', async () => {
     const ran: string[] = [];
     const { probe, id: probeId } = await connectedProbe(ran);
