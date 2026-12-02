@@ -38,7 +38,12 @@ export function Tag({
   );
 }
 
-/** Segmented control (radio group semantics). `labels` overrides the shown text of options (default: the value). */
+/**
+ * Segmented control (radio group semantics). `labels` overrides the shown text of options (default: the value).
+ * As wide as its options, never wider (VM-249, DESIGN §4): `w-fit` keeps a flex column or grid parent from stretching
+ * it with empty space after the last option, `max-w-full` lets long labels wrap inside their segment instead of
+ * pushing the page sideways.
+ */
 export function Segmented<T extends string>({
   value,
   options,
@@ -58,7 +63,11 @@ export function Segmented<T extends string>({
   nowrap?: boolean;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-md border border-bd bg-s2 p-0.5">
+    <div
+      role="radiogroup"
+      aria-label={label}
+      className="inline-flex w-fit max-w-full rounded-md border border-bd bg-s2 p-0.5 max-md:p-px"
+    >
       {options.map((o) => (
         <button
           key={o}
@@ -67,7 +76,7 @@ export function Segmented<T extends string>({
           aria-checked={o === value}
           disabled={disabled}
           onClick={() => o !== value && onChange(o)}
-          className={`h-8 min-w-16 rounded px-3 text-[12px] ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:h-11 ${
+          className={`min-h-[26px] min-w-16 rounded px-3 py-0.5 text-[12px] leading-4 ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:min-h-11 ${
             o === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'
           }`}
         >
