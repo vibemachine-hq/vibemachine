@@ -29,7 +29,7 @@ function allowed(schema: z.ZodType): SettingControlKind[] {
   if (s instanceof z.ZodBoolean) return ['switch'];
   if (s instanceof z.ZodEnum) return ['select', 'provider', 'effort'];
   if (s instanceof z.ZodNumber) return ['slider', 'number', 'duration'];
-  if (s instanceof z.ZodRecord) return ['json'];
+  if (s instanceof z.ZodRecord || s instanceof z.ZodObject) return ['json'];
   if (s instanceof z.ZodArray) {
     const el = unwrap(s.element as z.ZodType);
     if (el instanceof z.ZodObject) return ['json', 'policy_rules'];

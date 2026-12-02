@@ -713,6 +713,20 @@ without nvidia-smi still sees it); unavailable when the kernel module is not loa
 runtime (nvidia-container-toolkit). Tools run only when an NVIDIA GPU is present and are cached for 10 min. AMD: VRAM
 from sysfs `mem_info_vram_total`, unavailable without `/sys/class/kfd` (amdkfd). Intel: render node only (VRAM null).
 Assignment to runs, shared GPUs and VRAM monitoring: VM-190, VM-191.
+*GPU requests (task VM-271, part A of VM-190):* the owner sets per GPU `share` (`exclusive`, default, or `shared`) and
+`max_shared_runs` (shared only, 1–64, null = 1) with `PATCH /nodes/:id/devices/:dev` (400 for other kinds; on a GPU
+`exclusive` mirrors `share`, so `vibem device set --exclusive|--shared` works). A run's GPU request
+`{count, vendor?, min_vram_mb?, vram_mb?}` is its task's `requirements.gpu` (the largest among its tasks), else the
+config `resources.limits.gpu` (default null; controllers and chats take none); it is stored as `run.resources.gpu`.
+Placement (after the device filter) takes only a node with `count` GPUs of the vendor, with at least the larger of
+`min_vram_mb`/`vram_mb` VRAM, allowed for the project, exposed, plugged in, usable (`gpu.unavailable` null) and free —
+an exclusive GPU when no other active run holds its lock (`lock_run_id`), a shared one while fewer than
+`max_shared_runs` other active runs use it (`shared_run_ids`; ended runs' entries are stale). The node's line says why
+(`x86: gpu: needs 1 nvidia GPU with ≥ 8000 MB VRAM: none free (gpu0 in use by run …)`). Dispatch picks the GPUs in
+index order, locks or counts them until `run.exit` and puts them on `run.start.devices` as `kind: gpu` with
+`gpu {vendor, index}` (409 `gpu_unavailable` when they went in the meantime: the run fails like a device refusal).
+Passthrough to the container (NVIDIA `DeviceRequests`) is VM-190 part B; until then the render node is passed like a
+device. Limitation: `tasks/next` and the scheduler do not hold GPU tasks back for a free GPU yet (devices do, VM-2).
 *Runs (task 519):* a run gets the devices its tasks require (`requirements.devices`, by label, case-insensitive) on its
 node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
 — `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive

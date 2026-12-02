@@ -11,6 +11,7 @@ import type {
   DeviceMatch,
   DevicePatch,
   DiscoveredDevice,
+  GpuRequest,
   NodeRunStartMessage,
 } from '@vibem/shared';
 
@@ -80,6 +81,120 @@ export function pickDevices(
     picked.push(free);
   }
   return { picked };
+}
+
+/** `1 nvidia GPU with ≥ 8192 MB VRAM` — a GPU request in words. */
+export function describeGpuRequest(req: GpuRequest): string {
+  const vram = Math.max(req.min_vram_mb ?? 0, req.vram_mb ?? 0);
+  return `${req.count}${req.vendor ? ` ${req.vendor}` : ''} GPU${req.count === 1 ? '' : 's'}${vram ? ` with ≥ ${vram} MB VRAM` : ''}`;
+}
+
+/** The runs on a shared GPU that are still active (an ended run's entry is stale). */
+export function sharedHolders(d: Device, runId: string | null, runActive?: (runId: string) => boolean): string[] {
+  return d.shared_run_ids.filter((id) => id !== runId && (runActive ? runActive(id) : true));
+}
+
+/**
+ * The GPUs of one node a run gets for its request (task VM-271; shared by placement and dispatch): `count` devices of
+ * kind `gpu` of the vendor and with the VRAM asked for that the run's project may use, exposed, plugged in, usable on
+ * this node (`gpu.unavailable` null), and free: an `exclusive` GPU when no other active run holds its lock, a `shared`
+ * one while fewer than `max_shared_runs` (default 1) other active runs use it. Free GPUs are taken in index order,
+ * exclusive ones before shared ones only when they tie on index. `runId` = the run asking (what it holds is free);
+ * null = a run that does not exist yet. The shortage says why, naming the first reason that left too few GPUs.
+ */
+export function pickGpus(
+  all: readonly Device[],
+  req: GpuRequest,
+  projectId: string,
+  runId: string | null,
+  runActive?: (runId: string) => boolean,
+): { picked: Device[] } | { short: string } {
+  const want = describeGpuRequest(req);
+  let left = all.filter((d) => d.kind === 'gpu');
+  const steps: [string, (d: Device) => boolean][] = [
+    ['no GPU', () => true],
+    [`not ${req.vendor}`, (d) => !req.vendor || d.gpu?.vendor === req.vendor],
+    [
+      'too little VRAM',
+      (d) => {
+        const need = Math.max(req.min_vram_mb ?? 0, req.vram_mb ?? 0);
+        return !need || (d.gpu?.vram_mb ?? 0) >= need;
+      },
+    ],
+    ['not allowed for this project', (d) => d.all_projects || d.allowed_projects.includes(projectId)],
+    ['not exposed', (d) => d.expose],
+    ['not plugged in', (d) => d.connected && !!d.dev_path],
+    ['unusable here', (d) => !d.gpu?.unavailable],
+  ];
+  for (const [why, keep] of steps) {
+    const next = left.filter(keep);
+    if (next.length < req.count) {
+      const dropped = left.filter((d) => !keep(d));
+      const detail =
+        why === 'unusable here'
+          ? dropped
+              .map((d) => d.gpu?.unavailable)
+              .filter(Boolean)
+              .slice(0, 2)
+              .join('; ')
+          : '';
+      const plural = (n: number) => `${n} GPU${n === 1 ? '' : 's'}`;
+      return {
+        short: `needs ${want}: ${
+          why === 'no GPU'
+            ? left.length
+              ? `the node has only ${plural(left.length)}`
+              : 'the node has no GPU'
+            : `${dropped.length} of ${plural(left.length)} ${why}${detail ? ` (${detail})` : ''}`
+        }`,
+      };
+    }
+    left = next;
+  }
+  const free = left.filter((d) =>
+    d.share === 'shared'
+      ? sharedHolders(d, runId, runActive).length < (d.max_shared_runs ?? 1)
+      : !d.lock_run_id || d.lock_run_id === runId || !runActive?.(d.lock_run_id),
+  );
+  if (free.length < req.count) {
+    const busy = left.filter((d) => !free.includes(d));
+    const users = busy
+      .slice(0, 3)
+      .map((d) =>
+        d.share === 'shared'
+          ? `${gpuName(d)} shared by ${sharedHolders(d, runId, runActive).length}/${d.max_shared_runs ?? 1} runs`
+          : `${gpuName(d)} in use by run ${d.lock_run_id}`,
+      );
+    return { short: `needs ${want}: ${free.length ? `only ${free.length} free` : 'none free'} (${users.join('; ')})` };
+  }
+  const order = (d: Device) => d.gpu?.index ?? Number.MAX_SAFE_INTEGER;
+  const picked = [...free]
+    .sort((a, b) => order(a) - order(b) || Number(a.share === 'shared') - Number(b.share === 'shared'))
+    .slice(0, req.count);
+  return { picked };
+}
+
+/** `gpu0` or the owner's label. */
+function gpuName(d: Device): string {
+  return d.label || (d.gpu?.index != null ? `gpu${d.gpu.index}` : d.name || d.id);
+}
+
+/**
+ * The GPU request of a run (task VM-271): the largest `requirements.gpu` among its tasks (by count, then VRAM), else
+ * the config `resources.limits.gpu`; null = none.
+ */
+export function runGpuRequest(
+  tasks: readonly ({ requirements?: { gpu?: GpuRequest } | null } | undefined)[],
+  configured: GpuRequest | null | undefined,
+): GpuRequest | null {
+  const asked = tasks.map((t) => t?.requirements?.gpu).filter((g): g is GpuRequest => !!g);
+  if (!asked.length) return configured ?? null;
+  return asked.reduce((a, b) =>
+    b.count > a.count ||
+    (b.count === a.count && Math.max(b.min_vram_mb ?? 0, b.vram_mb ?? 0) > Math.max(a.min_vram_mb ?? 0, a.vram_mb ?? 0))
+      ? b
+      : a,
+  );
 }
 
 /** The labels of the devices a task requires (`requirements.devices`), trimmed; empty when none. */
@@ -201,11 +316,45 @@ export class DeviceService {
     return picked.map((d) => ({ path: d.dev_path!, kind: d.kind, label: d.label, protect: d.protect }));
   }
 
-  /** Releases the run's device locks (its end). */
+  /**
+   * The GPUs a run gets on its node (task VM-271): {@link pickGpus}, then an exclusive GPU is locked for the run
+   * (`lock_run_id`) and a shared one lists it (`shared_run_ids`, stale entries of ended runs dropped) until it ends.
+   * 409 `gpu_unavailable` when the node cannot give them.
+   */
+  acquireGpus(runId: string, nodeId: string, req: GpuRequest | null | undefined, projectId: string): RunDevice[] {
+    if (!req) return [];
+    const node = this.opts.repos.nodes.get(nodeId);
+    const res = pickGpus(this.opts.repos.devices.list(nodeId), req, projectId, runId, this.opts.runActive);
+    if ('short' in res) {
+      throw new HttpError(409, 'conflict', `no GPU for the run on ${node?.name ?? nodeId}: ${res.short}`, {
+        reason: 'gpu_unavailable',
+      });
+    }
+    for (const d of res.picked) {
+      if (d.share === 'shared') {
+        const holders = sharedHolders(d, runId, this.opts.runActive);
+        this.opts.repos.devices.update(d.id, { shared_run_ids: [...holders, runId] });
+      } else if (d.lock_run_id !== runId) {
+        this.opts.repos.devices.update(d.id, { lock_run_id: runId });
+      }
+    }
+    return res.picked.map((d) => ({
+      path: d.dev_path!,
+      kind: 'gpu' as const,
+      label: d.label || gpuName(d),
+      protect: d.protect,
+      gpu: { vendor: d.gpu?.vendor ?? 'other', index: d.gpu?.index ?? null },
+    }));
+  }
+
+  /** Releases the run's device locks and shared GPU places (its end). */
   release(runId: string): void {
     for (const node of this.opts.repos.nodes.list()) {
       for (const d of this.opts.repos.devices.list(node.id)) {
         if (d.lock_run_id === runId) this.opts.repos.devices.update(d.id, { lock_run_id: null });
+        if (d.shared_run_ids.includes(runId)) {
+          this.opts.repos.devices.update(d.id, { shared_run_ids: d.shared_run_ids.filter((id) => id !== runId) });
+        }
       }
     }
   }
@@ -235,14 +384,25 @@ export class DeviceService {
     const d = this.resolve(node.id, devId);
     const label = body.label?.trim();
     if (label !== undefined && label.length > 100) throw HttpError.badRequest('label: at most 100 characters');
+    if ((body.share !== undefined || body.max_shared_runs !== undefined) && d.kind !== 'gpu') {
+      throw HttpError.badRequest('share and max_shared_runs apply to GPUs only');
+    }
+    // On a GPU `exclusive` and `share` say the same (`vibem device set --exclusive|--shared`); `share` wins.
+    const share =
+      d.kind === 'gpu'
+        ? (body.share ?? (body.exclusive === undefined ? undefined : body.exclusive ? 'exclusive' : 'shared'))
+        : undefined;
+    const exclusive = share !== undefined ? share === 'exclusive' : body.exclusive;
     const next =
       this.opts.repos.devices.update(d.id, {
         ...(label !== undefined ? { label } : {}),
         ...(body.expose !== undefined ? { expose: body.expose } : {}),
-        ...(body.exclusive !== undefined ? { exclusive: body.exclusive } : {}),
+        ...(exclusive !== undefined ? { exclusive } : {}),
         ...(body.protect !== undefined ? { protect: body.protect } : {}),
         ...(body.allowed_projects !== undefined ? { allowed_projects: this.projectIds(body.allowed_projects) } : {}),
         ...(body.all_projects !== undefined ? { all_projects: body.all_projects } : {}),
+        ...(share !== undefined ? { share } : {}),
+        ...(body.max_shared_runs !== undefined ? { max_shared_runs: body.max_shared_runs } : {}),
       }) ?? d;
     const projects = next.all_projects
       ? 'all projects'
@@ -253,7 +413,7 @@ export class DeviceService {
       type: 'device.updated',
       actor,
       node_id: node.id,
-      summary: `device "${next.label || next.name}" on ${node.name}: ${next.expose ? 'exposed' : 'not exposed'}${next.exclusive ? ', exclusive' : ''}, protect ${next.protect}, for ${projects}`,
+      summary: `device "${next.label || next.name}" on ${node.name}: ${next.expose ? 'exposed' : 'not exposed'}${next.kind === 'gpu' ? (next.share === 'shared' ? `, shared by up to ${next.max_shared_runs ?? 1} runs` : ', exclusive') : next.exclusive ? ', exclusive' : ''}, protect ${next.protect}, for ${projects}`,
       data: {
         device_id: next.id,
         label: next.label,
@@ -262,6 +422,7 @@ export class DeviceService {
         protect: next.protect,
         allowed_projects: next.allowed_projects,
         all_projects: next.all_projects,
+        ...(next.kind === 'gpu' ? { share: next.share, max_shared_runs: next.max_shared_runs } : {}),
       },
     });
     return next;

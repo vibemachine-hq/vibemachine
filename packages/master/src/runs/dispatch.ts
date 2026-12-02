@@ -98,7 +98,7 @@ export interface NodeRunDispatcherOptions {
   /** Pins the SSH host keys of the run's SSH remotes before the node connects (task 323). */
   knownHosts?: { ensure(remotes: readonly string[]): Promise<void> };
   /** Host devices of the run's tasks (task 519): locked and passed into the container. */
-  devices?: Pick<DeviceService, 'acquire' | 'release'>;
+  devices?: Pick<DeviceService, 'acquire' | 'release'> & Partial<Pick<DeviceService, 'acquireGpus'>>;
   /** Skills of the run's mode (task 145): delivered by the node to the provider CLI. */
   skills?: Pick<SkillService, 'forRun'>;
   /**
@@ -287,12 +287,14 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
   }
 
-  /** The devices the run's tasks require (`requirements.devices` labels), locked for it (task 519). */
+  /** The devices the run's tasks require (`requirements.devices` labels, task 519) and its GPUs (VM-271), locked for it. */
   private attachDevices(run: Run, payload: NodeRunStartMessage['run']): void {
     if (!this.opts.devices || !run.node_id) return;
     const labels = (run.task_ids ?? []).flatMap((id) => this.opts.repos.tasks.get(id)?.requirements?.devices ?? []);
     const devices = this.opts.devices.acquire(run.id, run.node_id, labels, run.project_id);
-    if (devices.length) payload.devices = devices;
+    // GPUs the run asked for (task VM-271): chosen and locked (exclusive) or counted (shared) on its node.
+    const gpus = this.opts.devices.acquireGpus?.(run.id, run.node_id, run.resources?.gpu, run.project_id) ?? [];
+    if (devices.length || gpus.length) payload.devices = [...devices, ...gpus];
   }
 
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {

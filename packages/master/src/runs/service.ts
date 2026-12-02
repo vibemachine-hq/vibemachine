@@ -9,6 +9,7 @@ import {
   type ChatStart,
   type ConfigOverrides,
   type Effort,
+  type GpuRequest,
   type JsonObject,
   type Lane,
   type Config,
@@ -49,7 +50,7 @@ import type { ModeChoice } from './mode.js';
 import { sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
-import { pickDevices, requiredDevices } from '../nodes/devices.js';
+import { pickDevices, pickGpus, requiredDevices, runGpuRequest } from '../nodes/devices.js';
 import { requiredMountRefusal } from '../nodes/mounts.js';
 import type { NodeScopeTarget } from '@vibem/shared';
 import type { RunLogService } from './run-log.js';
@@ -459,6 +460,8 @@ export class RunService {
     };
     // Devices the task requires (VM-2): only a node that can give them takes the run (dispatch then locks them).
     const devices = interactive ? [] : requiredDevices(task);
+    // GPUs (task VM-271): the task's requirement, else the config; controllers and chats take none.
+    const gpu = interactive ? null : runGpuRequest([task], config.resources.limits.gpu);
     // Runtime (SPEC §3.4, task 467): host runs cannot enforce egress rules, so only `full` network runs go there.
     const runtime = config.runtime[mode];
     if (runtime === 'host') {
@@ -509,6 +512,7 @@ export class RunService {
               interactive?.mode ?? mode,
               fullAccess,
               devices,
+              gpu,
             );
             return true;
           } catch {
@@ -529,6 +533,7 @@ export class RunService {
       interactive?.mode ?? mode,
       fullAccess,
       devices,
+      gpu,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) return undefined as unknown as Run;
@@ -555,7 +560,7 @@ export class RunService {
         as_root: asRoot,
         full_access: fullAccess,
         runtime,
-        resources,
+        resources: gpu ? { ...resources, gpu } : resources,
         // Version stamps known at creation (SPEC §17.7); the dispatcher adds the prompt, the node image and CLI.
         stamps: {
           vibem_version: VERSION,
@@ -1606,6 +1611,8 @@ export class RunService {
     fullAccess = false,
     /** Device labels the run's task requires (VM-2). */
     devices: readonly string[] = [],
+    /** GPUs the run asks for (task VM-271). */
+    gpu: GpuRequest | null = null,
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -1653,6 +1660,14 @@ export class RunService {
       });
       return 'short' in res ? `device "${res.short.label}": ${res.short.why}` : null;
     };
+    const gpuRefusal = (node: Node): string | null => {
+      if (!gpu) return null;
+      const res = pickGpus(repos.devices?.list(node.id) ?? [], gpu, project.id, null, (id) => {
+        const holder = repos.runs.get(id);
+        return !!holder && !ENDED_RUN_STATUSES.has(holder.status);
+      });
+      return 'short' in res ? `gpu: ${res.short}` : null;
+    };
     const attempt = (overcommit: boolean) =>
       placeRun({
         nodes,
@@ -1672,7 +1687,7 @@ export class RunService {
         ...(runMode ? { mode: runMode } : {}),
         projectSlug: project.slug,
         ...(fullAccess ? { fullAccess } : {}),
-        ...(devices.length ? { deviceRefusal } : {}),
+        ...(devices.length || gpu ? { deviceRefusal: (node: Node) => deviceRefusal(node) ?? gpuRefusal(node) } : {}),
         mountRefusal: (node: Node) =>
           requiredMountRefusal(node, {
             projectId: project.id,

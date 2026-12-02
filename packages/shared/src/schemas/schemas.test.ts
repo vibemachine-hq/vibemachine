@@ -201,6 +201,9 @@ const device = {
   allowed_projects: [],
   all_projects: true,
   lock_run_id: null,
+  share: 'exclusive',
+  max_shared_runs: null,
+  shared_run_ids: [],
 };
 
 const node = {

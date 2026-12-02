@@ -82,7 +82,7 @@ describe('defaults', () => {
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({
-      limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20 }, // null = node per-run max (VM-130)
+      limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null }, // null = node per-run max (VM-130)
       requests: { cpus: 1, memory_mb: 2048, pids: null, disk_gb: null },
     });
     expect(c.docker_in_run).toEqual({ enabled: false, mem_limit_mb: 2048 });
@@ -215,7 +215,7 @@ describe('resolveConfig layering and provenance', () => {
       warn_before_minutes: 15,
     });
     expect(config.resources).toEqual({
-      limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20 },
+      limits: { memory_mb: 4096, cpus: 3, pids: 1024, disk_gb: 20, gpu: null },
       requests: DEFAULT_CONFIG.resources.requests,
     });
     expect(config.gates).toEqual(['deploy']);
@@ -262,6 +262,7 @@ describe('run resources (task 212)', () => {
       cpus: 1,
       pids: 256,
       disk_gb: 20,
+      gpu: null,
     });
     const both = { resources: { mem_limit_mb: 1024, limits: { memory_mb: 2048 } } } as unknown as ConfigOverrides;
     expect(resolveConfig({ global: both }).config.resources.limits.memory_mb).toBe(2048);

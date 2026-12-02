@@ -34,6 +34,7 @@ import type {
   RunControlState,
   RunResources,
   GpuInfo,
+  GpuShare,
   RunStamps,
   AccountKind,
   ArtifactKind,
@@ -407,6 +408,10 @@ export const devices = sqliteTable(
     lock_run_id: text('lock_run_id').references(() => runs.id, { onDelete: 'set null' }),
     /** GPU facts from discovery (task VM-189). */
     gpu: json<GpuInfo>('gpu'),
+    /** GPUs (task VM-271): exclusive (lock_run_id) or shared by up to max_shared_runs runs (shared_run_ids). */
+    share: text('share').$type<GpuShare>().notNull().default('exclusive'),
+    max_shared_runs: integer('max_shared_runs'),
+    shared_run_ids: json<string[]>('shared_run_ids').notNull().default([]),
   },
   (t) => [index('devices_node_idx').on(t.node_id)],
 );

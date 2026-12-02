@@ -675,6 +675,78 @@ describe('stuck placement (task VM-117)', () => {
   });
 });
 
+describe('GPU requests in placement (VM-271)', () => {
+  const GPU = (index: number, vram_mb: number) => ({
+    kind: 'gpu' as const,
+    match: { vendor: '10de', product: '2786', path: `0000:0${index + 1}:00.0` },
+    name: `NVIDIA ${index}`,
+    dev_path: `/dev/dri/renderD${128 + index}`,
+    gpu: { vendor: 'nvidia' as const, model: 'RTX', vram_mb, driver: '550', index, unavailable: null },
+  });
+
+  it('runs asking for GPUs go to a node that can give them; the refusal says why per node', async () => {
+    node('pi', 5);
+    const x86 = node('x86', 5);
+    const devices = new DeviceService({
+      repos: mdb.repos,
+      runActive: (id) => mdb.repos.runs.get(id)?.ended_at == null,
+    });
+    devices.sync(x86.id, [GPU(0, 12282)]);
+    const g = mdb.repos.devices.list(x86.id)[0]!;
+    const p = project('ml', { work: false });
+    const task = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'train',
+      requirements: { gpu: { count: 1, vendor: 'nvidia', min_vram_mb: 8000 } },
+    } as never);
+    // Not allowed for the project yet: no node can take it.
+    await expect(runs.start(p, { task: task.key }, 'owner')).rejects.toMatchObject({
+      details: {
+        reason: 'no_placement',
+        nodes: [
+          'pi: gpu: needs 1 nvidia GPU with ≥ 8000 MB VRAM: the node has no GPU',
+          'x86: gpu: needs 1 nvidia GPU with ≥ 8000 MB VRAM: 1 of 1 GPU not allowed for this project',
+        ],
+      },
+    });
+    mdb.repos.devices.update(g.id, { expose: true, all_projects: true });
+    const first = await runs.start(p, { task: task.key }, 'owner');
+    expect(first.node_id).toBe(x86.id);
+    expect(first.resources?.gpu).toEqual({ count: 1, vendor: 'nvidia', min_vram_mb: 8000 });
+    // Dispatch locks the exclusive GPU: the next run has nowhere to go.
+    devices.acquireGpus(first.id, x86.id, first.resources!.gpu, p.id);
+    await expect(runs.start(p, { task: task.key }, 'owner')).rejects.toMatchObject({
+      details: {
+        nodes: [
+          expect.any(String),
+          `x86: gpu: needs 1 nvidia GPU with ≥ 8000 MB VRAM: none free (gpu0 in use by run ${first.id})`,
+        ],
+      },
+    });
+    // Shared by two: it fits again.
+    mdb.repos.devices.update(g.id, {
+      share: 'shared',
+      max_shared_runs: 2,
+      lock_run_id: null,
+      shared_run_ids: [first.id],
+    });
+    expect((await runs.start(p, { task: task.key }, 'owner')).node_id).toBe(x86.id);
+    // A run without a GPU request goes anywhere and records none.
+    const plain = await runs.start(p, { node: 'pi' }, 'owner');
+    expect(plain.resources?.gpu).toBeUndefined();
+  });
+
+  it('the config resources.limits.gpu applies to work runs without a task requirement', async () => {
+    node('pi', 5);
+    const p = project('cfg', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { resources: { limits: { gpu: { count: 1 } } } } } as never);
+    const fresh = mdb.repos.projects.get(p.id)!;
+    await expect(runs.start(fresh, {}, 'owner')).rejects.toMatchObject({
+      details: { nodes: ['pi: gpu: needs 1 GPU: the node has no GPU'] },
+    });
+  });
+});
+
 describe('node mount sources in placement (VM-226)', () => {
   const DATA = { id: 'm1', source: '/srv/datasets', target: '/data', mode: 'ro' as const, scope: {}, required: true };
   const report = (nodeId: string, present: boolean) =>

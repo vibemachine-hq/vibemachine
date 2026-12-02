@@ -1,5 +1,13 @@
 // Node commands (task 30, API.md "Nodes, devices, accounts"). Joining runs on the node: `vibem-node join`.
-import type { ApiToken, DevicePatch, Node, NodeImagesStatus, NodeSystemInfo, RegistryUsage } from '@vibem/shared';
+import type {
+  ApiToken,
+  Device,
+  DevicePatch,
+  Node,
+  NodeImagesStatus,
+  NodeSystemInfo,
+  RegistryUsage,
+} from '@vibem/shared';
 import {
   formatNodeSetting,
   NODE_BUILTIN_MOUNTS,
@@ -940,7 +948,7 @@ export const deviceCommands: Command[] = [
           ? res.items.map((d) =>
               line(
                 d.id,
-                `${d.kind} ${d.label || d.name}${d.label ? ` (${d.name})` : ''} · ${d.connected ? (d.dev_path ?? 'connected') : 'unplugged'} · ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}${d.protect !== 'none' ? `, ${d.protect}` : ''} · ${deviceProjects(d)}${d.lock_run_id ? ` · locked by run ${d.lock_run_id}` : ''}`,
+                `${d.kind} ${d.label || d.name}${d.label ? ` (${d.name})` : ''} · ${d.connected ? (d.dev_path ?? 'connected') : 'unplugged'} · ${d.expose ? 'exposed' : 'not exposed'}${deviceShare(d)}${d.protect !== 'none' ? `, ${d.protect}` : ''} · ${deviceProjects(d)}${d.lock_run_id ? ` · locked by run ${d.lock_run_id}` : ''}${d.kind === 'gpu' && d.shared_run_ids?.length ? ` · used by ${d.shared_run_ids.length} run(s)` : ''}`,
               ),
             )
           : ['no devices discovered on this node'],
@@ -961,6 +969,7 @@ export const deviceCommands: Command[] = [
       'no-expose': { type: 'boolean', description: 'runs may not use it' },
       exclusive: { type: 'boolean', description: 'one run at a time' },
       shared: { type: 'boolean', description: 'several runs at once' },
+      'max-shared-runs': { type: 'string', value: '<n>', description: 'shared GPUs: most runs at once' },
       protect: { type: 'string', value: '<none|readonly|no-format>', description: 'write protection' },
       projects: {
         type: 'string',
@@ -979,6 +988,12 @@ export const deviceCommands: Command[] = [
       if (ctx.flag('no-expose')) body.expose = false;
       if (ctx.flag('exclusive')) body.exclusive = true;
       if (ctx.flag('shared')) body.exclusive = false;
+      const maxShared = ctx.str('max-shared-runs');
+      if (maxShared !== undefined) {
+        const n = Number(maxShared);
+        if (!Number.isInteger(n) || n < 1) throw new UsageError('--max-shared-runs: a whole number ≥ 1', ctx.command);
+        body.max_shared_runs = n;
+      }
       const protect = ctx.str('protect');
       if (protect !== undefined) {
         if (!(DEVICE_PROTECTS as readonly string[]).includes(protect)) {
@@ -995,12 +1010,19 @@ export const deviceCommands: Command[] = [
       ctx.print(d, () => [
         line(
           d.id,
-          `${d.kind} ${d.label || d.name}: ${d.expose ? 'exposed' : 'not exposed'}${d.exclusive ? ', exclusive' : ''}, protect ${d.protect}, ${deviceProjects(d)}`,
+          `${d.kind} ${d.label || d.name}: ${d.expose ? 'exposed' : 'not exposed'}${deviceShare(d)}, protect ${d.protect}, ${deviceProjects(d)}`,
         ),
       ]);
     },
   },
 ];
+
+/** `, exclusive` / `, shared by up to 2 runs` (GPUs, task VM-271) / nothing. */
+function deviceShare(d: Device): string {
+  if (d.kind === 'gpu')
+    return d.share === 'shared' ? `, shared by up to ${d.max_shared_runs ?? 1} runs` : ', exclusive';
+  return d.exclusive ? ', exclusive' : '';
+}
 
 /** `--projects` / `--modes` (repeatable, comma-separated) as a mount/env scope. */
 function scopeOf(ctx: Context): { projects?: string[]; modes?: never[] } {
