@@ -888,6 +888,46 @@ health(
   { muted_until: new Date(Date.now() + 86_400_000).toISOString() },
 );
 
+// Updates (task VM-486): the master builds the one open digest at start from the node's OS updates (heartbeat above)
+// and this finished tool check (policy notify); today's automatic updates are one resolved summary item.
+{
+  const check = r.jobs.create({
+    kind: 'tool_update',
+    scope: 'node',
+    node_id: node.id,
+    runs_on: 'master',
+    params: { node_id: node.id },
+    created_by: 'system',
+  });
+  r.jobs.update(check.id, {
+    status: 'succeeded',
+    attempts: 1,
+    started_at: new Date(Date.now() - 3 * 3600_000).toISOString(),
+    finished_at: new Date(Date.now() - 3 * 3600_000 + 40_000).toISOString(),
+    result: {
+      node_id: node.id,
+      tools: {
+        playwright: { outcome: 'notified', current: '1.64.1', latest: '1.65.0' },
+        lighthouse: { outcome: 'notified', current: '12.8.2', latest: '12.9.0' },
+        axe: { outcome: 'up_to_date', current: '4.11.0', latest: '4.11.0' },
+      },
+    },
+  });
+  const applied = r.inbox.create({
+    project_id: null,
+    type: 'update',
+    title: 'Updated claude 2.1.333 → 2.1.334 on pi5-master; codex 0.179.0 → 0.180.0 on pi5-master',
+    context:
+      'Automatic updates today (tool policy `auto`, node `maintenance.auto_update`), each smoke-tested:\n' +
+      '- claude 2.1.333 → 2.1.334 on pi5-master\n- codex 0.179.0 → 0.180.0 on pi5-master\n\n' +
+      'Nothing to do. Failed updates show up as system health items.',
+    urgency: 'low',
+    dedup_key: `updates-applied:${new Date().toISOString().slice(0, 10)}`,
+    created_by: 'system',
+  });
+  r.inbox.update(applied.id, { status: 'resolved' });
+}
+
 const ev = (type, project, summary, minAgo, extra = {}) =>
   r.events.append({ type, project_id: project?.id ?? null, actor: extra.actor ?? 'system', summary, ...extra });
 ev('task.done', shop, 'SH-12 Product search with filters done', 50, { actor: 'run:01JDEMO', task_id: t1.id });

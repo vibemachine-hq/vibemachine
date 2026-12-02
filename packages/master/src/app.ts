@@ -124,7 +124,7 @@ import {
   ToolPreinstallTrigger,
   toolPreinstallRunner,
 } from './tools/preinstall.js';
-import { TOOL_UPDATE_JOB, ToolUpdateScheduler, toolUpdateRunner } from './tools/updates.js';
+import { TOOL_UPDATE_JOB, ToolUpdateScheduler, toolUpdateJob, toolUpdateRunner } from './tools/updates.js';
 import { npmRegistry, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
@@ -241,6 +241,8 @@ import {
   type NodeChannelInfo,
 } from './nodes/index.js';
 import { registerDeviceRoutes, registerNodeRoutes, registerNodeSourceRoute } from './api/nodes.js';
+import { UpdateDigest } from './updates/digest.js';
+import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { actorOf } from './api/actor.js';
 import { runNodeMounts } from './nodes/mounts.js';
@@ -571,6 +573,28 @@ export async function buildApp({
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
+  // The updates digest (task VM-486): one calm `update` inbox item for every available tool/node update.
+  const updateDigest = db ? new UpdateDigest({ repos: db.repos, events: bus, now }) : undefined;
+  if (updateDigest && bus) {
+    const offDigest = bus.subscribe((event) => {
+      try {
+        updateDigest.onEvent(event);
+      } catch (err) {
+        app.log.warn({ err }, 'updates digest');
+      }
+    });
+    app.addHook('onClose', async () => void offDigest());
+  }
+  if (updateDigest) {
+    app.addHook('onReady', async () => {
+      try {
+        updateDigest.foldLegacy();
+        updateDigest.refresh();
+      } catch (err) {
+        app.log.warn({ err }, 'updates digest');
+      }
+    });
+  }
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
   let registryServiceRef: RegistryService | undefined;
@@ -1909,6 +1933,7 @@ export async function buildApp({
         registry: toolRegistry ?? npmRegistry(process.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
         repos: db.repos,
         ...(bus ? { events: bus } : {}),
+        ...(updateDigest ? { digest: updateDigest } : {}),
       }),
     );
     // Master-level preinstall list (task 266): node connect and changes of `tools.preinstall|exclude` queue jobs.
@@ -1977,7 +2002,7 @@ export async function buildApp({
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
     // Node re-check (task VM-37): pending OS updates, a needed reboot, an old agent → one health item per node.
-    nodeService.updates = new NodeUpdateMonitor({ repos: db.repos, ...(bus ? { events: bus } : {}), now });
+    if (updateDigest) nodeService.updates = new NodeUpdateMonitor({ digest: updateDigest });
     // Thermal policy (task VM-3): a hot node's running runs get less CPU until it cools down.
     if (runService) {
       nodeService.thermal = new NodeThermalMonitor({
@@ -2810,6 +2835,7 @@ export async function buildApp({
           pull: (arch, version) => registryServiceRef?.nodeImagePull(arch, version) ?? null,
           ...(bus ? { events: bus } : {}),
           allowInsecure: env.nodeSecretsInsecure === true,
+          ...(updateDigest ? { digest: updateDigest } : {}),
         });
         // Manual node update (task VM-448): images via the registry, self-replace, verify.
         const allowInsecure = env.nodeSecretsInsecure === true;
@@ -2916,6 +2942,25 @@ export async function buildApp({
           nodeLogService,
           () => inboxService,
         );
+        // "Update all" of the updates digest (task VM-486): install the offered tool versions on every node.
+        registerRoute(api, routes.applyUpdates, { repos: db.repos }, ({ principal }) => {
+          if (!jobs || !updateDigest) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+          const nodeIds = [...new Set(updateDigest.offers().map((o) => o.node_id))];
+          if (nodeIds.length === 0) throw new HttpError(409, 'conflict', 'no tool updates are offered');
+          const queued = [];
+          for (const id of nodeIds) {
+            try {
+              nodeService.connectionCheck(id, TOOLS_PROTOCOL, 'tool updates');
+            } catch {
+              continue; // offline or too old: its offers stay in the digest
+            }
+            queued.push(jobs.enqueue(toolUpdateJob(id, actorOf(principal), { apply: true })).job);
+          }
+          if (queued.length === 0) {
+            throw new HttpError(409, 'conflict', 'none of the nodes with offered updates is connected');
+          }
+          return { jobs: queued };
+        });
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }
       if (provision && db) {

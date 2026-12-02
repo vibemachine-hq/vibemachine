@@ -1,0 +1,335 @@
+/**
+ * The updates digest (task VM-486): what can be updated is not a problem, so it is one calm inbox item of type
+ * `update` (key {@link UPDATES_KEY}) instead of a red `health` item per tool × node and per node.
+ *
+ * - Lines: tool versions the scheduled check found (`tool_update` jobs, policy `notify`: newest succeeded job per node,
+ *   minus what a manual update installed since) and per node pending OS updates, a reboot the host asks for and a node
+ *   agent older than the master (`nodeUpdateReport`, heartbeats; not for a node cordoned for a protocol mismatch — that
+ *   stays a problem). Everything is derived from stored state, so a restart loses nothing.
+ * - One open item: created (and announced once, low urgency) when something becomes due; its text follows the later
+ *   checks silently; it resolves itself when nothing is due. "Update all" (`POST /updates/apply`) queues the tool
+ *   update jobs with `apply` (install, smoke test, switch).
+ * - Successful automatic updates (tool policy `auto`, node auto-update) go into one already-resolved `update` item per
+ *   day ("Updated claude 2.1.333 → 2.1.334 on pi, steamdeck"): no push, nothing to answer.
+ * Failures (a failed tool update, a failed auto-update, format drift, preinstall) stay `health` items.
+ */
+import { compareVersions } from '@vibem/node';
+import {
+  nodeSetting,
+  resolveConfig,
+  VERSION,
+  type ConfigOverrides,
+  type InboxItem,
+  type Job,
+  type JsonObject,
+  type Node,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/index.js';
+import { nodeUpdateReport } from '../nodes/updates.js';
+
+export const UPDATES_KEY = 'updates';
+/** Key of the day's summary of automatic updates: `updates-applied:<YYYY-MM-DD>`. */
+export const appliedKey = (day: string) => `updates-applied:${day}`;
+/** Health keys of the per-tool and per-node notices before VM-486, folded into the digest. */
+export const LEGACY_PREFIXES = ['tool-update:', 'node-updates:'] as const;
+
+const TOOL_UPDATE_JOB = 'tool_update';
+
+export interface ToolOffer {
+  tool: string;
+  current: string;
+  latest: string;
+  node_id: string;
+  node_name: string;
+}
+
+export interface NodeDue {
+  node_id: string;
+  node_name: string;
+  /** e.g. `12 OS updates (3 security)`, `reboot required`, `node agent 0.3.0 (master 0.4.0)`. */
+  parts: string[];
+  /** How to apply the OS updates on that machine. */
+  command: string | null;
+  agent_old: boolean;
+}
+
+export interface Digest {
+  title: string;
+  context: string;
+  offers: ToolOffer[];
+  nodes: NodeDue[];
+}
+
+type Repos = Pick<Repositories, 'inbox' | 'nodes' | 'jobs' | 'config'>;
+
+export interface UpdateDigestDeps {
+  repos: Repos;
+  events?: Pick<EventBus, 'publish'> | undefined;
+  now?: () => number;
+  masterVersion?: string;
+}
+
+interface ToolJobResult {
+  tools?: Record<string, { outcome?: string; current?: string | null; latest?: string | null }>;
+}
+
+/** `claude 2.1.334, codex 0.180.0 on pi, steamdeck` — offers grouped by tool and version. */
+function offerGroups(offers: readonly ToolOffer[]): { label: string; nodes: string[] }[] {
+  const groups = new Map<string, string[]>();
+  for (const o of offers) {
+    const label = `${o.tool} ${o.latest}`;
+    groups.set(label, [...(groups.get(label) ?? []), o.node_name]);
+  }
+  return [...groups].map(([label, nodes]) => ({ label, nodes: [...new Set(nodes)].sort() }));
+}
+
+/** The digest's title and body from its lines (pure), null when nothing is due. */
+export function renderDigest(offers: readonly ToolOffer[], nodes: readonly NodeDue[]): Digest | null {
+  if (offers.length === 0 && nodes.length === 0) return null;
+  const head: string[] = [];
+  const groups = offerGroups(offers);
+  if (groups.length) {
+    // Tools that share their node list read as one phrase: "claude 2.1.334, codex 0.180.0 on pi, steamdeck".
+    const byNodes = new Map<string, string[]>();
+    for (const g of groups) byNodes.set(g.nodes.join(', '), [...(byNodes.get(g.nodes.join(', ')) ?? []), g.label]);
+    head.push([...byNodes].map(([where, tools]) => `${tools.join(', ')} on ${where}`).join('; '));
+  }
+  for (const n of nodes) head.push(`${n.parts.join(', ')} on ${n.node_name}`);
+  const lines: string[] = [];
+  if (offers.length) {
+    lines.push('**Tools** (policy `notify`; "Update all" installs them, smoke-tested; running sessions keep theirs):');
+    for (const o of offers) {
+      lines.push(
+        `- ${o.tool} ${o.current} → ${o.latest} on ${o.node_name}: \`vibem tool update ${o.tool} --node ${o.node_name} --version ${o.latest}\``,
+      );
+    }
+    lines.push(
+      '',
+      'Set `tools.policy.<tool>: auto` (`vibem config set --global`) to install new versions by themselves.',
+    );
+  }
+  if (nodes.length) {
+    if (lines.length) lines.push('');
+    lines.push('**Nodes**:');
+    for (const n of nodes) {
+      const how = [
+        n.command ? `apply on the machine: \`${n.command}\`` : null,
+        n.agent_old ? `update the node agent: node page → Update (\`/nodes/${n.node_id}\`)` : null,
+      ].filter(Boolean);
+      lines.push(`- ${n.node_name}: ${n.parts.join(', ')}${how.length ? ` — ${how.join('; ')}` : ''}`);
+    }
+    lines.push(
+      '',
+      'OS updates and reboots change the machine only on your approval: ask the global controller (`vibem node ' +
+        'update <node>` proposes the commands). `maintenance.update_check: false` on a node stops its report.',
+    );
+  }
+  lines.push('', 'This item follows the latest checks and resolves itself when nothing is due.');
+  return {
+    title: `Updates available: ${head.join(' · ')}`.slice(0, 200),
+    context: lines.join('\n'),
+    offers: [...offers],
+    nodes: [...nodes],
+  };
+}
+
+/** `2026-12-02` in UTC. */
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+const APPLIED_LINE = /^- (.+) on (.+)$/;
+
+export class UpdateDigest {
+  /**
+   * Versions installed after a node's newest check (node id + tool → version, that check's job id): they count until
+   * the next check, which sees them itself.
+   */
+  private readonly installed = new Map<string, { version: string; job: string | null }>();
+
+  constructor(private readonly deps: UpdateDigestDeps) {}
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private policy(): Record<string, string> {
+    try {
+      const global = this.deps.repos.config.get()?.data as ConfigOverrides | undefined;
+      return resolveConfig(global ? { global } : {}).config.tools.policy as Record<string, string>;
+    } catch {
+      return {};
+    }
+  }
+
+  /** Tool versions the newest check of each node offers (policy `notify` now; not what was installed since). */
+  offers(): ToolOffer[] {
+    const policy = this.policy();
+    const seen = new Set<string>();
+    const out: ToolOffer[] = [];
+    for (const job of this.deps.repos.jobs.list({ kind: TOOL_UPDATE_JOB })) {
+      if (job.status !== 'succeeded' || !job.node_id || seen.has(job.node_id)) continue;
+      seen.add(job.node_id);
+      const node = this.deps.repos.nodes.get(job.node_id);
+      if (!node) continue;
+      for (const [tool, r] of Object.entries((job.result as ToolJobResult | null)?.tools ?? {})) {
+        if ((policy[tool] ?? 'notify') !== 'notify' || !r.latest || !r.current) continue;
+        if (r.outcome !== 'notified' && r.outcome !== 'already_notified') continue;
+        const manual = this.installed.get(`${node.id}|${tool}`);
+        const current = manual && manual.job === job.id ? manual.version : r.current;
+        if (compareVersions(r.latest, current) <= 0) continue;
+        out.push({ tool, current, latest: r.latest, node_id: node.id, node_name: node.name });
+      }
+    }
+    return out.sort((a, b) => a.tool.localeCompare(b.tool) || a.node_name.localeCompare(b.node_name));
+  }
+
+  /** OS updates, reboots and old agents per node (heartbeats; nodes with `maintenance.update_check` on). */
+  nodesDue(): NodeDue[] {
+    const out: NodeDue[] = [];
+    for (const node of this.deps.repos.nodes.list()) {
+      if (!nodeSetting(node.settings, 'maintenance.update_check')) continue;
+      // An agent the master cannot talk to (cordoned for a protocol mismatch) is a problem, not an update offer.
+      const mismatch = node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch';
+      const report = nodeUpdateReport(
+        mismatch ? { ...node, vibem_version: this.deps.masterVersion ?? VERSION } : node,
+        this.deps.masterVersion,
+      );
+      if (!report) continue;
+      out.push({
+        node_id: node.id,
+        node_name: node.name,
+        parts: report.parts,
+        command: report.command,
+        agent_old: report.agent_old,
+      });
+    }
+    return out.sort((a, b) => a.node_name.localeCompare(b.node_name));
+  }
+
+  open(): InboxItem | undefined {
+    return this.deps.repos.inbox.list({ status: 'open', type: 'update' }).find((i) => i.dedup_key === UPDATES_KEY);
+  }
+
+  /**
+   * Brings the digest item in line with what is due: creates it (one announcement), updates its text silently, or
+   * resolves it. Returns the item (null when nothing is due and none was open).
+   */
+  refresh(): InboxItem | null {
+    const digest = renderDigest(this.offers(), this.nodesDue());
+    const open = this.open();
+    if (!digest) {
+      if (!open) return null;
+      const resolved = this.deps.repos.inbox.update(open.id, {
+        status: 'resolved',
+        context: `${open.context}\n\nNothing is due any more.`.slice(0, 65_536),
+      });
+      this.deps.events?.publish({
+        type: 'inbox.resolved',
+        actor: 'system',
+        summary: `${open.title} (nothing due any more)`.slice(0, 500),
+        data: (resolved ?? open) as unknown as JsonObject,
+      });
+      return resolved ?? open;
+    }
+    if (open) {
+      if (open.title === digest.title && open.context === digest.context) return open;
+      return this.deps.repos.inbox.update(open.id, { title: digest.title, context: digest.context }) ?? open;
+    }
+    const item = this.deps.repos.inbox.create({
+      project_id: null,
+      type: 'update',
+      title: digest.title,
+      context: digest.context,
+      urgency: 'low',
+      dedup_key: UPDATES_KEY,
+      created_by: 'system',
+    });
+    this.deps.events?.publish({ type: 'inbox.created', actor: 'system', summary: item.title, data: item as never });
+    return item;
+  }
+
+  /** A tool installed by hand (`vibem tool update/rollback`): its offer follows without waiting for the next check. */
+  toolChanged(nodeId: string, tool: string, current: string | null): InboxItem | null {
+    const newest = this.deps.repos.jobs
+      .list({ kind: TOOL_UPDATE_JOB })
+      .find((j) => j.node_id === nodeId && j.status === 'succeeded');
+    if (current) this.installed.set(`${nodeId}|${tool}`, { version: current, job: newest?.id ?? null });
+    else this.installed.delete(`${nodeId}|${tool}`);
+    return this.refresh();
+  }
+
+  /**
+   * Successful automatic updates (`what` e.g. `claude 2.1.333 → 2.1.334`) on a node: one resolved `update` item per day
+   * collects them — "Updated claude 2.1.333 → 2.1.334 on pi, steamdeck". No push, nothing to answer.
+   */
+  applied(node: Pick<Node, 'name'>, what: readonly string[]): InboxItem | null {
+    if (what.length === 0) return null;
+    const key = appliedKey(dayOf(this.now()));
+    const existing = this.deps.repos.inbox.list({ type: 'update' }).find((i) => i.dedup_key === key);
+    const rows = new Map<string, string[]>();
+    for (const line of (existing?.context ?? '').split('\n')) {
+      const m = APPLIED_LINE.exec(line);
+      if (m) rows.set(m[1]!, m[2]!.split(', '));
+    }
+    for (const w of what) rows.set(w, [...new Set([...(rows.get(w) ?? []), node.name])].sort());
+    const list = [...rows].map(([w, nodes]) => `${w} on ${nodes.join(', ')}`);
+    const title = `Updated ${list.join('; ')}`.slice(0, 200);
+    const context = [
+      'Automatic updates today (tool policy `auto`, node `maintenance.auto_update`), each smoke-tested:',
+      ...list.map((l) => `- ${l}`),
+      '',
+      'Nothing to do. Failed updates show up as system health items.',
+    ].join('\n');
+    const item = existing
+      ? (this.deps.repos.inbox.update(existing.id, { title, context }) ?? existing)
+      : this.deps.repos.inbox.create({
+          project_id: null,
+          type: 'update',
+          title,
+          context,
+          urgency: 'low',
+          dedup_key: key,
+          created_by: 'system',
+        });
+    if (item.status === 'open') this.deps.repos.inbox.update(item.id, { status: 'resolved' });
+    this.deps.events?.publish({
+      type: 'updates.applied',
+      actor: 'system',
+      summary: `Updated ${what.join(', ')} on ${node.name}`.slice(0, 500),
+      data: { node: node.name, updated: [...what] } as unknown as JsonObject,
+    });
+    return this.deps.repos.inbox.get(item.id) ?? item;
+  }
+
+  /** Open per-tool and per-node update notices from before VM-486 move into the digest (once, at start). */
+  foldLegacy(): number {
+    let folded = 0;
+    for (const item of this.deps.repos.inbox.list({ status: 'open', type: 'health' })) {
+      if (!LEGACY_PREFIXES.some((p) => item.dedup_key?.startsWith(p))) continue;
+      this.deps.repos.inbox.update(item.id, {
+        status: 'resolved',
+        context: `${item.context}\n\nMoved into the Updates digest (one item for every available update).`,
+      });
+      folded++;
+    }
+    if (folded) this.refresh();
+    return folded;
+  }
+
+  /** Bus events: a finished `tool_update` job or a tool changed on a node (by hand or by a job) → the digest follows. */
+  onEvent(raw: { type: string; data?: unknown }): void {
+    // Types the live stream does not carry arrive as `activity` with the original event in `data`.
+    const event =
+      raw.type === 'activity' && raw.data && typeof (raw.data as { type?: unknown }).type === 'string'
+        ? (raw.data as { type: string; data?: unknown })
+        : raw;
+    if (event.type === 'node.tool_changed') {
+      const c = event.data as { node_id?: string; name?: string; current?: string | null } | undefined;
+      if (c?.node_id && c.name) this.toolChanged(c.node_id, c.name, c.current ?? null);
+      return;
+    }
+    if (event.type !== 'job.finished') return;
+    const job = (event.data as { job?: Pick<Job, 'kind'> } | undefined)?.job;
+    if (job?.kind === TOOL_UPDATE_JOB) this.refresh();
+  }
+}

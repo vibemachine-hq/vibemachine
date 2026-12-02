@@ -2115,3 +2115,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `ALLOW_ALL_NEVER_OPS`: the global controller passes by scope, so the never-list only keeps project controllers out
   under `allow_all`. The node image build line (`createNodeImageBootstrap`) is unchanged and stays owner-only until
   the owner asks for it.
+- **2026-12-02 — Update notices are one calm `update` digest, not health items (task VM-486, owner request).** Owner:
+  update notices read like problems (red "System health", one item per tool × version × node and per node). New inbox
+  type `update` (blue, "Updates"), separate from `health`, so health counts and red stay for real problems. One open
+  digest (`dedup_key` `updates`) instead of many items; it is **derived** on every refresh from stored state — the
+  newest succeeded `tool_update` job per node (policy `notify` offers) and the nodes' heartbeats (OS updates, reboot,
+  agent) — so no new table and nothing lost on restart; a version installed by hand counts until that node's next
+  check (in memory, keyed by the check's job id, not by clocks). Refreshes: a finished `tool_update` job, a
+  `node.tool_changed` event, a changed node update check, and at start (which also resolves the older
+  `tool-update:*`/`node-updates:*` health items, "moved into the Updates digest"). Announced once like a non-blocking
+  question (`inbox_question` route); text changes are silent. "Update all" = `POST /updates/apply`, reusing the
+  `tool_update` job with `apply` (offered versions install like `auto`, same smoke test and failure items). Successful
+  automatic updates: one resolved `update` item per UTC day (`updates-applied:<day>`) plus event `updates.applied` —
+  no push. Failures (tool update, node auto-update, format drift, preinstall) and a node cordoned for a protocol
+  mismatch stay `health`.

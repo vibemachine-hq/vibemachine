@@ -32,6 +32,12 @@ export const INBOX_TYPES = [
   'assumption',
   'limit',
   'node',
+  /**
+   * Updates (task VM-486): calm, informational — the one open digest of available tool/node updates (`dedup_key`
+   * `updates`, resolves itself) and the day's resolved summary of automatic updates (`updates-applied:<day>`). Not a
+   * problem: failures stay `health`.
+   */
+  'update',
 ] as const;
 export const InboxType = named('InboxType', z.enum(INBOX_TYPES));
 export type InboxType = z.infer<typeof InboxType>;

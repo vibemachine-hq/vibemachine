@@ -6638,3 +6638,44 @@ test('health: a node that stops heartbeating keeps one open offline item through
   await expect(page.getByText(`${node.name} is offline`, { exact: false }).first()).toBeVisible();
   await check(page, w, info, 'health-node-offline-diagnostics');
 });
+
+test('inbox: updates are one calm digest with Update all and a resolved daily summary, not red health (VM-486)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = (
+    await api<{ items: (Item & { type: string; title: string; dedup_key?: string; urgency: string })[] }>(
+      page,
+      '/inbox?status=open&type=update',
+    )
+  ).items;
+  // Built by the master at start from the seeded node's OS updates and tool check: one item for all of it.
+  expect(items.map((i) => [i.dedup_key, i.urgency])).toEqual([['updates', 'low']]);
+  expect(items[0]!.title).toBe(
+    'Updates available: lighthouse 12.9.0, playwright 1.65.0 on pi5-master · 3 OS updates (1 security), reboot required on pi5-master',
+  );
+  const health = (await api<{ items: { title: string }[] }>(page, '/inbox?status=open&type=health')).items;
+  expect(health.filter((i) => /OS update|Tool update:/.test(i.title))).toEqual([]);
+
+  await page.goto(`${base()}/inbox?type=update`);
+  await settle(page);
+  const card = page.getByText(items[0]!.title).first();
+  await expect(card).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Update all' }).first()).toBeVisible();
+  await check(page, w, info, 'inbox-updates-digest');
+  // The seeded node is not connected: Update all says so instead of pretending.
+  const apply = page.waitForResponse((r) => r.url().endsWith('/api/v1/updates/apply'));
+  await page.getByRole('button', { name: 'Update all' }).first().click();
+  expect((await apply).status()).toBe(409);
+  await expect(page.getByText('none of the nodes with offered updates is connected').first()).toBeVisible();
+  // The item itself: commands per line.
+  await card.click();
+  await expect(page.getByText('vibem tool update playwright --node pi5-master --version 1.65.0').first()).toBeVisible();
+  await check(page, w, info, 'inbox-updates-digest-detail');
+
+  // Today's automatic updates: one resolved, calm entry.
+  await page.goto(`${base()}/inbox?view=archive&type=update`);
+  await settle(page);
+  await expect(page.getByText(/^Updated claude 2\.1\.333 → 2\.1\.334 on pi5-master/).first()).toBeVisible();
+  await check(page, w, info, 'inbox-updates-applied');
+});

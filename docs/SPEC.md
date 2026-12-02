@@ -455,13 +455,25 @@ done|reopened`.
 
 ### 4.5 Inbox item
 ```
-id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|assumption|limit|node),
+id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|assumption|limit|node|update),
 title, context (markdown), options [{key,label,description}], default_option, urgency (low|normal|urgent),
 blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired), answer {option,text,by,at},
 thread (messages), created_by, created_at
 ```
 - Agents create items via `vibem ask` (question), `vibem propose` (proposal), `vibem approve-request` (approval for gated
   actions); the runtime creates `blocked`, `limit`, `node` items.
+- **Updates** (task VM-486): type `update` ("Updates", blue — information, never a problem). One open **digest**
+  (`dedup_key` `updates`, low urgency) lists every available update: tool versions the scheduled check offers (policy
+  `notify`, from the newest succeeded `tool_update` job per node, minus versions installed by hand since) and per node
+  pending OS updates, a reboot and a node agent older than the master (heartbeats; not for a node cordoned for a
+  protocol mismatch, which stays a problem). Each line has its command; it is announced once (like a non-blocking
+  question), later checks change its title/text silently, it resolves itself when nothing is due. "Update all"
+  (`POST /updates/apply`) queues `tool_update` jobs with `apply` on the connected nodes with offers (the offered
+  versions install like policy `auto`, smoke-tested). Successful automatic updates (tool policy `auto`, node
+  auto-update) are lines of one already-resolved item per day (`updates-applied:<YYYY-MM-DD>`, "Updated claude
+  2.1.333 → 2.1.334 on pi, steamdeck", event `updates.applied`, no push). Failures — a failed tool update, a failed
+  auto-update, format drift, a failed preinstall — stay `health` items. At start the master folds the open per-tool
+  (`tool-update:*`) and per-node (`node-updates:*`) health items of older versions into the digest.
 - **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
   trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
   (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
@@ -3181,10 +3193,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   `dnf -C check-update`, `apk version -l '<'`, Debian's `/var/run/reboot-required`; a containerised node runs the same
   script in a throwaway network-less 128 MB run-image container with the host's `/` read-only at `/host` (apt hosts
   only) — and sends it as heartbeat `system.updates {checked_at, manager, source, count, security, packages[≤200],
-  reboot_required, error?}`. The master keeps one `health` item per node (`node-updates:<id>`) open while OS updates,
-  a reboot or an agent older than the master are due (title and text follow later checks without a new notification;
-  how to apply, the `node-recipe-<node>` runbook) and resolves it when nothing is due; node setting
-  `maintenance.update_check: false` turns it off.
+  reboot_required, error?}`. What is due — OS updates, a reboot, an agent older than the master — is the node's line
+  of the updates digest (§4.5, task VM-486; before, one `health` item per node `node-updates:<id>`): it follows later
+  checks without a new notification and goes when nothing is due; node setting `maintenance.update_check: false`
+  turns it off.
   *Apply (task VM-196, owner decision 2026-11-30 addition):* the global controller drafts an update plan from the
   report — `POST /nodes/:id/update {reason, downtime, steps[{title, command, timeout_s}], drain_wait_s}` (`vibem node
   update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows

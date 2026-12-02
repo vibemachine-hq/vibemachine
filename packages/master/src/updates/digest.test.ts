@@ -1,0 +1,149 @@
+// The updates digest (task VM-486): one calm `update` item for every available tool/node update, silent text
+// changes, self-resolving; automatic updates summarised per day; old per-tool/per-node health items folded in.
+import type { Node, NodeOsUpdates } from '@vibem/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { HealthItems } from '../inbox/health.js';
+import { renderDigest, UpdateDigest, UPDATES_KEY } from './digest.js';
+
+let db: MasterDatabase;
+afterEach(() => db?.close());
+
+const osUpdates = (count: number, checked = '2026-12-02T10:00:00.000Z'): NodeOsUpdates => ({
+  checked_at: checked,
+  manager: 'apt',
+  source: 'host',
+  count,
+  security: 0,
+  packages: [],
+  reboot_required: false,
+});
+
+function setup(policy: Record<string, string> = { claude: 'notify', codex: 'notify', gh: 'notify' }) {
+  db = memoryDb();
+  db.repos.config.put({ tools: { policy } });
+  const events: { type: string; summary?: string }[] = [];
+  const digest = new UpdateDigest({
+    repos: db.repos,
+    events: { publish: (e: { type: string; summary?: string }) => void events.push(e) } as never,
+    now: () => Date.parse('2026-12-02T12:00:00.000Z'),
+    masterVersion: '0.4.0',
+  });
+  const node = (name: string, extra: Partial<Node> = {}) => {
+    const n = db.repos.nodes.create({ name, url: `http://${name}`, arch: 'arm64' } as never);
+    db.repos.nodes.update(n.id, { vibem_version: '0.4.0', ...extra } as never);
+    return db.repos.nodes.get(n.id)!;
+  };
+  const check = (nodeId: string, tools: Record<string, [string, string]>) => {
+    const job = db.repos.jobs.create({ kind: 'tool_update', scope: 'node', node_id: nodeId, created_by: 'system' });
+    db.repos.jobs.update(job.id, {
+      status: 'succeeded',
+      result: {
+        node_id: nodeId,
+        tools: Object.fromEntries(
+          Object.entries(tools).map(([t, [current, latest]]) => [
+            t,
+            { outcome: current === latest ? 'up_to_date' : 'notified', current, latest },
+          ]),
+        ),
+      } as never,
+    });
+    return job;
+  };
+  const open = () => db.repos.inbox.list({ status: 'open' });
+  return { digest, node, check, open, events };
+}
+
+describe('UpdateDigest (VM-486)', () => {
+  it('3 tools on 2 nodes and OS updates are one calm update item, announced once', () => {
+    const t = setup();
+    const pi = t.node('pi');
+    const deck = t.node('steamdeck');
+    const tools = { claude: ['2.1.333', '2.1.334'], codex: ['0.179.0', '0.180.0'], gh: ['2.80.0', '2.81.0'] } as Record<
+      string,
+      [string, string]
+    >;
+    t.check(pi.id, tools);
+    t.check(deck.id, tools);
+    db.repos.nodes.update(pi.id, { last_heartbeat: { system: { updates: osUpdates(12) } } } as never);
+    const item = t.digest.refresh()!;
+    expect(t.open()).toHaveLength(1);
+    expect(item).toMatchObject({ type: 'update', urgency: 'low', dedup_key: UPDATES_KEY, status: 'open' });
+    expect(item.title).toBe(
+      'Updates available: claude 2.1.334, codex 0.180.0, gh 2.81.0 on pi, steamdeck · 12 OS updates on pi',
+    );
+    expect(item.context).toContain(
+      '- claude 2.1.333 → 2.1.334 on pi: `vibem tool update claude --node pi --version 2.1.334`',
+    );
+    expect(item.context).toContain(
+      '- pi: 12 OS updates — apply on the machine: `sudo apt-get update && sudo apt-get upgrade`',
+    );
+    expect(t.events.filter((e) => e.type === 'inbox.created')).toHaveLength(1);
+  });
+
+  it('the text follows later checks without a new announcement and the item resolves when nothing is due', () => {
+    const t = setup();
+    const pi = t.node('pi');
+    t.check(pi.id, { claude: ['2.1.333', '2.1.334'] });
+    const first = t.digest.refresh()!;
+    t.check(pi.id, { claude: ['2.1.333', '2.1.335'] });
+    const second = t.digest.refresh()!;
+    expect(second.id).toBe(first.id);
+    expect(second.title).toBe('Updates available: claude 2.1.335 on pi');
+    expect(t.events.filter((e) => e.type === 'inbox.created')).toHaveLength(1);
+    // Installed by hand: gone at once, before the next check.
+    expect(t.digest.toolChanged(pi.id, 'claude', '2.1.335')!.status).toBe('resolved');
+    expect(t.open()).toEqual([]);
+    expect(t.events.filter((e) => e.type === 'inbox.resolved')).toHaveLength(1);
+  });
+
+  it('only policy notify offers; a node cordoned for a protocol mismatch keeps its agent out of the digest', () => {
+    const t = setup({ claude: 'auto', codex: 'notify' });
+    const pi = t.node('pi', { vibem_version: '0.3.0' } as never);
+    t.node('old', { vibem_version: '0.2.0', status: 'cordoned', cordon_reason: 'protocol_mismatch' } as never);
+    t.check(pi.id, { claude: ['2.1.333', '2.1.334'], codex: ['0.179.0', '0.180.0'] });
+    const item = t.digest.refresh()!;
+    expect(item.title).toBe('Updates available: codex 0.180.0 on pi · node agent 0.3.0 (master 0.4.0) on pi');
+    expect(item.context).toContain(`update the node agent: node page → Update (\`/nodes/${pi.id}\`)`);
+  });
+
+  it('successful automatic updates: one resolved summary item per day, no announcement', () => {
+    const t = setup();
+    t.digest.applied({ name: 'pi' }, ['claude 2.1.333 → 2.1.334']);
+    const item = t.digest.applied({ name: 'steamdeck' }, ['claude 2.1.333 → 2.1.334', 'codex 0.179.0 → 0.180.0'])!;
+    const all = db.repos.inbox.list({ type: 'update' });
+    expect(all).toHaveLength(1);
+    expect(item).toMatchObject({ status: 'resolved', dedup_key: 'updates-applied:2026-12-02' });
+    expect(item.title).toBe('Updated claude 2.1.333 → 2.1.334 on pi, steamdeck; codex 0.179.0 → 0.180.0 on steamdeck');
+    expect(t.events.filter((e) => e.type === 'inbox.created')).toEqual([]);
+    expect(t.events.filter((e) => e.type === 'updates.applied')).toHaveLength(2);
+    expect(t.digest.applied({ name: 'pi' }, [])).toBeNull();
+  });
+
+  it('open per-tool and per-node health notices from before are folded into the digest; failures stay', () => {
+    const t = setup();
+    const pi = t.node('pi');
+    t.check(pi.id, { claude: ['2.1.333', '2.1.334'] });
+    const health = new HealthItems({ repos: db.repos });
+    for (const key of [
+      `tool-update:claude@2.1.334@${pi.id}`,
+      `node-updates:${pi.id}`,
+      `tool-update-failed:codex@0.180.0@${pi.id}`,
+    ]) {
+      health.raise({ key, title: key, context: 'x' });
+    }
+    expect(t.digest.foldLegacy()).toBe(2);
+    expect(t.open().map((i) => [i.type, i.dedup_key])).toEqual(
+      expect.arrayContaining([
+        ['update', UPDATES_KEY],
+        ['health', `tool-update-failed:codex@0.180.0@${pi.id}`],
+      ]),
+    );
+    expect(t.open()).toHaveLength(2);
+  });
+
+  it('renders nothing when nothing is due', () => {
+    expect(renderDigest([], [])).toBeNull();
+  });
+});

@@ -88,6 +88,10 @@ export type JobLogLine = z.infer<typeof JobLogLine>;
 export const JobAccepted = named('JobAccepted', z.object({ job_id: Ulid, job: Job }));
 export type JobAccepted = z.infer<typeof JobAccepted>;
 
+/** `POST /updates/apply` (task VM-486): the tool_update jobs "Update all" queued (or found active). */
+export const UpdatesApplied = named('UpdatesApplied', z.object({ jobs: z.array(Job) }));
+export type UpdatesApplied = z.infer<typeof UpdatesApplied>;
+
 export const JobListQuery = listQuery(
   {
     kind: 'string',

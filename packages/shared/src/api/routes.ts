@@ -132,7 +132,16 @@ import {
   DangerState,
   DangerSwitchRequest,
 } from '../schemas/config-doc.js';
-import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery, PruneRequest } from '../schemas/job.js';
+import {
+  GcRequest,
+  Job,
+  JobAccepted,
+  JobListQuery,
+  JobLogLine,
+  JobLogQuery,
+  PruneRequest,
+  UpdatesApplied,
+} from '../schemas/job.js';
 import {
   MILESTONE_STATUSES,
   MilestoneCheck,
@@ -3239,6 +3248,17 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     response: JobAccepted,
+    status: 202,
+  },
+  applyUpdates: {
+    method: 'POST',
+    path: '/updates/apply',
+    summary:
+      '"Update all" of the updates digest (task VM-486): queue a tool_update job with apply for every node the digest ' +
+      'offers tool versions on — offered versions are installed like policy auto (smoke-tested); OS updates stay manual',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: UpdatesApplied,
     status: 202,
   },
   updateNodeTool: {

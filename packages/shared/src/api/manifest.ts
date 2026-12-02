@@ -286,6 +286,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   syncPackages: { operationId: 'syncPackages', method: 'POST', path: '/packages/sync', body: true },
   gcPackages: { operationId: 'gcPackages', method: 'POST', path: '/packages/gc', body: true },
   checkNodeTools: { operationId: 'checkNodeTools', method: 'POST', path: '/nodes/:id/tools/check', body: false },
+  applyUpdates: { operationId: 'applyUpdates', method: 'POST', path: '/updates/apply', body: false },
   updateNodeTool: { operationId: 'updateNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/update', body: true },
   rollbackNodeTool: { operationId: 'rollbackNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/rollback', body: true },
   getNodeDevices: { operationId: 'getNodeDevices', method: 'GET', path: '/nodes/:id/devices', body: false },

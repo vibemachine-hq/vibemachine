@@ -1,7 +1,8 @@
 /**
  * Node re-check (task VM-37, SPEC §17.36 "re-check & update"; owner decision 2026-11-30: check and report only, no
  * standing root on nodes). From each heartbeat's `system.updates` (the node's read-only package check, every 6 h) and
- * its agent version, code — never an LLM — keeps one `health` inbox item per node open while something is due: pending
+ * its agent version, code — never an LLM — reports what is due (a line of the updates digest, VM-486; before, one
+ * `health` item per node): pending
  * OS updates (security first), a reboot the host asks for, an agent older than the master. The owner applies them by
  * hand or has the global controller apply an approved plan (`POST /nodes/:id/update`, task VM-196; the item says how
  * and names the node's recipe runbook); when nothing is due the item resolves itself. The
@@ -9,9 +10,7 @@
  * turns the report off for a node.
  */
 import { nodeSetting, VERSION, type Node, type NodeOsUpdates } from '@vibem/shared';
-import type { Repositories } from '../db/index.js';
-import type { EventBus } from '../events/index.js';
-import { HealthItems } from '../inbox/health.js';
+import type { UpdateDigest } from '../updates/digest.js';
 
 export const nodeUpdatesKey = (nodeId: string) => `node-updates:${nodeId}`;
 
@@ -19,6 +18,11 @@ export interface NodeUpdateReport {
   title: string;
   context: string;
   urgency: 'low' | 'normal';
+  /** The title's parts: `12 OS updates (3 security)`, `reboot required`, `node agent X (master Y)` (VM-486). */
+  parts: string[];
+  /** The package manager's upgrade command, when OS updates are pending. */
+  command: string | null;
+  agent_old: boolean;
 }
 
 const APPLY: Record<NonNullable<NodeOsUpdates['manager']>, string> = {
@@ -78,46 +82,30 @@ export function nodeUpdateReport(
     title: `Node ${node.name}: ${parts.join(', ')}`,
     context: lines.join('\n').trim(),
     urgency: (u?.security ?? 0) > 0 || u?.reboot_required ? 'normal' : 'low',
+    parts,
+    command: u && u.count > 0 ? (u.manager ? APPLY[u.manager] : null) : null,
+    agent_old: !!agentOld,
   };
 }
 
 export interface NodeUpdateMonitorOptions {
-  repos: Pick<Repositories, 'inbox'>;
-  events?: EventBus;
-  now?: () => number;
-  masterVersion?: string;
+  /** The updates digest (VM-486): what is due on nodes is one line each in its one `update` item. */
+  digest: Pick<UpdateDigest, 'refresh'>;
 }
 
 export class NodeUpdateMonitor {
-  private readonly health: HealthItems;
-  /** The last check judged per node (`checked_at` + agent version), so unchanged heartbeats cost nothing. */
+  /** The last check judged per node (`checked_at` + agent version + settings + status), so unchanged heartbeats cost nothing. */
   private readonly seen = new Map<string, string>();
 
-  constructor(private readonly opts: NodeUpdateMonitorOptions) {
-    this.health = new HealthItems({ repos: opts.repos, events: opts.events, now: opts.now });
-  }
+  constructor(private readonly opts: NodeUpdateMonitorOptions) {}
 
   /** Called with every heartbeat (the node as stored after it). */
   onHeartbeat(node: Node): void {
     const u = node.last_heartbeat?.system?.updates;
     const enabled = nodeSetting(node.settings, 'maintenance.update_check');
-    const stamp = `${enabled}|${u?.checked_at ?? ''}|${node.vibem_version}`;
+    const stamp = `${enabled}|${u?.checked_at ?? ''}|${node.vibem_version}|${node.status}|${node.cordon_reason ?? ''}`;
     if (this.seen.get(node.id) === stamp) return;
     this.seen.set(node.id, stamp);
-    const key = nodeUpdatesKey(node.id);
-    const report = enabled ? nodeUpdateReport(node, this.opts.masterVersion) : null;
-    if (!report) {
-      this.health.resolve(key, enabled ? `nothing due on ${node.name} any more` : 'update check turned off');
-      return;
-    }
-    const open = this.health.open(key);
-    if (open) {
-      // Same episode: the text follows the latest check, without a new notification.
-      if (open.title !== report.title || open.context !== report.context) {
-        this.opts.repos.inbox.update(open.id, { title: report.title.slice(0, 200), context: report.context });
-      }
-      return;
-    }
-    this.health.raise({ key, node_id: node.id, title: report.title, context: report.context, urgency: report.urgency });
+    this.opts.digest.refresh();
   }
 }

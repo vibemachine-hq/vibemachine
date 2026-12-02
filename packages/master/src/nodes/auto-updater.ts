@@ -18,6 +18,7 @@ import { HealthItems } from '../inbox/health.js';
 import { autoUpdateState, type MasterBuild } from './auto-update.js';
 import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
 import type { NodeService } from './service.js';
+import type { UpdateDigest } from '../updates/digest.js';
 
 /** Attempts of one target build on one node are this far apart. */
 export const AUTO_UPDATE_RETRY_MS = 6 * 3_600_000;
@@ -39,9 +40,13 @@ export interface NodeAutoUpdaterDeps {
   /** `VIBEM_NODE_SECRETS_INSECURE=1`: credentials may travel over plain ws:// too. */
   allowInsecure?: boolean;
   now?: () => number;
+  /** The updates digest (VM-486): a finished auto-update is a line of the day's summary, not an item of its own. */
+  digest?: Pick<UpdateDigest, 'applied'>;
 }
 
 interface Pending {
+  /** The version the node ran before. */
+  from?: string;
   version: string;
   commit: string;
   image: string;
@@ -102,6 +107,7 @@ export class NodeAutoUpdater {
           image: p.image,
         });
         this.health.resolve(autoUpdateKey(nodeId), `${node.name} runs ${label(p)}`);
+        this.deps.digest?.applied(node, [`node agent ${p.from ? `${p.from} → ` : ''}${label(p)}`]);
       } else if (this.now() - p.at > AUTO_UPDATE_PENDING_MS) {
         this.pending.delete(nodeId);
         this.uncordon(node);
@@ -138,7 +144,13 @@ export class NodeAutoUpdater {
       return;
     }
     this.attempts.set(node.id, { commit: target.commit, at: now });
-    const p: Pending = { version: target.version, commit: target.commit, image: target.image, at: now };
+    const p: Pending = {
+      from: node.vibem_version,
+      version: target.version,
+      commit: target.commit,
+      image: target.image,
+      at: now,
+    };
     const creds = this.deps.pull(node.arch, target.version);
     if (creds?.password && !this.deps.allowInsecure && !this.deps.nodes.channelSecure(node.id)) {
       this.fail(

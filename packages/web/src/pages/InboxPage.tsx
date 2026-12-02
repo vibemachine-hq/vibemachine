@@ -12,6 +12,7 @@ import {
   BellOff,
   BellRing,
   Check,
+  CircleArrowUp,
   HeartPulse,
   KeyRound,
   MessageSquare,
@@ -58,6 +59,7 @@ export const INBOX_TYPE_CHIPS = [
   'health',
   'limit',
   'node',
+  'update',
 ] as const satisfies readonly InboxType[];
 
 export type ProjectFilter = string | null;
@@ -98,6 +100,8 @@ export function typeTone(type: InboxType): Tone {
       return 'ac';
     case 'question':
     case 'decision':
+    // Updates (task VM-486) are calm information, never red: failures are `health` items.
+    case 'update':
       return 'blue';
     case 'proposal':
       return 'yellow';
@@ -119,6 +123,8 @@ export function typeLabel(type: InboxType): string {
   if (type === 'health') return 'system health';
   // `vibem assume` items (task VM-97) read as "agent decision".
   if (type === 'assumption') return 'agent decision';
+  // The updates digest and the summary of automatic updates (task VM-486).
+  if (type === 'update') return 'updates';
   return type.replace(/_/g, ' ');
 }
 
@@ -353,6 +359,49 @@ function GotIt({ item, similar, mutations }: { item: InboxItem; similar: InboxIt
 }
 type Mutations = ReturnType<typeof useInboxMutations>;
 
+/** The open updates digest (task VM-486) with tool offers: "Update all" applies to it. */
+export function isUpdateDigest(item: Pick<InboxItem, 'type' | 'status' | 'dedup_key' | 'context'>): boolean {
+  return (
+    item.type === 'update' &&
+    item.status === 'open' &&
+    item.dedup_key === 'updates' &&
+    item.context.includes('**Tools**')
+  );
+}
+
+/** "Update all" (task VM-486): queues the tool update jobs with the offered versions; the digest follows them. */
+function UpdateAll() {
+  const qc = useQueryClient();
+  const apply = useMutation({
+    mutationFn: () => api.ops.applyUpdates() as Promise<{ jobs: { id: string }[] }>,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+    },
+  });
+  const count = apply.data?.jobs.length ?? 0;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <button
+          type="button"
+          disabled={apply.isPending || apply.isSuccess}
+          onClick={() => apply.mutate()}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11 max-md:flex-1 max-md:justify-center"
+        >
+          <CircleArrowUp size={14} aria-hidden /> {apply.isPending ? 'Starting…' : 'Update all'}
+        </button>
+        {apply.isSuccess ? (
+          <Link to="/jobs" className="text-[13px] text-blue hover:underline max-md:min-h-11">
+            {`Updating on ${count} node${count === 1 ? '' : 's'} — see Jobs`}
+          </Link>
+        ) : null}
+      </div>
+      {apply.isError ? <ActionError error={apply.error} /> : null}
+    </div>
+  );
+}
+
 /** Phone quick filter: sets `focus` (urgent/blocking) and keeps the type; "All" clears both. */
 function quickFilter(prev: URLSearchParams, focus: InboxFocus | null, type: InboxType | null): URLSearchParams {
   const next = new URLSearchParams(prev);
@@ -518,6 +567,7 @@ export function InboxPage() {
         {INBOX_TYPE_CHIPS.map((t) => (
           <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)}>
             {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
+            {t === 'update' ? <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
             {t === 'assumption' ? 'agent decisions' : typeLabel(t)}
           </Chip>
         ))}
@@ -611,6 +661,7 @@ function Pills({ item, project }: { item: InboxItem; project: string }) {
     <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-tx3">
       <Pill tone={typeTone(item.type)}>
         {item.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
+        {item.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
         {typeLabel(item.type)}
       </Pill>
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
@@ -702,6 +753,11 @@ function InboxCard({
           </span>
         ) : null}
       </RowButton>
+      {isUpdateDigest(item) ? (
+        <div className="px-3 pb-2.5">
+          <UpdateAll />
+        </div>
+      ) : null}
       {item.type === 'health' && item.status === 'open' ? (
         <div className="px-3 pb-2.5" data-testid="got-it">
           <GotIt item={item} similar={similar} mutations={mutations} />
@@ -1095,6 +1151,15 @@ function DetailCard({
         </Section>
       ) : null}
 
+      {isUpdateDigest(item) ? (
+        <Section label="Update">
+          <UpdateAll />
+          <p className="text-[12px] text-tx3">
+            Installs the offered tool versions on their nodes (smoke-tested; running sessions keep theirs). OS updates
+            and node agents are applied with the commands above.
+          </p>
+        </Section>
+      ) : null}
       {open && item.type === 'health' ? (
         <Section label="Got it">
           <GotIt item={item} similar={similar} mutations={mutations} />

@@ -15,6 +15,7 @@ import {
   inboxItemKey,
   inboxListKey,
   isPrimaryOption,
+  isUpdateDigest,
   optionLetter,
   parseType,
   parseView,
@@ -22,6 +23,7 @@ import {
   showsQuickOptions,
   similarOpen,
   checkPrefix,
+  typeLabel,
   typeTone,
   untilText,
 } from './InboxPage.js';
@@ -189,6 +191,24 @@ describe('inbox helpers (task 67)', () => {
     expect(typeTone('node')).toBe('gray');
     expect(edgeTone('question', 'urgent')).toBe('red');
     expect(edgeTone('proposal', 'normal')).toBe('yellow');
+  });
+
+  it('updates (VM-486) are calm: blue, labelled Updates, a chip of their own; health stays red', () => {
+    expect(typeTone('update')).toBe('blue');
+    expect(edgeTone('update', 'low')).toBe('blue');
+    expect(typeLabel('update')).toBe('updates');
+    expect(typeTone('health')).toBe('red');
+    expect(parseType('update')).toBe('update');
+    const digest = {
+      type: 'update',
+      status: 'open',
+      dedup_key: 'updates',
+      context: '**Tools** (…):\n- claude',
+    } as const;
+    expect(isUpdateDigest(digest)).toBe(true);
+    expect(isUpdateDigest({ ...digest, context: '**Nodes**:\n- pi: 3 OS updates' })).toBe(false); // nothing to apply
+    expect(isUpdateDigest({ ...digest, status: 'resolved' })).toBe(false);
+    expect(isUpdateDigest({ ...digest, dedup_key: 'updates-applied:2026-12-02' })).toBe(false);
   });
 
   it('quick options on phones for open urgent items and approvals; primary option; answer note', () => {
