@@ -89,10 +89,19 @@ if [ -n "$foreign" ]; then
     foreign_skip "less than 2 GB free on /"
   fi
 fi
+# Emulated, Node.js needs 4 KiB pages: on a 16 KiB-page arm64 kernel (the Raspberry Pi 5 default) qemu-user cannot
+# honour V8's 4 KiB mprotect calls and node aborts in OS::SetPermissions (owner check of VM-198, 2026-12-02). The
+# kernel is shared with every container, so the page size read here is the one the emulated node would get.
+if [ -n "$foreign" ]; then
+  native="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
+  pagesize="$(getconf PAGESIZE 2>/dev/null || echo 4096)"
+  if [ "$native" != "$want" ] && [ "$pagesize" != 4096 ] && [ "${VIBEM_IT_FOREIGN_FORCE:-}" != 1 ]; then
+    foreign_skip "the kernel uses ${pagesize}-byte pages; Node.js under qemu-user ${foreign} needs 4096 (V8 aborts in SetPermissions) — run it on a 4 KiB-page kernel (Pi 5: kernel=kernel8.img in config.txt) or check ${foreign} on a real ${foreign} node; VIBEM_IT_FOREIGN_FORCE=1 tries anyway"
+  fi
+fi
 if [ -n "$foreign" ]; then
   out="$(foreign_probe)"
   if [ "$out" != "$want" ]; then
-    native="$(docker info --format '{{.Architecture}}' 2>/dev/null || true)"
     if [ "$native" != "$want" ] && ! docker info --format '{{.DriverStatus}}' 2>/dev/null | grep -q containerd.snapshotter; then
       # The classic image store keeps one platform per tag: a pull would replace the host's native image.
       foreign_skip "${foreign_base} for linux/${foreign} is not cached and Docker does not use the containerd image store (a pull would replace the host's native tag); point VIBEM_IT_FOREIGN_BASE at a linux/${foreign} Node 22 image under a tag of its own"

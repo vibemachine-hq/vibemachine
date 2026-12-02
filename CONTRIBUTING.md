@@ -51,10 +51,20 @@ natively; on an arm64 host (the reference dev board) it runs under QEMU user emu
 - **Preflight:** ≥ 1.5 GB available memory and ≥ 2 GB free on `/`; emulation is probed through Docker (`uname -m` in
   the amd64 base image — `/proc/sys/fs/binfmt_misc` is empty inside run containers). Missing emulation, memory or disk
   skips the scenario with a `cluster-it: SKIP foreign-arch scenario …` line; the rest of the suite still runs.
+- **16 KiB pages (Raspberry Pi 5):** Node.js does not run under qemu-user amd64 on a kernel with 16 KiB pages — the
+  Pi 5's default kernel (`kernel_2712.img`, `getconf PAGESIZE` = 16384). qemu cannot honour V8's 4 KiB `mprotect`
+  calls: node aborts with `Check failed: 0 == ret` in `v8::base::OS::SetPermissions` and `qemu: uncaught target signal
+  5` (owner check, 2026-12-02; a plain `docker run --platform linux/amd64 node:22-bookworm-slim node -e …` fails the
+  same way; `--jitless` did not finish within 5 min). So an emulated run on a kernel whose page size is not 4096 skips
+  the scenario with a `SKIP` line (`VIBEM_IT_FOREIGN_FORCE=1` tries anyway). Options: boot the Pi 5 with its 4 KiB-page
+  kernel (`kernel=kernel8.img` in `/boot/firmware/config.txt`, a reboot; the owner's call), or check amd64 on a real
+  amd64 node — the reference amd64 node (a Steam Deck) runs the scenario natively.
 - **Cost:** the amd64 base (`node:22-bookworm-slim`, ~230 MB) is pulled once and kept; no image is built and nothing
   else is downloaded. The script prints the node's time to `ready`, the run's duration and the container's memory peak.
   Measured on an amd64 node (native, 2026-12-02): ready after 2 s, the replayed run done after 21 s (20 s of it the
-  replay's fixed hold), memory peak 44 MB; the whole suite with the scenario 141 s.
+  replay's fixed hold), memory peak 44 MB; the whole suite with the scenario 141 s. On the Pi 5 (16 KiB pages, 3.6 GB
+  available) the emulated node never got ready (the abort above; the test timed out after 482 s) — no numbers under
+  QEMU yet; they need a 4 KiB-page arm64 kernel.
 
 ## Contact
 Questions and security reports: **vibemachinehq@gmail.com** (vulnerabilities privately, see `docs/SECURITY.md`).

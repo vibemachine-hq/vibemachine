@@ -62,7 +62,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `node:22-bookworm-slim` with `vibemachine:dev`'s `/app/master` and this tree's overlay copied in (no image build;
   the base is pulled once and kept) joins with the CA pin, shows arch `amd64` and finishes a replayed run. On the arm64
   host it runs under QEMU (rule 4's test-only exception; the owner's one-time binfmt setup is in `CONTRIBUTING.md`);
-  emulation is probed through Docker and the scenario skipped with a message when it is missing.
+  emulation is probed through Docker and the scenario skipped with a message when it is missing — and when emulated on
+  a kernel without 4 KiB pages (the Pi 5 default: V8 aborts under qemu-user).
   `VIBEM_IT_CLUSTER_FILTER=foreign` runs only that test. Same rule: only for node work.
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
   itself (`scripts/it-docker.sh`: the service gets a network of its own, listens on the test port and is reached by

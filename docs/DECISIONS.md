@@ -1846,7 +1846,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `node:22-bookworm-slim` container with `vibemachine:dev`'s `/app/master` and this tree's overlay `docker cp`'d in
   before it starts — inside runs the proxy forces the classic builder, which cannot do multi-step foreign-platform
   builds, and refuses `docker commit`/`rmi`. Emulation is probed through Docker, not `/proc/sys/fs/binfmt_misc`
-  (empty in run containers); the owner registers binfmt once on the host (`qemu-user-binfmt`), runs never do. Found on
+  (empty in run containers); the owner registers binfmt once on the host (`qemu-user-binfmt`), runs never do. The owner's
+  check on the Pi 5 (2026-12-02) showed Node.js cannot run under qemu-user amd64 on its default 16 KiB-page kernel
+  (V8's 4 KiB `mprotect` fails in `OS::SetPermissions`; `--jitless` too slow to finish): an emulated scenario on a
+  kernel whose page size is not 4096 is skipped with that reason (`VIBEM_IT_FOREIGN_FORCE=1` overrides), and amd64
+  checks belong on a real amd64 node or a Pi booted with its 4 KiB-page kernel. Found on
   the way: nodes report Node's `os.arch()` (`x64` on amd64), so amd64 nodes were stored as `x64` and a provisioning
   smoke test compared `x64` with the probe's `amd64`; the master now normalizes the join/hello arch to `amd64`/`arm64`
   (`normalArch`), and a node that joined earlier is corrected at its next hello.
