@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
-import type { DoctorCheckDef } from './checks.js';
+import { HealthItems } from '../inbox/health.js';
+import { nodeConnection, type DoctorCheckDef } from './checks.js';
 import { HealthWatch, WATCH_CHECKS, WATCH_DEFAULTS, type WatchConfig } from './watch.js';
 
 let db: MasterDatabase;
@@ -135,5 +136,34 @@ describe('HealthWatch (task VM-142)', () => {
     await vi.advanceTimersByTimeAsync(30 * 60_000);
     expect(ticks).toBe(2);
     w.stop();
+  });
+
+  it('an item opened while a tick ran is not counted good by that tick (VM-352)', async () => {
+    // Inbox timestamps on the watch's clock, so "opened after the tick started" is comparable.
+    db.close();
+    db = memoryDb(now);
+    const health = new HealthItems({ repos: db.repos, now: () => now });
+    // The node check reads "ok"; meanwhile (same tick) the node event opens the offline item.
+    const node: DoctorCheckDef = {
+      id: 'node',
+      title: 'Nodes',
+      run: async () => {
+        health.raise({
+          key: 'doctor:node.connection@N1',
+          title: 'Node pi is offline',
+          context: 'offline',
+          urgency: 'urgent',
+        });
+        return [{ ...nodeConnection({ id: 'N1', name: 'pi', status: 'ready', last_heartbeat: null } as never) }];
+      },
+    };
+    const w = new HealthWatch({
+      deps: { now: () => now, version: 't', dataDir: null },
+      repos: db.repos,
+      config: () => ({ ...WATCH_DEFAULTS, recover_after: 1 }),
+      checks: [node],
+    });
+    expect((await w.tick()).resolved).toEqual([]);
+    expect(open()).toHaveLength(1);
   });
 });

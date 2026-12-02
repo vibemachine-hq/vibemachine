@@ -833,6 +833,25 @@ describe('side modes (VM-112)', () => {
     expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:test', 'a:research']);
   });
 
+  it('a research run uses the saved provider, model and effort of modes.research; a project override wins (VM-262)', async () => {
+    node('pi', 5);
+    setGlobal({ modes: { research: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } } });
+    const a = project('a', { work: false });
+    research(a);
+    const s = scheduler({ sideWork });
+    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:research']);
+    expect(mdb.repos.runs.list({ project_id: a.id })[0]).toMatchObject({
+      provider: 'claude',
+      model: 'claude-sonnet-5-5',
+      effort: 'medium',
+    });
+    const b = project('b', { work: false });
+    mdb.repos.projects.update(b.id, { config_overrides: { modes: { research: { effort: 'max' } } } } as never);
+    research(b);
+    await s.tick();
+    expect(mdb.repos.runs.list({ project_id: b.id })[0]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'max' });
+  });
+
   it('no idle side runs: nothing starts without a ready research task; research off hands the task to dev', async () => {
     node('pi', 5);
     const b = project('b', { work: false });
@@ -855,6 +874,29 @@ describe('side modes (VM-112)', () => {
     expect((await s.tick()).started).toEqual([]);
     setGlobal({});
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
+  });
+  it('GET /scheduler shows the side slot per project: idle, ready, running and why it waits (VM-224)', async () => {
+    node('pi', 5);
+    const d = project('d', { work: false });
+    const s = scheduler({ sideWork });
+    const side = () => s.status().projects.find((x) => x.slug === 'd')?.side;
+    expect(side()).toEqual([{ mode: 'research', state: 'idle', reason: 'no ready research task', runs: 0 }]);
+    research(d);
+    expect(side()).toEqual([
+      { mode: 'research', state: 'ready', reason: 'research run starts on the next pass', runs: 0 },
+    ]);
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
+    expect(side()).toEqual([
+      { mode: 'research', state: 'running', reason: '1 research run running (at most 1)', runs: 1 },
+    ]);
+    for (const r of mdb.repos.runs.list({ project_id: d.id })) runs.end(r, 'succeeded', 'done', 'research');
+    research(d, 'Another question');
+    mdb.repos.projects.update(d.id, { status: 'paused' } as never);
+    expect(side()).toEqual([{ mode: 'research', state: 'waiting', reason: 'the project is paused', runs: 0 }]);
+    // Research off: no side slot at all.
+    mdb.repos.projects.update(d.id, { status: 'active' } as never);
+    setGlobal({ modes: { research: { enabled: false } } });
+    expect(side()).toBeUndefined();
   });
 });
 
@@ -1258,6 +1300,26 @@ describe('merge runs and in-flight merges (VM-195)', () => {
     merging = false;
     const after = await s.tick();
     expect(after.started.map((x) => x.mode)).not.toContain('merge');
+    expect(mdb.repos.runs.list({ project_id: p.id, mode: 'merge' })).toHaveLength(1);
+  });
+
+  it('a merge task filed while a merge run is active starts no second merge run (VM-327)', async () => {
+    node('pi', 4);
+    const p = project('shop', { work: false });
+    setGlobal({ cluster: { max_parallel_runs: 4 }, alternation: { test_review_threshold: 99 } });
+    const merge = (r: string) =>
+      mdb.repos.tasks.create({
+        project_id: p.id,
+        title: `Merge vibem/run-${r} into main (workspace)`,
+        type: 'merge',
+        priority: 0,
+        status: 'ready',
+      } as never);
+    merge('A');
+    const s = scheduler();
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+    merge('B');
+    expect((await s.tick()).started).toHaveLength(0);
     expect(mdb.repos.runs.list({ project_id: p.id, mode: 'merge' })).toHaveLength(1);
   });
 });

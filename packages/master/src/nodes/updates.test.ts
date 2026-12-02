@@ -1,8 +1,7 @@
-// Node re-check (task VM-37): pending OS updates, a needed reboot and an old agent → one self-resolving health item.
+// Node re-check (task VM-37): pending OS updates, a needed reboot and an old agent → lines of the updates digest (VM-486).
 import type { Node, NodeOsUpdates } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { memoryDb } from '../../test/db.js';
-import { NodeUpdateMonitor, nodeUpdateReport, nodeUpdatesKey } from './updates.js';
+import { NodeUpdateMonitor, nodeUpdateReport } from './updates.js';
 
 const updates = (o: Partial<NodeOsUpdates> = {}): NodeOsUpdates => ({
   checked_at: '2026-11-30T12:00:00.000Z',
@@ -48,32 +47,28 @@ describe('nodeUpdateReport (task VM-37)', () => {
   });
 });
 
-describe('NodeUpdateMonitor (task VM-37)', () => {
-  it('raises one item, updates its text silently, resolves when clean, and honours the node setting', () => {
-    const db = memoryDb();
-    const m = new NodeUpdateMonitor({ repos: db.repos, masterVersion: '0.4.0' });
-    const open = () => db.repos.inbox.list({ status: 'open', type: 'health' });
+describe('NodeUpdateMonitor (task VM-37, VM-486)', () => {
+  it('refreshes the updates digest only when a node check, agent, setting or status changed', () => {
+    let refreshed = 0;
+    const m = new NodeUpdateMonitor({ digest: { refresh: () => (refreshed++, null) } });
     m.onHeartbeat(node(updates()));
-    expect(open()).toHaveLength(1);
-    expect(open()[0]).toMatchObject({
-      dedup_key: nodeUpdatesKey('N1'),
-      node_id: 'N1',
-      title: 'Node pi: 2 OS updates (1 security)',
-    });
-    // The same check again: nothing happens.
-    m.onHeartbeat(node(updates()));
-    // A newer check with more updates: the same item, new text.
+    m.onHeartbeat(node(updates())); // the same check again: nothing
+    expect(refreshed).toBe(1);
     m.onHeartbeat(node(updates({ checked_at: '2026-11-30T18:00:00.000Z', count: 3 })));
-    expect(open()).toHaveLength(1);
-    expect(open()[0]!.title).toBe('Node pi: 3 OS updates (1 security)');
-    // Applied: resolved.
-    m.onHeartbeat(node(updates({ checked_at: '2026-12-01T00:00:00.000Z', count: 0, security: 0, packages: [] })));
-    expect(open()).toHaveLength(0);
-    // Turned off: no item even with updates.
+    m.onHeartbeat(node(updates({ checked_at: '2026-11-30T18:00:00.000Z', count: 3 }), { vibem_version: '0.4.1' }));
     m.onHeartbeat(
-      node(updates({ checked_at: '2026-12-01T06:00:00.000Z' }), { settings: { 'maintenance.update_check': false } }),
+      node(updates({ checked_at: '2026-11-30T18:00:00.000Z', count: 3 }), {
+        vibem_version: '0.4.1',
+        settings: { 'maintenance.update_check': false },
+      }),
     );
-    expect(open()).toHaveLength(0);
-    db.close();
+    expect(refreshed).toBe(4);
+  });
+
+  it('the report names its parts and the upgrade command for the digest', () => {
+    const r = nodeUpdateReport(node(updates()), '0.4.1')!;
+    expect(r.parts).toEqual(['2 OS updates (1 security)', 'node agent 0.4.0 (master 0.4.1)']);
+    expect(r.command).toBe('sudo apt-get update && sudo apt-get upgrade');
+    expect(r.agent_old).toBe(true);
   });
 });

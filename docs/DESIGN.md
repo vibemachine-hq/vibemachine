@@ -338,7 +338,7 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
   "Move secret & import"); **edit drawer**: name, scope, providers, transport segmented stdio/http/sse (stdio shows
   install kind/package/version, command, args, env instead of URL/headers), URL, headers with `SecretPicker`, tool
   allowlist chips, default modes, check result with tools exposed and tokens per session, Delete / Save.
-- **Prompt builder** (`PromptBuilder`, project Settings): mode `SubTabs` dev/test/merge, provenance legend,
+- **Prompt builder** (`PromptBuilder`, project Settings): mode `SubTabs` dev/test/merge/research (VM-262), provenance legend,
   Discard / Save as vN; left: option groups (Testing, Allowed actions, Session) of `PromptOption`s and "Additional
   instructions" per layer (global, project, mode); right: live preview of `PromptBlock`s with total tokens and the
   dynamic budget, context-provider block (memory, repo map, code search tokens), `VersionRow` list with Diff/Revert.

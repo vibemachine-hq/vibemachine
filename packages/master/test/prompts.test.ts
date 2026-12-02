@@ -71,9 +71,9 @@ async function call<T = Prompt>(
 }
 
 describe('harness prompts', () => {
-  it('seeds dev/test/merge/controller once, as global prompts by system; restarts keep edits', async () => {
+  it('seeds dev/test/merge/research/controller once, as global prompts by system; restarts keep edits', async () => {
     const list = (await call<{ items: Prompt[] }>('GET', '/prompts')).body.items;
-    expect(list.map((p) => p.name)).toEqual(['controller', 'dev', 'merge', 'test']);
+    expect(list.map((p) => p.name)).toEqual(['controller', 'dev', 'merge', 'research', 'test']);
     expect(list.every((p) => p.scope === 'global' && p.version === 1 && !p.agent_editable)).toBe(true);
     const dev = (await call('GET', '/prompts/dev?history=1')).body;
     expect(dev.body).toContain('vibem');
@@ -123,6 +123,7 @@ describe('project prompts', () => {
       'controller:global',
       'dev:global',
       'merge:global',
+      'research:global',
       'rules:project',
       'test:global',
     ]);

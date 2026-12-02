@@ -16,7 +16,7 @@ export const STATUS_GROUPS = [
 export type StatusGroup = (typeof STATUS_GROUPS)[number]['key'];
 
 /** Modes a run can have (the mode select of the list). */
-export const LIST_MODES = ['dev', 'test', 'merge', 'controller', 'chat'] as const;
+export const LIST_MODES = ['dev', 'test', 'merge', 'research', 'controller', 'chat'] as const;
 export type ListMode = (typeof LIST_MODES)[number];
 
 export interface RunFilter {

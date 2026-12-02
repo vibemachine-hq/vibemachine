@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
-import type { DoctorCheckDef, DoctorDeps } from './checks.js';
+import type { Node } from '@vibem/shared';
+import { HealthEvents, nodeOfflineKey } from '../inbox/health-events.js';
+import { nodeConnection, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 import { DoctorService } from './service.js';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
@@ -180,5 +182,64 @@ describe('DoctorService', () => {
     await upgraded.idle();
     expect(upgraded.state().report).toMatchObject({ trigger: 'upgrade', vibem_version: '2.1.0' });
     upgraded.stop();
+  });
+
+  it('a node going offline while the self-test runs keeps its item open; Diagnostics shows the live state (VM-352)', async () => {
+    const db = memoryDb(NOW);
+    dbs.push(db);
+    let now = NOW;
+    let node = { id: 'N1', name: 'pi5', status: 'ready', last_heartbeat: null } as unknown as Node;
+    const deps: DoctorDeps = { now: () => now, version: '2.0.0', dataDir: null, nodes: () => [node] };
+    const health = new HealthEvents({ repos: db.repos, now: () => now });
+    const offline = () => {
+      node = { ...node, status: 'unreachable' };
+      health.onEvent({ type: 'node.status', data: node });
+    };
+    // The node check reads the list (ready), then the node stops heartbeating while slower checks still run.
+    const checks: DoctorCheckDef[] = [
+      { id: 'node', title: 'Nodes', run: ({ nodes }) => nodes!().map((n) => nodeConnection(n)) },
+      {
+        id: 'slow',
+        title: 'Slow',
+        run: async () => {
+          now += 5_000;
+          offline();
+          return [{ id: 'slow', title: 'Slow', status: 'ok', detail: 'fine', fix: null }];
+        },
+      },
+    ];
+    const svc = new DoctorService({ deps, checks, repos: db.repos, tickMs: 3_600_000, startDelayMs: 0 });
+    const openItems = () => db.repos.inbox.list({ status: 'open', type: 'health' });
+    const { report } = await svc.run('upgrade');
+    // The report's own reading said ready, but the item raised after the checks started stays open.
+    expect(openItems().map((i) => [i.dedup_key, i.title])).toEqual([[nodeOfflineKey('N1'), 'Node pi5 is offline']]);
+    expect(db.repos.inbox.list({ status: 'resolved', type: 'health' })).toEqual([]);
+    // Diagnostics (the served state) agrees with the Nodes pages: the node is offline.
+    const conn = report!.checks.find((c) => c.id === 'node.connection')!;
+    expect(conn).toMatchObject({ status: 'fail', node_id: 'N1', node_name: 'pi5', scope: 'node' });
+    expect(conn.detail).toContain('pi5 is offline');
+    expect(report).toMatchObject({ status: 'fail', counts: { ok: 1, warn: 0, fail: 1 } });
+    // A later self-test while still offline: the same one item (no second one for the outage).
+    now += 60_000;
+    await svc.run('manual');
+    expect(openItems()).toHaveLength(1);
+    // Back ready: the item resolves (by the node event), and the report shows the node ready again.
+    now += 60_000;
+    node = { ...node, status: 'ready' };
+    expect(health.onEvent({ type: 'node.status', data: node })).toMatchObject({ status: 'resolved' });
+    expect(openItems()).toEqual([]);
+    expect(svc.state().report!.checks.find((c) => c.id === 'node.connection')).toMatchObject({ status: 'ok' });
+  });
+
+  it('an item opened before the checks started still resolves when the check passes (VM-352)', async () => {
+    const t = setup();
+    t.statuses.disk = 'fail';
+    const svc = t.make();
+    await svc.run('manual');
+    expect(t.items().map((i) => i.status)).toEqual(['open']);
+    t.statuses.disk = 'ok';
+    t.advance(60_000);
+    await svc.run('manual');
+    expect(t.items().map((i) => i.status)).toEqual(['resolved']);
   });
 });

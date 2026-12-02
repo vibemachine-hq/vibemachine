@@ -149,6 +149,23 @@ describe('vibem task', () => {
     expect(third).toContain(`depends on: ${k1}`);
     expect(third).toContain(`parent: ${k2}`);
     expect((await vibem(['task', 'rm', k3])).code).toBe(0);
+    // VM-225: a research task filed for an asking task, allowed to file tasks.
+    const k4 = keyOf(
+      (
+        await vibem(['task', 'add', 'Question', '--type', 'research', '--for', k2.toLowerCase(), '--allow-tasks'], {
+          env,
+        })
+      ).out,
+    );
+    const fourth = (await vibem(['task', 'show', k4])).out;
+    expect(fourth).toContain(`for: ${k2}`);
+    expect(fourth).toContain('allows tasks: yes (as backlog)');
+    expect((await vibem(['task', 'set', k4, '--for', 'none', '--no-allow-tasks'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k4, '--json'])).out)).toMatchObject({
+      for_task_id: null,
+      allow_tasks: false,
+    });
+    expect((await vibem(['task', 'rm', k4])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
     expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');

@@ -6493,3 +6493,380 @@ test('board: tasks waiting for the owner sit below a "Waiting for you" divider i
   await waiting.getByTestId('owner-wait-note').first().click();
   await expect(page).toHaveURL(new RegExp(`/inbox\\?item=${item(3)}`));
 });
+
+/** Serves `/api/v1/health` with `web_build` from `id()` (a fake deploy, VM-343); the rest stays real. */
+async function fakeBuild(page: Page, id: () => string): Promise<void> {
+  await page.route(/\/api\/v1\/health(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const health = (await response.json()) as Record<string, unknown>;
+    return route.fulfill({ response, json: { ...health, web_build: id() } });
+  });
+}
+
+/** Counts the page's full loads (a self-reload is one more). */
+function countLoads(page: Page): { n: number } {
+  const loads = { n: 0 };
+  page.on('load', () => loads.n++);
+  return loads;
+}
+
+const askForUpdate = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+test('self-update: an idle page reloads once on a new build, keeps route and scroll, no reload loop (VM-343)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const real = (await api<{ web_build: string | null }>(page, '/health')).web_build;
+  expect(real, 'the built UI names its build id').toMatch(/^[A-Za-z0-9._-]+$/);
+  // Every build ships its own service worker (the id is stamped into sw.js).
+  expect(await (await page.request.get(`${base()}/sw.js`)).text()).toContain(`vibem-shell-\${BUILD}`);
+  expect(await (await page.request.get(`${base()}/sw.js`)).text()).toContain(`const BUILD = '${real}'`);
+  let served = real!;
+  await fakeBuild(page, () => served);
+  const loads = countLoads(page);
+  const url = `${base()}/activity?q=`;
+  await page.goto(url);
+  await settle(page);
+  // The service worker of this build took over at once (skipWaiting + clients.claim) with its own shell cache.
+  if (await page.evaluate(() => window.isSecureContext && 'serviceWorker' in navigator)) {
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10_000 });
+    expect(await page.evaluate(() => caches.keys())).toContain(`vibem-shell-${real}`);
+  }
+  const top = await page.evaluate(() => {
+    const main = document.getElementById('main')!;
+    main.scrollTop = Math.min(300, main.scrollHeight - main.clientHeight);
+    return main.scrollTop;
+  });
+  expect(loads.n).toBe(1);
+  // A deploy: the master now serves another build. The next check reloads the page by itself.
+  served = 'fake-build-2';
+  await Promise.all([page.waitForEvent('load'), askForUpdate(page)]);
+  await settle(page);
+  expect(page.url()).toBe(url);
+  await expect.poll(() => page.evaluate(() => document.getElementById('main')!.scrollTop)).toBeGreaterThan(top - 3);
+  // Still the old bundle after the reload (a cache in between): only the banner, no second reload.
+  const banner = page.getByTestId('update-banner');
+  await expect(banner).toContainText('VibeMachine was updated');
+  await expect(banner.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await askForUpdate(page);
+  await page.waitForTimeout(1500);
+  expect(loads.n).toBe(2);
+  await check(page, w, info, 'update-banner-stuck');
+  await page.unroute(/\/api\/v1\/health(\?.*)?$/);
+});
+
+test('self-update: mid-edit (dialog, composer) the banner shows and the page reloads once the edit ends (VM-343)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const real = (await api<{ web_build: string | null }>(page, '/health')).web_build!;
+  let served = real;
+  await fakeBuild(page, () => served);
+  const loads = countLoads(page);
+  const banner = page.getByTestId('update-banner');
+
+  // 1. An unsaved dialog: ticked a checkbox in the node's Allowed modes dialog.
+  const id = (await api<{ items: Item[] }>(page, '/nodes')).items[0]!.id;
+  await page.goto(`${base()}/nodes/${id}/settings`);
+  await settle(page);
+  await page
+    .getByTestId('node-settings')
+    .locator('[data-key="runtime.allowed_modes"]')
+    .getByRole('button', { name: 'Edit Allowed modes' })
+    .click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+  served = 'fake-build-dialog';
+  await askForUpdate(page);
+  await expect(banner).toContainText('VibeMachine was updated');
+  await expect(banner).toContainText('reloads by itself when you finish this edit');
+  await page.waitForTimeout(2500);
+  expect(loads.n).toBe(1);
+  await expect(dialog).toBeVisible();
+  await page.screenshot({ path: join(SHOTS, info.project.name, 'update-banner-held-viewport.png') });
+  await check(page, w, info, 'update-banner-held');
+  // Cancel ends the edit: the page reloads by itself, on the same route.
+  await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', { name: 'Cancel' }).click()]);
+  await settle(page);
+  expect(new URL(page.url()).pathname).toBe(`/nodes/${id}/settings`);
+  expect(loads.n).toBe(2);
+
+  // 2. A typed composer message: held until the text is sent or cleared.
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const before = loads.n;
+  const text = page.getByRole('textbox', { name: /message/i }).last();
+  await text.fill('half-typed message');
+  await text.blur();
+  served = 'fake-build-composer';
+  await askForUpdate(page);
+  await expect(banner).toContainText('reloads by itself when you finish this edit');
+  await page.waitForTimeout(2500);
+  expect(loads.n).toBe(before);
+  await Promise.all([page.waitForEvent('load'), text.fill('')]);
+  await settle(page);
+  expect(new URL(page.url()).pathname).toBe('/controller');
+
+  // 3. A save, send or upload in flight (a held mutation): no reload until it finished.
+  await page.goto(`${base()}/nodes/${id}/settings`);
+  await settle(page);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route(new RegExp(`/api/v1/nodes/${id}$`), async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    await gate;
+    return route.abort();
+  });
+  await page
+    .getByTestId('node-settings')
+    .locator('[data-key="runtime.allowed_modes"]')
+    .getByRole('button', { name: 'Edit Allowed modes' })
+    .click();
+  await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  const held = loads.n;
+  served = 'fake-build-upload';
+  await askForUpdate(page);
+  await expect(banner).toContainText('reloads by itself when you finish this edit');
+  await page.waitForTimeout(2000);
+  expect(loads.n).toBe(held);
+  release();
+  await page.unroute(new RegExp(`/api/v1/nodes/${id}$`));
+  // The failed save keeps the dialog open: still mid-edit until it is closed.
+  await Promise.all([
+    page.waitForEvent('load'),
+    dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: 5_000 }),
+  ]);
+  expect(w.problems.filter((p) => !p.includes('/api/v1/nodes/'))).toEqual([]);
+  await page.unroute(/\/api\/v1\/health(\?.*)?$/);
+});
+
+test('health: a node that stops heartbeating keeps one open offline item through the next self-test (VM-352)', async ({
+  page,
+}, info) => {
+  test.setTimeout(150_000);
+  const w = watch(page);
+  const node = (await api<{ items: (Item & { name: string })[] }>(page, '/nodes')).items[0]!;
+  // The seeded node never connects: the master marks it unreachable within about a minute of its start.
+  await expect
+    .poll(async () => (await api<{ status: string }>(page, `/nodes/${node.id}`)).status, { timeout: 120_000 })
+    .toBe('unreachable');
+  const key = `doctor:node.connection@${node.id}`;
+  const openItems = async () =>
+    (
+      await api<{ items: (Item & { dedup_key?: string; title: string })[] }>(page, '/inbox?status=open&type=health')
+    ).items.filter((i) => i.dedup_key === key);
+  await expect.poll(async () => (await openItems()).length).toBe(1);
+  const run = await page.request.post(`${base()}/api/v1/doctor/run`, { data: {} });
+  expect(run.ok()).toBe(true);
+  const report = (await run.json()) as { report: { checks: { id: string; node_id: string | null; status: string }[] } };
+  // Diagnostics says what the Nodes pages say.
+  expect(report.report.checks.find((c) => c.id === 'node.connection' && c.node_id === node.id)?.status).toBe('fail');
+  const after = await openItems();
+  expect(after.map((i) => i.title)).toEqual([`Node ${node.name} is offline`]);
+  const resolved = await api<{ items: { summary?: string }[] }>(page, '/activity?type=inbox.resolved&limit=200');
+  expect(resolved.items.filter((e) => (e.summary ?? '').includes(`${node.name} is offline (recovered`))).toEqual([]);
+
+  await page.goto(`${base()}/inbox`);
+  await settle(page);
+  await expect(page.getByText(`Node ${node.name} is offline`).first()).toBeVisible();
+  await check(page, w, info, 'health-node-offline-inbox');
+  await page.goto(`${base()}/activity`);
+  await settle(page);
+  await expect(page.getByText(/is offline \(recovered/)).toHaveCount(0);
+  await page.goto(`${base()}/settings/diagnostics`);
+  await settle(page);
+  await expect(page.getByText(`${node.name} is offline`, { exact: false }).first()).toBeVisible();
+  await check(page, w, info, 'health-node-offline-diagnostics');
+});
+
+test('inbox: updates are one calm digest with Update all and a resolved daily summary, not red health (VM-486)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const items = (
+    await api<{ items: (Item & { type: string; title: string; dedup_key?: string; urgency: string })[] }>(
+      page,
+      '/inbox?status=open&type=update',
+    )
+  ).items;
+  // Built by the master at start from the seeded node's OS updates and tool check: one item for all of it.
+  expect(items.map((i) => [i.dedup_key, i.urgency])).toEqual([['updates', 'low']]);
+  expect(items[0]!.title).toBe(
+    'Updates available: lighthouse 12.9.0, playwright 1.65.0 on pi5-master · 3 OS updates (1 security), reboot required on pi5-master',
+  );
+  const health = (await api<{ items: { title: string }[] }>(page, '/inbox?status=open&type=health')).items;
+  expect(health.filter((i) => /OS update|Tool update:/.test(i.title))).toEqual([]);
+
+  await page.goto(`${base()}/inbox?type=update`);
+  await settle(page);
+  const card = page.getByText(items[0]!.title).first();
+  await expect(card).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Update all' }).first()).toBeVisible();
+  await check(page, w, info, 'inbox-updates-digest');
+  // The seeded node is not connected: Update all says so instead of pretending.
+  const apply = page.waitForResponse((r) => r.url().endsWith('/api/v1/updates/apply'));
+  await page.getByRole('button', { name: 'Update all' }).first().click();
+  expect((await apply).status()).toBe(409);
+  await expect(page.getByText('none of the nodes with offered updates is connected').first()).toBeVisible();
+  // The item itself: commands per line.
+  await card.click();
+  await expect(page.getByText('vibem tool update playwright --node pi5-master --version 1.65.0').first()).toBeVisible();
+  await check(page, w, info, 'inbox-updates-digest-detail');
+
+  // Today's automatic updates: one resolved, calm entry.
+  await page.goto(`${base()}/inbox?view=archive&type=update`);
+  await settle(page);
+  await expect(page.getByText(/^Updated claude 2\.1\.333 → 2\.1\.334 on pi5-master/).first()).toBeVisible();
+  await check(page, w, info, 'inbox-updates-applied');
+});
+
+test('research side mode: runs list mode, the side slot under the project header, board type filter (VM-224)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const created = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
+    data: { title: 'Compare message queues for the order events', type: 'research' },
+  });
+  expect(created.ok()).toBe(true);
+  const task = (await created.json()) as { id: string; key: string };
+  try {
+    // The scheduler card: a research line beside the work line (the e2e master has no connected node).
+    const status = await api<{ projects: { slug: string; side?: { mode: string; state: string }[] }[] }>(
+      page,
+      '/scheduler',
+    );
+    expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual(['research']);
+    await page.goto(`${base()}/projects/shop/board?type=research`);
+    await settle(page);
+    await expect(page.getByTestId('project-side-line')).toContainText('Research ·');
+    // Board: only research tasks.
+    await expect(page.getByLabel('Type')).toHaveValue('research');
+    await expect(page.getByText('Compare message queues for the order events').first()).toBeVisible();
+    await expect(page.getByText('SH-12', { exact: true })).toHaveCount(0);
+    await check(page, w, info, 'research-board-filter');
+    // Runs list: research is a mode of the select.
+    await page.goto(`${base()}/projects/shop/runs`);
+    await settle(page);
+    await page.getByLabel('Mode').selectOption('research');
+    await expect(page).toHaveURL(/mode=research/);
+    await settle(page);
+    await check(page, w, info, 'research-runs-filter');
+  } finally {
+    await page.request.patch(`${base()}/api/v1/tasks/${task.id}`, {
+      data: { status: 'cancelled', reason: 'e2e cleanup of the research filter test' },
+    });
+  }
+});
+
+test('research tasks filed for an asking task: Filed for / Research links in the task drawer (VM-225)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const post = async (data: object) => {
+    const res = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, { data });
+    expect(res.ok()).toBe(true);
+    return (await res.json()) as { id: string; key: string };
+  };
+  const asking = await post({ title: 'Pick the queue for order events' });
+  const research = await post({
+    title: 'Compare queues for the order events',
+    type: 'research',
+    for_task_id: asking.key,
+    allow_tasks: true,
+  });
+  try {
+    await page.goto(`${base()}/projects/shop/board?task=${research.key}`);
+    await settle(page);
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    await expect(drawer).toBeVisible();
+    await expect(drawer).toContainText('Filed for');
+    await expect(drawer).toContainText('Files tasks');
+    await check(page, w, info, 'research-filed-for');
+    await drawer.getByRole('button', { name: new RegExp(asking.key) }).click();
+    await expect(drawer.getByTestId('task-filed-for')).toContainText(research.key);
+    await check(page, w, info, 'research-asking-task');
+  } finally {
+    for (const t of [research, asking]) {
+      await page.request.patch(`${base()}/api/v1/tasks/${t.id}`, {
+        data: { status: 'cancelled', reason: 'e2e cleanup of the research link test' },
+      });
+    }
+  }
+});
+
+test('settings: research runs — provider, model and effort rows; research in the prompt builder (VM-262)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?setting=modes.research.provider`);
+  await settle(page);
+  for (const key of ['modes.research.provider', 'modes.research.model', 'modes.research.effort']) {
+    await expect(page.locator(`[data-setting="${key}"]`)).toBeVisible();
+  }
+  await expect(page.locator('[data-setting="modes.research.model"]')).toContainText('Model (research runs)');
+  await page.locator('[data-setting="modes.research.model"]').scrollIntoViewIfNeeded();
+  for (const key of ['provider', 'model', 'effort']) {
+    await page
+      .locator(`[data-setting="modes.research.${key}"]`)
+      .screenshot({ path: join(SHOTS, info.project.name, `settings-research-row-${key}.png`) });
+  }
+  await check(page, w, info, 'settings-research-model');
+  // The prompt builder: research beside dev/test/merge, its options and the preview of the research harness.
+  await page.goto(`${base()}/settings/prompts`);
+  await settle(page);
+  const modes = page.getByRole('radiogroup', { name: 'Mode' });
+  await modes.getByRole('radio', { name: 'research' }).click();
+  await expect(page.getByText('# Research run').first()).toBeVisible();
+  await expect(page.getByText('research runs only')).toBeVisible();
+  await check(page, w, info, 'prompts-research');
+  // Per-mode lists (one shared list of session modes): research has its MCP and skills column in a project.
+  await page.goto(`${base()}/projects/shop/settings?section=mcp`);
+  await settle(page);
+  await expect(page.getByText('research', { exact: true }).first()).toBeVisible();
+  await check(page, w, info, 'project-mcp-research');
+  await page.goto(`${base()}/projects/shop/settings?section=skills`);
+  await settle(page);
+  await expect(page.getByText('research', { exact: true }).first()).toBeVisible();
+  await check(page, w, info, 'project-skills-research');
+});
+
+test('settings: review-queue gate switch next to the test threshold, default on (VM-305)', async ({ page }, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?setting=alternation.review_gate`);
+  await settle(page);
+  const row = page.locator('[data-setting="alternation.review_gate"]');
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('Stop dev runs at a full review queue');
+  await expect(row.getByRole('switch')).toBeChecked();
+  await row.screenshot({ path: join(SHOTS, info.project.name, 'settings-review-gate-row.png') });
+  await check(page, w, info, 'settings-review-gate');
+});
+
+test('prompt builder: merge runs take every pending branch — Merge tasks per run, plan-first steps (VM-327)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings/prompts`);
+  await settle(page);
+  await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'merge' }).click();
+  await expect(page.getByText('Merge tasks per run')).toBeVisible();
+  await expect(page.getByText(/Plan first/).first()).toBeVisible();
+  await check(page, w, info, 'prompts-merge-batch');
+});
+
+test('run details: a research run that raised its task limit shows "Task limit raised 10 → 36" (VM-445)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const projects = await api<{ items: { id: string; slug: string }[] }>(page, '/projects');
+  const music = projects.items.find((p) => p.slug === 'sync-music')!;
+  const runs = await api<{ items: { id: string; mode: string }[] }>(page, `/runs?project=${music.id}&limit=50`);
+  const audit = runs.items.find((r) => r.mode === 'research')!;
+  await page.goto(`${base()}/projects/sync-music/runs/${audit.id}?tab=details`);
+  await settle(page);
+  const row = page.getByText('raised 10 → 36: 36 findings in the UI audit');
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeVisible();
+  await check(page, w, info, 'run-guard-raise');
+});

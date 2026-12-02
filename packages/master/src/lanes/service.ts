@@ -330,6 +330,7 @@ export class LaneService {
 
   /**
    * A merge conflict (task 475): the run's own lane and every open lane owning a conflicting file pause until the
+   * branch of the run that resolves the merge task lands in the merge branch ({@link resumeMerged}, VM-480) or the
    * merge task is done or cancelled — the scheduler starts no run in a paused lane.
    */
   pauseForConflict(
@@ -360,6 +361,33 @@ export class LaneService {
       paused.push(updated);
     }
     return paused;
+  }
+
+  /**
+   * The branch of a run that worked on lanes' merge tasks landed in its merge branch (VM-480): those lanes resume now,
+   * while the merge task still waits in review for its test run. Returns the resumed lanes.
+   */
+  resumeMerged(run: { project_id: string; task_ids: readonly string[] }, bases: readonly string[]): Lane[] {
+    const resumed: Lane[] = [];
+    for (const lane of this.openLanes(run.project_id)) {
+      const taskId = lane.paused?.task_id;
+      if (!taskId || !run.task_ids.includes(taskId)) continue;
+      const key = this.repos.tasks.get(taskId)?.key ?? 'merge task';
+      const reason = `${key} merged into ${bases.join(', ')}`;
+      resumed.push(
+        this.atomic(() => {
+          const u = this.repos.lanes.update(lane.id, { paused: null })!;
+          this.publish('lane.resumed', u, 'system', `lane ${u.key} resumed: ${reason}`, {
+            id: u.id,
+            key: u.key,
+            reason,
+            task_id: taskId,
+          });
+          return u;
+        }),
+      );
+    }
+    return resumed;
   }
 
   /**

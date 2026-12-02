@@ -110,13 +110,18 @@ export class HealthItems {
     return { item, created: true };
   }
 
-  /** Ends the episode: the open item is resolved with "recovered after <duration>" (null when none was open). */
-  resolve(key: string, note?: string): InboxItem | null {
+  /**
+   * Ends the episode: the open item is resolved with "recovered after <duration>" (null when none was open).
+   * `openedBefore` (ms, task VM-352): resolve only an item opened before then — a check whose facts were read at that
+   * time says nothing about an outage that started later (the item stays open, null is returned).
+   */
+  resolve(key: string, note?: string, opts: { openedBefore?: number } = {}): InboxItem | null {
     const item = this.open(key);
     if (!item) {
       this.clearAcknowledged(key);
       return null;
     }
+    if (opts.openedBefore !== undefined && Date.parse(item.created_at) >= opts.openedBefore) return null;
     const after = durationText(this.now() - Date.parse(item.created_at));
     const line = `Recovered after ${after}${note ? `: ${note}` : ''}.`;
     const resolved =

@@ -199,6 +199,8 @@ export function Composer({
       {menuOpen ? <SlashMenu id={listId} commands={matches} active={active} onHover={setActive} onPick={pick} /> : null}
       <div
         data-testid="composer-box"
+        // Typed text or attachments hold the automatic reload after a deploy (task VM-343).
+        data-edit-pending={value.trim() !== '' || (att && (att.drafts.length > 0 || att.busy)) ? '' : undefined}
         onMouseDown={focusText}
         className={`flex min-w-0 cursor-text flex-col rounded-lg border bg-s2 transition-colors has-[textarea:focus-visible]:border-ac has-[textarea:focus-visible]:shadow-[0_0_0_1px_var(--ac)] ${accent ? 'border-ac' : 'border-bd'} ${closed ? 'cursor-default opacity-70' : ''}`}
       >

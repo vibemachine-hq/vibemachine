@@ -26,6 +26,8 @@ export interface TaskInput {
   priority?: number;
   milestone_id?: string | null;
   parent_id?: string | null;
+  for_task_id?: string | null;
+  allow_tasks?: boolean;
   depends_on?: string[];
   labels?: string[];
   mode?: TaskMode;
@@ -64,17 +66,22 @@ export interface NextCandidateRouting {
 }
 
 export function taskRepository({ db, newId, now, history }: RepoContext) {
-  // Hot lookups as prepared statements (task 295): building the query costs ~0.3 ms per call on the Pi.
-  const byId = db
-    .select()
-    .from(tasks)
-    .where(eq(tasks.id, sql.placeholder('id')))
-    .prepare();
-  const byKey = db
-    .select()
-    .from(tasks)
-    .where(eq(tasks.key, sql.placeholder('key')))
-    .prepare();
+  // Hot lookups as prepared statements (task 295): building the query costs ~0.3 ms per call on the Pi. Prepared on
+  // first use, so a database opened at an older migration (migration tests) does not fail on newer task columns.
+  const prepareById = () =>
+    db
+      .select()
+      .from(tasks)
+      .where(eq(tasks.id, sql.placeholder('id')))
+      .prepare();
+  const prepareByKey = () =>
+    db
+      .select()
+      .from(tasks)
+      .where(eq(tasks.key, sql.placeholder('key')))
+      .prepare();
+  let byIdStmt: ReturnType<typeof prepareById> | undefined;
+  let byKeyStmt: ReturnType<typeof prepareByKey> | undefined;
   const record = (task: Task, op: 'create' | 'update' | 'delete', version = task.version) =>
     history?.({ entity: 'task', entity_id: task.id, project_id: task.project_id, version, op, data: task });
   return {
@@ -109,6 +116,8 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             priority: input.priority ?? DEFAULT_TASK_PRIORITY,
             milestone_id: input.milestone_id ?? null,
             parent_id: input.parent_id ?? null,
+            for_task_id: input.for_task_id ?? null,
+            allow_tasks: input.allow_tasks ?? false,
             depends_on: input.depends_on ?? [],
             labels: input.labels ?? [],
             mode: input.mode ?? 'any',
@@ -135,12 +144,12 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     },
 
     get(id: string): Task | undefined {
-      const row = byId.get({ id });
+      const row = (byIdStmt ??= prepareById()).get({ id });
       return row && toTask(row);
     },
 
     getByKey(key: string): Task | undefined {
-      const row = byKey.get({ key });
+      const row = (byKeyStmt ??= prepareByKey()).get({ key });
       return row && toTask(row);
     },
 
@@ -286,6 +295,11 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     /** Direct subtasks of `id`. */
     children(id: string): Task[] {
       return db.select().from(tasks).where(eq(tasks.parent_id, id)).all().map(toTask);
+    },
+
+    /** Tasks filed for `id` (VM-225: research tasks answering it). */
+    filedFor(id: string): Task[] {
+      return db.select().from(tasks).where(eq(tasks.for_task_id, id)).all().map(toTask);
     },
 
     /** Subtasks keep existing with `parent_id = null`. The key number is not reused. */

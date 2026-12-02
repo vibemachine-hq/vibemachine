@@ -4,7 +4,7 @@
  * `index.html` so client-side routes (`/projects/x/board`) load on refresh. The UI needs no auth to load: it asks
  * `/api/v1/auth/me` and shows login or setup. No dependency: a few lines of `fs` instead of a static plugin.
  */
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,6 +37,34 @@ export function findWebRoot(env: Readonly<Record<string, string | undefined>> = 
     resolve(here, '..', '..', 'web', 'dist'), // packages/master/{dist,src} → packages/web/dist
   ].filter((d): d is string => !!d);
   return candidates.find((d) => existsSync(join(d, 'index.html'))) ?? null;
+}
+
+/**
+ * Build id of the served UI (task VM-343): `build-id.json` written by the web build; null without one (sources, an
+ * older build). Re-read only when the file changes, so a rebuilt `dist/` is seen without a restart.
+ */
+export function webBuildReader(root: string | null): () => string | null {
+  let cached: { mtime: number; id: string | null } | null = null;
+  return () => {
+    if (!root) return null;
+    const file = join(root, 'build-id.json');
+    let mtime: number;
+    try {
+      mtime = statSync(file).mtimeMs;
+    } catch {
+      return null;
+    }
+    if (cached?.mtime === mtime) return cached.id;
+    let id: string | null;
+    try {
+      const raw = (JSON.parse(readFileSync(file, 'utf8')) as { id?: unknown }).id;
+      id = typeof raw === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(raw) ? raw : null;
+    } catch {
+      id = null;
+    }
+    cached = { mtime, id };
+    return id;
+  };
 }
 
 export function registerWebUi(app: FastifyInstance, root: string, apiPrefix: string): void {

@@ -297,6 +297,9 @@ describe('waiting state and background tasks (task VM-241)', () => {
     expect(ls.code).toBe(0);
     expect(ls.out).toMatch(/running \w+, waiting · background: Run the full quality gate · wakes at \d\d:\d\d/);
     expect(urls).toContain(`/runs/${run.id}/activity`);
+    // Research runs (VM-224): the list filters by the side mode like any other.
+    expect((await vibem('run', 'ls', '--mode', 'research')).code).toBe(0);
+    expect(urls.some((u) => u.startsWith('/runs?') && u.includes('mode=research'))).toBe(true);
     // run top: the monitor's agent carries the same activity.
     const lines = monitorLines(
       {

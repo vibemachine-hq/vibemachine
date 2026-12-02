@@ -5,9 +5,11 @@
 // - Other static files (icons, fonts, manifest): stale while revalidate.
 // Web Push (task 86): `push` shows the master's notification, a click opens (or focuses) its deep link. Inbox items
 // carry up to two answer buttons (task 488): pressing one POSTs its signed one-time answer link and shows the result.
-const VERSION = 'v2';
-const SHELL = `vibem-shell-${VERSION}`;
-const ASSETS = `vibem-assets-${VERSION}`;
+// BUILD is stamped by the web build (task VM-343, vite.config.ts): every build is a new service worker, which installs
+// and takes over at once (skipWaiting + clients.claim) with a fresh shell cache. Hashed assets keep their cache.
+const BUILD = '__VIBEM_WEB_BUILD__';
+const SHELL = `vibem-shell-${BUILD}`;
+const ASSETS = 'vibem-assets-v2';
 const ASSETS_MAX = 120;
 const PRECACHE = ['/', '/manifest.webmanifest', '/favicon.svg', '/icons/icon-192.png'];
 

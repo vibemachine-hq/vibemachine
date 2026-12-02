@@ -386,9 +386,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
 ```
 id, key, project_id, title, description, acceptance (list of strings), type (feature|bug|chore|research|test|merge|request),
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
-parent_id, depends_on[] (task ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement
-constraints, devices), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3),
-handoff (text, latest), assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
+parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
+ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement constraints, devices),
+model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
+assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
 **Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
@@ -455,13 +456,25 @@ done|reopened`.
 
 ### 4.5 Inbox item
 ```
-id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|assumption|limit|node),
+id, project_id (null = global), type (question|decision|approval|blocked|owner_task|health|proposal|assumption|limit|node|update),
 title, context (markdown), options [{key,label,description}], default_option, urgency (low|normal|urgent),
 blocking (bool), task_ids[], run_id, status (open|answered|resolved|expired), answer {option,text,by,at},
 thread (messages), created_by, created_at
 ```
 - Agents create items via `vibem ask` (question), `vibem propose` (proposal), `vibem approve-request` (approval for gated
   actions); the runtime creates `blocked`, `limit`, `node` items.
+- **Updates** (task VM-486): type `update` ("Updates", blue — information, never a problem). One open **digest**
+  (`dedup_key` `updates`, low urgency) lists every available update: tool versions the scheduled check offers (policy
+  `notify`, from the newest succeeded `tool_update` job per node, minus versions installed by hand since) and per node
+  pending OS updates, a reboot and a node agent older than the master (heartbeats; not for a node cordoned for a
+  protocol mismatch, which stays a problem). Each line has its command; it is announced once (like a non-blocking
+  question), later checks change its title/text silently, it resolves itself when nothing is due. "Update all"
+  (`POST /updates/apply`) queues `tool_update` jobs with `apply` on the connected nodes with offers (the offered
+  versions install like policy `auto`, smoke-tested). Successful automatic updates (tool policy `auto`, node
+  auto-update) are lines of one already-resolved item per day (`updates-applied:<YYYY-MM-DD>`, "Updated claude
+  2.1.333 → 2.1.334 on pi, steamdeck", event `updates.applied`, no push). Failures — a failed tool update, a failed
+  auto-update, format drift, a failed preinstall — stay `health` items. At start the master folds the open per-tool
+  (`tool-update:*`) and per-node (`node-updates:*`) health items of older versions into the digest.
 - **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
   trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
   (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
@@ -943,7 +956,7 @@ modes:
 # warn_before_minutes (task VM-169; default 15 in every mode, 0 = off): the time-left warning, at most a quarter of
 #   max_run_minutes
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
-alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 }   # null = count trigger off (task 532)
+alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true }   # null = count trigger off (task 532); review_gate §6.2 (VM-305)
 require_test_verification: true
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
@@ -1001,7 +1014,8 @@ terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = com
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
 parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 }   # §17.35 parallel lanes per project; 1 = one stream; concurrent_test = test sessions beside dev (VM-183); max_test_sessions = parallel test sessions splitting the review queue (VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
-  run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 } },
+  run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100, self_raise_max: null },
+         research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50, self_raise_max: 50 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
   rate: { run: { per_minute: 300, burst: 60 }, controller: { per_minute: 1200, burst: 200 }, owner: { per_minute: 6000, burst: 1000 } } }
 ```
@@ -1144,7 +1158,9 @@ VM-88):** once the review queue reaches `test_review_threshold`, a dev run that 
 one — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` of another task answer 409
 `review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
 end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
-dev run still works); test runs and the owner are not gated.
+dev run still works); test runs and the owner are not gated. **Switch (VM-305):** `alternation.review_gate` (default
+true) turns the gate off: the threshold still makes the next work run a test run, but dev runs already running (main
+stream and lanes) keep taking tasks and their prompt has no "end the run" line (the preview names the key).
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
@@ -1169,10 +1185,23 @@ change product code, so they must not block or slow down development. `research`
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
   questions, sources), at most `max_tasks` tasks. `prompt_builder.research` adds forbidden actions (default
-  add_dependencies, db_migrations, docker, real_provider_calls) and extra text; a stored `research` prompt replaces
-  the built-in steps. Network per `network.research` (default full: web search and docs are part of research).
-- Still open: UI/CLI of research runs and the scheduler's side slot (VM-224); filing research tasks linked to the
-  asking task and re-routing open ones (VM-225).
+  add_dependencies, db_migrations, docker, real_provider_calls) and extra text. The built-in text is seeded as the
+  global `research` prompt like dev/test/merge (VM-262); an edited one (global or project) replaces the built-in
+  steps, an unedited one follows the built-in text and `write_paths`/`max_tasks`. Settings show
+  `modes.research.provider/model/effort` like the work modes, and the prompt builder lists research beside
+  dev/test/merge (forbidden actions, additional instructions, preview, history, project override); the UI takes its
+  mode lists from shared `SCHEDULED_MODES` / `SESSION_MODES` (MCP and skills per mode, task model override). Network per `network.research` (default full: web search and docs are part of research).
+- **Asking task (VM-225).** Any run (or the owner, a controller) files a question as
+  `vibem task add "<question>" --type research --for <KEY>` (`for_task_id`, same project); the dev harness says so.
+  When the research task goes to review, its handoff (the proposal's path and recommendation) is put in front of the
+  asking task's handoff as `Findings of <KEY> (<title>): …`, so the asking task's next run reads it first; the asking
+  task does not wait for it. Deleting the asking task detaches the link.
+- **Task gate (VM-225).** A side run files tasks of its own mode's types freely; any other task (implementation work)
+  only while one of its tasks has `allow_tasks` (`--allow-tasks`, set by the owner, a controller or the filing run;
+  a side run cannot set it, no run can change it later), and then always as `backlog` whatever status it asked for.
+  Without it the master answers 403 — the work goes into the proposal's phased plan instead.
+- Open research tasks need no migration: routing is by task type, so `ready` tasks of type `research` already go to
+  research runs while the mode is enabled; audits that file tasks get `allow_tasks`.
 
 ### 6.3 Prompt and context assembly
 Order (stable → dynamic, so prompt caching hits):
@@ -1322,7 +1351,14 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   that is still `ready` (or `in_progress` held by no active run) goes to `review` with the note "nothing left to
   merge" (task VM-195). The master starts the merge task a merge run's prompt names when it dispatches the run
   (`ready` → `in_progress`, held by the run), so `vibem task review` works without `task start` and no other merge
-  run gets it; the scheduler starts no merge run while merges of the project's ended runs are in flight. Results are
+  run gets it; the scheduler starts no merge run while merges of the project's ended runs are in flight. **One merge
+  run for all branches (VM-327):** at dispatch the merge run also starts every other `ready` merge task (oldest
+  first, at most `prompt_builder.merge.max_tasks`, default 20, in all), so they are its tasks and no second merge run
+  is started for them; its run context lists them (branch, base, repo, the `git diff --stat origin/<base>...` command,
+  the files each branch changes) and the files more than one pending branch changes. Its steps: plan first (order,
+  conflict strategy per branch; written with `vibem handoff` on the first merge task), merge them in one pass, hand
+  each to review; merge tasks filed meanwhile come from `vibem next` before it finishes (one work run per stream, so
+  no second merge run starts while it is active). Results are
   `run.merged` / `run.merge_conflict` / `run.merge_failed` activity events. Chat branches join with M5 (task 80).
 - Agent edits of agent-editable prompts create a new prompt version + activity event; owner can diff and revert.
 - Runs cannot push at all: their git token is read-only; the node pushes the run branch after the session (task 238).
@@ -1926,6 +1962,15 @@ requests are never touched; navigations are network-first with the cached app sh
 then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files
 stale-while-revalidate. "Install app" appears in the sidebar footer / phone More page while the browser offers it;
 Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
+**Self-update after a deploy (task VM-343, always on, no setting):** every web build has a build id (compiled into the
+bundle, written to `build-id.json` and stamped into `sw.js`, so each build is a new service worker that activates at
+once with skipWaiting + clients.claim and a fresh shell cache). The master names the id of the UI it serves in
+`GET /health` (`web_build`). The page compares it with its own at start, on focus or visibility, after the event stream
+reconnects and every 2 minutes; when they differ it reloads itself on the same URL (main-column scroll restored). It
+never reloads mid-edit — a dialog (or `data-edit-scope` drawer) the owner typed or toggled in, a composer with text or
+attachments, a focused field with typed text, or a save/send/upload in flight: a non-blocking banner "VibeMachine was
+updated — Reload" shows instead and the page reloads by itself once the edit ends. At most one automatic reload per
+build id per tab (sessionStorage); if the id still differs afterwards only the banner stays.
 
 1. **Login** (only outside trusted networks).
 2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.
@@ -2379,6 +2424,14 @@ memory entries; per token: requests/minute with burst. Exceeding a guard → `42
 with reason `guard`, an inbox item explains what happened (counts + sample). Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
+**Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
+50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
+most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
+`raise_run_guard`; only the run's own token). Afterwards its limit is exactly `n` (task `n+1` stops it as usual). The
+raise is stamped on the run (`stamps.guard_raise {key, from, to, reason, at}`, so a master restart keeps it), published
+as `run.guard_raised`, filed as a low-urgency, non-blocking info item, and the run page shows "Task limit raised
+10 → n". A second raise, `n` out of range or a mode without it → 409. The research harness says: count the findings
+first, raise once to that number, then file; more than the maximum → a follow-up research task with the rest.
 
 ### 17.20 Jobs (long-running operations)
 Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|node.image_build|docker.prune|…; lower snake case, optionally dotted by area, ≤ 40 chars), scope
@@ -3050,8 +3103,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   test session starts only once no other run of the project is active, and nothing starts beside it. Manual starts
   may name a lane (`POST /projects/:id/runs {lane}`, dev only); a task of an open lane implies it. A lane's `node` is
   the run's default node, its `model` applies like a task `model_override` (which still wins). A merge conflict
-  pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the merge task is done or
-  cancelled (`lane.resumed`). When dev is the chosen mode but its work only waits in streams that cannot start
+  pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the branch of the run that
+  worked on the merge task lands in its merge branch — every repo merged, no conflict or error — (`lane.resumed`
+  "<KEY> merged into main", VM-480; the merge task keeps its review and test verification), or, as a fallback (branch
+  merged by hand, task cancelled), until the merge task is done or cancelled. A merge run whose own merge conflicts
+  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). When dev is the chosen mode but its work only waits in streams that cannot start
   (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node serialize their git operations on the shared repo mirror (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
@@ -3192,10 +3248,10 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   `dnf -C check-update`, `apk version -l '<'`, Debian's `/var/run/reboot-required`; a containerised node runs the same
   script in a throwaway network-less 128 MB run-image container with the host's `/` read-only at `/host` (apt hosts
   only) — and sends it as heartbeat `system.updates {checked_at, manager, source, count, security, packages[≤200],
-  reboot_required, error?}`. The master keeps one `health` item per node (`node-updates:<id>`) open while OS updates,
-  a reboot or an agent older than the master are due (title and text follow later checks without a new notification;
-  how to apply, the `node-recipe-<node>` runbook) and resolves it when nothing is due; node setting
-  `maintenance.update_check: false` turns it off.
+  reboot_required, error?}`. What is due — OS updates, a reboot, an agent older than the master — is the node's line
+  of the updates digest (§4.5, task VM-486; before, one `health` item per node `node-updates:<id>`): it follows later
+  checks without a new notification and goes when nothing is due; node setting `maintenance.update_check: false`
+  turns it off.
   *Apply (task VM-196, owner decision 2026-11-30 addition):* the global controller drafts an update plan from the
   report — `POST /nodes/:id/update {reason, downtime, steps[{title, command, timeout_s}], drain_wait_s}` (`vibem node
   update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows

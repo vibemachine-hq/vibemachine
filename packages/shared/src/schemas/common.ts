@@ -127,6 +127,12 @@ export type SideMode = z.infer<typeof SideMode>;
 /** Every unattended mode with a config profile: the work modes and the side modes. */
 export const SCHEDULED_MODES = [...WORK_MODES, ...SIDE_MODES] as const;
 export type ScheduledMode = (typeof SCHEDULED_MODES)[number];
+/**
+ * Session modes with per-mode config lists (`mcp.<mode>`, `skills.<mode>`): the scheduled modes plus controller and
+ * chat sessions, in display order (VM-262: one list for every per-mode setting in the UI).
+ */
+export const SESSION_MODES = [...SCHEDULED_MODES, 'controller', 'chat'] as const;
+export type SessionMode = (typeof SESSION_MODES)[number];
 export const isSideMode = (mode: string): mode is SideMode => (SIDE_MODES as readonly string[]).includes(mode);
 
 export const PROVIDERS = ['claude', 'codex'] as const;

@@ -132,7 +132,16 @@ import {
   DangerState,
   DangerSwitchRequest,
 } from '../schemas/config-doc.js';
-import { GcRequest, Job, JobAccepted, JobListQuery, JobLogLine, JobLogQuery, PruneRequest } from '../schemas/job.js';
+import {
+  GcRequest,
+  Job,
+  JobAccepted,
+  JobListQuery,
+  JobLogLine,
+  JobLogQuery,
+  PruneRequest,
+  UpdatesApplied,
+} from '../schemas/job.js';
 import {
   MILESTONE_STATUSES,
   MilestoneCheck,
@@ -210,6 +219,8 @@ import {
   RunStatsQuery,
   RunControlAction,
   RunPushResult,
+  GuardRaiseBody,
+  GuardRaiseResult,
   RunActivityView,
   RunMonitor,
   RunCompactRequest,
@@ -2061,6 +2072,21 @@ export const routes = defineRoutes({
     body: RunControlAction,
     response: Run,
   },
+  raiseRunGuard: {
+    method: 'POST',
+    path: '/runs/:id/guards/raise',
+    summary:
+      'A run raises its own `tasks_created` guard once (VM-445): to `to` (above its current limit, at most ' +
+      '`guards.run.<mode>.self_raise_max`; research only by default), with a reason; afterwards its limit is exactly ' +
+      '`to`. Stamped on the run (`stamps.guard_raise`), a `run.guard_raised` event and a low-urgency info item. Run ' +
+      'tokens of that run only (403 otherwise); a second raise, a too large or too small `to`, or a mode without ' +
+      'self-raise → 409',
+    tags: ['runs'],
+    scopes: [R],
+    params: IdParams,
+    body: GuardRaiseBody,
+    response: GuardRaiseResult,
+  },
   pushRun: {
     method: 'POST',
     path: '/runs/:id/push',
@@ -3239,6 +3265,17 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     response: JobAccepted,
+    status: 202,
+  },
+  applyUpdates: {
+    method: 'POST',
+    path: '/updates/apply',
+    summary:
+      '"Update all" of the updates digest (task VM-486): queue a tool_update job with apply for every node the digest ' +
+      'offers tool versions on — offered versions are installed like policy auto (smoke-tested); OS updates stay manual',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: UpdatesApplied,
     status: 202,
   },
   updateNodeTool: {

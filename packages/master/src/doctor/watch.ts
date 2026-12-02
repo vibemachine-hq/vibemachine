@@ -77,6 +77,7 @@ export class HealthWatch {
   /** One tick: runs the cheap checks and opens / resolves items past the damping thresholds. */
   async tick(): Promise<{ raised: InboxItem[]; resolved: InboxItem[]; checks: DoctorCheck[] }> {
     const cfg = this.config();
+    const started = this.opts.deps.now();
     const checks = await runChecks(this.opts.deps, this.opts.checks ?? WATCH_CHECKS);
     const health = new HealthItems({
       repos: this.opts.repos as Pick<Repositories, 'inbox'>,
@@ -92,7 +93,7 @@ export class HealthWatch {
       seen.add(key);
       if (c.status === 'ok') {
         this.bad.delete(key);
-        this.recover(health, key, cfg, resolved);
+        this.recover(health, key, cfg, resolved, started);
         continue;
       }
       this.good.delete(key);
@@ -124,16 +125,19 @@ export class HealthWatch {
       const key = item.dedup_key!;
       const check = key.slice(KEY.length).split('@')[0]!;
       if (seen.has(key) || !ids.has(kindOf(check)) || DAILY_ONLY.test(check)) continue;
-      this.recover(health, key, cfg, resolved);
+      this.recover(health, key, cfg, resolved, started);
     }
     return { raised, resolved, checks };
   }
 
-  private recover(health: HealthItems, key: string, cfg: WatchConfig, out: InboxItem[]): void {
-    if (!health.open(key)) {
+  /** `started`: when the tick's checks read their facts; an item opened later is not judged by them (VM-352). */
+  private recover(health: HealthItems, key: string, cfg: WatchConfig, out: InboxItem[], started: number): void {
+    const open = health.open(key);
+    if (!open) {
       this.good.delete(key);
       return;
     }
+    if (Date.parse(open.created_at) >= started) return;
     const streak = (this.good.get(key) ?? 0) + 1;
     this.good.set(key, streak);
     if (streak < cfg.recover_after) return;

@@ -149,6 +149,11 @@ function build() {
     prompt_edits: count,
     memory_entries: count,
   });
+  /**
+   * Work runs (VM-445): `self_raise_max` = how high a run of the mode may raise its own `tasks_created` limit, once
+   * (`POST /runs/:id/guards/raise`); null = it cannot.
+   */
+  const runGuardLimits = guardLimits.extend({ self_raise_max: z.number().int().positive().max(1000).nullable() });
   const rate = obj({ per_minute: count, burst: count });
   const minutesOrNever = z.number().int().positive().max(AUTO_RESOLVE_MAX_MINUTES).nullable();
   const autoResolve = obj({ low: minutesOrNever, normal: minutesOrNever, urgent: minutesOrNever });
@@ -187,6 +192,11 @@ function build() {
       test_every_runs: z.number().int().positive().nullable(),
       test_max_hours: z.number().positive(),
       test_review_threshold: z.number().int().positive(),
+      /**
+       * Review-queue gate (VM-88, switch VM-305): at the threshold a dev run that already claimed a task takes no new
+       * one and ends. false = the threshold only picks the next work run (a test run); running dev runs keep going.
+       */
+      review_gate: z.boolean(),
     }),
     require_test_verification: z.boolean(),
     /**
@@ -497,6 +507,8 @@ function build() {
         extra: extraText,
       }),
       merge: obj({
+        /** Most merge tasks one merge run claims and merges in one pass (VM-327). */
+        max_tasks: z.number().int().min(1).max(100),
         /** When a conflict goes to the owner: product decisions only, every non-trivial conflict, or never. */
         ask_owner: z.enum(['product_decisions', 'always', 'never']),
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
@@ -773,7 +785,7 @@ function build() {
     }),
     guards: obj({
       /** Work runs by mode. */
-      run: byMode(guardLimits),
+      run: byMode(runGuardLimits),
       /** Controller and chat runs (higher limits). */
       controller: guardLimits,
       /** Requests per minute (token bucket) per credential class; the owner only against floods. */
@@ -890,7 +902,7 @@ export const DEFAULT_CONFIG: Config = {
     refresh_after: 0.8,
     refresh_after_tokens: null,
   },
-  alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10 },
+  alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true },
   require_test_verification: true,
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
   stall: { limit: 3, cooldown_minutes: 60 },
@@ -1028,7 +1040,7 @@ export const DEFAULT_CONFIG: Config = {
       dev: ['tasks', 'memory', 'inbox', 'push_run'],
       test: ['tasks', 'memory', 'inbox', 'push_run'],
       merge: ['tasks', 'memory', 'inbox', 'push_run'],
-      research: ['tasks', 'memory', 'inbox', 'push_run'],
+      research: ['tasks', 'memory', 'inbox', 'push_run', 'raise_run_guard'],
       // Pause points (task VM-175) live under `projects`, which project controllers do not get: by name.
       controller: [
         'tasks',
@@ -1092,7 +1104,7 @@ export const DEFAULT_CONFIG: Config = {
       forbid: [],
       extra: null,
     },
-    merge: { ask_owner: 'product_decisions', forbid: [], extra: null },
+    merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [], extra: null },
     research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
   registry: {
@@ -1169,10 +1181,39 @@ export const DEFAULT_CONFIG: Config = {
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on' },
   guards: {
     run: {
-      dev: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100 },
-      test: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 5, memory_entries: 100 },
-      merge: { api_calls: 1000, tasks_created: 10, inbox_items: 5, prompt_edits: 10, memory_entries: 30 },
-      research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50 },
+      dev: {
+        api_calls: 3000,
+        tasks_created: 50,
+        inbox_items: 10,
+        prompt_edits: 10,
+        memory_entries: 100,
+        self_raise_max: null,
+      },
+      test: {
+        api_calls: 3000,
+        tasks_created: 50,
+        inbox_items: 10,
+        prompt_edits: 5,
+        memory_entries: 100,
+        self_raise_max: null,
+      },
+      merge: {
+        api_calls: 1000,
+        tasks_created: 10,
+        inbox_items: 5,
+        prompt_edits: 10,
+        memory_entries: 30,
+        self_raise_max: null,
+      },
+      // A research run may raise its own task limit once, to at most 50 (owner decision 2026-12-02, VM-445).
+      research: {
+        api_calls: 2000,
+        tasks_created: 10,
+        inbox_items: 5,
+        prompt_edits: 1,
+        memory_entries: 50,
+        self_raise_max: 50,
+      },
     },
     controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
     rate: {

@@ -11,7 +11,14 @@ exports[`sideRoutes / path guard / harness > research harness (snapshot) 1`] = `
   (\`file:line\`) or commit.
 - Write only under \`docs/proposals/**\`, \`docs/research/**\`. A run that changes anything else is refused when it
   ends: nothing of it is merged. Findings that are not documents go to memory (\`vibem memory add … --kind fact\`).
-- No implementation tasks unless the task says so; then file them as \`backlog\` for the owner or controller to review.
+- No implementation tasks unless the task allows them (\`allows tasks: yes\` in \`vibem task show\`); they are then filed
+  as \`backlog\` for the owner or a controller to review. Otherwise they go into the proposal's phased plan.
+- A task filed for another one (\`for: <KEY>\`) answers that task: your handoff is copied to its handoff at review.
+- Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; the guard stops
+  the run at the next). Count your findings before you file any: if there are more, raise the limit once to exactly
+  that number (at most \`self_raise_max\`, 50 by default) with
+  \`vibem guard raise tasks_created <n> -m "<why>"\`, then file them; if even 50 is too few, file a follow-up research
+  task with the rest instead.
 - When the task asks for an owner decision, file it to the inbox (\`vibem ask\`) with the proposal's path.
 
 ## Proposal format (one Markdown file per task, named after the task key and topic)

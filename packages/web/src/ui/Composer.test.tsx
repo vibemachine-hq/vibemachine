@@ -175,3 +175,16 @@ describe('Composer slash commands (task VM-80)', () => {
     expect(html(<Composer value="/" onChange={() => {}} onSend={() => {}} />)).not.toContain('role="listbox"');
   });
 });
+
+describe('Composer marks a pending edit (VM-343)', () => {
+  const render = html;
+  it('typed text or attachments mark the box, an empty composer does not', () => {
+    const noop = () => undefined;
+    expect(render(<Composer value="" onChange={noop} onSend={noop} />)).not.toContain('data-edit-pending');
+    expect(render(<Composer value="  " onChange={noop} onSend={noop} />)).not.toContain('data-edit-pending');
+    expect(render(<Composer value="hello" onChange={noop} onSend={noop} />)).toContain('data-edit-pending');
+    expect(render(<Composer value="" onChange={noop} onSend={noop} att={att({ busy: true })} />)).toContain(
+      'data-edit-pending',
+    );
+  });
+});

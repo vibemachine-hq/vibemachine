@@ -3,6 +3,10 @@
   "specs": ["e2e/setup.spec.ts", "e2e/setup-git.spec.ts", "e2e/inline-secrets.spec.ts"],
   "rules": [
     {
+      "paths": ["packages/web/src/lib/update.ts", "packages/web/vite.config.ts", "packages/web/public/sw.js"],
+      "grep": "self-update"
+    },
+    {
       "paths": ["packages/web/src/pages/InboxPage.tsx", "packages/web/src/pages/OwnerCheck.tsx"],
       "grep": "inbox|owner check"
     },
@@ -34,7 +38,8 @@
     { "paths": ["packages/web/src/pages/JobsPage.tsx"], "grep": "job" },
     { "paths": ["packages/web/src/pages/UsagePage.tsx"], "grep": "usage" },
     { "paths": ["packages/web/src/pages/SearchPage.tsx"], "grep": "search" },
-    { "paths": ["packages/web/src/pages/board/"], "grep": "board|task|lanes" },
+    { "paths": ["packages/web/src/pages/board/"], "grep": "board|task|lanes|research side mode" },
+    { "paths": ["packages/web/src/ui/scheduler.tsx"], "grep": "research side mode|scheduler" },
     { "paths": ["packages/web/src/pages/pause-points/"], "grep": "pause point" },
     { "paths": ["packages/web/src/pages/runs/"], "grep": "run" },
     {
@@ -48,6 +53,7 @@
       "grep": "settings|diagnostics|secret|token|notifications|registry"
     },
     { "paths": ["packages/web/src/pages/mcp/"], "grep": "mcp" },
+    { "paths": ["packages/web/src/pages/prompts/"], "grep": "prompt builder|research runs" },
     { "paths": ["packages/web/src/pages/environments/"], "grep": "environment" },
     { "paths": ["packages/web/src/pages/automations/"], "grep": "automation|runbook|schedule" },
     { "paths": ["packages/web/src/pages/memory/"], "grep": "memory" },

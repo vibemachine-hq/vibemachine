@@ -406,3 +406,87 @@ describe('merge conflicts and parallel lanes (task 475)', () => {
     expect(b.key).toBe('B');
   });
 });
+
+describe('paused lanes resume when the merge run lands (VM-480)', () => {
+  function setup() {
+    const lanes = new LaneService({
+      db: mdb,
+      events,
+      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, concurrent_test: false, max_test_sessions: 1 } }),
+    });
+    const project = mdb.repos.projects.get(projectId)!;
+    const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);
+    const owner = { actor: 'owner', kind: 'owner' } as const;
+    const why = 'disjoint packages, no dependencies';
+    const a = lanes.open(
+      project,
+      { name: 'Web', tasks: [t('w').key], owned_paths: ['web/**'], justification: why },
+      owner,
+    );
+    const service = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      onConflict: (run, task, files) => void lanes.pauseForConflict(run, task, files),
+      onMerged: (run, bases) => void lanes.resumeMerged(run, bases),
+    });
+    const state = () => lanes.openLanes(projectId).find((l) => l.id === a.id)!.paused?.task_id ?? null;
+    return { lanes, a, service, state };
+  }
+  async function conflict(service: MergeService, laneId: string | null, files = ['web/a.ts']) {
+    const run = endedRun('succeeded', ['workspace']);
+    if (laneId) mdb.repos.runs.update(run.id, { lane_id: laneId });
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files });
+    const [m] = await service.afterRun(mdb.repos.runs.get(run.id)!);
+    return mdb.repos.tasks.getByKey(m!.task!)!;
+  }
+
+  it('the merge run that took the merge task is merged into merge_to: the lane resumes while the task is in review', async () => {
+    const { a, service, state } = setup();
+    const merge = await conflict(service, a.id);
+    expect(state()).toBe(merge.id);
+    mdb.repos.tasks.update(merge.id, { status: 'review' } as never);
+    const mergeRun = endedRun('succeeded', ['workspace'], 'merge', [merge.id]);
+    const [m] = await service.afterRun(mergeRun);
+    expect(['fast_forward', 'merged']).toContain(m!.result.status);
+    expect(state()).toBeNull();
+    expect(mdb.repos.tasks.get(merge.id)?.status).toBe('review');
+    const [resumed] = mdb.repos.events.list({ type: 'lane.resumed' });
+    expect(resumed?.summary).toBe(`lane A resumed: ${merge.key} merged into main`);
+    // A run that did not work on the merge task resumes nothing.
+    const again = await conflict(service, a.id);
+    const [other] = await service.afterRun(endedRun('succeeded', ['workspace']));
+    expect(['fast_forward', 'merged']).toContain(other!.result.status);
+    expect(state()).toBe(again.id);
+  });
+
+  it('a merge run whose own merge conflicts again leaves the lane paused, on the new merge task', async () => {
+    const { a, service, state } = setup();
+    const merge = await conflict(service, a.id);
+    const mergeRun = endedRun('succeeded', ['workspace'], 'merge', [merge.id]);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${mergeRun.id}`, { status: 'conflict', files: ['web/a.ts'] });
+    const [m] = await service.afterRun(mergeRun);
+    expect(m!.result.status).toBe('conflict');
+    expect(m!.task).not.toBe(merge.key);
+    expect(state()).toBe(mdb.repos.tasks.getByKey(m!.task!)!.id);
+    expect(mdb.repos.events.list({ type: 'lane.resumed' })).toHaveLength(0);
+    // A failed merge (provider error) resumes nothing either.
+    const failing = endedRun('succeeded', ['workspace'], 'merge', [mdb.repos.tasks.getByKey(m!.task!)!.id]);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${failing.id}`, {
+      status: 'error',
+      message: 'provider down',
+    } as never);
+    await service.afterRun(failing).catch(() => undefined);
+    expect(state()).not.toBeNull();
+  });
+
+  it('a done or cancelled merge task still resumes the lane (branch merged by hand, task cancelled)', async () => {
+    const { a, lanes, service, state } = setup();
+    const merge = await conflict(service, a.id);
+    mdb.repos.tasks.update(merge.id, { status: 'cancelled' } as never);
+    lanes.refresh(projectId, 'system');
+    expect(state()).toBeNull();
+  });
+});

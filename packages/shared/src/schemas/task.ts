@@ -106,6 +106,13 @@ export const Task = named(
     priority: TaskPriority,
     milestone_id: Ulid.nullable(),
     parent_id: Ulid.nullable(),
+    /**
+     * The task this one answers (VM-225, a research task filed with `--for`): when it goes to review, its handoff is
+     * added to that task's handoff. Same project.
+     */
+    for_task_id: Ulid.nullable(),
+    /** A side run working on this task may file implementation tasks, always as `backlog` (VM-225). */
+    allow_tasks: z.boolean(),
     /** Task ids, may be cross-project. */
     depends_on: z.array(Ulid),
     labels: z.array(z.string()),
@@ -180,6 +187,10 @@ export const TaskCreate = named(
     priority: TaskPriority.optional(),
     milestone_id: Ulid.nullable().optional(),
     parent_id: TaskRef.nullable().optional(),
+    /** The asking task (key or id, same project; VM-225). */
+    for_task_id: TaskRef.nullable().optional(),
+    /** Side runs on this task may file implementation tasks (as backlog); a side run cannot set it (VM-225). */
+    allow_tasks: z.boolean().optional(),
     depends_on: z.array(TaskRef).optional(),
     labels: TaskLabels.optional(),
     mode: TaskMode.optional(),
@@ -215,6 +226,8 @@ export const TaskPatch = named(
       priority: TaskPriority,
       milestone_id: Ulid.nullable(),
       parent_id: TaskRef.nullable(),
+      for_task_id: TaskRef.nullable(),
+      allow_tasks: z.boolean(),
       depends_on: z.array(TaskRef),
       labels: TaskLabels,
       mode: TaskMode,

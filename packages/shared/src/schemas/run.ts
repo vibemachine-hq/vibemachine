@@ -132,6 +132,13 @@ export const RunStamps = named(
     node_mounts: z.array(z.object({ source: z.string(), target: z.string(), mode: z.enum(['ro', 'rw']) })).optional(),
     node_env: z.array(z.string()).optional(),
     /**
+     * The run raised its own guard once (VM-445): `tasks_created` from the mode's limit to `to`; the run's limit is
+     * exactly `to` afterwards. Absent when it did not.
+     */
+    guard_raise: z
+      .object({ key: z.literal('tasks_created'), from: z.int(), to: z.int(), reason: z.string(), at: z.string() })
+      .optional(),
+    /**
      * The run's time limit at start (task VM-171): `modes.<mode>.max_run_minutes` when it was dispatched; null = none
      * (controller/chat). A later config change applies to the next runs only; the owner's live `control.max_run_minutes`
      * wins. Absent on runs from before.
@@ -929,3 +936,21 @@ export const RunMonitor = named(
   }),
 );
 export type RunMonitor = z.infer<typeof RunMonitor>;
+
+/** `POST /runs/:id/guards/raise` (VM-445): a run raises its own `tasks_created` limit once. */
+export const GuardRaiseBody = named(
+  'GuardRaiseBody',
+  z.object({
+    key: z.literal('tasks_created'),
+    to: z.int().min(1).max(1000),
+    reason: z.string().trim().min(3).max(500),
+  }),
+);
+export type GuardRaiseBody = z.input<typeof GuardRaiseBody>;
+
+export const GuardRaiseResult = named(
+  'GuardRaiseResult',
+  z.object({ run_id: z.string(), key: z.literal('tasks_created'), from: z.int(), to: z.int() }),
+  'A run raised its own guard (VM-445)',
+);
+export type GuardRaiseResult = z.infer<typeof GuardRaiseResult>;

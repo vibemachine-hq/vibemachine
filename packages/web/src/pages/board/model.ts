@@ -441,6 +441,8 @@ export interface BoardFilter {
   source: string | null;
   label: string | null;
   mode: string | null;
+  /** Task type, e.g. `research` (task VM-224: the research tasks side runs take). */
+  type: TaskType | null;
   q: string;
   /** Only blocked / waiting tasks (`?stuck=1`, task 535). */
   stuck: boolean;
@@ -452,21 +454,24 @@ export const NO_FILTER: BoardFilter = {
   source: null,
   label: null,
   mode: null,
+  type: null,
   q: '',
   stuck: false,
   showCancelled: false,
 };
 
-/** Board filter from the URL (`?milestone=&source=&label=&mode=&q=&stuck=1&cancelled=1`). */
+/** Board filter from the URL (`?milestone=&source=&label=&mode=&type=&q=&stuck=1&cancelled=1`). */
 export function parseFilter(params: URLSearchParams): BoardFilter {
   const get = (k: string) => params.get(k) || null;
   const source = get('source');
   const mode = get('mode');
+  const type = get('type');
   return {
     milestone: get('milestone'),
     source: source && (SOURCE_KINDS as readonly string[]).includes(source) ? source : null,
     label: get('label'),
     mode: mode && (TASK_MODES as readonly string[]).includes(mode) ? mode : null,
+    type: type && (TASK_TYPES as readonly string[]).includes(type) ? (type as TaskType) : null,
     q: params.get('q') ?? '',
     stuck: params.get('stuck') === '1',
     showCancelled: params.get('cancelled') === '1',
@@ -479,6 +484,7 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
   if (f.source && sourceKind(t.source) !== f.source) return false;
   if (f.label && !t.labels.includes(f.label)) return false;
   if (f.mode && t.mode !== f.mode) return false;
+  if (f.type && t.type !== f.type) return false;
   if (f.stuck && t.status !== 'blocked' && t.status !== 'waiting') return false;
   const q = f.q.trim().toLowerCase();
   if (q && !`${t.key} ${t.title} ${t.description}`.toLowerCase().includes(q)) return false;
@@ -486,11 +492,11 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
 }
 
 export function isFiltered(f: BoardFilter): boolean {
-  return Boolean(f.milestone || f.source || f.label || f.mode || f.stuck || f.q.trim());
+  return Boolean(f.milestone || f.source || f.label || f.mode || f.type || f.stuck || f.q.trim());
 }
 
 /** URL keys of the filters `isFiltered` reports ("Clear filters" removes them; view, task and cancelled stay). */
-export const FILTER_KEYS = ['milestone', 'source', 'label', 'mode', 'q', 'stuck'] as const;
+export const FILTER_KEYS = ['milestone', 'source', 'label', 'mode', 'type', 'q', 'stuck'] as const;
 
 /** The board's search params without any filter (task 336: one update, not one per key from stale params). */
 export function clearedFilters(params: URLSearchParams): URLSearchParams {

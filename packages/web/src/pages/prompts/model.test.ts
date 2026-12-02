@@ -1,6 +1,16 @@
-import type { HistoryEntry } from '@vibem/shared';
+import { SCHEDULED_MODES, type HistoryEntry } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { builderVersions, changeCount, diffBuilder, draftValue, mergePatch, sourceOf, withValue } from './model.js';
+import {
+  BUILDER_MODES,
+  OPTION_GROUPS,
+  builderVersions,
+  changeCount,
+  diffBuilder,
+  draftValue,
+  mergePatch,
+  sourceOf,
+  withValue,
+} from './model.js';
 
 const entry = (seq: number, version: number, pb: object | undefined, layer: 'global' | 'project' = 'project') =>
   ({
@@ -66,5 +76,15 @@ describe('changeCount', () => {
     expect(changeCount(0)).toBe('0 changes');
     expect(changeCount(1)).toBe('1 change');
     expect(changeCount(2)).toBe('2 changes');
+  });
+});
+
+describe('builder modes (VM-262)', () => {
+  it('come from the shared list of scheduled modes, research included, each with its option groups', () => {
+    expect(BUILDER_MODES).toEqual(SCHEDULED_MODES);
+    expect(BUILDER_MODES).toContain('research');
+    for (const m of BUILDER_MODES) expect(OPTION_GROUPS[m].length).toBeGreaterThan(0);
+    expect(OPTION_GROUPS.research.flatMap((g) => g.options.map((o) => o.key))).toEqual(['forbid']);
+    expect(withValue({}, 'research', 'extra', 'Cite sources.')).toEqual({ research: { extra: 'Cite sources.' } });
   });
 });

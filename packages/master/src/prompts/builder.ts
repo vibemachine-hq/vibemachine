@@ -105,6 +105,8 @@ export interface HarnessInput {
   concurrentTest?: boolean;
   /** Parallel test sessions (`parallel.max_test_sessions` > 1, task VM-333): a test run's block says so. */
   parallelTests?: boolean;
+  /** The review-queue gate (`alternation.review_gate`, VM-305; default on): off = no "end the run" line for dev runs. */
+  reviewGate?: boolean;
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -154,7 +156,7 @@ const DEV_STEP3_DEFAULT = `3. Implement it with tests; its test strategy is its 
 const REVIEW_GATE =
   ' If it answers that the review queue is full, take no new task and end the run: a test run verifies the queue first.';
 
-function devSteps(o: Builder['dev']): HarnessBlock {
+function devSteps(o: Builder['dev'], reviewGate = true): HarnessBlock {
   const options: string[] = [];
   let step3 = DEV_STEP3_DEFAULT;
   if (!o.targeted_tests || o.full_gate !== 'always') {
@@ -174,18 +176,20 @@ function devSteps(o: Builder['dev']): HarnessBlock {
     }
     step3 = step(3, parts.join(' '));
   }
+  const gate = reviewGate ? REVIEW_GATE : '';
+  if (!reviewGate) options.push('alternation.review_gate');
   // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.
   let step6 = step(
     6,
     'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
-      REVIEW_GATE,
+      gate,
   );
   if (o.max_tasks !== null) {
     if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.dev.max_tasks) options.push('prompt_builder.dev.max_tasks');
     step6 = step(
       6,
       `Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is ready too. Finish when \`vibem next\` has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run — not earlier.` +
-        REVIEW_GATE,
+        gate,
     );
   }
   const text = `## This run
@@ -196,8 +200,9 @@ ${step3}
 ${OWNER_CHECK}
 5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
    than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
-   on its own — do not send it to review. A duplicate a run filed:
-   \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; other tasks: via the controller.
+   on its own — do not send it to review. A question to investigate, not code:
+   \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
+   A duplicate a run filed: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; other tasks: via the controller.
 ${step6}`;
   return { id: 'dev.steps', text, options };
 }
@@ -254,27 +259,35 @@ ${step6}`;
 function mergeSteps(o: Builder['merge']): HarnessBlock {
   const step3 = {
     product_decisions:
-      '3. A conflict that needs a product decision: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
+      '4. A conflict that needs a product decision: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
     always: step(
-      3,
+      4,
       'Every conflict that is not purely mechanical goes to the owner: `vibem ask` with the options, then `vibem task block <KEY> -m "<why>"`.',
     ),
     never: step(
-      3,
+      4,
       'Never ask the owner: decide product questions yourself from the tasks, docs and memory and record the choice with `vibem assume`.',
     ),
   }[o.ask_owner];
   const text = `## This run
-A run branch could not be merged cleanly; the merge task in the run context names the repo, branches and files.
-1. Merge the target branch into your branch and resolve every conflict keeping the intent of both sides; when the
-   intent is unclear, read both sides' commits (\`git log\`) and tasks (\`vibem task show\`).
-2. Run the tests covering the conflicting code and the quality gate; commit the merge naming the merge task.
+Run branches could not be merged cleanly. This run merges every pending one in one pass: the run context lists its
+merge tasks (yours, at most ${o.max_tasks}) with their repos, branches and files, and the files several branches share.
+1. Plan first. For each branch look at \`git diff --stat origin/<base>...origin/<branch>\` and its tasks, then decide
+   the order (shared files and dependencies first, independent branches after) and the conflict strategy per branch;
+   write that plan with \`vibem handoff <KEY>\` on your first merge task before you merge anything.
+2. Merge the branches into your branch in that order and resolve every conflict keeping the intent of both sides;
+   when the intent is unclear, read both sides' commits (\`git log\`) and tasks (\`vibem task show\`).
+3. Run the tests covering the conflicting code and the quality gate; commit each merge naming its merge task.
 ${step3}
-4. Write the handoff (what you resolved and how), then \`vibem task review <KEY>\`.`;
+5. Write each task's handoff (what you resolved and how), then \`vibem task review <KEY>\` for each. Merge tasks
+   filed while you work are yours too: take them with \`vibem next\` before you finish.`;
   return {
     id: 'merge.steps',
     text,
-    options: o.ask_owner === 'product_decisions' ? [] : ['prompt_builder.merge.ask_owner'],
+    options: [
+      ...(o.ask_owner === 'product_decisions' ? [] : ['prompt_builder.merge.ask_owner']),
+      ...(o.max_tasks === DEFAULT_CONFIG.prompt_builder.merge.max_tasks ? [] : ['prompt_builder.merge.max_tasks']),
+    ],
   };
 }
 
@@ -350,7 +363,7 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       { id: 'protocol', text: PROTOCOL, options: [] },
     ];
     if (mode === 'dev') {
-      blocks.push(devSteps(o.dev));
+      blocks.push(devSteps(o.dev, input.reviewGate ?? true));
       if (o.dev.ui_checks === 'changed_pages') {
         blocks.push({
           id: 'ui_checks',

@@ -455,6 +455,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description: 'Most review tasks one test run verifies, oldest first. The rest wait for the next test run.',
       control: { kind: 'slider', min: 1, max: 100, step: 1 },
     },
+    'prompt_builder.merge.max_tasks': {
+      label: 'Merge tasks per merge run',
+      description:
+        'Most merge tasks one merge run takes: it reviews their branches together, plans the order and the conflict ' +
+        'strategy, and merges them in one pass. The rest wait for the next merge run.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
+    },
     'prompt_builder.test.full_suite': {
       label: 'Full test suite',
       description:
@@ -517,6 +524,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'slider', min: 1, max: 50, step: 1 },
       basic: true,
       unit: 'tasks',
+      related: ['alternation.review_gate'],
+    },
+    'alternation.review_gate': {
+      label: 'Stop dev runs at a full review queue',
+      description:
+        'On = once that many tasks wait in review, a dev run finishes its current task and ends instead of taking ' +
+        'the next one, so the test run comes sooner. Off = dev runs (main stream and lanes) keep taking tasks; the ' +
+        'threshold still makes the next work run a test run.',
+      control: sw,
+      basic: true,
+      related: ['alternation.test_review_threshold'],
     },
     require_test_verification: {
       label: 'Tasks need a test run to be done',
@@ -844,6 +862,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: "the master's host",
     },
     ...guardEntries(),
+    'guards.run.*.self_raise_max': {
+      label: 'Own task-limit raise ({1} runs)',
+      description:
+        'A {1} run that knows it has more findings than its task limit may raise its own limit once, up to this ' +
+        'number, and then file exactly that many tasks (it says why; you get an info item). Empty = it cannot.',
+      control: num(1),
+      nullLabel: 'off',
+      related: ['guards.run.{1}.tasks_created'],
+    },
     'guards.rate.*.per_minute': {
       label: 'Request rate ({1})',
       description:

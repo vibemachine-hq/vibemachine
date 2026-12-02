@@ -2,17 +2,26 @@
  * MCP management (task 138, SPEC §13, DESIGN `McpRow` / MCP drawer / project switch matrix): pure helpers — the kind
  * pill of a catalog entry, cost colouring, the edit form ⇄ API body, `KEY=value` lists, and the per-mode lists.
  */
-import type { McpCheck, McpServer, McpServerCreate, McpServerPatch, SecretInput } from '@vibem/shared';
+import {
+  SESSION_MODES,
+  WORK_MODES,
+  type McpCheck,
+  type McpServer,
+  type McpServerCreate,
+  type McpServerPatch,
+  type SecretInput,
+} from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
 export const MCP_KEY = ['mcp', 'list'] as const;
 export const mcpChecksKey = (name: string) => ['mcp', 'checks', name] as const;
 export const projectMcpKey = (projectId: string, mode: string) => ['mcp', 'project', projectId, mode] as const;
 
-export const WORK_MODES = ['dev', 'test', 'merge'] as const;
+/** A catalog entry's default modes (`default_modes`): the work modes. */
+export { WORK_MODES };
 export type WorkModeKey = (typeof WORK_MODES)[number];
-/** Session modes with an `mcp.<mode>` list: the work modes plus controller and chat sessions (task 350). */
-export const MCP_MODES = ['dev', 'test', 'merge', 'controller', 'chat'] as const;
+/** Session modes with an `mcp.<mode>` list: the scheduled modes (incl. research) plus controller and chat (task 350). */
+export const MCP_MODES = SESSION_MODES;
 export const PROVIDERS = ['claude', 'codex'] as const;
 export const TRANSPORTS = ['stdio', 'http', 'sse'] as const;
 export const INSTALL_KINDS = ['npx', 'uvx', 'pip', 'binary', 'preinstalled'] as const;

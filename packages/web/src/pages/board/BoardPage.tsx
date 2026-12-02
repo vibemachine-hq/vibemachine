@@ -83,6 +83,7 @@ import {
   sourceLabel,
   STATUS_LABEL,
   TASK_MODES,
+  TASK_TYPES,
   taskFlags,
   toggleCollapsed,
   upsert,
@@ -482,6 +483,19 @@ function Toolbar({
           {TASK_MODES.map((m) => (
             <option key={m} value={m}>
               {m}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Type"
+          value={filter.type ?? ''}
+          onChange={(e) => set('type', e.target.value)}
+          className={select}
+        >
+          <option value="">All types</option>
+          {TASK_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
             </option>
           ))}
         </select>

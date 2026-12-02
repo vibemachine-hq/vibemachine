@@ -196,37 +196,62 @@ describe('tool updates over the node channel (task 211)', () => {
       return db.repos.jobs.get(id)!.result as { tools: Record<string, { outcome: string; current: string | null }> };
     };
     const open = () => db.repos.inbox.list({ status: 'open' }).map((i) => i.title);
+    const digest = () => db.repos.inbox.list({ status: 'open', type: 'update' });
 
-    // auto (default for codex): the new version is installed; claude is left to its first use.
+    // auto (default for codex): the new version is installed; claude is left to its first use. The day's summary
+    // of automatic updates (VM-486) gets the line — resolved, not a health item.
     setLatest('0.175.0');
     const auto = await check();
     expect(auto.tools.codex).toMatchObject({ outcome: 'updated', current: '0.175.0' });
     expect(auto.tools.claude).toMatchObject({ outcome: 'not_installed' });
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
+    const summary = db.repos.inbox.list({ type: 'update' }).filter((i) => i.dedup_key?.startsWith('updates-applied:'));
+    expect(summary).toHaveLength(1);
+    expect(summary[0]).toMatchObject({ status: 'resolved', title: 'Updated codex 0.172.0 → 0.175.0 on pi' });
+    expect(db.repos.inbox.list({ type: 'health' })).toEqual([]);
 
-    // A broken release: the old version stays, one inbox item per version.
+    // A broken release: the old version stays, one red health item per version.
     setLatest('0.180.0');
     expect((await check()).tools.codex?.outcome).toBe('failed');
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
     await check();
     expect(open().filter((t) => t.startsWith('Tool update failed: codex 0.180.0 on pi'))).toHaveLength(1);
+    expect(db.repos.inbox.list({ status: 'open', type: 'health' })).toHaveLength(1);
 
-    // notify: one inbox item with the command, nothing installed.
+    // notify: a line of the one updates digest (type update, not health), nothing installed.
     expect((await call('PATCH', '/config', { tools: { policy: { codex: 'notify' } } })).status).toBe(200);
     setLatest('0.176.0');
     expect((await check()).tools.codex?.outcome).toBe('notified');
-    expect((await check()).tools.codex?.outcome).toBe('already_notified');
-    expect(open()).toContain('Tool update: codex 0.176.0 is available on pi (running 0.175.0)');
+    expect((await check()).tools.codex?.outcome).toBe('notified');
+    expect(digest()).toHaveLength(1);
+    expect(digest()[0]).toMatchObject({ title: 'Updates available: codex 0.176.0 on pi', urgency: 'low' });
+    expect(digest()[0]!.context).toContain('`vibem tool update codex --node pi --version 0.176.0`');
+    expect(open().filter((t) => t.startsWith('Tool update: '))).toEqual([]);
     expect(await dataDir.currentTool('codex')).toBe('0.175.0');
 
-    // A newer offer replaces the older one; installing it by hand resolves it; the old failure notice goes too (task 286).
+    // A newer offer replaces the older one in the same item; installing it by hand empties the digest (resolved).
     setLatest('0.177.0');
+    const first = digest()[0]!.id;
     expect((await check()).tools.codex?.outcome).toBe('notified');
-    const offers = () => open().filter((t) => t.startsWith('Tool update: codex'));
-    expect(offers()).toEqual(['Tool update: codex 0.177.0 is available on pi (running 0.175.0)']);
+    expect(digest().map((i) => [i.id, i.title])).toEqual([[first, 'Updates available: codex 0.177.0 on pi']]);
     expect((await call('POST', '/nodes/pi/tools/codex/update', { version: '0.177.0' })).status).toBe(200);
-    expect(offers()).toEqual([]);
+    expect(digest()).toEqual([]);
+    expect(db.repos.inbox.get(first)!.status).toBe('resolved');
     expect(open().filter((t) => t.startsWith('Tool update failed: codex 0.180.0'))).toHaveLength(1); // not reached yet
+    await call('POST', '/nodes/pi/tools/codex/rollback', { version: '0.175.0' });
+
+    // "Update all" installs the offered versions (smoke-tested) and the digest resolves itself.
+    setLatest('0.177.0');
+    await check();
+    expect(digest()).toHaveLength(1);
+    const applied = await call('POST', '/updates/apply');
+    expect(applied.status).toBe(202);
+    const jobs = applied.body.jobs as { id: string; params: { apply?: boolean } }[];
+    expect(jobs.map((j) => j.params.apply)).toEqual([true]);
+    await until(() => ['succeeded', 'failed'].includes(db.repos.jobs.get(jobs[0]!.id)!.status));
+    expect(await dataDir.currentTool('codex')).toBe('0.177.0');
+    expect(digest()).toEqual([]);
+    expect((await call('POST', '/updates/apply')).status).toBe(409); // nothing offered any more
     await call('POST', '/nodes/pi/tools/codex/rollback', { version: '0.175.0' });
 
     // manual: only the owner updates.

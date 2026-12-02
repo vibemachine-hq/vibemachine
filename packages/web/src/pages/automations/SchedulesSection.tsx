@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   cronProblem,
   nextCronTimes,
+  WORK_MODES,
   type Environment,
   type Project,
   type Runbook,
@@ -460,7 +461,7 @@ function ScheduleDialog({
             Mode
             <select value={mode} onChange={(e) => setMode(e.target.value)} className={INPUT}>
               <option value="">auto (merge → due test → dev)</option>
-              {['dev', 'test', 'merge'].map((m) => (
+              {WORK_MODES.map((m) => (
                 <option key={m}>{m}</option>
               ))}
             </select>

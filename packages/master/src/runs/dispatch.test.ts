@@ -1,4 +1,5 @@
 // Node run dispatch (task 268): run.start payload, run.status/run.exit reports, run token in the session env.
+import { PromptService } from '../prompts/service.js';
 import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
 import { Redactor } from '@vibem/shared';
@@ -566,6 +567,21 @@ describe('NodeRunDispatcher', () => {
     await d2.start(mergeRun);
     expect(prompt).toContain('# Merge rules\n- keep both');
     expect(prompt).toContain('`vibem next`');
+
+    // A research run gets the seeded research prompt, and the owner's edit of it (VM-262).
+    const seeded = new PromptService({ db: mdb });
+    seeded.seedHarness();
+    await d2.start(mkRun({ mode: 'research' } as never));
+    expect(prompt).toContain('# Research run');
+    mdb.repos.prompts.put({
+      project_id: null,
+      name: 'research',
+      body: '# Research run\nOwner-edited steps.',
+      author: 'owner',
+    });
+    await d2.start(mkRun({ mode: 'research' } as never));
+    expect(prompt).toContain('Owner-edited steps.');
+    expect(prompt).not.toContain('## Proposal format');
   });
 
   it('a merge run starts its merge task when dispatched; the run reviews it without a task start (VM-195)', async () => {
@@ -599,6 +615,77 @@ describe('NodeRunDispatcher', () => {
     const devTask = tasks.create(project.id, { title: 'dev work' } as never, { kind: 'controller', actor: 'system' });
     await d.start(mkRun());
     expect(mdb.repos.tasks.get(devTask.id)!.status).toBe('ready');
+  });
+
+  it('one merge run claims every ready merge task and its prompt lists them with branches and shared files (VM-327)', async () => {
+    const tasks = new TaskService({ db: mdb, events });
+    const sys = { kind: 'controller', actor: 'system' } as const;
+    const mk = (run: string, files: string[]) =>
+      tasks.create(
+        project.id,
+        {
+          title: `Merge vibem/run-${run} into main (workspace)`,
+          type: 'merge',
+          priority: 0,
+          description: `Run ${run} pushed it.\n\nFiles the branch changes (the conflicts are among them):\n${files.map((f) => `- ${f}`).join('\n')}\n\nThe branch is already in your session repo.`,
+        } as never,
+        sys,
+      );
+    const [a, b, c] = [mk('A', ['web/app.ts', 'docs/x.md']), mk('B', ['web/app.ts']), mk('C', ['node/n.ts'])];
+    let prompt = '';
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (_n, r) => {
+          prompt = r.prompt;
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      nextTask: (projectId, mode, runId) => tasks.next(projectId, mode, { runId }),
+      startTask: (task, run) =>
+        tasks.act(task, 'start', { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode }),
+    });
+    const mergeRun = mkRun({ mode: 'merge' } as never);
+    await d.start(mergeRun);
+    for (const t of [a, b, c]) expect(mdb.repos.tasks.get(t.id)!.status).toBe('in_progress');
+    expect([...mdb.repos.runs.get(mergeRun.id)!.task_ids].sort()).toEqual([a.id, b.id, c.id].sort());
+    expect(prompt).toContain('## Merge these too — every pending branch, in one pass (2 more, 3 in all)');
+    expect(prompt).toContain(`- ${b.key} — Merge vibem/run-B into main (workspace)`);
+    expect(prompt).toContain('git diff --stat origin/main...origin/vibem/run-C');
+    expect(prompt).toContain(`- workspace:web/app.ts — ${a.key}, ${b.key}`);
+    expect(prompt).not.toContain('workspace:node/n.ts —');
+    expect(prompt).toMatch(/Plan first/);
+    // Nothing is left for a second merge run; a merge task filed during the run is offered to this run.
+    expect(tasks.next(project.id, 'merge').task?.id).toBeUndefined();
+    const late = mk('D', ['lib/l.ts']);
+    expect(tasks.next(project.id, 'merge', { runId: mergeRun.id }).task?.id).toBeDefined();
+    expect(tasks.next(project.id, 'merge').task?.id).toBe(late.id);
+  });
+
+  it('the merge batch is capped by prompt_builder.merge.max_tasks (VM-327)', async () => {
+    mdb.repos.config.put({ prompt_builder: { merge: { max_tasks: 2 } } } as never);
+    const tasks = new TaskService({ db: mdb, events });
+    const sys = { kind: 'controller', actor: 'system' } as const;
+    for (const r of ['A', 'B', 'C'])
+      tasks.create(project.id, { title: `Merge vibem/run-${r} into main (workspace)`, type: 'merge' } as never, sys);
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs,
+      tokens,
+      events,
+      nextTask: (projectId, mode, runId) => tasks.next(projectId, mode, { runId }),
+      startTask: (task, run) =>
+        tasks.act(task, 'start', { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode }),
+    });
+    const mergeRun = mkRun({ mode: 'merge' } as never);
+    await d.start(mergeRun);
+    expect(mdb.repos.runs.get(mergeRun.id)!.task_ids).toHaveLength(2);
+    expect(mdb.repos.tasks.list(project.id, { status: 'ready' }).filter((t) => t.type === 'merge')).toHaveLength(1);
   });
 
   it('keeps the stop reason of the owner when the node reports stopped', async () => {

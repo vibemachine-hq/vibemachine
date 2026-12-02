@@ -202,8 +202,10 @@ async function conflictInLane(): Promise<{ w: World; laneId: string; mergeKey: s
   expect(pass[0]!.status, w.diagnose(pass[0])).toBe('succeeded');
   expect(w.task(a2.key)).toMatchObject({ status: 'ready' });
   expect(w.task(mergeTask.key)).toMatchObject({ status: 'review' });
-  // Still paused while the merge task is only in review.
-  expect((await w.api<LaneView>('GET', '/projects/demo/lanes/A')).body.paused).not.toBeNull();
+  // The merge run's branch landed in main: the lane resumes although the merge task waits in review (VM-480).
+  expect((await w.api<LaneView>('GET', '/projects/demo/lanes/A')).body.paused).toBeNull();
+  const resumed = w.db.repos.events.list({ project_id: w.project.id, type: 'lane.resumed' });
+  expect(resumed.map((e) => e.summary)).toEqual([`lane A resumed: ${mergeTask.key} merged into main`]);
   return { w, laneId: lane.id, mergeKey: mergeTask.key, a2: a2.key };
 }
 
@@ -257,15 +259,11 @@ describe('parallel lanes on the platform (tasks 474–476)', () => {
   );
 
   it(
-    'merge conflict of a lane run: the lane pauses (no new lane run), the merge run takes the main stream, the lane resumes when the merge task is done',
+    'merge conflict of a lane run: the lane pauses (no new lane run), the merge run takes the main stream, the lane resumes when its branch lands (VM-480)',
     { timeout: 180_000 },
     async () => {
-      const { w, laneId, mergeKey, a2 } = await conflictInLane();
-      // The owner verifies the merge task by hand → the lane resumes and its next dev run starts.
-      const verified = await w.api('POST', `/tasks/${mergeKey}/verify`, { note: 'merge looks right' });
-      expect(verified.status, JSON.stringify(verified.body)).toBe(200);
-      await expect.poll(async () => (await w.api<LaneView>('GET', '/projects/demo/lanes/A')).body.paused).toBeNull();
-      expect(w.db.repos.events.list({ project_id: w.project.id, type: 'lane.resumed' })).toHaveLength(1);
+      const { w, laneId, a2 } = await conflictInLane();
+      // Resumed with the merge task still in review: the lane's next dev run starts.
       w.director = (_spec, mode) => (mode === 'dev' ? devScenario({ 'src/second.txt': 'second' }) : undefined);
       const after = await w.tick();
       expect(
@@ -282,7 +280,12 @@ describe('parallel lanes on the platform (tasks 474–476)', () => {
     'a paused lane does not stall the loop: the merge task in review gets its test session (task 478)',
     { timeout: 180_000 },
     async () => {
-      const { w, mergeKey } = await conflictInLane();
+      const { w, mergeKey, laneId } = await conflictInLane();
+      // A lane still paused on the merge task in review (e.g. its branch was not merged by the merge run).
+      const merge = w.task(mergeKey);
+      w.db.repos.lanes.update(laneId, {
+        paused: { reason: `merge conflict: ${mergeKey}`, task_id: merge.id, at: new Date().toISOString() },
+      });
       w.byMode = { test: 'loop-test' };
       for (let i = 0; i < 3 && w.task(mergeKey).status !== 'done'; i++) await w.tick();
       expect(w.task(mergeKey), JSON.stringify(w.lastPass)).toMatchObject({ status: 'done' });

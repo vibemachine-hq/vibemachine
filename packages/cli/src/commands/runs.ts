@@ -305,6 +305,8 @@ export const runCommands: Command[] = [
           (r.reason ? `  — ${r.reason}` : ''),
         ...r.projects.flatMap((p) => [
           line(p.slug, p.state, p.reason),
+          // The side slots (VM-224): research runs beside the work run.
+          ...(p.side ?? []).map((s) => `  ${s.mode}: ${s.state} — ${s.reason}`),
           ...pauseLines(p.pause, true).map((l) => `  ${l}`),
         ]),
       ]);
@@ -777,6 +779,31 @@ export const runCommands: Command[] = [
       if (!id) throw new UsageError('no run: give its id or run inside a run ($VIBEM_RUN_ID)', ctx.command);
       const r = await ctx.call('pushRun', { params: { id } });
       ctx.print(r, () => pushLines(r));
+    },
+  },
+  {
+    path: ['guard', 'raise'],
+    summary:
+      "inside a run: raise this run's own tasks_created limit once, to exactly the tasks you will file (research runs, " +
+      'at most guards.run.research.self_raise_max = 50)',
+    args: [
+      { name: 'key', required: true },
+      { name: 'n', required: true },
+    ],
+    options: {
+      message: { type: 'string', short: 'm', value: '<reason>', description: 'why (e.g. "36 findings in the audit")' },
+    },
+    write: true,
+    async run(ctx) {
+      const id = ctx.io.env.VIBEM_RUN_ID;
+      if (!id) throw new UsageError('only inside a run ($VIBEM_RUN_ID): a run raises its own guard', ctx.command);
+      if (ctx.arg('key') !== 'tasks_created') throw new UsageError('only tasks_created can be raised', ctx.command);
+      const to = Number(ctx.arg('n'));
+      if (!Number.isInteger(to) || to < 1) throw new UsageError('<n> must be a whole number', ctx.command);
+      const reason = ctx.str('message')?.trim();
+      if (!reason) throw new UsageError('give the reason: -m "<why>"', ctx.command);
+      const r = await ctx.call('raiseRunGuard', { params: { id }, body: { key: 'tasks_created', to, reason } });
+      ctx.print(r, () => [`tasks_created limit raised ${r.from} → ${r.to} for this run (once per run)`]);
     },
   },
   // ── Manual control of a running run (SPEC §17.29, task 184) ─────────────

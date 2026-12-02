@@ -3,9 +3,11 @@
  * one `tool_update` job per connected node of protocol ≥ 8; the job compares each catalog tool's `current` on the node
  * with the registry's latest version and acts on the tool's policy:
  * - `auto`: installs it on the node (`tools.update`: install, smoke test, switch; sessions keep their version);
- * - `notify`: one `node` inbox item per tool, version and node with the command to install it;
+ * - `notify`: the version is a line of the updates digest (one `update` inbox item for everything due, VM-486), with
+ *   the command to install it; the job param `apply` ("Update all") installs it like `auto`;
  * - `manual`: nothing (the owner runs `vibem tool update`).
- * A failed automatic update keeps the old version and raises one inbox item per version. Tools that are not installed
+ * Successful automatic updates go into the day's summary item (VM-486). A failed automatic update keeps the old version
+ * and raises one `health` item per version. Tools that are not installed
  * on the node are left to their first use (task 259).
  *
  * With `tools.conformance: on` (default) every update asks the node for the format-drift check of the new claude/codex
@@ -27,6 +29,7 @@ import { HealthItems } from '../inbox/health.js';
 import type { JobRunner, JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
+import type { UpdateDigest } from '../updates/digest.js';
 
 export const TOOL_UPDATE_JOB = 'tool_update';
 /** How often the scheduler looks for nodes that are due. */
@@ -112,6 +115,8 @@ export interface ToolUpdateDeps {
   registry: ToolRegistry;
   repos: Repos;
   events?: EventBus;
+  /** The updates digest (VM-486): successful automatic updates are summarised there. */
+  digest?: Pick<UpdateDigest, 'applied'>;
 }
 
 /** Outcome per tool of one check. */
@@ -129,11 +134,15 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
       { outcome: Outcome; current: string | null; latest: string | null; error?: string; conformance?: string }
     > = {};
     const names = Object.keys(TOOL_CATALOG) as (keyof typeof TOOL_CATALOG)[];
+    // "Update all" of the updates digest (VM-486): offered (`notify`) versions are installed like `auto`.
+    const apply = params.apply === true;
+    const updated: string[] = [];
     for (const [i, name] of names.entries()) {
       signal.throwIfAborted();
       progress(Math.round((i / names.length) * 100), name);
       const current = listed.find((t) => t.name === name)?.current ?? null;
-      const mode = policy[name] ?? 'notify';
+      const configured = policy[name] ?? 'notify';
+      const mode = apply && configured === 'notify' ? 'auto' : configured;
       const record = (outcome: Outcome, latest: string | null, error?: string) => {
         results[name] = { outcome, current, latest, ...(error ? { error } : {}) };
         log(
@@ -162,7 +171,9 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
         continue;
       }
       if (mode === 'notify') {
-        record(notify(deps, node, name, current, latest) ? 'notified' : 'already_notified', latest);
+        // A line of the updates digest (it follows this job's result when the job finishes); older per-version
+        // offers from before VM-486 are resolved.
+        record('notified', latest);
         resolveToolOffers(deps.repos, deps.events, node, name, current, latest);
         continue;
       }
@@ -178,6 +189,7 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
         );
         results[name] = { outcome: 'updated', current: latest, latest };
         log(`${name}: updated ${current} → ${latest}`);
+        updated.push(`${name} ${current} → ${latest}`);
         if (change.conformance) {
           results[name].conformance = change.conformance.status;
           log(
@@ -193,6 +205,11 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
       }
     }
     progress(100, 'done');
+    try {
+      deps.digest?.applied(node, updated);
+    } catch (err) {
+      log(`summary of the updates failed: ${(err as Error).message}`);
+    }
     return { node_id: node.id, tools: results } as unknown as JsonObject;
   };
 }
@@ -241,22 +258,6 @@ export function resolveToolOffers(
 /** One open inbox item per title (tool, version, node): repeated checks do not pile them up. */
 function openItem(repos: Repos, title: string): boolean {
   return repos.inbox.list({ status: 'open' }).some((i) => i.title === title);
-}
-
-function notify(deps: ToolUpdateDeps, node: Node, name: string, current: string, latest: string): boolean {
-  const title = `Tool update: ${name} ${latest} is available on ${node.name} (running ${current})`;
-  if (openItem(deps.repos, title)) return false;
-  new HealthItems({ repos: deps.repos, events: deps.events }).raise({
-    key: `tool-update:${name}@${latest}@${node.id}`,
-    node_id: node.id,
-    title,
-    context:
-      `The tool policy for ${name} is \`notify\`. Install it with \`vibem tool update ${name} --node ${node.name} ` +
-      `--version ${latest}\` (smoke-tested; running sessions keep their version), or set ` +
-      `\`tools.policy.${name}: auto\` (\`vibem config set --global\`) to update automatically.`,
-    urgency: 'low',
-  });
-  return true;
 }
 
 function failed(deps: ToolUpdateDeps, node: Node, name: string, current: string, latest: string, why: string): void {
@@ -326,13 +327,13 @@ export class ToolUpdateScheduler {
 }
 
 /** The job input of a check of one node. */
-export function toolUpdateJob(nodeId: string, createdBy: string) {
+export function toolUpdateJob(nodeId: string, createdBy: string, opts: { apply?: boolean } = {}) {
   return {
     kind: TOOL_UPDATE_JOB,
     scope: 'node' as const,
     node_id: nodeId,
     runs_on: 'master' as const,
-    params: { node_id: nodeId },
+    params: opts.apply ? { node_id: nodeId, apply: true } : { node_id: nodeId },
     max_attempts: 1,
     created_by: createdBy,
   };

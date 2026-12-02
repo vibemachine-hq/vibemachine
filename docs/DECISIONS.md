@@ -2115,3 +2115,71 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `ALLOW_ALL_NEVER_OPS`: the global controller passes by scope, so the never-list only keeps project controllers out
   under `allow_all`. The node image build line (`createNodeImageBootstrap`) is unchanged and stays owner-only until
   the owner asks for it.
+- **2026-12-02 — Update notices are one calm `update` digest, not health items (task VM-486, owner request).** Owner:
+  update notices read like problems (red "System health", one item per tool × version × node and per node). New inbox
+  type `update` (blue, "Updates"), separate from `health`, so health counts and red stay for real problems. One open
+  digest (`dedup_key` `updates`) instead of many items; it is **derived** on every refresh from stored state — the
+  newest succeeded `tool_update` job per node (policy `notify` offers) and the nodes' heartbeats (OS updates, reboot,
+  agent) — so no new table and nothing lost on restart; a version installed by hand counts until that node's next
+  check (in memory, keyed by the check's job id, not by clocks). Refreshes: a finished `tool_update` job, a
+  `node.tool_changed` event, a changed node update check, and at start (which also resolves the older
+  `tool-update:*`/`node-updates:*` health items, "moved into the Updates digest"). Announced once like a non-blocking
+  question (`inbox_question` route); text changes are silent. "Update all" = `POST /updates/apply`, reusing the
+  `tool_update` job with `apply` (offered versions install like `auto`, same smoke test and failure items). Successful
+  automatic updates: one resolved `update` item per UTC day (`updates-applied:<day>`) plus event `updates.applied` —
+  no push. Failures (tool update, node auto-update, format drift, preinstall) and a node cordoned for a protocol
+  mismatch stay `health`.
+- **2026-12-02 — Research tasks are linked to the asking task; findings go to its handoff; a task gate for side runs
+  (task VM-225, part 3 of VM-112).** New task columns `for_task_id` (FK to tasks, set null on delete, same project) and
+  `allow_tasks` (bool, default false). Findings flow back by copying the research task's handoff in front of the
+  asking task's handoff when the research task goes to review — not as a comment (tasks have no comment thread) and
+  not by making the asking task wait (research must never block development; a dev run that needs the answer before
+  continuing blocks or picks other work as usual). The gate is enforced by the master, not only the prompt: a side run
+  gets 403 for tasks outside its mode's task types unless one of its tasks has `allow_tasks`, and such tasks are forced
+  to `backlog` so the owner or a controller reviews them before any run picks them up. A side run cannot grant
+  `allow_tasks` (it would let research tasks it files escalate), and `allow_tasks` is run-locked on existing tasks. The
+  dev harness gains one line on `--type research --for` (dev token budget 1600 → 1650).
+- **2026-12-02 — Research runs are configured and prompted like the work modes (task VM-262, owner request).** The
+  research harness is seeded as the global `research` prompt (with its fingerprint in `HARNESS_PREVIOUS`, so an
+  unedited prompt keeps following the built-in text and the mode's `write_paths`/`max_tasks`, and an owner's edit wins)
+  instead of being built-in only; an owner-stored `research` prompt from before is kept as an edit. Provider, model
+  and effort of research runs needed no new settings — the `modes.*` metadata already covers `modes.research` — so the
+  work was making the UI take its mode lists from shared constants: `SCHEDULED_MODES` (prompt builder, task model
+  override) and the new `SESSION_MODES` (MCP and skills per mode). Lists that mean "work runs" (automation start
+  modes, MCP catalog default modes, lanes, slots) stay `WORK_MODES`, because their backends accept only those. Design
+  (VM-217) joins by being added to `SIDE_MODES`.
+- **2026-12-02 — The review-queue gate has its own switch (task VM-305, owner request 2026-12-01).** One key,
+  `alternation.test_review_threshold`, both chose the next work run (test at the threshold) and stopped running dev
+  runs (VM-88); the owner wants dev runs (main stream and lanes) to keep going while the queue is full. New
+  `alternation.review_gate` (bool, default true = VM-88 unchanged, so no installation changes behaviour on upgrade);
+  false = the threshold only picks the next work run. The gate check and the dev prompt both read it, so a run is never
+  told to end by its prompt while the master would still hand it tasks (or the reverse). The switch sits next to the
+  threshold in Settings (Basic).
+- **2026-12-02 — A lane paused for a merge conflict resumes when the merge run's branch lands, not when the merge task
+  is verified (task VM-480, owner request).** Once the merge run's branch is merged into `merge_to`, main already has
+  the resolved code; waiting for the test run that verifies the merge task (25+ minutes observed) only idled the lanes.
+  The post-run merge calls `onMerged` when every repo of the run reached its merge branch (fast-forward, merge commit
+  or up to date; never on a conflict, provider error or a workspace terminal), and lanes paused on a merge task the run
+  holds in `task_ids` resume with "<KEY> merged into <base>". The merge task's review/verification is unchanged, and
+  "merge task done or cancelled" stays as a fallback for branches merged by hand and cancelled tasks. If the merge task
+  is later rejected, the lane does not pause again: main is consistent either way, and the rejected task goes back to
+  the merge queue like any other.
+- **2026-12-02 — One merge run merges every pending branch (task VM-327, owner request 2026-12-01).** With parallel
+  lanes, each conflicting branch got its own merge task and its own merge run (5 in 15 minutes). The merge run now
+  claims every `ready` merge task when it is dispatched (started like its first one since VM-195, so `task_ids` and
+  routing keep working, and no other merge run can take them), capped by the new `prompt_builder.merge.max_tasks`
+  (default 20). Its context lists the batch and the files several branches share, parsed from the merge tasks'
+  descriptions, which already list the branch's files; the diff stat itself is a command the run executes in its own
+  checkout (the master has no clone to compute it, and provider compare APIs differ). The harness asks for a written
+  merge plan (order, strategy) before any merge. Merge tasks filed during the run reach it through `vibem next`; the
+  scheduler already starts no second main-stream run while one is active.
+- **2026-12-02 — A research run may raise its own task limit once (task VM-445, owner decision 2026-12-02).** The VM-350
+  UI audit was split across five research runs and four were stopped by the `tasks_created` guard at 10, each losing
+  its unfinished work. The guard stays (10 for research) as the protection against a runaway loop, but a run that knows
+  its number of findings says so up front: one raise per run, above the current limit, at most
+  `guards.run.<mode>.self_raise_max` (new; research 50, the other modes null so nothing changes for them), with a
+  reason; afterwards the limit is exactly that number. No approval (the owner decided a cap is enough), but it is
+  visible: run stamp, `run.guard_raised` event, a low-urgency non-blocking info item (type `proposal` with a single OK,
+  so it never asks for a decision) and the run page. The raise lives in the run's stamps, not the guard's in-memory
+  counters, so a master restart keeps the raised limit. Only the run's own token may raise it: a sibling run, a
+  controller or the owner raising it would defeat the point of a self-declared count (the owner changes the config).

@@ -1,5 +1,8 @@
 import { ConfigValidationError, PROTOCOL_VERSION, VERSION } from '@vibem/shared';
 import { Agent as HttpAgent, get as httpGet } from 'node:http';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
@@ -30,7 +33,20 @@ describe('master app', () => {
     t += 5_500;
     const res = await a.inject({ method: 'GET', url: '/api/v1/health' });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ status: 'ok', role: 'master', uptime_s: 5 });
+    expect(res.json()).toEqual({ status: 'ok', role: 'master', uptime_s: 5, web_build: null });
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('/api/v1/health names the build id of the served web UI (VM-343)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-webroot-'));
+    try {
+      writeFileSync(join(dir, 'index.html'), '<!doctype html>');
+      writeFileSync(join(dir, 'build-id.json'), JSON.stringify({ id: 'abc1234-mx9' }));
+      app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), webRoot: dir });
+      expect((await app.inject({ method: 'GET', url: '/api/v1/health' })).json().web_build).toBe('abc1234-mx9');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('answers /api/v1/version', async () => {
