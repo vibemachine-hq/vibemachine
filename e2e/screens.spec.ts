@@ -2263,7 +2263,7 @@ test('node detail: GPU share in the device dialog; the run shows its GPUs (VM-27
   expect(w.problems).toEqual([]);
 });
 
-test('node detail: Settings — every group, a knob dialog with an error, save and reset (VM-134)', async ({
+test('node detail: Settings — sections, search, staged edits with the save bar, a knob dialog, Reset section (VM-134, VM-363)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -2271,44 +2271,97 @@ test('node detail: Settings — every group, a knob dialog with an error, save a
   const id = nodes.items[0]!.id;
   await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
-  const card = page.getByTestId('node-settings').locator('..');
-  const groups = card.getByRole('radiogroup', { name: 'Settings group' });
-  await card.scrollIntoViewIfNeeded();
-  await expect(card.locator('[data-key="runs.oom_score_adj"]')).toBeVisible();
-  await check(page, w, info, 'node-settings-resources');
-  for (const g of ['Runtime', 'Scheduling', 'Maintenance']) {
-    await groups.getByRole('radio', { name: g }).click();
-    await card.scrollIntoViewIfNeeded();
-    await check(page, w, info, `node-settings-${g.toLowerCase()}`);
+  const card = page.getByTestId('node-settings');
+  const index = card.getByRole('navigation', { name: 'Settings sections' });
+  for (const s of [
+    'Capacity & reserve',
+    'Per-run limits',
+    'Concurrency',
+    'Placement',
+    'Runtime & isolation',
+    'Disk & cleanup',
+    'Health & thermal',
+    'Maintenance',
+    'Mounts & env',
+  ]) {
+    await expect(index.getByRole('button', { name: s })).toBeVisible();
+    await expect(card.getByRole('region', { name: s })).toHaveCount(1);
   }
-  // A number knob: an out-of-range value is refused in the dialog, a valid one saves and shows "set".
-  await groups.getByRole('radio', { name: 'Resources' }).click();
+  await check(page, w, info, 'node-settings');
+  // No roadmap jargon, and the Cordon / drain row names only actions that exist (UI audit VM-350).
+  const text = await card.innerText();
+  expect(text).not.toMatch(/VM-\d+/);
+  const hint = card.locator('[data-key="status"]');
+  await expect(hint).not.toContainText('above');
+  if (/in the header/.test(await hint.innerText())) {
+    await expect(page.getByRole('button', { name: /^(Cordon|Uncordon)$/ })).toBeVisible();
+  }
+  // The index jumps to a section.
+  await index.getByRole('button', { name: 'Health & thermal' }).click();
+  await expect(card.getByRole('region', { name: 'Health & thermal' })).toBeInViewport();
+  // Search over label, key and description.
+  const search = card.getByRole('searchbox', { name: 'Find a setting' });
+  await search.fill('oom');
+  await expect(card.locator('[data-key="runs.oom_score_adj"]')).toBeVisible();
+  await expect(card.locator('[data-key="runs.swap_mb"]')).toBeVisible(); // "OOM-killed" in its description
+  await expect(card.locator('[data-key="max_runs"]')).toHaveCount(0);
+  await check(page, w, info, 'node-settings-search');
+  await search.fill('no such knob at all');
+  await expect(card.getByText('No setting matches “no such knob at all”.')).toBeVisible();
+  await search.fill('');
+  // Staged edits: a wrong value is marked in the row and blocks Save; two good ones are named by the save bar.
   const swap = card.locator('[data-key="runs.swap_mb"]');
+  await swap.getByRole('textbox', { name: 'Swap per run' }).fill('-5');
+  await expect(swap.getByText('runs.swap_mb must be at least 0')).toBeVisible();
+  const bar = page.getByRole('region', { name: 'Unsaved changes' });
+  await expect(bar.getByRole('button', { name: /^Save/ })).toBeDisabled();
+  await swap.getByRole('textbox', { name: 'Swap per run' }).fill('512');
+  await card
+    .locator('[data-key="thermal_policy"]')
+    .getByRole('combobox', { name: 'Thermal policy' })
+    .selectOption('refuse');
+  await expect(bar).toContainText('2 changes · Swap per run, Thermal policy');
+  await expect(swap).toHaveAttribute('data-changed', '');
+  await expect(swap).toContainText('changed');
+  await swap.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-settings-changed');
+  await bar.screenshot({ path: join(SHOTS, info.project.name, 'node-settings-savebar.png') });
+  await bar.getByRole('button', { name: 'Save 2 changes' }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(swap.getByText('512 MB', { exact: true })).toBeVisible();
+  await expect(swap.getByText('node', { exact: true })).toBeVisible();
+  let after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
+  expect(after.settings['runs.swap_mb']).toBe(512);
+  expect(after.settings['thermal_policy']).toBe('refuse');
+  // Discard drops staged edits.
+  await swap.getByRole('textbox', { name: 'Swap per run' }).fill('256');
+  await bar.getByRole('button', { name: 'Discard' }).click();
+  await expect(swap.getByRole('textbox', { name: 'Swap per run' })).toHaveValue('512');
+  // A knob dialog keeps its range check and its list controls.
   await swap.getByRole('button', { name: 'Edit Swap per run' }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('textbox').fill('-5');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog.getByText('runs.swap_mb must be at least 0')).toBeVisible();
   await check(page, w, info, 'node-settings-dialog-error');
-  await dialog.getByRole('textbox').fill('512');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(swap.getByText('512 MB', { exact: true })).toBeVisible();
-  await expect(swap.getByText('set', { exact: true })).toBeVisible();
-  // A list knob with checkboxes.
-  await groups.getByRole('radio', { name: 'Runtime' }).click();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
   await card.locator('[data-key="runtime.allowed_modes"]').getByRole('button', { name: 'Edit Allowed modes' }).click();
   await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(7);
   await check(page, w, info, 'node-settings-dialog-modes');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
-  // Reset to default from the dialog.
-  await groups.getByRole('radio', { name: 'Resources' }).click();
-  await swap.getByRole('button', { name: 'Edit Swap per run' }).click();
-  await dialog.getByRole('button', { name: 'Reset to default' }).click();
+  // Reset section: names what returns to its default, then everything of the section is back to default.
+  const perRun = card.getByRole('region', { name: 'Per-run limits' });
+  await perRun.getByRole('button', { name: 'Reset section' }).click();
+  await expect(dialog).toContainText('Swap per run');
+  await check(page, w, info, 'node-settings-reset-section');
+  await dialog.getByRole('button', { name: 'Reset to defaults' }).click();
   await expect(dialog).toHaveCount(0);
   await expect(swap.getByText('0 MB', { exact: true })).toBeVisible();
-  const after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
+  after = await api<{ settings: Record<string, unknown> }>(page, `/nodes/${id}`);
   expect(after.settings['runs.swap_mb']).toBeUndefined();
+  // The other section's change stays; put it back for the next tests.
+  expect(after.settings['thermal_policy']).toBe('refuse');
+  await page.request.patch(`${base()}/api/v1/nodes/${id}`, { data: { settings: { thermal_policy: null } } });
   expect(w.problems).toEqual([]);
 });
 
@@ -2475,8 +2528,11 @@ test('node detail: Settings → Mounts & env — empty, add dialogs with errors,
   const id = nodes.items[0]!.id;
   await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
-  const card = page.getByTestId('node-settings').locator('..');
-  await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
+  const card = page.getByTestId('node-settings');
+  await card
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('button', { name: 'Mounts & env' })
+    .click();
   const panel = page.getByTestId('node-mounts');
   await panel.scrollIntoViewIfNeeded();
   await expect(panel.getByText('No mounts of your own yet.')).toBeVisible();
@@ -2565,8 +2621,11 @@ test('node detail: Mounts & env shows whether the node found each source (VM-226
   });
   await page.goto(`${base()}/nodes/${id}/settings`);
   await settle(page);
-  const card = page.getByTestId('node-settings').locator('..');
-  await card.getByRole('radiogroup', { name: 'Settings group' }).getByRole('radio', { name: 'Mounts & env' }).click();
+  const card = page.getByTestId('node-settings');
+  await card
+    .getByRole('navigation', { name: 'Settings sections' })
+    .getByRole('button', { name: 'Mounts & env' })
+    .click();
   const panel = page.getByTestId('node-mounts');
   await panel.scrollIntoViewIfNeeded();
   await expect(panel.locator('[data-mount="m1"]').getByText('present', { exact: true })).toBeVisible();

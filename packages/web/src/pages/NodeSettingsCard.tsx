@@ -428,6 +428,12 @@ function SourceBadge({ source }: { source: keyof typeof SOURCE_TONE }) {
   );
 }
 
+/** The default as a field placeholder: short ones as they are ("no limit"), else "default". */
+function shortDefault(m: NodeSettingMeta): string {
+  const t = nodeSettingDefaultText(m);
+  return t.length <= 10 ? t : 'default';
+}
+
 const ROW_INPUT =
   'h-8 w-full min-w-0 rounded-md border bg-s1 px-2 font-mono text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
@@ -555,7 +561,8 @@ function SettingRow({
             value={text}
             disabled={busy}
             inputMode={m.type === 'number' || m.type === 'int' ? 'decimal' : undefined}
-            placeholder={m.default === null ? nodeSettingDefaultText(m) : (m.patternHint ?? '')}
+            // A long computed default ("detected total minus reserve") is in the line under the description.
+            placeholder={m.default === null ? shortDefault(m) : (m.patternHint ?? '')}
             onChange={(e) => onDraft(e.target.value)}
             className={`${ROW_INPUT} ${problem ? 'border-red' : changed ? 'border-ac' : 'border-bd'}`}
           />
@@ -589,7 +596,7 @@ function SettingRow({
     // Tags need the width: label | effective on top, the editor below across both columns.
     return (
       <li className="px-4 py-2.5" data-key={m.key} style={tint}>
-        <div className="grid grid-cols-[minmax(0,1fr)_200px] gap-3 max-md:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="grid grid-cols-[minmax(0,1fr)_200px] gap-3 max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           {label}
           {effective}
         </div>
@@ -599,7 +606,7 @@ function SettingRow({
   }
   return (
     <li
-      className="grid grid-cols-[minmax(0,1fr)_200px_200px] items-start gap-3 px-4 py-2.5 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-2"
+      className="grid grid-cols-[minmax(0,1fr)_200px_200px] items-start gap-3 px-4 py-2.5 max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-md:gap-y-2"
       data-key={m.key}
       data-changed={changed ? '' : undefined}
       style={tint}

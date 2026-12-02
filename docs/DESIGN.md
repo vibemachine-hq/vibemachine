@@ -371,7 +371,14 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
   Runs / Updates, Live `MeterRow`s, active runs, pending updates, self-test, placement summary. Settings = section
   index + search, sections Capacity & reserve, Per-run limits, Concurrency, Placement, Runtime & isolation, Disk &
   cleanup, Health & thermal, Maintenance, Mounts & env; `SettingRow` label + key + description | value | effective +
-  source (`default`/`detected`/`node`), changed rows orange with a save bar. States as `StateBanner`s: unreachable
+  source (`default`/`detected`/`node`), changed rows orange with a save bar. As built (VM-363): one scrolling page of
+  section cards with a row count and **Reset section** (only when something in it is set; a dialog lists what returns
+  to its default); the index is the settings sub-nav (a chip row on phones) and the search hides sections without a hit.
+  Numbers, text, switches and choices are edited in the row and staged — the save bar names them and what they apply
+  to (new runs, placement, …), Save sends one patch; lists keep their dialog, every other row also offers it (range,
+  default, Reset to default); labels, taints and work windows stay inline tags. `detected` = unset keys measured on the
+  machine (reserve memory, allocatable CPUs/memory/disk). The Cordon / drain row says where the actions are (header
+  buttons when the page offers them, else the CLI), never "above" without buttons. States as `StateBanner`s: unreachable
   (red, last-known values greyed), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
 - **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
   pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
