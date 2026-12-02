@@ -1,0 +1,293 @@
+[
+ {
+  "title": "Opening a live run or a long chat scrolls the page: run header, status and Stop/Take over (or the chat list and title) leave the view",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "runs",
+   "chats"
+  ],
+  "description": "Screens: run page of a running run (Transcript tab, e.g. `/projects/shop/runs/<running dev run>`) and Chats with a long chat (`/projects/shop/chats/<id>`). Seen at 1280 and 390, light and dark (UI audit VM-350, re-verified on tree cd9b4059 with `docs/research/ui-audit-2026-12/verify.mjs follow-scroll`).\n\n**What is wrong**\n- Run page: on load the live transcript follows its end by scrolling the shell's scroll area (`main`): scrollTop 118 px at 1280 and 383 px at 390. The run's own header (run id, status pill, Terminal / Take over / Stop, time bar) is above the fold; the first thing visible is the Transcript/Live/Log tab switcher (1280) or the read-only banner cut in half (390). Ended runs open at the top with \"Jump to end\".\n- Chats: opening a chat with a long transcript scrolls the same shell scroller (scrollTop 112 px at 390), so the chat list and the chat title scroll away; the earlier run also saw transcript text show through a gap above the sticky status bar.\n\n**Expected**: the run header and its actions stay reachable when a run opens (DESIGN.md §5 Run: \"run header + run tabs\"; §4 `ReadOnlyBanner` explains Take over, which must then be on screen). Follow the end inside the transcript box only, or open at the top like ended runs and offer \"Jump to end\".\n\n**Likely cause**: `packages/web/src/transcript/VirtualList.tsx` (follow mode scrolls the nearest scroll parent = the shell's `main`, lines ~20-41 and ~142).\n\n**Acceptance**: e2e at 1280 and 390 (light and dark): opening a running run leaves the run header and Stop button in the viewport; opening a long chat keeps the chat title (and on desktop the chat list) in view; the transcript still follows new events.",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): opening a running run leaves the run header and the Stop button in the viewport; opening a long chat keeps its title in view; the transcript still follows new events"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/follow-scroll-run-light-d.png",
+    "live-run-header-scrolled-light-1280"
+   ],
+   [
+    "/tmp/audit/v/follow-scroll-run-dark-p.png",
+    "live-run-header-scrolled-dark-390"
+   ],
+   [
+    "/tmp/audit/v/follow-scroll-chat-light-p.png",
+    "long-chat-scrolled-light-390"
+   ]
+  ],
+  "key": "VM-399",
+  "shots_done": true
+ },
+ {
+  "title": "A lost run looks like a neutral end: grey pill, no 'Why it failed', opens on Transcript, no Diagnose",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "runs"
+  ],
+  "description": "Screens: runs list `/projects/<slug>/runs` (also with the Failed filter) and run page `/projects/<slug>/runs/<id>` of a run whose node stayed unreachable (status `lost`, reason e.g. \"node pi5-master unreachable for 10 min; the session is gone\"). All viewports and themes (UI audit VM-350).\n\n**What is wrong**: the Failed filter includes `lost` (`packages/web/src/pages/runs/model.ts:13`), but a lost run is drawn like a quiet end: grey status pill, no \"Why it failed\" chevron/expansion in the list (none on phones either), the run page opens on Transcript instead of Log, and there is no \"Diagnose with controller\" button. The only explanation is a grey reason line.\n\n**Expected**: DESIGN.md §2 `--red` = \"urgent, failed\"; §5 Run · Log is the default tab of a failed run and the runs list expansion shows why it failed. A lost run is a failure the owner has to notice: red pill, the same expansion/default tab/Diagnose as `failed` (decide whether `killed` joins too).\n\n**Likely cause**: `packages/web/src/ui/kit.tsx:47-87` `statusTone` has no `lost` case (falls to `gray`); `pages/runs/RunsPage.tsx` (~:213, ~:298) and `pages/runs/RunPage.tsx` (~:44 default tab, ~:92 Diagnose) test `status === 'failed'` only.\n\n**Acceptance**: unit tests: `statusTone('lost')` is red and one failed-like predicate is used by list and page; e2e at 1280 and 390 (light and dark): a lost run shows the red pill, the \"Why it failed\" expansion with its reason, opens on Log and offers Diagnose.",
+  "acc": [
+   "unit test: statusTone('lost') is red; list and run page share one failed-like predicate",
+   "e2e at 1280 and 390 (light and dark): a lost run shows a red pill and the 'Why it failed' expansion with its reason, opens on Log and offers Diagnose"
+  ],
+  "shots": [
+   [
+    "docs/research/ui-audit-2026-12/C1-lost-run-grey.png",
+    "lost-run-grey-pill"
+   ]
+  ],
+  "key": "VM-400",
+  "shots_done": true
+ },
+ {
+  "title": "Node-based actions are enabled with no ready node: Workbench 'Open terminal' / 'Open browser' and Accounts › Claude 'Log in here' › Start fail only after the click",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "workbench",
+   "accounts"
+  ],
+  "description": "Screens (fresh master with one blank project and no node, or a master whose only node is unreachable), 1280 and 390, light and dark (UI audit VM-350, re-verified with `verify.mjs no-node`: all three buttons enabled in every variant):\n- Project › Workbench › Terminal `/projects/shop/workbench/terminal`: \"No terminal open\" with an enabled primary **Open terminal**. The click returns 409 and the red line \"No ready node supports terminals (protocol 21)\". With an unreachable node the Where select still offers that node's runs (\"Run zjsmer7t · chat · read-only\").\n- Workbench › Browser `/projects/shop/workbench/browser`: enabled **Open browser** → 409 \"No connected node supports browser sessions (protocol 15)\".\n- Accounts `/accounts` → + Account → \"Claude subscription — Log in here (recommended)\": enabled orange **Start**. The click POSTs `/accounts/setup-token` → 409 \"No connected node can run the login … run `claude setup-token` …\", with raw backticks. The Codex option of the same dialog checks up front (\"No ready node — start or join one first.\", button disabled). Start sits in the body while Back is the only footer action.\n- The Files sub-tab of the same Workbench already handles this up front (\"No node is connected: files come from a node's copy…\").\n\n**Expected**: DESIGN.md §6 \"Empty states say what will appear and offer the one next action\" and \"errors inline\" in plain words: the same no-node notice on Files/Terminal/Browser (with Add node), Open/Start disabled with the reason, no protocol numbers. In the Claude login, recommend the paths that work without a node (setup token / API key). DESIGN.md §4 `Dialog`: primary action bottom-right.\n\n**Likely cause**: `packages/web/src/pages/workbench/TerminalPane.tsx:376` and `BrowserPane.tsx:98` (only `open.isPending` disables); runs of unreachable nodes listed in TerminalPane ~:227-275; `pages/AccountAddLogin.tsx` (no ready-node check, message ~:43) vs `pages/AccountAdd.tsx` ~:305 (the Codex guard).\n\n**Acceptance**: e2e at 1280 and 390 (light and dark) on an empty master and with an unreachable node: Terminal, Browser and Claude \"Log in here\" show the no-ready-node reason up front and their Open/Start buttons are disabled; with a ready node (route-mocked) they are enabled; no raw backticks or protocol numbers in the texts.",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): with no ready node Terminal/Browser/Claude 'Log in here' say so up front and Open/Start are disabled; with a ready node (mocked) enabled; no protocol numbers or raw backticks"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/no-node-terminal-light-d.png",
+    "workbench-terminal-no-node-light-1280"
+   ],
+   [
+    "/tmp/audit/v/no-node-browser-dark-p.png",
+    "workbench-browser-no-node-dark-390"
+   ],
+   [
+    "/tmp/audit/v/no-node-claude-login-light-d.png",
+    "claude-login-start-no-node-light-1280"
+   ]
+  ],
+  "key": "VM-401",
+  "shots_done": true
+ },
+ {
+  "title": "Chats: an unknown chat id renders a live chat with a working composer instead of a not-found state",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "chats"
+  ],
+  "description": "Screen: Project › Chats with an unknown chat id, e.g. a stale link or a deleted chat: `/projects/shop/chats/01XXXXXXXXXXXXXXXXXXXXXXXX`. 1280 and 390, light and dark (UI audit VM-350; re-verified with `verify.mjs chat-unknown`: the not-found text and a textarea are both on the page, plus a console 404 for `/api/v1/runs/<id>`).\n\n**What is wrong**: the page renders a live chat: the header \"chat · Your first message starts the session.\", the body text \"This chat could not be found.\" and below it a working Message composer. Sending would post to a chat that does not exist.\n\n**Expected**: a not-found state like \"Run not found\" / \"Project not found\": title, one line, a link back to Chats, no composer, no status bar (DESIGN.md §6: empty states say what is there and offer the one next action). Other not-found states (node, task, settings section) are inconsistent too; they are listed in the VM-350 report.\n\n**Likely cause**: `packages/web/src/pages/chats/ChatsPage.tsx` ~:193 passes the not-found text as the chat `intro` and keeps the composer.\n\n**Acceptance**: e2e at 1280 and 390 (light and dark): an unknown chat id shows a not-found card with a link back to Chats and no composer.",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): an unknown chat id shows a not-found card with a link back to Chats and no composer"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/chat-unknown-light-d.png",
+    "unknown-chat-composer-light-1280"
+   ],
+   [
+    "/tmp/audit/v/chat-unknown-dark-p.png",
+    "unknown-chat-composer-dark-390"
+   ]
+  ],
+  "key": "VM-402",
+  "shots_done": true
+ },
+ {
+  "title": "Phone: composer hint says 'Enter sends' although on touch devices Enter inserts a new line",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "controller",
+   "chats",
+   "phone"
+  ],
+  "description": "Screens: every composer (project and global Controller, Chats, steer note, takeover) at 390 px on a touch device, light and dark; e.g. `/projects/sync-music/controller` or a running run's steer box.\n\n**What is wrong**: the hint under the box reads \"Enter sends · Shift+Enter or Ctrl+Enter for a new line · paste or drop images and files\". On a touch-only device `composerKey()` makes Enter insert a new line. Re-verified with `verify.mjs composer-hint`: at 390 touch, typing \"hello\" and pressing Enter leaves the textarea value \"hello\\n\" and sends nothing. At 1280 Enter sends, as the hint says.\n\n**Expected**: DESIGN.md §4 `Composer`: \"Hint centered under the box … send keys\". It must state the real send keys for the device, e.g. on touch \"Send button sends · Enter adds a line\".\n\n**Likely cause**: `packages/web/src/ui/composer.ts:39-43` (`sendHint(mode)` ignores `touchOnly()`, which `useComposerKeys` passes to `composerKey` at :51).\n\n**Acceptance**: unit test of `sendHint` for touch and fine pointers; e2e at 1280 and 390 (light and dark): the hint text matches what Enter does (390 touch: Enter adds a line; 1280: Enter sends).",
+  "acc": [
+   "unit test: sendHint for touch and fine pointers",
+   "e2e at 1280 and 390 (light and dark): the composer hint matches what Enter does on each device"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/composer-hint-light-p.png",
+    "composer-enter-hint-touch-light-390"
+   ],
+   [
+    "/tmp/audit/v/follow-scroll-run-light-p.png",
+    "steer-enter-hint-touch-light-390"
+   ]
+  ],
+  "key": "VM-403",
+  "shots_done": true
+ },
+ {
+  "title": "MCP × mode matrix and Skills 'Enabled for' leave out research runs; on phones the chat column is off-screen with no cue",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "mcp",
+   "skills"
+  ],
+  "description": "Screens: Project Settings › MCP `/projects/shop/settings?section=mcp` and › Skills `?section=skills` (same matrix in global Settings › MCP). 1280 and 390, light and dark (UI audit VM-350; re-verified with `verify.mjs mcp-matrix`).\n\n**What is wrong**\n1. Research runs are missing. The matrix columns are dev · test · merge · controller · chat (phone: ctrl). The config has `mcp.research` and `skills.research` (`packages/shared/src/config/schema.ts:106-114` `byRunMode` includes research; defaults `mcp.research = ['context7']`, `skills.research = ['vibem-protocol']`), and dispatch reads `config.mcp[run.mode]`, but neither can be seen or changed here. Skills says vibem-protocol is enabled for \"dev, test, merge\" although research runs get it too. Settings search lists \"MCP servers (research)\", but its link leads to this matrix, which has no research column.\n2. Phone: at 390 the table scroller is 364 px wide and its content 408 px. The cut falls right after \"ctrl\", so no part of the chat column is visible, and nothing hints that the table scrolls sideways.\n\n**Expected**: DECISIONS 2026-12-01 (VM-112/VM-223): every per-mode map got a research key. DESIGN.md §5 Project · Settings \"MCP × mode switch matrix\" covers every session mode. DESIGN.md §6: \"tables … scroll inside their own box\", which on a phone needs a visible cue, or all columns fit (narrower toggle columns, or a per-mode list).\n\n**Likely cause**: `packages/web/src/pages/mcp/model.ts:15` (`MCP_MODES` without `research`), `pages/skills/model.ts` (`SKILL_MODES`); `pages/mcp/ProjectMcp.tsx:61-67` (`overflow-x-auto`, `max-md:w-14` per column).\n\n**Acceptance**: e2e at 1280 and 390 (light and dark): the MCP matrix and Skills \"Enabled for\" show and change research (every mode `byRunMode` knows; a unit test ties `MCP_MODES` to the schema); at 390 every mode column is visible or a scroll cue is shown.",
+  "acc": [
+   "unit test: MCP_MODES / SKILL_MODES cover every key of the config's per-mode maps",
+   "e2e at 1280 and 390 (light and dark): research can be seen and changed in the MCP matrix and Skills; at 390 every column is visible or a scroll cue is shown"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/mcp-matrix-light-d.png",
+    "mcp-matrix-no-research-light-1280"
+   ],
+   [
+    "/tmp/audit/v/mcp-matrix-light-p.png",
+    "mcp-matrix-chat-offscreen-light-390"
+   ],
+   [
+    "/tmp/audit/v/mcp-matrix-dark-p.png",
+    "mcp-matrix-chat-offscreen-dark-390"
+   ]
+  ],
+  "key": "VM-404",
+  "shots_done": true
+ },
+ {
+  "title": "Settings: every setting label in the grouped sections is a fake button (pointer, hover underline, 'where the value comes from' tooltip) that does nothing",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings"
+  ],
+  "description": "Screens: global Settings › General `/settings?section=general` and Project Settings › General `/projects/shop/settings` (25 labels on each), also Settings › Registry. All viewports and themes (UI audit VM-350; re-verified with `verify.mjs label-button`).\n\n**What is wrong**: each label, e.g. \"Model (dev runs)\", renders as `role=button` with `cursor: pointer`, `hover:underline`, `aria-expanded` and the title \"modes.dev.model — where the value comes from\". Clicking it does nothing: `aria-expanded` stays false and the page text does not change. On Registry the click only toggles a grey row highlight and no explain panel appears. Screen readers announce 25 buttons that do nothing.\n\n**Expected**: DESIGN.md §4 `ConfigTable` (provenance badge, Reset/Undo) and §5 Project · Settings (\"config table with provenance and overrides; explain panel\"). Either open the explain panel (`ExplainPanel`, `ui/ConfigEditor.tsx` ~:139, today used only by `ConfigSectionPanel`/All keys), or render the label as plain text with no button role, pointer or tooltip promise.\n\n**Likely cause**: `packages/web/src/pages/settings/SettingsGroups.tsx:257-258` (`selected={null}`, `onSelect={() => undefined}`); `pages/settings/RegistrySettings.tsx:118-119` (selects, no panel); `ui/SettingField.tsx:1367-1384` (renders the button whenever `onSelect` is set).\n\n**Acceptance**: e2e at 1280 and 390 (light and dark): clicking a setting label on General (global and project) and Registry opens the explain panel; or the label has no button role, pointer or tooltip.",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): a setting label either opens the explain panel or is plain text (no role=button, pointer or tooltip)"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/label-button-light-d.png",
+    "settings-label-fake-button-light-1280"
+   ],
+   [
+    "/tmp/audit/v/label-button-dark-p.png",
+    "settings-label-fake-button-dark-390"
+   ]
+  ],
+  "key": "VM-405",
+  "shots_done": true
+ },
+ {
+  "title": "Settings › All keys: nullable switches ('Approve from webpush/ntfy/telegram') show off while the effective value follows the general setting (on)",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M6",
+  "labels": [
+   "ui",
+   "settings",
+   "notifications"
+  ],
+  "description": "Screen: Settings › Advanced (All keys), Notifications group, e.g. `/settings?section=advanced&setting=notifications.allow_approvals_channels.webpush`. All viewports and themes (UI audit VM-350; re-verified with `verify.mjs nullable-switch`).\n\n**What is wrong**: \"Approve from webpush / ntfy / telegram\" (`notifications.allow_approvals_channels.*`, marked dangerous) show an **off** switch (`aria-checked=false`). Their stored value is `null`, which means \"follow the general setting\", and `notifications.allow_approvals` is on. Settings › Notifications shows the same three channels as \"Default (on)\". The meta `nullLabel` is ignored, and once the switch is touched there is no way back to null.\n\n**Expected**: DESIGN.md §4 `ConfigTable`: the effective value with provenance and Reset. A nullable switch shows the null state (\"follows the general setting (on)\") and offers Reset to null, like the other nullable controls; both pages agree.\n\n**Likely cause**: `packages/web/src/ui/SettingField.tsx` ~:1020-1028 (`on={value === true}` for a boolean-or-null value).\n\n**Acceptance**: unit test of the switch widget with `null` (shows the inherited state, Reset restores null); e2e at 1280 and 390 (light and dark): All keys and Notifications show the same state for the three channels.",
+  "acc": [
+   "unit test: a nullable switch with null shows the inherited state and Reset restores null",
+   "e2e at 1280 and 390 (light and dark): All keys and Settings › Notifications agree for allow_approvals_channels.*"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/nullable-switch-allkeys-light-d.png",
+    "allkeys-nullable-switch-off-light-1280"
+   ],
+   [
+    "/tmp/audit/v/nullable-switch-notifications-light-d.png",
+    "notifications-default-on-light-1280"
+   ],
+   [
+    "/tmp/audit/v/nullable-switch-allkeys-dark-p.png",
+    "allkeys-nullable-switch-off-dark-390"
+   ]
+  ],
+  "key": "VM-406",
+  "shots_done": true
+ },
+ {
+  "title": "Settings on phones: Save bar floats ~80 px above the tab bar, long token/secret names push Rename/Revoke off the card, danger-switch time is drawn over its key",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "ui",
+   "settings",
+   "phone"
+  ],
+  "description": "Screens: global Settings at 390 px, light and dark (UI audit VM-350; all three re-verified on tree cd9b4059 with `verify.mjs phone-settings phone-overflow`). Three layout bugs of the same Settings shell on phones:\n\n- [ ] **Save bar gap** (`/settings?section=general`, also Prompt builder and project Settings): with one unsaved change the sticky bar ends at y=712 while the tab bar starts at y=791. Page content shows through the 79 px gap, and at the end of the scroll the last card and the footer stay hidden under the bar. Cause: `packages/web/src/ui/ConfigEditor.tsx:200` `max-md:bottom-14` on top of the scroller's own `max-md:pb-[76px]` (`shell/Shell.tsx:151`); same pattern in `pages/prompts/PromptBuilder.tsx:264`. Expected: DESIGN.md §5 Project Settings \"sticky Save with change count\", directly above the tab bar, covering nothing at the end of the scroll.\n- [ ] **Long names overflow** (`/settings?section=tokens`, `?section=secrets`): with a 70-character token name the row is wider than the card. Rename ends at x=410 and Revoke at x=483 of a 390 px viewport, so the actions are reachable only by an unmarked sideways swipe. Same for a long secret name (Replace/✕ hidden). Desktop truncates correctly. Cause: `pages/settings/VaultSettings.tsx:589` and :147 (`truncate` + `max-md:max-w-none` → nowrap without a width limit). Expected: DESIGN.md §6 \"no horizontal page scroll; … touch targets ≥ 44 px\": the name wraps or truncates and the actions stay on the card.\n- [ ] **Danger zone with a switch on** (`/settings?section=security`): the red mono \"on · 59 min left\" is drawn over the mono key `controllers.allow_approvals` (both on one line, they overlap). Cause: `ui/DangerSwitches.tsx:92` (the key span neither wraps nor truncates) beside the `shrink-0` time span at :97. Expected: DESIGN.md \"Danger zone switches\": each row has title, key in mono, what it unlocks and the remaining time in red, all readable. On phones put the time on its own line.\n\n**Acceptance**: e2e at 1280 and 390 (light and dark): at 390 the Save bar sits directly above the tab bar and covers no content at the end of the scroll (General, Prompt builder); with a 70-character token and secret name every row action stays on the card; with a danger switch on, the time does not overlap the key. 1280 unchanged.",
+  "acc": [
+   "e2e at 1280 and 390 (light and dark): at 390 the Save bar touches the tab bar and hides nothing at the end of the scroll",
+   "with 70-character token/secret names every row action stays on the card at 390",
+   "with a danger switch on, the remaining time never overlaps the key at 390"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/phone-settings-savebar-light-p.png",
+    "savebar-gap-light-390"
+   ],
+   [
+    "/tmp/audit/v/phone-overflow-tokens-light-p.png",
+    "token-actions-off-card-light-390"
+   ],
+   [
+    "/tmp/audit/v/phone-overflow-danger-dark-p.png",
+    "danger-time-over-key-dark-390"
+   ]
+  ],
+  "key": "VM-407",
+  "shots_done": true
+ },
+ {
+  "title": "Add node › Manual: the join command uses the browser's origin (https://127.0.0.1:… behind an SSH tunnel) with no warning",
+  "type": "bug",
+  "priority": 2,
+  "milestone": "M7",
+  "labels": [
+   "ui",
+   "nodes"
+  ],
+  "description": "Screen: Nodes `/nodes` → Add node → Manual. 1280 and 390, light and dark (UI audit VM-350; re-verified with `verify.mjs addnode-origin` on a master opened at http://127.0.0.1:3113).\n\n**What is wrong**: the Manual command reads `VIBEM_MASTER_URL=https://127.0.0.1:3113 VIBEM_JOIN_TOKEN=…` with no note. A loopback master URL can never work on another machine. The Autonomous tab of the same dialog already picks the master's reachable address and warns that \"you reached the master over loopback\" (task VM-201).\n\n**Expected**: Manual uses the same master-picked address (`bootstrap_url`, `lineOrigin`) as Autonomous, or shows the same loopback warning (DESIGN.md §5 Add node; SPEC task VM-201).\n\n**Likely cause**: `packages/web/src/pages/provisions/AddNodeDialog.tsx` — the manual path uses `origin = window.location.origin` (:298) for `manualCommand(origin, …)` (:344), while the autonomous path uses `lineOrigin(created?.bootstrap_url, browserOrigin)` (~:165-167).\n\n**Acceptance**: unit test: `manualCommand` with a loopback browser origin uses the master-picked address; e2e at 1280 and 390 (light and dark) (opened over 127.0.0.1): Manual shows a non-loopback `VIBEM_MASTER_URL` or the loopback warning.",
+  "acc": [
+   "unit test: the manual command never uses a loopback origin when the master offers an address",
+   "e2e at 1280 and 390 (light and dark): Add node › Manual opened over 127.0.0.1 shows a reachable VIBEM_MASTER_URL or the loopback warning"
+  ],
+  "shots": [
+   [
+    "/tmp/audit/v/addnode-origin-light-d.png",
+    "add-node-manual-loopback-light-1280"
+   ],
+   [
+    "/tmp/audit/v/addnode-origin-dark-p.png",
+    "add-node-manual-loopback-dark-390"
+   ]
+  ],
+  "key": "VM-408",
+  "shots_done": true
+ }
+]
