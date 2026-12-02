@@ -208,6 +208,23 @@ describe('registry cleanup (task VM-317)', () => {
     expect(await svc.usage()).toMatchObject({ configured: false, reason: 'not_configured' });
   });
 
+  it('a slow measurement of the previous registry that ends after the switch never answers for the new one (VM-335)', async () => {
+    // The e2e flake: a page load under an unreachable registry (VM-291's 10.0.1.5) measured for up to 15 s and cached
+    // its "configured" result after the next test had switched to kind none, which then got no "No usable registry".
+    const svc = service();
+    let release!: () => void;
+    const slow = fake.repositories.bind(fake);
+    fake.repositories = (t, prefix) => new Promise((r) => (release = () => r(slow(t, prefix))));
+    const old = svc.usage();
+    await Promise.resolve();
+    db.repos.config.put({ registry: { kind: 'none' } } as never);
+    expect(await svc.usage()).toMatchObject({ configured: false, reason: 'not_configured' });
+    release();
+    expect((await old).configured).toBe(true);
+    // The late result is cached for its own setting only.
+    expect(await svc.usage()).toMatchObject({ configured: false, reason: 'not_configured' });
+  });
+
   it('a cleanup on the built-in registry ends with a garbage collection of its store (VM-292)', async () => {
     let collected = 0;
     const svc = new RegistryCleanup({
