@@ -203,6 +203,7 @@ import {
 import {
   Run,
   RunListQuery,
+  ProjectMemoryStats,
   RunStats,
   RunStatsQuery,
   RunControlAction,
@@ -1698,6 +1699,17 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: RunStatsQuery,
     response: RunStats,
+  },
+  getProjectMemoryStats: {
+    method: 'GET',
+    path: '/projects/:id/memory-stats',
+    summary:
+      "Peak memory of the project's last runs per mode (p50/p95/max) and a suggested memory request/limit (task VM-442)",
+    tags: ['runs'],
+    scopes: [O, C],
+    params: ProjectParams,
+    query: z.object({ last: z.coerce.number().int().min(1).max(500).default(50) }),
+    response: ProjectMemoryStats,
   },
   getRun: {
     method: 'GET',

@@ -21,6 +21,7 @@ import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { DeleteProjectCard } from './DeleteProject.js';
 import { FullAccessCard } from './FullAccessCard.js';
+import { MemoryStatsCard } from './MemoryStatsCard.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -208,6 +209,7 @@ function General({
           </Fact>
         </dl>
       </Card>
+      <MemoryStatsCard project={project} doc={doc} />
       {doc ? (
         <SettingsGroups
           rows={rows}
