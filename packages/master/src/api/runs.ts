@@ -205,7 +205,7 @@ export function registerRunRoutes(
       runs.input(runs.load(params.id), body.text, actorOf(principal), body.attachments ?? []),
     );
     // Delivery of messages to interactive sessions (task VM-172).
-    registerRoute(api, routes.listRunInputs, deps, ({ params }) => runs.inputs(runs.load(params.id)));
+    registerRoute(api, routes.getRunInputs, deps, ({ params }) => runs.inputs(runs.load(params.id)));
     registerRoute(api, routes.editRunInput, deps, ({ params, body, principal }) =>
       runs.editInput(
         runs.load(params.id),

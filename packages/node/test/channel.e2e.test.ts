@@ -579,7 +579,7 @@ describe('node join and channel (task 30)', () => {
       err: (l: string) => err.push(l),
     };
     expect(await nodeMain(['join', '--master', t.url, '--token', jt], io)).toBe(1);
-    expect(err[0]).toMatch(/cannot write the transcript spool/);
+    expect(err[0]).toMatch(/cannot write the node transcript spool .*blocker\/spool/);
     // The token is still good.
     const ok = await joinMaster({ master: t.url, joinToken: jt, name: 'after-spool-fix', hello: nodeHello() });
     expect(ok.node.name).toBe('after-spool-fix');

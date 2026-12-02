@@ -1948,7 +1948,7 @@ export const routes = defineRoutes({
     response: Run,
     bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
-  listRunInputs: {
+  getRunInputs: {
     method: 'GET',
     path: '/runs/:id/inputs',
     summary:

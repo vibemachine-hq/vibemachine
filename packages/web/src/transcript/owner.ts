@@ -54,7 +54,7 @@ export function useRunDelivery(runId: string, enabled = true) {
   });
   return useQuery({
     queryKey: deliveryKey(runId),
-    queryFn: () => api.ops.listRunInputs({ params: { id: runId } }) as Promise<RunInputList>,
+    queryFn: () => api.ops.getRunInputs({ params: { id: runId } }) as Promise<RunInputList>,
     enabled,
     refetchInterval: (q) => (q.state.data?.items.some((i) => i.state === 'queued') ? 4000 : false),
   });
