@@ -126,6 +126,7 @@ describe('controller settings coverage (task 147)', () => {
         'pruneNode',
         'pruneProject',
         'removeVolume',
+        'updateNode',
       ].sort(),
     );
     for (const r of destructive) {
