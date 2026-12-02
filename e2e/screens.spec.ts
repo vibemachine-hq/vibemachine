@@ -6452,3 +6452,221 @@ test('board: tasks waiting for the owner sit below a "Waiting for you" divider i
   await waiting.getByTestId('owner-wait-note').first().click();
   await expect(page).toHaveURL(new RegExp(`/inbox\\?item=${item(3)}`));
 });
+
+test('board: Start run on a task — drawer button, confirm with the preview, errors in place, card and list ⋮ (VM-499)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
+  const shop = projects.items.find((p) => p.slug === 'shop')!;
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, `/projects/${shop.id}/tasks?limit=1`);
+  const t0 = seeded.items[0]!;
+  const id = (n: number) => `01JSTARTTASK000000000000${String(n).padStart(2, '0')}`;
+  const runId = (n: number) => `01JSTARTRVN000000000000${String(n).padStart(3, '0')}`;
+  const task = (n: number, over: Record<string, unknown>) => ({
+    ...t0,
+    id: id(n),
+    key: `VM-${910 + n}`,
+    priority: 1,
+    labels: [],
+    depends_on: [],
+    parent_id: null,
+    milestone_id: null,
+    owner_review: false,
+    attempts: 0,
+    waiting_on: null,
+    handoff: null,
+    assumptions: [],
+    version: 1,
+    ...over,
+  });
+  const tasks = [
+    task(1, { status: 'ready', title: 'Імпорт показників лічильників: старт агента прямо з картки задачі' }),
+    task(2, { status: 'review', title: 'Cart badge shows the stale count after login' }),
+    task(3, { status: 'in_progress', title: 'Checkout: VAT per country (a run holds it)' }),
+    task(4, { status: 'done', title: 'Product schema' }),
+  ];
+  const now = new Date().toISOString();
+  const run = (n: number, taskN: number, mode = 'dev') => ({
+    id: runId(n),
+    project_id: shop.id,
+    mode,
+    status: 'running',
+    provider: 'claude',
+    model: 'claude-opus-5-5',
+    effort: 'high',
+    task_ids: [id(taskN)],
+    commits: [],
+    node_id: null,
+    lane_id: null,
+    created_at: now,
+    started_at: now,
+    ended_at: null,
+  });
+  const runs = [run(1, 3)];
+  const starts: unknown[] = [];
+  await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
+    r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
+  );
+  await page.route('**/api/v1/tasks/VM-91*', (r) => {
+    const key = new URL(r.request().url()).pathname.split('/').pop();
+    const t = tasks.find((x) => x.key === key);
+    return r.request().method() === 'GET' && t ? r.fulfill({ json: t }) : r.fallback();
+  });
+  await page.route('**/api/v1/runs?*', (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const q = decodeURIComponent(new URL(r.request().url()).search);
+    const taskFilter = /filter\[task_ids\]=([0-9A-Z]+)/.exec(q)?.[1];
+    if (!taskFilter && !q.includes(`project=${shop.id}`)) return r.fallback();
+    const items = taskFilter ? runs.filter((x) => x.task_ids.includes(taskFilter)) : runs;
+    return r.fulfill({ json: { items, next_cursor: null } });
+  });
+  // The preview: auto places on pi5-master in lane B; a chosen node is full (forceable 409).
+  await page.route(`**/api/v1/projects/${shop.id}/runs/preview`, (r) => {
+    const body = r.request().postDataJSON() as { task: string; node?: string };
+    if (body.node) {
+      return r.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'conflict',
+            message:
+              'no node can take the run: pi5-master: not enough allocatable resources (memory: 2048 MB requested by 2 runs + 4096 MB > 5120 MB)',
+            details: {
+              reason: 'no_placement',
+              forceable: true,
+              force_node: 'pi5-master',
+              overcommit: 'not enough allocatable resources (memory: 2048 MB requested by 2 runs + 4096 MB > 5120 MB)',
+            },
+          },
+        },
+      });
+    }
+    const review = body.task === 'VM-912';
+    return r.fulfill({
+      json: {
+        mode: review ? 'test' : 'dev',
+        mode_reason: review ? 'task in review' : 'task',
+        provider: 'claude',
+        model: review ? 'claude-sonnet-5-5' : 'claude-opus-5-5',
+        effort: review ? 'low' : 'high',
+        model_reason: review ? 'mode profile' : 'lane B model',
+        node: { id: '01JN0DE0000000000000000001', name: 'pi5-master' },
+        lane: review ? null : { id: '01JLANE0000000000000000001', key: 'B', name: 'Nodes and resources' },
+        runtime: 'docker',
+        overcommit: null,
+        placement: ['pi5-master: chosen'],
+      },
+    });
+  });
+  await page.route(`**/api/v1/projects/${shop.id}/runs`, (r) => {
+    if (r.request().method() !== 'POST') return r.fallback();
+    const body = r.request().postDataJSON() as { task: string };
+    starts.push(body);
+    const n = tasks.find((t) => t.key === body.task)!;
+    const created = {
+      ...run(10 + starts.length, Number(n.key.slice(3)) - 910, n.status === 'review' ? 'test' : 'dev'),
+      status: 'queued',
+    };
+    runs.unshift(created);
+    return r.fulfill({ status: 201, json: created });
+  });
+
+  const drawer = page.locator('[aria-label="Task details"]');
+  const dialog = page.getByRole('dialog', { name: /Start a run on/ });
+  const openDialog = async () => {
+    await page.goto(`${base()}/projects/shop/board?task=VM-911`);
+    await expect(drawer.getByRole('button', { name: 'Start run…' })).toBeVisible();
+    await drawer.getByRole('button', { name: 'Start run…' }).click();
+    await expect(dialog.getByTestId('start-run-mode')).toContainText('task');
+  };
+  // Drawer of a ready task: Start run…
+  await openDialog();
+  await expect(dialog.getByTestId('start-run-mode')).toContainText('dev');
+  await expect(dialog.getByTestId('start-run-model')).toContainText('claude · claude-opus-5-5 · high');
+  await expect(dialog.getByTestId('start-run-model')).toContainText('lane B model');
+  await expect(dialog.getByLabel('Node')).toHaveValue('');
+  await expect(dialog.getByLabel('Node').locator('option').first()).toHaveText('Auto (pi5-master)');
+  await expect(dialog.getByTestId('start-run-lane')).toContainText('Nodes and resources');
+  await check(page, w, info, 'start-run-dialog');
+  // Dark theme.
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await openDialog();
+  await check(page, w, info, 'start-run-dialog-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  await openDialog();
+  // A chosen node that is full: the refusal in place, Start anyway for the owner, Start run disabled.
+  await dialog.getByLabel('Node').selectOption({ label: 'pi5-master' });
+  await expect(dialog.getByRole('alert')).toContainText('not enough allocatable resources');
+  await expect(dialog.getByTestId('start-anyway')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Start run', exact: true })).toBeDisabled();
+  await check(page, w, info, 'start-run-dialog-refused');
+  // Back to auto, Start run: POST {task}, the dialog closes, the note links the run, the drawer shows the run on it.
+  await dialog.getByLabel('Node').selectOption('');
+  await expect(dialog.getByTestId('start-run-lane')).toContainText('Nodes and resources');
+  await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(starts).toEqual([{ task: 'VM-911' }]);
+  const started = drawer.getByRole('status').filter({ hasText: 'Dev run started.' });
+  await expect(started).toBeVisible();
+  await expect(started.getByRole('link', { name: 'Open the run' })).toHaveAttribute(
+    'href',
+    `/projects/shop/runs/${runId(11)}`,
+  );
+  await expect(drawer.getByRole('link', { name: /Run on it/ })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Start run…' })).toHaveCount(0);
+  await check(page, w, info, 'start-run-started');
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  await expect(drawer.getByRole('link', { name: /Run on it/ })).toBeVisible();
+  await check(page, w, info, 'start-run-held-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  // A done task offers nothing.
+  await page.goto(`${base()}/projects/shop/board?task=VM-914`);
+  await expect(drawer.getByText('Product schema')).toBeVisible();
+  await expect(drawer.getByTestId('task-start-run')).toHaveCount(0);
+
+  // Kanban card ⋮: Start run… on the review task (a test run), the run link on a held one, nothing on a done one.
+  await page.goto(`${base()}/projects/shop/board`);
+  if (phone) await page.getByRole('tab', { name: /Review/ }).click();
+  await page.getByRole('button', { name: 'Move VM-912 to…' }).click();
+  const menu = page.getByRole('menu', { name: 'VM-912 actions' });
+  await expect(menu.getByRole('menuitem', { name: 'Start run…' })).toBeVisible();
+  await check(page, w, info, 'start-run-card-menu');
+  await menu.getByRole('menuitem', { name: 'Start run…' }).click();
+  await expect(dialog.getByTestId('start-run-mode')).toContainText('task in review');
+  await expect(dialog.getByTestId('start-run-lane')).toContainText('none (test run)');
+  await check(page, w, info, 'start-run-card-dialog');
+  await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect(starts).toEqual([{ task: 'VM-911' }, { task: 'VM-912' }]);
+  await expect(page.getByRole('status').filter({ hasText: 'Test run started.' })).toBeVisible();
+  if (phone) await page.getByRole('tab', { name: /In progress/ }).click();
+  await page.getByRole('button', { name: 'Move VM-913 to…' }).click();
+  await expect(
+    page.getByRole('menu', { name: 'VM-913 actions' }).getByRole('menuitem', { name: 'Open the dev run' }),
+  ).toHaveAttribute('href', `/projects/shop/runs/${runId(1)}`);
+  await page.keyboard.press('Escape');
+  if (phone) await page.getByRole('tab', { name: /Done/ }).click();
+  await page.getByRole('button', { name: 'Move VM-914 to…' }).click();
+  await expect(page.getByRole('menu', { name: 'VM-914 actions' }).getByText('Run', { exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // List rows: a ⋮ where there is a run to start or to open, none on a done task.
+  await page.goto(`${base()}/projects/shop/board?view=list`);
+  await expect(page.getByRole('button', { name: 'Actions for VM-911' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Actions for VM-/ })).toHaveCount(3);
+  await expect(page.getByRole('button', { name: 'Actions for VM-914' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Actions for VM-911' }).click();
+  await expect(
+    page.getByRole('menu', { name: 'VM-911 actions' }).getByRole('menuitem', { name: 'Open the dev run' }),
+  ).toBeVisible();
+  await check(page, w, info, 'start-run-list-menu');
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  await page.getByRole('button', { name: 'Actions for VM-911' }).click();
+  await check(page, w, info, 'start-run-list-menu-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});

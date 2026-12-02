@@ -27,6 +27,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -1177,6 +1178,15 @@ function MoveMenu({
       window.removeEventListener('scroll', close, true);
       window.removeEventListener('resize', close);
     };
+  }, [at]);
+  // Measured once shown: a menu that would run under the screen's bottom (the phone tab bar) opens upwards.
+  useLayoutEffect(() => {
+    if (!at || at.up) return;
+    const m = menu.current?.getBoundingClientRect();
+    const b = button.current?.getBoundingClientRect();
+    if (!m || !b) return;
+    const floor = window.innerHeight - (window.matchMedia?.(PHONE_QUERY).matches ? 72 : 8);
+    if (m.bottom > floor && b.top - m.height > 8) setAt({ top: b.top - 4, right: at.right, up: true });
   }, [at]);
   const open = () => {
     const r = button.current?.getBoundingClientRect();
