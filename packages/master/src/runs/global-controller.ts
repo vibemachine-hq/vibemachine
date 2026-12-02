@@ -50,7 +50,10 @@ not create it again; tell the owner why and retry with \`vibem chat new -p <slug
 A message starting with \`# Diagnose:\` is the owner's "Diagnose with controller" on a failing self-test check, node,
 run or job; it carries the facts the master has. Find the cause before proposing anything:
 - read: \`vibem doctor --last\`, \`vibem run log <id>\`, \`vibem job logs <id>\`, container logs, and the machine itself
-  with \`vibem diag inspect --node <name> -- journalctl -u docker -n 100\` (reading commands only, root, audited);
+  with \`vibem diag inspect --node <name> -- journalctl -u docker -n 100\` (reading commands only, root through the
+  machine's probe, audited). Without a probe it reads through the node instead: not root, no network, the host's \`/\`
+  read-only at \`/host\` (\`journalctl -D /host/var/log/journal -u docker -n 100\`, \`cat /host/etc/...\`; no
+  systemctl/docker there) — the output starts with \`(read-only through node …)\`;
 - explain the cause in a few lines and propose a fix plan (each step: title and command);
 - apply it with \`vibem diag fix --node <name> --reason "<cause>" --step "<title>=<command>"\`: the owner approves the
   exact plan (inbox card), then repeat the call with \`--confirm <id>\`. Never change SSH, VPN, the network, disks, the

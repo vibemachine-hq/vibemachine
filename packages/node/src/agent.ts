@@ -62,6 +62,8 @@ import type {
   NodeSessionsPruneMessage,
   NodeSessionsPruneResult,
   NodeRemoveResult,
+  ProbeCommand,
+  ProbeExecResult,
   NodeSelfUpdateMessage,
   NodeSelfUpdateResult,
   RunMonitorSnapshot,
@@ -190,6 +192,11 @@ export interface NodeAgentOptions {
    * it — never the master's in-process node.
    */
   removeSelf?: (input: { wipe: boolean }) => Promise<NodeRemoveResult>;
+  /**
+   * `host.inspect` (protocol 34, task VM-136): one read-only diagnostic command on this machine (a throwaway container,
+   * host `/` read-only at `/host`, non-root, no capabilities, no network).
+   */
+  inspectHost?: (input: { command: ProbeCommand; timeout_s: number }) => Promise<ProbeExecResult>;
   /**
    * `node.self_update` (protocol 33, task VM-439): pulls the image and starts the helper that swaps the node container;
    * resolves before the swap. Only the `vibem-node` daemon sets it.
@@ -716,6 +723,12 @@ export class NodeAgent {
       const purge = this.opts.purgeProject;
       const input = { project_id: msg.project_id, slug: msg.slug };
       void this.command(ws, msg.request_id, purge && (() => purge(input)), 'this node cannot purge projects');
+      return;
+    }
+    if (msg.type === 'host.inspect') {
+      const inspect = this.opts.inspectHost;
+      const input = { command: msg.command, timeout_s: msg.timeout_s };
+      void this.command(ws, msg.request_id, inspect && (() => inspect(input)), 'this node cannot inspect its host');
       return;
     }
     if (msg.type === 'node.remove') {

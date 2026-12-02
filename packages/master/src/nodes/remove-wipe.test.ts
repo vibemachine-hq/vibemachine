@@ -72,7 +72,7 @@ async function connect(proto: number, name = 'pi') {
 
 describe('NodeService.remove with a wipe (task VM-275)', () => {
   it('asks the node first, then removes it; without a wipe the node is not asked', async () => {
-    expect(NODE_REMOVE_PROTOCOL).toBe(PROTOCOL_VERSION);
+    expect(NODE_REMOVE_PROTOCOL).toBe(33);
     const { node, sock } = await connect(PROTOCOL_VERSION);
     const res = await svc.remove(node.id, 'owner', { wipe: true });
     expect(res).toMatchObject({ removed: true, wiped: true, wipe: { container: 'vibem-node', data_dir: '/d' } });
@@ -88,12 +88,15 @@ describe('NodeService.remove with a wipe (task VM-275)', () => {
   });
 
   it('an older node or a node without a plan keeps its data, with a note; a refusal says why', async () => {
-    const old = await connect(PROTOCOL_VERSION - 1, 'old');
-    expect(await svc.remove(old.node.id, 'owner', { wipe: true })).toMatchObject({
-      wiped: false,
-      notes: [`old speaks protocol ${PROTOCOL_VERSION - 1} and cannot wipe itself: its data stays on the machine`],
-    });
-    expect(old.sock.sent.some((m) => m.type === 'node.remove')).toBe(false);
+    // A node older than node.remove exists only while the master still accepts its protocol (N-1).
+    if ((NODE_REMOVE_PROTOCOL as number) === PROTOCOL_VERSION) {
+      const old = await connect(PROTOCOL_VERSION - 1, 'old');
+      expect(await svc.remove(old.node.id, 'owner', { wipe: true })).toMatchObject({
+        wiped: false,
+        notes: [`old speaks protocol ${PROTOCOL_VERSION - 1} and cannot wipe itself: its data stays on the machine`],
+      });
+      expect(old.sock.sent.some((m) => m.type === 'node.remove')).toBe(false);
+    }
     const odd = await connect(PROTOCOL_VERSION, 'odd');
     odd.sock.answer = { ok: true, result: { nope: 1 } };
     expect((await svc.remove(odd.node.id, 'owner', { wipe: true })).notes).toEqual([
@@ -167,7 +170,10 @@ describe('NodeService.selfUpdate (task VM-439)', () => {
     });
     sock.update = { ok: true, result: { odd: 1 } };
     await expect(svc.selfUpdate(node.id, input)).rejects.toThrow(/invalid self-update result/);
-    const old = await connect(PROTOCOL_VERSION - 1, 'old');
-    await expect(svc.selfUpdate(old.node.id, input)).rejects.toMatchObject({ details: { reason: 'node_outdated' } });
+    // Older nodes (protocol < 33) exist only while the master still accepts them (N-1).
+    if ((NODE_REMOVE_PROTOCOL as number) === PROTOCOL_VERSION) {
+      const old = await connect(PROTOCOL_VERSION - 1, 'old');
+      await expect(svc.selfUpdate(old.node.id, input)).rejects.toMatchObject({ details: { reason: 'node_outdated' } });
+    }
   });
 });

@@ -68,7 +68,9 @@ const PROBE: Probe = {
   last_seen_at: null,
 };
 
-function setup(opts: { probe?: Probe | null; exec?: (c: ProbeCommand) => ProbeExecResult } = {}) {
+function setup(
+  opts: { probe?: Probe | null; exec?: (c: ProbeCommand) => ProbeExecResult; nodeInspect?: boolean } = {},
+) {
   let state: DoctorState = {
     report: report([check({}), check({ id: 'node.clock', status: 'warn', detail: 'clock 6 s ahead' })]),
     running: false,
@@ -76,6 +78,7 @@ function setup(opts: { probe?: Probe | null; exec?: (c: ProbeCommand) => ProbeEx
   const said: { text: string; actor: string }[] = [];
   const sessions: string[] = [];
   const ran: string[] = [];
+  const viaNode: { node: string; command: string; timeout: number; actor: string }[] = [];
   const probes: DiagnosticsProbes = {
     list: () => (opts.probe === null ? [] : [opts.probe ?? PROBE]),
     openSession: (_p, s) => void sessions.push(`open ${s}`),
@@ -140,12 +143,25 @@ function setup(opts: { probe?: Probe | null; exec?: (c: ProbeCommand) => ProbeEx
     events: { list: (f) => events.filter((e) => !f.run_id || e.run_id === f.run_id) },
     runLog: () => 'start: placed on gpu-box\nfailed: container exited 137',
     probes,
+    ...(opts.nodeInspect
+      ? {
+          nodeInspect: (nodeId: string, c: ProbeCommand, timeoutS: number, actor: string) => {
+            viaNode.push({
+              node: nodeId,
+              command: 'argv' in c ? c.argv.join(' ') : c.script,
+              timeout: timeoutS,
+              actor,
+            });
+            return Promise.resolve({ node_id: nodeId, node_name: NODE.name, result: ok('Dec 02 docker[1]: up') });
+          },
+        }
+      : {}),
     say: (text, actor) => {
       said.push({ text, actor });
       return Promise.resolve({ id: '01JCTL00000000000000000000' } as Run);
     },
   });
-  return { svc, said, sessions, ran };
+  return { svc, said, sessions, ran, viaNode };
 }
 
 describe('DiagnosticsService (task VM-30)', () => {
@@ -250,6 +266,62 @@ describe('DiagnosticsService (task VM-30)', () => {
       const r = await svc.inspect({ node: 'gpu-box', command: { script } }, 'controller:global');
       expect(r.result.ok, script).toBe(true);
     }
+  });
+
+  it('without a probe, inspect reads the machine through the node (task VM-136); fixes still need a probe', async () => {
+    const { svc, viaNode, ran, sessions } = setup({ probe: null, nodeInspect: true });
+    const r = await svc.inspect(
+      { node: 'gpu-box', command: { argv: ['journalctl', '-D', '/host/var/log/journal', '-n', '50'] }, timeout_s: 30 },
+      'controller:global',
+    );
+    expect(r).toMatchObject({ via: 'node', probe_id: null, node_id: NODE.id, node_name: 'gpu-box' });
+    expect(r.result.stdout).toContain('docker[1]: up');
+    expect(viaNode).toEqual([
+      { node: NODE.id, command: 'journalctl -D /host/var/log/journal -n 50', timeout: 30, actor: 'controller:global' },
+    ]);
+    expect(ran).toEqual([]);
+    expect(sessions).toEqual([]);
+    // The guard applies the same way: a changing command is refused before the node is asked.
+    await expect(
+      svc.inspect({ node: 'gpu-box', command: { script: 'rm -rf /host/var/lib/docker' } }, 'controller:global'),
+    ).rejects.toThrow(/only reading commands/);
+    expect(viaNode).toHaveLength(1);
+    // Asking for the probe explicitly, or a fix, still answers no_probe — with the way to read named.
+    await expect(
+      svc.inspect({ node: 'gpu-box', via: 'probe', command: { script: 'uptime' } }, 'controller:global'),
+    ).rejects.toMatchObject({ statusCode: 409, details: { reason: 'no_probe' } });
+    await expect(
+      svc.fix(
+        {
+          node: 'gpu-box',
+          reason: 'r',
+          steps: [{ title: 't', command: { argv: ['systemctl', 'restart', 'docker'] } }],
+        },
+        'owner',
+      ),
+    ).rejects.toThrow(/root commands and fixes need one.*read-only via the node/);
+    // The brief tells the controller how to read the machine without a probe.
+    expect(svc.brief({ kind: 'node', id: 'gpu-box' })).toMatch(
+      /No probe on the machine: `vibem diag inspect --node gpu-box`.*\/host/,
+    );
+  });
+
+  it('with a probe, auto goes through the probe as root; via node forces the node', async () => {
+    const { svc, viaNode, ran } = setup({ nodeInspect: true });
+    const p = await svc.inspect({ node: 'gpu-box', command: { script: 'uptime' } }, 'owner');
+    expect(p).toMatchObject({ via: 'probe', probe_id: PROBE.id, node_id: null });
+    expect(ran).toEqual(['uptime']);
+    const n = await svc.inspect({ node: 'gpu-box', via: 'node', command: { script: 'uptime' } }, 'owner');
+    expect(n).toMatchObject({ via: 'node', node_name: 'gpu-box' });
+    expect(viaNode).toHaveLength(1);
+    // Without node inspection (and no probe) the old answer stays.
+    const bare = setup({ probe: null }).svc;
+    await expect(bare.inspect({ node: 'gpu-box', command: { script: 'uptime' } }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    await expect(
+      bare.inspect({ node: 'gpu-box', via: 'node', command: { script: 'uptime' } }, 'owner'),
+    ).rejects.toMatchObject({ statusCode: 503 });
   });
 
   it('fixSummary lists failures with their error', () => {

@@ -233,7 +233,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
   runs never work one task.
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
-  cordoned, UI offers "update node".
+  cordoned (`cordon_reason: protocol_mismatch`), UI offers "update node"; its next compatible hello uncordons it
+  (event "node <name> is back: protocol N", task VM-450).
 - **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an
   existing node re-registers that node (new node token, old ones revoked, settings kept). The node sends `hello`
   first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
@@ -513,9 +514,20 @@ transcript_ref, session_ref (provider session id, for resume), context_tokens / 
 ```
 
 ### 4.7 Node
-`id, name, arch, status (ready|cordoned|draining|unreachable), labels {}, taints [], capacity {max_runs,
+`id, name, arch, status (ready|cordoned|draining|unreachable), cordon_reason, labels {}, taints [], capacity {max_runs,
 min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
+*Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
+master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
+cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_plan` and `image_update` (the manual node update, VM-448) (lifted by that update only);
+null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
+Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
+next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
+*Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
+derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
+disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix
+(Uncordon). The Nodes list shows the first under the state pill, the node page a Problems card, `vibem node ls` the
+first and `vibem node show` all of them. The node's own log (VM-470) is separate.
 *Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
 "Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. By default
 the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
@@ -3185,6 +3197,18 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   \`vibem diagnose\`, \`vibem diag inspect|fix\`. New check \`node.runtime\` (Docker down per heartbeat \`docker_ok\`).
   \`vibem-master doctor --fix\` makes the data dir private again (go-rwx), lists the remaining problems with their hints
   and re-runs the checks.
+  *Joined nodes without a probe (task VM-136, owner decision 2026-12-02):* task 511 removes the probe once a machine
+  became a node, so \`POST /diagnostics/inspect\` reads such a machine **through its node** instead (\`via: auto\`, the
+  default: the probe when the machine has a connected one, else the node; \`via: probe|node\` forces one). The node runs
+  the command in a throwaway container of its run image (protocol 34 \`host.inspect\`): the host's \`/\` read-only at
+  \`/host\`, user \`nobody\` plus group \`adm\` (gid 4: the journal and \`/var/log\` on Debian-family hosts), no
+  capabilities, no new privileges, no network, read-only root filesystem with a 16 MB \`/tmp\`, 128 MB, 64 pids, the
+  request's time limit, output cut at 256 KiB per stream; the container is removed afterwards. It can read logs and
+  configuration (\`journalctl -D /host/var/log/journal\`, \`cat /host/etc/fstab\`) but not root-only files, and
+  \`systemctl\`/\`docker\` do not work there. The same inspection guard applies (reading commands only), every call is
+  audited as \`node.inspect\`, and only the owner and the global controller may call it. Fixes still need root: a
+  probe (the bootstrap line) — the owner-approved node exec (task VM-347) will be the other way. An offline node
+  without a probe answers 409 \`no_probe\`.
 
 - **Health items** (task VM-125, part A): inbox type `health` ("System health"), raised and resolved by code — never by
   an LLM — through one helper (`packages/master/src/inbox/health.ts`): one open item per `dedup_key` (the episode,

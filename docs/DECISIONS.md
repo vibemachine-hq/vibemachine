@@ -2010,3 +2010,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   job (master jobs run one at a time, so waiting on a separate `node.image_build` job would deadlock); the job result
   records them and later updates count them as present. Nodes of protocols before this change have no offer
   handler: the Steam Deck is updated by hand once more.
+
+- **2026-12-02 — Diagnostics read joined nodes through the node, read-only (task VM-136, owner answer 2026-12-02,
+  option a).** A machine that became a node has no probe any more (task 511), so `vibem diag inspect --node` reads it
+  through the node: one command in a throwaway container of the node's run image with the host's `/` read-only at
+  `/host`, non-root, no capabilities, no network (protocol 34 `host.inspect`, audited `node.inspect`, owner and
+  global controller only). Root commands and fixes on nodes come through the owner-approved node exec (task VM-347),
+  not through this path. Choices the answer left open: the container user is `nobody` plus group `adm` (gid 4) so the
+  journal and `/var/log` are readable on Debian-family hosts; the run image gains `systemd` (for `journalctl` only,
+  ~15 MB); `via: auto` prefers a connected probe (root) and falls back to the node; the inspection guard (reading
+  commands only) applies to both ways.
+
+- **2026-12-02 — Cordon reasons; the master lifts only its own protocol cordon (task VM-450, owner report
+  2026-12-02).** A node cordoned for a protocol mismatch stayed cordoned after its update. Nodes now store
+  `cordon_reason` (`protocol_mismatch | owner | drain | auto_update | update_plan`): a compatible hello lifts only
+  `protocol_mismatch`, updates lift only their own, the owner's cordon stays until `POST /nodes/:id/uncordon`
+  (owner and global controller; `vibem node uncordon`, Uncordon button) — which lifts any. Choices left open: existing
+  cordons are migrated to `protocol_mismatch` (before this the master only cordoned for mismatches and updates, and
+  updates lift their own), so the cordoned Steam Deck comes back by itself on its next compatible hello; `POST
+  /nodes/:id/cordon` ships too (an owner cordon is needed to test that it survives); drain stays with VM-5.

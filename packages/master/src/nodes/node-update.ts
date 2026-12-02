@@ -321,7 +321,6 @@ export class NodeUpdates {
     const devicesBefore = this.devices(node.id);
     // A node without Docker before the update (e.g. a host-runtime node) is not expected to have it afterwards.
     const dockerBefore = node.last_heartbeat?.docker_ok !== false;
-    const statusBefore = node.status;
     try {
       const arch = normalArch(mismatch && !live ? mismatch.arch : node.arch);
       const refs = this.deps.refs(arch);
@@ -419,7 +418,10 @@ export class NodeUpdates {
       }
       if (swapped) await this.confirm(ctx, node);
       const now = repos.nodes.get(node.id);
-      if (now?.status === 'cordoned') repos.nodes.update(node.id, { status: 'ready' });
+      // Only the update's own cordon lifts (task VM-450): the owner's or a protocol cordon stays.
+      if (now?.status === 'cordoned' && now.cordon_reason === 'image_update') {
+        repos.nodes.update(node.id, { status: 'ready' });
+      }
       this.report(node, result, null);
       ctx.progress(100, 'updated');
       return result;
@@ -427,7 +429,7 @@ export class NodeUpdates {
       const why = errText(err);
       // Back to ready when only the update cordoned it; a protocol-mismatch node stays cordoned.
       const now = repos.nodes.get(node.id);
-      if (statusBefore === 'ready' && now?.status === 'cordoned' && nodes.protocolOf(node.id) !== null) {
+      if (now?.status === 'cordoned' && now.cordon_reason === 'image_update' && nodes.protocolOf(node.id) !== null) {
         repos.nodes.update(node.id, { status: 'ready' });
       }
       if (!ctx.signal.aborted) this.report(node, result, why);
@@ -529,7 +531,7 @@ export class NodeUpdates {
   private async drain(ctx: JobContext, node: Node, force: boolean): Promise<void> {
     const { repos } = this.deps;
     const current = repos.nodes.get(node.id);
-    if (current?.status === 'ready') repos.nodes.update(node.id, { status: 'cordoned' });
+    if (current?.status === 'ready') repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'image_update' });
     const active = () => ACTIVE.flatMap((status) => repos.runs.list({ node_id: node.id, status }));
     if (force) {
       const n = active().length;

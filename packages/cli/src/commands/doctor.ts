@@ -92,9 +92,16 @@ export function commandOf(words: string[]): { script: string } | { argv: string[
 const DIAGNOSE_KINDS: readonly DiagnoseRequest['kind'][] = ['check', 'node', 'run', 'job'];
 
 const target = {
-  node: { type: 'string', value: '<name>', description: 'the node whose machine to use (through its probe)' },
+  node: {
+    type: 'string',
+    value: '<name>',
+    description: 'the node whose machine to use (through its probe; inspect without one: read-only through the node)',
+  },
   probe: { type: 'string', value: '<id|name>', description: 'a probe directly (a machine without a node)' },
 } as const;
+
+/** `--via` of `diag inspect` (`DIAGNOSTICS_VIA`; the CLI bundle keeps zod schemas out). */
+const VIA = ['auto', 'probe', 'node'] as const;
 
 function targetOf(ctx: Context): { node?: string; probe?: string } {
   const node = ctx.str('node');
@@ -138,22 +145,37 @@ doctorCommands.push(
   {
     path: ['diag', 'inspect'],
     summary:
-      "run a reading command as root on a node's machine through its probe: vibem diag inspect --node pi -- journalctl -u docker -n 100",
+      "run a reading command on a node's machine — as root through its probe, else read-only through the node with the host's / at /host: vibem diag inspect --node pi -- journalctl -u docker -n 100",
     args: [{ name: 'command', required: true, rest: true }],
     options: {
       ...target,
       timeout: { type: 'string', value: '<s>', description: 'seconds (default 60, max 300)' },
+      via: {
+        type: 'string',
+        value: '<auto|probe|node>',
+        description: 'probe = as root (needs one), node = read-only through the node (default auto: the probe if any)',
+      },
     },
     async run(ctx) {
       const timeout = ctx.int('timeout', { min: 1, max: 300 });
+      const via = ctx.str('via');
+      if (via && !(VIA as readonly string[]).includes(via)) {
+        throw new UsageError(`--via must be one of ${VIA.join(', ')}`);
+      }
       const res: DiagnosticsInspectResult = await ctx.call('inspectMachine', {
         body: {
           ...targetOf(ctx),
           command: commandOf(ctx.args.command as string[]),
           ...(timeout ? { timeout_s: timeout } : {}),
+          ...(via ? { via } : {}),
         },
       });
-      ctx.print(res, () => execLines(res.result));
+      ctx.print(res, () => [
+        ...(res.via === 'node'
+          ? [`(read-only through node ${res.node_name}: not root, the host's / is at /host, no network)`]
+          : []),
+        ...execLines(res.result),
+      ]);
       return res.result.ok ? 0 : 1;
     },
   },

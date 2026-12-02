@@ -170,19 +170,48 @@ describe('openDatabase', () => {
     expect(at).toBeGreaterThan(0);
     writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
     const path = join(dir, 'vibemachine.db');
-    // 0075 changes data only, so the old database has today's tables: rows come from the repository.
+    // Rows of that time, in plain SQL (later migrations add columns the repository writes).
     const old = createMasterDatabase({ path, migrationsDir: migrations });
     const ids: string[] = [];
     for (const arch of ['x64', 'arm64', 'aarch64', 'amd64', 'X86_64']) {
-      const node = old.repos.nodes.create({ name: `node-${ids.length}`, arch });
-      old.sqlite.prepare('UPDATE nodes SET arch = ? WHERE id = ?').run(arch, node.id);
-      ids.push(node.id);
+      const id = `01NODE${String(ids.length).padStart(20, '0')}`;
+      insertOldNode(old, id, `node-${ids.length}`, arch, 'ready');
+      ids.push(id);
     }
     old.close();
     writeFileSync(journalPath, JSON.stringify(journal));
     const fresh = createMasterDatabase({ path, migrationsDir: migrations });
     try {
       expect(ids.map((id) => fresh.repos.nodes.get(id)?.arch)).toEqual(['amd64', 'arm64', 'arm64', 'amd64', 'amd64']);
+    } finally {
+      fresh.close();
+    }
+  });
+
+  it('migration 0077 marks existing cordons as protocol mismatches (task VM-450)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0077_node_cordon_reason');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = createMasterDatabase({ path, migrationsDir: migrations });
+    insertOldNode(old, '01NODE00000000000000000001', 'deck', 'amd64', 'cordoned');
+    insertOldNode(old, '01NODE00000000000000000002', 'pi', 'arm64', 'ready');
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      expect(fresh.repos.nodes.get('01NODE00000000000000000001')).toMatchObject({
+        status: 'cordoned',
+        cordon_reason: 'protocol_mismatch',
+      });
+      expect(fresh.repos.nodes.get('01NODE00000000000000000002')).toMatchObject({
+        status: 'ready',
+        cordon_reason: null,
+      });
     } finally {
       fresh.close();
     }
@@ -287,3 +316,19 @@ describe('openDatabase', () => {
     }
   });
 });
+
+/** A node row as older schemas had it (only the columns every version since 0075 has). */
+function insertOldNode(
+  db: { sqlite: { prepare(sql: string): { run(...args: unknown[]): unknown } } },
+  id: string,
+  name: string,
+  arch: string,
+  status: string,
+): void {
+  db.sqlite
+    .prepare(
+      `INSERT INTO nodes (id, name, arch, status, labels, taints, capacity, work_windows, version)
+       VALUES (?, ?, ?, ?, '{}', '[]', '{"max_runs":2,"min_free_ram_mb":512,"max_temp_c":80}', '[]', 1)`,
+    )
+    .run(id, name, arch, status);
+}

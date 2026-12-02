@@ -72,7 +72,11 @@ describe('vibem diagnose / diag (task VM-30)', () => {
     expect((await vibem(['diag', 'inspect', '--', 'id'])).code).toBe(2);
     const inspect = await vibem(['diag', 'inspect', '--node', node.name, '--', 'journalctl', '-u', 'docker']);
     expect(inspect.code).not.toBe(0);
-    expect(inspect.err.join('\n')).toMatch(/no connected probe on pi-diag's machine/);
+    // An offline node without a probe: nothing reaches the machine (a connected one is read through the node, VM-136).
+    expect(inspect.err.join('\n')).toMatch(/pi-diag is not connected and its machine has no connected probe/);
+    expect((await vibem(['diag', 'inspect', '--node', node.name, '--via', 'ssh', '--', 'id'])).code).toBe(2);
+    const forced = await vibem(['diag', 'inspect', '--node', node.name, '--via', 'probe', '--', 'id']);
+    expect(forced.err.join('\n')).toMatch(/no connected probe on pi-diag's machine.*read-only via the node/);
     const change = await vibem(['diag', 'inspect', '--node', node.name, '--', 'systemctl restart docker']);
     expect(change.err.join('\n')).toMatch(/only reading commands run without approval/);
 

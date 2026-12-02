@@ -119,8 +119,13 @@ export function nodeRepository({ db, newId }: RepoContext) {
       return rows.map((row) => toNode(row, byNode.get(row.id) ?? []));
     },
 
+    /** A status other than `cordoned` clears `cordon_reason` (task VM-450). */
     update(id: string, patch: NodeUpdate): Node | undefined {
-      const values = defined(patch);
+      const values = defined(
+        patch.status && patch.status !== 'cordoned' && patch.cordon_reason === undefined
+          ? { ...patch, cordon_reason: null }
+          : patch,
+      );
       if (!hasKeys(values)) return this.get(id);
       const row = db
         .update(nodes)

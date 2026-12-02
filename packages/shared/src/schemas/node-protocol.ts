@@ -29,6 +29,7 @@ import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from '.
 import { RunSkill } from './skill.js';
 import { TerminalKind } from './terminal.js';
 import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
+import { ProbeCommand } from './probe.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -485,6 +486,22 @@ export const NodeSelfUpdateResult = z.object({
   helper: z.string(),
 });
 export type NodeSelfUpdateResult = z.infer<typeof NodeSelfUpdateResult>;
+
+/** Longest read-only host inspection (`host.inspect`, as `POST /diagnostics/inspect`). */
+export const HOST_INSPECT_MAX_S = 300;
+
+/**
+ * Master → node (protocol 34, task VM-136): one read-only command on the node's machine for diagnostics, when the
+ * machine has no provisioning probe. The node runs it in a throwaway container of its run image with the host's `/`
+ * read-only at `/host` (non-root, no capabilities, no network) and answers `command.result` with a `ProbeExecResult`.
+ */
+export const NodeHostInspectMessage = z.object({
+  type: z.literal('host.inspect'),
+  request_id: z.string().min(1).max(64),
+  command: ProbeCommand,
+  timeout_s: z.int().min(1).max(HOST_INSPECT_MAX_S),
+});
+export type NodeHostInspectMessage = z.infer<typeof NodeHostInspectMessage>;
 
 /**
  * Master → node (protocol 31, task VM-7): delete the provider session files the platform created for runs whose
@@ -1683,6 +1700,7 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeRemoveMessage,
   NodeSelfUpdateMessage,
   NodeUpdateFinishMessage,
+  NodeHostInspectMessage,
   NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,

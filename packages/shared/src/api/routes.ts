@@ -1402,7 +1402,7 @@ export const routes = defineRoutes({
     method: 'POST',
     path: '/diagnostics/inspect',
     summary:
-      "Run a read-only command as root on a node's machine through its probe (journal, service status, container state; audited, inspection commands only)",
+      "Run a read-only command on a node's machine: as root through its probe, or without one read-only through the node (host / at /host, non-root, no network; journal, logs, configs; audited, inspection commands only)",
     tags: ['doctor'],
     scopes: [O, CG],
     body: DiagnosticsInspectRequest,
@@ -3258,6 +3258,26 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     body: NodePatch,
+    response: Node,
+  },
+  cordonNode: {
+    method: 'POST',
+    path: '/nodes/:id/cordon',
+    summary:
+      'Cordon a node: it takes no new runs, active runs go on (task VM-450); only the owner or the global controller lifts it',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: Node,
+  },
+  uncordonNode: {
+    method: 'POST',
+    path: '/nodes/:id/uncordon',
+    summary:
+      'Uncordon a node, whatever cordoned it (owner, protocol mismatch, an update, a drain): it takes runs again (task VM-450)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
     response: Node,
   },
   addNodeMount: {

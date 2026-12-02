@@ -11,6 +11,7 @@ import {
   buildOpenApi,
   ownerTimeZone,
   resolveConfig,
+  type ProbeCommand,
   routes,
   type ConfigOverrides,
   type JsonObject,
@@ -3088,6 +3089,13 @@ export async function buildApp({
             events: db.repos.events,
             ...(runLog ? { runLog: (id: string) => runLogText(runLog.list(id)) } : {}),
             ...(probes ? { probes } : {}),
+            // Without a probe the machine is read through its node (read-only container, task VM-136).
+            ...(nodeService
+              ? {
+                  nodeInspect: (nodeId: string, command: ProbeCommand, timeoutS: number, actor: string) =>
+                    nodeService.inspectHost(nodeId, command, timeoutS, actor),
+                }
+              : {}),
             ...(globalController ? { say: (text: string, actor: string) => globalController.say(text, actor) } : {}),
           }),
         );

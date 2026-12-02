@@ -18,9 +18,12 @@ import {
   NodeRemoveResult,
   NodeSelfUpdateResult,
   NodeUpdateFinishResult,
+  ProbeExecResult,
   type NodeSelfUpdateMessage,
   type NodeUpdateOffer,
+  type ProbeCommand,
 } from '@vibem/shared';
+import { describeCommand } from './probes.js';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
@@ -216,6 +219,10 @@ interface PendingOffer {
   reject: (err: Error) => void;
 }
 
+/** First protocol with `host.inspect` (read-only host inspection through the node, task VM-136). */
+export const HOST_INSPECT_PROTOCOL = 34;
+/** Time a node gets beyond the command's own limit (container create, start, log read, removal). */
+const HOST_INSPECT_GRACE_MS = 45_000;
 /** First protocol with `node.remove` (wipe the machine on removal, task VM-275). */
 export const NODE_REMOVE_PROTOCOL = 33;
 /** First protocol with `node.self_update` (task VM-439). */
@@ -609,6 +616,83 @@ export class NodeService {
       request_id,
       ...action,
     }));
+  }
+
+  /**
+   * `POST /nodes/:id/cordon` (task VM-450): no new runs on the node, active ones go on. Cordoned by the owner (also
+   * over a cordon of another kind, which then no longer lifts by itself). Audited as `node.status` with the actor.
+   */
+  cordon(ref: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    if (node.status === 'cordoned' && node.cordon_reason === 'owner') return node;
+    const updated = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' }) ?? node;
+    this.publish('node.status', updated, `node ${node.name} cordoned by ${actor}`, actor);
+    return updated;
+  }
+
+  /**
+   * `POST /nodes/:id/uncordon` (task VM-450): back to `ready` whatever cordoned it (or ended a drain); the sweep marks it
+   * `unreachable` again when it sends no heartbeat. A node that is neither cordoned nor draining is returned as it is.
+   * An incompatible node is cordoned again on its next hello.
+   */
+  uncordon(ref: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    if (node.status !== 'cordoned' && node.status !== 'draining') return node;
+    const updated = this.repos.nodes.update(node.id, { status: 'ready' }) ?? node;
+    const was =
+      node.status === 'draining' ? 'draining' : `cordoned${node.cordon_reason ? `: ${node.cordon_reason}` : ''}`;
+    this.publish('node.status', updated, `node ${node.name} uncordoned by ${actor} (was ${was})`, actor);
+    return updated;
+  }
+
+  /**
+   * Read-only host inspection through the node (task VM-136): one diagnostic command in a throwaway container on the
+   * node's machine (host `/` read-only at `/host`, non-root, no capabilities, no network). For machines without a
+   * provisioning probe (`DiagnosticsService.inspect`). 409 `node_unavailable` / `node_outdated` (protocol < 34) /
+   * `node_unsupported`; a Docker failure on the node is a 502. Audited as `node.inspect` with the command and outcome.
+   */
+  async inspectHost(
+    ref: string,
+    command: ProbeCommand,
+    timeoutS: number,
+    actor: string,
+  ): Promise<{ node_id: string; node_name: string; result: ProbeExecResult }> {
+    const node = this.load(ref);
+    const res = await this.request<NodeCommandResultMessage>(
+      node.id,
+      HOST_INSPECT_PROTOCOL,
+      'host inspection',
+      timeoutS * 1000 + HOST_INSPECT_GRACE_MS,
+      (request_id) => ({ type: 'host.inspect', request_id, command, timeout_s: timeoutS }),
+    );
+    if (!res.ok && res.error?.code === 'unsupported') {
+      throw HttpError.conflict(res.error.message, { reason: 'node_unsupported' });
+    }
+    const parsed = res.ok ? ProbeExecResult.safeParse(res.result ?? {}) : null;
+    if (!parsed?.success) {
+      throw new HttpError(
+        502,
+        'unavailable',
+        `${node.name} could not inspect its host: ${res.ok ? 'malformed result' : (res.error?.message ?? 'failed')}`,
+        { reason: res.error?.code ?? 'failed' },
+      );
+    }
+    const result = parsed.data;
+    const shown = describeCommand(command);
+    this.opts.events?.publish({
+      type: 'node.inspect',
+      actor,
+      node_id: node.id,
+      summary: `inspect ${node.name} (read-only): ${shown.length > 200 ? `${shown.slice(0, 199)}…` : shown} → ${result.error ?? (result.timed_out ? 'timed out' : `exit ${result.exit_code ?? result.signal}`)}`,
+      data: {
+        node_id: node.id,
+        command: shown,
+        exit_code: result.exit_code,
+        timed_out: result.timed_out,
+        error: result.error,
+      },
+    });
+    return { node_id: node.id, node_name: node.name, result };
   }
 
   /**
@@ -2051,7 +2135,13 @@ export class NodeService {
         arch: normalArch(hello.arch),
         at: new Date(this.now()).toISOString(),
       });
-      const updated = this.repos.nodes.update(nodeId, { status: 'cordoned', vibem_version: hello.vibem_version });
+      // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450).
+      const keep = node.status === 'cordoned' && node.cordon_reason && node.cordon_reason !== 'protocol_mismatch';
+      const updated = this.repos.nodes.update(nodeId, {
+        status: 'cordoned',
+        ...(keep ? {} : { cordon_reason: 'protocol_mismatch' as const }),
+        vibem_version: hello.vibem_version,
+      });
       if (updated && node.status !== 'cordoned') {
         this.publish(
           'node.status',
@@ -2099,8 +2189,17 @@ export class NodeService {
     // Nodes report Node's `os.arch()` (`x64`); the master keeps the Docker/release name (`amd64`, VM-198).
     if (normalArch(hello.arch) !== node.arch) patch.arch = normalArch(hello.arch);
     if (node.status === 'unreachable') patch.status = 'ready';
+    // The master's own protocol cordon lifts once the node speaks a compatible protocol (task VM-450); others stay.
+    const protocolFixed = node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch';
+    if (protocolFixed) patch.status = 'ready';
     const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
-    if (patch.status) this.publish('node.status', updated, `node ${node.name} is back`);
+    if (patch.status) {
+      this.publish(
+        'node.status',
+        updated,
+        protocolFixed ? `node ${node.name} is back: protocol ${hello.proto}` : `node ${node.name} is back`,
+      );
+    }
     if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs);
     // A (re)connecting node lost the connection its pending logins would report over; a restarted node also removed
     // their containers (task 285). Report them failed; a login that still completes reports ok afterwards.
@@ -2281,13 +2380,18 @@ export class NodeService {
     socket.send(JSON.stringify(msg));
   }
 
-  private publish(type: 'node.status', node: Node, summary: string): void {
+  private publish(type: 'node.status', node: Node, summary: string, actor = 'system'): void {
     this.opts.events?.publish({
       type,
-      actor: 'system',
+      actor,
       node_id: node.id,
       summary,
-      data: { node_id: node.id, name: node.name, status: node.status } as never,
+      data: {
+        node_id: node.id,
+        name: node.name,
+        status: node.status,
+        ...(node.cordon_reason ? { cordon_reason: node.cordon_reason } : {}),
+      } as never,
     });
   }
 }

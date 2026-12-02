@@ -113,6 +113,46 @@ export class DockerEngine {
   }
 
   /**
+   * A finished container's stdout and stderr apart, each cut at `maxBytes` (task VM-136): reading stops once both
+   * are full, so a command that printed gigabytes does not fill the node's memory.
+   */
+  async logsSplit(id: string, maxBytes: number): Promise<{ stdout: string; stderr: string; truncated: boolean }> {
+    const res = await this.raw('GET', `/containers/${id}/logs?stdout=1&stderr=1`, undefined, {});
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `logs: ${(await readAll(res)).trim()}`);
+    }
+    const out = { stdout: [] as Buffer[], stderr: [] as Buffer[] };
+    const size = { stdout: 0, stderr: 0 };
+    let truncated = false;
+    const decoder = new FrameDecoder((stream, payload) => {
+      const room = maxBytes - size[stream];
+      if (payload.length > room) truncated = true;
+      if (room <= 0) return;
+      const part = payload.length > room ? payload.subarray(0, room) : payload;
+      out[stream].push(Buffer.from(part));
+      size[stream] += part.length;
+    });
+    await new Promise<void>((resolve, reject) => {
+      res.on('data', (c: Buffer) => {
+        decoder.push(c);
+        if (size.stdout >= maxBytes && size.stderr >= maxBytes) {
+          truncated = true;
+          res.destroy();
+          resolve();
+        }
+      });
+      res.on('end', resolve);
+      res.on('close', resolve);
+      res.on('error', reject);
+    });
+    return {
+      stdout: Buffer.concat(out.stdout).toString('utf8'),
+      stderr: Buffer.concat(out.stderr).toString('utf8'),
+      truncated,
+    };
+  }
+
+  /**
    * Follows a container's log (`follow=1`, task 258): the last `tail` lines, then everything it writes, decoded to
    * plain stdout+stderr bytes (multiplexed frames unless `tty`). Ends when the container stops; destroy it to stop
    * following. No socket timeout: a quiet container may log nothing for hours.

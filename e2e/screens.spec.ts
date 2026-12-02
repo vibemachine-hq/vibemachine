@@ -4096,6 +4096,113 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+test('node detail: a cordoned node says why and Uncordon brings it back; no Drain yet (VM-450)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // A failed earlier attempt may have left it cordoned.
+  await page.request.post(`${base()}/api/v1/nodes/${node.id}/uncordon`, { data: {} });
+  // The master's own protocol cordon (its longest reason text): the node's answer is stubbed with that reason.
+  await page.route(new RegExp(`/api/v1/nodes/${node.id}$`), async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({
+      response: res,
+      json: { ...(await res.json()), status: 'cordoned', cordon_reason: 'protocol_mismatch' },
+    });
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned — no new runs' })).toContainText(
+    'Its protocol does not match this master: update the node',
+  );
+  await expect(page.getByRole('button', { name: 'Drain' })).toHaveCount(0);
+  await check(page, w, info, 'node-cordoned-protocol');
+  await page.unroute(new RegExp(`/api/v1/nodes/${node.id}$`));
+  // The owner's cordon, for real: Cordon, then Uncordon.
+  await page.reload();
+  await settle(page);
+  await page.getByRole('button', { name: 'Cordon', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toContainText(
+    'Cordoned by the owner: it stays cordoned until uncordoned.',
+  );
+  await check(page, w, info, 'node-cordoned-owner');
+  // The header's button (the Problems card offers the same fix).
+  await page.getByRole('button', { name: 'Uncordon' }).first().click();
+  await expect(page.getByRole('button', { name: 'Cordon', exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toHaveCount(0);
+  expect((await api<{ status: string }>(page, `/nodes/${node.id}`)).status).not.toBe('cordoned');
+  expect(w.problems).toEqual([]);
+});
+
+test('nodes: the main problem in the list, every problem on the node page (VM-469)', async ({ page }, info) => {
+  const w = watch(page);
+  const real = (await api<{ items: Record<string, unknown>[] }>(page, '/nodes')).items[0]!;
+  const mismatch = {
+    code: 'protocol_mismatch',
+    severity: 'error',
+    title: 'Protocol mismatch — update needed',
+    message:
+      "steamdeck-бухгалтерія-з-дуже-довгою-назвою runs VibeMachine 0.3.9, which does not speak this master's node protocol (33–34): update the node. It is uncordoned by itself once it reconnects with a compatible version.",
+    since: new Date(Date.now() - 3 * 3600_000).toISOString(),
+    fix: { action: 'uncordon', label: 'Uncordon' },
+  };
+  const update = {
+    code: 'node_image_outdated',
+    severity: 'info',
+    title: 'Update available',
+    message: '0.4.1 (a1b2c3d4) is available on the stable channel',
+    since: null,
+    fix: null,
+  };
+  const offline = {
+    code: 'unreachable',
+    severity: 'error',
+    title: 'Offline — no heartbeat',
+    message:
+      'No heartbeat since 2026-12-01T22:10:00.000Z: new runs go to other nodes; check the machine and the node service.',
+    since: '2026-12-01T22:10:00.000Z',
+    fix: null,
+  };
+  const deck = {
+    ...real,
+    id: '01NDECK0000000000000000000',
+    name: 'steamdeck-бухгалтерія-з-дуже-довгою-назвою',
+    status: 'cordoned',
+    cordon_reason: 'protocol_mismatch',
+    vibem_version: '0.3.9',
+    problems: [mismatch, update],
+  };
+  const vps = {
+    ...real,
+    id: '01NVPS00000000000000000000',
+    name: 'vps-offline',
+    status: 'unreachable',
+    problems: [offline],
+  };
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: unknown[] };
+    await r.fulfill({ response: res, json: { ...body, items: [...body.items, deck, vps] } });
+  });
+  await page.route(/\/api\/v1\/nodes\/01NDECK0000000000000000000$/, (r) => r.fulfill({ json: deck }));
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  await expect(page.getByText('Protocol mismatch — update needed').filter({ visible: true })).toHaveCount(1);
+  await expect(page.getByText('Offline — no heartbeat').filter({ visible: true })).toHaveCount(1);
+  await check(page, w, info, 'nodes-problems');
+  await page.goto(`${base()}/nodes/01NDECK0000000000000000000`);
+  await settle(page);
+  const card = page.getByRole('list', { name: 'Problems' });
+  await expect(card.getByRole('listitem')).toHaveCount(2);
+  await expect(card.getByRole('listitem').first()).toContainText('since 3 h ago');
+  await expect(card.getByRole('button', { name: 'Uncordon' })).toBeVisible();
+  await check(page, w, info, 'node-problems');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Remove node… — Wipe the machine, then what stays (VM-275)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
