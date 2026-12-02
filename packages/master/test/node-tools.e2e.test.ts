@@ -187,6 +187,39 @@ describe('tool updates over the node channel (task 211)', () => {
     );
   });
 
+  it('Update packages (VM-489): tools to latest with apply, one grouped summary, the result card data and the audit event', async () => {
+    const { call, db, dataDir, setLatest } = await setup();
+    await call('POST', '/nodes/pi/tools/codex/update', {}); // 0.172.0
+    // notify would only offer it: Update packages installs it anyway (apply), like Update all.
+    expect((await call('PATCH', '/config', { tools: { policy: { codex: 'notify' } } })).status).toBe(200);
+    setLatest('0.175.0');
+    expect((await call('POST', '/nodes/pi/packages/update', { tools: false, nix: false })).status).toBe(400);
+    const res = await call('POST', '/nodes/pi/packages/update', { nix: false });
+    expect(res.status).toBe(202);
+    const id = res.body.job_id as string;
+    await until(() => ['succeeded', 'failed'].includes(db.repos.jobs.get(id)!.status));
+    const job = db.repos.jobs.get(id)!;
+    expect(job).toMatchObject({ kind: 'packages_update', status: 'succeeded' });
+    expect(job.result).toMatchObject({
+      node_name: 'pi',
+      tools: { ran: true, updated: [{ name: 'codex', from: '0.172.0', to: '0.175.0' }], failed: [], error: null },
+      nix: { ran: false },
+    });
+    expect(await dataDir.currentTool('codex')).toBe('0.175.0');
+    const summary = db.repos.inbox.list({ type: 'update' }).filter((i) => i.dedup_key?.startsWith('updates-applied:'));
+    expect(summary.map((i) => i.title)).toEqual(['Updated codex 0.172.0 → 0.175.0 on pi']);
+    const ev = db.repos.events.list({ type: 'node.packages_updated' });
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toMatchObject({ summary: 'Updated packages on pi: 1 tool updated', actor: 'owner' });
+    // Every node at once: one job per connected ready node.
+    const all = await call('POST', '/nodes/packages/update', { nix: false });
+    expect(all.status).toBe(202);
+    expect((all.body.jobs as { kind: string }[]).map((j) => j.kind)).toEqual(['packages_update']);
+    const second = (all.body.jobs as { id: string }[])[0]!.id;
+    await until(() => ['succeeded', 'failed'].includes(db.repos.jobs.get(second)!.status));
+    expect(db.repos.jobs.get(second)!.result).toMatchObject({ tools: { updated: [], up_to_date: ['codex'] } });
+  });
+
   it('scheduled tool_update jobs act on tools.policy: auto installs and reports per pass, notify lists in one item with Update all, failures keep the old version (VM-488)', async () => {
     const { call, app, db, dataDir, setLatest } = await setup();
     await call('POST', '/nodes/pi/tools/codex/update', {}); // 0.172.0 installed; claude stays uninstalled

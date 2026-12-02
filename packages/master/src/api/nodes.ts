@@ -18,6 +18,7 @@ import { TOOLS_PROTOCOL } from '../nodes/service.js';
 import { autoUpdateState, type MasterBuild } from '../nodes/auto-update.js';
 import type { NodeUpdates } from '../nodes/node-update.js';
 import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
+import { packagesUpdateJob } from '../nodes/packages-update.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
 import {
   conformanceEnabled,
@@ -234,6 +235,23 @@ export function registerNodeRoutes(
     nodes.connectionCheck(node.id, TOOLS_PROTOCOL, 'tool updates');
     const { job } = jobs.enqueue(toolUpdateJob(node.id, actorOf(principal)), { reuseActive: true });
     return { job_id: job.id, job };
+  });
+  // Update packages (task VM-489): tools + Nix of one node, or of every connected ready node.
+  registerRoute(api, routes.updateNodePackages, deps, ({ params, body, principal }) => {
+    if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+    const node = nodes.load(params.id);
+    nodes.connectionCheck(node.id, TOOLS_PROTOCOL, 'package updates');
+    const { job } = jobs.enqueue(packagesUpdateJob(node.id, actorOf(principal), body), { reuseActive: true });
+    return { job_id: job.id, job };
+  });
+  registerRoute(api, routes.updateAllNodePackages, deps, ({ body, principal }) => {
+    if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+    const queued = nodes
+      .connectedNodes()
+      .filter((n) => n.status === 'ready' && (nodes.protocolOf(n.id) ?? 0) >= TOOLS_PROTOCOL)
+      .map((n) => jobs.enqueue(packagesUpdateJob(n.id, actorOf(principal), body), { reuseActive: true }).job);
+    if (queued.length === 0) throw new HttpError(409, 'conflict', 'no ready node is connected');
+    return { jobs: queued };
   });
   // A manual update/rollback resolves the tool's inbox offers the new current version made obsolete (task 286).
   const settleOffers = (change: NodeToolChange) => {

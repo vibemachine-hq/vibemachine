@@ -132,7 +132,15 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
     const listed = (await deps.nodes.tools(node.id)).tools;
     const results: Record<
       string,
-      { outcome: Outcome; current: string | null; latest: string | null; error?: string; conformance?: string }
+      {
+        outcome: Outcome;
+        current: string | null;
+        latest: string | null;
+        error?: string;
+        conformance?: string;
+        /** The version an `updated` tool had before (task VM-489). */
+        previous?: string | null;
+      }
     > = {};
     const names = Object.keys(TOOL_CATALOG) as (keyof typeof TOOL_CATALOG)[];
     // "Update all" of the updates digest (VM-486): offered (`notify`) versions are installed like `auto`.
@@ -191,7 +199,7 @@ export function toolUpdateRunner(deps: ToolUpdateDeps): JobRunner {
           pinnedVersions(deps.repos, name),
           conformanceEnabled(deps.repos),
         );
-        results[name] = { outcome: 'updated', current: latest, latest };
+        results[name] = { outcome: 'updated', current: latest, latest, previous: current };
         log(`${name}: updated ${current} → ${latest}`);
         updated.push(`${name} ${current} → ${latest}`);
         if (change.conformance) {

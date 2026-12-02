@@ -27,6 +27,7 @@ export const JOB_KINDS = [
   'deployment',
   'node.image_build',
   'docker.prune',
+  'packages_update',
 ] as const;
 export const JobKind = named(
   'JobKind',
@@ -91,6 +92,54 @@ export type JobAccepted = z.infer<typeof JobAccepted>;
 /** `POST /updates/apply` (task VM-486): the tool_update jobs "Update all" queued (or found active). */
 export const UpdatesApplied = named('UpdatesApplied', z.object({ jobs: z.array(Job) }));
 export type UpdatesApplied = z.infer<typeof UpdatesApplied>;
+
+/** `POST /nodes/:id/packages/update` and `POST /nodes/packages/update` (task VM-489): which steps run (default both). */
+export const PackagesUpdateRequest = named(
+  'PackagesUpdateRequest',
+  z
+    .object({
+      /** Catalog tools to their latest versions (smoke-tested; policy `manual` tools stay). */
+      tools: z.boolean().default(true),
+      /** Shared and project Nix profiles converge to the cluster's nixpkgs revision. */
+      nix: z.boolean().default(true),
+    })
+    .strict()
+    .refine((b) => b.tools || b.nix, { message: 'choose tools, nix or both' }),
+);
+export type PackagesUpdateRequest = z.infer<typeof PackagesUpdateRequest>;
+
+/** The result of a `packages_update` job (task VM-489): what each step did, and the OS updates the node reports. */
+export const PackagesUpdateResult = named(
+  'PackagesUpdateResult',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    tools: z.object({
+      ran: z.boolean(),
+      updated: z.array(z.object({ name: z.string(), from: z.string().nullable(), to: z.string() })),
+      failed: z.array(z.object({ name: z.string(), latest: z.string().nullable(), error: z.string() })),
+      up_to_date: z.array(z.string()),
+      skipped: z.array(z.string()),
+      error: z.string().nullable(),
+    }),
+    nix: z.object({
+      ran: z.boolean(),
+      revision: z.string().nullable(),
+      installed: z.array(z.string()),
+      removed: z.array(z.string()),
+      failed: z.array(z.object({ attr: z.string(), error: z.string() })),
+      nothing: z.boolean(),
+      error: z.string().nullable(),
+    }),
+    os: z.object({
+      pending: z.int().nullable(),
+      security: z.int(),
+      packages: z.array(z.string()),
+      reboot_required: z.boolean().nullable(),
+    }),
+  }),
+);
+export type PackagesUpdateResult = z.infer<typeof PackagesUpdateResult>;
 
 export const JobListQuery = listQuery(
   {

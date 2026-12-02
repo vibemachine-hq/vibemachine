@@ -139,6 +139,7 @@ import {
   JobListQuery,
   JobLogLine,
   JobLogQuery,
+  PackagesUpdateRequest,
   PruneRequest,
   UpdatesApplied,
 } from '../schemas/job.js';
@@ -3278,6 +3279,29 @@ export const routes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     response: JobAccepted,
+    status: 202,
+  },
+  updateNodePackages: {
+    method: 'POST',
+    path: '/nodes/:id/packages/update',
+    summary:
+      'Update packages on the node (task VM-489): a packages_update job — catalog tools to their latest versions ' +
+      '(smoke-tested) and the Nix profiles converged to the cluster revision; OS packages are only listed',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    body: PackagesUpdateRequest,
+    response: JobAccepted,
+    status: 202,
+  },
+  updateAllNodePackages: {
+    method: 'POST',
+    path: '/nodes/packages/update',
+    summary: 'Update packages on every connected ready node (task VM-489): one packages_update job per node',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    body: PackagesUpdateRequest,
+    response: UpdatesApplied,
     status: 202,
   },
   applyUpdates: {
