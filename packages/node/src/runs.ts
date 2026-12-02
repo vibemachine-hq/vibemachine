@@ -925,10 +925,13 @@ export class RunExecutor {
           spec.id,
         );
         if (!socketPath) throw new Error(`the data dir path is too long for the deploy socket of ${spec.id}`);
+        const registry = registryAccessOf(secrets);
         proxy = new DeployDockerProxy({
           daemonSocket: this.opts.dockerInRun!.daemonSocket,
           socketPath,
           target,
+          // The project's registry access (VM-308): pushes into its prefix and pulls get the node's login.
+          ...(registry ? { registry } : {}),
           log: (m) => this.opts.log?.(`script ${spec.id} (deploy target ${target.name}): ${m}`),
         });
         await proxy.start();

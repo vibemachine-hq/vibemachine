@@ -1,6 +1,7 @@
 // Node run sessions (task 268): workspace → account lease → session env → container → transcript → exit report.
 import { RunPeaks } from './run-peaks.js';
 import { execFileSync } from 'node:child_process';
+import { createServer, request as httpRequest } from 'node:http';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -31,6 +32,7 @@ import {
   type RunStart,
 } from './runs.js';
 import type { RunControl } from './docker/run-control.js';
+import { registryAuthHeader } from './docker/deploy-proxy.js';
 import { WorkspaceManager, type PrepareInput, type PreparedWorkspace } from './workspace.js';
 
 const RUN = '01M8A0000000000000000000R1';
@@ -2716,6 +2718,105 @@ describe('automation scripts (task 356)', () => {
     expect(plain.env.DOCKER_HOST).toBeUndefined();
     // A node without a Docker socket (host runtime only) refuses deployments to a target.
     await expect(executor.script(spec({ deploy_target: 'dev' }))).rejects.toThrow('no Docker socket');
+  });
+
+  it("a deploy target's socket carries the project's registry access (VM-308): its pushes with the login, nothing else", async () => {
+    const target = {
+      name: 'dev',
+      composeProject: 'vibem-dev',
+      ports: [3100],
+      binds: [],
+      volumes: [],
+      imageRepos: ['vibemachine'],
+      env: {},
+    };
+    // A fake Docker daemon behind the deploy proxy: records what reaches it and the login header.
+    const reached: { path: string; auth: string | undefined }[] = [];
+    const daemonSocket = join(tmp, 'daemon.sock');
+    const daemon = createServer((req, res) => {
+      reached.push({
+        path: `${req.method} ${new URL(req.url ?? '/', 'http://d').pathname.replace(/^\/v\d+\.\d+/, '')}`,
+        auth: req.headers['x-registry-auth'] as string | undefined,
+      });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise<void>((resolve) => daemon.listen(daemonSocket, resolve));
+    const call = (socketPath: string, path: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = httpRequest({ socketPath, method: 'POST', path }, (res) => {
+          let body = '';
+          res.on('data', (d: Buffer) => (body += d.toString('utf8')));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, body }));
+        });
+        req.on('error', reject);
+        req.end();
+      });
+    const deploying = new RunExecutor({
+      ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+      workspace: {
+        prepare: (input) =>
+          Promise.resolve({
+            sessionId: input.sessionId,
+            dir: join(tmp, 'sessions', input.sessionId, 'ws'),
+            metaDir: join(tmp, 'sessions', input.sessionId, 'meta'),
+            mounts: [],
+            user: '1000:1000',
+            repos: [],
+            env: {},
+          }),
+      },
+      dockerInRun: { daemonSocket },
+      deployTargets: { get: (name) => Promise.resolve(name === 'dev' ? target : undefined) },
+    });
+    deploying.attach(channel);
+    const socket = join(tmp, 'sessions', SCRIPT, 'docker.sock');
+    // What the deploy container does through its docker.sock while it runs.
+    const pushes = ['registry.example.com/team/web-api', 'registry.example.com/team/other-api', 'docker.io/library/x'];
+    let answers: { status: number; body: string }[] = [];
+    const start = runtime.start.bind(runtime);
+    runtime.start = async (spec) => {
+      answers = [];
+      for (const name of pushes) answers.push(await call(socket, `/v1.47/images/${name}/push?tag=abc`));
+      return start(spec);
+    };
+    const access = {
+      registry: 'registry.example.com',
+      prefix: 'registry.example.com/team/web-',
+      base_image: 'registry.example.com/team/vibemachine-run:0.9.0',
+      username: 'ci',
+      password: 's3cret',
+    };
+    try {
+      extraSecrets = { VIBEM_REGISTRY_AUTH: JSON.stringify(access) };
+      runtime.script({ output: ['pushed'], exitCode: 0 });
+      expect(await deploying.script(spec({ deploy_target: 'dev' }))).toMatchObject({ exit_code: 0 });
+      // The project's image is pushed with the node's login; a foreign one is refused before the daemon.
+      expect(answers.map((a) => a.status)).toEqual([200, 403, 403]);
+      expect(answers[1]!.body).toMatch(/not one of the project's registry images/);
+      expect(reached).toEqual([
+        { path: 'POST /images/registry.example.com/team/web-api/push', auth: registryAuthHeader(access) },
+      ]);
+      // The container learns the prefix, never the credential.
+      const env = runtime.started.at(-1)!;
+      expect(env.env).toMatchObject({ VIBEM_REGISTRY: 'registry.example.com', VIBEM_IMAGE_PREFIX: access.prefix });
+      expect(JSON.stringify(env)).not.toContain('s3cret');
+
+      // No registry configured: unchanged, every push refused.
+      extraSecrets = {};
+      reached.length = 0;
+      runtime.script({ output: [], exitCode: 0 });
+      await deploying.script(spec({ deploy_target: 'dev' }));
+      expect(answers.map((a) => a.status)).toEqual([403, 403, 403]);
+      expect(answers[0]!.body).toMatch(/no container registry is configured/);
+      expect(reached).toEqual([]);
+      expect(runtime.started.at(-1)!.env.VIBEM_IMAGE_PREFIX).toBeUndefined();
+    } finally {
+      extraSecrets = {};
+      runtime.start = start;
+      daemon.closeAllConnections();
+      await new Promise<void>((resolve) => daemon.close(() => resolve()));
+    }
   });
 
   it('refuses without a channel and keeps only the output tail', async () => {

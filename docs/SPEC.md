@@ -2221,8 +2221,8 @@ The deploy container gets `VIBEM_REGISTRY` (host) and `VIBEM_IMAGE_PREFIX` (`<re
 the credential: the target's Docker socket lets it push `<prefix><image>:<tag>` (nothing else) and adds the login as
 `X-Registry-Auth` to those pushes and to pulls of `<prefix>…`. So a deploy builds once
 (`docker build -t "$VIBEM_IMAGE_PREFIX"web:<commit>` + `docker push`) and a deploy on another node pulls the same tag
-instead of rebuilding. Kind `none`: nothing is added (unchanged). The socket takes the access from the session env
-once VM-231 mounts it into deploy containers.
+instead of rebuilding. Kind `none`: nothing is added (unchanged). The target's socket that `script.run` starts
+(VM-231) takes the access from the session env (VM-308); without it a push is refused.
 
 ### 17.13 Integration strategy
 Per repo: `direct` (current: ff/merge into `merge_to`, conflicts → merge run) or `pull_request` (open a PR in the git
