@@ -200,3 +200,68 @@ Acceptance: e2e board views and drawer at 1280 and 390.
 - [ ] Phone, empty controller intro: the command `vibem controller say "…" -p sync-music` breaks inside the flag ("-" / "p sync-music") (ProjectPage.tsx:686); the status bar cuts the short scope to "controller:sync-mu…" for "Your first message starts the ses…".
 - [ ] Usage line separators — filed as VM-385.
 Acceptance: e2e controller screens at 1280 and 390.
+
+## C1 — A `lost` run looks like a neutral end, not a failure · bug P2 · M5 · ui,runs
+
+Screens: runs list `/projects/<slug>/runs` and run page `/projects/<slug>/runs/<id>`, all viewports and themes (seed runs turn `lost` when the node stays unreachable).
+What is wrong: the list's Failed filter includes `lost` (pages/runs/model.ts:13), but a lost run gets a grey pill, no "Why it failed" chevron/expansion (phone: no "Why it failed"), opens on Transcript instead of Log and has no "Diagnose with controller" button; the only explanation is a grey line "node pi5-master unreachable for 10 min; the session is gone".
+Cause: ui/kit.tsx ~:53 `statusTone` has no `lost` case (falls back to gray); RunsPage.tsx:213, :298 and RunPage.tsx:44 (default tab), :92 (Diagnose) check `status === 'failed'` only.
+Expected: DESIGN.md §2 `--red` = urgent, failed; §1 status colours carry meaning; §5 Run · Log ("default tab of a failed run", runs list expansion) — treat `lost` (and `killed`?) like `failed` everywhere.
+Acceptance: unit test of statusTone(lost) = red and of the failed-like predicate; e2e of a lost run in list and page at 1280 and 390.
+
+## C2 — Runs list "Why it failed" hides the reason when the run has no system log · bug P2 · M5 · ui,runs
+
+Screen: `/projects/shop/runs`, failed controller run …n1mkakjt, 1280 and 390. The expansion says "No system log for this run." + "Open the run log" (an empty log); the reason "claude exited 1: API overloaded" appears only in the chevron tooltip. Cause: pages/runs/RunLog.tsx ~:219 (`FailedStep` reads only the log). Expected: show `run.reason` (as the run header does, RunPage.tsx:121) when there is no failed step (DESIGN.md §5 Run · Log: the expansion shows the failed step, its error lines and the hint).
+Acceptance: e2e of the failed controller run expansion at 1280 and 390 shows the reason.
+
+## C3 — Opening a live run scrolls its header and Stop/Take over out of view · bug P2 · M5 · ui,runs
+
+Screens: run page Transcript of a running run (e.g. `/projects/shop/runs/<running dev run>`), 1280 and 390. The live transcript follows the end on load and scrolls the page's scroll area, so run id, status pill, Terminal / Take over / Stop and the time bar end up above the fold; the first visible thing is the tab switcher (desktop) or the read-only banner (phone). Ended runs open at the top with "Jump to end". Cause: follow-end scroll in transcript/VirtualList.tsx ~:20-41 picks the shell's scroller.
+Expected: DESIGN.md §4 `ProjectTabs` / §5 Run — header and actions stay reachable; follow the end inside the transcript only (or open at the top like ended runs).
+Acceptance: e2e opens a running run at 1280 and 390 and asserts the Stop button is in the viewport.
+
+## RunPage — Run page and runs list cosmetics · polish P3 · M5 · ui,runs,polish
+
+- [ ] "No task linked (the agent picked its work)" on chat, controller and test runs (RunPage.tsx:361, :414) — wrong for modes that do not pick work; mode-specific text or hide the Task card.
+- [ ] Header Stop dialog has only "Kill now" and "Stop gracefully" plus × (RunStop.tsx:41-60); the Live tab confirmations and Take over have Cancel — add Cancel (DESIGN.md §6 destructive confirmations).
+- [ ] Details › Usage numbers (Input 64k, Output 13k, Cache, Cost) in Inter; mono in the header (RunPage.tsx:457-462) — DESIGN.md §6 numbers mono.
+- [ ] Runs without a transcript still show a full toolbar of zero chips, "0 msg · 0 tools · 0 in · 0 out · 0 cache" and a dead "Expand all tool calls" chip (transcript/Transcript.tsx:233-251).
+- [ ] Side-card task titles truncated without tooltip ("Checkout: apply …") (RunPage.tsx:518).
+- [ ] Tab count "Artifacts · 6" vs mono counts without dot elsewhere ("Board 2") (RunPage.tsx:135).
+- [ ] Workshop Runs empty state says "…when the scheduler or "Run now" starts one" — workshops have no Run now; their runs come from chat and runbooks (RunsPage.tsx:144).
+- [ ] Failed-before-start row: Duration "–", Cost "–" but Tokens "0 / 0" (phone "0 in · 0 out") (RunsPage.tsx:237-239).
+Acceptance: e2e run pages (chat, controller, test, dev; running/failed/ended) at 1280 and 390.
+
+## F1 — All keys: nullable switch shows "off" while the effective value is on · bug P2 · M6 · ui,settings,notifications
+
+Screen: Settings › General › Advanced (All keys), Notifications group, e.g. `/settings?setting=notifications.urgent_bypass_quiet`, all viewports/themes. "Approve from webpush / ntfy / telegram" (`notifications.allow_approvals_channels.*`, dangerous) show an off switch; their stored value is `null` = "follow the general setting", and `notifications.allow_approvals` is on — the Notifications page shows the same channels as "Default (on)". The meta `nullLabel` is ignored and once touched there is no way back to null.
+Cause: ui/SettingField.tsx ~:1020-1028 (`on={value === true}`).
+Expected: nullable switches show the null state ("follow the general setting (on)") and offer Reset to null, like other nullable controls (DESIGN.md §4 `ConfigTable`: effective value, provenance, Reset).
+Acceptance: unit test of the switch widget with null; e2e All keys + Notifications at 1280 and 390 agree.
+
+## F2 — Diagnostics shows a stale self-test that contradicts open health items · bug P2 · M8 · ui,diagnostics,health
+
+Screen: `/settings?section=diagnostics`, all viewports. Shows "0 failing · 2 warnings · 15 ok" and "Node connection — pi5-master is ready (ok)" from the 02:45 self-test while the top bar shows "3 health" and an open item "Node connection (pi5-master): failing" from 02:48; Packages › Nodes says unreachable. Related to VM-352 (same stale-self-test root), but this is the Diagnostics display.
+Expected: the latest result per check (or a marker that a newer failure exists) with the report time.
+Acceptance: e2e with a newer failing health item shows it on Diagnostics at 1280 and 390.
+
+## F3 — Small Settings bugs · bug P3 · M5 · ui,settings
+
+- [ ] Phone settings section strip: the active chip is sometimes scrolled out of view ("Pack…" on dark-p, intermittent; ui/scroll.ts:9-16 runs once before fonts/layout settle) — same pattern as VM-353 (could be fixed together).
+- [ ] Tools: "Check for updates" disabled with no reason (ToolsSettings.tsx:109) — add the reason (no ready node).
+- [ ] Phone Skills: list is a 300 px inner scroller with no cue (5 of 11 rows visible) (skills/SkillsPanel.tsx:139).
+- [ ] MCP edit drawer: disabled Scope/Install selects of built-ins render at full contrast in dark (look editable); the `<aside>` lacks `role="dialog"`/`aria-modal`.
+Acceptance: e2e of the four states at 1280 and 390.
+
+## SettingsCosmetics — Global Settings sections cosmetics · polish P3 · M5 · ui,settings,polish
+
+- [ ] All keys: mono keys truncated in a narrow column while half the row is empty (`modes.test.min_minutes_for_new_ta…`; three keys all read `notifications.allow_approvals_cha…`); help "?" wraps alone to its own line; model-policy rules editor cramped (`when` JSON ellipsized, effort select on its own row); custom model picker beside native selects.
+- [ ] Automations: two primary buttons ("+ Rule", "+ Schedule"); RuleCard clauses drawn three ways (WHEN filled pill, IF outlined chip, THEN plain text) with grey keywords — DESIGN.md §4 `RuleCard`: bordered chips, keyword in orange micro caps.
+- [ ] Skills: two orange buttons ("New skill", "Override globally"); Custom/Overrides empty state is a small dashed card with the right pane gone.
+- [ ] Notifications: Telegram "Chat id" input ~23 px higher than "Bot token" in the same row.
+- [ ] Diagnostics: raw ISO "valid until 2036-11-29T02:38:59.000Z"; "Account claude-max: ok, logged in on 0 nodes" reads like a problem (doctor/checks.ts:382).
+- [ ] Packages: "Agents asking for more: [catalog]" shows a raw enum (packages/PackagesPanel.tsx:102); nixpkgs revision shown twice.
+- [ ] Prompt builder: "runtime" marker is a bare 10 px word, DESIGN.md §4 `PromptOption` asks for an "enforced by runtime" grey pill (PromptBuilder.tsx:412-415); merge label "Ask the owner about conflicts" wraps to 3 lines.
+- [ ] MCP copy "Servers runs and controllers can use." (mcp/McpSettings.tsx:68) reads as a grammar error.
+- [ ] Preview DNS: "now: 172-25-0-3.sslip.io (default)" in sans; hostnames mono (PreviewDnsSettings.tsx:79).
+Acceptance: e2e of each section at 1280 and 390 (light and dark).
