@@ -130,8 +130,8 @@ export async function runLocalDoctor(
       sqlite.pragma('busy_timeout = 5000');
       deps.db = sqliteFacts(sqlite);
       // The stored nodes and accounts, when the schema matches this binary (read through the repositories).
-      const { applied, known } = migrationState(sqlite);
-      if (applied === known && deps.db.integrity() === 'ok') {
+      const { pending, unknown } = migrationState(sqlite);
+      if (pending.length === 0 && unknown === 0 && deps.db.integrity() === 'ok') {
         const ctx: RepoContext = {
           db: drizzle({ client: sqlite, schema }),
           newId: createIdGenerator(now),

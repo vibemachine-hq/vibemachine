@@ -1,4 +1,4 @@
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -6,6 +6,9 @@ import { is } from 'drizzle-orm';
 import { getTableConfig, SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import Sqlite from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { migrationState, runMigrations, type MigrationResult } from './database.js';
 import { createMasterDatabase, MIGRATIONS_DIR, openDatabase } from './index.js';
 import * as schema from './schema.js';
 
@@ -288,6 +291,141 @@ describe('openDatabase', () => {
     expect(kept).toHaveLength(5);
     expect(kept.at(-1)).toBe(`vibemachine-20261126T000000Z-m${full}.db`);
     expect(kept).toContain(`vibemachine-20261125T110000Z-m${full - 1}.db`);
+  });
+
+  describe('out-of-order migrations (VM-455)', () => {
+    const SQL: Record<string, string> = {
+      '0001_a': 'CREATE TABLE a (id integer);',
+      '0002_b': 'CREATE TABLE b (id integer);\n--> statement-breakpoint\nINSERT INTO b VALUES (2);',
+      '0003_c': 'CREATE TABLE c (id integer);',
+    };
+    /** A migrations folder with these journal entries (`[tag, when]`, in journal order). */
+    function folder(name: string, entries: [string, number][], sql: Record<string, string> = SQL): string {
+      const d = join(dir, name);
+      mkdirSync(join(d, 'meta'), { recursive: true });
+      for (const [tag] of entries) writeFileSync(join(d, `${tag}.sql`), sql[tag] as string);
+      const journal = {
+        version: '7',
+        dialect: 'sqlite',
+        entries: entries.map(([tag, when], idx) => ({ idx, version: '6', when, tag, breakpoints: true })),
+      };
+      writeFileSync(join(d, 'meta', '_journal.json'), JSON.stringify(journal));
+      return d;
+    }
+    function tables(sqlite: Database.Database): string[] {
+      return (
+        sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('a','b','c')").all() as {
+          name: string;
+        }[]
+      )
+        .map((r) => r.name)
+        .sort();
+    }
+
+    it('a database with 1 and 3 applied and journal 1, 2, 3 gets 2 at startup', () => {
+      const path = join(dir, 'ooo.db');
+      const early = openDatabase({
+        path,
+        migrationsDir: folder('m13', [
+          ['0001_a', 100],
+          ['0003_c', 300],
+        ]),
+      });
+      expect(tables(early.sqlite)).toEqual(['a', 'c']);
+      early.close();
+      const full = folder('m123', [
+        ['0001_a', 100],
+        ['0002_b', 200],
+        ['0003_c', 300],
+      ]);
+      const reopened = new Sqlite(path);
+      expect(migrationState(reopened, full)).toEqual({ applied: 2, known: 3, pending: ['0002_b'], unknown: 0 });
+      reopened.close();
+      const seen: MigrationResult[] = [];
+      const later = openDatabase({ path, migrationsDir: full, onMigrated: (r) => seen.push(r) });
+      try {
+        expect(tables(later.sqlite)).toEqual(['a', 'b', 'c']);
+        expect(later.sqlite.prepare('SELECT id FROM b').all()).toEqual([{ id: 2 }]);
+        expect(seen).toEqual([{ applied: ['0002_b'], outOfOrder: ['0002_b'] }]);
+        expect(migrationState(later.sqlite, full)).toEqual({ applied: 3, known: 3, pending: [], unknown: 0 });
+        expect(runMigrations(later.sqlite, full)).toEqual({ applied: [], outOfOrder: [] });
+      } finally {
+        later.close();
+      }
+    });
+
+    it('a re-stamped entry (same file) and a reformatted file (same stamp) are not applied twice', () => {
+      const path = join(dir, 'restamp.db');
+      openDatabase({
+        path,
+        migrationsDir: folder('m1', [
+          ['0001_a', 100],
+          ['0002_b', 200],
+        ]),
+      }).close();
+      const restamped = folder('m2', [
+        ['0001_a', 100],
+        ['0002_b', 400],
+      ]);
+      const edited = folder(
+        'm3',
+        [
+          ['0001_a', 100],
+          ['0002_b', 200],
+        ],
+        { ...SQL, '0002_b': '-- edited\n' },
+      );
+      for (const migrationsDir of [restamped, edited]) {
+        const h = openDatabase({ path, migrationsDir });
+        try {
+          expect(migrationState(h.sqlite, migrationsDir)).toMatchObject({ pending: [], unknown: 0 });
+          expect(appliedMigrations(h.sqlite)).toBe(2);
+        } finally {
+          h.close();
+        }
+      }
+    });
+
+    it('rows of a newer build count as unknown, not as applied entries of this one', () => {
+      const path = join(dir, 'newer.db');
+      openDatabase({
+        path,
+        migrationsDir: folder('n13', [
+          ['0001_a', 100],
+          ['0003_c', 300],
+        ]),
+      }).close();
+      const sqlite = new Sqlite(path);
+      try {
+        expect(
+          migrationState(
+            sqlite,
+            folder('n12', [
+              ['0001_a', 100],
+              ['0002_b', 200],
+            ]),
+          ),
+        ).toEqual({
+          applied: 1,
+          known: 2,
+          pending: ['0002_b'],
+          unknown: 1,
+        });
+      } finally {
+        sqlite.close();
+      }
+    });
+
+    it("treats a database migrated by drizzle's own migrator as up to date", () => {
+      const sqlite = new Sqlite(':memory:');
+      try {
+        migrate(drizzle({ client: sqlite }), { migrationsFolder: MIGRATIONS_DIR });
+        expect(migrationState(sqlite)).toMatchObject({ pending: [], unknown: 0 });
+        expect(runMigrations(sqlite)).toEqual({ applied: [], outOfOrder: [] });
+      } finally {
+        sqlite.close();
+      }
+    });
   });
 
   it('uses an in-memory database for :memory:', () => {

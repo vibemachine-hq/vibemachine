@@ -27,7 +27,7 @@ export interface DoctorDeps {
   /** Uid the master runs as (data dir ownership). */
   uid?: number | null;
   /** SQLite `PRAGMA quick_check` result and migration counts. */
-  db?: { integrity(): string; migrations(): { applied: number; known: number } };
+  db?: { integrity(): string; migrations(): { applied: number; known: number; pending: string[]; unknown: number } };
   nodes?: () => Node[];
   /** Node clock minus master clock in ms from the last heartbeat (null: the node does not report its clock). */
   clockSkew?: (node: Node) => number | null;
@@ -137,24 +137,25 @@ const db: DoctorCheckDef = {
       ];
     }
     const m = db.migrations();
-    if (m.applied < m.known) {
+    if (m.pending.length > 0) {
+      const names = m.pending.slice(0, 5).join(', ') + (m.pending.length > 5 ? ', …' : '');
       return [
         bad(
           'fail',
           'db',
           DB_TITLE,
-          `${m.known - m.applied} of ${m.known} migrations not applied`,
+          `${m.pending.length} of ${m.known} migrations not applied (${names})`,
           'Restart the master: it applies pending migrations at start (a backup is written first). Check its log if it fails.',
         ),
       ];
     }
-    if (m.applied > m.known) {
+    if (m.unknown > 0) {
       return [
         bad(
           'warn',
           'db',
           DB_TITLE,
-          `the database has ${m.applied} migrations, this version knows ${m.known} (a newer version ran on it)`,
+          `the database has ${m.unknown} migration${m.unknown === 1 ? '' : 's'} this version does not know (a newer version ran on it)`,
           'Run the newest VibeMachine version on this data dir, or restore the backup made before the upgrade.',
         ),
       ];

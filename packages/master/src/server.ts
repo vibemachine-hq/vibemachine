@@ -55,6 +55,11 @@ export async function startMaster(
       path: env.dbPath,
       backupDir: join(env.dataDir, 'backups'),
       onBackup: (file, info) => logger.info({ file, ...info }, 'database backed up before migrations'),
+      onMigrated: ({ applied, outOfOrder }) => {
+        logger.info({ applied }, 'database migrations applied');
+        // Stamped before an already applied migration: drizzle's own migrator would have skipped these (VM-455).
+        if (outOfOrder.length > 0) logger.warn({ outOfOrder }, 'out-of-order migrations applied');
+      },
     });
   } catch (err) {
     for (const lock of locks) lock.release();

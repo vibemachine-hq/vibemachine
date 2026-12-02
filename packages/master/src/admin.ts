@@ -163,11 +163,11 @@ export function openAdminDb(processEnv: NodeJS.ProcessEnv): MasterDatabase {
   if (!existsSync(env.dbPath))
     throw new Error(`no master database at ${env.dbPath} (check VIBEM_DATA_DIR / VIBEM_DB_PATH)`);
   const db = createMasterDatabase({ path: env.dbPath, migrate: false });
-  const { applied, known } = migrationState(db.sqlite);
-  if (applied !== known) {
+  const { applied, known, pending, unknown } = migrationState(db.sqlite);
+  if (pending.length > 0 || unknown > 0) {
     db.close();
     throw new Error(
-      `database schema (${applied} migrations) does not match this master (${known}); ` +
+      `database schema (${applied + unknown} migrations) does not match this master (${known}); ` +
         'run the admin command with the image that serves this database',
     );
   }

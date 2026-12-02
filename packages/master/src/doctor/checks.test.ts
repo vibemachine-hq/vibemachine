@@ -37,7 +37,7 @@ function deps(over: Partial<DoctorDeps> = {}): DoctorDeps {
     dbPath: '/data/vibemachine.db',
     fs: fakeFs(),
     uid: 1000,
-    db: { integrity: () => 'ok', migrations: () => ({ applied: 50, known: 50 }) },
+    db: { integrity: () => 'ok', migrations: () => ({ applied: 50, known: 50, pending: [], unknown: 0 }) },
     nodes: () => [node()],
     clockSkew: () => 200,
     certs: () => [
@@ -213,13 +213,37 @@ describe('runChecks', () => {
 
   it('database: integrity error or pending migrations → fail; newer schema → warn', async () => {
     const broken = await byId(
-      deps({ db: { integrity: () => 'row 3 missing', migrations: () => ({ applied: 1, known: 1 }) } }),
+      deps({
+        db: { integrity: () => 'row 3 missing', migrations: () => ({ applied: 1, known: 1, pending: [], unknown: 0 }) },
+      }),
     );
     expect(broken.get('db')).toMatchObject({ status: 'fail', fix: expect.stringContaining('backups') });
-    const pending = await byId(deps({ db: { integrity: () => 'ok', migrations: () => ({ applied: 48, known: 50 }) } }));
-    expect(pending.get('db')).toMatchObject({ status: 'fail', detail: '2 of 50 migrations not applied' });
-    const newer = await byId(deps({ db: { integrity: () => 'ok', migrations: () => ({ applied: 51, known: 50 }) } }));
-    expect(newer.get('db')?.status).toBe('warn');
+    const pending = await byId(
+      deps({
+        db: {
+          integrity: () => 'ok',
+          migrations: () => ({ applied: 48, known: 50, pending: ['0012_a', '0049_b'], unknown: 0 }),
+        },
+      }),
+    );
+    expect(pending.get('db')).toMatchObject({
+      status: 'fail',
+      detail: '2 of 50 migrations not applied (0012_a, 0049_b)',
+    });
+    // VM-455: a skipped older migration fails even when the row count matches (a newer build's migration applied).
+    const skipped = await byId(
+      deps({
+        db: {
+          integrity: () => 'ok',
+          migrations: () => ({ applied: 49, known: 50, pending: ['0067_fts'], unknown: 1 }),
+        },
+      }),
+    );
+    expect(skipped.get('db')).toMatchObject({ status: 'fail', detail: expect.stringContaining('0067_fts') });
+    const newer = await byId(
+      deps({ db: { integrity: () => 'ok', migrations: () => ({ applied: 50, known: 50, pending: [], unknown: 1 }) } }),
+    );
+    expect(newer.get('db')).toMatchObject({ status: 'warn', detail: expect.stringContaining('1 migration this') });
   });
 
   it('backups: none or older than a week → warn', async () => {

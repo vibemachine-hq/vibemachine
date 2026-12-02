@@ -2091,3 +2091,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   258) behind protocol 36 plus the `node_log` capability; the stream is NDJSON so the master can redact and filter it
   line by line. `vibem node logs -f` on a node that cannot be followed prints the stored lines and why, exit 0
   (reading the log is the point; the reason is on stderr).
+
+- **2026-12-02 — The master applies migrations by hash, not by stamp (task VM-455).** Drizzle's SQLite migrator
+  applies only journal entries stamped after the newest applied row, so a migration merged after a newer-stamped one
+  (two branches, or dev running a run-branch build first) was skipped silently. The master now runs its own migrator
+  over drizzle's journal and `__drizzle_migrations` table (same hash, same rows): every entry whose hash or stamp has
+  no row is applied, in journal order, in one transaction; out-of-order ones are logged as a warning. Matching by hash
+  *or* stamp keeps a re-stamped entry and a reformatted file from running twice. Rows no entry matches count as
+  "a newer version ran" (doctor warn, admin commands refuse), not as applied entries, so a count can no longer hide a
+  skipped migration. The gate fails on a journal whose stamps are not strictly increasing; a branch's migration
+  stamped before the merge target's newest is only a warning (it can only be fixed at merge time, where the journal
+  conflicts anyway and `migrations-check.mjs --fix` re-stamps it).

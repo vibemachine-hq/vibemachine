@@ -1,10 +1,10 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { ensurePrivateFile, restrictFile } from '../fs-private.js';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import * as schema from './schema.js';
 
 export type Schema = typeof schema;
@@ -34,6 +34,8 @@ export interface OpenDatabaseOptions {
   now?: () => number;
   /** Told about a backup written before migrations. */
   onBackup?: (file: string, info: { applied: number; pending: number }) => void;
+  /** Told which migrations were applied and which of them were out of order (stamped before an applied one). */
+  onMigrated?: (result: MigrationResult) => void;
 }
 
 export interface DatabaseHandle {
@@ -67,7 +69,8 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
     const db = drizzle({ client: sqlite, schema });
     if (opts.migrate !== false) {
       if (file && opts.backupDir) backupBeforeMigrations(sqlite, opts);
-      runMigrations(db, opts.migrationsDir);
+      const result = runMigrations(sqlite, opts.migrationsDir);
+      if (result.applied.length > 0) opts.onMigrated?.(result);
     }
     return { db, sqlite, close: () => sqlite.close() };
   } catch (err) {
@@ -76,33 +79,117 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
   }
 }
 
-/** Applies pending migrations from `migrationsDir` (default `MIGRATIONS_DIR`). */
-export function runMigrations(db: Db, migrationsDir = MIGRATIONS_DIR): void {
-  migrate(db, { migrationsFolder: migrationsDir });
+/** One drizzle-kit migration of the journal: tag, `when` stamp, file hash (as drizzle computes it) and statements. */
+export interface MigrationEntry {
+  tag: string;
+  when: number;
+  hash: string;
+  statements: string[];
 }
 
-/** Number of migrations in the folder (drizzle-kit journal) and already applied to `sqlite`. */
-export function migrationState(
-  sqlite: Database.Database,
-  migrationsDir = MIGRATIONS_DIR,
-): { applied: number; known: number } {
+export interface MigrationResult {
+  /** Tags applied by this call, in journal order. */
+  applied: string[];
+  /** Of those, the ones stamped before a migration that was already applied (VM-455). */
+  outOfOrder: string[];
+}
+
+/** Reads the drizzle-kit journal and its SQL files (same hash and statement split as drizzle's own reader). */
+export function readMigrations(migrationsDir = MIGRATIONS_DIR): MigrationEntry[] {
   const journal = JSON.parse(readFileSync(join(migrationsDir, 'meta', '_journal.json'), 'utf8')) as {
-    entries: unknown[];
+    entries: { tag: string; when: number }[];
   };
+  return journal.entries.map((e) => {
+    const file = join(migrationsDir, `${e.tag}.sql`);
+    if (!existsSync(file)) throw new Error(`migration ${e.tag}: no file ${file}`);
+    const text = readFileSync(file).toString();
+    return {
+      tag: e.tag,
+      when: e.when,
+      hash: createHash('sha256').update(text).digest('hex'),
+      statements: text.split('--> statement-breakpoint'),
+    };
+  });
+}
+
+interface AppliedRow {
+  hash: string;
+  created_at: number;
+}
+
+function appliedRows(sqlite: Database.Database): AppliedRow[] {
   const table = sqlite
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'")
     .get();
-  const applied = table
-    ? (sqlite.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get() as { n: number }).n
-    : 0;
-  return { applied, known: journal.entries.length };
+  if (!table) return [];
+  return (sqlite.prepare('SELECT hash, created_at FROM __drizzle_migrations').all() as AppliedRow[]).map((r) => ({
+    hash: String(r.hash),
+    created_at: Number(r.created_at),
+  }));
+}
+
+/**
+ * Splits the journal into applied and pending entries. An entry counts as applied when a `__drizzle_migrations` row
+ * has its hash or its `when` stamp (`created_at`) — the hash survives a re-stamped journal entry, the stamp survives
+ * a reformatted file. Rows that match no entry are `unknown` (a newer build ran on this database).
+ */
+function classify(
+  entries: MigrationEntry[],
+  rows: AppliedRow[],
+): { pending: MigrationEntry[]; appliedCount: number; unknown: number; maxApplied: number } {
+  const hashes = new Set(rows.map((r) => r.hash));
+  const stamps = new Set(rows.map((r) => r.created_at));
+  const pending = entries.filter((e) => !hashes.has(e.hash) && !stamps.has(e.when));
+  const known = new Set(entries.flatMap((e) => [e.hash, String(e.when)]));
+  const unknown = rows.filter((r) => !known.has(r.hash) && !known.has(String(r.created_at))).length;
+  const maxApplied = rows.reduce((m, r) => Math.max(m, r.created_at), 0);
+  return { pending, appliedCount: entries.length - pending.length, unknown, maxApplied };
+}
+
+/**
+ * Applies every journal entry not yet in `__drizzle_migrations`, in journal order, in one transaction (VM-455).
+ * Drizzle's own migrator applies only entries stamped after the newest applied one, so a migration that lands after
+ * a newer-stamped one (two branches each adding one, merged in the other order) was skipped silently. The table and
+ * its rows stay drizzle's format.
+ */
+export function runMigrations(sqlite: Database.Database, migrationsDir = MIGRATIONS_DIR): MigrationResult {
+  const entries = readMigrations(migrationsDir);
+  sqlite.exec(
+    'CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)',
+  );
+  const { pending, maxApplied } = classify(entries, appliedRows(sqlite));
+  const result: MigrationResult = { applied: [], outOfOrder: [] };
+  if (pending.length === 0) return result;
+  const record = sqlite.prepare('INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)');
+  sqlite.transaction(() => {
+    for (const m of pending) {
+      for (const stmt of m.statements) if (stmt.trim()) sqlite.exec(stmt);
+      record.run(m.hash, m.when);
+      result.applied.push(m.tag);
+      if (m.when < maxApplied) result.outOfOrder.push(m.tag);
+    }
+  })();
+  return result;
+}
+
+/**
+ * Migrations of the folder (drizzle-kit journal) against `sqlite`: `known` entries, `applied` of them, the `pending`
+ * tags (also out-of-order ones, VM-455) and `unknown` applied rows no entry matches (a newer version ran on it).
+ */
+export function migrationState(
+  sqlite: Database.Database,
+  migrationsDir = MIGRATIONS_DIR,
+): { applied: number; known: number; pending: string[]; unknown: number } {
+  const entries = readMigrations(migrationsDir);
+  const { pending, appliedCount, unknown } = classify(entries, appliedRows(sqlite));
+  return { applied: appliedCount, known: entries.length, pending: pending.map((p) => p.tag), unknown };
 }
 
 /** `VACUUM INTO` copy of a database that has data and pending migrations; prunes old copies. */
 function backupBeforeMigrations(sqlite: Database.Database, opts: OpenDatabaseOptions): void {
-  const { applied, known } = migrationState(sqlite, opts.migrationsDir);
+  const { applied, pending } = migrationState(sqlite, opts.migrationsDir);
   // A brand-new database has nothing to lose; an up-to-date one needs no copy.
-  if (applied === 0 || known <= applied) return;
+  if (applied === 0 || pending.length === 0) return;
   const dir = opts.backupDir as string;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stamp = new Date((opts.now ?? Date.now)())
@@ -114,7 +201,7 @@ function backupBeforeMigrations(sqlite: Database.Database, opts: OpenDatabaseOpt
   if (existsSync(target)) rmSync(target);
   sqlite.prepare('VACUUM INTO ?').run(target);
   restrictFile(target);
-  opts.onBackup?.(target, { applied, pending: known - applied });
+  opts.onBackup?.(target, { applied, pending: pending.length });
   const keep = opts.keepBackups ?? 5;
   const old = readdirSync(dir)
     .filter((f) => f.startsWith(prefix) && f.endsWith('.db'))

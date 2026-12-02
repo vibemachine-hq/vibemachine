@@ -45,7 +45,15 @@ import {
 import { taskRepository } from './repositories/tasks.js';
 import { searchRepository, transcriptIndexRepository } from './repositories/search.js';
 
-export { MIGRATIONS_DIR, openDatabase, runMigrations, type Db, type DatabaseHandle } from './database.js';
+export {
+  MIGRATIONS_DIR,
+  migrationState,
+  openDatabase,
+  runMigrations,
+  type Db,
+  type DatabaseHandle,
+  type MigrationResult,
+} from './database.js';
 export { createIdGenerator, newId, type IdGenerator } from './ids.js';
 export { deriveKeyPrefix, formatTaskKey, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from './keys.js';
 export type { RepoContext } from './repositories/context.js';

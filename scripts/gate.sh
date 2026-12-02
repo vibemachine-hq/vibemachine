@@ -9,6 +9,8 @@
 # files. The dependency audit (`pnpm audit --prod`, task 242) only warns: advisories or an unreachable registry show
 # as "warn"; skip it with VIBEM_GATE_AUDIT=0. The public-tree check (scripts/public-tree-check.mjs, task VM-57) fails
 # the gate when a hashed deny-listed value (private emails, LAN ranges, host names, tooling paths) is in the tree.
+# The migrations check (scripts/migrations-check.mjs, task VM-455) fails on an out-of-order or misnumbered drizzle
+# journal and warns (in the summary) when the branch's new migrations are stamped before the merge target's newest.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,6 +32,7 @@ steps=(
   "licence|pnpm -s license:check"
   "secrets|node scripts/secret-scan.mjs --staged"
   "public-tree|node scripts/public-tree-check.mjs"
+  "migrations|node scripts/migrations-check.mjs"
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
 # UI e2e suite (task 73): every M4 screen at 1280/390 px in headless Chromium against a seeded throwaway master on a
