@@ -4,8 +4,10 @@ import {
   commitsLine,
   deploySource,
   envState,
+  checksText,
   formProblem,
   healthBody,
+  parseChecks,
   healthTitle,
   parseVars,
   redeployable,
@@ -54,6 +56,12 @@ describe('health of a save and of a deployment (VM-258)', () => {
       url: 'http://b/h',
       checks,
     });
+  });
+  it('a save takes the checks the form gives (VM-334), none drops them', () => {
+    expect(healthBody('', { checks }, [])).toBeNull();
+    expect(healthBody('http://a/h', { checks }, [])).toEqual({ url: 'http://a/h' });
+    const http = [{ kind: 'http' as const, url: 'http://127.0.0.1/h' }];
+    expect(healthBody('', null, http)).toEqual({ checks: http });
   });
   it('one tooltip line per result', () => {
     expect(
@@ -143,5 +151,33 @@ describe('node deploy target in the form (VM-301)', () => {
     expect(redeployable({ status: 'failed', commits: { workspace: 'a3f9c2e' } })).toBe(true);
     expect(redeployable({ status: 'failed', commits: {} })).toBe(false);
     expect(redeployable({ status: 'running', commits: { workspace: 'a3f9c2e' } })).toBe(false);
+  });
+});
+
+describe('node checks in the form (VM-334)', () => {
+  const current = [
+    { kind: 'http' as const, url: 'http://127.0.0.1:8080/h', expect_status: 204, timeout_seconds: 30 },
+    { kind: 'command' as const, command: 'docker compose ps' },
+  ];
+  it('one line per check, a URL or a command', () => {
+    expect(checksText(undefined)).toBe('');
+    expect(checksText(current)).toBe('http://127.0.0.1:8080/h\ndocker compose ps');
+  });
+  it('parses lines back, keeping the settings of unchanged checks', () => {
+    expect(parseChecks('', current)).toEqual({ checks: [] });
+    expect(parseChecks(checksText(current), current)).toEqual({ checks: current });
+    expect(parseChecks('  https://x.example.com/h \n\ncurl -f http://web/h', undefined)).toEqual({
+      checks: [
+        { kind: 'http', url: 'https://x.example.com/h' },
+        { kind: 'command', command: 'curl -f http://web/h' },
+      ],
+    });
+  });
+  it('names the first problem', () => {
+    expect(parseChecks('http://a b', undefined)).toEqual({ error: expect.stringMatching(/line 1: a URL/) });
+    expect(parseChecks(Array.from({ length: 11 }, (_, i) => `true ${i}`).join('\n'), undefined)).toEqual({
+      error: 'Node checks: at most 10',
+    });
+    expect(parseChecks(`ok\n${'x'.repeat(4001)}`, undefined)).toEqual({ error: expect.stringMatching(/line 2/) });
   });
 });

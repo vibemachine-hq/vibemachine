@@ -614,7 +614,11 @@ const devEnv = r.environments.create({
   name: 'dev',
   url: 'http://10.0.1.140:8080',
   deploy: { kind: 'script', command: 'docker compose -p shop-dev up -d --build' },
-  health: { url: 'http://10.0.1.140:8080/healthz' },
+  // A node check beside the master's URL check (VM-258), shown on the card (VM-334).
+  health: {
+    url: 'http://10.0.1.140:8080/healthz',
+    checks: [{ kind: 'command', command: 'docker compose -p shop-dev ps --status running' }],
+  },
 });
 const prodEnv = r.environments.create({
   project_id: shop.id,
