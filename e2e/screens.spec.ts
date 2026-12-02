@@ -2078,6 +2078,41 @@ test('settings registry: Usage and cleanup — usage per project, last cleanup, 
   await dialog.getByRole('button', { name: 'Close' }).last().click();
 });
 
+test('node detail: System card platforms — QEMU-emulated, none with why (task VM-509)', async ({ page }, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  let platforms: unknown = null;
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as { last_heartbeat: { at: string; system: { platforms?: unknown } } };
+    n.last_heartbeat.at = new Date().toISOString();
+    if (platforms) n.last_heartbeat.system.platforms = platforms;
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.goto(`${base()}/nodes/${id}/system`);
+  await settle(page);
+  await expect(page.getByText('linux/arm64 (native), linux/amd64 (QEMU)')).toBeVisible();
+  await page.getByText('Platforms', { exact: true }).scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-platforms-qemu');
+  // No emulation: says so, with the note (long text wraps on the phone).
+  platforms = {
+    checked_at: new Date().toISOString(),
+    native: 'linux/arm64',
+    emulated: [],
+    source: 'host-inspect',
+    note: 'qemu-x86_64 registered without the F flag: not usable in containers (install qemu-user-static or qemu-user-binfmt)',
+  };
+  await page.reload();
+  await settle(page);
+  await expect(page.getByText('linux/arm64 (native) · no emulation')).toBeVisible();
+  await expect(page.getByText(/registered without the F flag/)).toBeVisible();
+  await page.getByText('Platforms', { exact: true }).scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-platforms-none');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Node image card — disabled reason, build dialog with the 409, a running build (task VM-278)', async ({
   page,
 }, info) => {

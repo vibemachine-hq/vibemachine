@@ -199,6 +199,14 @@ r.nodes.update(node.id, {
         master_url: 'https://10.0.1.20:3200',
       },
       vibem: { version: '0.4.0', protocol: 27, data_dir: '/var/lib/vibemachine' },
+      // Container platforms, native + QEMU-emulated (task VM-509).
+      platforms: {
+        checked_at: new Date(now - 60_000).toISOString(),
+        native: 'linux/arm64',
+        emulated: ['linux/amd64'],
+        source: 'host-inspect',
+        note: null,
+      },
       // Pending OS updates of the host (task VM-37).
       updates: {
         checked_at: new Date(Date.now() - 2 * 3600_000).toISOString(),
