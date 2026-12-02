@@ -103,6 +103,15 @@ export function sessionHint(run: Run | null, nodeDown?: string | null): string {
   }
 }
 
+/**
+ * The session this view showed until `next` took its place (task VM-453), or null: a new session the platform started
+ * (the provider lost the old one, an automatic refresh, a start from another tab) or the end of the one shown. The view
+ * reveals it above the current one with its divider, as after its own Fresh context.
+ */
+export function replacedSession(shown: string | null, next: string | null): string | null {
+  return shown !== null && shown !== next ? shown : null;
+}
+
 export function ControllerChat({
   draftKey,
   queryKey,
@@ -188,6 +197,17 @@ export function ControllerChat({
   // The session a Fresh context just ended: shown above with its divider and summary link (task VM-77).
   const [refreshedFrom, setRefreshedFrom] = useState<string | null>(null);
   const [refreshStarted, setRefreshStarted] = useState<string | null>(null);
+  // A session replaced or ended without this tab's Fresh context (task VM-453: the platform started a new one after the
+  // provider lost it, an automatic refresh, a start from another tab or the CLI): the view follows the new session and
+  // shows the one it was on above it with its divider, as after its own Fresh context.
+  const shownRun = useRef<string | null>(null);
+  useEffect(() => {
+    const id = run?.id ?? null;
+    const prev = shownRun.current;
+    shownRun.current = id;
+    const from = replacedSession(prev, id);
+    if (from) setRefreshedFrom(from);
+  }, [run?.id]);
   const doRefresh = useMutation({
     mutationFn: () => refresh!(),
     onMutate: () => {
@@ -569,6 +589,7 @@ export function ControllerChat({
           ) : null}
           {run ? (
             <ChatTranscript
+              key={run.id}
               run={run}
               onCount={setCount}
               onCompaction={setCompaction}

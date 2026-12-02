@@ -63,11 +63,19 @@ function apiFetch(runId: string): FetchPage {
 
 /** The transcript of a run, loaded page by page and kept live from `run.event` while `live`. */
 export function useRunTranscript(runId: string, live: boolean, fetchPage?: FetchPage): TranscriptSnapshot {
-  const [store] = useState(() => {
+  // One loader per run (task VM-453): a view whose session is replaced (a controller session the platform started
+  // after the provider lost the old one) must not keep reading — and feeding live entries into — the old run's loader.
+  const make = () => {
     const listeners = new Set<() => void>();
     const loader = new TranscriptLoader(fetchPage ?? apiFetch(runId), () => listeners.forEach((l) => l()));
-    return { loader, listeners };
-  });
+    return { runId, loader, listeners };
+  };
+  const [state, setStore] = useState(make);
+  let store = state;
+  if (store.runId !== runId) {
+    store = make();
+    setStore(store);
+  }
   const subscribe = useCallback(
     (fn: () => void) => {
       store.listeners.add(fn);

@@ -4,7 +4,7 @@
  * review. Plus the key interactions (command palette, task drawer, inbox detail, dialogs) and the empty, error and
  * long-non-ASCII-name states.
  */
-import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -848,6 +848,94 @@ test('compaction and fresh context show in the chat: dividers, live state with e
   await expect(divider).toContainText('the next session starts from its summary');
   await expect(bar).toContainText('your next message starts a new session');
   await check(page, w, info, 'chat-refresh-done');
+});
+
+test('controller chat follows a session the platform started in place of a lost one (VM-453)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const bar = page.getByTestId('chat-status-bar');
+  // The shown session (Shop's idle one) is lost by the provider and VibeMachine starts a new one by itself: nothing in
+  // this tab asks for it, only `run.*` events on the live socket say so. The new session is served by routes (the
+  // global controller's run under another model) so the seeded data is left alone.
+  const shop = await api<Item>(page, '/projects/shop');
+  const old = await api<Item>(page, '/projects/shop/controller');
+  const global = await api<Item & { model: string }>(page, '/controller');
+  const fresh = { ...global, project_id: shop.id, status: 'running', model: 'claude-opus-5-5', effort: 'low' };
+  const reason = 'refreshed (the provider lost the session; the message went to a new session)';
+  let replaced = false;
+  let streamed = false;
+  let socket: WebSocketRoute | null = null;
+  await page.routeWebSocket(/\/api\/v1\/events/, (ws) => {
+    ws.connectToServer();
+    socket = ws;
+  });
+  const at = (s: number) => new Date(Date.now() - 30_000 + s * 1000).toISOString();
+  const entries = [
+    { seq: 1, at: at(0), events: [{ kind: 'session', sessionId: '0f1e2d3c-4b5a-4968-8776-655443322110' }] },
+    { seq: 2, at: at(1), events: [{ kind: 'text', text: 'Picked up from the summary: SHO-2 is next.' }] },
+  ];
+  const live = { seq: 3, at: at(20), events: [{ kind: 'text', text: 'Streamed live into the new session.' }] };
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    const all = streamed ? [...entries, live] : entries;
+    await r.fulfill({
+      json: {
+        run_id: global.id,
+        format: 'normalized',
+        items: all.filter((e) => e.seq > after),
+        last_seq: all.length,
+        next_after_seq: null,
+      },
+    });
+  });
+  await page.route('**/api/v1/projects/*/controller', async (r) => {
+    // GET: the new session; POST: a message goes to it (the master answers with the session that took it).
+    return replaced ? r.fulfill({ json: fresh }) : r.fallback();
+  });
+  await page.route('**/api/v1/runs?*mode=controller*', async (r) => {
+    const response = await r.fetch();
+    const body = (await response.json()) as { items: Record<string, unknown>[] };
+    if (replaced) {
+      for (const it of body.items) {
+        if (it.id === old.id) Object.assign(it, { status: 'stopped', reason, ended_at: at(10) });
+      }
+      body.items.unshift(fresh);
+    }
+    await r.fulfill({ response, json: body });
+  });
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(bar.getByText('idle', { exact: true })).toBeVisible();
+  expect(socket, 'the page listens on the events socket').not.toBeNull();
+
+  replaced = true;
+  const send = (e: Record<string, unknown>) =>
+    socket!.send(JSON.stringify({ project_id: shop.id, actor: 'system', ...e }));
+  send({ type: 'run.ended', run_id: old.id, summary: `run stopped: ${reason}` });
+  send({ type: 'run.queued', run_id: global.id, summary: 'controller run queued' });
+  // Within seconds, without a reload: the new session's transcript, its state and model, the old one above with its
+  // divider.
+  await expect(transcript.getByText('Picked up from the summary: SHO-2 is next.')).toBeVisible({ timeout: 5000 });
+  await expect(bar.getByText('running', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('separator', {
+      name: 'Session ended: Fresh context (the provider lost the session; the message went to a new session)',
+    }),
+  ).toBeVisible();
+  if (!phone) await expect(page.getByTitle(/claude-opus-5-5/).first()).toBeVisible();
+  // New replies stream in: a live transcript entry of the new run shows (the old run's loader would drop it).
+  streamed = true;
+  send({ type: 'run.event', run_id: global.id, data: { run_id: global.id, entries: [live] } });
+  await expect(transcript.getByText('Streamed live into the new session.')).toBeVisible({ timeout: 5000 });
+  // Messages go to the new session: its inputs are read again after the send.
+  const inputs = page.waitForRequest((q) => q.url().includes(`run=${global.id}`) && q.url().includes('run.input'));
+  await page.getByRole('textbox', { name: 'Message' }).fill('Go on with SHO-2.');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await inputs;
+  await check(page, w, info, 'chat-platform-replaced');
 });
 
 test('context meter shows the window with the refresh tick; past the threshold it explains and offers Fresh context (VM-78)', async ({
