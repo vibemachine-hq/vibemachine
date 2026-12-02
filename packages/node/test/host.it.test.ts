@@ -251,7 +251,7 @@ describe.skipIf(!enabled)('host runtime on systemd (task 466)', () => {
       argv: [
         'sh',
         '-c',
-        `id -u; sudo -n id -u; sudo -n systemd-run --unit ${svc} -p MemoryMax=16M sleep 30 && ` +
+        `id -u; sudo -n id -u; sudo -n systemd-run --quiet --unit ${svc} -p MemoryMax=16M sleep 30 && ` +
           `sudo -n systemctl is-active ${svc}; sudo -n systemctl stop ${svc}`,
       ],
       env: {},
