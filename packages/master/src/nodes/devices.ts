@@ -174,6 +174,14 @@ export function pickGpus(
   return { picked };
 }
 
+/**
+ * GPUs on a node that runs could get (task VM-18): exposed, plugged in and usable here. Placement steers runs that
+ * ask for no GPU away from such nodes, so GPU runs find them free.
+ */
+export function spareGpus(all: readonly Device[]): number {
+  return all.filter((d) => d.kind === 'gpu' && d.expose && d.connected && !!d.dev_path && !d.gpu?.unavailable).length;
+}
+
 /** `gpu0` or the owner's label. */
 function gpuName(d: Device): string {
   return d.label || (d.gpu?.index != null ? `gpu${d.gpu.index}` : d.name || d.id);

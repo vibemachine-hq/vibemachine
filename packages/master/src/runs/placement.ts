@@ -14,6 +14,9 @@
  *
  * Score (higher wins, ties by name): +10 per matching `prefer` label, +5 locality (the node ran this project recently,
  * so its mirrors and caches are warm), −3 per active run, −5 × load per core, −5 for a `PreferNoSchedule` taint.
+ * Least waste (task VM-18), below the prefer labels: up to +3 for a tight fit (the share of the node's free allocatable
+ * CPU or memory the run's requests take: best fit leaves big nodes for big runs), and −2 on a node with schedulable
+ * GPUs for a run that asks for none (they stay free for GPU runs).
  * Node work windows (task VM-3) refuse work runs outside them; the thermal policy for running containers is
  * `nodes/thermal.ts`.
  *
@@ -72,6 +75,13 @@ export interface PlacementInput<A> {
    * reported missing in its last heartbeat), else null. Unknown presence (an older node) does not refuse.
    */
   mountRefusal?: (node: Node) => string | null;
+  /**
+   * Least waste (task VM-18): the share (0–1) of the node's free allocatable CPU or memory the run's requests take,
+   * null when unknown. Absent = no fit score.
+   */
+  fitShare?: (node: Node, active: readonly Run[]) => number | null;
+  /** The run asks for no GPU: how many schedulable GPUs the node has (they should stay free for GPU runs). */
+  spareGpus?: (node: Node) => number;
 }
 
 export interface PlacementResult<A> {
@@ -228,6 +238,19 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
         score += 10;
         why.push(`prefer ${k}=${v} +10`);
       }
+    }
+    const share = input.fitShare?.(node, active) ?? null;
+    if (share !== null) {
+      const bonus = Math.round(3 * share * 10) / 10;
+      if (bonus > 0) {
+        score += bonus;
+        why.push(`fit ${Math.round(share * 100)} % of free +${bonus}`);
+      }
+    }
+    const gpus = input.spareGpus?.(node) ?? 0;
+    if (gpus > 0) {
+      score -= 2;
+      why.push(`keeps ${gpus} GPU${gpus === 1 ? '' : 's'} free −2`);
     }
     if (input.projectSlug && nodeSetting(node.settings, 'preferred_projects').includes(input.projectSlug)) {
       score += 8;

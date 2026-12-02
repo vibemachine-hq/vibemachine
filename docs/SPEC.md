@@ -1468,7 +1468,7 @@ the run page's message box, `vibem run say`) resume the same provider session in
 Filter nodes: `ready`, version ok, inside work windows, `require` labels match, taints tolerated, requested devices
 present + exposed + unlocked, provider CLI + an eligible account available, free RAM ≥ `min_free_ram_mb`, **resource fit**
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
-run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
+run limits capped at the node's `limits_per_run_max` (never refused, task VM-130), host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
 Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above (devices since task VM-2, right
 after the taints, from the run's task's `requirements.devices`), in that
@@ -1477,7 +1477,10 @@ order with the first failing one as the node's reason; `require` = config
 node's own fields unless the owner set such a label; a `NoSchedule`/`NoExecute` taint `key[=value]` refuses runs that
 do not require that key (and value), `PreferNoSchedule` costs 5 points; free RAM, temperature and "throttled now"
 (Pi flags 0x4/0x8) only refuse with telemetry. Score: +10 per matching `prefer` label, +5 when the node ran the project
-in its last 50 runs, −3 per active run, −5 × load per core; ties by name. Every node's line (`x86: chosen, score 10
+in its last 50 runs, −3 per active run, −5 × load per core; least waste (task VM-18, below the `prefer` labels): up
+to +3 × the share of the node's free allocatable CPU or memory the run's requests take (best fit: big nodes stay free
+for big runs) and −2 on a node with schedulable GPUs (exposed, plugged in, usable) for a run that asks for none; ties
+by name. Every node's line (`x86: chosen, score 10
 (prefer speed=fast +10)` / `pi: labels: needs arch=amd64`) is in `409 no_placement` `nodes[]` and in the `run.queued`
 event's `data.placement`.
 - **Node work windows** (task VM-3): `node.work_windows` entries are `[days ]HH:MM-HH:MM` in the owner time zone

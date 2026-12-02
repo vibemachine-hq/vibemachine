@@ -140,6 +140,29 @@ export function resourceShortfall(
 }
 
 /**
+ * How tightly the run fits the node (task VM-18, least waste): the largest share of the node's free allocatable CPU or
+ * memory (allocatable minus its active runs' requests) that the run's requests take, 0–1. Null when the node reports
+ * neither amount or nothing is free (the fit check refuses such a node anyway).
+ */
+export function requestShare(
+  node: Pick<Node, 'effective_resources'>,
+  resources: Pick<RunResources, 'requests'>,
+  active: readonly Pick<Run, 'resources'>[],
+): number | null {
+  const alloc = node.effective_resources.allocatable;
+  const used = requestedBy(active);
+  let share: number | null = null;
+  for (const k of ['cpus', 'memory_mb'] as const) {
+    const a = alloc[k];
+    if (a === null) continue;
+    const free = a - used[k];
+    if (free <= 0) continue;
+    share = Math.max(share ?? 0, Math.min(1, resources.requests[k] / free));
+  }
+  return share;
+}
+
+/**
  * Why no online node offers these explicit run limits (task VM-117: checked when run limits are saved), or null when
  * one does — or when the limits are automatic, no node is online or none reports its per-run max (nothing to judge).
  * Runs are capped at the per-run max of their node and never wait for it (task VM-130); this only tells the owner.
