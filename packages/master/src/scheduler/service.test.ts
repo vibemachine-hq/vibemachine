@@ -553,6 +553,67 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(active()).toEqual([expect.objectContaining({ mode: 'test', lane_id: null })]);
   });
 
+  it.each([false, true])(
+    'a merge task while a dev run holds the main stream and review is full starts the merge run (VM-506, concurrent_test %s)',
+    async (concurrent) => {
+      setGlobal({
+        cluster: { max_parallel_runs: 8 },
+        alternation: { test_review_threshold: 2 },
+        parallel: { concurrent_test: concurrent },
+      });
+      // An owner-started dev run on the main stream (the lanes' tasks are done).
+      mdb.repos.tasks.update(tasks.web!, { status: 'done' } as never);
+      mdb.repos.tasks.update(tasks.node!, { status: 'done' } as never);
+      const dev = await runs.start(p, { mode: 'dev' }, 'owner');
+      expect(dev.lane_id).toBeNull();
+      for (const t of ['a', 'b']) mdb.repos.tasks.create({ project_id: p.id, title: t, status: 'review' } as never);
+      mdb.repos.tasks.create({ project_id: p.id, title: 'merge it', type: 'merge', status: 'ready' } as never);
+      const s = laneScheduler();
+      const pass = await s.tick();
+      // Never nothing: the merge run starts beside the main-stream dev run.
+      expect(pass.started.map((x) => x.mode)).toEqual(['merge']);
+      expect(
+        active()
+          .map((r) => r.mode)
+          .sort(),
+      ).toEqual(['dev', 'merge']);
+      // The due test follows the merge run; the status says so.
+      const st = s.status().projects.find((x) => x.slug === 'lanes')!;
+      expect(st.state).toBe('running');
+      expect(st.waits).toEqual([expect.stringMatching(/^test waits: merge run [0-9A-Z]{6} running$/)]);
+      expect(st.reason).toContain('; test waits: merge run');
+    },
+  );
+
+  it('status explains a waiting merge and the test behind it (VM-506)', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_review_threshold: 1 } });
+    let merging = false;
+    const s = scheduler({
+      merging: () => merging,
+      lanes: {
+        open: (id) => lanes.openLanes(id),
+        hasDevWork: (id, lane) => new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane }).task !== null,
+      },
+    });
+    const test = await runs.start(p, { mode: 'test' }, 'owner');
+    mdb.repos.tasks.create({ project_id: p.id, title: 'merge it', type: 'merge', status: 'ready' } as never);
+    let st = s.status().projects.find((x) => x.slug === 'lanes')!;
+    expect(st.waits).toEqual([`merge waits: test run ${test.id.slice(-6).toUpperCase()} running`]);
+    expect((await s.tick()).started).toHaveLength(0);
+    runs.end(test, 'succeeded', 'done', 'test');
+    // A merge of the ended run is in flight: merge and the due test both wait, and the status says why.
+    merging = true;
+    mdb.repos.tasks.create({ project_id: p.id, title: 'r', status: 'review' } as never);
+    st = s.status().projects.find((x) => x.slug === 'lanes')!;
+    expect(st.state).toBe('waiting');
+    expect(st.waits).toEqual([
+      'merge waits: merges of ended runs are in flight',
+      'test waits: merge pending (1 tasks in review)',
+    ]);
+    merging = false;
+    expect(s.status().projects.find((x) => x.slug === 'lanes')!.state).toBe('ready');
+  });
+
   it('a due test session waits until the dev lanes are done, then runs alone', async () => {
     setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 2, test_review_threshold: 99 } });
     expect((await laneScheduler().tick()).started).toHaveLength(3);
@@ -1036,7 +1097,7 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
     expect((await s.tick()).started).toHaveLength(0);
   });
 
-  it('on: a chosen merge stays serialized — it waits until nothing of the project runs', async () => {
+  it('on: a chosen merge waits for a running test session (not for dev runs, VM-506); nothing starts beside it', async () => {
     concurrent(true);
     review('to verify');
     const s = scheduler();

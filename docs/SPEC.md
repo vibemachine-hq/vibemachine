@@ -1147,7 +1147,8 @@ with Remove under the project header. `GET /scheduler` (per project) and `vibem 
 scheduler's reason then reads "the project is paused — pause point reached: <label>". Project controllers get
 `list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
 controller has the `projects` group).
-`merge` if a merge task exists → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
+`merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,
+VM-506) → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
 since task 532), or `test_max_hours` since
 last test, or ≥ `test_review_threshold` tasks in `review`, or no dev task available but review tasks exist →
 otherwise `dev`. Owner can force a mode once (`vibem run start --mode test`). Task 47: counters come from the run
@@ -3110,7 +3111,9 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
   of no open lane), together at most `parallel.max_lanes` dev runs; a lane run's `vibem next` only offers its lane's
-  tasks, a main-stream run skips the lanes' tasks. A merge run takes the main stream (lanes go on beside it). A due
+  tasks, a main-stream run skips the lanes' tasks. A merge run starts beside the project's dev runs — the lanes' and a
+  main-stream one alike (VM-506: it works on its own branch) — and waits only for an active test session or merge run
+  (lanes go on beside it; the main stream's next dev run waits for it). A due
   test session starts only once no other run of the project is active, and nothing starts beside it. Manual starts
   may name a lane (`POST /projects/:id/runs {lane}`, dev only); a task of an open lane implies it. A lane's `node` is
   the run's default node, its `model` applies like a task `model_override` (which still wins). A merge conflict
@@ -3128,15 +3131,22 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.max_lanes` and resource fit;
   a due test (the mode choice of §6.2 says `test`, so `dev_runs_since_test` and the review threshold still decide)
   starts beside active dev runs instead of waiting for an empty project. At most one test session per project; it
-  does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge stays
-  serialized as before (without lanes it waits until nothing of the project runs; with lanes it takes the free main
-  stream beside the lanes, never beside a test session). The test session verifies `merge_to` **as of its start**:
+  does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge starts beside
+  dev runs (VM-506; with or without lanes), never beside a test session or another merge run. The test session verifies `merge_to` **as of its start**:
   `vibem next` and its run context offer only tasks in `review` that entered review before the session was created
   and whose runs (dev/merge, any run holding the task) had ended by then; tasks reaching review later stay in
   `review` for the next test session. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
   before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
   serialized queue (conflict → merge task). The scheduler status reads "… — test running beside dev
   (concurrent_test)" while both run.
+- A pending merge never stalls the project (VM-506, 2026-12-02): the merge comes first in the mode choice, so a due
+  test waits behind it, but the merge itself waits only for a test session or merge run, never for dev runs (before,
+  an owner-started dev run on the main stream held a ready merge for an hour while review stood at its threshold and
+  nothing started). Without lanes and without `concurrent_test` the project stays one stream (a merge waits for any
+  active run). `GET /scheduler` lists per project `waits[]` — why the chosen mode, or a due test behind a pending
+  merge, does not start — and appends them to `reason`: "merge waits: test run 3KQ9ZX running", "merge waits: merges
+  of ended runs are in flight", "test waits: merge pending (15 tasks in review)", "test waits: merge run 7PQ2RS
+  running", "test waits: dev run … running (a test session runs alone)".
 - Parallel test sessions (task VM-333, owner 2026-12-01; `parallel.max_test_sessions`, config global/project,
   integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.max_lanes`, controllers only
   under `controllers.allow_all`): when a test is due, the scheduler starts up to `max_test_sessions` test sessions of

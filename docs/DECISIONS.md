@@ -2194,3 +2194,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   open `node`/info items get their options and Resolve in the inbox row. The reported "policy says notify while the
   config says auto" was not a lookup bug (the global `tools.policy` resolves correctly): those items kept the text of
   the policy at the time they were raised and nothing re-checked them after the policy changed.
+- **2026-12-02 — A pending merge starts beside dev runs instead of blocking the project (task VM-506).** With lanes a
+  merge run only started on a free main stream; an owner-started main-stream dev run held a ready merge task for over
+  an hour, and since the mode choice puts `merge` before a due `test`, no test session started either although review
+  stood at its threshold (15/15) — the review gate also kept dev runs from new tasks, so the project stalled. Of the
+  two fixes considered (a due test starting beside dev while the merge waits, or the merge starting beside dev) the
+  second was chosen: a merge run works on its own branch, so it serializes only against test sessions and other merge
+  runs (and in-flight merges of ended runs), with or without lanes and with or without `concurrent_test`; the due
+  test then follows the merge, so it verifies the merged result instead of failing tasks whose branch did not land
+  yet. A project without lanes and without `concurrent_test` stays one stream. `GET /scheduler` names what waits and
+  why (`waits[]`, SPEC §17.35).
