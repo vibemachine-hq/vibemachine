@@ -228,6 +228,20 @@ function EnvironmentCard({
       ),
     },
     {
+      // In the body, not the header: a gated card keeps its buttons on the header row at 1280 (task 436).
+      k: 'Runs on',
+      v: env.deploy.target ? (
+        <span
+          className="inline-flex max-w-full min-w-0"
+          title={`Only on a node that declares the deploy target ${env.deploy.target} in deploy-targets.json`}
+        >
+          <Pill tone="teal" mono>{`target ${env.deploy.target}`}</Pill>
+        </span>
+      ) : (
+        <span className="text-tx3">any node, no Docker</span>
+      ),
+    },
+    {
       k: 'Last deploy',
       v: last ? (
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -250,14 +264,6 @@ function EnvironmentCard({
         </span>
         <Pill tone={state.tone}>{state.label}</Pill>
         {/* Short pill so a gated card keeps its buttons on the header row at 1280 (task 436). */}
-        {env.deploy.target ? (
-          <span
-            className="min-w-0"
-            title={`Deploys only on a node that declares the deploy target ${env.deploy.target} (deploy-targets.json)`}
-          >
-            <Pill tone="teal" mono>{`target ${env.deploy.target}`}</Pill>
-          </span>
-        ) : null}
         {gated ? (
           <span title="Every deploy asks for your approval in the inbox first">
             <Pill tone="yellow">gated</Pill>

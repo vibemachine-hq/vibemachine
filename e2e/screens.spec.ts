@@ -5609,7 +5609,7 @@ test('set and clear the node deploy target of an environment (VM-301)', async ({
     return dialog;
   };
   let dialog = await open();
-  const input = dialog.getByLabel('Target', { exact: true });
+  const input = dialog.getByRole('textbox', { name: /^Target/ });
   await expect(input).toHaveValue('');
   await expect(dialog.getByText('deploy-targets.json')).toBeVisible();
   await input.fill('web_prod');
@@ -5624,8 +5624,8 @@ test('set and clear the node deploy target of an environment (VM-301)', async ({
   await check(page, w, info, 'environment-target-card');
   // Cleared again: any node, no Docker (other screens use the seeded prod).
   dialog = await open();
-  await expect(dialog.getByLabel('Target', { exact: true })).toHaveValue('web-prod');
-  await dialog.getByLabel('Target', { exact: true }).fill('');
+  await expect(dialog.getByRole('textbox', { name: /^Target/ })).toHaveValue('web-prod');
+  await dialog.getByRole('textbox', { name: /^Target/ }).fill('');
   await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText('target web-prod')).toHaveCount(0);
