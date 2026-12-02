@@ -449,7 +449,7 @@ describe('NodeUpdates job', () => {
     const updates = new NodeUpdates(deps());
     await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/hello run .*it did not print hello/);
     expect(mdb.repos.inbox.list({})[0]?.context).toContain(
-      "Last lines of the updated node's log:\n```\ndocker: permission denied\n```",
+      "The node's log since the update began (last lines):\n```\ndocker: permission denied\n```",
     );
   });
 
@@ -468,7 +468,7 @@ describe('NodeUpdates job', () => {
     await expect(updates.runner()(ctx({ node_id: node.id, force: true }))).rejects.toThrow(/was not back on/);
     expect(smokeRuns).toEqual([]);
     expect(mdb.repos.inbox.list({})[0]?.context).toContain(
-      "The node's log since the update began:\n```\ncannot read /data/node.json\n```",
+      "The node's log since the update began (last lines):\n```\ncannot read /data/node.json\n```",
     );
   });
 

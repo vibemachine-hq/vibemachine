@@ -653,8 +653,8 @@ replay runtime) — check `hello run`, failed on a non-zero exit, a missing `hel
 skipped on a node that had no Docker before the update or has no such capability. On `{ok: false}` the node reads the
 last 40 lines of its own (the failed) container's Docker log, token shapes redacted, before the restore helper takes it
 away and returns them as `log_tail`; the job log and the failure item ("Last lines of the failed container's log")
-carry them. A node that sends none falls back to the node log the master stored since it came back (§17.42), and an
-update whose node does not come back shows the node log stored since the swap began.
+carry them. A node that sends none, and an update whose node does not come back, show the last lines of the node log the master
+stored since the swap began (§17.42).
 
 #### 4.7.1 Node resources: allocatable, requests, limits (owner 2026-11-25)
 Kubernetes-like model. Each node has **detected totals** (heartbeat) and an owner-set **allocatable** budget = what

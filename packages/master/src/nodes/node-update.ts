@@ -431,7 +431,7 @@ export class NodeUpdates {
         const why = `smoke failed: ${failed.map((c) => `${c.name} (${c.detail})`).join('; ')}`;
         // What the node logged since it came back, in case the node sends no log of its own (read before the restore
         // brings the old container's lines).
-        failureLog = this.storedLog(node, since, "Last lines of the updated node's log");
+        failureLog = this.storedLog(node, since);
         let note = '';
         if (swapped) {
           const restored = await this.restore(ctx, node);
@@ -464,7 +464,7 @@ export class NodeUpdates {
       }
       // It did not come back (the helper rolled back, or the new container never stayed up): whatever the node logged
       // since the swap began is the best clue.
-      if (!failureLog && swapped) failureLog = this.storedLog(node, since, "The node's log since the update began");
+      if (!failureLog && swapped) failureLog = this.storedLog(node, since);
       if (failureLog) {
         ctx.log(`${failureLog.title}:`);
         for (const line of failureLog.lines) ctx.log(`  ${line}`);
@@ -524,11 +524,11 @@ export class NodeUpdates {
   }
 
   /** The node's own log lines the master stored since `since` (task VM-470), newest {@link NODE_UPDATE_LOG_TAIL}. */
-  private storedLog(node: Node, since: number, title: string): FailureLog | null {
+  private storedLog(node: Node, since: number): FailureLog | null {
     const lines = this.deps.repos.nodeLogs
       ?.list(node.id, { tail: NODE_UPDATE_LOG_TAIL, notBefore: new Date(since).toISOString() })
       .map((l) => l.text);
-    return lines?.length ? { title, lines } : null;
+    return lines?.length ? { title: "The node's log since the update began (last lines)", lines } : null;
   }
 
   /** Present → use; missing → build on a node of the arch (the node itself first). */
