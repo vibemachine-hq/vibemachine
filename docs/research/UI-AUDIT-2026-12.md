@@ -46,6 +46,16 @@ this run.
 | 18 | Run page | read-only banner names a missing Take over button, grey not blue | bug P2 | VM-372 |
 | 19 | Run · Live | disconnected node shows 'CPU 0%' | bug P3 | VM-373 |
 | 20 | Run page | `?tab=live` of an ended run highlights no tab | bug P3 | VM-374 |
+| 21 | Inbox detail (phone) | "Tap an option to answer right away" on items without options | bug P2 | VM-376 |
+| 22 | Dashboard | `limited` account pill yellow (red elsewhere, DESIGN §2) | bug P2 | VM-377 |
+| 23 | Memory / Search | run summary title "refreshed (refreshed (by owner))" | bug P3 | VM-378 |
+| 24 | Search | phone titles truncated, orange inbox pill, raw Markdown snippets | cosmetics P3 | VM-379 |
+| 25 | History & undo | mid-word breaks, literal `\n`, uppercased titles, prose in mono | cosmetics P3 | VM-380 |
+| 26 | Activity | config rows without History/undo link | bug P3 | VM-381 |
+| 27 | Command palette | orange action icons, dialog actions hinted `page` | cosmetics P3 | VM-382 |
+| 28 | Dashboard | meter label wraps, `16 %` vs `43%`, phone run meta wraps | cosmetics P3 | VM-383 |
+| 29 | Projects | short name truncated by its pills, cramped columns | cosmetics P3 | VM-384 |
+| 30 | Transcript | usage line without separators | cosmetics P3 | VM-385 |
 
 ## Coverage
 
