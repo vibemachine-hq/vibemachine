@@ -29,7 +29,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'vibem-registry-'));
   store = new RegistryStore(join(dir, 'registry'));
   tokens = new RegistryTokens({ dir: join(dir, 'registry') });
-  app = Fastify();
+  // Undici keeps client sockets alive; close them so afterAll does not wait on them under load.
+  app = Fastify({ forceCloseConnections: true });
   // Other routes of the master keep their JSON parser.
   app.post('/api/echo', async (req) => req.body);
   registerBuiltinRegistry(app, {
