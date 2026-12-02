@@ -354,6 +354,15 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 - **History & undo** (`History`): entity-type + project selects; version list of the selected entity; diff between
   two versions with actor/time/event id and **Revert to vN** (creates a new version); `UndoPreview` card for "undo by
   actor / time range" — conflicting later owner edits stay unchecked with a yellow notice.
+- **Node detail** (proposal VM-220, `docs/design/proposals/VM-220/`, awaiting the owner's approval): `NodeHeader`
+  (status dot + name + status pill; facts line arch · cores, RAM, GPU or "no GPU", runtimes, run user, agent version ·
+  protocol, heartbeat; Diagnose, Cordon/Uncordon, Drain…, ⋮ rename/remove) over `NodeTabs` Overview · Resources · Runs
+  · Devices & GPUs · Terminals · Settings · System (counts, an attention dot). Overview = `StatTile`s Health / Load /
+  Runs / Updates, Live `MeterRow`s, active runs, pending updates, self-test, placement summary. Settings = section
+  index + search, sections Capacity & reserve, Per-run limits, Concurrency, Placement, Runtime & isolation, Disk &
+  cleanup, Health & thermal, Maintenance, Mounts & env; `SettingRow` label + key + description | value | effective +
+  source (`default`/`detected`/`node`), changed rows orange with a save bar. States as `StateBanner`s: unreachable
+  (red, last-known values greyed), cordoned (yellow, Drain…/Uncordon), provisioning (blue, link to the session).
 - **Node detail · Resources** (`NodeResources`): node header (arch/cores/RAM/GPU tag, runtimes, `run_user: root`
   pill, Cordon/Drain) + node tabs (Overview, Resources, Devices & GPUs, Runs, Terminals, Settings); legend; table of
   `ResourceStack` rows for CPU, Memory, Disk, PIDs with Total, Reserve, Allocatable, Requested, Used, Per-run max
