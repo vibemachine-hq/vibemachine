@@ -160,6 +160,11 @@ export function RegistryUsageCard() {
         <>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-4 py-2 text-[12px]">
             <span className="text-tx">{usageSummary(u)}</span>
+            {u.builtin ? (
+              <span className="text-tx2" data-testid="registry-builtin-disk">
+                {`built-in registry on disk: ${sizeText(u.builtin.bytes)}`}
+              </span>
+            ) : null}
             <span className="text-tx3" title={fullTime(u.checked_at)}>
               measured {ago(u.checked_at)}
             </span>

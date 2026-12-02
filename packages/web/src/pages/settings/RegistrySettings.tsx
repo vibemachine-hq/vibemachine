@@ -5,7 +5,7 @@
  * adds" while the kind is none, and Test: login → push → pull of a tiny image through a node, with its result.
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
-import type { Node, RegistryTestResult } from '@vibem/shared';
+import type { Node, NodeImagesStatus, RegistryTestResult } from '@vibem/shared';
 import { CircleCheck, CircleMinus, CircleX, LoaderCircle, PlugZap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
@@ -14,9 +14,12 @@ import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { NODE_IMAGES_KEY } from './NodeImagesCard.js';
 import { SecretSetting } from './NotificationsSettings.js';
 
 const KIND_HINT: Record<string, string> = {
+  builtin:
+    "VibeMachine's own registry, served by the master on its port over TLS with its internal CA: nothing to set up, and no machine needs insecure-registries.",
   none: "Each node keeps the images it builds in its own Docker store (today's behaviour).",
   gitea: 'The container registry of a Gitea git provider (Gitea Packages): the bundled one or your own.',
   external: 'Any OCI registry: GHCR, Docker Hub, Harbor, a self-hosted registry…',
@@ -24,6 +27,7 @@ const KIND_HINT: Record<string, string> = {
 
 /** The keys shown for each kind (the token is its own row). */
 const KEYS: Record<string, readonly string[]> = {
+  builtin: ['registry.kind', 'registry.url', 'registry.namespace'],
   none: ['registry.kind'],
   gitea: ['registry.kind', 'registry.provider', 'registry.namespace', 'registry.username'],
   external: ['registry.kind', 'registry.url', 'registry.namespace', 'registry.username'],
@@ -130,6 +134,11 @@ export function RegistrySettings({
       ) : null}
       {kind === 'none' ? (
         <WhatItAdds />
+      ) : kind === 'builtin' ? (
+        <>
+          <BuiltinInfo />
+          <RegistryTest project={project} dirty={dirty} />
+        </>
       ) : (
         <>
           <div className="border-t border-bd px-4 py-2.5 text-[13px]">
@@ -184,6 +193,36 @@ export function RegistrySettings({
   );
 }
 
+/** The built-in registry (task VM-292): its address and how machines trust it; no credentials to manage. */
+function BuiltinInfo() {
+  const images = useQuery({
+    queryKey: NODE_IMAGES_KEY,
+    queryFn: () => api.ops.getNodeImages({}) as Promise<NodeImagesStatus>,
+  });
+  const repo = images.data?.repository ?? null;
+  const address = repo ? repo.split('/')[0]! : null;
+  return (
+    <div className="border-t border-bd px-4 py-2.5 text-[13px]" data-testid="registry-builtin">
+      <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
+        <span className="text-tx">Address</span>
+        {address ? (
+          <span className="font-mono text-[12px] break-all text-tx2">{address}</span>
+        ) : images.data && !images.data.configured ? (
+          <span className="text-[12px] text-red">{images.data.message}</span>
+        ) : (
+          <span className="text-[12px] text-tx3">…</span>
+        )}
+      </div>
+      <p className="max-w-[72ch] text-[12px] text-tx3">
+        The master serves the registry itself (no extra container). Machines that join and the nodes put the master's CA
+        into <span className="font-mono">/etc/docker/certs.d/&lt;address&gt;/ca.crt</span> — no daemon.json change, no
+        Docker restart. Nodes and joining machines get short-lived tokens from the master; there is no token to paste.
+        Images do not move when you switch kinds: build the node image again for the new registry.
+      </p>
+    </div>
+  );
+}
+
 function WhatItAdds() {
   return (
     <div className="mx-4 mt-1 mb-3.5 rounded-md border border-bd bg-s2 px-3.5 py-3 text-[13px]">
@@ -197,8 +236,8 @@ function WhatItAdds() {
         <li>Environment deploys pull the exact image that was tested; images survive a node reinstall.</li>
       </ul>
       <p className="mt-2 text-[12px] text-tx3">
-        Without one nothing changes: every node builds and keeps its own images. A Gitea git provider already has a
-        registry — choose Gitea to use it.
+        Without one nothing changes: every node builds and keeps its own images. The built-in registry needs no setup —
+        choose builtin; a Gitea git provider has a registry too — choose gitea to use it.
       </p>
     </div>
   );

@@ -1497,6 +1497,12 @@ export const NodeWelcomeMessage = z.object({
   proto: z.int(),
   heartbeat_interval_ms: z.int(),
   at: Timestamp,
+  /**
+   * The master's built-in registry (task VM-292): `host:port` whose TLS uses the internal CA. The node writes the CA it
+   * pinned to `/etc/docker/certs.d/<host:port>/ca.crt` so its Docker pulls and pushes there; absent = nothing to do.
+   * Older nodes ignore it.
+   */
+  registry_ca_host: z.string().min(1).max(300).optional(),
 });
 export const NodeErrorMessage = z.object({ type: z.literal('error'), code: z.string(), message: z.string() });
 /** The master stored every entry of the run up to `seq` (the node may drop them from its spool). */

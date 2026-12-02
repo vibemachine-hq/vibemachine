@@ -201,6 +201,40 @@ describe('registry cleanup (task VM-317)', () => {
     expect(none).toMatchObject({ configured: false, reason: 'not_configured', projects: [], total_bytes: 0 });
   });
 
+  it('the usage cache holds for one setting: another registry measures again (VM-292)', async () => {
+    const svc = service();
+    expect((await svc.usage()).configured).toBe(true);
+    db.repos.config.put({ registry: { kind: 'none' } } as never);
+    expect(await svc.usage()).toMatchObject({ configured: false, reason: 'not_configured' });
+  });
+
+  it('a cleanup on the built-in registry ends with a garbage collection of its store (VM-292)', async () => {
+    let collected = 0;
+    const svc = new RegistryCleanup({
+      repos: db.repos,
+      registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault }),
+      vault,
+      catalog: fake,
+      now: () => Date.parse('2026-12-01T12:00:00Z'),
+      builtinStore: {
+        usage: () => Promise.resolve({ bytes: 4096, blobs: 3 }),
+        collect: () => {
+          collected++;
+          return Promise.resolve({ blobs: 2, bytes: 1234 });
+        },
+      },
+    });
+    expect((await svc.usage()).builtin).toEqual({ bytes: 4096, blobs: 3 });
+    const { ctx, logs } = ctxFor({ keep: 2, dry_run: false });
+    const result = (await svc.runner()(ctx)) as { gc_bytes?: number };
+    expect(collected).toBe(1);
+    expect(result.gc_bytes).toBe(1234);
+    expect(logs.join('\n')).toContain('2 unreferenced blob(s) removed');
+    const dry = ctxFor({ keep: 2, dry_run: true });
+    await svc.runner()(dry.ctx);
+    expect(collected).toBe(1);
+  });
+
   it('an unreachable registry is an error in the usage, not a crash', async () => {
     fake.repositories = () => Promise.reject(new CatalogError('unreachable', 'registry.example.com is not reachable'));
     const u = await service().usage(true);

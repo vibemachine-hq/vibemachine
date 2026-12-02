@@ -639,3 +639,55 @@ describe('node join and channel (task 30)', () => {
     expect(ok.node.name).toBe('after-chown');
   });
 });
+
+describe('built-in registry trust (task VM-292)', () => {
+  it('welcome names the built-in registry; the agent trusts the master CA for it', async () => {
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { NodeTls } = await import('../../master/src/tls/node-tls.js');
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-trust-'));
+    const db = memoryDb();
+    const tokens = new TokenService({ repos: db.repos });
+    const app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_PUBLIC_HOSTS: 'vm.example.com' }),
+      logger: createLogger({ level: 'silent', redactor: new Redactor() }),
+      db,
+      tokens,
+      git: new FakeGitProvider(),
+      nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
+    });
+    const port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
+    await app.listen({ port, host: '127.0.0.1' });
+    lastPort = port;
+    cleanups.push(async () => {
+      await app.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const url = `http://127.0.0.1:${port}`;
+    const join1 = tokens.create({ scope: 'join' }).secret;
+    const joined = await joinMaster({
+      master: url,
+      joinToken: join1,
+      name: 'amd',
+      hello: nodeHello({ arch: 'amd64' }),
+    });
+    const trusted: string[] = [];
+    const agent = new NodeAgent({
+      master: url,
+      token: joined.token,
+      hello: () => nodeHello({ arch: 'amd64' }),
+      heartbeat: () => ({ cpu: 1, load: [0, 0, 0], ram: { total_mb: 1, free_mb: 1 }, running_runs: [] }),
+      trustRegistry: (host) => {
+        trusted.push(host);
+        return Promise.resolve();
+      },
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    await until(() => trusted.length > 0);
+    // The default registry host: the first public host on the master's port.
+    expect(trusted).toEqual([`vm.example.com:${loadEnv({ VIBEM_ROLE: 'master' }).port}`]);
+  });
+});

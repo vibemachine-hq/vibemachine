@@ -144,6 +144,8 @@ export interface NodeServiceOptions {
   /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
   transcripts?: Pick<TranscriptService, 'ingest'>;
   onError?: (err: unknown) => void;
+  /** The built-in registry's `host:port` for `welcome` (task VM-292), null when another kind is configured. */
+  registryCaHost?: () => string | null;
 }
 
 /** How a node channel reached the master (decides whether secrets may travel over it; task 214). */
@@ -312,6 +314,16 @@ export class NodeService {
 
   private get repos() {
     return this.opts.db.repos;
+  }
+
+  /** `registry_ca_host` of `welcome` (task VM-292); a failing lookup sends nothing. */
+  private registryCa(): { registry_ca_host?: string } {
+    try {
+      const host = this.opts.registryCaHost?.();
+      return host ? { registry_ca_host: host } : {};
+    } catch {
+      return {};
+    }
   }
 
   private get heartbeatMs(): number {
@@ -1866,6 +1878,7 @@ export class NodeService {
       proto: Math.min(hello.proto, PROTOCOL_VERSION),
       heartbeat_interval_ms: this.heartbeatMs,
       at: new Date(this.now()).toISOString(),
+      ...this.registryCa(),
     });
     this.sendWatchdog(nodeId, conn);
     try {

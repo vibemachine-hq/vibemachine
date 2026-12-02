@@ -64,6 +64,7 @@ export async function startMaster(
   let app: FastifyInstance;
   let url: string;
   let built: FastifyInstance | undefined;
+  let nodeTls: NodeTls | undefined;
   try {
     const vault = new SecretVault({ repos: db.repos, key, redactor });
     const { loaded, unreadable } = vault.loadRedactions();
@@ -75,7 +76,7 @@ export async function startMaster(
     const transcripts =
       env.dbPath === ':memory:' ? undefined : new FileTranscriptStore(join(env.dataDir, 'transcripts'));
     // Internal TLS for nodes (task 260): the CA lives in the data dir; not for in-memory test masters.
-    const nodeTls =
+    nodeTls =
       env.nodeTls && env.dbPath !== ':memory:'
         ? new NodeTls({
             dir: join(env.dataDir, 'tls'),
@@ -131,6 +132,8 @@ export async function startMaster(
         nodes: app.nodes,
         url: nodeUrl,
         name: localNodeName(processEnv),
+        // The local node's Docker is the host's: it trusts the built-in registry with the internal CA (VM-292).
+        ...(nodeTls ? { masterCa: nodeTls.ca().pem } : {}),
         spoolDir: processEnv.VIBEM_NODE_SPOOL_DIR || join(env.dataDir, 'spool'),
         reapOrphans: processEnv.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0',
         ...(processEnv.VIBEM_NODE_ACCOUNTS_DIR ? { accountsDir: processEnv.VIBEM_NODE_ACCOUNTS_DIR } : {}),

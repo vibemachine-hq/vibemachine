@@ -429,6 +429,19 @@ export const nodeCommands: Command[] = [
     },
   },
   {
+    path: ['node', 'image', 'build-line'],
+    summary:
+      'a line to run on a Docker machine that is not a node (e.g. the first amd64 one): it builds the node image there and pushes it into the built-in registry, valid 2 h (task VM-292)',
+    async run(ctx) {
+      const res = await ctx.call('createNodeImageBootstrap', { body: {} });
+      ctx.print(res, () => [
+        `run as root on the machine (expires ${res.expires_at}):`,
+        `  ${res.command}`,
+        `it pushes ${res.image}:${res.version}-<its architecture>; the script checks the master CA ${res.ca_fingerprint}`,
+      ]);
+    },
+  },
+  {
     path: ['registry', 'test'],
     summary: 'test the container registry setting through a node: login, push and pull of a tiny image (task VM-206)',
     options: {

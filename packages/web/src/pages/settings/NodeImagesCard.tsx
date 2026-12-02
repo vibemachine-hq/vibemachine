@@ -5,8 +5,9 @@
  * unknown when the registry lookup failed. A table at desktop width, one card per architecture on phones.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Node, NodeImagesStatus } from '@vibem/shared';
-import { Hammer } from 'lucide-react';
+import type { Node, NodeImageBootstrap, NodeImagesStatus } from '@vibem/shared';
+import { Copy, Hammer, Terminal } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -58,8 +59,55 @@ function useNodeImages() {
   });
 }
 
+/**
+ * The owner's build line for an architecture no joined node can build (task VM-292, built-in registry only): a
+ * command to run as root on a Docker machine of that architecture, valid 2 h, with a copy button.
+ */
+export function BuildLine({ arch }: { arch: string }) {
+  const create = useMutation({
+    mutationFn: () => api.ops.createNodeImageBootstrap({ body: {} }) as Promise<NodeImageBootstrap>,
+  });
+  const [copied, setCopied] = useState(false);
+  const line = create.data;
+  if (!line) {
+    return (
+      <div className="flex flex-col items-start gap-1 md:items-end">
+        <Button disabled={create.isPending} onClick={() => create.mutate()}>
+          <Terminal size={14} aria-hidden="true" />
+          <span className="min-w-0 truncate">{create.isPending ? 'Creating…' : 'Build on a machine…'}</span>
+        </Button>
+        {create.error ? <span className="break-words text-[12px] text-red">{errorMessage(create.error)}</span> : null}
+      </div>
+    );
+  }
+  return (
+    <div className="flex w-full min-w-0 flex-col gap-1 text-left" data-testid={`build-line-${arch}`}>
+      <span className="text-[12px] text-tx2">{`Run as root on an ${arch} machine with Docker (valid until ${fullTime(line.expires_at)}):`}</span>
+      <code className="block max-h-24 overflow-auto rounded border border-bd bg-s2 px-2 py-1 font-mono text-[11px] break-all text-tx">
+        {line.command}
+      </code>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          onClick={() =>
+            void navigator.clipboard?.writeText(line.command).then(
+              () => setCopied(true),
+              () => setCopied(false),
+            )
+          }
+        >
+          <Copy size={14} aria-hidden="true" />
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+        <span className="text-[11px] text-tx3">
+          It builds the image there and pushes it here; then that machine can join.
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** The action or explanation of one architecture: Build on <node>, the job link, the error. */
-function ArchAction({ arch: a, nodes }: { arch: Arch; nodes: readonly Node[] }) {
+function ArchAction({ arch: a, nodes, builtin }: { arch: Arch; nodes: readonly Node[]; builtin: boolean }) {
   const qc = useQueryClient();
   const start = useMutation({
     mutationFn: (nodeId: string) => api.ops.buildNodeImage({ params: { id: nodeId }, body: { manifest: true } }),
@@ -106,6 +154,7 @@ function ArchAction({ arch: a, nodes }: { arch: Arch; nodes: readonly Node[] }) 
       ) : (
         <span className="break-words text-[12px] text-tx3 md:text-right">{reason}</span>
       )}
+      {!node && builtin ? <BuildLine arch={a.arch} /> : null}
       {start.error ? <span className="break-words text-[12px] text-red">{errorMessage(start.error)}</span> : null}
       {start.data ? (
         <Link to={`/jobs?job=${start.data.job_id}`} className="text-[12px] text-blue hover:underline">
@@ -183,7 +232,7 @@ export function NodeImagesCard() {
                   <td className="truncate px-2 py-2.5 font-mono text-[12px] text-tx2">{a.built_on ?? '–'}</td>
                   <td className="px-2 py-2.5 text-right font-mono text-[12px] text-tx2">{sizeText(a.size_bytes)}</td>
                   <td className="px-4 py-2.5 text-right">
-                    <ArchAction arch={a} nodes={nodes} />
+                    <ArchAction arch={a} nodes={nodes} builtin={d.kind === 'builtin'} />
                   </td>
                 </tr>
               ))}
@@ -203,7 +252,7 @@ export function NodeImagesCard() {
                     <span>{sizeText(a.size_bytes)}</span>
                   </div>
                 ) : null}
-                <ArchAction arch={a} nodes={nodes} />
+                <ArchAction arch={a} nodes={nodes} builtin={d.kind === 'builtin'} />
               </li>
             ))}
           </ul>

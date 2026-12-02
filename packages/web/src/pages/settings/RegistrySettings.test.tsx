@@ -47,6 +47,19 @@ function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'gl
 }
 
 describe('Settings › Registry (task VM-206)', () => {
+  it('builtin (default, VM-292): url and namespace rows, the built-in panel and Test, no token rows', () => {
+    const html = render(rows('builtin'));
+    expect(html).toMatch(/aria-checked="true"[^>]*>builtin</);
+    expect(html).toContain('data-testid="registry-builtin"');
+    expect(html).toContain('/etc/docker/certs.d/');
+    expect(html).toContain('registry.url');
+    expect(html).toContain('registry.namespace');
+    expect(html).not.toContain('registry.secret');
+    expect(html).not.toContain('registry.pull_secret');
+    expect(html).not.toContain('registry-http-note');
+    expect(html).toContain('data-testid="registry-test"');
+  });
+
   it('none (default): the Kind switcher, what a registry adds, no token and no Test', () => {
     const html = render(rows('none'));
     expect(html).toMatch(/role="radiogroup" aria-label="[^"]*"/);

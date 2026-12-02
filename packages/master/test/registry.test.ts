@@ -15,6 +15,8 @@ import { Redactor } from '../src/redact.js';
 import { RegistryService, type RegistryNodes } from '../src/registry/service.js';
 import type { RegistryCatalog } from '../src/registry/catalog.js';
 import { SecretVault } from '../src/secrets/index.js';
+import { RegistryTokens } from '../src/registry/builtin/auth.js';
+import { BUILTIN_REGISTRY_ORIGIN } from '../src/registry/builtin/http.js';
 import { memoryDb } from './db.js';
 
 const TOKEN = 'ghp_registry-pasted-token-0123456789';
@@ -64,10 +66,10 @@ describe('registry setting over the API (task VM-206)', () => {
       ...(payload !== undefined ? { payload: payload as never } : {}),
     });
 
-  it('defaults to none; the test explains that nothing is configured', async () => {
+  it('defaults to builtin (VM-292); without the built-in registry (no internal TLS) the test says not configured', async () => {
     const cfg = (await api('GET', '/config?effective=1')).json();
     expect(cfg.effective.registry).toEqual({
-      kind: 'none',
+      kind: 'builtin',
       provider: null,
       url: null,
       namespace: null,
@@ -316,6 +318,101 @@ describe('registry access of a project for its images (task VM-208)', () => {
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'credentials_missing' });
     db.repos.config.put({ registry: { kind: 'external', url: 'https://ghcr.io' } } as never);
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'incomplete' });
+  });
+});
+
+describe('built-in registry kind (task VM-292)', () => {
+  let db: MasterDatabase;
+  const tokens = new RegistryTokens({ key: Buffer.alloc(32, 7) });
+  beforeEach(() => {
+    db = memoryDb();
+  });
+  afterEach(() => db.close());
+  const service = (host: string | null = '10.0.1.5:3100', nodes?: RegistryNodes) =>
+    new RegistryService({
+      repos: db.repos,
+      gitProviders: { list: () => [] },
+      builtin: { host: () => host, tokens },
+      ...(nodes ? { nodes } : {}),
+    });
+
+  it('is the default: the master address, namespace vibemachine, minted credentials and no vault secret', () => {
+    const svc = service();
+    const where = svc.locate();
+    expect(where).toMatchObject({
+      kind: 'builtin',
+      source: 'default',
+      registry: '10.0.1.5:3100',
+      namespace: 'vibemachine',
+      username: 'vibem',
+      secret: null,
+      origin: BUILTIN_REGISTRY_ORIGIN,
+    });
+    expect(svc.nodeImageRepository()).toBe('vibemachine/vibemachine');
+    expect(svc.target()).toMatchObject({ kind: 'builtin', secret: '' });
+  });
+
+  it('registry.url overrides the address; without any address it is incomplete; without the store not configured', () => {
+    db.repos.config.put({
+      registry: { kind: 'builtin', url: 'https://vm.example.com:3100', namespace: 'home' },
+    } as never);
+    expect(service(null).locate()).toMatchObject({ registry: 'vm.example.com:3100', namespace: 'home' });
+    db.repos.config.put({ registry: { kind: 'builtin' } } as never);
+    expect(() => service(null).locate()).toThrow(/registry.url/);
+    const none = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] } });
+    expect(none.imageAccess(db.repos.projects.create({ slug: 'p', name: 'P' }))).toEqual({
+      access: null,
+      reason: 'not_configured',
+    });
+    expect(none.nodeImagePull('amd64')).toBeNull();
+  });
+
+  it('a join pull: the host the machine reached, a pull-only token for the node image, the CA flag', () => {
+    const pull = service().nodeImagePull('amd64', '1.2.3', 'master.example.com:3100')!;
+    expect(pull).toMatchObject({
+      image: 'master.example.com:3100/vibemachine/vibemachine:1.2.3-amd64',
+      registry: 'master.example.com:3100',
+      username: 'vibem',
+      scheme: 'https',
+      ca: true,
+    });
+    const claims = tokens.verify(pull.password!)!;
+    expect(claims.repos).toEqual(['vibemachine/vibemachine']);
+    expect(claims.actions).toEqual(['pull']);
+    // A Host header that is not a plain host:port is not used.
+    expect(service().nodeImagePull('amd64', '1.2.3', '../etc')!.registry).toBe('10.0.1.5:3100');
+  });
+
+  it("a project's image access: push and pull of its own repositories and the run base image only", () => {
+    const project = db.repos.projects.create({ slug: 'Shop', name: 'Shop' });
+    const { access } = service().imageAccess(project);
+    expect(access).toMatchObject({
+      registry: '10.0.1.5:3100',
+      prefix: '10.0.1.5:3100/vibemachine/shop-',
+      username: 'vibem',
+    });
+    const claims = tokens.verify(access!.password)!;
+    expect(claims.repos).toEqual(['vibemachine/shop-*', 'vibemachine/vibemachine-run']);
+    expect(claims.actions).toEqual(['pull', 'push']);
+  });
+
+  it('the test sends a token scoped to the test image', async () => {
+    let sent: Parameters<RegistryNodes['registryTest']>[1] | undefined;
+    const nodes: RegistryNodes = {
+      load: (ref) => ({ id: ref, name: ref, status: 'ready' }) as unknown as Node,
+      connectedNodes: () => [{ id: 'n1', name: 'pi', status: 'ready' } as unknown as Node],
+      protocolOf: () => 29,
+      channelSecure: () => true,
+      registryTest: (_id, input) => {
+        sent = input;
+        return Promise.resolve({ verdict: 'ok', steps: [] });
+      },
+    };
+    const res = await service('10.0.1.5:3100', nodes).test({});
+    expect(res).toMatchObject({ kind: 'builtin', registry: '10.0.1.5:3100', verdict: 'ok' });
+    expect(sent!.image).toBe('10.0.1.5:3100/vibemachine/vibem-registry-test:latest');
+    expect(tokens.verify(sent!.password)!.repos).toEqual(['vibemachine/vibem-registry-test']);
+    expect(JSON.stringify(res)).not.toContain(sent!.password);
   });
 });
 

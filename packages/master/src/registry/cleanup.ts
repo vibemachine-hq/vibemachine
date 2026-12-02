@@ -50,6 +50,14 @@ export interface RegistryCleanupDeps {
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   catalog: RegistryCatalog;
   now?: () => number;
+  /**
+   * The built-in registry's storage (task VM-292): its disk usage goes into `GET /registry/usage`, and after a cleanup
+   * the job collects the blobs no image references any more (that is what frees the disk).
+   */
+  builtinStore?: {
+    usage(): Promise<{ bytes: number; blobs: number }>;
+    collect(opts?: { graceMs?: number }): Promise<{ blobs: number; bytes: number }>;
+  };
 }
 
 /** Versions newest first: by `created` (unknown last), then by the highest tag. */
@@ -68,7 +76,7 @@ const bytes = (vs: readonly RegistryImageVersion[]) => vs.reduce((s, v) => s + (
 
 export class RegistryCleanup {
   private readonly now: () => number;
-  private cache: { at: number; usage: RegistryUsage } | null = null;
+  private cache: { at: number; usage: RegistryUsage; setting: string } | null = null;
 
   constructor(private readonly deps: RegistryCleanupDeps) {
     this.now = deps.now ?? Date.now;
@@ -154,7 +162,9 @@ export class RegistryCleanup {
 
   /** `GET /registry/usage`: per project, cached for 5 minutes (`refresh` measures again). */
   async usage(refresh = false): Promise<RegistryUsage> {
-    if (!refresh && this.cache && this.now() - this.cache.at < USAGE_CACHE_MS) {
+    // The cache holds for one setting: switching the registry (kind, address) measures again (VM-292).
+    const setting = this.settingKey();
+    if (!refresh && this.cache && this.cache.setting === setting && this.now() - this.cache.at < USAGE_CACHE_MS) {
       return { ...this.cache.usage, last_cleanup: this.lastCleanup() };
     }
     let configured: { reason: string | null; message: string | null } = { reason: null, message: null };
@@ -191,9 +201,20 @@ export class RegistryCleanup {
       checked_at: new Date(this.now()).toISOString(),
       error: errors.length ? errors.join('; ').slice(0, 2000) : null,
       last_cleanup: this.lastCleanup(),
+      builtin: this.deps.builtinStore ? await this.deps.builtinStore.usage().catch(() => null) : null,
     };
-    this.cache = { at: this.now(), usage };
+    this.cache = { at: this.now(), usage, setting };
     return usage;
+  }
+
+  /** The platform setting's location (or its refusal) as a cache key. */
+  private settingKey(): string {
+    try {
+      const { kind, registry, namespace, username, secret } = this.deps.registry.locate();
+      return JSON.stringify([kind, registry, namespace, username, secret]);
+    } catch (err) {
+      return `error:${(err as Error).message}`;
+    }
   }
 
   private lastCleanup(): RegistryUsage['last_cleanup'] {
@@ -317,6 +338,12 @@ export class RegistryCleanup {
         ctx.progress(10 + Math.round((90 * ++done) / plan.length));
       }
       this.cache = null;
+      if (this.deps.builtinStore && !p.dry_run) {
+        // Deleted manifests only drop references; the blobs go here (VM-292). Recent uploads are kept (a push running).
+        const gc = await this.deps.builtinStore.collect();
+        ctx.log(`built-in registry: ${gc.blobs} unreferenced blob(s) removed, ${gc.bytes} bytes freed`);
+        result.gc_bytes = gc.bytes;
+      }
       if (result.failed.length && !result.deleted.length) {
         throw new Error(`no version could be deleted: ${result.failed[0]!.error}`);
       }

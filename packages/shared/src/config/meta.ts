@@ -839,10 +839,11 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'registry.kind': {
       label: 'Registry kind',
       description:
-        'Where built images live (run images, environment-deploy images, the node image per architecture). none = ' +
-        'each node keeps the images it builds (default); gitea = the Packages registry of a Gitea git provider; ' +
+        'Where built images live (run images, environment-deploy images, the node image per architecture). builtin = ' +
+        "the master's own registry on its port, TLS with the internal CA (default); none = each node keeps the images " +
+        'it builds; gitea = the Packages registry of a Gitea git provider; ' +
         'external = any OCI registry (GHCR, Docker Hub, Harbor, …). Settings › Registry has a Test.',
-      control: sel(['none', 'gitea', 'external']),
+      control: sel(['builtin', 'none', 'gitea', 'external']),
       effect: 'next_run',
       risk: 'careful',
       related: ['registry.*'],
@@ -857,7 +858,10 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     'registry.url': {
       label: 'Registry URL',
-      description: 'Address of the OCI registry with kind external, e.g. https://ghcr.io.',
+      description:
+        'Address of the OCI registry with kind external, e.g. https://ghcr.io. With builtin: the address nodes reach ' +
+        "the master's registry by (https://<host>:<port>, a name in the master's certificate); empty = the master URL " +
+        'nodes use.',
       control: text,
       effect: 'next_run',
       example: 'https://ghcr.io',
@@ -866,10 +870,11 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'registry.namespace': {
       label: 'Registry namespace',
       description:
-        "User or organisation the images go under. Empty with gitea = each project's repo owner; required with external.",
+        "User or organisation the images go under. Empty with gitea = each project's repo owner, with builtin = " +
+        'vibemachine; required with external.',
       control: text,
       effect: 'next_run',
-      nullLabel: "each project's repo owner",
+      nullLabel: 'default of the kind',
     },
     'registry.username': {
       label: 'Registry username',

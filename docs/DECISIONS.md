@@ -1873,3 +1873,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the switch allowed is audited as `controller.allow_all` with the operation. (5) Under the switch the vibem MCP tool
   list of a controller includes the opened tools, so they are callable by name. Routes outside the registry
   (WebSockets, git proxy, `/metrics`) are not opened.
+- **2026-12-01 (owner), implemented 2026-12-02 — VibeMachine has its own built-in container registry (task VM-292).**
+  Owner decision 2026-12-01, replacing the part of the 2026-11-29 decision (VM-118) that made Gitea's Packages the
+  built-in registry: the master serves an OCI registry itself, in process like the builtin git provider serves git
+  (still no extra container), and it is the default kind `builtin`; the owner can connect their own instead (`gitea`,
+  `external`) or opt out (`none`). Rejected: the bundled Gitea as the registry (an optional compose profile, plain
+  HTTP, absent on a default install). Why: an installation with the builtin git provider had nowhere to put the amd64
+  node image, and a plain-HTTP Gitea needs `insecure-registries` plus a Docker restart on every machine that joins.
+  Implementation choices: the registry is served on the master's existing port over the one-port internal TLS, so a
+  machine only needs the CA in `/etc/docker/certs.d/<host:port>/ca.crt` (the join script copies the CA it already
+  pinned); Basic auth only (Docker and BuildKit accept it; no token server) with owner, node and join API tokens plus
+  master-signed, scoped, expiring registry tokens (`vmreg_…`) for everything the master hands out — no vault secret,
+  so the default works with zero configuration; blobs content-addressed under `<data dir>/registry` with
+  per-repository links (a pull credential for one repository cannot read another's layers by digest); garbage
+  collection after the registry cleanup job. Switching kinds does not migrate images.

@@ -152,6 +152,8 @@ export const NodeImagesStatus = named(
   'NodeImagesStatus',
   z.object({
     configured: z.boolean(),
+    /** The platform registry's kind when configured (`builtin` offers the owner's build line, VM-292). */
+    kind: z.enum(REGISTRY_KINDS).nullable().optional(),
     /** Why the setting is not usable (`not_configured`, `incomplete`, `no_gitea_provider`), null when configured. */
     reason: z.string().nullable(),
     message: z.string().nullable(),
@@ -307,6 +309,8 @@ export const RegistryUsage = named(
         freed_bytes: z.number().nullable(),
       })
       .nullable(),
+    /** Disk use of the built-in registry's store (every image, the platform's too; VM-292); null otherwise. */
+    builtin: z.object({ bytes: z.number(), blobs: z.int() }).nullable().optional(),
   }),
 );
 export type RegistryUsage = z.infer<typeof RegistryUsage>;
@@ -337,5 +341,30 @@ export const RegistryCleanupResult = z.object({
   freed_bytes: z.number(),
   /** The registry cannot delete (no `DELETE /v2/…/manifests`, e.g. GHCR): nothing was removed. */
   unsupported: z.boolean(),
+  /** Bytes the built-in registry's garbage collection freed after the deletes (VM-292); absent elsewhere. */
+  gc_bytes: z.number().optional(),
 });
 export type RegistryCleanupResult = z.infer<typeof RegistryCleanupResult>;
+
+/**
+ * `POST /registry/node-image-bootstrap` (task VM-292): an owner-run line that builds the node image natively on a
+ * machine that is not a node (e.g. the first amd64 one) and pushes it into the built-in registry.
+ */
+export const NodeImageBootstrapRequest = named('NodeImageBootstrapRequest', z.strictObject({}));
+export type NodeImageBootstrapRequest = z.infer<typeof NodeImageBootstrapRequest>;
+
+export const NodeImageBootstrap = named(
+  'NodeImageBootstrap',
+  z.object({
+    /** `curl -fsSL http://<master>/bootstrap/build-node-image/<token> | sudo sh`. */
+    command: z.string(),
+    url: z.string(),
+    /** The repository it pushes to; the tag is `<version>-<arch of the machine>`. */
+    image: z.string(),
+    version: z.string(),
+    expires_at: z.string(),
+    /** The CA fingerprint the script checks before it trusts the master. */
+    ca_fingerprint: z.string(),
+  }),
+);
+export type NodeImageBootstrap = z.infer<typeof NodeImageBootstrap>;

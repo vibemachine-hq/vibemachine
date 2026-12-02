@@ -122,6 +122,7 @@ export class NodeImageStatus {
 
     return {
       configured: true,
+      kind: where.kind,
       reason: null,
       message: null,
       version,

@@ -3142,11 +3142,56 @@ same. Today one preference exists: **pinned projects**.
   collapsed rail shows the pinned projects as initials with the name as tooltip. Phones: pinned projects come first
   in the Projects list (it has no sidebar).
 
-### 17.40 Container registry (task VM-206; decision 2026-11-29, VM-118)
+### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Where built images live: project run images, environment-deploy images and the node image `vibemachine` per
-architecture (VM-207, VM-208). No bundled registry container: the built-in one is Gitea's Packages registry.
+architecture (VM-207, VM-208). No registry container: VibeMachine has its own **built-in registry served by the master
+itself** (kind `builtin`, the default, task VM-292); the owner can connect their own instead (`gitea` = a Gitea's
+Packages, `external` = any OCI registry) or opt out (`none`).
+- **Built-in registry** (task VM-292): the master serves the OCI distribution API at `/v2/` on its own port — plain
+  HTTP and, on the same port, TLS with the internal CA (internal TLS on the normal port, §17.30.1 task 260), so Docker accepts it without
+  `insecure-registries` once the CA is in `/etc/docker/certs.d/<host:port>/ca.crt` (read at every pull: no
+  daemon.json change, no restart). The subset Docker and BuildKit use: `GET /v2/` (auth check), `GET /v2/_catalog`
+  (owner), blobs `GET|HEAD|DELETE /v2/<name>/blobs/<digest>` (one `Range`), uploads `POST /v2/<name>/blobs/uploads/`
+  (`?digest=` monolithic, `?mount=&from=` cross-repository mount) and `GET|PATCH|PUT|DELETE …/uploads/<uuid>` (chunked
+  with `Content-Range`, a wrong offset is 416, `PUT ?digest=` completes and verifies), manifests `GET|HEAD|PUT|DELETE
+  /v2/<name>/manifests/<tag|digest>` (OCI and Docker v2 image manifests and indexes/manifest lists; a manifest whose
+  blobs or child manifests are not in the repository is `MANIFEST_BLOB_UNKNOWN`; DELETE by digest drops its tags, by
+  tag only the tag), `GET /v2/<name>/tags/list` (`n`/`last`, `Link`); errors in the spec's `{errors: [{code,
+  message}]}`; only sha256; no referrers API (clients fall back). Storage `<data dir>/registry`: blobs
+  content-addressed (`blobs/sha256/<2>/<hex>`), per-repository links for layers, manifest revisions and tags, uploads
+  in progress. **Auth**: HTTP Basic (the username is ignored), no anonymous access — an owner API token (everything),
+  a node token (pull and push of every repository, no delete), a live join token (pull of `<ns>/vibemachine` only, not
+  used up) or a registry token the master signs (`vmreg_…`, HMAC with `<data dir>/registry/token.key`, named
+  repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a node image
+  build one for `vibemachine` and `vibemachine-run` (3 h), a deployment one for `<ns>/<slug>-*` and `vibemachine-run`
+  (24 h), a join pull one for `<ns>/vibemachine` (pull, 1 h). Nothing to configure: no vault secret; `registry.url`
+  optionally sets the address nodes reach it by (`https://<host>:<port>`, a name in the master's certificate), else
+  the host of `VIBEM_RUN_MASTER_URL` with its port (else the master port), else the first `VIBEM_PUBLIC_HOSTS` entry;
+  a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`, so the node
+  image is `<master host:port>/vibemachine/vibemachine:<version>-<arch>`. Available on a master with internal TLS
+  (every image); without it (in-memory test masters) kind `builtin` behaves like `none` (`not_configured`). The
+  master's own clients (node images status, usage, cleanup) reach it in process. Switching kinds does not migrate
+  images: build/push the node image again (`vibem node image build`).
+- **Nodes trust it** (task VM-292): `welcome` carries `registry_ca_host` (the built-in registry's `host:port`, only
+  while it is the platform registry; older nodes ignore it). A node that pinned the master's CA (every `https://` join,
+  and the master's own local node) then writes that CA to the host Docker's `/etc/docker/certs.d/<host:port>/ca.crt`
+  through a short helper container (the run image, root inside, no network, 32 MB, the directory bind-mounted,
+  removed afterwards; unchanged content is left alone), once per host per node process. A failure is logged; registry
+  operations then fail with the daemon's x509 error, as before.
+- **Node image without a node of that architecture** (task VM-292): the image of an architecture no joined node has
+  (typically the first amd64 machine joining an arm64 master) comes from an owner-run line: `POST
+  /registry/node-image-bootstrap` (owner; `vibem node image build-line`) answers `curl -fsSL
+  http://<master>/bootstrap/build-node-image/<token> | sudo sh` (the address chosen like the provisioning line,
+  VM-201). The script needs root, Docker and curl; it pins the master's CA by the fingerprint baked into it, copies it
+  to `/etc/docker/certs.d/<host:port>/ca.crt`, downloads the master's build context over that TLS
+  (`/bootstrap/build-node-image/<token>/source.tar.gz`, audited `registry.build_source_served`), unpacks it to a temp
+  dir, builds `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1` (label `vibem.node-image=<version>`), checks the
+  image's architecture, logs in with a throwaway Docker config (`--password-stdin`) and pushes
+  `<host:port>/<ns>/vibemachine:<version>-<arch>`, then removes the temp dir and config. The token is a master-signed
+  registry token (push and pull of the node image repository plus the build context, valid 2 h, never stored);
+  refused with 409 `not_builtin` (another registry kind: build on a node or push by hand), `no_tls`, `no_source`.
 - **Setting** `registry` (global, project override like every key; group "Resources and parallelism"):
-  `kind` `none` (default: every node keeps the images it builds, today's behaviour) | `gitea` | `external`;
+  `kind` `builtin` (default, above) | `none` (every node keeps the images it builds) | `gitea` | `external`;
   `provider` (gitea: the git provider whose Packages are used, null = the default provider, else the first Gitea);
   `url` (external: the registry's http(s) address, e.g. `https://ghcr.io`); `namespace` (owner/org the images go under;
   gitea: null = the provider's owner); `username` (registry login; gitea: null = the provider's owner); `secret` (the
@@ -3173,10 +3218,12 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
 - **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
   script of a provisioned machine first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used
-  up; pinned TLS) for five lines: image `<registry>/<namespace>/vibemachine:<version>-<arch>`, registry host, username
-  and password — those two empty for an anonymous pull (no pull token) — and the registry URL's scheme `http`/`https`
-  (VM-291: an `http://` registry failing with any TLS error prints the `insecure-registries` hint); 404 when no
-  registry is configured. It logs
+  up; pinned TLS) for six lines: image `<registry>/<namespace>/vibemachine:<version>-<arch>`, registry host, username
+  and password — those two empty for an anonymous pull (no pull token) — the registry URL's scheme `http`/`https`
+  (VM-291: an `http://` registry failing with any TLS error prints the `insecure-registries` hint) and `ca` for the
+  built-in registry (VM-292: the script copies the CA it already pinned to `/etc/docker/certs.d/<host:port>/ca.crt`
+  before the login; the host is the one the machine reached the master by, the password a pull token the master signs);
+  404 when no registry is configured. It logs
   in with a throwaway Docker config (`--password-stdin`), pulls the image, tags it as `VIBEM_NODE_IMAGE` and removes
   the config. The credential is fetched at run time and never baked into the script; the write token never leaves the
   master for a join. When the registry has no image for the architecture, the script falls back to the master's own
@@ -3238,6 +3285,9 @@ architecture (VM-207, VM-208). No bundled registry container: the built-in one i
   deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. Keeping fewer (keep < 2)
   removes the version a rollback would use, so the master answers 409 `confirmation_required` with the preview until
   the request carries `confirm_prune` (owner; controllers need the destructive-call approval). `GET /registry/usage`
-  sums images, versions and bytes per project (cached 5 min). UI (Settings › Registry › Usage and cleanup, the Prune
+  sums images, versions and bytes per project (cached 5 min); with the built-in registry also `builtin {bytes, blobs}`,
+  the store's disk use. On the built-in registry a cleanup ends with a garbage collection: blobs no manifest references
+  any more (older than 1 h, so a running push is safe) and abandoned uploads go; the result's `gc_bytes` says what it
+  freed. UI (Settings › Registry › Usage and cleanup, the Prune
   dialog): VM-318.
 - The node image per architecture (VM-207) builds on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
