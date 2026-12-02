@@ -1,12 +1,6 @@
 // Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
-import {
-  SEARCH_MARK_END,
-  SEARCH_MARK_START,
-  type Memory,
-  type Prompt,
-  type PromptVersion,
-  type SearchHit,
-} from '@vibem/shared';
+import type { Memory, Prompt, PromptVersion, SearchHit } from '@vibem/shared';
+import { SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, line, oneLine } from '../output.js';

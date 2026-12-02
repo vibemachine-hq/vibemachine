@@ -53,3 +53,10 @@ export const OOM_CHILD_NOTE =
  * mount missing); such a failure is not the task's fault and counts no attempt (task VM-226).
  */
 export const PLACEMENT_REFUSED_PREFIX = 'placement refused on this node: ';
+
+/**
+ * Hit delimiters of `SearchHit.snippet` (task VM-359): Unicode private-use characters, so Markdown in the indexed
+ * text (`**bold**`) can never be mistaken for a hit. A client wraps the text between them in `<mark>`.
+ */
+export const SEARCH_MARK_START = '\uE000';
+export const SEARCH_MARK_END = '\uE001';

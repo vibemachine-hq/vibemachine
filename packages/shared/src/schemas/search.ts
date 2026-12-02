@@ -7,13 +7,6 @@ export const SEARCH_TYPES = ['task', 'inbox', 'memory', 'run'] as const;
 export const SearchType = named('SearchType', z.enum(SEARCH_TYPES));
 export type SearchType = z.infer<typeof SearchType>;
 
-/**
- * Hit delimiters of `SearchHit.snippet` (task VM-359): Unicode private-use characters, so Markdown in the indexed
- * text (`**bold**`) can never be mistaken for a hit. A client wraps the text between them in `<mark>`.
- */
-export const SEARCH_MARK_START = '\uE000';
-export const SEARCH_MARK_END = '\uE001';
-
 /** `GET /search` */
 export const SearchQuery = z.object({
   /** Words to find (prefix-matched, all must occur); a task key (`SM-12`) also finds that task first. */
