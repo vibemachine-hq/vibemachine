@@ -1158,7 +1158,8 @@ describe('interactive sessions (task 360)', () => {
     expect(scopes).toEqual([`controller:${t.project.id}`]);
     // Its built-in vibem MCP server carries the controller tool set (task 350, decision 61).
     expect(env.VIBEM_MCP_TOOLS).toBe(
-      'tasks,milestones,inbox,memory,search,config,runs,prompts,lanes,list_pause_points,create_pause_point,delete_pause_point',
+      'tasks,milestones,inbox,memory,search,config,runs,prompts,lanes,list_pause_points,create_pause_point,delete_pause_point,' +
+        'list_task_attachments,delete_artifact',
     );
     // What a controller does through vibem: milestones, tasks, config.
     const asController = async (method: string, path: string, body: object) => {
@@ -1416,7 +1417,9 @@ describe('interactive sessions (task 360)', () => {
       .map((x) => x.scope);
     expect(scopes).toEqual(['controller:global']);
     expect(env.VIBEM_PROJECT).toBeUndefined();
-    expect(env.VIBEM_MCP_TOOLS).toBe('tasks,milestones,inbox,memory,search,config,runs,prompts,projects,nodes,doctor');
+    expect(env.VIBEM_MCP_TOOLS).toBe(
+      'tasks,milestones,inbox,memory,search,config,runs,prompts,projects,nodes,doctor,list_task_attachments,delete_artifact',
+    );
     // The global harness: proposal → owner OK → setup.
     expect(JSON.stringify([spec.stdin, spec.argv, spec.files])).toContain('# Global controller');
     // With its token it creates projects (after the owner's OK) and works in any of them.
@@ -1433,11 +1436,13 @@ describe('interactive sessions (task 360)', () => {
     expect((await t.call('GET', '/controller')).body.id).toBe(started.body.id);
     expect(t.db.repos.projects.list().filter((p) => p.internal)).toHaveLength(1);
     // The owner's side of the chat (task 406): both messages as run.input events of the session.
-    const inputs = await t.call<{ items: { data: { text: string } }[] }>(
+    const inputs = await t.call<{ items: { type: string; data: { text: string } }[] }>(
       'GET',
       `/activity?run=${started.body.id}&type=run.input`,
     );
-    expect(inputs.body.items.map((e) => e.data.text).sort()).toEqual(['I want a habit tracker', 'Yes, go ahead']);
+    // The type filter is a prefix: a message queued mid-turn also has its `run.input.delivered` (VM-299).
+    const messages = inputs.body.items.filter((e) => e.type === 'run.input');
+    expect(messages.map((e) => e.data.text).sort()).toEqual(['I want a habit tracker', 'Yes, go ahead']);
     // Discussing a global inbox item hands it to the global controller's session (task 79).
     const item = t.db.repos.inbox.create({
       project_id: null,
