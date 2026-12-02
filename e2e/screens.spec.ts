@@ -6294,16 +6294,24 @@ test('usage: Runs and Average run tiles agree with the runs list; sessions are n
 
 test('usage: the Runs tile shows tasks verified per test run (VM-511)', async ({ page }, info) => {
   const w = watch(page);
-  // The seed's two ended test runs of Sync Music verified or rejected 3 + 2 tasks.
+  // The seed's two ended test runs of Sync Music verified or rejected 3 + 2 tasks; other tests may add test runs to
+  // the shared master, so the tile is compared with the stats of the page's own range.
+  const since = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 7 * 86_400_000).toISOString();
+  type S = { groups: { key: Record<string, string | null>; test_tasks?: { runs: number; tasks: number } }[] };
+  const stats = await api<S>(page, `/runs/stats?group_by=project_id&since=${encodeURIComponent(since)}`);
+  const sum = { runs: 0, tasks: 0 };
+  for (const g of stats.groups) {
+    sum.runs += g.test_tasks?.runs ?? 0;
+    sum.tasks += g.test_tasks?.tasks ?? 0;
+  }
+  expect(sum.runs).toBeGreaterThanOrEqual(2);
+  expect(sum.tasks).toBeGreaterThanOrEqual(5);
+  const mean = sum.tasks / sum.runs;
+  const n = mean.toFixed(mean >= 10 || Number.isInteger(mean) ? 0 : 1);
   await page.goto(`${base()}/usage`);
   const tile = page.locator('section:has(> div:text-is("Runs"))');
-  await expect(tile).toContainText('2.5 tasks per test run');
+  await expect(tile).toContainText(`${n} task${n === '1' ? '' : 's'} per test run`);
   await check(page, w, info, 'usage-test-tasks');
-  const stats = await api<{ groups: { key: { mode: string }; test_tasks?: { runs: number; tasks: number } }[] }>(
-    page,
-    '/runs/stats?group_by=mode',
-  );
-  expect(stats.groups.find((g) => g.key.mode === 'test')?.test_tasks).toEqual({ runs: 2, tasks: 5 });
 });
 
 test('search: only query hits are marked, never Markdown bold of a memory body (VM-359)', async ({ page }, info) => {
