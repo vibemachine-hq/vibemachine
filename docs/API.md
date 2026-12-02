@@ -3,6 +3,16 @@
 REST over HTTP (JSON), prefix `/api/v1`. Events over WebSocket `/api/v1/events`. Node channel `/api/v1/nodes/ws`.
 Schemas: zod in `packages/shared` → OpenAPI at `/api/v1/openapi.json`. Every endpoint lists its allowed token scopes:
 **O** owner, **C** controller (project or global), **R** run (own project only), **N** node.
+**Global controller standing rights** (task VM-346): routes listed as O-only below that the global controller
+(`controller:global`) also calls without a danger switch — node devices (`PATCH /nodes/:id/devices/:dev`), the tool
+catalog's custom entries, package pins/nixpkgs revision/preview/gc (gc destructive), preview settings and DNS check,
+`PATCH /accounts/:id` (not `secret`/`credential`: 403), automations (not `deploy` rules, pasted secret values or
+`delete_secret`: 403; templates stay O), MCP import (destructive) and install, git provider patch (not `url`/
+`token_secret`: 403), default, test and delete (destructive; not `delete_secret`). Its `PATCH /config` on the global
+layer passes the security keys except `gates`, `gate_hooks`, `notifications.{allow_approvals,
+allow_approvals_channels,ntfy,telegram,ui_url}`; `controllers.*`, `parallel.*`, `host_root_setup` and `full_access`
+stay strict. Never: secrets, tokens, logins, danger switches, approvals, a node's `runtime.allow_full_access`, adding
+a git provider, join/provision tokens (VM-437). Project controllers and runs are unchanged.
 
 The CLI `vibem` mirrors the API 1:1 (`vibem <resource> <action>`); default output is compact text designed for agents
 (one line per item, only key fields); `--json` for full objects. `VIBEM_API` and `VIBEM_TOKEN` come from env (runs and

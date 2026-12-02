@@ -1957,3 +1957,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   today", but today it is not: the 2026-11-27 decision (task 147) keeps deleting tasks unconfirmed, so it stays as it
   is (assumption recorded on VM-344; flag `deleteTask` destructive if the owner wants a confirmation). Approvals,
   security keys and danger switches stay owner-only unless `controllers.allow_all` (decisions 51/57, VM-264).
+
+- **2026-12-02 — Global controller standing rights (task VM-346, owner request 2026-12-02).** Extends decisions 51,
+  60 and 61: the global controller manages nodes and server settings like the owner, without a danger switch. Built as
+  route scopes (`global_controller` added to the owner-only routes it needs) plus field guards where a route mixes
+  metadata with credentials (account `secret`/`credential`; git provider `url`/`token_secret`; automation `deploy`
+  rules, pasted secret values and `delete_secret`), and a `globalController` config writer that passes the security
+  keys on the global layer only. Where "every key" meets an approval or credential boundary it stays the owner's:
+  `gates` and `gate_hooks` (which actions need the owner), the notification destinations and `allow_approvals`
+  (channels carry approve buttons and approve links, decision 66; redirecting them would hand approvals away), adding
+  a git provider or changing its URL or token (pointing a stored admin token at another host would leak it), deploy
+  automations (deploys sit behind the owner's gate), `parallel.*` (decision 57 is not among the extended ones) and
+  the strict keys. New destructive routes for controllers: package GC, MCP import and git provider delete. The
+  devices' project allow-list (task 521: owner only) is now the global controller's too, as the task lists devices.
+  Join and provision tokens need a delivery path that keeps the value out of the controller's transcript: split into
+  VM-437. Project controllers and runs are unchanged.

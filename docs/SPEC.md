@@ -1314,7 +1314,17 @@ event's `data.placement`.
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58),
   environments (their actions run scripts on the master) and deleting a project (65). Coverage matrix:
-  `packages/master/test/controller-settings.test.ts`. Tasks are fully the controller's (task VM-344, §4.3 "Free
+  `packages/master/test/controller-settings.test.ts`.
+  **Global controller standing rights** (task VM-346, owner 2026-12-02; extends decisions 51, 60, 61): the global
+  controller manages nodes (every field and setting, devices, mounts, env with secret names, tools and the tool
+  catalog, packages, updates; destructive node calls through the confirmation above) and server settings (the global
+  config layer incl. the security keys, global prompts, MCP catalog, skills, account metadata, git provider name/
+  owner/default/test/delete, preview settings, automations without deploy rules or pasted secret values) without a
+  switch. Still the owner's: secret and credential values, tokens, logins, the danger switches and `controllers.*`,
+  `parallel.*` (decision 57), approvals and where they are answered (`gates`, `gate_hooks`, notification
+  destinations, `allow_approvals`), `host_root_setup`, `full_access`, a node's `runtime.allow_full_access`, adding a
+  git provider or changing its URL/token, join and provision tokens (VM-437). Every change is audited with the actor
+  `controller:global`. API tests: `packages/master/test/global-controller-rights.test.ts`. Tasks are fully the controller's (task VM-344, §4.3 "Free
   edits"): any status with a reason, every field incl. `source: owner`, and removing or replacing the artifacts and
   attachments of tasks in its project (`DELETE /artifacts/:id`; MCP `list_task_attachments`, `delete_artifact`).
 - **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
