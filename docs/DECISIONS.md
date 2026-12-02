@@ -2251,3 +2251,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   HTML-mockup path is the default for every provider; Claude artifacts and Codex image generation wait for the spike
   (VM-524). VM-217 was too big for one session and is split into VM-521 (core), VM-522 (UI/CLI), VM-523 (owner inbox
   item on finish, the asking task waits for its design) and VM-524 (spike).
+- **2026-12-02 — Tests run in parallel up to the run's CPUs: one knob, `VIBEM_TEST_WORKERS` (owner request, task
+  VM-530).** `scripts/test-workers.mjs` decides the worker count for vitest (`maxWorkers`), the UI e2e suite and
+  click-QA (Playwright `workers`): an explicit `VIBEM_TEST_WORKERS` wins; otherwise the CPUs this process may use (the
+  cgroup CPU quota of the run, else `os.availableParallelism()`), at most 3 when it has less than 10 GiB of memory — so
+  the 8 GB board keeps its old limit and the steamdeck-class runs (8 CPUs, ~14 GB) use 8. The e2e suite uses
+  per-worker masters instead of shards: a worker-scoped fixture (`e2e/fixtures.ts`) seeds and starts a throwaway
+  master on a free 3101–3119 port with its own login state when the worker's first test needs one, and the tests run
+  `fullyParallel` (Playwright gives each worker an ordered share; a worker restarted after a failure gets a fresh
+  master). Sharding was rejected: it needs several Playwright processes and a merge of their reports, and balances
+  worse than one queue. Workers are capped by the free test ports (minus 2 kept for specs with their own servers, e.g.
+  the setup wizard with a fake Gitea); none free fails at once with a message. Screenshot paths stay per test and
+  project (`$VIBEM_E2E_SHOTS/<project>/<name>.png`), not per worker: every test writes its own names, and a path that
+  depended on the scheduling would break reviews that look screenshots up by name. Click-QA runs one test per screen
+  and joins the per-screen parts into `<project>[-dark].json` after the run (`e2e/qa-merge.ts`). Reruns: suites run
+  once; only failures rerun once — vitest through `scripts/test-rerun.mjs` (`pnpm test`; failed files again), e2e via
+  Playwright `retries: 1` (failed tests only). Passing on the rerun is reported as flaky (output and the gate summary
+  line; the run files or updates a flaky-test task); failing again fails the step. `VIBEM_TEST_RERUN=0` and
+  `VIBEM_E2E_RETRIES=0` turn the reruns off. This relaxes the CLAUDE.md rule "vitest at most 3 workers" to "at most 3
+  on the small host by default".
