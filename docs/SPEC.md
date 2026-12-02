@@ -705,9 +705,15 @@ Assignment to runs, shared GPUs and VRAM monitoring: VM-190, VM-191.
 node — exposed, allowed for the run's project and plugged in, else dispatch refuses it with `device_unavailable` (the run is created
 — `201` — and ends `failed`, reason `dispatch failed: device "<label>" is not available on <node>: <why>`). Exclusive
 devices are locked for the run (`lock_run_id`) until `run.exit` (an ended run's lock is stale and taken over); a held
-lock → `device_locked`, same way (placement that waits instead: task 93). Devices come from the run's *assigned* tasks:
-a scheduler dev run without task ids gets none, and an agent that claims a device task later (`vibem task next`) works
-without it — keeping such tasks for runs on a node with the device is task 93. The node passes them as Docker `Devices` at the same path:
+lock → `device_locked`, same way. Devices come from the run's *assigned* tasks, so device tasks wait for their device
+(task VM-2): placement takes a node only when it can give every required device (exposed, allowed, plugged in, not
+locked by an active run; else the node's line is `device "<label>": <why>` in `no_placement`); `tasks/next` for a run
+skips device tasks it was not started for (its container would lack the device), and for anyone else (mode choice,
+the scheduler, the owner's `vibem next`) a device task counts only while a `ready` node can give it its devices; when
+the next dev task of a stream requires devices the scheduler starts that stream's run for it (`{task}`), so it lands
+on the node with the device. `device.connected`/`device.updated` trigger a scheduler pass: plugging the device in
+starts the waiting task. Projects request devices through their tasks (`requirements.devices`; no project-wide device
+key). The node passes them as Docker `Devices` at the same path:
 `readonly` → device cgroup read-only (writes fail with EPERM), `none`/`no-format` → read-write without mknod. The
 device node keeps the host's owner and mode (`root:kvm 0660`, `root:disk`, `root:dialout`), so the run user gets the
 device's host group as a supplementary group (`GroupAdd`; the node, which sees only sysfs, looks the gid up once per 5
@@ -1206,7 +1212,8 @@ present + exposed + unlocked, provider CLI + an eligible account available, free
 (requests of running runs + this run's requests ≤ `allocatable` for cpus, memory, disk, pids and GPUs — §4.7.1),
 run limits ≤ the node's `limits_per_run_max`, host free disk above the floor, temperature < `max_temp_c`, not throttled. Score: `prefer` label matches, lower load, fewer runs, locality (workspace already
 cached). Thermal policy: a hot node stops accepting runs and lowers CPU quota of running containers.
-Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above except devices (task 93), in that
+Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above (devices since task VM-2, right
+after the taints, from the run's task's `requirements.devices`), in that
 order with the first failing one as the node's reason; `require` = config
 `placement.<mode>.require` plus the task's `requirements.labels` (task wins per key), and `arch`/`name` match the
 node's own fields unless the owner set such a label; a `NoSchedule`/`NoExecute` taint `key[=value]` refuses runs that

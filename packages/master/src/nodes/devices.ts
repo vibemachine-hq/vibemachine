@@ -32,6 +32,61 @@ export function deviceKey(kind: DeviceKind, m: DeviceMatch): string {
   return [kind, m.vendor ?? '', m.product ?? '', m.serial ? `s:${m.serial}` : `p:${m.path ?? ''}`].join('|');
 }
 
+/** Why a node cannot give a run the devices it requires (first missing label). */
+export interface DeviceShortage {
+  label: string;
+  reason: 'device_unavailable' | 'device_locked';
+  /** `no device has that label`, `it is not plugged in`, `it is in use by run …`. */
+  why: string;
+  run_id?: string;
+}
+
+/**
+ * The devices of one node a run gets for its required labels (task 519; shared by dispatch, placement and next-task
+ * selection, VM-2): per label (case-insensitive) an exposed, connected device the project may use (`all_projects` or
+ * listed in `allowed_projects`) that no other active run holds (`exclusive` + `lock_run_id`; a lock of an ended run is
+ * stale). `runId` = the run asking (its own locks are free); null = a run that does not exist yet.
+ */
+export function pickDevices(
+  all: readonly Device[],
+  labels: readonly string[],
+  projectId: string,
+  runId: string | null,
+  runActive?: (runId: string) => boolean,
+): { picked: Device[] } | { short: DeviceShortage } {
+  const wanted = [...new Set(labels.map((l) => l.trim().toLowerCase()).filter(Boolean))];
+  const picked: Device[] = [];
+  for (const label of wanted) {
+    const candidates = all.filter((d) => d.label.trim().toLowerCase() === label);
+    const allowed = candidates.filter((d) => d.all_projects || d.allowed_projects.includes(projectId));
+    const usable = allowed.filter((d) => d.expose && d.connected && d.dev_path);
+    if (!usable.length) {
+      const why = !candidates.length
+        ? 'no device has that label'
+        : !allowed.length
+          ? 'it is not allowed for this project'
+          : allowed.some((d) => !d.expose)
+            ? 'it is not exposed'
+            : 'it is not plugged in';
+      return { short: { label, reason: 'device_unavailable', why } };
+    }
+    const free = usable.find(
+      (d) => !d.exclusive || !d.lock_run_id || d.lock_run_id === runId || !runActive?.(d.lock_run_id),
+    );
+    if (!free) {
+      const holder = usable[0]!.lock_run_id!;
+      return { short: { label, reason: 'device_locked', why: `it is in use by run ${holder}`, run_id: holder } };
+    }
+    picked.push(free);
+  }
+  return { picked };
+}
+
+/** The labels of the devices a task requires (`requirements.devices`), trimmed; empty when none. */
+export function requiredDevices(task: { requirements?: { devices?: readonly string[] } | null } | undefined): string[] {
+  return (task?.requirements?.devices ?? []).map((l) => l.trim()).filter(Boolean);
+}
+
 export class DeviceService {
   private readonly now: () => number;
 
@@ -120,40 +175,26 @@ export class DeviceService {
    * an ended run is stale and taken over. 409 when a label has no usable device or it is locked by another run.
    */
   acquire(runId: string, nodeId: string, labels: readonly string[], projectId: string): RunDevice[] {
-    const wanted = [...new Set(labels.map((l) => l.trim().toLowerCase()).filter(Boolean))];
-    if (!wanted.length) return [];
+    if (!labels.length) return [];
     const node = this.opts.repos.nodes.get(nodeId);
-    const all = this.opts.repos.devices.list(nodeId);
-    const picked: Device[] = [];
-    for (const label of wanted) {
-      const candidates = all.filter((d) => d.label.trim().toLowerCase() === label);
-      const allowed = candidates.filter((d) => d.all_projects || d.allowed_projects.includes(projectId));
-      const usable = allowed.filter((d) => d.expose && d.connected && d.dev_path);
-      if (!usable.length) {
-        const why = !candidates.length
-          ? 'no device has that label'
-          : !allowed.length
-            ? 'it is not allowed for this project'
-            : allowed.some((d) => !d.expose)
-              ? 'it is not exposed'
-              : 'it is not plugged in';
-        throw new HttpError(409, 'conflict', `device "${label}" is not available on ${node?.name ?? nodeId}: ${why}`, {
-          reason: 'device_unavailable',
-          device: label,
-        });
-      }
-      const free = usable.find(
-        (d) => !d.exclusive || !d.lock_run_id || d.lock_run_id === runId || !this.opts.runActive?.(d.lock_run_id),
-      );
-      if (!free) {
-        throw new HttpError(409, 'conflict', `device "${label}" is in use by run ${usable[0]!.lock_run_id}`, {
+    const res = pickDevices(this.opts.repos.devices.list(nodeId), labels, projectId, runId, this.opts.runActive);
+    if ('short' in res) {
+      const { short } = res;
+      if (short.reason === 'device_locked') {
+        throw new HttpError(409, 'conflict', `device "${short.label}" is in use by run ${short.run_id}`, {
           reason: 'device_locked',
-          device: label,
-          run_id: usable[0]!.lock_run_id,
+          device: short.label,
+          run_id: short.run_id!,
         });
       }
-      picked.push(free);
+      throw new HttpError(
+        409,
+        'conflict',
+        `device "${short.label}" is not available on ${node?.name ?? nodeId}: ${short.why}`,
+        { reason: 'device_unavailable', device: short.label },
+      );
     }
+    const picked = res.picked;
     for (const d of picked) {
       if (d.exclusive && d.lock_run_id !== runId) this.opts.repos.devices.update(d.id, { lock_run_id: runId });
     }

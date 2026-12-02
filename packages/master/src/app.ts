@@ -233,7 +233,7 @@ import {
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
-import { DeviceService } from './nodes/devices.js';
+import { DeviceService, requiredDevices } from './nodes/devices.js';
 import { dockerNodeImageSource, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { ProvisionService } from './nodes/provision.js';
@@ -1552,6 +1552,11 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // Device tasks (VM-2) get a run of their own on a node with their devices.
+      deviceTask: (project, lane) => {
+        const next = new TaskService({ db, laneScope }).next(project.id, 'dev', lane === undefined ? {} : { lane });
+        return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
+      },
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
       // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait.

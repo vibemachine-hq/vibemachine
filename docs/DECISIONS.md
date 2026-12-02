@@ -1850,3 +1850,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the way: nodes report Node's `os.arch()` (`x64` on amd64), so amd64 nodes were stored as `x64` and a provisioning
   smoke test compared `x64` with the probe's `amd64`; the master now normalizes the join/hello arch to `amd64`/`arm64`
   (`normalArch`), and a node that joined earlier is corrected at its next hello.
+
+- **2026-12-02 — Device tasks wait for their device; the scheduler starts them on hotplug (task VM-2).** Devices reach a
+  run only through the tasks it was started for (dispatch passes them into the container at start, task 519), so a
+  run never takes a device task later: `tasks/next` for a run skips device tasks it does not own, and for everyone else
+  (mode choice, scheduler, the owner's `vibem next`) a device task is work only while a `ready` node can give it every
+  device (shared check `pickDevices` in `nodes/devices.ts`, the same rule dispatch applies). When a stream's next dev
+  task requires devices the scheduler starts the run for that task, and placement (new device filter after the taints)
+  puts it on the node with the device. `device.connected`/`device.updated` trigger a scheduler pass, so plugging the
+  device in (or the owner exposing it) starts the waiting task. Task priority is kept: a device task jumps no queue, it
+  only stops blocking or being lost to a run that could not use it. Projects request devices through their tasks
+  (`requirements.devices`); no project-wide device key was added (assumption, nothing in the spec asks for one). A
+  narrow race remains: a lock is taken at dispatch, so two starts placed in the same instant may both pass placement;
+  the second then fails at dispatch with `device_locked` as before.

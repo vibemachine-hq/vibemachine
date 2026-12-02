@@ -55,7 +55,7 @@ export const TASKS_PER_TEST_SESSION = 2;
 const ACTIVE_STATUSES = ['queued', 'starting', 'running'] as const;
 /** Events after which a pass may find new work or a free slot. */
 const TRIGGER =
-  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.|lane\.)/;
+  /^(run\.ended|task\.|inbox\.(answered|resolved)|project\.(created|resumed|updated)|config\.changed|node\.|lane\.|device\.(connected|updated))/;
 
 export interface SchedulerOptions {
   repos: Pick<Repositories, 'projects' | 'runs' | 'config'>;
@@ -64,6 +64,12 @@ export interface SchedulerOptions {
   selectMode: (project: Project, config: Config) => ModeChoice;
   /** Whether a side mode (VM-112) has a ready task in the project; without it no side run starts. */
   sideWork?: (project: Project, mode: SideMode) => boolean;
+  /**
+   * Device tasks (VM-2): the key of the dev task a stream (a lane's ULID, null = the main stream, undefined = a project
+   * without lanes) takes next when it requires devices, else null. Such a task gets a run of its own (`{task}`), placed
+   * on a node with its devices; a run started without it never picks it up (it would not get the devices).
+   */
+  deviceTask?: (project: Project, lane: string | null | undefined) => string | null;
   /** Whether any node could take a run now (connected, ready); a pass without one does nothing. */
   hasNodes?: () => boolean;
   /**
@@ -285,6 +291,7 @@ export class Scheduler {
         starts = [...starts, ...this.testStarts(this.moreTestSessions(project, config, running, 1), lanes)];
       }
       if (starts.length === 0) continue;
+      if (this.opts.deviceTask) starts = starts.map((st) => this.withDeviceTask(project, mode, st));
       const runs = repos.runs.list({ project_id: project.id }).filter((r) => WORK_MODES.has(r.mode));
       candidates.push({
         project,
@@ -323,6 +330,13 @@ export class Scheduler {
       }
     }
     return result;
+  }
+
+  /** A dev start for its stream's next task when that task requires devices (VM-2), else the start unchanged. */
+  private withDeviceTask(project: Project, mode: string, st: Candidate['starts'][number]): Candidate['starts'][number] {
+    if ((st.body.mode ?? mode) !== 'dev' || st.body.task) return st;
+    const key = this.opts.deviceTask!(project, st.lane === undefined ? undefined : (st.lane?.id ?? null));
+    return key ? { ...st, body: { ...st.body, task: key } } : st;
   }
 
   /** The side slots (VM-112): side runs of every project beside its work run; see the class comment. */
