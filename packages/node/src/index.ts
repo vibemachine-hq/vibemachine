@@ -219,3 +219,5 @@ export { collectSystemInfo, safeUrl, type SystemInfoSources } from './system-inf
 export { describeHostRuntimeMode, hostRuntimeMode } from './host/detect.js';
 export { UPDATE_SCRIPT, parseUpdateOutput } from './updates.js';
 export { mountSourceProblem, checkNodeMounts } from './node-mounts.js';
+export { NodeExecutor, NodeExecError, execArgv, hostHelperBody, hostExecMode, EXEC_WRAPPER } from './node-exec.js';
+export type { NodeExecInput, NodeExecOutput, NodeExecutorOptions, HostExecMode } from './node-exec.js';

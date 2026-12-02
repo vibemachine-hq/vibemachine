@@ -28,6 +28,7 @@ import { toolCatalog } from '../tools/preinstall.js';
 import type { Repositories } from '../db/index.js';
 import { nodeRunResources } from '../runs/resources.js';
 import { nodeProblems } from '../nodes/problems.js';
+import { NodeExecs } from '../nodes/exec.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
@@ -44,6 +45,8 @@ export function registerNodeRoutes(
   autoUpdatePending?: (nodeId: string) => { version: string; commit: string; since: string } | null,
   /** Manual node updates (task VM-448); absent = no update state or route. */
   updates?: NodeUpdates,
+  /** Commands on nodes (task VM-347); absent = no exec route. */
+  execs?: NodeExecs,
 ): void {
   const docker = new DockerActionService(nodes, events);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -231,6 +234,17 @@ export function registerNodeRoutes(
   );
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch, principal }) =>
     nodes.patch(params.id, body, ifMatch, actorOf(principal)),
+  );
+  // Commands on nodes (task VM-347): refusals come before a controller's root command asks the owner.
+  registerRoute(
+    api,
+    routes.execNode,
+    deps,
+    ({ params, body, principal }) => {
+      if (!execs) throw new HttpError(503, 'unavailable', 'commands on nodes are not available on this master');
+      return execs.start(params.id, NodeExecs.input(body), actorOf(principal), body.wait);
+    },
+    { validate: ({ params, body }) => void execs?.check(params.id, NodeExecs.input(body)) },
   );
   // Cordon / uncordon (task VM-450): the owner's cordon stays until lifted; uncordon lifts any.
   registerRoute(api, routes.cordonNode, deps, ({ params, principal }) =>

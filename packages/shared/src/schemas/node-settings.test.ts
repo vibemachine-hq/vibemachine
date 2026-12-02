@@ -208,6 +208,7 @@ describe('node settings catalog (task VM-134)', () => {
       'runtime.devices': true,
       'runtime.gpus': true,
       'runtime.allow_full_access': true,
+      'runtime.allow_host_exec': true,
       preferred_projects: true,
       'maintenance.auto_update': true,
       'maintenance.prune_window': true,

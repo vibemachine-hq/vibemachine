@@ -82,6 +82,7 @@ import {
   tlsCerts,
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
+import { NodeExecs } from './nodes/exec.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import {
@@ -2890,6 +2891,15 @@ export async function buildApp({
           () => masterBuild,
           (nodeId) => autoUpdater.pendingOf(nodeId),
           nodeUpdates,
+          // Commands on nodes (task VM-347): jobs that start at once, audited, output redacted.
+          jobs
+            ? new NodeExecs({
+                nodes: nodeService,
+                jobs,
+                ...(bus ? { events: bus } : {}),
+                redact: (text) => redactor.redactString(text),
+              })
+            : undefined,
         );
         if (deviceService) registerDeviceRoutes(api, { repos: db.repos }, deviceService);
       }

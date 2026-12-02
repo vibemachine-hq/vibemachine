@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
 import {
   MasterToNodeMessage,
+  REDACTED,
   NodeUpdateOffer,
   type NodeUpdateFinishResult,
   type LogsOpenMessage,
@@ -50,6 +51,7 @@ import {
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
 import { masterDownload, nodeChannelUrl } from './join.js';
 import type { ImageBuildContext, ImageBuildInput } from './image-build.js';
+import type { NodeExecInput, NodeExecOutput } from './node-exec.js';
 import type { TranscriptSpool } from './spool.js';
 import type { Readable } from 'node:stream';
 import type { TerminalManager } from './terminals.js';
@@ -64,6 +66,7 @@ import type {
   NodeRemoveResult,
   ProbeCommand,
   ProbeExecResult,
+  NodeExecResult,
   NodeSelfUpdateMessage,
   NodeSelfUpdateResult,
   RunMonitorSnapshot,
@@ -197,6 +200,11 @@ export interface NodeAgentOptions {
    * host `/` read-only at `/host`, non-root, no capabilities, no network).
    */
   inspectHost?: (input: { command: ProbeCommand; timeout_s: number }) => Promise<ProbeExecResult>;
+  /**
+   * `node.exec` (protocol 35, task VM-347): one shell command as the node's user or (owner-allowed) as root on the
+   * machine; output lines go out as `command.progress` with `stream`, the node token redacted.
+   */
+  exec?: (input: NodeExecInput, out: NodeExecOutput, signal: AbortSignal) => Promise<NodeExecResult>;
   /**
    * `node.self_update` (protocol 33, task VM-439): pulls the image and starts the helper that swaps the node container;
    * resolves before the swap. Only the `vibem-node` daemon sets it.
@@ -361,6 +369,8 @@ export class NodeAgent {
   private tunnel: TunnelHandler | undefined;
   /** Running `image.build`s by request id (task VM-277): cancelled by the master or when the connection closes. */
   private readonly imageBuilds = new Map<string, AbortController>();
+  /** Running `node.exec`s by request id (task VM-347): cancelled by the master or when the connection closes. */
+  private readonly execs = new Map<string, AbortController>();
 
   constructor(private readonly opts: NodeAgentOptions) {}
 
@@ -798,6 +808,30 @@ export class NodeAgent {
       );
       return;
     }
+    if (msg.type === 'node.exec') {
+      const exec = this.opts.exec;
+      const { type: _t, request_id: requestId, ...input } = msg;
+      const abort = new AbortController();
+      // The node's own token never leaves in a command's output (`cat` of its config, `env` of a root shell).
+      const token = this.opts.token;
+      const out: NodeExecOutput = (stream, lines) => {
+        if (this.ws !== ws || ws.readyState !== OPEN) return;
+        const clean = token && token.length >= 8 ? lines.map((l) => l.split(token).join(REDACTED)) : lines;
+        this.send({ type: 'command.progress', request_id: requestId, percent: null, lines: clean, stream });
+      };
+      if (exec) this.execs.set(requestId, abort);
+      void this.command(
+        ws,
+        requestId,
+        exec && (() => exec(input, out, abort.signal).finally(() => this.execs.delete(requestId))),
+        'this node cannot run commands',
+      );
+      return;
+    }
+    if (msg.type === 'node.exec_cancel') {
+      this.execs.get(msg.request_id)?.abort('cancel');
+      return;
+    }
     if (msg.type === 'image.build_cancel') {
       this.imageBuilds.get(msg.request_id)?.abort('cancel');
       return;
@@ -1148,6 +1182,8 @@ export class NodeAgent {
     // Image builds answer on their connection only: the master's job has failed with it, so stop the work too.
     for (const build of this.imageBuilds.values()) build.abort('disconnected');
     this.imageBuilds.clear();
+    for (const exec of this.execs.values()) exec.abort('disconnected');
+    this.execs.clear();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.inventoryTimer) clearInterval(this.inventoryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);

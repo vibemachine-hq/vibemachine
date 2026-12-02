@@ -17,6 +17,7 @@ import { startHostPty } from './host-pty.js';
 import { TerminalManager } from './terminals.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
 import type { NodeGitMergeMessage, NodeInventory, Runtime } from '@vibem/shared';
+import { Redactor } from '@vibem/shared';
 import { DockerRunControl, type RunControl } from './docker/run-control.js';
 import { RunExecutor, type RunExecutorOptions } from './runs.js';
 import { hostGit, WorkspaceManager, type GitCredentials } from './workspace.js';
@@ -50,6 +51,7 @@ import { HostRuntime, hostCommands } from './host/runtime.js';
 import { RunMonitor, type MonitorEngine } from './run-monitor.js';
 import { RUN_BASE_IMAGE } from './images.js';
 import { HostInspector } from './host-inspect.js';
+import { execDropUser, execSelf, hostExecMode, NodeExecutor } from './node-exec.js';
 import {
   containerToolInstaller,
   npmRegistry,
@@ -98,6 +100,7 @@ export type NodeCapabilityOptions = Required<
     | 'setupToken'
     | 'allowInsecureSecrets'
     | 'inspectHost'
+    | 'exec'
   >
 > & {
   /** Tool updates (protocol 8, task 211). */
@@ -143,6 +146,7 @@ export const NODE_CAPABILITIES = [
   'packages',
   'deployTargets',
   'inspectHost',
+  'exec',
 ] as const;
 
 export interface NodeCapabilitiesInput {
@@ -510,6 +514,31 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
         ...(input.log ? { log: input.log } : {}),
       });
       return ({ command, timeout_s }) => inspector.run(command, timeout_s);
+    })(),
+    // Commands on this node (task VM-347): as its own user, or root through the nsenter helper / itself / sudo.
+    exec: (() => {
+      const self = input.selfContainer !== undefined ? input.selfContainer : ownContainer();
+      const docker = engine(60_000);
+      const execRedactor = new Redactor();
+      const executor = new NodeExecutor({
+        host: hostExecMode(input.env, self),
+        hostAllowed: input.env.VIBEM_HOST_EXEC?.trim().toLowerCase() !== 'off',
+        dropTo: execDropUser(input.env),
+        self: execSelf(),
+        docker: { json: (m, p, b, t) => docker.json(m, p, b, t), followSplit: (id, on) => docker.followSplit(id, on) },
+        helperImage: async () => {
+          if (!self) return runImageState.current();
+          const own = await docker
+            .json<{ Image?: string }>('GET', `/containers/${encodeURIComponent(self)}/json`)
+            .catch(() => null);
+          return own?.Image || runImageState.current();
+        },
+        // Known secret patterns (the agent also redacts the node's own token).
+        redact: (text) => execRedactor.redactString(text),
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+        ...(input.log ? { log: input.log } : {}),
+      });
+      return (cmd, out, signal) => executor.run(cmd, out, signal);
     })(),
     browsers,
     terminals,

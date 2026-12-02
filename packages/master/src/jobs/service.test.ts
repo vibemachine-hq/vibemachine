@@ -287,3 +287,43 @@ describe('activity summaries', () => {
     expect(summaries(real.id)).toEqual(['job fake succeeded']);
   });
 });
+
+describe('startNow (task VM-347)', () => {
+  it('runs at once beside a busy slot, keeps a failed runner result and is never queued again by a shutdown', async () => {
+    jobs.start();
+    const busy = gate();
+    jobs.register('slow', async ({ signal }) => {
+      await Promise.race([busy.released, new Promise((r) => signal.addEventListener('abort', r))]);
+    });
+    const slow = enqueue('slow');
+    jobs.tick();
+    expect(get(slow.id).status).toBe('running');
+    // Concurrency 1 is taken: an immediate job still starts, and takes no slot.
+    const now1 = jobs.startNow(
+      { kind: 'cmd', scope: 'global', created_by: 'owner', max_attempts: 1 },
+      async ({ log }) => {
+        log('out| hunter2');
+        throw Object.assign(new Error('exit 3'), { result: { exit_code: 3 } });
+      },
+    );
+    expect(now1.status).toBe('running');
+    await jobs.settled(now1.id);
+    expect(get(now1.id)).toMatchObject({ status: 'failed', error: 'exit 3', result: { exit_code: 3 } });
+    expect(db.repos.jobs.logs(now1.id).map((l) => l.line)).toContain('out| [REDACTED]');
+    expect(jobs.running('slow', 'x')).toBe(0);
+
+    const hang = gate();
+    const now2 = jobs.startNow(
+      { kind: 'cmd', scope: 'global', created_by: 'owner', max_attempts: 1 },
+      async ({ signal }) => {
+        await Promise.race([hang.released, new Promise((r) => signal.addEventListener('abort', r))]);
+      },
+    );
+    await jobs.stop();
+    // The slot job goes back to the queue; the immediate one fails (it must not repeat on its own).
+    expect(get(slow.id).status).toBe('queued');
+    expect(get(now2.id)).toMatchObject({ status: 'failed', error: 'interrupted by master shutdown' });
+    busy.release();
+    hang.release();
+  });
+});

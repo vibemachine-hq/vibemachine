@@ -367,6 +367,8 @@ export const NodeCommandProgressMessage = z.object({
   request_id: z.string().min(1).max(64),
   percent: z.number().min(0).max(100).nullable(),
   lines: z.array(z.string().max(4000)).max(200),
+  /** Output lines of a `node.exec` (protocol 35, task VM-347): which stream they came from. Absent = progress lines. */
+  stream: z.enum(['stdout', 'stderr']).optional(),
 });
 export type NodeCommandProgressMessage = z.infer<typeof NodeCommandProgressMessage>;
 
@@ -502,6 +504,71 @@ export const NodeHostInspectMessage = z.object({
   timeout_s: z.int().min(1).max(HOST_INSPECT_MAX_S),
 });
 export type NodeHostInspectMessage = z.infer<typeof NodeHostInspectMessage>;
+
+/** First protocol with `node.exec` / `node.exec_cancel` (commands on nodes, task VM-347). */
+export const NODE_EXEC_PROTOCOL = 35;
+/** Longest command on a node (`POST /nodes/:id/exec`, `node.exec`). */
+export const NODE_EXEC_MAX_S = 600;
+/** Memory a node command may use by default and at most (MB). */
+export const NODE_EXEC_MEMORY_DEFAULT_MB = 512;
+export const NODE_EXEC_MEMORY_MAX_MB = 4096;
+/** Output a node keeps per stream of one command (bytes); the rest is dropped and the result says `truncated`. */
+export const NODE_EXEC_OUTPUT_MAX = 1024 * 1024;
+/** How a command runs on a node: `node` = the node's own non-root service user, `host` = root on the machine. */
+export const NODE_EXEC_AS = ['node', 'host'] as const;
+export type NodeExecAs = (typeof NODE_EXEC_AS)[number];
+
+/**
+ * Master → node (protocol 35, task VM-347): run one shell command (`sh -c`) on the node — `as: node` as the node's
+ * own service user in its own environment (container or host service; a root node drops to its run user), `as: host`
+ * as root on the machine (a container node through a short-lived privileged helper that enters the host's namespaces;
+ * only sent when the owner allowed it on the node). Output lines stream as `command.progress` with `stream`; the
+ * answer is `command.result` with a {@link NodeExecResult}. The node kills it after `timeout_s` and caps its memory.
+ */
+export const NodeExecMessage = z.object({
+  type: z.literal('node.exec'),
+  request_id: z.string().min(1).max(64),
+  command: z
+    .string()
+    .min(1)
+    .max(64 * 1024),
+  as: z.enum(NODE_EXEC_AS),
+  timeout_s: z.int().min(1).max(NODE_EXEC_MAX_S),
+  memory_mb: z.int().min(16).max(NODE_EXEC_MEMORY_MAX_MB),
+  /** Working directory; absent = the user's home (node) or `/root` (host). */
+  cwd: z.string().min(1).max(1024).optional(),
+});
+export type NodeExecMessage = z.infer<typeof NodeExecMessage>;
+
+/** Master → node (protocol 35): stop the `node.exec` of `request_id` (job cancelled); its result says `cancelled`. */
+export const NodeExecCancelMessage = z.object({
+  type: z.literal('node.exec_cancel'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeExecCancelMessage = z.infer<typeof NodeExecCancelMessage>;
+
+/** The outcome of a `node.exec` (`command.result.result`); the output itself came as `command.progress`. */
+export const NodeExecResult = named(
+  'NodeExecResult',
+  z.object({
+    /** Exit code; null when killed by a signal or it never started. */
+    exit_code: z.int().nullable(),
+    signal: z.string().nullable(),
+    timed_out: z.boolean(),
+    cancelled: z.boolean(),
+    duration_ms: z.int().min(0),
+    /** Output bytes per stream (before the cap). */
+    stdout_bytes: z.int().min(0),
+    stderr_bytes: z.int().min(0),
+    /** Output beyond `NODE_EXEC_OUTPUT_MAX` per stream was dropped. */
+    truncated: z.boolean(),
+    /** Who it ran as on the node, e.g. `node (uid 1000)` or `root (host namespaces)`. */
+    user: z.string().max(200),
+    /** Why it did not run or ended early (did not start, timed out, …); null after a normal exit. */
+    error: z.string().max(2000).nullable(),
+  }),
+);
+export type NodeExecResult = z.infer<typeof NodeExecResult>;
 
 /**
  * Master → node (protocol 31, task VM-7): delete the provider session files the platform created for runs whose
@@ -1701,6 +1768,8 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeSelfUpdateMessage,
   NodeUpdateFinishMessage,
   NodeHostInspectMessage,
+  NodeExecMessage,
+  NodeExecCancelMessage,
   NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,
