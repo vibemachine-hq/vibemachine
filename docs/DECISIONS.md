@@ -2245,3 +2245,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   of a built-in skill (what its body adds when a session loads it) rises from 1500 to 4000 tokens: `node-provision`
   grew to about 1900 with the QEMU binfmt step (VM-509), and the step belongs in the skill the provisioning agent
   reads, not in a doc it may not open. The always-loaded part (name and description) keeps its limit of 110 tokens.
+- **2026-12-02 — Design is the second side mode; VM-217 split (task VM-521).** Design runs reuse the research side
+  mode unchanged (slot, routing by task type, path guard, seeded harness): `design` joins `SIDE_MODES` and
+  `TASK_TYPES`, with its own `modes.design` profile (Opus, high effort, `docs/design/**`) and harness. The local
+  HTML-mockup path is the default for every provider; Claude artifacts and Codex image generation wait for the spike
+  (VM-524). VM-217 was too big for one session and is split into VM-521 (core), VM-522 (UI/CLI), VM-523 (owner inbox
+  item on finish, the asking task waits for its design) and VM-524 (spike).

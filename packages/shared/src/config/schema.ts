@@ -98,7 +98,7 @@ export const RUNTIME_MAPPED_FORBID = [
 ] as const satisfies readonly (typeof PROMPT_FORBIDDABLE)[number][];
 /** Object keyed by unattended mode (dev, test, merge and the side modes), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
-  z.strictObject({ dev: value, test: value, merge: value, research: value } satisfies Record<
+  z.strictObject({ dev: value, test: value, merge: value, research: value, design: value } satisfies Record<
     (typeof SCHEDULED_MODES)[number],
     T
   >);
@@ -115,6 +115,7 @@ const byRunMode = <T extends z.ZodType>(value: T) =>
     controller: value,
     chat: value,
     research: value,
+    design: value,
   } satisfies Record<(typeof RUN_MODES)[number], T>);
 
 /**
@@ -174,7 +175,7 @@ function build() {
   });
 
   return obj({
-    modes: byMode(runProfile).extend({ research: sideProfile }),
+    modes: byMode(runProfile).extend({ research: sideProfile, design: sideProfile }),
     controller: obj({
       provider,
       model: z.string().min(1),
@@ -516,6 +517,11 @@ function build() {
       }),
       /** Research runs (VM-112): the harness is built in; only forbidden actions and extra text are set here. */
       research: obj({
+        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
+        extra: extraText,
+      }),
+      /** Design runs (VM-521): like research, the harness is built in. */
+      design: obj({
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
         extra: extraText,
       }),
@@ -894,6 +900,20 @@ export const DEFAULT_CONFIG: Config = {
       task_types: ['research'],
       write_paths: ['docs/proposals/**', 'docs/research/**'],
     },
+    // Design runs (VM-521): mockups of pages/screens as standalone HTML plus screenshots, under docs/design/ only.
+    design: {
+      enabled: true,
+      provider: 'claude',
+      model: 'claude-opus-5-5',
+      effort: 'high',
+      max_run_minutes: 90,
+      min_minutes_for_new_task: 20,
+      warn_before_minutes: 15,
+      concurrency: 1,
+      max_tasks: 3,
+      task_types: ['design'],
+      write_paths: ['docs/design/**'],
+    },
   },
   controller: {
     provider: 'claude',
@@ -908,7 +928,7 @@ export const DEFAULT_CONFIG: Config = {
   stall: { limit: 3, cooldown_minutes: 60 },
   limits: {
     on_limit: 'wait',
-    fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none' },
+    fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: [],
   },
@@ -924,6 +944,11 @@ export const DEFAULT_CONFIG: Config = {
         when: { modes: ['dev'], types: ['research'], providers: ['claude'] },
         set: { model: 'claude-opus-5-5', effort: 'high' },
         reason: 'research task: stronger model',
+      },
+      {
+        when: { modes: ['dev'], types: ['design'], providers: ['claude'] },
+        set: { model: 'claude-opus-5-5', effort: 'high' },
+        reason: 'design task: stronger model',
       },
       {
         when: { modes: ['dev'], labels: ['architecture'] },
@@ -956,6 +981,7 @@ export const DEFAULT_CONFIG: Config = {
     test: { require: {}, prefer: {} },
     merge: { require: {}, prefer: {} },
     research: { require: {}, prefer: {} },
+    design: { require: {}, prefer: {} },
   },
   resources: {
     limits: { cpus: null, memory_mb: null, pids: 1024, disk_gb: 20, gpu: null },
@@ -966,14 +992,15 @@ export const DEFAULT_CONFIG: Config = {
   host_setup: null,
   host_root_setup: null,
   full_access: false,
-  run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user' },
-  runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker' },
+  run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user', design: 'user' },
+  runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker', design: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {
     dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     research: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
+    design: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
   tools: {
     policy: { claude: 'auto', codex: 'auto' },
@@ -1022,6 +1049,8 @@ export const DEFAULT_CONFIG: Config = {
     controller: ['vibem'],
     chat: ['vibem'],
     research: ['context7'],
+    // Design runs screenshot their mockups (and the current page as reference) in a browser (VM-521).
+    design: ['playwright'],
   },
   // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup and
   // node-and-accounts (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
@@ -1032,6 +1061,7 @@ export const DEFAULT_CONFIG: Config = {
     controller: ['roadmap-planning', 'project-config', 'inbox-triage', 'troubleshoot-runs'],
     chat: [],
     research: ['vibem-protocol'],
+    design: ['vibem-protocol', 'ui-testing'],
   },
   // Lean defaults instead of all ~160 tools (task 350); controllers also see config, runs and prompts (decision 61)
   // and their project's lanes (task 474). Runs also get push on demand (`push_run`, task VM-154).
@@ -1041,6 +1071,7 @@ export const DEFAULT_CONFIG: Config = {
       test: ['tasks', 'memory', 'inbox', 'push_run'],
       merge: ['tasks', 'memory', 'inbox', 'push_run'],
       research: ['tasks', 'memory', 'inbox', 'push_run', 'raise_run_guard'],
+      design: ['tasks', 'memory', 'inbox', 'push_run'],
       // Pause points (task VM-175) live under `projects`, which project controllers do not get: by name.
       controller: [
         'tasks',
@@ -1106,6 +1137,7 @@ export const DEFAULT_CONFIG: Config = {
     },
     merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [], extra: null },
     research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
+    design: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
   registry: {
     kind: 'builtin',
@@ -1213,6 +1245,14 @@ export const DEFAULT_CONFIG: Config = {
         prompt_edits: 1,
         memory_entries: 50,
         self_raise_max: 50,
+      },
+      design: {
+        api_calls: 2000,
+        tasks_created: 10,
+        inbox_items: 5,
+        prompt_edits: 1,
+        memory_entries: 50,
+        self_raise_max: null,
       },
     },
     controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },

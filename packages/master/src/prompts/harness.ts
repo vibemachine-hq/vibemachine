@@ -20,6 +20,7 @@ const TEST = defaultHarness('test');
 const MERGE = defaultHarness('merge');
 // Side modes are seeded too (VM-262), so the owner edits them like the work modes.
 const RESEARCH = defaultHarness('research');
+const DESIGN = defaultHarness('design');
 
 const CONTROLLER = `# Project controller
 
@@ -61,6 +62,7 @@ export const HARNESS_DEFAULTS: Record<HarnessName, string> = {
   test: TEST,
   merge: MERGE,
   research: RESEARCH,
+  design: DESIGN,
   controller: CONTROLLER,
 };
 
@@ -120,6 +122,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
     'c6304b3da5cf8c80edd61ab44c70eee77b6a145adc4819aed6946abdf47c0d75', // task VM-445 (raise the task limit once, then file)
+  ],
+  design: [
+    '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

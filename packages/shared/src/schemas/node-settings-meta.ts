@@ -11,7 +11,7 @@
 export const NODE_SETTING_GROUPS = ['resources', 'runtime', 'scheduling', 'maintenance'] as const;
 export type NodeSettingGroup = (typeof NODE_SETTING_GROUPS)[number];
 
-export const NODE_RUN_MODES = ['dev', 'test', 'merge', 'controller', 'chat', 'terminal', 'research'] as const;
+export const NODE_RUN_MODES = ['dev', 'test', 'merge', 'controller', 'chat', 'terminal', 'research', 'design'] as const;
 export type NodeRunMode = (typeof NODE_RUN_MODES)[number];
 export const NODE_RUNTIMES = ['docker', 'host'] as const;
 export const NETWORK_CEILINGS = ['full', 'allowlist', 'none'] as const;

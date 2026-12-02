@@ -202,7 +202,7 @@ const projectOpt = {
   description: 'project (default $VIBEM_PROJECT)',
 } as const;
 
-const TYPES = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'] as const;
+const TYPES = ['feature', 'bug', 'chore', 'research', 'design', 'test', 'merge', 'request'] as const;
 const MODES = ['dev', 'test', 'any'] as const;
 const STATUSES = [
   'backlog',

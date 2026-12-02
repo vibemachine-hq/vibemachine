@@ -5,7 +5,7 @@
  */
 import type { Config } from './schema.js';
 
-const MODES = ['dev', 'test', 'merge', 'research'] as const;
+const MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
 
 /** The config a full-access project's runs use (the same object when the mode is off). */
 export function withFullAccess(config: Config): Config {

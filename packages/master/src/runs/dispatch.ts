@@ -63,7 +63,7 @@ export interface NodeRunDispatcherOptions {
    */
   nextTask?: (
     projectId: string,
-    mode: 'dev' | 'test' | 'merge' | 'research',
+    mode: 'dev' | 'test' | 'merge' | 'research' | 'design',
     runId: string,
   ) => { task: Task | null; answers: InboxItem[] };
   /**
@@ -1157,7 +1157,13 @@ export class NodeRunDispatcher implements RunDispatcher {
   ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
     const work =
-      run.mode === 'test' || run.mode === 'merge' || run.mode === 'dev' || run.mode === 'research' ? run.mode : null;
+      run.mode === 'test' ||
+      run.mode === 'merge' ||
+      run.mode === 'dev' ||
+      run.mode === 'research' ||
+      run.mode === 'design'
+        ? run.mode
+        : null;
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
     // mode prompt; task 142); other modes use their stored prompt (project, else global; task 44).
     // The global controller (internal project, task 77): its project's prompt, else the built-in global harness.

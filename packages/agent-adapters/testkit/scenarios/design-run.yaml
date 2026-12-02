@@ -1,0 +1,18 @@
+# Design run (task VM-521): takes the ready design task, writes a standalone HTML mockup and its README under
+# docs/design/proposals/<KEY>/, commits, hands over and sends the task to review.
+name: design-run
+turns:
+  - steps:
+      - text: Designing the page the task needs.
+      - shell: >-
+          key=$(vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key');
+          echo "$key" > "$HOME/.vibem-task"; vibem task start "$key" >/dev/null;
+          mkdir -p "docs/design/proposals/$key";
+          printf '<!doctype html><html><body><h1>Registry usage</h1></body></html>\n' > "docs/design/proposals/$key/index.html";
+          printf '# %s\n\nIntent, states (empty, filled, error), 1280/390 px.\n' "$key" > "docs/design/proposals/$key/README.md"
+      - commit: 'docs(design): registry usage page proposal'
+      - shell: >-
+          vibem handoff "$(cat "$HOME/.vibem-task")" "Mockup in docs/design/proposals/$(cat "$HOME/.vibem-task")/." >/dev/null &&
+          vibem task review "$(cat "$HOME/.vibem-task")"
+      - vibem: summary "Designed one page; the task waits for the owner's review."
+    usage: { input: 1200, output: 300, cost_usd: 0.04 }

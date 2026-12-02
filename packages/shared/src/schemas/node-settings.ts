@@ -34,6 +34,7 @@ export interface NodeSettingValues {
   'max_runs_per_mode.chat': number | null;
   'max_runs_per_mode.terminal': number | null;
   'max_runs_per_mode.research': number | null;
+  'max_runs_per_mode.design': number | null;
   thermal_policy: (typeof THERMAL_POLICIES)[number];
   'disk.gc_threshold_pct': number;
   'disk.gc_target_pct': number;

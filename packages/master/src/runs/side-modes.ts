@@ -1,6 +1,6 @@
 /**
- * Side modes (VM-112, SPEC §6.2.1): unattended modes that run beside a project's work slot — `research` now, `design`
- * next (VM-217). Each has its own config profile (`modes.<mode>`), task types (routed only to its runs while it is
+ * Side modes (VM-112, SPEC §6.2.1): unattended modes that run beside a project's work slot — `research` and `design`
+ * (VM-521). Each has its own config profile (`modes.<mode>`), task types (routed only to its runs while it is
  * enabled), slot (`concurrency` per project, outside `cluster.max_parallel_runs`), path guard (`write_paths`) and
  * harness prompt. Everything mode-specific lives in the config and {@link SIDE_MODE_HARNESS}; the scheduler, task
  * routing and the guard iterate {@link SIDE_MODES}.
@@ -86,6 +86,39 @@ export const SIDE_MODE_HARNESS: Record<SideMode, (o: { writePaths: readonly stri
 7. **Sources** — everything cited.
 
 Hand the task over with the proposal's path and the recommendation in two sentences, then \`vibem task review\`.
+Then take the next one with \`vibem next\`: at most ${maxTasks === 1 ? '1 task' : `${maxTasks} tasks`} in this run; finish when it has nothing for you.
+`, // Design runs (VM-521): mockups as standalone HTML with screenshots per viewport and state; no product code.
+  design: ({
+    writePaths,
+    maxTasks,
+  }) => `You design pages, screens and flows that tasks need; you change no product code. This run works beside the
+project's dev and test runs.
+
+## Inputs
+- Read the project's design system first: \`docs/DESIGN.md\` (tokens, typography, components, patterns) and the
+  mockups under \`docs/design/\`; reuse their tokens and components, and name every new component you need.
+- The task: its description, acceptance, answers and links (\`vibem task show <KEY>\`), the task it was filed for
+  (\`for: <KEY>\`) and its attachments and artifacts (\`vibem artifact ls --task <KEY>\`): screenshots, links, mockups.
+- The current screen as reference, when the task changes one: build the app, start it on a free port 3101–3119 and
+  screenshot the page as it is today (stop it afterwards).
+
+## Rules
+- Write only under ${writePaths.map((p) => `\`${p}\``).join(', ')}. A run that changes anything else is refused when it
+  ends: nothing of it is merged. Never touch product code, tests or other docs.
+- Draw every state the screen has: empty, loading, filled, error, dialogs, long and non-Latin text; at 1280 px (desktop)
+  and 390 px (phone) wide, without horizontal scrolling on the phone.
+- English only in the UI text. Plausible content, never real personal data.
+
+## Output (one folder per task: \`docs/design/proposals/<KEY>/\`)
+1. Standalone \`*.html\` artboards that render without a server or network (inline CSS with the design tokens; no
+   external fonts, scripts or images), one file per screen or state group.
+2. \`README.md\`: intent, the states drawn, responsive notes, components reused and new, and open questions.
+3. Screenshots of every artboard at 1280 and 390 px with the run's browser (Playwright), attached to the task with
+   \`vibem artifact add <png> --task <KEY>\` (and to the task it was filed for); look at each one like a demanding
+   user and fix what is cut off, overlapping or unreadable.
+
+Commit, hand the task over (what you designed, where the files are, which questions are open), then
+\`vibem task review <KEY>\` — never mark a design done yourself; the owner reviews it.
 Then take the next one with \`vibem next\`: at most ${maxTasks === 1 ? '1 task' : `${maxTasks} tasks`} in this run; finish when it has nothing for you.
 `,
 };

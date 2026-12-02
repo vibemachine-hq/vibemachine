@@ -73,7 +73,10 @@ export function registerTaskRoutes(
     let runId: string | undefined;
     if (grant?.kind === 'run') {
       const run = deps.repos.runs.get(grant.run);
-      const own = run?.mode === 'test' || run?.mode === 'merge' || run?.mode === 'research' ? run.mode : 'dev';
+      const own =
+        run?.mode === 'test' || run?.mode === 'merge' || run?.mode === 'research' || run?.mode === 'design'
+          ? run.mode
+          : 'dev';
       if (query.mode && query.mode !== own) {
         throw new HttpError(403, 'forbidden', `a ${own} run picks ${own} work`, { mode: own });
       }

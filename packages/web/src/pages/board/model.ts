@@ -433,7 +433,16 @@ export function sourceKind(source: string): string {
 
 export const SOURCE_KINDS = ['owner', 'controller', 'agent', 'test', 'project', 'external'] as const;
 export const TASK_MODES = ['dev', 'test', 'any'] as const;
-export const TASK_TYPES: readonly TaskType[] = ['feature', 'bug', 'chore', 'research', 'test', 'merge', 'request'];
+export const TASK_TYPES: readonly TaskType[] = [
+  'feature',
+  'bug',
+  'chore',
+  'research',
+  'design',
+  'test',
+  'merge',
+  'request',
+];
 
 export interface BoardFilter {
   /** Milestone id, `none` (no milestone) or null (all). */

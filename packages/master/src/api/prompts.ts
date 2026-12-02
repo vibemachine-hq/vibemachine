@@ -39,7 +39,7 @@ export function registerPromptRoutes(
   // Live preview of unsaved builder options (task 143): an invalid draft is a 400 naming the field.
   const draftPreview = (
     p: Project | null,
-    body: { mode: 'dev' | 'test' | 'merge' | 'research'; prompt_builder: Record<string, unknown> | null },
+    body: { mode: 'dev' | 'test' | 'merge' | 'research' | 'design'; prompt_builder: Record<string, unknown> | null },
   ) => {
     try {
       return effectiveHarness(harnessRepos, p, body.mode, { prompt_builder: body.prompt_builder });

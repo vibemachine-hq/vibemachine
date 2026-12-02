@@ -35,7 +35,7 @@ export interface RunSummaryOptions {
 }
 
 /** Modes whose "Needs you" sections the master files when the run did not (task VM-245); chats talk to the owner. */
-const NEEDS_YOU_MODES = new Set<Run['mode']>(['dev', 'test', 'merge', 'research']);
+const NEEDS_YOU_MODES = new Set<Run['mode']>(['dev', 'test', 'merge', 'research', 'design']);
 /** Inbox types that count as the run having asked (assumptions are its own decisions, not requests). */
 const ASKING_TYPES = new Set(['question', 'decision', 'approval', 'blocked', 'owner_task']);
 /**

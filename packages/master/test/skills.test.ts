@@ -43,7 +43,7 @@ describe('SkillService (task 145)', () => {
     expect(listed).toMatchObject({
       scope: 'project',
       shadows: ['builtin'],
-      modes: ['dev', 'test', 'merge', 'research'],
+      modes: ['dev', 'test', 'merge', 'research', 'design'],
     });
     expect(listed.tokens_always).toBeGreaterThan(0);
     // Removing the override brings the built-in back.
@@ -194,7 +194,7 @@ describe('skills API (task 145)', () => {
     const history = await api('GET', `/history?entity=skill&id=${skill.id}`, 'owner');
     expect(history.json().items).toHaveLength(2);
     const project = (await api('GET', '/projects/shop/skills', 'owner')).json().items as ProjectSkill[];
-    expect(project.find((s) => s.name === 'vibem-protocol')?.modes).toEqual(['dev', 'test', 'merge', 'research']);
+    expect(project.find((s) => s.name === 'vibem-protocol')?.modes).toEqual(['dev', 'test', 'merge', 'research', 'design']);
     expect(project.find((s) => s.name === 'notes')?.modes).toEqual([]);
     expect((await api('DELETE', `/skills/${skill.id}`, 'owner')).statusCode).toBe(200);
     expect((await api('GET', `/skills/${skill.id}`, 'owner')).statusCode).toBe(404);

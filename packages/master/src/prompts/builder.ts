@@ -11,7 +11,7 @@ import { DEFAULT_CONFIG, type Config } from '@vibem/shared';
 import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
 type Builder = Config['prompt_builder'];
-export type BuilderMode = 'dev' | 'test' | 'merge' | 'research';
+export type BuilderMode = 'dev' | 'test' | 'merge' | 'research' | 'design';
 type Forbiddable = Builder['dev']['forbid'][number];
 
 /** Session protocol shared by the run modes (SPEC §16: fresh session, commit often, handoff, never idle). */
@@ -95,9 +95,9 @@ export interface HarnessInput {
   extra?: { global?: string | null; project?: string | null };
   /** An owner-edited mode prompt replacing the built-in blocks (null = built-in). */
   custom?: string | null;
-  /** A research run's `modes.research.write_paths` (VM-112; default: the built-in paths). */
+  /** A side run's `modes.<mode>.write_paths` (VM-112, VM-521; default: the built-in paths). */
   writePaths?: readonly string[];
-  /** A research run's `modes.research.max_tasks` (VM-112; default: the built-in value). */
+  /** A side run's `modes.<mode>.max_tasks` (VM-112, VM-521; default: the built-in value). */
   maxTasks?: number;
   /** The project has full machine access (decision 67, task VM-36): every action allowed, a block says so. */
   fullAccess?: boolean;
@@ -297,6 +297,7 @@ const TITLES: Record<BuilderMode, string> = {
   test: '# Test run',
   merge: '# Merge run',
   research: '# Research run',
+  design: '# Design run',
 };
 
 /** The option blocks that only add text (also appended to an owner-edited prompt). */
@@ -375,15 +376,16 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
     } else if (mode === 'test') {
       blocks.push(testSteps(o.test));
       if (o.test.browser_checks === 'always') blocks.push({ id: 'ui_checks', text: UI_CHECKS, options: [] });
-    } else if (mode === 'research') {
-      const paths = input.writePaths ?? DEFAULT_CONFIG.modes.research.write_paths;
+    } else if (mode === 'research' || mode === 'design') {
+      // Side modes (VM-112, VM-521): their steps come from the side mode's harness with its paths and task limit.
+      const paths = input.writePaths ?? DEFAULT_CONFIG.modes[mode].write_paths;
       blocks.push({
         id: 'steps',
-        text: SIDE_MODE_HARNESS.research({
+        text: SIDE_MODE_HARNESS[mode]({
           writePaths: paths,
-          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.modes.research.max_tasks,
+          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.modes[mode].max_tasks,
         }).trimEnd(),
-        options: ['modes.research.write_paths', 'modes.research.max_tasks'],
+        options: [`modes.${mode}.write_paths`, `modes.${mode}.max_tasks`],
       });
     } else {
       blocks.push(mergeSteps(o.merge));

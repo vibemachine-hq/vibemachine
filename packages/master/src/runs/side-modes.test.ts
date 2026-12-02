@@ -45,7 +45,7 @@ describe('side-mode task routing (VM-112)', () => {
     const r = task('Compare queues', 'research');
     const svc = new TaskService({ db });
     expect(svc.next(projectId, 'dev').task?.id).toBe(r.id);
-    expect(svc.sideModesOf(projectId)).toEqual([]);
+    expect(svc.sideModesOf(projectId)).toEqual([{ mode: 'design', types: ['design'] }]);
   });
 
   it("a run's own started research task stays its own; a dev run's own research task is not given back", () => {
@@ -69,10 +69,17 @@ describe('side-mode task routing (VM-112)', () => {
 
 describe('sideRoutes / path guard / harness', () => {
   it('lists enabled side modes with their types', () => {
-    expect(sideRoutes(DEFAULT_CONFIG)).toEqual([{ mode: 'research', types: ['research'] }]);
+    expect(sideRoutes(DEFAULT_CONFIG)).toEqual([
+      { mode: 'research', types: ['research'] },
+      { mode: 'design', types: ['design'] },
+    ]);
     const off = {
       ...DEFAULT_CONFIG,
-      modes: { ...DEFAULT_CONFIG.modes, research: { ...DEFAULT_CONFIG.modes.research, enabled: false } },
+      modes: {
+        ...DEFAULT_CONFIG.modes,
+        research: { ...DEFAULT_CONFIG.modes.research, enabled: false },
+        design: { ...DEFAULT_CONFIG.modes.design, enabled: false },
+      },
     };
     expect(sideRoutes(off)).toEqual([]);
   });
@@ -89,5 +96,22 @@ describe('sideRoutes / path guard / harness', () => {
     expect(
       SIDE_MODE_HARNESS.research({ writePaths: DEFAULT_CONFIG.modes.research.write_paths, maxTasks: 3 }),
     ).toMatchSnapshot();
+  });
+
+  it('design harness (snapshot, VM-521): docs/design/ only, every state at 1280/390, review not done', () => {
+    const text = SIDE_MODE_HARNESS.design({ writePaths: DEFAULT_CONFIG.modes.design.write_paths, maxTasks: 3 });
+    expect(text).toContain('`docs/design/**`');
+    expect(text).toContain('docs/design/proposals/<KEY>/');
+    expect(text).toMatch(/1280 px[\s\S]*390 px/);
+    expect(text).toContain('vibem task review <KEY>');
+    expect(text).toMatchSnapshot();
+  });
+
+  it('flags a design run that changed product code (VM-521)', () => {
+    const paths = DEFAULT_CONFIG.modes.design.write_paths;
+    expect(outsideWritePaths({ ws: ['docs/design/proposals/VM-9/index.html'] }, paths)).toEqual([]);
+    expect(outsideWritePaths({ ws: ['docs/design/x.md', 'packages/web/src/App.tsx'] }, paths)).toEqual([
+      'ws:packages/web/src/App.tsx',
+    ]);
   });
 });
