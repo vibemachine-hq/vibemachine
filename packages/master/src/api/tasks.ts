@@ -80,7 +80,7 @@ export function registerTaskRoutes(
       mode = own;
       runId = grant.run;
     }
-    const next = service.next(p.id, mode, runId ? { runId } : {});
+    const next = service.next(p.id, mode, { ...(runId ? { runId } : {}), explain: true });
     // A dev run at a full review queue only finishes its own tasks (task VM-88).
     if (runId && mode === 'dev') {
       checkReviewGate(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task?.id ?? null);

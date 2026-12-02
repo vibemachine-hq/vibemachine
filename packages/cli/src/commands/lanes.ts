@@ -76,6 +76,7 @@ export const laneCommands: Command[] = [
           ...(l.model ? ([['model', l.model]] as [string, string][]) : []),
           ...(l.node ? ([['node', l.node]] as [string, string][]) : []),
           ['progress', `${l.progress.done}/${l.progress.total} done`],
+          ...(l.idle_reason ? ([['idle', l.idle_reason]] as [string, string][]) : []),
           ['version', String(l.version)],
         ]),
         ...l.tasks.map((t) => `  ${line(t.key, t.status, t.title)}`),

@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
-import { AlertTriangle, CalendarClock, FlaskConical, PauseCircle } from 'lucide-react';
+import { AlertTriangle, CalendarClock, FlaskConical, GitBranch, PauseCircle } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 
@@ -97,6 +97,25 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
       </span>
     </p>
   ));
+  // Lanes and the main stream (VM-184): one line per stream that does not run, with why.
+  const streams = (entry.streams ?? [])
+    .filter((st) => st.state !== 'running')
+    .map((st) => (
+      <p
+        key={st.stream}
+        className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx3"
+        data-testid="project-stream-line"
+        data-stream={st.stream}
+      >
+        <GitBranch size={13} className="shrink-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">
+          <span className={st.state === 'waiting' ? 'font-semibold text-tx2' : 'text-tx2'}>
+            {`${st.stream === 'main' ? 'Main stream' : `Lane ${st.stream}`} · ${STATE_LABEL[st.state].toLowerCase()}:`}
+          </span>{' '}
+          {st.reason}
+        </span>
+      </p>
+    ));
   // Runs cannot start for a reason the owner has to fix (task VM-117): a banner instead of a quiet line.
   if (entry.cannot_start) {
     return (
@@ -114,6 +133,7 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
             </Link>
           </span>
         </div>
+        {streams}
         {side}
       </>
     );
@@ -127,6 +147,7 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
           {entry.reason}
         </span>
       </p>
+      {streams}
       {side}
     </>
   );

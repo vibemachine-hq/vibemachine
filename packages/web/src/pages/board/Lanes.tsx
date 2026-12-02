@@ -211,6 +211,11 @@ function LaneCard({ lane, run, onClose }: { lane: LaneView; run: Run | undefined
             <Pill tone="blue">{runLabel(run)}</Pill>
           </Link>
         ) : null}
+        {!run && lane.idle_reason ? (
+          <Pill tone="gray" title={lane.idle_reason}>
+            idle
+          </Pill>
+        ) : null}
         <Pill tone="gray">{`${lane.progress.done}/${lane.progress.total} done`}</Pill>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1">
@@ -226,6 +231,11 @@ function LaneCard({ lane, run, onClose }: { lane: LaneView; run: Run | undefined
         ))}
       </div>
       {lane.paused ? <span className="text-[12px] text-yellow">{lane.paused.reason}</span> : null}
+      {!run && lane.idle_reason ? (
+        <span className="text-[12px] break-words text-tx2" data-testid="lane-idle-reason">
+          {lane.idle_reason}
+        </span>
+      ) : null}
       <span className="text-[12px] break-words text-tx3">{lane.justification}</span>
     </article>
   );

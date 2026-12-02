@@ -30,6 +30,11 @@ export interface LaneServiceOptions {
   events?: EventBus;
   /** The project's effective config (`parallel.max_lanes`). */
   config: (project: Project) => Config;
+  /**
+   * Why a run of the open lane would find no task now (VM-505: `tasks/next` for the lane with its reason), else null;
+   * shown as the lane's `idle_reason`. Without it lane views carry none.
+   */
+  idleReason?: (lane: Lane) => string | null;
   now?: () => number;
 }
 
@@ -66,25 +71,48 @@ export class LaneService {
     this.opts.events?.publish({ type, project_id: lane.project_id, actor, summary, data });
   }
 
-  /** The lane's current task set: its explicit tasks plus the tasks its filter matches. */
+  /**
+   * The lane's current task set: its explicit tasks plus the tasks its filter matches, and the subtasks of both,
+   * recursively (VM-505: a parent with open subtasks is a container, so its subtasks are the lane's real work — also
+   * subtasks created after the lane opened).
+   */
   tasksOf(lane: Pick<Lane, 'project_id' | 'task_ids' | 'filter'>, all?: readonly Task[]): Task[] {
     const tasks = all ?? this.repos.tasks.list(lane.project_id);
     const ids = new Set(lane.task_ids);
     const f = lane.filter;
-    return tasks.filter(
-      (t) =>
-        ids.has(t.id) ||
-        (f !== null &&
-          (f.milestone_id === undefined || t.milestone_id === f.milestone_id) &&
-          (f.labels ?? []).every((l) => t.labels.includes(l))),
+    const inLane = new Set(
+      tasks
+        .filter(
+          (t) =>
+            ids.has(t.id) ||
+            (f !== null &&
+              (f.milestone_id === undefined || t.milestone_id === f.milestone_id) &&
+              (f.labels ?? []).every((l) => t.labels.includes(l))),
+        )
+        .map((t) => t.id),
     );
+    const children = new Map<string, Task[]>();
+    for (const t of tasks) {
+      if (t.parent_id) children.set(t.parent_id, [...(children.get(t.parent_id) ?? []), t]);
+    }
+    const queue = [...inLane];
+    while (queue.length > 0) {
+      for (const child of children.get(queue.pop()!) ?? []) {
+        if (inLane.has(child.id)) continue;
+        inLane.add(child.id);
+        queue.push(child.id);
+      }
+    }
+    return tasks.filter((t) => inLane.has(t.id));
   }
 
   view(lane: Lane, all?: readonly Task[]): LaneView {
     const tasks = this.tasksOf(lane, all);
     const done = tasks.filter((t) => FINISHED.has(t.status)).length;
+    const idle = lane.status === 'open' && !lane.paused ? (this.opts.idleReason?.(lane) ?? null) : null;
     return {
       ...lane,
+      ...(idle ? { idle_reason: idle } : {}),
       tasks: tasks.map((t) => ({ id: t.id, key: t.key, title: t.title, status: t.status, priority: t.priority })),
       progress: { total: tasks.length, done, open: tasks.length - done },
     };
@@ -139,12 +167,15 @@ export class LaneService {
     return this.opts.config(project).parallel.max_lanes;
   }
 
-  private resolveTasks(project: Project, refs: readonly string[]): string[] {
+  /** Task refs → ids; finished tasks are refused unless the lane already holds them (`keep`, VM-505). */
+  private resolveTasks(project: Project, refs: readonly string[], keep: readonly string[] = []): string[] {
     const out: string[] = [];
     for (const ref of refs) {
       const t = this.repos.tasks.getByKey(ref.toUpperCase()) ?? this.repos.tasks.get(ref);
       if (!t || t.project_id !== project.id) throw HttpError.badRequest(`task ${ref} is not a task of this project`);
-      if (FINISHED.has(t.status)) throw HttpError.badRequest(`task ${t.key} is already ${t.status}`);
+      if (FINISHED.has(t.status) && !keep.includes(t.id)) {
+        throw HttpError.badRequest(`task ${t.key} is already ${t.status}`);
+      }
       if (!out.includes(t.id)) out.push(t.id);
     }
     return out;
@@ -281,7 +312,7 @@ export class LaneService {
     return this.atomic(() => {
       const next = {
         project_id: lane.project_id,
-        task_ids: patch.tasks !== undefined ? this.resolveTasks(project, patch.tasks) : lane.task_ids,
+        task_ids: patch.tasks !== undefined ? this.resolveTasks(project, patch.tasks, lane.task_ids) : lane.task_ids,
         filter: patch.filter !== undefined ? this.resolveFilter(project, patch.filter) : lane.filter,
         owned_paths:
           patch.owned_paths !== undefined ? [...new Set(patch.owned_paths.map((p) => p.trim()))] : lane.owned_paths,

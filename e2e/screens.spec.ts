@@ -7261,3 +7261,41 @@ test('inbox: open node info items are gray — their options and Resolve in the 
     ['resolve', '01KT00XXPDATES0000000000A2'],
   ]);
 });
+
+test('lanes: the project header names each stream that does not run and why (VM-184)', async ({ page }, info) => {
+  const w = watch(page);
+  // The e2e master runs no scheduler (no node): the per-stream status is mocked on the real response.
+  await page.route('**/api/v1/scheduler', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { projects: { slug: string; streams?: unknown[] }[] };
+    for (const p of body.projects) {
+      if (p.slug !== 'sync-music') continue;
+      p.streams = [
+        { stream: 'A', lane_id: null, state: 'running', reason: 'dev run 4KQ9ZX running' },
+        { stream: 'B', lane_id: null, state: 'waiting', reason: 'paused: merge conflict: SM-12' },
+        {
+          stream: 'C',
+          lane_id: null,
+          state: 'waiting',
+          reason:
+            'cannot start: no node can take the run: steamdeck: at its run limit (capacity.max_runs 1); pi: too hot (81 °C ≥ 80 °C)',
+        },
+        {
+          stream: 'main',
+          lane_id: null,
+          state: 'idle',
+          reason: 'no actionable dev task in the main stream: SM-6 waits for SM-7 (waiting)',
+        },
+      ];
+    }
+    await r.fulfill({ response: res, json: body });
+  });
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await settle(page);
+  const lines = page.getByTestId('project-stream-line');
+  await expect(lines).toHaveCount(3);
+  await expect(lines.nth(0)).toContainText('Lane B · waiting: paused: merge conflict: SM-12');
+  await expect(lines.nth(1)).toContainText('capacity.max_runs 1');
+  await expect(lines.nth(2)).toContainText('Main stream · idle:');
+  await check(page, w, info, 'lanes-streams-status');
+});

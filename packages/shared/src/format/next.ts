@@ -17,7 +17,7 @@ const oneLine = (text: string) => text.replace(/\s*\n\s*/g, ' ');
 
 export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): string {
   const t = next.task;
-  if (!t) return `No actionable task${opts.mode ? ` for ${opts.mode}` : ''}.`;
+  if (!t) return `No actionable task${opts.mode ? ` for ${opts.mode}` : ''}.${next.reason ? `\n${next.reason}` : ''}`;
   const lines: string[] = [];
   const meta = [t.status, `P${t.priority}`, t.type, ...(t.labels.length ? [t.labels.join(',')] : [])];
   lines.push(`${t.key} ${cut(oneLine(t.title), LIMITS.title)} (${meta.join(' · ')})`);

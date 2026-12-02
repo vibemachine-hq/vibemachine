@@ -1358,7 +1358,7 @@ export async function buildApp({
       : undefined;
   if (nodeService) nodeService.orphans = orphans;
   // Parallel lanes (SPEC §17.35, tasks 474/475): one service for the API, runs, next-task scopes and the scheduler.
-  const laneService = db
+  const laneService: LaneService | undefined = db
     ? new LaneService({
         db,
         now,
@@ -1368,9 +1368,22 @@ export async function buildApp({
             global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
             project: (project.config_overrides ?? {}) as ConfigOverrides,
           }).config,
+        // Why a lane run would find nothing (VM-505): the same selection its `vibem next` uses.
+        idleReason: (lane): string | null => {
+          const next: { task: unknown; reason?: string } = new TaskService({ db, laneScope }).next(
+            lane.project_id,
+            'dev',
+            {
+              lane: lane.id,
+              explain: true,
+            },
+          );
+          return next.task ? null : (next.reason ?? 'no actionable dev task in this lane');
+        },
       })
     : undefined;
-  const laneScope = (projectId: string, lane: string | null) => laneService?.scope(projectId, lane);
+  const laneScope = (projectId: string, lane: string | null): ReturnType<LaneService['scope']> =>
+    laneService?.scope(projectId, lane);
   // Run summaries and handoffs after every run (task 54).
   let runbooksRef: RunbookService | undefined;
   const runSummaries = db
@@ -1659,6 +1672,8 @@ export async function buildApp({
               open: (projectId: string) => laneService.openLanes(projectId),
               hasDevWork: (projectId: string, lane: string | null) =>
                 new TaskService({ db, laneScope }).next(projectId, 'dev', { lane }).task !== null,
+              whyIdle: (projectId: string, lane: string | null) =>
+                new TaskService({ db, laneScope }).next(projectId, 'dev', { lane, explain: true }).reason ?? null,
             },
           }
         : {}),

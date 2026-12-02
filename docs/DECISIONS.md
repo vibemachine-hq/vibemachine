@@ -2213,3 +2213,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   inspection container (VM-136) because its own `/proc` has no binfmt_misc mounted. Only `F` entries count (without
   it the interpreter path must exist inside the container, so emulation would be reported but not work). The run
   context names the platforms of the run's node, so runs neither guess nor register binfmt themselves.
+- **2026-12-02 — A pending merge starts beside dev runs instead of blocking the project (task VM-506).** With lanes a
+  merge run only started on a free main stream; an owner-started main-stream dev run held a ready merge task for over
+  an hour, and since the mode choice puts `merge` before a due `test`, no test session started either although review
+  stood at its threshold (15/15) — the review gate also kept dev runs from new tasks, so the project stalled. Of the
+  two fixes considered (a due test starting beside dev while the merge waits, or the merge starting beside dev) the
+  second was chosen: a merge run works on its own branch, so it serializes only against test sessions and other merge
+  runs (and in-flight merges of ended runs), with or without lanes and with or without `concurrent_test`; the due
+  test then follows the merge, so it verifies the merged result instead of failing tasks whose branch did not land
+  yet. A project without lanes and without `concurrent_test` stays one stream. `GET /scheduler` names what waits and
+  why (`waits[]`, SPEC §17.35).
+- **2026-12-02 — A lane owns the subtasks of its tasks (task VM-505).** Lanes listed tasks by id; their open work had
+  become subtasks filed under those tasks (parents are containers, VM-108), which fell to the main stream, so lane
+  runs found nothing and ended in seconds while the main stream was busy. A lane's scope is now derived: its tasks,
+  its filter's tasks and all their subtasks, recursively (no stored copy to keep in sync, so later subtasks join on
+  their own). A subtask explicitly listed in another lane would make the lanes overlap and is refused by the usual
+  independence check. Why nothing is actionable is reported where it is asked (`tasks/next` `reason`, lane
+  `idle_reason`) instead of only in the master log.

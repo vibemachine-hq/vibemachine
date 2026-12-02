@@ -77,7 +77,12 @@ export interface SchedulerOptions {
    * Parallel lanes (SPEC §17.35, task 475): the project's open lanes and whether a stream (a lane's ULID, null = the
    * main stream) has a dev task now. Without it every project is one stream.
    */
-  lanes?: { open(projectId: string): Lane[]; hasDevWork(projectId: string, lane: string | null): boolean };
+  lanes?: {
+    open(projectId: string): Lane[];
+    hasDevWork(projectId: string, lane: string | null): boolean;
+    /** Why a stream has no dev task now (the `tasks/next` reason, VM-505), shown per stream in the status (VM-184). */
+    whyIdle?(projectId: string, lane: string | null): string | null;
+  };
   /** Env hard lock (task 530, `VIBEM_SCHEDULER_LOCK=off`): the variable's name; the scheduler never starts runs. */
   lockedBy?: string | null;
   /** Cooldown end of a project (ms) after stalls (task 49); none when omitted. */
@@ -140,6 +145,8 @@ export class Scheduler {
   private readonly reported = new Map<string, string>();
   /** Owner-fixable refusals per project (task VM-117): since when, and whether the inbox item was raised. */
   private readonly stuckSince = new Map<string, { since: number; reason: string; raised: boolean }>();
+  /** Per project with lanes: the last pass's refusal per stream (lane ULID or `main`), shown in the status (VM-184). */
+  private readonly streamRefused = new Map<string, Map<string, string>>();
 
   constructor(private readonly opts: SchedulerOptions) {}
 
@@ -312,6 +319,8 @@ export class Scheduler {
         a.project.id.localeCompare(b.project.id),
     );
     for (const c of candidates) {
+      // Refusals per stream (VM-184) are the last pass's: a candidate's are re-recorded below.
+      this.streamRefused.delete(c.project.id);
       for (const st of c.starts) {
         if (free <= 0) break;
         try {
@@ -325,7 +334,16 @@ export class Scheduler {
           this.unstuck(c.project);
           result.started.push({ project: c.project.slug, run: run.id, mode: run.mode });
         } catch (err) {
-          this.refuse(result, c.project, err instanceof Error ? err.message : String(err));
+          const reason = err instanceof Error ? err.message : String(err);
+          // A lane stream refused for a node's run limit while the project runs elsewhere would wait silently for
+          // ever: the owner raises the limit or closes the lane (VM-184).
+          const laneStream = st.lane !== undefined && (st.body.mode ?? 'dev') === 'dev';
+          if (laneStream) {
+            const refused = this.streamRefused.get(c.project.id) ?? new Map<string, string>();
+            refused.set(st.lane?.id ?? 'main', reason);
+            this.streamRefused.set(c.project.id, refused);
+          }
+          this.refuse(result, c.project, reason, laneStream && RUN_LIMIT.test(reason));
           break; // the project's next streams would most likely be refused for the same reason
         }
       }
@@ -429,6 +447,7 @@ export class Scheduler {
           `${parts.join(', ')} running` + (beside ? ' — test running beside dev (concurrent_test)' : ''),
         );
         if (tests > 0) projects[projects.length - 1]!.test_sessions = tests;
+        this.addWaits(projects[projects.length - 1]!, project, running, { off, hasNodes, full });
         continue;
       }
       if (project.status === 'paused') {
@@ -473,6 +492,7 @@ export class Scheduler {
       const choice = this.opts.selectMode(project, config);
       if (choice.mode === null) {
         entry('idle', choice.reason);
+        this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
         continue;
       }
       const refused = this.reported.get(project.id);
@@ -486,7 +506,13 @@ export class Scheduler {
           };
         }
       } else if (full) entry('waiting', `${choice.mode} run waits for a free slot (max_parallel_runs)`);
-      else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})`);
+      else {
+        const waits = this.waitsOf(project, config, choice, []);
+        if (waits.some((w) => w.startsWith(`${choice.mode} waits:`))) entry('waiting', waits.join('; '));
+        else entry('ready', `${choice.mode} run starts on the next pass (${choice.reason})`);
+        if (waits.length) projects[projects.length - 1]!.waits = waits;
+      }
+      this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
     }
     // The side slots (VM-224): their own state beside the work slot's.
     const byId = new Map(repos.projects.list().map((p) => [p.id, p]));
@@ -505,6 +531,89 @@ export class Scheduler {
       reason: off ?? (hasNodes ? null : 'no node is connected'),
       projects,
     };
+  }
+
+  /** The wait reasons of a project with active runs (VM-506): appended to its reason and listed in `waits`. */
+  private addWaits(
+    entry: SchedulerStatus['projects'][number],
+    project: Project,
+    running: readonly Run[],
+    ctx: { off: string | null; hasNodes: boolean; full: boolean },
+  ): void {
+    if (project.status !== 'active' || ctx.off || !ctx.hasNodes) return;
+    const config = this.projectConfig(project);
+    const choice = this.opts.selectMode(project, config);
+    this.addStreams(entry, project, config, choice, running, ctx.full);
+    if (choice.mode === null) return;
+    const waits = this.waitsOf(project, config, choice, running);
+    if (waits.length === 0) return;
+    entry.reason += `; ${waits.join('; ')}`;
+    entry.waits = waits;
+  }
+
+  /**
+   * Per stream of a project with open lanes (VM-184): each lane and the main stream — its dev run running, or why it
+   * does not start (paused, no dev task and why, the last pass's refusal, `parallel.max_lanes`, a free slot, a test
+   * session running alone, a due test or a pending merge), else that it starts on the next pass. Mirrors laneStarts /
+   * concurrentStarts.
+   */
+  private addStreams(
+    entry: SchedulerStatus['projects'][number],
+    project: Project,
+    config: Config,
+    choice: ModeChoice,
+    running: readonly Run[],
+    full: boolean,
+  ): void {
+    const lanes = this.opts.lanes?.open(project.id) ?? [];
+    if (lanes.length === 0) return;
+    const concurrent = config.parallel.concurrent_test;
+    const devRuns = running.filter((r) => r.mode === 'dev');
+    const testing = running.some((r) => r.mode === 'test');
+    const merging = running.some((r) => r.mode === 'merge');
+    const refused = this.streamRefused.get(project.id);
+    const streams: NonNullable<SchedulerStatus['projects'][number]['streams']> = [];
+    for (const lane of [...lanes, null]) {
+      const id = lane?.id ?? null;
+      const push = (state: SchedulerProjectState, reason: string) =>
+        streams.push({ stream: lane?.key ?? 'main', lane_id: id, state, reason });
+      const own = running.find((r) => r.lane_id === id && (r.mode === 'dev' || (id === null && r.mode === 'merge')));
+      if (own) {
+        push('running', `${runRef(own)} running`);
+        continue;
+      }
+      if (lane?.paused) {
+        push('waiting', `paused: ${lane.paused.reason}`);
+        continue;
+      }
+      if (!this.opts.lanes!.hasDevWork(project.id, id)) {
+        push('idle', this.opts.lanes!.whyIdle?.(project.id, id) ?? 'no dev task');
+        continue;
+      }
+      const why = refused?.get(id ?? 'main');
+      if (why) push('waiting', `cannot start: ${why}`);
+      else if (!concurrent && testing) push('waiting', 'a test session runs alone (concurrent_test off)');
+      else if (concurrent && merging) push('waiting', 'a merge run is active (concurrent_test: dev waits for it)');
+      else if (choice.mode === 'test' && !concurrent) {
+        push('waiting', `a test is due (${choice.reason}): dev waits until it ran`);
+      } else if (choice.mode === 'merge' && id === null && !concurrent) {
+        push('waiting', 'a merge task is pending: the merge run goes first on the main stream');
+      } else if (devRuns.length >= config.parallel.max_lanes) {
+        push('waiting', `parallel.max_lanes reached (${devRuns.length} dev runs)`);
+      } else if (full) push('waiting', 'waits for a free slot (max_parallel_runs)');
+      else push('ready', 'dev run starts on the next pass');
+    }
+    entry.streams = streams;
+  }
+
+  private waitsOf(project: Project, config: Config, choice: ModeChoice, running: readonly Run[]): string[] {
+    return waitReasons({
+      choice,
+      running,
+      lanes: this.opts.lanes?.open(project.id).length ?? 0,
+      concurrent: config.parallel.concurrent_test,
+      merging: this.opts.merging?.(project.id) ?? false,
+    });
   }
 
   /** Per enabled side mode of a project: active, starting on the next pass, nothing to do, or why it waits (VM-224). */
@@ -557,9 +666,9 @@ export class Scheduler {
   }
 
   /** Records why a project could not start (logged once per distinct reason). */
-  private refuse(result: SchedulerPass, project: Project, reason: string): void {
+  private refuse(result: SchedulerPass, project: Project, reason: string, fixable = false): void {
     result.refused.push({ project: project.slug, reason });
-    if (ownerFixable(reason)) {
+    if (fixable || ownerFixable(reason)) {
       const now = this.now;
       const cur = this.stuckSince.get(project.id) ?? { since: now, reason, raised: false };
       cur.reason = reason;
@@ -594,7 +703,7 @@ export class Scheduler {
 
   /**
    * Starts for a project with open lanes (SPEC §17.35, task 475): a test session only when no other run of the project
-   * is active (it then runs alone); a merge run on the main stream; dev runs on every free stream (unpaused lanes, then
+   * is active (it then runs alone); a merge run beside dev runs, also a busy main stream's (VM-506); dev runs on every free stream (unpaused lanes, then
    * the main stream) with dev work, together at most `parallel.max_lanes` dev runs of the project.
    * When dev was chosen but its work only waits in streams that cannot start (paused lanes) and nothing of the project
    * runs, the project would sit idle (task 478): a test session runs instead when there is something to verify, else `idle`
@@ -611,7 +720,9 @@ export class Scheduler {
     if (mode === 'test') return { starts: running.length === 0 ? [{ body: {}, lane: null }] : [] };
     const starts: Candidate['starts'] = [];
     const mainBusy = running.some((r) => r.lane_id === null);
-    if (mode === 'merge' && !mainBusy) starts.push({ body: {}, lane: null });
+    // A merge run works on its own branch: it starts beside dev runs, also a main-stream one (VM-506), and serializes
+    // only against another merge run and test sessions.
+    if (mode === 'merge' && mergeBlocker(running) === null) starts.push({ body: {}, lane: null });
     let room = config.parallel.max_lanes - running.filter((r) => r.mode === 'dev').length;
     const busyLanes = new Set(running.map((r) => r.lane_id).filter((id): id is string => id !== null));
     const hasWork = (lane: string | null) => this.opts.lanes?.hasDevWork(project.id, lane) ?? false;
@@ -641,8 +752,7 @@ export class Scheduler {
    * its own. A due test (the mode choice says `test`) starts beside active dev runs — never a second one, never beside
    * a merge run, and not while a merge of an ended run is in flight, so it starts on a settled `merge_to`. Dev runs
    * (lanes and the main stream) start beside a running test as beside nothing, at most `parallel.max_lanes` of them.
-   * A chosen merge stays serialized as without the setting: it waits until nothing of the project runs (no lanes),
-   * or starts on the free main stream beside the lanes' dev runs but never beside a test session.
+   * A chosen merge starts beside dev runs (VM-506), never beside a test session or another merge run.
    */
   private concurrentStarts(
     project: Project,
@@ -654,7 +764,8 @@ export class Scheduler {
     const mode = choice.mode;
     const testing = running.some((r) => r.mode === 'test');
     if (mode === 'merge') {
-      if (lanes.length === 0) return { starts: running.length === 0 ? [{ body: {} }] : [] };
+      // Beside dev runs (VM-506), never beside a test session or another merge run.
+      if (lanes.length === 0) return { starts: mergeBlocker(running) === null ? [{ body: {} }] : [] };
       return testing ? { starts: [] } : this.laneStarts(project, config, choice, lanes, running);
     }
     if (running.some((r) => r.mode === 'merge')) return { starts: [] };
@@ -750,6 +861,62 @@ export function streakMs(runs: readonly Pick<Run, 'started_at' | 'created_at' | 
     begin = Math.min(begin, startOf(r));
   }
   return now - begin;
+}
+
+/** A node refused a run for its run limit (placement): `capacity.max_runs` or `max_runs_per_mode` (VM-184). */
+const RUN_LIMIT = /run limit \((capacity\.max_runs|max_runs_per_mode)/;
+
+const runRef = (r: Pick<Run, 'id' | 'mode'>) => `${r.mode} run ${r.id.slice(-6).toUpperCase()}`;
+
+/**
+ * The active run a merge run must wait for (VM-506): a test session or another merge run of the project, else null.
+ * Dev runs (lanes and the main stream) never hold a merge back: it works on its own branch.
+ */
+export function mergeBlocker(running: readonly Run[]): Run | null {
+  return running.find((r) => r.mode === 'test' || r.mode === 'merge') ?? null;
+}
+
+/**
+ * Why the chosen mode — and a due test behind a pending merge — waits (VM-506, `GET /scheduler`): lines like
+ * "merge waits: test run 3KQ9ZX running" or "test waits: merge pending". Empty when nothing waits. Mirrors the
+ * start rules of {@link Scheduler} (laneStarts/concurrentStarts) without starting anything.
+ */
+export function waitReasons(input: {
+  choice: ModeChoice;
+  running: readonly Run[];
+  lanes: number;
+  concurrent: boolean;
+  merging: boolean;
+}): string[] {
+  const { choice, running, lanes, concurrent, merging } = input;
+  const out: string[] = [];
+  const oneStream = !concurrent && lanes === 0 && running.length > 0;
+  const testing = running.some((r) => r.mode === 'test');
+  const mergeRun = running.find((r) => r.mode === 'merge');
+  if (choice.mode === 'merge' && !mergeRun) {
+    const blocker = oneStream ? running[0]! : mergeBlocker(running);
+    if (blocker) out.push(`merge waits: ${runRef(blocker)} running${oneStream ? ' (one stream)' : ''}`);
+    else if (merging) out.push('merge waits: merges of ended runs are in flight');
+    const i = choice.inputs;
+    const testDue =
+      i !== undefined &&
+      i.review > 0 &&
+      i.review >= i.alternation.test_review_threshold &&
+      (i.test_work || i.dev_runs_since_test > 0);
+    if (testDue && !testing) out.push(`test waits: merge pending (${i.review} tasks in review)`);
+  } else if (choice.mode === 'merge' && !testing) {
+    // The merge run is active; a due test follows it.
+    const i = choice.inputs;
+    if (i && i.review > 0 && i.review >= i.alternation.test_review_threshold) {
+      out.push(`test waits: ${runRef(mergeRun!)} running`);
+    }
+  } else if (choice.mode === 'test' && !testing) {
+    if (mergeRun) out.push(`test waits: ${runRef(mergeRun)} running`);
+    else if (!concurrent && running.length > 0) {
+      out.push(`test waits: ${running.map(runRef).join(', ')} running (a test session runs alone)`);
+    } else if (merging) out.push('test waits: merges of ended runs are in flight');
+  }
+  return out;
 }
 
 /** How long owner-fixable refusals last before the inbox hears of them (task VM-117). */
