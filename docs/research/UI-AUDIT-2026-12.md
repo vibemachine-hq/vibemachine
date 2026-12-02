@@ -57,6 +57,12 @@ this run.
 | 29 | Projects | short name truncated by its pills, cramped columns | cosmetics P3 | VM-384 |
 | 30 | Transcript | usage line without separators | cosmetics P3 | VM-385 |
 | 31 | Shell, 1920 px | content width differs per page (Activity/Global controller full width, rest 1240 px) | cosmetics P3 | VM-386 |
+| 32 | run-dev-running (Live tab) | Run › Live: 'Take over' disappears; it cannot be reached from the Live tab | bug P2 | VM-389 |
+| 33 | shop-runs (failed row expanded) / run-controller-failed | 'Why it failed' says only 'No system log for this run.' when the run's failure reason is known | bug P2 | VM-390 |
+| 34 | long-runs / run-dev-failed | A run that failed before its agent started reads 'queued 4 min ago' (list) and 'queued 5 min ago' (run meta) | bug P3 | VM-391 |
+| 35 | run-test-running (default + Live) | Run past its time limit: time bar says '107 / 60 min · ends 02:20' with the end time already in the past | bug P3 | VM-392 |
+| 36 | Run page | Run page: cosmetics — Details numbers in Inter, zero stats over empty transcript, chat/controller runs dead end, Stop dialog without Cancel, compare panes unmarked, no lane badge | cosmetics P3 | VM-393 |
+| 37 | Runs tab of a workshop | Runs tab: workshop empty state names the scheduler and Run now | cosmetics P3 | VM-394 |
 
 ## Coverage
 
