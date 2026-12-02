@@ -181,6 +181,16 @@ describe('node image build (task VM-277)', () => {
     expect(registry.has('gitea.example.com/vibemachine/vibemachine:0.4.0')).toBe(true);
   });
 
+  it('a manifest check that fails for another reason than "not found" is reported, not counted missing (VM-456)', async () => {
+    const d = fakeDocker({
+      fail: { manifest: 'Get "https://gitea.example.com/v2/": x509: certificate signed by unknown authority' },
+    });
+    const c = context();
+    const r = await runImageBuild(input({ manifest_arches: ['amd64', 'arm64'] }), c.ctx, d.docker, c.extract);
+    expect(r.manifest.status).toBe('failed');
+    expect(r.manifest.reason).toMatch(/^checking amd64 failed: .*x509.*certs\.d\/gitea\.example\.com\/ca\.crt/);
+  });
+
   it('push: false builds and tags only (no login, no push, manifest skipped)', async () => {
     const d = fakeDocker();
     const c = context();

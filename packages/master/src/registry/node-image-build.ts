@@ -11,6 +11,7 @@ import { HttpError } from '../errors.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
 import type { ImageBuildInput } from '../nodes/service.js';
 import type { SecretVault } from '../secrets/index.js';
+import type { RegistryManifestLists } from './manifest-list.js';
 import type { RegistryService } from './service.js';
 
 export const NODE_IMAGE_BUILD_JOB = 'node.image_build';
@@ -38,7 +39,8 @@ export function runImageTag(image: string): string {
 }
 
 export interface NodeImageBuildDeps {
-  registry: Pick<RegistryService, 'location' | 'target' | 'nodeFor'> & Partial<Pick<RegistryService, 'password'>>;
+  registry: Pick<RegistryService, 'location' | 'target' | 'nodeFor'> &
+    Partial<Pick<RegistryService, 'password' | 'locate'>>;
   nodes: {
     imageBuild(
       nodeId: string,
@@ -53,6 +55,11 @@ export interface NodeImageBuildDeps {
   build: { version?: string; commit: string | null };
   /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `target: 'run'` builds and pushes its tag. */
   runImage?: string;
+  /**
+   * Writes the multi-arch manifest on the master (VM-456) with the registry's origin from `registry.locate`. Without
+   * it the node pushes the manifest itself (`manifest_arches`), as before.
+   */
+  manifestLists?: RegistryManifestLists;
 }
 
 const conflict = (message: string, reason: string) => HttpError.conflict(message, { reason });
@@ -129,6 +136,13 @@ export class NodeImageBuilds {
     return { job_id: job.id, job };
   }
 
+  /** The master-side manifest writer with the registry's location, when this master has one (VM-456). */
+  private masterManifests() {
+    const { manifestLists } = this.deps;
+    const locate = this.deps.registry.locate?.bind(this.deps.registry);
+    return manifestLists && locate ? { manifests: manifestLists, locate } : null;
+  }
+
   /** The job runner: resolves the registry and token now, sends `image.build` and relays the node's progress. */
   runner(): JobRunner {
     return async (ctx: JobContext) => {
@@ -179,7 +193,8 @@ export class NodeImageBuilds {
           registry: where.registry,
           username,
           password,
-          manifest_arches: p.push && p.manifest ? p.arches : null,
+          // The master writes the manifest itself when it can (VM-456); older setups let the node do it.
+          manifest_arches: p.push && p.manifest && !this.masterManifests() ? p.arches : null,
         };
       } catch (err) {
         return fail(err);
@@ -199,6 +214,32 @@ export class NodeImageBuilds {
         });
       } catch (err) {
         return fail(err);
+      }
+      const lists = this.masterManifests();
+      if (lists && p.push && p.manifest) {
+        if (!result.pushed) {
+          result.manifest = { status: 'skipped', image: null, reason: 'the image was not pushed' };
+        } else {
+          const where = lists.locate();
+          const list = `${input.image}:${input.version}`;
+          const name = input.image.slice(input.image.indexOf('/') + 1);
+          const arches = [...new Set([...p.arches, result.arch])];
+          ctx.progress(97, `manifest ${list}`);
+          const r = await lists.manifests.push({
+            origin: where.origin,
+            name,
+            version: input.version,
+            arches,
+            username: input.username,
+            password: input.password,
+          });
+          result.manifest = { status: r.status, image: list, reason: r.reason };
+          ctx.log(
+            r.status === 'pushed'
+              ? `pushed manifest ${list} (${arches.sort().join(', ')}; ${r.digest})`
+              : `manifest ${list} ${r.status}: ${r.reason}`,
+          );
+        }
       }
       ctx.log(
         `${result.pushed ? 'pushed' : 'built'} ${result.image}` +

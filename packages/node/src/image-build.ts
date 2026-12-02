@@ -300,7 +300,13 @@ export async function runImageBuild(
   }
 }
 
-/** The multi-arch manifest `<image>:<version>` when the image of every asked architecture is in the registry. */
+/** `docker manifest inspect` output for a tag that is not there. */
+const NOT_FOUND = /no such manifest|manifest unknown|not found/i;
+
+/**
+ * The multi-arch manifest `<image>:<version>` when the image of every asked architecture is in the registry. Only for
+ * masters that do not write it themselves (before VM-456).
+ */
 async function pushManifest(
   input: ImageBuildInput,
   arch: string,
@@ -314,7 +320,14 @@ async function pushManifest(
   for (const a of arches) {
     if (a === arch) continue;
     const r = await docker1(['manifest', 'inspect', `${input.image}:${input.version}-${a}`]);
-    if (r.code !== 0) missing.push(a);
+    if (r.code === 0) continue;
+    // Only "not there" counts as missing; any other error is reported as it is (VM-456: x509 looked like missing).
+    if (!NOT_FOUND.test(r.out)) {
+      const reason = `checking ${a} failed: ${scrub(r.out, pw)}${untrustedHint(r.out, input.registry)}`;
+      out.line(`manifest ${list} failed: ${reason}`);
+      return { status: 'failed', image: list, reason };
+    }
+    missing.push(a);
   }
   if (missing.length) {
     const reason = `no image for ${missing.join(', ')} in the registry yet (build it on a node of that architecture)`;

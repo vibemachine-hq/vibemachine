@@ -37,12 +37,13 @@ export class TagLookupError extends Error {
   }
 }
 
-const ACCEPT = [
+export const MANIFEST_ACCEPT = [
   'application/vnd.oci.image.manifest.v1+json',
   'application/vnd.docker.distribution.manifest.v2+json',
   'application/vnd.oci.image.index.v1+json',
   'application/vnd.docker.distribution.manifest.list.v2+json',
 ].join(', ');
+const ACCEPT = MANIFEST_ACCEPT;
 
 /** `Bearer realm="https://…/token",service="x",scope="y"` → scheme and parameters. */
 export function parseChallenge(header: string | null): { scheme: string; params: Record<string, string> } | null {
@@ -67,15 +68,32 @@ export function manifestSize(body: unknown): number | null {
   return total;
 }
 
-type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
-/** The real lookup over HTTP(S); `timeoutMs` per request (default 10 s). */
-export function httpTagLookup(opts: { fetch?: Fetch; timeoutMs?: number } = {}): RegistryTagLookup {
+/** A request to a registry with its auth flow; see {@link registryClient}. */
+export interface RegistryRequest {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: Uint8Array;
+  /** Repository name for the token scope, and the actions asked (`pull`, `pull,push`). */
+  name: string;
+  actions: string;
+  username: string | null;
+  password: string | null;
+}
+
+/**
+ * Distribution API calls with the auth flow most registries use: unauthenticated first, then on 401 either the
+ * `Bearer realm=…` token flow (scope `repository:<name>:<actions>`) or HTTP Basic. Network errors become
+ * {@link TagLookupError} `unreachable`; refused credentials at the token endpoint `unauthorized`.
+ */
+export function registryClient(opts: { fetch?: Fetch; timeoutMs?: number } = {}) {
   const doFetch: Fetch = opts.fetch ?? ((url, init) => fetch(url, init));
   const timeoutMs = opts.timeoutMs ?? 10_000;
-  const call = async (url: string, headers: Record<string, string>): Promise<Response> => {
+  const call = async (url: string, init: RequestInit): Promise<Response> => {
     try {
-      return await doFetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+      return await doFetch(url, { ...init, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
     } catch (err) {
       const host = new URL(url).host;
       throw new TagLookupError('unreachable', `${host} is not reachable: ${(err as Error).message}`);
@@ -83,39 +101,57 @@ export function httpTagLookup(opts: { fetch?: Fetch; timeoutMs?: number } = {}):
   };
   const basic = (u: string | null, p: string | null) =>
     u !== null && p !== null ? `Basic ${Buffer.from(`${u}:${p}`).toString('base64')}` : null;
+  return async (req: RegistryRequest): Promise<Response> => {
+    const init = (headers: Record<string, string>): RequestInit => ({
+      method: req.method ?? 'GET',
+      headers: { ...req.headers, ...headers },
+      ...(req.body ? { body: req.body } : {}),
+    });
+    const creds = basic(req.username, req.password);
+    const res = await call(req.url, init({}));
+    if (res.status !== 401) return res;
+    const ch = parseChallenge(res.headers.get('www-authenticate'));
+    await res.body?.cancel();
+    let auth: string;
+    if (ch?.scheme === 'bearer' && ch.params.realm) {
+      const t = new URL(ch.params.realm);
+      if (ch.params.service) t.searchParams.set('service', ch.params.service);
+      t.searchParams.set('scope', ch.params.scope || `repository:${req.name}:${req.actions}`);
+      const tr = await call(t.toString(), { headers: creds ? { authorization: creds } : {} });
+      if (tr.status === 401 || tr.status === 403) {
+        await tr.body?.cancel();
+        throw new TagLookupError('unauthorized', `the registry refused the credentials (token ${tr.status})`);
+      }
+      if (!tr.ok) {
+        await tr.body?.cancel();
+        throw new TagLookupError('failed', `the registry token endpoint answered ${tr.status}`);
+      }
+      const j = (await tr.json().catch(() => ({}))) as { token?: string; access_token?: string };
+      const token = j.token ?? j.access_token;
+      if (!token) throw new TagLookupError('failed', 'the registry token endpoint returned no token');
+      auth = `Bearer ${token}`;
+    } else if (ch?.scheme === 'basic' && creds) {
+      auth = creds;
+    } else {
+      throw new TagLookupError('unauthorized', 'the registry needs credentials (registry.pull_secret)');
+    }
+    return call(req.url, init({ authorization: auth }));
+  };
+}
+
+/** The real lookup over HTTP(S); `timeoutMs` per request (default 10 s). */
+export function httpTagLookup(opts: { fetch?: Fetch; timeoutMs?: number } = {}): RegistryTagLookup {
+  const request = registryClient(opts);
   return {
     async manifest(input) {
-      const url = `${input.origin}/v2/${input.name}/manifests/${encodeURIComponent(input.tag)}`;
-      const creds = basic(input.username, input.password);
-      let res = await call(url, { accept: ACCEPT });
-      if (res.status === 401) {
-        const ch = parseChallenge(res.headers.get('www-authenticate'));
-        await res.body?.cancel();
-        let auth: string;
-        if (ch?.scheme === 'bearer' && ch.params.realm) {
-          const t = new URL(ch.params.realm);
-          if (ch.params.service) t.searchParams.set('service', ch.params.service);
-          t.searchParams.set('scope', ch.params.scope || `repository:${input.name}:pull`);
-          const tr = await call(t.toString(), creds ? { authorization: creds } : {});
-          if (tr.status === 401 || tr.status === 403) {
-            await tr.body?.cancel();
-            throw new TagLookupError('unauthorized', `the registry refused the credentials (token ${tr.status})`);
-          }
-          if (!tr.ok) {
-            await tr.body?.cancel();
-            throw new TagLookupError('failed', `the registry token endpoint answered ${tr.status}`);
-          }
-          const j = (await tr.json().catch(() => ({}))) as { token?: string; access_token?: string };
-          const token = j.token ?? j.access_token;
-          if (!token) throw new TagLookupError('failed', 'the registry token endpoint returned no token');
-          auth = `Bearer ${token}`;
-        } else if (ch?.scheme === 'basic' && creds) {
-          auth = creds;
-        } else {
-          throw new TagLookupError('unauthorized', 'the registry needs credentials (registry.pull_secret)');
-        }
-        res = await call(url, { accept: ACCEPT, authorization: auth });
-      }
+      const res = await request({
+        url: `${input.origin}/v2/${input.name}/manifests/${encodeURIComponent(input.tag)}`,
+        headers: { accept: ACCEPT },
+        name: input.name,
+        actions: 'pull',
+        username: input.username,
+        password: input.password,
+      });
       if (res.status === 404) {
         await res.body?.cancel();
         return null;

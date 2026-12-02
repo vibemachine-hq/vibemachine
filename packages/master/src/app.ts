@@ -45,6 +45,7 @@ import { NodeImageBootstrapper } from './registry/build-script.js';
 import { registerBuildScriptRoutes } from './api/build-script.js';
 import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
+import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo } from './build-info.js';
@@ -339,6 +340,8 @@ export interface AppDeps {
   previewResolver?: DnsResolver;
   /** Tag lookups in the container registry (tests: a fake; task VM-279); HTTP when omitted. */
   registryTags?: RegistryTagLookup;
+  /** Multi-arch manifest writer of node image builds (VM-456); tests pass a fake. */
+  registryManifestLists?: RegistryManifestLists;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
   registryCatalog?: RegistryCatalog;
   /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
@@ -425,6 +428,7 @@ export async function buildApp({
   nodeImageSource,
   previewResolver,
   registryTags,
+  registryManifestLists,
   registryCatalog,
   scheduler: schedulerEnabled = false,
   webRoot = null,
@@ -687,6 +691,12 @@ export async function buildApp({
     () => (builtinRegistry ? app : undefined),
     () =>
       `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'delete'], catalog: true, ttlMs: 300_000 })}`,
+  );
+  // Multi-arch manifests of node and run images (VM-456): the master writes them itself, so its token may push.
+  const registryPushFetch = inProcessFetch(
+    () => (builtinRegistry ? app : undefined),
+    () =>
+      `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'push'], ttlMs: 300_000 })}`,
   );
   // Read-only git proxy (tasks VM-236/VM-237): runs of a provider without per-run tokens (Gitea regular mode) fetch
   // their project's provider repos through the master with a per-run read token; the provider credential stays here.
@@ -2752,6 +2762,7 @@ export async function buildApp({
             sourceTarball,
             build: loadBuildInfo(),
             ...(env.runImage ? { runImage: env.runImage } : {}),
+            manifestLists: registryManifestLists ?? httpManifestLists({ fetch: registryPushFetch }),
           });
           if (jobs) jobs.register(NODE_IMAGE_BUILD_JOB, imageBuilds.runner());
           registerNodeSourceRoute(api, sourceTarball, bus);

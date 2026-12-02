@@ -16,6 +16,7 @@ import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { SecretVault } from '../../master/src/secrets/index.js';
 import { memoryDb } from '../../master/test/db.js';
+import { fakeManifestLists } from '../../master/test/manifest-lists.js';
 import { freeTestPort } from '../../master/test/ports.js';
 import { NodeAgent, joinMaster, nodeHello } from '../src/index.js';
 import { runImageBuild, type ImageBuildDocker } from '../src/image-build.js';
@@ -84,6 +85,10 @@ async function setup(
   const owner = tokens.create({ scope: 'owner' }).secret;
   const redactor = new Redactor();
   let logs = '';
+  const registry = opts.registry ?? new Set<string>();
+  // The master writes the multi-arch manifest itself (VM-456): a fake over the same registry set.
+  const registryManifestLists = fakeManifestLists(registry);
+
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master', ...(opts.runImage ? { VIBEM_RUN_IMAGE: opts.runImage } : {}) }),
     logger: createLogger({
@@ -101,6 +106,7 @@ async function setup(
     db,
     tokens,
     git: new FakeGitProvider(),
+    registryManifestLists,
   });
   let port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
   for (;;) {
@@ -147,7 +153,6 @@ async function setup(
   });
   expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
 
-  const registry = opts.registry ?? new Set<string>();
   const fake = fakeDocker('aarch64', registry, opts.hold ? { hold: true } : {});
   const extracted: string[] = [];
   const jt = app.nodes!.createJoinToken({ name: 'pi' });
@@ -170,7 +175,19 @@ async function setup(
   const job = async (id: string) => (await call('GET', `/jobs/${id}`)).body as unknown as Job;
   const jobLog = async (id: string) =>
     ((await call('GET', `/jobs/${id}/logs?limit=500`)).body.items as JobLogLine[]).map((l) => l.line);
-  return { app, db, call, job, jobLog, fake, extracted, registry, nodeToken: joined.token, logs: () => logs };
+  return {
+    app,
+    db,
+    call,
+    job,
+    jobLog,
+    fake,
+    extracted,
+    registry,
+    lists: registryManifestLists.calls,
+    nodeToken: joined.token,
+    logs: () => logs,
+  };
 }
 
 describe('node image build job (task VM-277)', () => {
@@ -218,6 +235,19 @@ describe('node image build job (task VM-277)', () => {
     await until(async () => ['succeeded', 'failed'].includes((await t.job(id)).status), 15_000);
     expect((await t.job(id)).result).toMatchObject({ manifest: { status: 'pushed', image: `${REPO}:${VERSION}` } });
     expect(registry.has(`${REPO}:${VERSION}`)).toBe(true);
+    // Written by the master with the registry's write token; the node no longer runs `docker manifest` (VM-456).
+    expect(t.lists).toEqual([
+      {
+        version: VERSION,
+        username: 'vibem-bot',
+        origin: 'https://registry.example.com',
+        name: 'vibemachine-hq/vibemachine',
+        arches: ['amd64', 'arm64'],
+        password: TOKEN,
+      },
+    ]);
+    expect(t.fake.calls.some((c) => c[0] === 'manifest')).toBe(false);
+    expect(await t.jobLog(id)).toContain(`pushed manifest ${REPO}:${VERSION} (amd64, arm64; sha256:${'d'.repeat(64)})`);
   });
 
   it('cancelling the job stops the build on the node', async () => {

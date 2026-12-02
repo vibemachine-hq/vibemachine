@@ -3382,7 +3382,14 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   (label `vibem.node-image=<version>`), checks the built image's architecture, then logs in with a throwaway config
   (`--password-stdin`) and pushes. With `manifest` (default true when pushing) and every architecture of `arches`
   (default `amd64`, `arm64`) present in the registry (`docker manifest inspect`), it creates and pushes the
-  multi-arch manifest `<image>:<version>`; otherwise the result says `skipped` with the missing architectures. Build
+  multi-arch manifest `<image>:<version>`; otherwise the result says `skipped` with the missing architectures (a check
+  that fails for another reason is `failed` with that error). **VM-456:** the master writes the manifest itself after
+  the node pushed (it sends `manifest_arches: null`): it reads `<version>-<arch>` of every architecture through the
+  distribution API (the built-in registry in process, others with the write token), takes the platform entries of a
+  BuildKit index (attestations left out) or the image manifest itself, and PUTs an index (Docker manifest list when
+  every entry is a Docker manifest, else OCI) as `<version>`; a missing architecture is `skipped`, a failing lookup or
+  a refused write `failed` with the registry's answer. The nodes' CLI did not trust the master's CA (the daemon's
+  certs.d does not apply to it), so every check looked like a missing image. Build
   output reaches the job as `command.progress {request_id, percent, lines[]}` (at most 1500 lines, password
   scrubbed); cancelling the job sends `image.build_cancel` and stops the build; a closed node connection stops it too.
   Result (= `job.result`): `{image, arch, pushed, digest, manifest {status pushed|skipped|failed|not_requested,

@@ -13,6 +13,7 @@ import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { SecretVault } from '../../master/src/secrets/index.js';
 import { memoryDb } from '../../master/test/db.js';
+import { fakeManifestLists } from '../../master/test/manifest-lists.js';
 import { freeTestPort } from '../../master/test/ports.js';
 import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
 import { runImageBuild, type ImageBuildDocker } from '../../node/src/image-build.js';
@@ -70,6 +71,7 @@ async function setup(opts: { proto?: number; registry?: Set<string> } = {}) {
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
   const redactor = new Redactor();
+  const registry = opts.registry ?? new Set<string>();
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: createLogger({ level: 'silent', redactor }),
@@ -78,6 +80,8 @@ async function setup(opts: { proto?: number; registry?: Set<string> } = {}) {
     db,
     tokens,
     git: new FakeGitProvider(),
+    // The master writes the multi-arch manifest (VM-456).
+    registryManifestLists: fakeManifestLists(registry),
   });
   let port = await freeTestPort(3101);
   for (;;) {
@@ -114,7 +118,6 @@ async function setup(opts: { proto?: number; registry?: Set<string> } = {}) {
   });
   expect(res.status, await res.text()).toBe(200);
 
-  const registry = opts.registry ?? new Set<string>();
   const docker = fakeDocker(registry);
   const jt = app.nodes!.createJoinToken({ name: 'pi' });
   const joined = await joinMaster({ master: url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
