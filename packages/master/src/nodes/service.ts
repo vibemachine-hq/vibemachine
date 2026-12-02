@@ -15,6 +15,7 @@ import {
   type NodeRegistryTestMessage,
 } from '@vibem/shared';
 import type { NodeThermalMonitor } from './thermal.js';
+import type { NodeResourceHistory } from './resource-history.js';
 import type { NodeUpdateMonitor } from './updates.js';
 import {
   MasterToNodeMessage as MasterToNodeMessageSchema,
@@ -359,6 +360,8 @@ export class NodeService {
   disk: NodeDiskMonitor | undefined;
   /** GPU VRAM per run against its `vram_mb` (task VM-191; set by the app). */
   vram: NodeVramMonitor | undefined;
+  /** Resource history (task VM-310): every heartbeat is folded into the node's 1m/15m buckets. */
+  history: NodeResourceHistory | undefined;
   /** Thermal policy (task VM-3): set by the app once runs can be controlled. */
   thermal: NodeThermalMonitor | undefined;
   /** Node re-check (task VM-37): pending OS updates, reboot, agent version → one health item per node. */
@@ -2391,6 +2394,11 @@ export class NodeService {
       ...(Number.isFinite(sent) ? { clock_skew_ms: sent - received } : {}),
     };
     this.repos.nodes.recordHeartbeat(nodeId, stamped);
+    try {
+      this.history?.record(nodeId, stamped);
+    } catch {
+      // the history must not break the heartbeat
+    }
     if (Array.isArray(devices)) {
       try {
         this.opts.devices?.sync(nodeId, devices);

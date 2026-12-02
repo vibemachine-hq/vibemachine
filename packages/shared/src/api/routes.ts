@@ -187,6 +187,7 @@ import {
   ProjectContainers,
 } from '../schemas/inventory.js';
 import { NodeLogs, NodeLogsQuery } from '../schemas/node-log.js';
+import { NodeHistory, NodeHistoryQuery } from '../schemas/node-resource-history.js';
 import {
   DeletionPlan,
   PROJECT_KINDS,
@@ -2901,6 +2902,18 @@ export const routes = defineRoutes({
     params: NodeParams,
     query: NodeLogsQuery,
     response: NodeLogs,
+  },
+  getNodeHistory: {
+    method: 'GET',
+    path: '/nodes/:id/history',
+    summary:
+      'Resource history of a node (task VM-310): CPU, load, memory, disk and temperature from its heartbeats in ' +
+      '1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), oldest first',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    query: NodeHistoryQuery,
+    response: NodeHistory,
   },
   getNodeInventory: {
     method: 'GET',

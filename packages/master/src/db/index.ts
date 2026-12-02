@@ -16,7 +16,13 @@ import { inboxRepository } from './repositories/inbox.js';
 import { memoryRepository } from './repositories/memory.js';
 import { milestoneRepository } from './repositories/milestones.js';
 import { laneRepository } from './repositories/lanes.js';
-import { deviceRepository, nodeLogRepository, nodePurgeRepository, nodeRepository } from './repositories/nodes.js';
+import {
+  deviceRepository,
+  nodeLogRepository,
+  nodePurgeRepository,
+  nodeRepository,
+  nodeSampleRepository,
+} from './repositories/nodes.js';
 import { runbookRepository } from './repositories/runbooks.js';
 import { projectRepository } from './repositories/projects.js';
 import { promptRepository } from './repositories/prompts.js';
@@ -95,6 +101,7 @@ export function createRepositories(base: RepoContext) {
     devices: deviceRepository(ctx),
     nodePurges: nodePurgeRepository(ctx),
     nodeLogs: nodeLogRepository(ctx),
+    nodeSamples: nodeSampleRepository(ctx),
     accounts: accountRepository(ctx),
     memory: memoryRepository(ctx),
     search: searchRepository(ctx),

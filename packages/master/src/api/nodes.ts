@@ -33,6 +33,7 @@ import { nodeProblems } from '../nodes/problems.js';
 import { NodeExecs } from '../nodes/exec.js';
 import { bootstrapUrl, type BootstrapUrlInput } from '../nodes/bootstrap-url.js';
 import { NODE_LOG_DEFAULT_TAIL, type NodeLogService } from '../nodes/node-log.js';
+import type { NodeResourceHistory } from '../nodes/resource-history.js';
 
 /** `/nodes`, `/nodes/tokens`, `/nodes/join` and the node channel `/nodes/ws` (SPEC §3.3, API.md "Nodes"). */
 export function registerNodeRoutes(
@@ -389,6 +390,16 @@ export function registerDeviceRoutes(api: FastifyInstance, deps: RegisterDeps, d
   registerRoute(api, routes.patchNodeDevice, deps, ({ params, body, principal }) =>
     devices.patch(params.id, params.dev, body, actorOf(principal)),
   );
+}
+
+/** `GET /nodes/:id/history` (task VM-310): the node's resource history buckets. */
+export function registerNodeHistoryRoute(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  nodes: Pick<NodeService, 'load'>,
+  history: NodeResourceHistory,
+): void {
+  registerRoute(api, routes.getNodeHistory, deps, ({ params, query }) => history.list(nodes.load(params.id).id, query));
 }
 
 /**

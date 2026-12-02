@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * `gc` job (SPEC §17.20): removes expired idempotency keys and entity history older than the configured retention
  * (`history.retention_days`, SPEC §17.18; null = keep all), expired artifacts (task 155) and transcripts past
- * `transcripts.keep_per_mode` (task VM-7). More collectors join as their data appears.
+ * `transcripts.keep_per_mode` (task VM-7) and node resource history past its retention (task VM-310). More collectors join as their data appears.
  */
 export function gcRunner(
   repos: Pick<Repositories, 'idempotency' | 'history' | 'config'>,
@@ -17,6 +17,8 @@ export function gcRunner(
   artifacts?: { gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> },
   /** Transcript retention (task VM-7); a getter, as the transcript service is built after the job registry. */
   transcripts?: () => { gc(keep: number | null): Promise<TranscriptRetentionResult> } | undefined,
+  /** Node resource history retention (task VM-310): 1m buckets 24 h, 15m buckets 30 days. */
+  nodeHistory?: { gc(): Record<string, number> },
 ): JobRunner {
   return async ({ progress, log, signal }) => {
     signal.throwIfAborted();
@@ -63,12 +65,24 @@ export function gcRunner(
         `transcripts (keep ${keepTranscripts ?? 'all'} per mode per project): removed ${r.removed}, kept for open tasks ${r.kept_for_open_tasks}, compressed ${r.compressed}; provider sessions deleted ${r.sessions_pruned}, pending ${r.sessions_pending}`,
       );
     }
+    let nodeHistoryResult: Record<string, number> | undefined;
+    if (nodeHistory) {
+      signal.throwIfAborted();
+      progress(95, 'node resource history');
+      nodeHistoryResult = nodeHistory.gc();
+      log(
+        `node resource history buckets removed: ${Object.entries(nodeHistoryResult)
+          .map(([by, n]) => `${by} ${n}`)
+          .join(', ')}`,
+      );
+    }
     progress(100, 'done');
     return {
       idempotency_keys_purged: purged,
       history_purged: history,
       ...(artifactsResult ? { artifacts: artifactsResult } : {}),
       ...(transcriptsResult ? { transcripts: transcriptsResult } : {}),
+      ...(nodeHistoryResult ? { node_history_purged: nodeHistoryResult } : {}),
     };
   };
 }

@@ -7,13 +7,15 @@ import type {
   Node,
   NodeCapacity,
   NodeHeartbeat,
+  NodeHistoryResolution,
+  NodeHistorySample,
   NodeLogLevel,
   NodeLogLine,
   NodeStatus,
 } from '@vibem/shared';
 import { effectiveNodeResources, effectiveNodeSettings } from '@vibem/shared';
-import { and, asc, desc, eq, gt, inArray, lt, lte, or, sql } from 'drizzle-orm';
-import { devices, nodeLogLines, nodePurges, nodes } from '../schema.js';
+import { and, asc, desc, eq, gt, gte, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import { devices, nodeLogLines, nodePurges, nodeSamples, nodes } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
 /** Conservative defaults for a new node (Pi-sized); the owner tunes them in node settings. */
@@ -329,7 +331,109 @@ export function nodeLogRepository({ db }: RepoContext) {
   };
 }
 
+/** One heartbeat's values for the resource history (task VM-310); absent values are not counted. */
+export interface NodeSampleInput {
+  cpu?: number | undefined;
+  load1?: number | undefined;
+  mem_used_mb?: number | undefined;
+  mem_total_mb?: number | undefined;
+  disk_used_mb?: number | undefined;
+  disk_total_mb?: number | undefined;
+  temperature?: number | undefined;
+}
+
+/** Node resource history (task VM-310): one row per node, resolution and bucket; heartbeats are folded in. */
+export function nodeSampleRepository({ db }: RepoContext) {
+  const num = (v: number | undefined) => (v !== undefined && Number.isFinite(v) ? v : undefined);
+  const avg = (sum: number, n: number) => (n > 0 ? sum / n : null);
+  return {
+    /** Folds one heartbeat into the bucket starting at `at` (ISO) of resolution `by`. */
+    add(nodeId: string, by: NodeHistoryResolution, at: string, input: NodeSampleInput): void {
+      const cpu = num(input.cpu);
+      const load = num(input.load1);
+      const mem = num(input.mem_used_mb);
+      const disk = num(input.disk_used_mb);
+      const temp = num(input.temperature);
+      const memTotal = num(input.mem_total_mb);
+      const diskTotal = num(input.disk_total_mb);
+      const t = nodeSamples;
+      db.insert(t)
+        .values({
+          node_id: nodeId,
+          by,
+          at,
+          heartbeats: 1,
+          cpu_sum: cpu ?? 0,
+          cpu_n: cpu === undefined ? 0 : 1,
+          cpu_max: cpu ?? null,
+          load_sum: load ?? 0,
+          load_n: load === undefined ? 0 : 1,
+          mem_used_sum: mem ?? 0,
+          mem_n: mem === undefined ? 0 : 1,
+          mem_used_max: mem ?? null,
+          mem_total_mb: memTotal ?? null,
+          disk_used_sum: disk ?? 0,
+          disk_n: disk === undefined ? 0 : 1,
+          disk_total_mb: diskTotal ?? null,
+          temp_max: temp ?? null,
+        })
+        .onConflictDoUpdate({
+          target: [t.node_id, t.by, t.at],
+          set: {
+            heartbeats: sql`${t.heartbeats} + 1`,
+            cpu_sum: sql`${t.cpu_sum} + excluded.cpu_sum`,
+            cpu_n: sql`${t.cpu_n} + excluded.cpu_n`,
+            cpu_max: sql`max(coalesce(${t.cpu_max}, excluded.cpu_max), coalesce(excluded.cpu_max, ${t.cpu_max}))`,
+            load_sum: sql`${t.load_sum} + excluded.load_sum`,
+            load_n: sql`${t.load_n} + excluded.load_n`,
+            mem_used_sum: sql`${t.mem_used_sum} + excluded.mem_used_sum`,
+            mem_n: sql`${t.mem_n} + excluded.mem_n`,
+            mem_used_max: sql`max(coalesce(${t.mem_used_max}, excluded.mem_used_max), coalesce(excluded.mem_used_max, ${t.mem_used_max}))`,
+            mem_total_mb: sql`coalesce(excluded.mem_total_mb, ${t.mem_total_mb})`,
+            disk_used_sum: sql`${t.disk_used_sum} + excluded.disk_used_sum`,
+            disk_n: sql`${t.disk_n} + excluded.disk_n`,
+            disk_total_mb: sql`coalesce(excluded.disk_total_mb, ${t.disk_total_mb})`,
+            temp_max: sql`max(coalesce(${t.temp_max}, excluded.temp_max), coalesce(excluded.temp_max, ${t.temp_max}))`,
+          },
+        })
+        .run();
+    },
+
+    /** The buckets of `by` starting at or after `since` (ISO), oldest first. */
+    list(nodeId: string, by: NodeHistoryResolution, since: string): NodeHistorySample[] {
+      const rows = db
+        .select()
+        .from(nodeSamples)
+        .where(and(eq(nodeSamples.node_id, nodeId), eq(nodeSamples.by, by), gte(nodeSamples.at, since)))
+        .orderBy(asc(nodeSamples.at))
+        .all();
+      return rows.map((r) => ({
+        at: r.at,
+        heartbeats: r.heartbeats,
+        cpu_pct: avg(r.cpu_sum, r.cpu_n),
+        cpu_max_pct: r.cpu_max,
+        load1: avg(r.load_sum, r.load_n),
+        memory_used_mb: avg(r.mem_used_sum, r.mem_n),
+        memory_max_mb: r.mem_used_max,
+        memory_total_mb: r.mem_total_mb,
+        disk_used_mb: avg(r.disk_used_sum, r.disk_n),
+        disk_total_mb: r.disk_total_mb,
+        temperature_max: r.temp_max,
+      }));
+    },
+
+    /** Removes the buckets of `by` that start before `before` (ISO); returns how many. */
+    purge(by: NodeHistoryResolution, before: string): number {
+      return db
+        .delete(nodeSamples)
+        .where(and(eq(nodeSamples.by, by), lt(nodeSamples.at, before)))
+        .run().changes;
+    },
+  };
+}
+
 export type NodeRepository = ReturnType<typeof nodeRepository>;
 export type NodeLogRepository = ReturnType<typeof nodeLogRepository>;
+export type NodeSampleRepository = ReturnType<typeof nodeSampleRepository>;
 export type NodePurgeRepository = ReturnType<typeof nodePurgeRepository>;
 export type DeviceRepository = ReturnType<typeof deviceRepository>;
