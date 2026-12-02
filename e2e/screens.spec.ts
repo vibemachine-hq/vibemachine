@@ -3578,6 +3578,46 @@ test('provisioning: Retry a failed step and Reopen a done one, with their dialog
   expect(w.problems).toEqual([]);
 });
 
+test('provisioning: a revised plan shows kept steps dimmed and the new steps to approve (VM-228)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const sessions = await api<{ items: { id: string; probe_name: string }[] }>(page, '/provisions');
+  const gpu = sessions.items.find((s) => s.probe_name === 'gpu box')!;
+  // The seeded plan waits for approval: make it a revision that keeps s1 (done) and s2 (skipped).
+  await page.route(`**/api/v1/provisions/${gpu.id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    try {
+      const res = await r.fetch();
+      const body = (await res.json()) as { plan: { steps: Record<string, unknown>[] } & Record<string, unknown> };
+      const at = new Date().toISOString();
+      const steps = body.plan.steps.map((st, i) =>
+        i === 0
+          ? { ...st, status: 'done', note: 'node container started', finished_at: at }
+          : i === 1
+            ? { ...st, status: 'skipped', note: 'already present — пропущено' }
+            : st,
+      );
+      await r.fulfill({ response: res, json: { ...body, status: 'awaiting_approval', plan: { ...body.plan, steps } } });
+    } catch {
+      // The poll outlived the test (page closing).
+    }
+  });
+  await page.goto(`${base()}/nodes/provisions/${gpu.id}`);
+  await settle(page);
+  await expect(page.getByText('New steps to approve')).toBeVisible();
+  const kept = page.getByRole('list', { name: 'Kept steps' }).getByRole('listitem');
+  await expect(kept).toHaveCount(2);
+  await expect(kept.first()).toContainText('kept');
+  expect(Number(await kept.first().evaluate((el) => getComputedStyle(el).opacity))).toBeLessThan(1);
+  await expect(page.getByRole('list', { name: 'New steps' }).getByRole('listitem').first()).toBeVisible();
+  await check(page, w, info, 'provision-revised');
+  await page.getByRole('button', { name: 'Approve revised plan…' }).click();
+  await expect(page.getByRole('dialog')).toContainText('Approve the revised plan');
+  await check(page, w, info, 'provision-revised-approve');
+  expect(w.problems).toEqual([]);
+});
+
 test('add node: bootstrap line, the machine shows up, manual join command (task 422)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/nodes`);

@@ -111,6 +111,15 @@ export function retryable(step: Pick<ProvisionStep, 'status'>): boolean {
   return step.status === 'failed' || step.status === 'done';
 }
 
+/**
+ * Steps a revised plan keeps (task VM-228): a revision proposed while the plan executed (VM-204) keeps the steps
+ * already done or skipped; while it awaits approval those are the kept ones, every other step is new.
+ */
+export function keptSteps(status: string, steps: readonly Pick<ProvisionStep, 'id' | 'status'>[]): Set<string> {
+  if (status !== 'awaiting_approval') return new Set();
+  return new Set(steps.filter((s) => s.status === 'done' || s.status === 'skipped').map((s) => s.id));
+}
+
 export function stepProgress(steps: readonly ProvisionStep[]): string {
   const finished = steps.filter((s) => s.status === 'done' || s.status === 'skipped').length;
   return `${finished}/${steps.length} steps`;
@@ -694,6 +703,84 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
   const plan = s.plan;
   const waiting = s.status === 'awaiting_approval';
   const executing = s.status === 'executing' || s.status === 'joining';
+  const kept = keptSteps(s.status, plan.steps);
+  const revised = kept.size > 0;
+  const stepItem = (step: ProvisionStep) => (
+    <li
+      key={step.id}
+      className={`rounded-md border border-bd bg-s2 px-3 py-2.5 text-[13px]${kept.has(step.id) ? ' opacity-60' : ''}`}
+      data-kept={kept.has(step.id) || undefined}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[12px] text-tx3">{step.id}</span>
+        <span className="min-w-0 flex-1 break-words font-[600]">{step.title}</span>
+        <DangerPills step={step} />
+        {kept.has(step.id) ? <Pill tone="gray">kept</Pill> : null}
+        <Pill tone={provisionTone(step.status)}>{step.status}</Pill>
+      </div>
+      <dl className="mt-1.5 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] sm:grid-cols-[72px_minmax(0,1fr)]">
+        <dt className="text-tx3">Why</dt>
+        <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.why}</dd>
+        <dt className="text-tx3">Changes</dt>
+        <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.changes}</dd>
+        {step.rollback ? (
+          <>
+            <dt className="text-tx3">Rollback</dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-tx2">{step.rollback}</dd>
+          </>
+        ) : null}
+        {step.note ? (
+          <>
+            <dt className="text-tx3">Note</dt>
+            <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.note}</dd>
+          </>
+        ) : null}
+        {step.commands > 0 ? (
+          <>
+            <dt className="text-tx3">Commands</dt>
+            <dd className="font-mono text-tx2">{step.commands}</dd>
+          </>
+        ) : null}
+      </dl>
+      {executing && step.status === 'pending' && step.danger.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <ShieldAlert size={16} className="text-red" aria-hidden />
+          <span className="text-[12px] text-tx2">Touches {step.danger.map((d) => DANGER_LABEL[d]).join(', ')}.</span>
+          <Button
+            kind="danger"
+            disabled={approveStep.isPending}
+            onClick={() => {
+              approveStep.reset();
+              setConfirmStep(step);
+            }}
+            label={`Approve step ${step.id}`}
+          >
+            Approve this step…
+          </Button>
+        </div>
+      ) : null}
+      {executing && retryable(step) ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="min-w-0 flex-1 text-[12px] text-tx2">
+            {step.status === 'failed'
+              ? 'The agent cannot run a failed step again without you.'
+              : 'Done, but not working? Reopen it and the agent runs it again.'}
+          </span>
+          <Button
+            kind={step.status === 'failed' ? 'primary' : 'secondary'}
+            disabled={retryStep.isPending}
+            onClick={() => {
+              retryStep.reset();
+              setRetrying(step);
+            }}
+            label={`${step.status === 'failed' ? 'Retry' : 'Reopen'} step ${step.id}`}
+          >
+            {step.status === 'failed' ? 'Retry…' : 'Reopen…'}
+          </Button>
+        </div>
+      ) : null}
+    </li>
+  );
   return (
     <Card>
       <CardHeader
@@ -702,7 +789,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
           <span>
             {plan.approved_at
               ? `approved by ${plan.approved_by} ${ago(plan.approved_at)}`
-              : `proposed ${ago(plan.proposed_at)}`}
+              : `${revised ? 'revised ' : ''}proposed ${ago(plan.proposed_at)}`}
             {' · '}
             <span className="font-mono">{stepProgress(plan.steps)}</span>
           </span>
@@ -712,89 +799,34 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
       {s.status === 'inspecting' && s.rejection ? (
         <Note tone="yellow">Rejected: “{s.rejection}” — the agent is revising it.</Note>
       ) : null}
+      {revised ? (
+        <Note tone="yellow">
+          Revised plan: {[...kept].join(', ')} {kept.size === 1 ? 'stays as it is' : 'stay as they are'} (done or
+          skipped); approve the new steps.
+        </Note>
+      ) : null}
       {waiting ? (
         <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
           <Button kind="primary" onClick={() => setApproving(true)}>
-            Approve plan…
+            {revised ? 'Approve revised plan…' : 'Approve plan…'}
           </Button>
           <Button onClick={() => setRejecting(true)}>Reject with a note…</Button>
         </div>
       ) : null}
-      <ol className="flex flex-col gap-2 p-4">
-        {plan.steps.map((step) => (
-          <li key={step.id} className="rounded-md border border-bd bg-s2 px-3 py-2.5 text-[13px]">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[12px] text-tx3">{step.id}</span>
-              <span className="min-w-0 flex-1 break-words font-[600]">{step.title}</span>
-              <DangerPills step={step} />
-              <Pill tone={provisionTone(step.status)}>{step.status}</Pill>
-            </div>
-            <dl className="mt-1.5 grid grid-cols-[64px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px] sm:grid-cols-[72px_minmax(0,1fr)]">
-              <dt className="text-tx3">Why</dt>
-              <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.why}</dd>
-              <dt className="text-tx3">Changes</dt>
-              <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.changes}</dd>
-              {step.rollback ? (
-                <>
-                  <dt className="text-tx3">Rollback</dt>
-                  <dd className="min-w-0 whitespace-pre-wrap break-words font-mono text-tx2">{step.rollback}</dd>
-                </>
-              ) : null}
-              {step.note ? (
-                <>
-                  <dt className="text-tx3">Note</dt>
-                  <dd className="min-w-0 whitespace-pre-wrap break-words text-tx2">{step.note}</dd>
-                </>
-              ) : null}
-              {step.commands > 0 ? (
-                <>
-                  <dt className="text-tx3">Commands</dt>
-                  <dd className="font-mono text-tx2">{step.commands}</dd>
-                </>
-              ) : null}
-            </dl>
-            {executing && step.status === 'pending' && step.danger.length > 0 ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <ShieldAlert size={16} className="text-red" aria-hidden />
-                <span className="text-[12px] text-tx2">
-                  Touches {step.danger.map((d) => DANGER_LABEL[d]).join(', ')}.
-                </span>
-                <Button
-                  kind="danger"
-                  disabled={approveStep.isPending}
-                  onClick={() => {
-                    approveStep.reset();
-                    setConfirmStep(step);
-                  }}
-                  label={`Approve step ${step.id}`}
-                >
-                  Approve this step…
-                </Button>
-              </div>
-            ) : null}
-            {executing && retryable(step) ? (
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <span className="min-w-0 flex-1 text-[12px] text-tx2">
-                  {step.status === 'failed'
-                    ? 'The agent cannot run a failed step again without you.'
-                    : 'Done, but not working? Reopen it and the agent runs it again.'}
-                </span>
-                <Button
-                  kind={step.status === 'failed' ? 'primary' : 'secondary'}
-                  disabled={retryStep.isPending}
-                  onClick={() => {
-                    retryStep.reset();
-                    setRetrying(step);
-                  }}
-                  label={`${step.status === 'failed' ? 'Retry' : 'Reopen'} step ${step.id}`}
-                >
-                  {step.status === 'failed' ? 'Retry…' : 'Reopen…'}
-                </Button>
-              </div>
-            ) : null}
-          </li>
-        ))}
+      {revised ? (
+        <h3 className="px-4 pt-3 text-[12px] font-[600] uppercase tracking-wide text-tx3">Kept from the plan</h3>
+      ) : null}
+      <ol className="flex flex-col gap-2 p-4" aria-label={revised ? 'Kept steps' : undefined}>
+        {(revised ? plan.steps.filter((x) => kept.has(x.id)) : plan.steps).map(stepItem)}
       </ol>
+      {revised ? (
+        <>
+          <h3 className="px-4 text-[12px] font-[600] uppercase tracking-wide text-tx3">New steps to approve</h3>
+          <ol className="flex flex-col gap-2 p-4" aria-label="New steps">
+            {plan.steps.filter((x) => !kept.has(x.id)).map(stepItem)}
+          </ol>
+        </>
+      ) : null}
       {confirmStep ? (
         <Dialog
           title={`Approve step ${confirmStep.id}`}
@@ -876,6 +908,7 @@ function PlanCard({ session: s }: { session: ProvisionSessionDetail }) {
 function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetail; onClose: () => void }) {
   const invalidate = useInvalidate();
   const dangerous = pendingDangerous(s.plan?.steps ?? []);
+  const kept = keptSteps(s.status, s.plan?.steps ?? []);
   const [picked, setPicked] = useState<string[]>([]);
   const approve = useMutation({
     mutationFn: () => api.ops.approveProvision({ params: { id: s.id }, body: { steps: picked } }),
@@ -886,7 +919,7 @@ function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetai
   });
   return (
     <Dialog
-      title="Approve the plan"
+      title={kept.size ? 'Approve the revised plan' : 'Approve the plan'}
       onClose={onClose}
       actions={
         <>
@@ -900,6 +933,9 @@ function ApproveDialog({ session: s, onClose }: { session: ProvisionSessionDetai
       }
     >
       <p className="text-[13px] text-tx2">
+        {kept.size
+          ? `${[...kept].join(', ')} ${kept.size === 1 ? 'stays' : 'stay'} as done; the agent goes on with the new steps. `
+          : ''}
         The agent executes the steps without danger. Steps that touch the network, disks or the kernel run only once you
         approve them — here or later on this page.
       </p>

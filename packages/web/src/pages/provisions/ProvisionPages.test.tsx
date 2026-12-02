@@ -8,6 +8,7 @@ import { NODES_KEYS, NodesPage } from '../NodesPage.js';
 import {
   agentPill,
   hardwareLine,
+  keptSteps,
   pendingDangerous,
   PROVISION_KEYS,
   provisionTone,
@@ -242,6 +243,40 @@ describe('provisioning pages', () => {
     expect(ended).not.toContain('Reopen…');
     expect(retryable({ status: 'failed' })).toBe(true);
     expect(retryable({ status: 'running' })).toBe(false);
+  });
+
+  it('a revised plan shows the kept done steps dimmed and marked kept, and the new steps to approve (VM-228)', () => {
+    const s = session({
+      plan: {
+        ...session().plan!,
+        steps: [
+          step({ status: 'done', note: 'docker 26' }),
+          step({ id: 's2', title: 'Start the node service', status: 'skipped' }),
+          step({ id: 's3', title: 'Fix /data ownership' }),
+          step({ id: 's4', title: 'Open port 3100', danger: ['network'] }),
+        ],
+      },
+    });
+    const html = render('/nodes/provisions/01PROV', (c) => c.setQueryData(PROVISION_KEYS.detail('01PROV'), s));
+    expect(html).toContain('Approve revised plan…');
+    expect(html).toContain('revised proposed');
+    expect(html).toMatch(/Revised plan: (<!-- -->)?s1, s2/);
+    expect(html).toContain('Kept from the plan');
+    expect(html).toContain('New steps to approve');
+    expect(html.match(/data-kept="true"/g)).toHaveLength(2);
+    expect(html.match(/>kept</g)).toHaveLength(2);
+    // Kept steps come first, the new ones after the heading.
+    const newAt = html.indexOf('New steps to approve');
+    expect(html.indexOf('docker 26')).toBeLessThan(newAt);
+    expect(html.indexOf('Fix /data ownership')).toBeGreaterThan(newAt);
+    // No Retry/Reopen while the revision waits for approval.
+    expect(html).not.toContain('Reopen…');
+    // A first plan has nothing kept.
+    const first = render('/nodes/provisions/01PROV', (c) => c.setQueryData(PROVISION_KEYS.detail('01PROV'), session()));
+    expect(first).not.toContain('New steps to approve');
+    expect(first).not.toContain('data-kept');
+    expect(keptSteps('awaiting_approval', s.plan!.steps)).toEqual(new Set(['s1', 's2']));
+    expect(keptSteps('executing', s.plan!.steps).size).toBe(0);
   });
 
   it('the owner can message the agent while the session is open; not once it ended or before it has an agent (VM-202)', () => {
