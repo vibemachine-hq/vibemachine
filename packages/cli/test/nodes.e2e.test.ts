@@ -459,4 +459,13 @@ describe('vibem device set --projects (task VM-39)', () => {
     expect((await vibem(['device', 'set', 'devbox', dev.id, '--projects', 'all,alpha'])).code).toBe(2);
     expect((await vibem(['device', 'set', 'devbox', dev.id])).code).toBe(2);
   });
+
+  it('cordon and uncordon (task VM-450): show says why it is cordoned', async () => {
+    m.db.repos.nodes.create({ name: 'cordon-me', arch: 'arm64' });
+    expect((await vibem(['node', 'cordon', 'cordon-me'])).out).toEqual(['cordon-me: cordoned (owner)']);
+    const show = await vibem(['node', 'show', 'cordon-me']);
+    expect(show.out).toContain('status: cordoned (owner)');
+    expect((await vibem(['node', 'uncordon', 'cordon-me'])).out).toEqual(['cordon-me: ready']);
+    expect((await vibem(['node', 'uncordon'])).code).toBe(2);
+  });
 });

@@ -290,7 +290,7 @@ export const nodeCommands: Command[] = [
       ctx.print(n, () =>
         detail([
           ['node', `${oneLine(n.name)} (${n.id})`],
-          ['status', n.status],
+          ['status', n.status === 'cordoned' && n.cordon_reason ? `cordoned (${n.cordon_reason})` : n.status],
           ['arch', n.arch],
           ['vibem version', n.vibem_version],
           // Auto-update (task VM-438): channel, the build it runs, the target and why.
@@ -342,6 +342,24 @@ export const nodeCommands: Command[] = [
           ],
         ]),
       );
+    },
+  },
+  {
+    path: ['node', 'cordon'],
+    summary: 'cordon a node: no new runs, active runs go on; stays until `vibem node uncordon` (task VM-450)',
+    args: [{ name: 'node', required: true }],
+    async run(ctx) {
+      const n = await ctx.call('cordonNode', { params: { id: ctx.arg('node') as string } });
+      ctx.print(n, () => [`${n.name}: ${n.status}${n.cordon_reason ? ` (${n.cordon_reason})` : ''}`]);
+    },
+  },
+  {
+    path: ['node', 'uncordon'],
+    summary: 'uncordon a node whatever cordoned it (owner, protocol mismatch, an update): it takes runs again',
+    args: [{ name: 'node', required: true }],
+    async run(ctx) {
+      const n = await ctx.call('uncordonNode', { params: { id: ctx.arg('node') as string } });
+      ctx.print(n, () => [`${n.name}: ${n.status}`]);
     },
   },
   {

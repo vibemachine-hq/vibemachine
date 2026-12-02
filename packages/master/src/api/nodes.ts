@@ -206,6 +206,13 @@ export function registerNodeRoutes(
   registerRoute(api, routes.patchNode, deps, ({ params, body, ifMatch, principal }) =>
     nodes.patch(params.id, body, ifMatch, actorOf(principal)),
   );
+  // Cordon / uncordon (task VM-450): the owner's cordon stays until lifted; uncordon lifts any.
+  registerRoute(api, routes.cordonNode, deps, ({ params, principal }) =>
+    withRuns(nodes.cordon(params.id, actorOf(principal))),
+  );
+  registerRoute(api, routes.uncordonNode, deps, ({ params, principal }) =>
+    withRuns(nodes.uncordon(params.id, actorOf(principal))),
+  );
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
   registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {
     const node = nodes.load(params.id);

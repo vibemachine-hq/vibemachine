@@ -37,6 +37,15 @@ export const NODE_STATUSES = ['ready', 'cordoned', 'draining', 'unreachable'] as
 export const NodeStatus = named('NodeStatus', z.enum(NODE_STATUSES));
 export type NodeStatus = z.infer<typeof NodeStatus>;
 
+/**
+ * Why a node is cordoned (task VM-450): `protocol_mismatch` = the master cordoned it on an incompatible hello and lifts
+ * it on the next compatible one; `owner` = `POST /nodes/:id/cordon` (only the owner lifts it); `drain` = drained;
+ * `auto_update` / `update_plan` = cordoned for an update and lifted by it. null when not cordoned.
+ */
+export const NODE_CORDON_REASONS = ['protocol_mismatch', 'owner', 'drain', 'auto_update', 'update_plan'] as const;
+export const NodeCordonReason = named('NodeCordonReason', z.enum(NODE_CORDON_REASONS));
+export type NodeCordonReason = z.infer<typeof NodeCordonReason>;
+
 export const NodeCapacity = named(
   'NodeCapacity',
   z.object({
@@ -435,6 +444,8 @@ export const Node = named(
     name: NonEmptyString,
     arch: z.string(),
     status: NodeStatus,
+    /** Why it is cordoned (task VM-450); null otherwise. Absent from older masters. */
+    cordon_reason: NodeCordonReason.nullable().optional(),
     labels: StringMap,
     /** `key=value:effect` strings. */
     taints: z.array(z.string()),

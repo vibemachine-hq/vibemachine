@@ -191,9 +191,28 @@ export function mb(v: number | null | undefined): string {
   return amount('memory', v);
 }
 
-/** POST /nodes/:id/{cordon,uncordon,drain} (API.md; not in the typed route manifest yet, so a plain fetch). */
-/** Cordon/drain exist in API.md but not on the master yet (task 96): offered only once the route manifest has them. */
+/** POST /nodes/:id/{cordon,uncordon,drain} (API.md): a plain fetch. */
+/** Cordon/uncordon (task VM-450) and drain (VM-5): each offered once the route manifest has it. */
 export const NODE_ACTIONS_OFFERED = Object.values(ROUTE_MANIFEST).some((r) => r.path === '/nodes/:id/cordon');
+export const NODE_DRAIN_OFFERED = Object.values(ROUTE_MANIFEST).some((r) => r.path === '/nodes/:id/drain');
+
+/** Why a node is cordoned, in words (task VM-450). */
+export function cordonReasonText(reason: Node['cordon_reason']): string | null {
+  switch (reason) {
+    case 'protocol_mismatch':
+      return 'Its protocol does not match this master: update the node — it is uncordoned once it reconnects with a compatible one.';
+    case 'owner':
+      return 'Cordoned by the owner: it stays cordoned until uncordoned.';
+    case 'drain':
+      return 'Cordoned after a drain: it stays cordoned until uncordoned.';
+    case 'auto_update':
+      return 'Cordoned for an automatic update: lifted when the node is back on the new build.';
+    case 'update_plan':
+      return 'Cordoned for an update plan: lifted when the plan ends.';
+    default:
+      return null;
+  }
+}
 
 export async function nodeAction(id: string, action: 'cordon' | 'uncordon' | 'drain'): Promise<unknown> {
   let res: Response;
@@ -634,6 +653,9 @@ function StateBanner({ node: n }: { node: Node }) {
               ? 'Cordoned — no new runs'
               : 'Draining — no new runs; active runs finish'}
         </p>
+        {state === 'cordoned' && cordonReasonText(n.cordon_reason) ? (
+          <p className="mt-0.5 text-[12px] text-tx2">{cordonReasonText(n.cordon_reason)}</p>
+        ) : null}
         <p className="mt-0.5 text-[12px] text-tx2">
           {red
             ? 'New runs go to other nodes; runs that were on it are marked lost after the grace period. Values below are the last known ones.'
@@ -870,13 +892,15 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
                   Cordon
                 </Button>
               )}
-              <Button
-                kind="danger"
-                disabled={action.isPending || n.status === 'draining'}
-                onClick={() => setConfirm(true)}
-              >
-                Drain
-              </Button>
+              {NODE_DRAIN_OFFERED ? (
+                <Button
+                  kind="danger"
+                  disabled={action.isPending || n.status === 'draining'}
+                  onClick={() => setConfirm(true)}
+                >
+                  Drain
+                </Button>
+              ) : null}
             </div>
           )}
         </div>

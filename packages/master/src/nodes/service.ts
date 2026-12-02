@@ -550,6 +550,33 @@ export class NodeService {
   }
 
   /**
+   * `POST /nodes/:id/cordon` (task VM-450): no new runs on the node, active ones go on. Cordoned by the owner (also
+   * over a cordon of another kind, which then no longer lifts by itself). Audited as `node.status` with the actor.
+   */
+  cordon(ref: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    if (node.status === 'cordoned' && node.cordon_reason === 'owner') return node;
+    const updated = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' }) ?? node;
+    this.publish('node.status', updated, `node ${node.name} cordoned by ${actor}`, actor);
+    return updated;
+  }
+
+  /**
+   * `POST /nodes/:id/uncordon` (task VM-450): back to `ready` whatever cordoned it (or ended a drain); the sweep marks it
+   * `unreachable` again when it sends no heartbeat. A node that is neither cordoned nor draining is returned as it is.
+   * An incompatible node is cordoned again on its next hello.
+   */
+  uncordon(ref: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    if (node.status !== 'cordoned' && node.status !== 'draining') return node;
+    const updated = this.repos.nodes.update(node.id, { status: 'ready' }) ?? node;
+    const was =
+      node.status === 'draining' ? 'draining' : `cordoned${node.cordon_reason ? `: ${node.cordon_reason}` : ''}`;
+    this.publish('node.status', updated, `node ${node.name} uncordoned by ${actor} (was ${was})`, actor);
+    return updated;
+  }
+
+  /**
    * Read-only host inspection through the node (task VM-136): one diagnostic command in a throwaway container on the
    * node's machine (host `/` read-only at `/host`, non-root, no capabilities, no network). For machines without a
    * provisioning probe (`DiagnosticsService.inspect`). 409 `node_unavailable` / `node_outdated` (protocol < 34) /
@@ -1996,7 +2023,13 @@ export class NodeService {
     if (conn.helloTimer) clearTimeout(conn.helloTimer);
     if (!isCompatibleProtocol(hello.proto)) {
       // SPEC §3.3: an incompatible node is cordoned; the UI offers "update node". N-1 stays connected (§17.27).
-      const updated = this.repos.nodes.update(nodeId, { status: 'cordoned', vibem_version: hello.vibem_version });
+      // An existing cordon of another kind (the owner's) keeps its reason: only that one lifts it (task VM-450).
+      const keep = node.status === 'cordoned' && node.cordon_reason && node.cordon_reason !== 'protocol_mismatch';
+      const updated = this.repos.nodes.update(nodeId, {
+        status: 'cordoned',
+        ...(keep ? {} : { cordon_reason: 'protocol_mismatch' as const }),
+        vibem_version: hello.vibem_version,
+      });
       if (updated && node.status !== 'cordoned') {
         this.publish(
           'node.status',
@@ -2022,8 +2055,17 @@ export class NodeService {
     // Nodes report Node's `os.arch()` (`x64`); the master keeps the Docker/release name (`amd64`, VM-198).
     if (normalArch(hello.arch) !== node.arch) patch.arch = normalArch(hello.arch);
     if (node.status === 'unreachable') patch.status = 'ready';
+    // The master's own protocol cordon lifts once the node speaks a compatible protocol (task VM-450); others stay.
+    const protocolFixed = node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch';
+    if (protocolFixed) patch.status = 'ready';
     const updated = Object.keys(patch).length > 0 ? (this.repos.nodes.update(nodeId, patch) ?? node) : node;
-    if (patch.status) this.publish('node.status', updated, `node ${node.name} is back`);
+    if (patch.status) {
+      this.publish(
+        'node.status',
+        updated,
+        protocolFixed ? `node ${node.name} is back: protocol ${hello.proto}` : `node ${node.name} is back`,
+      );
+    }
     if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs);
     // A (re)connecting node lost the connection its pending logins would report over; a restarted node also removed
     // their containers (task 285). Report them failed; a login that still completes reports ok afterwards.
@@ -2204,13 +2246,18 @@ export class NodeService {
     socket.send(JSON.stringify(msg));
   }
 
-  private publish(type: 'node.status', node: Node, summary: string): void {
+  private publish(type: 'node.status', node: Node, summary: string, actor = 'system'): void {
     this.opts.events?.publish({
       type,
-      actor: 'system',
+      actor,
       node_id: node.id,
       summary,
-      data: { node_id: node.id, name: node.name, status: node.status } as never,
+      data: {
+        node_id: node.id,
+        name: node.name,
+        status: node.status,
+        ...(node.cordon_reason ? { cordon_reason: node.cordon_reason } : {}),
+      } as never,
     });
   }
 }

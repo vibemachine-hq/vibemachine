@@ -285,6 +285,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getNodeDevices: { operationId: 'getNodeDevices', method: 'GET', path: '/nodes/:id/devices', body: false },
   patchNodeDevice: { operationId: 'patchNodeDevice', method: 'PATCH', path: '/nodes/:id/devices/:dev', body: true },
   patchNode: { operationId: 'patchNode', method: 'PATCH', path: '/nodes/:id', body: true },
+  cordonNode: { operationId: 'cordonNode', method: 'POST', path: '/nodes/:id/cordon', body: false },
+  uncordonNode: { operationId: 'uncordonNode', method: 'POST', path: '/nodes/:id/uncordon', body: false },
   addNodeMount: { operationId: 'addNodeMount', method: 'POST', path: '/nodes/:id/mounts', body: true },
   deleteNode: { operationId: 'deleteNode', method: 'DELETE', path: '/nodes/:id', body: false },
   removeNodeMount: { operationId: 'removeNodeMount', method: 'DELETE', path: '/nodes/:id/mounts/:mount', body: false },

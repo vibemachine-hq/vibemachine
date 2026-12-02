@@ -3219,6 +3219,26 @@ export const routes = defineRoutes({
     body: NodePatch,
     response: Node,
   },
+  cordonNode: {
+    method: 'POST',
+    path: '/nodes/:id/cordon',
+    summary:
+      'Cordon a node: it takes no new runs, active runs go on (task VM-450); only the owner or the global controller lifts it',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: Node,
+  },
+  uncordonNode: {
+    method: 'POST',
+    path: '/nodes/:id/uncordon',
+    summary:
+      'Uncordon a node, whatever cordoned it (owner, protocol mismatch, an update, a drain): it takes runs again (task VM-450)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: Node,
+  },
   addNodeMount: {
     method: 'POST',
     path: '/nodes/:id/mounts',

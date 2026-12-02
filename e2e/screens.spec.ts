@@ -3913,6 +3913,44 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+test('node detail: a cordoned node says why and Uncordon brings it back; no Drain yet (VM-450)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // The master's own protocol cordon (its longest reason text): the node's answer is stubbed with that reason.
+  await page.route(new RegExp(`/api/v1/nodes/${node.id}$`), async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({
+      response: res,
+      json: { ...(await res.json()), status: 'cordoned', cordon_reason: 'protocol_mismatch' },
+    });
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned — no new runs' })).toContainText(
+    'Its protocol does not match this master: update the node',
+  );
+  await expect(page.getByRole('button', { name: 'Drain' })).toHaveCount(0);
+  await check(page, w, info, 'node-cordoned-protocol');
+  await page.unroute(new RegExp(`/api/v1/nodes/${node.id}$`));
+  // The owner's cordon, for real: Cordon, then Uncordon.
+  await page.reload();
+  await settle(page);
+  await page.getByRole('button', { name: 'Cordon', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toContainText(
+    'Cordoned by the owner: it stays cordoned until uncordoned.',
+  );
+  await check(page, w, info, 'node-cordoned-owner');
+  await page.getByRole('button', { name: 'Uncordon' }).click();
+  await expect(page.getByRole('button', { name: 'Cordon', exact: true })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toHaveCount(0);
+  expect((await api<{ status: string }>(page, `/nodes/${node.id}`)).status).not.toBe('cordoned');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Remove node… — Wipe the machine, then what stays (VM-275)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');

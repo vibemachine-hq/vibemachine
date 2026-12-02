@@ -8,6 +8,8 @@ import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   NODES_KEYS,
   NODE_ACTIONS_OFFERED,
+  NODE_DRAIN_OFFERED,
+  cordonReasonText,
   NodesPage,
   amount,
   deviceIdentity,
@@ -234,10 +236,9 @@ describe('NodesPage (task 71)', () => {
       });
     const html = at('/nodes/01N1');
     // Cordon/drain buttons appear once the master has the routes; until then nothing (no developer hint, task 349).
-    if (NODE_ACTIONS_OFFERED) {
-      expect(html).toContain('Cordon');
-      expect(html).toContain('Drain');
-    }
+    if (NODE_ACTIONS_OFFERED) expect(html).toContain('Cordon');
+    // Drain only once the master has it (VM-5).
+    expect(html.includes('Drain')).toBe(NODE_DRAIN_OFFERED);
     expect(html).not.toContain('task 96');
     expect(html).not.toContain('Uncordon');
     // Tabs, deep-linkable; Overview is current at /nodes/:id.
@@ -329,8 +330,14 @@ describe('NodesPage (task 71)', () => {
     expect(deviceProjectsText({ all_projects: false, allowed_projects: ['P1', 'P2'] })).toBe('2 projects');
   });
 
-  it.runIf(NODE_ACTIONS_OFFERED)('a cordoned node offers Uncordon', () => {
-    const html = render('/nodes/01N1', (c) => c.setQueryData(NODES_KEYS.detail('01N1'), node({ status: 'cordoned' })));
+  it('a cordoned node offers Uncordon and says why it is cordoned (VM-450)', () => {
+    expect(NODE_ACTIONS_OFFERED).toBe(true);
+    const html = render('/nodes/01N1', (c) =>
+      c.setQueryData(NODES_KEYS.detail('01N1'), node({ status: 'cordoned', cordon_reason: 'protocol_mismatch' })),
+    );
     expect(html).toContain('Uncordon');
+    expect(html).toContain('Its protocol does not match this master');
+    expect(cordonReasonText('owner')).toBe('Cordoned by the owner: it stays cordoned until uncordoned.');
+    expect(cordonReasonText(null)).toBeNull();
   });
 });

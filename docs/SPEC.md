@@ -233,7 +233,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
   runs never work one task.
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
-  cordoned, UI offers "update node".
+  cordoned (`cordon_reason: protocol_mismatch`), UI offers "update node"; its next compatible hello uncordons it
+  (event "node <name> is back: protocol N", task VM-450).
 - **Join and channel details** (task 30): join tokens are single use (1 h default); joining with the name of an
   existing node re-registers that node (new node token, old ones revoked, settings kept). The node sends `hello`
   first (10 s), the master answers `welcome` with the heartbeat interval; heartbeats update `last_heartbeat` (stamped
@@ -513,9 +514,15 @@ transcript_ref, session_ref (provider session id, for resume), context_tokens / 
 ```
 
 ### 4.7 Node
-`id, name, arch, status (ready|cordoned|draining|unreachable), labels {}, taints [], capacity {max_runs,
+`id, name, arch, status (ready|cordoned|draining|unreachable), cordon_reason, labels {}, taints [], capacity {max_runs,
 min_free_ram_mb, max_temp_c}, allocatable {…} (§4.7.1), work_windows [], last_heartbeat (json), vibem_version, devices[],
 gpus[]`.
+*Cordon reasons (task VM-450):* `cordon_reason` says who cordoned a node and so who lifts it — `protocol_mismatch` (the
+master, on an incompatible hello; lifted by the next compatible hello), `owner` (`POST /nodes/:id/cordon`, `vibem node
+cordon`; survives reconnects and mismatches), `drain`, `auto_update` and `update_plan` (lifted by that update only);
+null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
+Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
+next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
 *Removal (tasks VM-274/VM-275):* the owner removes a node confirmed by its name (`DELETE /nodes/:id`, `vibem node rm`,
 "Remove node…"): token revoked, record deleted, channel closed; refused while it is online with active runs. By default
 the machine keeps its data and the node process. *Wipe the machine* (`?wipe=true`, protocol 33 `node.remove`): the
