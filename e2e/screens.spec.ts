@@ -4390,6 +4390,44 @@ test('node detail: Remove node… — confirmed by name, a refusal shows its rea
   await expect(dialog).toHaveCount(0);
 });
 
+test('node detail: a removed node is not asked for again (no 404 after Remove node, VM-281)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  // The seeded node stays: the removal is stubbed, and from then on the master would answer 404 for it.
+  let removed = false;
+  const after: string[] = [];
+  await page.route(new RegExp(`/api/v1/nodes/${node.id}(/[^?]*)?(\\?.*)?$`), async (r) => {
+    const method = r.request().method();
+    if (method === 'DELETE') {
+      removed = true;
+      return r.fulfill({ status: 200, json: { id: node.id, name: node.name, removed: true, wiped: false, notes: [] } });
+    }
+    if (!removed) return r.fallback();
+    after.push(`${method} ${new URL(r.request().url()).pathname}`);
+    return r.fulfill({ status: 404, json: { error: { code: 'not_found', message: `node ${node.id} not found` } } });
+  });
+  const notFound: string[] = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error' && m.text().includes('404')) notFound.push(m.text());
+  });
+  await page.goto(`${base()}/nodes/${node.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Remove node…' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Node name to confirm').fill(node.name);
+  await dialog.getByRole('button', { name: 'Remove node', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`${base()}/nodes/?$`));
+  await settle(page);
+  // The list refresh and the node.removed live event come and go: still nothing asked about the removed node.
+  await page.waitForTimeout(1500);
+  expect(after).toEqual([]);
+  expect(notFound).toEqual([]);
+  await check(page, w, info, 'node-removed-list');
+});
+
 /** The seeded node with a heartbeat of now and without the offline problem (it gets no real heartbeats). */
 const freshNode = (n: Record<string, unknown>): Record<string, unknown> => {
   const hb = n.last_heartbeat as Record<string, unknown> | null | undefined;

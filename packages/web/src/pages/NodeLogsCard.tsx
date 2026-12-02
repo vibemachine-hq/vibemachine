@@ -13,6 +13,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ago } from '../ui/format.js';
 import { Card, CardHeader, Note, toneVar } from '../ui/kit.js';
 import { Button, Segmented, Toggle } from './controls.js';
+import { nodeQueryEnabled } from './node-removal.js';
 
 /** Lines kept on the page while following (older ones scroll away). */
 const LIVE_KEEP = 2000;
@@ -52,6 +53,7 @@ export function NodeLogsCard({ node: n }: { node: Node }) {
       api.ops.getNodeLogs({ params: { id: n.id }, query: { tail: NODE_LOG_KEEP_LINES } as never }) as Promise<NodeLogs>,
     // New lines arrive with the node's heartbeats (10 s).
     refetchInterval: live ? false : 10_000,
+    enabled: nodeQueryEnabled(n.id),
   });
   const canLive = stored.data?.live === true;
   useEffect(() => {

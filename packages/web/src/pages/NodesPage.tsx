@@ -10,6 +10,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Device, Node, NodeGpuUsage } from '@vibem/shared';
+import { clearNodeRemoving, markNodeRemoving, nodeQueryEnabled } from './node-removal.js';
 import { MAX_SHARED_RUNS_LIMIT, reserveExplanation } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -257,6 +258,7 @@ function useNode(id: string) {
     placeholderData: () =>
       qc.getQueryData<Node[]>(NODES_KEYS.list)?.find((n) => n.id === id || n.name === id) as Node | undefined,
     refetchInterval: 15_000,
+    enabled: nodeQueryEnabled(id),
   });
 }
 
@@ -1068,21 +1070,37 @@ function RemoveNode({ node: n }: { node: Node }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [mode, setMode] = useState<'keep' | 'wipe'>('keep');
+  // The node's queries stay off once removal starts (task VM-281); this page going away clears that.
+  const { id: nodeId, name: nodeName } = n;
+  useEffect(() => () => clearNodeRemoving({ id: nodeId, name: nodeName }), [nodeId, nodeName]);
+  const leave = () => {
+    void navigate('/nodes');
+    qc.removeQueries({
+      predicate: (q) => q.queryKey[0] === 'nodes' && q.queryKey.some((k) => k === n.id || k === n.name),
+    });
+  };
   const remove = useMutation({
     mutationFn: () =>
       api.ops.deleteNode({ params: { id: n.id }, ...(mode === 'wipe' ? { query: { wipe: true } } : {}) }),
+    onMutate: async () => {
+      markNodeRemoving(n);
+      await qc.cancelQueries({
+        predicate: (q) => q.queryKey[0] === 'nodes' && q.queryKey.some((k) => k === n.id || k === n.name),
+      });
+    },
+    onError: () => clearNodeRemoving(n),
     onSuccess: (res) => {
-      void qc.invalidateQueries({ queryKey: ['nodes'] });
+      void qc.invalidateQueries({ queryKey: NODES_KEYS.list });
       // Notes (what stays on the machine) are shown first; otherwise straight back to the list.
       if (res.notes.length === 0) {
         setOpen(false);
-        void navigate('/nodes');
+        leave();
       }
     },
   });
   const close = () => {
     if (remove.data) {
-      void navigate('/nodes');
+      leave();
       return;
     }
     setOpen(false);
