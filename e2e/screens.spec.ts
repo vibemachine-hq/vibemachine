@@ -5082,3 +5082,148 @@ test('settings: full machine access — Danger zone card, confirm, project and n
   }
   expect(w.problems).toEqual([]);
 });
+
+test('board: tasks waiting for the owner sit below a "Waiting for you" divider in In progress, tinted, with what to do (VM-339)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
+  const shop = projects.items.find((p) => p.slug === 'shop')!;
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, `/projects/${shop.id}/tasks?limit=1`);
+  const t0 = seeded.items[0]!;
+  const id = (n: number) => `01JWAITOWNER000000000000${String(n).padStart(2, '0')}`;
+  const item = (n: number) => `01JWAITITEM0000000000000${String(n).padStart(2, '0')}`;
+  const task = (n: number, over: Record<string, unknown>) => ({
+    ...t0,
+    id: id(n),
+    key: `VM-${900 + n}`,
+    priority: 1,
+    labels: [],
+    depends_on: [],
+    owner_review: false,
+    attempts: 0,
+    waiting_on: null,
+    version: 1,
+    ...over,
+  });
+  const tasks = [
+    task(1, { status: 'in_progress', title: 'Board: drag cards between columns' }),
+    task(2, { status: 'blocked', title: 'Deploy to the dev instance (needs a token)' }),
+    task(3, {
+      status: 'waiting',
+      waiting_on: item(3),
+      priority: 0,
+      title: 'Host runtime: systemd units for runs',
+    }),
+    task(4, {
+      status: 'waiting',
+      waiting_on: item(4),
+      title: 'Імпорт показників лічильників — перевірка на телефоні власника',
+    }),
+    // Waiting on another project's request: today's look, not "Waiting for you".
+    task(5, { status: 'waiting', waiting_on: '01JWAITREQUEST00000000000001', title: 'Wait for the shared login task' }),
+    task(6, { status: 'ready', title: 'Something to do next' }),
+  ];
+  const now = Date.now();
+  const inboxItem = (n: number, hoursAgo: number, steps: string) => ({
+    id: item(n),
+    project_id: shop.id,
+    type: 'owner_task',
+    title: `Owner check needed: VM-${900 + n} …`,
+    context: `## Steps for the owner\n${steps}\n\nAnswer **Done** when it works, or **Failed** with what you saw.`,
+    status: 'open',
+    urgency: 'normal',
+    blocking: false,
+    options: [
+      { key: 'done', label: 'Done — it works' },
+      { key: 'failed', label: 'Failed' },
+    ],
+    default_option: null,
+    answer: null,
+    task_ids: [id(n)],
+    run_id: null,
+    created_by: 'run:01JRUN',
+    created_at: new Date(now - hoursAgo * 3_600_000).toISOString(),
+    updated_at: new Date(now - hoursAgo * 3_600_000).toISOString(),
+  });
+  const items = [
+    inboxItem(
+      3,
+      14,
+      '1. Run scripts/host-it.sh on the host (needs sudo -n; units vibem-run-it-*, stopped and reset afterwards) and paste the summary line',
+    ),
+    inboxItem(4, 50, '- Відкрийте дошку на телефоні й перевірте, що картки не перекриваються'),
+  ];
+  await page.route(`**/api/v1/projects/${shop.id}/tasks?*`, (r) =>
+    r.request().method() === 'GET' ? r.fulfill({ json: { items: tasks, next_cursor: null } }) : r.fallback(),
+  );
+  await page.route('**/api/v1/inbox?*', (r) => {
+    const url = new URL(r.request().url());
+    if (r.request().method() !== 'GET' || url.searchParams.get('project') !== shop.id) return r.fallback();
+    return r.fulfill({ json: { items, next_cursor: null } });
+  });
+  const phone = info.project.name === 'phone';
+  await page.goto(`${base()}/projects/shop/board`);
+  if (phone) await page.getByRole('tab', { name: /In progress/ }).click();
+  const col = page.locator('section[data-column="in_progress"]');
+  await expect(col.getByText('VM-901', { exact: true })).toBeVisible();
+  const waiting = col.getByRole('list', { name: 'Waiting for you' });
+  await expect(col.getByRole('separator').filter({ hasText: 'Waiting for you' })).toContainText('2');
+  // Below the working cards, P0 first; the request-waiting and blocked cards stay above with today's look.
+  await expect(waiting.locator('article')).toHaveCount(2);
+  expect(await waiting.locator('article').evaluateAll((a) => a.map((x) => x.getAttribute('aria-label')))).toEqual([
+    'VM-903 Host runtime: systemd units for runs',
+    'VM-904 Імпорт показників лічильників — перевірка на телефоні власника',
+  ]);
+  const working = col.locator('[data-drop-zone="in_progress"] article');
+  await expect(working).toHaveCount(3);
+  await expect(working.and(page.locator('[data-owner-wait]'))).toHaveCount(0);
+  const toBottom = async () => {
+    await col.locator('.overflow-y-auto').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await page.waitForTimeout(100);
+  };
+  const note = waiting.getByTestId('owner-wait-note').first();
+  await expect(note).toContainText('Owner check: Run scripts/host-it.sh on the host');
+  await expect(note).toContainText('waiting 14 h');
+  await expect(waiting.getByTestId('owner-wait-note').nth(1)).toContainText('waiting 2 d');
+  // At most two lines of note text (plus the age line).
+  const lines = await note
+    .locator('span.line-clamp-2')
+    .evaluate((el) => Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)));
+  expect(lines).toBeLessThanOrEqual(2);
+  await toBottom();
+  await waiting.screenshot({ path: join(SHOTS, info.project.name, 'board-waiting-for-you-cards.png') });
+  await check(page, w, info, 'board-waiting-for-you');
+  // The "Blocked / waiting" chip (`?stuck=1`; on phones behind the filter toggle) still narrows to blocked + waiting.
+  await page.goto(`${base()}/projects/shop/board?stuck=1`);
+  if (phone) await page.getByRole('tab', { name: /In progress/ }).click();
+  await expect(col.getByText('VM-902', { exact: true })).toBeVisible();
+  await expect(col.getByText('VM-901', { exact: true })).toHaveCount(0);
+  await expect(waiting.locator('article')).toHaveCount(2);
+  if (!phone) await expect(page.getByRole('button', { name: /Blocked \/ waiting/ })).toBeVisible();
+  // Dark theme: the tint stays readable.
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  if (phone) await page.getByRole('tab', { name: /In progress/ }).click();
+  await expect(waiting.locator('article')).toHaveCount(2);
+  await toBottom();
+  await waiting.screenshot({ path: join(SHOTS, info.project.name, 'board-waiting-for-you-cards-dark.png') });
+  await check(page, w, info, 'board-waiting-for-you-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+  // List view: the same note line.
+  await page.goto(`${base()}/projects/shop/board?view=list`);
+  await expect(page.getByTestId('owner-wait-note')).toHaveCount(2);
+  await check(page, w, info, 'board-waiting-for-you-list');
+  // Classic columns: the Waiting column's cards carry the note.
+  await page.evaluate(() => localStorage.setItem('vm-board', JSON.stringify({ columns: 'classic' })));
+  await page.goto(`${base()}/projects/shop/board`);
+  if (phone) await page.getByRole('tab', { name: /Waiting/ }).click();
+  await expect(page.locator('section[data-column="waiting"]').getByTestId('owner-wait-note')).toHaveCount(2);
+  await check(page, w, info, 'board-waiting-for-you-classic');
+  await page.evaluate(() => localStorage.removeItem('vm-board'));
+  // The note opens the inbox item.
+  await page.goto(`${base()}/projects/shop/board`);
+  if (phone) await page.getByRole('tab', { name: /In progress/ }).click();
+  await waiting.getByTestId('owner-wait-note').first().click();
+  await expect(page).toHaveURL(new RegExp(`/inbox\\?item=${item(3)}`));
+});

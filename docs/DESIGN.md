@@ -200,10 +200,18 @@ No emoji in UI.
   task 535 (supersedes the artboard's seven columns with horizontal scroll):
   - **Columns** (default set): **To do** = ready cards, then a "Not ready yet (backlog) ·N" divider (tooltip "Agents
     only take Ready tasks") with the backlog cards below it, dimmed until hovered · **In progress** (blocked/waiting
-    cards stay here with their badge; the "Blocked / waiting" chip narrows the board to them) · **Review** (verified
+    cards stay here with their badge; the "Blocked / waiting" chip narrows the board to them; cards **waiting for the
+    owner** — `waiting` on an open inbox item, e.g. a `wait-owner` "Owner check" — go below the working cards under a
+    yellow "Waiting for you ·N" divider, task VM-339) · **Review** (verified
     cards stay here with a green `verified` badge) · **Done** (latest 10 by done time, "Show all N" / "Show latest
     10"). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
     one column per status — backlog, ready, in progress, review, verified, done, blocked, waiting.
+  - **Waiting for you** (task VM-339): a card waiting for the owner has a yellow tint and left border (`--yellow`
+    at 10 % over the card, readable in both themes; not the backlog's dimming) and a note line under its meta: inbox
+    icon, the item's kind and first step ("Owner check: Run scripts/host-it.sh …", at most 2 lines, 1 in compact) and
+    the wait's age ("waiting 14 h"); the note links to the inbox item (`/inbox?item=<id>`, Done / Failed there). Cards
+    waiting on a cross-project request and blocked cards keep their look. Classic and List show the same tint and
+    note; phones the same order and note.
   - **Fit the screen**: columns share the width (`flex 1 1 200px`, min 200 px, wrap to a second row instead of
     scrolling sideways — no horizontal scroll at ≥ 1280 px with the four default columns); each column scrolls on its
     own (max height = viewport − header/toolbar) under a sticky 40 px header (colour dot, name, count, "N ready" on To

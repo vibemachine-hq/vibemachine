@@ -129,6 +129,8 @@ export interface Zone {
 export interface BoardColumn extends Zone {
   /** To do only: the backlog zone below the divider. */
   backlog?: Zone;
+  /** In progress (default set, task VM-339): tasks waiting for the owner go below a "Waiting for you" divider. */
+  ownerWaits?: boolean;
 }
 
 export const BACKLOG_ZONE: Zone = {
@@ -140,11 +142,17 @@ export const BACKLOG_ZONE: Zone = {
 
 /**
  * Default columns: blocked / waiting cards stay in In progress (badges; the "Blocked / waiting" chip narrows to them),
- * verified cards stay in Review (badge).
+ * those waiting for the owner below a divider (task VM-339); verified cards stay in Review (badge).
  */
 const SIMPLE_COLUMNS: readonly BoardColumn[] = [
   { id: 'todo', label: 'To do', statuses: ['ready'], target: 'ready', backlog: BACKLOG_ZONE },
-  { id: 'in_progress', label: 'In progress', statuses: ['in_progress', 'blocked', 'waiting'], target: 'in_progress' },
+  {
+    id: 'in_progress',
+    label: 'In progress',
+    statuses: ['in_progress', 'blocked', 'waiting'],
+    target: 'in_progress',
+    ownerWaits: true,
+  },
   { id: 'review', label: 'Review', statuses: ['review', 'verified'], target: 'review' },
   { id: 'done', label: 'Done', statuses: ['done'], target: 'done' },
 ];
@@ -182,6 +190,8 @@ export interface ColumnView {
   tasks: Task[];
   /** To do: backlog cards below the divider. */
   backlog: Task[];
+  /** In progress: cards waiting for the owner, below the "Waiting for you" divider (task VM-339). */
+  waiting: Task[];
   /** Every card of the column (both zones, including the ones Done hides). */
   count: number;
   /** Done cards beyond the limit. */
@@ -190,23 +200,33 @@ export interface ColumnView {
 
 const doneTime = (t: Task) => t.done_at ?? t.updated_at;
 
-/** Cards per column: priority then key; Done newest first, cut to `doneLimit` unless `showAllDone`. */
+/**
+ * Cards per column: priority then key; Done newest first, cut to `doneLimit` unless `showAllDone`. `ownerWait` tells
+ * which cards wait for the owner (task VM-339): a column with `ownerWaits` lists them apart, after its other cards.
+ */
 export function columnViews(
   tasks: readonly Task[],
   columns: readonly BoardColumn[],
-  { doneLimit = DONE_LIMIT, showAllDone = false }: { doneLimit?: number; showAllDone?: boolean } = {},
+  {
+    doneLimit = DONE_LIMIT,
+    showAllDone = false,
+    ownerWait,
+  }: { doneLimit?: number; showAllDone?: boolean; ownerWait?: (t: Task) => boolean } = {},
 ): ColumnView[] {
   return columns.map((column) => {
-    const main = tasks.filter((t) => column.statuses.includes(t.status));
+    const mine = tasks.filter((t) => column.statuses.includes(t.status));
+    const apart = column.ownerWaits && ownerWait ? ownerWait : () => false;
+    const main = mine.filter((t) => !apart(t));
+    const waiting = mine.filter(apart).sort(byPriority);
     const zone = column.backlog;
     const backlog = zone ? tasks.filter((t) => zone.statuses.includes(t.status)).sort(byPriority) : [];
     if (column.target === 'done') {
       main.sort((a, b) => doneTime(b).localeCompare(doneTime(a)) || keyNumber(b.key) - keyNumber(a.key));
       const shown = showAllDone ? main : main.slice(0, doneLimit);
-      return { column, tasks: shown, backlog, count: main.length, hidden: main.length - shown.length };
+      return { column, tasks: shown, backlog, waiting, count: main.length, hidden: main.length - shown.length };
     }
     main.sort(byPriority);
-    return { column, tasks: main, backlog, count: main.length + backlog.length, hidden: 0 };
+    return { column, tasks: main, backlog, waiting, count: main.length + backlog.length + waiting.length, hidden: 0 };
   });
 }
 
@@ -330,6 +350,65 @@ export function taskFlags(t: Task): Flag[] {
     flags.push({ label: 'owner review', tone: 'yellow' });
   }
   return flags;
+}
+
+// ── Waiting for the owner (task VM-339) ──────────────────────────────────────────────────────────────────────
+
+/** What a task waiting for the owner shows: its open inbox item, what to do, since when. */
+export interface OwnerWait {
+  item_id: string;
+  /** "Owner check: <first step>" — the item's kind and what the owner has to do. */
+  note: string;
+  /** The item's creation time (the wait's start). */
+  since: string;
+}
+
+const WAIT_KIND: Partial<Record<InboxItem['type'], string>> = { owner_task: 'Owner check' };
+
+/** The first line of the item's steps (headings and list markers dropped), else its title. */
+function firstStep(item: Pick<InboxItem, 'title' | 'context'>): string {
+  for (const raw of item.context.split('\n')) {
+    const line = raw
+      .trim()
+      .replace(/^(?:[-*+]|\d+[.)])\s+/, '')
+      .trim();
+    if (line && !line.startsWith('#')) return line;
+  }
+  return item.title.replace(/^Owner check needed:\s*/, '');
+}
+
+/** One-line note of an owner wait: kind and the first step. */
+export function ownerWaitNote(item: Pick<InboxItem, 'type' | 'title' | 'context'>): string {
+  const kind = WAIT_KIND[item.type] ?? item.type.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
+  return `${kind}: ${firstStep(item)}`;
+}
+
+/**
+ * Tasks that wait for the owner: `waiting` on an open inbox item (`vibem task wait-owner` sets `waiting_on` to its
+ * `owner_task` item). A task waiting on a cross-project request (`waiting_on` = a task) is not one.
+ */
+export function ownerWaits(
+  tasks: readonly Pick<Task, 'id' | 'status' | 'waiting_on'>[],
+  items: readonly Pick<InboxItem, 'id' | 'type' | 'title' | 'context' | 'status' | 'created_at'>[],
+): Map<string, OwnerWait> {
+  const open = new Map(items.filter((i) => i.status === 'open').map((i) => [i.id, i]));
+  const out = new Map<string, OwnerWait>();
+  for (const t of tasks) {
+    const item = t.status === 'waiting' && t.waiting_on ? open.get(t.waiting_on) : undefined;
+    if (item) out.set(t.id, { item_id: item.id, note: ownerWaitNote(item), since: item.created_at });
+  }
+  return out;
+}
+
+/** "waiting 14 h", "waiting 3 d", "waiting 5 min", "waiting since just now". */
+export function waitingAge(since: string, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - Date.parse(since)) / 1000));
+  if (s < 45) return 'waiting since just now';
+  const m = Math.round(s / 60);
+  if (m < 60) return `waiting ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 36) return `waiting ${h} h`;
+  return `waiting ${Math.round(h / 24)} d`;
 }
 
 /** Priority pill tone: P0 red, P1 orange, P2 tx2, P3 tx3. */

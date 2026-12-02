@@ -13,9 +13,12 @@ import {
   landingIndex,
   moveTargets,
   neighbourZone,
+  ownerWaitNote,
+  ownerWaits,
   parsePrefs,
   phoneColumn,
   toggleCollapsed,
+  waitingAge,
   zonesOf,
   clearedFilters,
   isFiltered,
@@ -465,6 +468,48 @@ describe('board columns (task 535)', () => {
     expect(done.count).toBe(3);
     expect(done.hidden).toBe(1);
     expect(columnViews(list, simple, { doneLimit: 2, showAllDone: true })[3]!.tasks).toHaveLength(3);
+  });
+
+  it('waiting for the owner (VM-339): open inbox item → below the divider in In progress, with note and age', () => {
+    const t = (n: number, over: Partial<Task>) => task({ id: `t${n}`, key: `SH-${n}`, ...over });
+    const list = [
+      t(1, { status: 'waiting', waiting_on: 'I1', priority: 2 }),
+      t(2, { status: 'in_progress', priority: 3 }),
+      t(3, { status: 'waiting', waiting_on: 'OTHER-TASK' }), // a cross-project request: not the owner
+      t(4, { status: 'blocked' }),
+      t(5, { status: 'waiting', waiting_on: 'I2', priority: 0 }),
+      t(6, { status: 'waiting', waiting_on: 'I3' }), // its item was answered
+    ];
+    const item = (id: string, over: object = {}) => ({
+      id,
+      type: 'owner_task' as const,
+      status: 'open' as const,
+      title: `Owner check needed: SH-x title`,
+      context: '## Steps for the owner\n1. Run scripts/host-it.sh on the host\n2. Look at the output',
+      created_at: '2026-12-01T10:00:00.000Z',
+      ...over,
+    });
+    const waits = ownerWaits(list, [item('I1'), item('I2', { context: '' }), item('I3', { status: 'answered' })]);
+    expect([...waits.keys()]).toEqual(['t1', 't5']);
+    expect(waits.get('t1')).toEqual({
+      item_id: 'I1',
+      note: 'Owner check: Run scripts/host-it.sh on the host',
+      since: '2026-12-01T10:00:00.000Z',
+    });
+    expect(waits.get('t5')!.note).toBe('Owner check: SH-x title');
+    const views = columnViews(list, simple, { ownerWait: (x) => waits.has(x.id) });
+    expect(views[1]!.tasks.map((x) => x.key)).toEqual(['SH-3', 'SH-4', 'SH-6', 'SH-2']);
+    expect(views[1]!.waiting.map((x) => x.key)).toEqual(['SH-5', 'SH-1']);
+    expect(views[1]!.count).toBe(6);
+    // Classic columns keep them in Waiting (the card shows the note); without the predicate nothing moves.
+    const classic = columnViews(list, boardColumns('classic', false), { ownerWait: (x) => waits.has(x.id) });
+    expect(classic.every((v) => v.waiting.length === 0)).toBe(true);
+    expect(columnViews(list, simple)[1]!.waiting).toEqual([]);
+    expect(ownerWaitNote({ type: 'question', title: 'Which?', context: '- pick one' })).toBe('Question: pick one');
+    expect(waitingAge('2026-12-01T10:00:00.000Z', Date.parse('2026-12-02T00:00:00.000Z'))).toBe('waiting 14 h');
+    expect(waitingAge('2026-12-01T10:00:00.000Z', Date.parse('2026-12-01T10:00:10.000Z'))).toBe(
+      'waiting since just now',
+    );
   });
 
   it('drops: across the divider backlog → ready reopens, ready → backlog unreadies (task 542); illegal moves refused', () => {

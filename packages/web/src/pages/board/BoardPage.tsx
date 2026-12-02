@@ -10,18 +10,20 @@
  * moves are refused before any request, with the reason shown.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MilestoneView, Project, Task, TaskAction, TaskStatus } from '@vibem/shared';
+import type { InboxItem, MilestoneView, Project, Task, TaskAction, TaskStatus } from '@vibem/shared';
 import {
   ChevronsLeft,
   ChevronsRight,
   Clock,
   EllipsisVertical,
+  Inbox,
   Paperclip,
   Plus,
   Search,
   SlidersHorizontal,
 } from 'lucide-react';
 import {
+  createContext,
   useContext,
   useEffect,
   useRef,
@@ -30,7 +32,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
 import { ago, plural } from '../../ui/format.js';
@@ -71,6 +73,7 @@ import {
   landingIndex,
   moveTask,
   neighbourZone,
+  ownerWaits,
   parseFilter,
   parsePrefs,
   phoneColumn,
@@ -83,12 +86,14 @@ import {
   taskFlags,
   toggleCollapsed,
   upsert,
+  waitingAge,
   zonesOf,
   type BoardFilter,
   type BoardPrefs,
   type ColumnSet,
   type ColumnView,
   type Density,
+  type OwnerWait,
   type Zone,
 } from './model.js';
 
@@ -109,6 +114,25 @@ export function useMilestones(projectId: string) {
       ).items,
     staleTime: 60_000,
   });
+}
+
+/** Task id → its wait for the owner (task VM-339): cards tinted, with the note line and the inbox item's link. */
+const OwnerWaits = createContext<ReadonlyMap<string, OwnerWait>>(new Map());
+
+/** The project's open inbox items (live events refresh `['inbox', …]`): which waiting tasks wait for the owner. */
+function useOwnerWaits(projectId: string, tasks: readonly Task[]): ReadonlyMap<string, OwnerWait> {
+  const waiting = tasks.some((t) => t.status === 'waiting' && t.waiting_on);
+  const q = useQuery({
+    queryKey: ['inbox', 'board-waits', projectId],
+    queryFn: async () =>
+      (
+        (await api.ops.listInbox({ query: { project: projectId, status: 'open', limit: 500 } as never })) as {
+          items: InboxItem[];
+        }
+      ).items,
+    enabled: waiting,
+  });
+  return ownerWaits(tasks, waiting ? (q.data ?? []) : []);
 }
 
 /** Move a task with an optimistic update of the board cache (rolled back on error). */
@@ -193,6 +217,7 @@ export function BoardPage({ project }: { project: Project }) {
     return () => clearTimeout(t);
   }, [refusal]);
   const attachmentCounts = useTaskAttachmentCounts(project.id);
+  const waits = useOwnerWaits(project.id, all);
   const drop = (task: Task, zone: Zone) => {
     const m = dropFor(task, zone);
     if (m === null) return;
@@ -207,113 +232,115 @@ export function BoardPage({ project }: { project: Project }) {
 
   return (
     <LaneContext.Provider value={laneIndex(openLanes)}>
-      <AttachmentCounts.Provider value={attachmentCounts}>
-        <div className="flex flex-col gap-3">
-          <LanesPanel
-            project={project}
-            lanes={openLanes}
-            maxLanes={maxLanes}
-            runs={runs.data ?? []}
-            tasks={all}
-            milestones={ms}
-          />
-          <Toolbar
-            view={view}
-            hasLanes={openLanes.length > 0}
-            filter={filter}
-            set={set}
-            clear={() => setParams(clearedFilters(params), { replace: true })}
-            milestones={ms}
-            labels={allLabels(all)}
-            count={shown.length}
-            total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
-            stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
-            prefs={prefs}
-            setPrefs={setPrefs}
-            onNew={() => setForm({ task: null })}
-          />
-          {refusal ? (
-            <p role="alert" className="text-[13px] text-red">
-              {refusal}
-            </p>
-          ) : move.error ? (
-            <p role="alert" className="text-[13px] text-red">
-              {errorMessage(move.error)}
-            </p>
-          ) : null}
-          {tasks.error ? (
-            <Note tone="red">{errorMessage(tasks.error)}</Note>
-          ) : tasks.isPending ? (
-            <Note>Loading tasks…</Note>
-          ) : all.length === 0 ? (
-            <EmptyState title="No tasks yet">
-              Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the
-              work.
-            </EmptyState>
-          ) : view === 'lanes' ? (
-            <>
-              <SwimlaneBoard
-                lanes={openLanes}
-                tasks={shown}
-                runs={runs.data ?? []}
-                onOpen={(t) => set('task', t.key)}
-              />
-              <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
-            </>
-          ) : view === 'kanban' ? (
-            <Kanban
-              tasks={shown}
+      <OwnerWaits.Provider value={waits}>
+        <AttachmentCounts.Provider value={attachmentCounts}>
+          <div className="flex flex-col gap-3">
+            <LanesPanel
+              project={project}
+              lanes={openLanes}
+              maxLanes={maxLanes}
+              runs={runs.data ?? []}
+              tasks={all}
+              milestones={ms}
+            />
+            <Toolbar
+              view={view}
+              hasLanes={openLanes.length > 0}
               filter={filter}
+              set={set}
+              clear={() => setParams(clearedFilters(params), { replace: true })}
+              milestones={ms}
+              labels={allLabels(all)}
+              count={shown.length}
+              total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+              stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
               prefs={prefs}
               setPrefs={setPrefs}
-              msKey={msKey}
-              projectName={projectName}
-              onOpen={(t) => set('task', t.key)}
-              onDrop={drop}
+              onNew={() => setForm({ task: null })}
             />
-          ) : shown.length === 0 ? (
-            <EmptyState title="No task matches">Try other filters.</EmptyState>
-          ) : (
-            <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
-          )}
-          {openKey ? (
-            <TaskDrawer
-              project={project}
-              taskRef={openKey}
-              listed={open}
-              all={all}
-              milestones={ms}
-              onClose={() => set('task', null)}
-              onOpen={(key) => set('task', key)}
-              onEdit={(t) => setForm({ task: t })}
-            />
-          ) : null}
-          {form ? (
-            <TaskFormDialog
-              project={project}
-              task={form.task}
-              all={all}
-              milestones={ms}
-              onClose={() => setForm(null)}
-              onSaved={(t) => {
-                setForm(null);
-                set('task', t.key);
-              }}
-            />
-          ) : null}
-          {pending ? (
-            <NotePrompt
-              task={pending.task}
-              action={pending.action}
-              onCancel={() => setPending(null)}
-              onConfirm={(note) => {
-                move.mutate({ task: pending.task, to: pending.to, note });
-                setPending(null);
-              }}
-            />
-          ) : null}
-        </div>
-      </AttachmentCounts.Provider>
+            {refusal ? (
+              <p role="alert" className="text-[13px] text-red">
+                {refusal}
+              </p>
+            ) : move.error ? (
+              <p role="alert" className="text-[13px] text-red">
+                {errorMessage(move.error)}
+              </p>
+            ) : null}
+            {tasks.error ? (
+              <Note tone="red">{errorMessage(tasks.error)}</Note>
+            ) : tasks.isPending ? (
+              <Note>Loading tasks…</Note>
+            ) : all.length === 0 ? (
+              <EmptyState title="No tasks yet">
+                Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the
+                work.
+              </EmptyState>
+            ) : view === 'lanes' ? (
+              <>
+                <SwimlaneBoard
+                  lanes={openLanes}
+                  tasks={shown}
+                  runs={runs.data ?? []}
+                  onOpen={(t) => set('task', t.key)}
+                />
+                <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+              </>
+            ) : view === 'kanban' ? (
+              <Kanban
+                tasks={shown}
+                filter={filter}
+                prefs={prefs}
+                setPrefs={setPrefs}
+                msKey={msKey}
+                projectName={projectName}
+                onOpen={(t) => set('task', t.key)}
+                onDrop={drop}
+              />
+            ) : shown.length === 0 ? (
+              <EmptyState title="No task matches">Try other filters.</EmptyState>
+            ) : (
+              <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
+            )}
+            {openKey ? (
+              <TaskDrawer
+                project={project}
+                taskRef={openKey}
+                listed={open}
+                all={all}
+                milestones={ms}
+                onClose={() => set('task', null)}
+                onOpen={(key) => set('task', key)}
+                onEdit={(t) => setForm({ task: t })}
+              />
+            ) : null}
+            {form ? (
+              <TaskFormDialog
+                project={project}
+                task={form.task}
+                all={all}
+                milestones={ms}
+                onClose={() => setForm(null)}
+                onSaved={(t) => {
+                  setForm(null);
+                  set('task', t.key);
+                }}
+              />
+            ) : null}
+            {pending ? (
+              <NotePrompt
+                task={pending.task}
+                action={pending.action}
+                onCancel={() => setPending(null)}
+                onConfirm={(note) => {
+                  move.mutate({ task: pending.task, to: pending.to, note });
+                  setPending(null);
+                }}
+              />
+            ) : null}
+          </div>
+        </AttachmentCounts.Provider>
+      </OwnerWaits.Provider>
     </LaneContext.Provider>
   );
 }
@@ -580,7 +607,8 @@ function Kanban({
   const isPhone = useMediaQuery(PHONE_QUERY);
   const columns = boardColumns(prefs.columns, filter.showCancelled);
   const [showAllDone, setShowAllDone] = useState(false);
-  const views = columnViews(tasks, columns, { showAllDone });
+  const waits = useContext(OwnerWaits);
+  const views = columnViews(tasks, columns, { showAllDone, ownerWait: (t) => waits.has(t.id) });
   const [chosen, setChosen] = useState<string | null>(null);
   const active = phoneColumn(views, chosen);
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
@@ -812,6 +840,27 @@ function Column({
           empty={column.backlog ? 'Nothing ready' : 'Empty'}
           renderCard={(t) => renderCard(t, false)}
         />
+        {view.waiting.length ? (
+          <>
+            <div
+              role="separator"
+              title="Tasks waiting for your check or answer: open a card's inbox item"
+              className="mt-1 flex shrink-0 items-center gap-2 text-[11px] font-semibold tracking-wide text-yellow uppercase"
+            >
+              <span className="h-px flex-1 bg-yellow/40" />
+              <span className="shrink-0">Waiting for you</span>
+              <span className="font-mono font-normal">{view.waiting.length}</span>
+              <span className="h-px flex-1 bg-yellow/40" />
+            </div>
+            <ul aria-label="Waiting for you" className="flex shrink-0 flex-col gap-2 p-0.5">
+              {view.waiting.map((t) => (
+                <li key={t.id} className="list-none">
+                  {renderCard(t, false)}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
         {column.backlog ? (
           <>
             <div
@@ -951,6 +1000,7 @@ export function TaskCard({
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
   const lane = useContext(LaneContext).get(task.id);
   const files = useContext(AttachmentCounts).get(task.id) ?? 0;
+  const wait = useContext(OwnerWaits).get(task.id);
   const compact = density === 'compact';
   const interactive = Boolean(dragProps);
   return (
@@ -975,7 +1025,10 @@ export function TaskCard({
         }
       }}
       onPointerDown={dragProps?.onPointerDown}
-      className={`group relative cursor-pointer rounded-md border border-bd bg-s1 text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
+      data-owner-wait={wait ? '' : undefined}
+      className={`group relative cursor-pointer rounded-md border text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
+        wait ? 'border-yellow/50 border-l-[3px] border-l-yellow bg-yellow/10' : 'border-bd bg-s1'
+      } ${
         compact ? 'px-2 py-1.5' : 'px-3 py-2'
       } ${dragging ? 'opacity-40' : dim ? 'opacity-60 hover:opacity-100 focus-visible:opacity-100' : ''}`}
     >
@@ -1031,7 +1084,28 @@ export function TaskCard({
           ))}
         </div>
       ) : null}
+      {wait ? <OwnerWaitNote wait={wait} compact={compact} /> : null}
     </article>
+  );
+}
+
+/** What the owner has to do for a waiting card (task VM-339): the item's kind and first step, the wait's age, a link. */
+function OwnerWaitNote({ wait, compact = false }: { wait: OwnerWait; compact?: boolean }) {
+  return (
+    <Link
+      to={`/inbox?item=${wait.item_id}`}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      title={`${wait.note} — open the inbox item`}
+      data-testid="owner-wait-note"
+      className={`flex min-w-0 items-start gap-1.5 rounded text-[12px] leading-4 text-tx2 hover:text-tx hover:underline ${compact ? 'mt-1' : 'mt-1.5'}`}
+    >
+      <Inbox size={12} aria-hidden="true" className="mt-0.5 shrink-0 text-yellow" />
+      <span className="min-w-0 flex-1">
+        <span className={`break-words ${compact ? 'line-clamp-1' : 'line-clamp-2'}`}>{wait.note}</span>
+        <span className="font-mono text-[11px] text-tx3">{waitingAge(wait.since)}</span>
+      </span>
+    </Link>
   );
 }
 
@@ -1140,6 +1214,7 @@ function TaskList({
 }) {
   const grid = 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_56px_minmax(0,140px)_80px] items-center gap-3';
   const laneOf = useContext(LaneContext);
+  const waits = useContext(OwnerWaits);
   return (
     <Card>
       <div
@@ -1157,8 +1232,9 @@ function TaskList({
         {[...tasks].sort(byStatus).map((t) => {
           const flags = taskFlags(t).filter((f) => f.label !== t.status);
           const lane = laneOf.get(t.id);
+          const wait = waits.get(t.id);
           return (
-            <li key={t.id}>
+            <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
               <button
                 type="button"
                 onClick={() => onOpen(t)}
@@ -1196,6 +1272,11 @@ function TaskList({
                   {ago(t.updated_at)}
                 </span>
               </button>
+              {wait ? (
+                <div className="px-4 pb-2.5 -mt-1">
+                  <OwnerWaitNote wait={wait} />
+                </div>
+              ) : null}
             </li>
           );
         })}
