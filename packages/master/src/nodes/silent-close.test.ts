@@ -55,7 +55,7 @@ beforeEach(() => {
   svc.runReports = {
     status: () => undefined,
     exit: () => undefined,
-    unreachable: (node, minutes) => void lost.push([node.name, minutes]),
+    unreachable: (node: { name: string }, minutes: number) => void lost.push([node.name, minutes]),
   } as never;
 });
 afterEach(() => {
