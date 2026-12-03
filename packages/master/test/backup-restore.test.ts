@@ -164,7 +164,7 @@ describe('backup and restore (task VM-6)', () => {
     expect(await runAdmin(['backup'], made.io), made.err.join('\n')).toBe(0);
     const path = made.out[0]!;
     expect(existsSync(join(path, 'manifest.json'))).toBe(true);
-    const refused = io({ VIBEM_DATA_DIR: dataA, VIBEM_LOG_LEVEL: 'silent' });
+    const refused = io({ VIBEM_DATA_DIR: dataA, VIBEM_LOG_LEVEL: 'silent', VIBEM_MASTER_LOCK_WAIT_MS: '0' });
     expect(await runAdmin(['restore', path, '--force'], refused.io)).toBe(1);
     expect(refused.err.join('\n')).toMatch(/another master is using this data/);
     expect(a.master.db.repos.projects.list()).toEqual([]);

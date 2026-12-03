@@ -94,7 +94,7 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'retention',
     title: 'History and cleanup',
-    description: 'How long history, deleted projects and idle workshops are kept.',
+    description: 'How long history, deleted projects and idle workshops are kept, and how the master is backed up.',
   },
   {
     id: 'advanced',

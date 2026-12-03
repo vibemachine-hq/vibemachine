@@ -55,6 +55,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `VIBEM_IT_DOCKER=1` also enables `packages/master/test/bootstrap.it.test.ts` (the script in a plain container).
 - ntfy channel (task 289): `scripts/ntfy-it.sh` starts a throwaway `vibem-test-ntfy` (64 MB, port 3116), runs
   `packages/master/test/ntfy.it.test.ts` against it and removes it.
+- Backups (task VM-6): `scripts/backup-it.sh` starts a master from `vibemachine:dev` with this tree's build copied in
+  (`vibem-test-backup-a`, 384 MB, port 3113 on the host), takes a backup through the API, restores it with
+  `vibem-master restore` into a fresh container (`…-b`) and checks project, task, secret, token and built-in git refs;
+  runs inside runs too (network of its own, containers by name). `VIBEM_IT_BACKUP_NO_BUILD=1` skips `pnpm build`.
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
   tree's build copied in (no image build, no bind mounts), joins them with the CA pin and removes everything on exit;

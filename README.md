@@ -52,6 +52,21 @@ own should build it from the commit it deploys and pass it to the master, as `sc
 (`vibemachine-run:<instance>-<sha>`, retagged instead of rebuilt when its inputs did not change), so changes to the run
 image reach runs and two instances on one host never share one.
 
+## Backups
+
+The master backs itself up every 24 h into `/data/backups` and keeps the newest 7 (Settings › History and cleanup:
+`backups.interval_hours`, `backups.keep`, `backups.path` — mount another disk there for a copy off the data volume).
+`vibem backup --wait` takes one now, `vibem backup ls` lists them. A backup holds the database, the vault key (unless
+you supply it as `VIBEM_MASTER_KEY_FILE` — then keep that file yourself), the internal CA, the built-in git repos,
+artifacts and transcripts. To restore, stop the master and run the restore with the image's admin command:
+
+```sh
+docker compose --profile master stop master
+docker compose --profile master run --rm --no-deps master \
+  vibem-master restore /data/backups/vibem-backup-<time> --force   # --force: move the current state aside
+docker compose --profile master start master
+```
+
 ## Documentation
 
 - [`docs/SPEC.md`](docs/SPEC.md) — specification: concepts, architecture, data model, runs, scheduler, security, UI

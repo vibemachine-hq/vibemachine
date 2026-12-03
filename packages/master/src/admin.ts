@@ -133,7 +133,10 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
       }
       const env = loadEnv(io.env);
       if (env.dbPath === ':memory:') throw new Error('VIBEM_DB_PATH is :memory:; there is nothing to restore into');
-      // The master must be stopped: take its locks (no waiting) for the whole restore.
+      // The master must be stopped: take its locks for the whole restore. A lock left by a master that died in
+      // another container goes stale after 30 s, so this waits like a starting master (VIBEM_MASTER_LOCK_WAIT_MS).
+      const wait = Number(io.env.VIBEM_MASTER_LOCK_WAIT_MS);
+      const waitMs = io.env.VIBEM_MASTER_LOCK_WAIT_MS && Number.isFinite(wait) && wait >= 0 ? wait : undefined;
       mkdirSync(env.dataDir, { recursive: true, mode: 0o700 });
       mkdirSync(dirname(env.dbPath), { recursive: true, mode: 0o700 });
       const locks: MasterLock[] = [];
@@ -142,7 +145,7 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
           join(env.dataDir, 'master.lock'),
           join(realpathSync(dirname(env.dbPath)), `${basename(env.dbPath)}.lock`),
         ]) {
-          const lock = new MasterLock({ file, waitMs: 0 });
+          const lock = new MasterLock({ file, ...(waitMs !== undefined ? { waitMs } : {}) });
           await lock.acquire();
           locks.push(lock);
         }
