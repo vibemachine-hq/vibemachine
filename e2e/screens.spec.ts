@@ -333,6 +333,13 @@ test('background tasks and wake-ups: waiting run page and runs list, status bar 
   const chip = page.locator('[data-testid="waiting-chip"]:visible').first();
   await expect(chip).toBeVisible();
   await expect(chip).toHaveAttribute('aria-label', /wakes at .* — check the gate/);
+  // Every column fits the card at 1280 px with the sidebar open: no horizontal scroll, Cost visible (VM-330).
+  if (info.project.name === 'desktop') {
+    const scroller = page.getByRole('columnheader', { name: 'Cost' }).locator('xpath=ancestor::div[1]');
+    const { scroll, client } = await scroller.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+    expect(scroll, `runs table ${scroll}px in a ${client}px card`).toBeLessThanOrEqual(client);
+    await expect(page.getByRole('columnheader', { name: 'Cost' })).toBeInViewport({ ratio: 1 });
+  }
   await check(page, w, info, 'runs-waiting');
 
   // Global controller: the status bar's chip and Background (1) list; the completion and wake-up in the transcript.
