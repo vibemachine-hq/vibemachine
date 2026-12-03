@@ -31,6 +31,8 @@ import {
   validateWindow,
   nodeTab,
   nodeTiles,
+  nodeRunCounts,
+  nodeRunsText,
 } from './NodesPage.js';
 
 const NOW = Date.now();
@@ -323,6 +325,20 @@ describe('NodesPage (task 71)', () => {
     expect(nodeTiles(n, null)[0]).toMatchObject({ value: '–', sub: 'no self-test yet' });
     const stale = { ...n, last_heartbeat: { ...n.last_heartbeat, at: new Date(Date.now() - 600_000).toISOString() } };
     expect(nodeTiles(stale as typeof n, [])[0]).toMatchObject({ value: 'offline', tone: 'red' });
+    // Sessions do not take a run slot (VM-490): 1 work run + 3 sessions on a node with max_runs 2.
+    const mixed = { ...n, runs_resources: { ...n.runs_resources!, active_runs: 4, work_runs: 1 } };
+    expect(nodeRunCounts(mixed)).toEqual({ work: 1, sessions: 3 });
+    expect(nodeRunsText(mixed)).toBe('1 · 3 sessions');
+    expect(nodeRunsText(mixed, true)).toBe('1 run · 3 sessions');
+    expect(nodeTiles(mixed, [])[2]).toMatchObject({ value: '1 / 2', sub: '1 active run · 3 sessions', tone: null });
+    const full = { ...mixed, runs_resources: { ...mixed.runs_resources, work_runs: 2 } };
+    expect(nodeTiles(full, [])[2]).toMatchObject({
+      value: '2 / 2',
+      sub: 'full: the next run goes elsewhere · 2 sessions',
+    });
+    // An older master without work_runs: every run counts.
+    const old = { ...n, runs_resources: { ...n.runs_resources!, active_runs: 3, work_runs: undefined } };
+    expect(nodeRunCounts(old)).toEqual({ work: 3, sessions: 0 });
   });
 
   it('an unreachable node shows the banner on every tab', () => {

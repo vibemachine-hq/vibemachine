@@ -7,6 +7,9 @@
  */
 import { nodeSetting, RUN_REQUEST_FALLBACK, type Config, type Node, type Run, type RunResources } from '@vibem/shared';
 
+/** Runs that count toward a node's `capacity.max_runs` (as placement counts them); the rest are sessions. */
+const WORK_MODES: ReadonlySet<string> = new Set(['dev', 'test', 'merge']);
+
 const KEYS = ['cpus', 'memory_mb', 'pids', 'disk_gb'] as const;
 type Key = (typeof KEYS)[number];
 const MAX_KEYS = ['cpus', 'memory_mb', 'disk_gb'] as const;
@@ -199,12 +202,13 @@ export function noNodeFits(
  */
 export function nodeRunResources(
   node: Pick<Node, 'last_heartbeat'>,
-  active: readonly Pick<Run, 'id' | 'project_id' | 'status' | 'resources'>[],
+  active: readonly Pick<Run, 'id' | 'project_id' | 'status' | 'resources' | 'mode'>[],
 ): NonNullable<Node['runs_resources']> {
   const stats = node.last_heartbeat?.run_stats ?? {};
   const disk = node.last_heartbeat?.run_disk_mb ?? {};
   return {
     active_runs: active.length,
+    work_runs: active.filter((r) => WORK_MODES.has(r.mode)).length,
     requested: requestedBy(active),
     runs: active.map((r) => {
       const s = stats[r.id];
@@ -213,6 +217,7 @@ export function nodeRunResources(
         run_id: r.id,
         project_id: r.project_id,
         status: r.status,
+        mode: r.mode,
         requests: r.resources?.requests ?? null,
         limits: r.resources?.limits ?? null,
         usage:

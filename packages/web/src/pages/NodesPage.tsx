@@ -386,6 +386,22 @@ function activeRuns(n: Node): number {
   return n.runs_resources?.active_runs ?? n.last_heartbeat?.running_runs?.length ?? 0;
 }
 
+/**
+ * Work runs against `capacity.max_runs` and the sessions beside them (task VM-490: controller and chat sessions do not
+ * take a run slot). An older master without `work_runs` counts every run as work.
+ */
+export function nodeRunCounts(n: Pick<Node, 'runs_resources' | 'last_heartbeat'>): { work: number; sessions: number } {
+  const total = n.runs_resources?.active_runs ?? n.last_heartbeat?.running_runs?.length ?? 0;
+  const work = n.runs_resources?.work_runs ?? total;
+  return { work, sessions: Math.max(0, total - work) };
+}
+
+/** `3` or `3 runs`, plus `· 1 session` when sessions run beside them. */
+export function nodeRunsText(n: Pick<Node, 'runs_resources' | 'last_heartbeat'>, unit = false): string {
+  const { work, sessions } = nodeRunCounts(n);
+  return `${unit ? plural(work, 'run') : work}${sessions ? ` · ${plural(sessions, 'session')}` : ''}`;
+}
+
 function MiniMeter({ pct, value, tone }: { pct: number | null; value: string; tone: 'blue' | 'teal' }) {
   const p = pct === null ? 0 : Math.max(0, Math.min(100, pct));
   return (
@@ -472,7 +488,7 @@ function NodeRow({ node: n }: { node: Node }) {
       <td className={`px-2 py-2.5 ${dim}`} title={dimTitle}>
         <Temp node={n} />
       </td>
-      <td className="px-2 py-2.5 text-right font-mono">{activeRuns(n)}</td>
+      <td className="px-2 py-2.5 text-right font-mono whitespace-nowrap">{nodeRunsText(n)}</td>
       <td className="max-w-[320px] px-2 py-2.5">
         <Tags node={n} />
       </td>
@@ -494,7 +510,7 @@ function NodeCard({ node: n }: { node: Node }) {
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
           <UpdatePill node={n} />
-          <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{activeRuns(n)} runs</span>
+          <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{nodeRunsText(n, true)}</span>
         </div>
         <MainProblem node={n} className="-mt-1 mb-2" />
         <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
@@ -793,7 +809,7 @@ export function nodeTiles(
   const offline = nodeState(n) === 'unreachable';
   const cores = hb?.cpus ?? n.effective_resources.totals.cpus;
   const load = hb?.load?.[0];
-  const runs = n.runs_resources?.runs.length ?? 0;
+  const { work: runs, sessions } = nodeRunCounts(n);
   const u = hb?.system?.updates;
   return [
     {
@@ -822,7 +838,9 @@ export function nodeTiles(
     {
       label: 'Runs',
       value: `${runs} / ${n.capacity.max_runs}`,
-      sub: runs >= n.capacity.max_runs ? 'full: the next run goes elsewhere' : `${plural(runs, 'active run')}`,
+      sub: `${runs >= n.capacity.max_runs ? 'full: the next run goes elsewhere' : plural(runs, 'active run')}${
+        sessions ? ` · ${plural(sessions, 'session')}` : ''
+      }`,
       tone: runs >= n.capacity.max_runs ? 'yellow' : null,
     },
     {
