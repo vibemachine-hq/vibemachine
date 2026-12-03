@@ -455,6 +455,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   without counting an attempt. When its last live subtask settles, the master moves it (actor `system`, same
   transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
   a test run then verifies it; grandparents follow. A parent whose subtasks are all cancelled stays as it is.
+  A parent in `review` or `verified` that gets an open subtask — one created or moved under it, or one reopened
+  (e.g. a rejected subtask with `complete_parent_on: review`) — goes back to `ready` (actor `system`, event action
+  `reopen_parent`, no attempt; its approval item is resolved; task VM-247), and returns through the rule above.
   Splitting a task therefore needs no `depends_on` from the parent to its subtasks.
 - **Browser check of UI tasks** (task VM-161): while the project's `prompt_builder.test.browser_checks` is `always`
   (default), a test run's `verify` of a UI task needs at least one `screenshot` artifact of that run linked to the
@@ -543,7 +546,8 @@ thread (messages), created_by, created_at
   review), or that two test runs held or acted on and ended without verifying or rejecting it, raises one `health`
   item "Stuck in review: <key> <title>" (low urgency, linked to the task) with the reason, the test runs and its last
   handoff. One item per review episode (`dedup_key` `review-stuck:<task>:<seq>`), so restarts never duplicate it; it
-  resolves when the task leaves review.
+  resolves when the task leaves review. Parents with open subtasks are never stuck (they complete on their own): they
+  are skipped and an earlier item of theirs is resolved (task VM-247).
 - **Non-blocking questions**: the agent records its default as an assumption and continues; the answer later either
   confirms it (auto-resolve) or creates a follow-up task.
 - **Agent decisions** (task VM-97): every `vibem assume <KEY> "<text>"` (CLI, MCP, `POST /tasks/:id/assumptions`)

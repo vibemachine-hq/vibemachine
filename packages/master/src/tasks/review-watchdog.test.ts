@@ -134,4 +134,31 @@ describe('ReviewWatchdog (task VM-138)', () => {
     now += 101 * H;
     expect(watchdog().sweep().raised).toHaveLength(1);
   });
+
+  it('skips a parent with open subtasks and resolves its earlier item (task VM-247)', () => {
+    const parent = toReview('parent');
+    const child = db.repos.tasks.create({ project_id: projectId, title: 'part', parent_id: parent.id } as never);
+    now += 7 * H;
+    expect(watchdog().sweep().raised).toEqual([]);
+    // A subtask in review keeps it open by default; with complete_parent_on: review it counts as settled.
+    db.repos.tasks.update(child.id, { status: 'review' });
+    expect(
+      watchdog()
+        .sweep()
+        .raised.map((i) => i.title),
+    ).toEqual([expect.stringContaining('part')]);
+    db.repos.projects.update(projectId, { config_overrides: { review: { complete_parent_on: 'review' } } } as never);
+    expect(
+      watchdog()
+        .sweep()
+        .raised.map((i) => i.title),
+    ).toEqual([expect.stringContaining('parent')]);
+    // An item raised before the parent got an open subtask is resolved (the child's own item: it left review).
+    db.repos.tasks.update(child.id, { status: 'ready' });
+    const { resolved, raised } = watchdog().sweep();
+    expect(raised).toEqual([]);
+    const parentItem = resolved.find((i) => i.title.endsWith('parent'));
+    expect(parentItem?.context).toMatch(/waits for its open subtasks/);
+    expect(resolved.find((i) => i.title.endsWith('part'))?.context).toMatch(/is ready now/);
+  });
 });

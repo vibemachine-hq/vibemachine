@@ -590,6 +590,8 @@ export class TaskService {
       });
     });
     this.publish('task.created', task, who, `${task.key} created: ${task.title}`);
+    // A subtask of a parent in review takes the parent out of review (task VM-247).
+    if (task.parent_id) this.reopenParent(task.parent_id, task);
     // A design filed for a task (VM-523): the asking task waits for it, so its implementation follows the design.
     if (task.type === 'design' && task.for_task_id) this.waitForDesign(task, who);
     return task;
@@ -790,6 +792,8 @@ export class TaskService {
         this.opts.milestoneTouched?.(task.milestone_id, who.actor);
       }
     }
+    // Moved under a parent in review: the parent leaves review (task VM-247).
+    if (updated.parent_id && updated.parent_id !== task.parent_id) this.reopenParent(updated.parent_id, updated);
     return statusSet ? this.setStatus(updated, patch.status!, patch.reason!.trim(), who) : updated;
   }
 
@@ -1038,12 +1042,45 @@ export class TaskService {
    */
   private settleParent(parentId: string, child: Task): void {
     const parent = this.repos.tasks.get(parentId);
-    if (!parent || ['done', 'cancelled', 'review', 'verified'].includes(parent.status)) return;
+    if (parent && (parent.status === 'review' || parent.status === 'verified')) {
+      this.reopenParent(parent.id, child);
+      return;
+    }
+    if (!parent || ['done', 'cancelled'].includes(parent.status)) return;
     const live = this.repos.tasks.children(parent.id).filter((c) => c.status !== 'cancelled');
     if (!live.length || this.openSubtasks(parent).length) return;
     const ownWork = parent.acceptance.length > 0 || this.completeParentOn(parent.project_id) === 'review';
     const note = `All subtasks are ${ownWork ? 'settled' : 'done'} (last: ${child.key}).`;
     this.doAct(parent, ownWork ? 'review' : 'done', SYSTEM, note, { force: true });
+  }
+
+  /**
+   * A parent in review (or verified) that has an open subtask again — one was added or moved under it, or one was
+   * reopened — goes back to `ready` (task VM-247): a container no test run can verify (409 `open_subtasks`) and no
+   * review-stuck alarm should count. No attempt is spent; it is offered to no run while the subtask is open and returns
+   * to review (or done) through {@link settleParent} when its subtasks settle. An open approval item is resolved.
+   */
+  private reopenParent(parentId: string, child: Task): void {
+    const parent = this.repos.tasks.get(parentId);
+    if (!parent || (parent.status !== 'review' && parent.status !== 'verified')) return;
+    if (!this.openSubtasks(parent).length) return;
+    const from = parent.status;
+    const why = `Back to ready from ${from}: subtask ${child.key} is open; it completes on its own when its subtasks are ${this.completeParentOn(parent.project_id)}.`;
+    const resolved: InboxItem[] = [];
+    const updated =
+      this.opts.db.transaction(() => {
+        resolved.push(...this.resolveStaleItems(parent, 'ready', [], false));
+        return this.repos.tasks.update(parent.id, { status: 'ready' });
+      }) ?? parent;
+    this.publish('task.updated', updated, SYSTEM, `${parent.key}: ${from} → ready (subtask ${child.key} is open)`, {
+      action: 'reopen_parent',
+      from,
+      to: 'ready',
+      note: why,
+    });
+    this.announceItems(parent, updated, SYSTEM, [], resolved);
+    // A grandparent in review follows.
+    if (updated.parent_id) this.reopenParent(updated.parent_id, updated);
   }
 
   private doAct(

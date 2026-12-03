@@ -3,7 +3,7 @@
  * `review.stale_after_hours` (default 6), or that {@link STUCK_TEST_RUNS} test runs looked at without verifying or
  * rejecting it, raises one low-urgency inbox item "Stuck in review" with its last handoff — code, no LLM. One item per
  * review episode (`dedup_key` `review-stuck:<task>:<seq of the move to review>`), so a restart never duplicates it;
- * when the task leaves review the open item is resolved.
+ * when the task leaves review the open item is resolved. Parents with open subtasks are skipped (task VM-247).
  */
 import {
   resolveConfig,
@@ -60,15 +60,26 @@ export class ReviewWatchdog {
     return (this.deps.now ?? Date.now)();
   }
 
-  private hours(project: Project): number | null {
+  private review(project: Project): { hours: number | null; completeParentOn: 'done' | 'review' } {
     try {
-      return resolveConfig({
+      const { review } = resolveConfig({
         global: (this.deps.repos.config.get()?.data ?? {}) as ConfigOverrides,
         project: project.config_overrides as ConfigOverrides,
-      }).config.review.stale_after_hours;
+      }).config;
+      return { hours: review.stale_after_hours, completeParentOn: review.complete_parent_on };
     } catch {
-      return 6;
+      return { hours: 6, completeParentOn: 'done' };
     }
+  }
+
+  /**
+   * A parent with open subtasks (task VM-247) is a container: no test run can verify it (409 `open_subtasks`) and it
+   * completes on its own, so it is never "stuck" — same rule as the task service's `openSubtasks`.
+   */
+  private hasOpenSubtasks(task: Task, completeParentOn: 'done' | 'review'): boolean {
+    const settled: readonly string[] =
+      completeParentOn === 'review' ? ['done', 'cancelled', 'review', 'verified'] : ['done', 'cancelled'];
+    return this.deps.repos.tasks.children(task.id).some((c) => !settled.includes(c.status));
   }
 
   /** One pass over every project: raises items for stuck tasks, resolves those of tasks that left review. */
@@ -80,17 +91,26 @@ export class ReviewWatchdog {
       const items = repos.inbox
         .list({ project_id: project.id, type: 'health' })
         .filter((i) => i.dedup_key?.startsWith(KEY));
-      // Tasks that left review: their open item is done with.
+      const { hours, completeParentOn } = this.review(project);
+      // Tasks that left review (or became a parent with open subtasks): their open item is done with.
       for (const item of items) {
         if (item.status !== 'open') continue;
         const task = item.task_ids[0] ? repos.tasks.get(item.task_ids[0]) : undefined;
-        if (task?.status === 'review') continue;
-        const r = this.resolve(item, task ? `${task.key} is ${task.status} now` : 'the task is gone');
+        const container = task?.status === 'review' && this.hasOpenSubtasks(task, completeParentOn);
+        if (task?.status === 'review' && !container) continue;
+        const r = this.resolve(
+          item,
+          !task
+            ? 'the task is gone'
+            : container
+              ? `${task.key} waits for its open subtasks`
+              : `${task.key} is ${task.status} now`,
+        );
         if (r) resolved.push(r);
       }
-      const hours = this.hours(project);
       if (hours === null || project.status === 'archived' || project.status === 'deleted') continue;
       for (const task of repos.tasks.list(project.id, { status: 'review' })) {
+        if (this.hasOpenSubtasks(task, completeParentOn)) continue;
         const entry = reviewEntry(repos, task);
         const key = `${KEY}${task.id}:${entry.seq ?? 'legacy'}`;
         if (items.some((i) => i.dedup_key === key)) continue; // once per task and episode

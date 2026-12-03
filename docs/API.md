@@ -270,7 +270,9 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   `blocked` inbox item (note = context) · `reopen` any other status (incl. backlog) → ready · `unready` ready → backlog (owner/controller; task 542) · `cancel` open → cancelled.
   A parent with open subtasks (SPEC §4.3 "Parent tasks", task VM-108): `review`/`verify`/`done` → 409 `open_subtasks`
   `{action, subtasks[{id, key, status}]}`, `start` by a run → the same, `reject` → ready without an attempt; it is
-  completed by the master (`system`) when its subtasks settle, and `tasks/next` never gives it out.
+  completed by the master (`system`) when its subtasks settle, and `tasks/next` never gives it out. A parent in
+  `review`/`verified` that gets an open subtask (created, moved under it, reopened) goes back to `ready` (`task.updated`
+  action `reopen_parent`, task VM-247).
   Illegal move → 409 `invalid_transition`; action not allowed for the run's mode → 403 (merge/chat runs act like dev
   runs). Run-created tasks get `source: agent` (test runs: `test`) whatever the body says; the owner and controllers
   may set `source: owner` (controllers when they relay an owner request, task VM-344), runs never (400). Runs may not

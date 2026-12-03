@@ -98,21 +98,67 @@ describe('parent tasks with open subtasks (task VM-108)', () => {
     expect(status(parent.key)).toBe('in_progress');
   });
 
-  it('a parent already in review is not handed to test runs; rejecting it costs no attempt', async () => {
+  it('a parent in review that gets a subtask leaves review without spending an attempt (VM-247)', async () => {
     const parent = await add({ title: 'Parent' });
     const dev = runToken('dev');
     await act(parent.key, 'start', dev);
     await act(parent.key, 'review', dev);
-    // Split after it went to review (the VM-101 case).
-    await add({ title: 'Late child', parent_id: parent.key });
-    // A test run is never handed the parent (nor the ready subtask, VM-467).
+    // Split after it went to review (the VM-101 / VM-37 case): the parent goes back to ready, no attempt spent.
+    const child = await add({ title: 'Late child', parent_id: parent.key });
+    expect(mdb.repos.tasks.resolve(parent.key)).toMatchObject({ status: 'ready', attempts: 0 });
+    const [moved] = mdb.repos.events.list({ type: 'task.updated', task_id: parent.id, limit: 1 }) as ActivityEvent[];
+    expect(moved?.data).toMatchObject({ action: 'reopen_parent', from: 'review', to: 'ready' });
+    expect(moved?.summary).toBe(`${parent.key}: review → ready (subtask ${child.key} is open)`);
+    // A test run is never handed the parent (nor the ready subtask, VM-467); a dev run gets the subtask, not the parent.
     expect(await next(runToken('test'), 'test')).toBeNull();
-    const verify = await act(parent.key, 'verify', runToken('test'));
-    expect(verify.status).toBe(409);
-    const reject = await act(parent.key, 'reject', runToken('test'), 'no implementation of its own');
-    expect(reject.status).toBe(200);
-    expect(reject.body).toMatchObject({ status: 'ready', attempts: 0 });
-    expect(reject.body.handoff).toContain('subtasks are still open');
+    expect(await next(runToken('dev'))).toBe(child.key);
+    // It returns to review on its own when the subtask is done (it has no acceptance: done).
+    await finish(child.key);
+    expect(status(parent.key)).toBe('done');
+  });
+
+  it('a verified parent loses its approval item when a subtask is added; moving a task under it counts too (VM-247)', async () => {
+    const parent = await add({ title: 'Parent', owner_review: true, acceptance: ['works'] });
+    const dev = runToken('dev');
+    await act(parent.key, 'start', dev);
+    await act(parent.key, 'review', dev);
+    expect((await act(parent.key, 'verify', runToken('test'))).status).toBe(200);
+    expect(status(parent.key)).toBe('verified');
+    const approval = () =>
+      mdb.repos.inbox.list({ project_id: project.id, status: 'open' }).filter((i) => i.type === 'approval');
+    expect(approval()).toHaveLength(1);
+    const other = await add({ title: 'Elsewhere' });
+    expect((await call('PATCH', `/tasks/${other.key}`, { parent_id: parent.key })).status).toBe(200);
+    expect(status(parent.key)).toBe('ready');
+    expect(approval()).toEqual([]);
+    // With acceptance of its own it goes back to review once the subtask is done.
+    await finish(other.key);
+    expect(status(parent.key)).toBe('review');
+  });
+
+  it('with complete_parent_on: review a rejected subtask takes its parent out of review again (VM-247)', async () => {
+    mdb.repos.projects.update(project.id, { config_overrides: { review: { complete_parent_on: 'review' } } } as never);
+    const parent = await add({ title: 'Parent' });
+    const child = await add({ title: 'Child', parent_id: parent.key });
+    const dev = runToken('dev');
+    await act(child.key, 'start', dev);
+    await act(child.key, 'review', dev);
+    expect(status(parent.key)).toBe('review');
+    expect((await act(child.key, 'reject', runToken('test'), 'broken')).status).toBe(200);
+    expect(status(child.key)).toBe('ready');
+    expect(status(parent.key)).toBe('ready');
+    // A grandparent in review follows its parent out of review.
+    const top = await add({ title: 'Top' });
+    await act(top.key, 'start');
+    await act(top.key, 'review');
+    const mid = await add({ title: 'Mid' });
+    await act(mid.key, 'start');
+    await act(mid.key, 'review');
+    await call('PATCH', `/tasks/${mid.key}`, { parent_id: top.key });
+    expect(status(top.key)).toBe('review');
+    await add({ title: 'Leaf', parent_id: mid.key });
+    expect(status(mid.key)).toBe('ready');
+    expect(status(top.key)).toBe('ready');
   });
 
   it('the parent completes on its own when its last subtask is done (cancelled ones do not count)', async () => {
