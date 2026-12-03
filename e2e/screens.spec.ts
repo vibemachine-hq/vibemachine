@@ -2149,6 +2149,47 @@ test('composer hint matches what Enter does on the device (VM-403)', async ({ pa
   }
 });
 
+test('MCP matrix: research can be changed; on phones the matrix shows a scroll cue (VM-404)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const table = page.getByRole('table', { name: 'MCP servers per mode' });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/settings?section=mcp`);
+    await settle(page);
+    await expect(table.locator('th', { hasText: 'research' })).toHaveCount(1);
+    const research = table.getByRole('switch', { name: /^context7 in research$/ });
+    await expect(research).toHaveCount(1);
+    const before = await research.getAttribute('aria-checked');
+    if (theme === 'light') {
+      // Change it and back: research is saved like any other mode.
+      await research.click();
+      await expect(research).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
+      await research.click();
+      await expect(research).toHaveAttribute('aria-checked', before!);
+      // Back to the global list (the seeded master is shared by the worker's tests).
+      const researchFoot = table.locator('tfoot td').nth(1 + 3);
+      await researchFoot.getByRole('button', { name: 'Reset' }).click();
+      await expect(researchFoot.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+    }
+    const cue = page.getByTestId('scroll-cue');
+    if (phone) {
+      await expect(cue).toBeVisible();
+      await check(page, w, info, `vm404-mcp-cue-${theme}`);
+      await table.locator('xpath=..').evaluate((el) => (el.scrollLeft = el.scrollWidth));
+      await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
+      await expect(cue).toHaveCount(0);
+    } else {
+      await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
+      await expect(cue).toHaveCount(0);
+    }
+    await check(page, w, info, `vm404-mcp-${theme}`);
+  }
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
