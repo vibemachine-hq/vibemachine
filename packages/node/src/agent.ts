@@ -352,7 +352,12 @@ export interface NodeAgentOptions {
     /** Push on demand of the run's branch (protocol 28, task VM-154): per-repo results. */
     pushNow?(runId: string): Promise<{ repos: RunPushRepoResult[] }>;
     /** A steer message into the running session (protocol 12, task 316). */
-    steer?(runId: string, text: string, by: string, attachments?: readonly NodeAttachment[]): Promise<void>;
+    steer?(
+      runId: string,
+      text: string,
+      by: string,
+      attachments?: readonly NodeAttachment[],
+    ): Promise<{ delivered: boolean; queued: boolean }>;
     /** A user message into an interactive session (protocol 16, task 359); attachments since protocol 22 (task 537). */
     input?(runId: string, text: string, attachments?: readonly NodeAttachment[]): Promise<void>;
     /** An automation script (protocol 17, task 356): resolves with its exit and output tail. */
@@ -663,7 +668,7 @@ export class NodeAgent {
       void this.command(
         ws,
         msg.request_id,
-        steer && (() => steer(run_id, text, by, attachments ?? []).then(() => ({ delivered: true }))),
+        steer && (() => steer(run_id, text, by, attachments ?? [])),
         'this node cannot steer runs',
       );
       return;

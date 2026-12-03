@@ -1605,15 +1605,108 @@ describe('RunExecutor steer (task 316)', () => {
       expect(holdSteps()).toEqual([]);
     });
 
-    it('a session that really finished answers a conflict saying what the run does', async () => {
-      runtime.script({ output: [result('all done')], hang: true });
+    const init = (id: string) => JSON.stringify({ type: 'system', subtype: 'init', session_id: id });
+    const ownerEvents = () => events.flatMap((e) => e.events).filter((x) => x.kind === 'owner');
+
+    it('steer after stdin closed while the CLI keeps working is queued and resumes the session as its next input (VM-527)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
+      executor.attach(channel);
+      // The hold for the e2e job runs out and stdin closes, but the CLI keeps going (the reported case).
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [init('S1'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        echo: () => [],
+      });
+      runtime.script({ output: [init('S1'), text('doing VM-515 now'), result('done VM-515')], exitCode: 0 });
       await executor.start(claude());
       await until(() => inputOf()?.closed === true);
-      await expect(executor.steer(RUN, 'late', 'owner')).rejects.toThrow(
-        /finished its last turn and the run is ending \(post-run: commit, push, merge\)/,
-      );
-      await executor.stop(RUN, 'done', true);
+      runtime.emit([bgDone('bg1', 'e2e1'), text('e2e green, taking the next task')]);
+      await until(() => events.some((e) => e.events.some((x) => x.kind === 'text' && x.text.startsWith('e2e green'))));
+      // Not refused: queued, and the transcript says so.
+      expect(await executor.steer(RUN, 'do VM-515 then end', 'owner')).toEqual({ delivered: false, queued: true });
+      expect(ownerEvents().at(-1)).toMatchObject({ action: 'steer', by: 'owner' });
+      expect((ownerEvents().at(-1) as { text: string }).text).toMatch(/^do VM-515 then end\n\(queued: /);
+      expect(runtime.started).toHaveLength(1);
+      // The CLI ends its turn and exits: the session resumes with the steer instead of going to post-run.
+      runtime.emit([result('took the next task')]);
+      runtime.exit(0);
       await until(() => exitReport() !== undefined);
+      expect(runtime.started).toHaveLength(2);
+      const resumed = runtime.started[1]!;
+      expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', 'S1']));
+      expect(resumed.stdinOpen).toBe(true);
+      expect(resumed.stdin).toContain('do VM-515 then end');
+      expect(resumed.stdin).toContain('[Message from the owner while you work');
+      expect(resumed.stdin!.trim().split('\n')).toHaveLength(1);
+      expect(resumed.mounts).toEqual(runtime.started[0]!.mounts);
+      expect(events.some((e) => e.events.some((x) => x.kind === 'text' && x.text === 'doing VM-515 now'))).toBe(true);
+      expect(holdSteps()).toContainEqual(expect.stringMatching(/resuming the session for 1 steer message/));
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+      expect(ownerEvents().some((x) => x.action === 'steer_not_delivered')).toBe(false);
+    });
+
+    it('steer between the CLI exit and post-run is queued too and resumes the session (VM-527)', async () => {
+      // The first process ends on its own; a steer arrives while the run still exits (a push on demand holds it).
+      let thaw!: () => void;
+      runtime.script({ hang: true, liveAfterEof: true, output: [init('S2'), result('all done')], echo: () => [] });
+      runtime.script({ hang: true, output: [init('S2'), result('took it')], echo: () => [] });
+      await executor.start(claude());
+      await until(() => inputOf()?.closed === true);
+      const entry = (executor as unknown as { active: Map<string, { frozen?: Promise<void> }> }).active.get(RUN)!;
+      entry.frozen = new Promise<void>((r) => (thaw = r));
+      runtime.exit(0);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(await executor.steer(RUN, 'one more thing', 'owner')).toMatchObject({ queued: true });
+      thaw();
+      await until(() => exitReport() !== undefined);
+      expect(runtime.started).toHaveLength(2);
+      expect(runtime.started[1]!.stdin).toContain('one more thing');
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('steer after post-run started is refused with post_run; the error says so (VM-527)', async () => {
+      let release!: () => void;
+      const opts = executorOptions();
+      executor = new RunExecutor({
+        ...opts,
+        workspace: { ...opts.workspace, release: () => new Promise<void>((r) => (release = r)) },
+      });
+      executor.attach(channel);
+      runtime.script({ output: [init('S3'), result('all done')], exitCode: 0 });
+      await executor.start(claude());
+      await until(() => steps.some((s) => s.step === 'push'));
+      await until(() => release !== undefined);
+      const err = await executor.steer(RUN, 'too late', 'owner').catch((e: Error & { code?: string }) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error & { code?: string }).code).toBe('post_run');
+      expect((err as Error).message).toMatch(/post-run started \(commit, push, merge\)/);
+      release();
+      await until(() => exitReport() !== undefined);
+      expect(runtime.started).toHaveLength(1);
+    });
+
+    it('a queued steer of a run that is stopped instead is reported as not delivered (VM-527)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 60 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [init('S4'), bgCall('bg1', 'pnpm e2e'), bgRunning('bg1', 'e2e1'), result('e2e started')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => inputOf()?.closed === true);
+      expect(await executor.steer(RUN, 'note the timings', 'owner')).toMatchObject({ queued: true });
+      await executor.stop(RUN, 'stopped by owner', true);
+      await until(() => exitReport() !== undefined);
+      expect(runtime.started).toHaveLength(1);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped' });
+      expect(ownerEvents().at(-1)).toMatchObject({ action: 'steer_not_delivered', by: 'owner' });
+      expect((ownerEvents().at(-1) as { text: string }).text).toContain('note the timings');
+      expect(
+        steps.some((s) => s.state === 'warn' && /1 steer message\(s\) were not delivered/.test(s.detail ?? '')),
+      ).toBe(true);
     });
 
     it('a graceful stop of a waiting session first gives it a turn to commit and hand off', async () => {

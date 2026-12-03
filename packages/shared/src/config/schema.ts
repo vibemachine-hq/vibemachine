@@ -220,6 +220,16 @@ function build() {
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
       /** Account names in selection order. */
       account_order: z.array(z.string().min(1)),
+      /**
+       * Accounts per role (VM-503): names in selection order for runs of the mode; when a list names accounts of the
+       * run's provider, those are the only ones the mode uses. [] = the common `account_order` (without reserved
+       * accounts). `global_controller` = the global controller's sessions.
+       */
+      accounts: byRunMode(z.array(z.string().min(1)).max(50)).extend({
+        global_controller: z.array(z.string().min(1)).max(50),
+      }),
+      /** Reserved accounts (VM-503): used only by the modes whose `limits.accounts.<mode>` names them. */
+      reserved_accounts: z.array(z.string().min(1)).max(50),
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
     /**
@@ -716,6 +726,23 @@ function build() {
       danger_mode: z.boolean(),
       danger_mode_until: z.iso.datetime({ offset: true }).nullable(),
       danger_mode_node: z.string().min(1).max(200).nullable(),
+      /**
+       * The danger session's workspace (task VM-548): read-write checkouts of these projects' repos (slugs) under
+       * `danger/<slug>/` of the session, and the private companion repo (`danger_companion_remote`, an http(s) remote
+       * without credentials; `danger_companion_credential` = the vault secret with `user:password` or a token) under
+       * `danger/companion/` on `danger_companion_branch`. Owner-only like every `controllers.*` key.
+       */
+      danger_repos: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/, 'a project slug')).max(20),
+      danger_companion_remote: z
+        .string()
+        .max(4096)
+        .regex(/^https?:\/\/[^\s@/]+\/\S+$/i, 'an http(s) remote without credentials')
+        .nullable(),
+      danger_companion_credential: z
+        .string()
+        .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
+        .nullable(),
+      danger_companion_branch: z.string().min(1).max(255),
     }),
     /** Git remotes (SPEC §17.33). */
     git: obj({
@@ -937,6 +964,17 @@ export const DEFAULT_CONFIG: Config = {
     fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: [],
+    accounts: {
+      dev: [],
+      test: [],
+      merge: [],
+      controller: [],
+      chat: [],
+      research: [],
+      design: [],
+      global_controller: [],
+    },
+    reserved_accounts: [],
   },
   budget: { daily_usd: null, per_run_usd: null },
   model_policy: {
@@ -1208,6 +1246,10 @@ export const DEFAULT_CONFIG: Config = {
     danger_mode: false,
     danger_mode_until: null,
     danger_mode_node: null,
+    danger_repos: [],
+    danger_companion_remote: null,
+    danger_companion_credential: null,
+    danger_companion_branch: 'main',
   },
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },

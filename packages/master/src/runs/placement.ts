@@ -54,6 +54,8 @@ export interface PlacementInput<A> {
   recentNodes?: ReadonlySet<string>;
   /** Named in the account refusal (`no usable claude account`). */
   provider?: string;
+  /** Why no account is usable on the node (VM-503: the mode's accounts and their state), added to the refusal. */
+  accountWhy?: (node: Node) => string;
   /**
    * Node work windows (task VM-3): with it, a node with `work_windows` takes the run only inside one of them (owner
    * time zone). Absent for controller and chat sessions, which the owner starts by hand.
@@ -232,7 +234,8 @@ export function placeRun<A>(input: PlacementInput<A>): PlacementResult<A> {
       const account = input.account(node);
       accounts.set(node.id, account);
       if (account === null) {
-        refuse(`no usable ${input.provider ? `${input.provider} ` : ''}account`);
+        const why = input.accountWhy?.(node);
+        refuse(`no usable ${input.provider ? `${input.provider} ` : ''}account${why ? ` (${why})` : ''}`);
         continue;
       }
     }

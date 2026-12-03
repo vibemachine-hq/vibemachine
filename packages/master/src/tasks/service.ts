@@ -30,7 +30,7 @@ import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nod
 import { pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
 import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
-import { claimedByOtherTests, testRunScope } from './test-scope.js';
+import { claimedByOtherTests, testRunScope, unmergedReview } from './test-scope.js';
 import type { EventBus } from '../events/bus.js';
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
@@ -347,6 +347,8 @@ export class TaskService {
         ? (side.types as readonly string[]).includes(t.type)
         : ((mode === 'merge') === (t.type === 'merge') && !exclude.includes(t.type)) ||
           (mode === 'test' && t.status === 'review');
+    // Review tasks whose work is not on the merge branch yet (VM-529) are no test run's — not even its own ones.
+    const unmerged = mode === 'test' ? unmergedReview(repos, projectId, Date.now(), run?.id) : null;
     for (const id of run?.task_ids ?? []) {
       const t = repos.tasks.get(id);
       if (
@@ -354,6 +356,7 @@ export class TaskService {
         t.project_id === projectId &&
         ownStatuses.includes(t.status) &&
         routed(t) &&
+        !unmerged?.has(t.id) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0
       ) {
@@ -389,6 +392,7 @@ export class TaskService {
         t &&
         (!testScope || testScope(t)) &&
         !claimed?.has(t.id) &&
+        !unmerged?.has(t.id) &&
         depsDone(t) &&
         this.openSubtasks(t).length === 0 &&
         devicesReady(t) &&
@@ -411,6 +415,8 @@ export class TaskService {
       const blockedBy = (t: Task): string | null => {
         if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
         if (claimed?.has(t.id)) return `${t.key} is held by another test session`;
+        const why = unmerged?.get(t.id);
+        if (why) return `${t.key} is not merged yet: ${why}`;
         const deps = t.depends_on
           .map((id) => ({ id, t: repos.tasks.get(id) }))
           .filter((d) => !satisfied.has(d.t?.status ?? ''));

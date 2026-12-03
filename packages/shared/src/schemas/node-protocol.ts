@@ -67,6 +67,21 @@ export const NodeName = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, 'letters, digits, ".", "_" and "-", starting with a letter or digit');
 
 /** What a node tells about itself (join body and the first WS message). */
+/**
+ * Why the node's previous process ended (task VM-528): `crash` (an uncaught error, recorded before it died) or `killed`
+ * (no clean stop: an OOM kill of the node agent, a Docker/host restart, a power loss). Sent in the first hello of a
+ * process only; absent after a clean stop, on the first start and from older nodes.
+ */
+export const NodePreviousExit = named(
+  'NodePreviousExit',
+  z.object({
+    cause: z.enum(['crash', 'killed']),
+    at: z.string().max(40).nullable(),
+    detail: z.string().max(1000),
+  }),
+);
+export type NodePreviousExit = z.infer<typeof NodePreviousExit>;
+
 export const NodeHelloInfo = named(
   'NodeHelloInfo',
   z.object({
@@ -119,6 +134,8 @@ export const NodeHelloInfo = named(
      * protocol mismatch), so a cordoned node still shows why. Older masters ignore it.
      */
     log: NodeLogBatch.optional(),
+    /** The previous node process ended without a clean stop (task VM-528): first hello of a process only. */
+    previous_exit: NodePreviousExit.optional(),
   }),
 );
 export type NodeHelloInfo = z.infer<typeof NodeHelloInfo>;

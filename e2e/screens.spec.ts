@@ -7,6 +7,7 @@
 import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
@@ -2356,6 +2357,54 @@ test('node detail: System card platforms — QEMU-emulated, none with why (task 
   expect(w.problems).toEqual([]);
 });
 
+test("node detail: the node agent's own memory — a problem near its limit and the System card row (VM-551)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const used = 221;
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      status: string;
+      problems?: { code: string }[];
+      last_heartbeat: { at: string; agent_memory?: unknown };
+    };
+    // A fresh heartbeat (the seeded one goes stale in a long suite) with the agent at 86 % of its 256 MB limit; the
+    // problem is what the master derives from it (nodes/problems.ts).
+    n.status = 'ready';
+    n.last_heartbeat.at = new Date().toISOString();
+    n.last_heartbeat.agent_memory = { rss_mb: 142, used_mb: used, peak_mb: 249, limit_mb: 256 };
+    n.problems = [
+      {
+        code: 'agent_memory_high',
+        severity: 'warning',
+        title: 'Node agent memory high — 86 %',
+        message:
+          `The node agent uses ${used} MB of its 256 MB memory limit: at the limit the kernel kills it and every run ` +
+          "on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the install script and " +
+          'compose file; see INSTALL-NODE.md) and restart the node when no runs are active.',
+        since: n.last_heartbeat.at,
+        fix: null,
+      } as never,
+    ];
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.getByRole('list', { name: 'Problems' });
+  await expect(card.getByRole('listitem').first()).toContainText('Node agent memory high — 86 %');
+  await check(page, w, info, 'node-agent-memory-problem');
+  await page.goto(`${base()}/nodes/${id}/system`);
+  await settle(page);
+  await expect(page.getByText('142 MB RSS · 221 of 256 MB limit (86 %) · peak 249 MB')).toBeVisible();
+  await page.getByText('Node agent', { exact: true }).scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-agent-memory-system');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Node image card — disabled reason, build dialog with the 409, a running build (task VM-278)', async ({
   page,
 }, info) => {
@@ -2555,6 +2604,8 @@ test('node detail: GPU share in the device dialog; the run shows its GPUs (VM-27
 test('node detail: Settings — sections, search, staged edits with the save bar, a knob dialog, Reset section (VM-134, VM-363)', async ({
   page,
 }, info) => {
+  // Many steps with a screenshot each: about 20 s on a loaded 8-core host, so 30 s was too tight (VM-540).
+  test.setTimeout(60_000);
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
@@ -2635,7 +2686,10 @@ test('node detail: Settings — sections, search, staged edits with the save bar
   await check(page, w, info, 'node-settings-dialog-error');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await card.locator('[data-key="runtime.allowed_modes"]').getByRole('button', { name: 'Edit Allowed modes' }).click();
-  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(8);
+  // One checkbox per mode the shared list knows (VM-540: a new mode no longer breaks the count).
+  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(
+    NODE_RUN_MODES.length,
+  );
   await check(page, w, info, 'node-settings-dialog-modes');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   // Reset section: names what returns to its default, then everything of the section is back to default.
@@ -2837,7 +2891,10 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
     const modes = [...((node.effective_settings[key] as string[]) ?? []), 'warp'];
     node.settings[key] = modes;
     node.effective_settings[key] = modes;
-    return route.fulfill({ response, json: node });
+    // A background refetch the page dropped meanwhile (navigation, a newer query) is already handled (VM-540).
+    return route.fulfill({ response, json: node }).catch((err: Error) => {
+      if (!/already handled/.test(err.message)) throw err;
+    });
   });
   try {
     await page.goto(`${base()}/nodes/${id}/settings`);
@@ -2846,7 +2903,8 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
     await card.locator(`[data-key="${key}"]`).getByRole('button', { name: 'Edit Allowed modes' }).click();
     const dialog = page.getByRole('dialog');
     const group = dialog.getByRole('group', { name: 'Allowed modes' });
-    await expect(group.getByRole('checkbox')).toHaveCount(9);
+    // Every known mode plus 'warp'.
+    await expect(group.getByRole('checkbox')).toHaveCount(NODE_RUN_MODES.length + 1);
     const warp = group.locator('[data-unknown-option]');
     await expect(warp).toContainText('warp');
     await expect(warp).toContainText('unknown to this page');
@@ -2870,7 +2928,8 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
     expect(after.settings[key]).toEqual(saved.filter((m) => m !== 'warp'));
     expect(w.problems).toEqual([]);
   } finally {
-    await page.unroute(new RegExp(`/api/v1/nodes/${id}(\\?.*)?$`));
+    // In-flight GETs of the node must not fail the test once it is over (VM-540).
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.request.patch(`${base()}/api/v1/nodes/${id}`, { data: { settings: { [key]: null } } });
   }
 });
@@ -2878,6 +2937,8 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
 test('node detail: Settings → Mounts & env — empty, add dialogs with errors, filled, remove (VM-135)', async ({
   page,
 }, info) => {
+  // Many steps with a screenshot each: about 20 s on a loaded 8-core host, so 30 s was too tight (VM-540).
+  test.setTimeout(60_000);
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
@@ -6988,6 +7049,13 @@ test('health: a node that stops heartbeating keeps one open offline item through
       await api<{ items: (Item & { dedup_key?: string; title: string })[] }>(page, '/inbox?status=open&type=health')
     ).items.filter((i) => i.dedup_key === key);
   await expect.poll(async () => (await openItems()).length).toBe(1);
+  // Earlier tests in this worker's master may have ended an earlier outage of the node (VM-450 cordons and uncordons
+  // it, which resolves the item; VM-484): only recoveries from now on count.
+  const recovered = async () =>
+    (await api<{ items: { id: string; summary?: string }[] }>(page, '/activity?type=inbox.resolved&limit=200')).items
+      .filter((e) => (e.summary ?? '').includes(`${node.name} is offline (recovered`))
+      .map((e) => e.id);
+  const earlier = await recovered();
   const run = await page.request.post(`${base()}/api/v1/doctor/run`, { data: {} });
   expect(run.ok()).toBe(true);
   const report = (await run.json()) as { report: { checks: { id: string; node_id: string | null; status: string }[] } };
@@ -6995,8 +7063,7 @@ test('health: a node that stops heartbeating keeps one open offline item through
   expect(report.report.checks.find((c) => c.id === 'node.connection' && c.node_id === node.id)?.status).toBe('fail');
   const after = await openItems();
   expect(after.map((i) => i.title)).toEqual([`Node ${node.name} is offline`]);
-  const resolved = await api<{ items: { summary?: string }[] }>(page, '/activity?type=inbox.resolved&limit=200');
-  expect(resolved.items.filter((e) => (e.summary ?? '').includes(`${node.name} is offline (recovered`))).toEqual([]);
+  expect((await recovered()).filter((id) => !earlier.includes(id))).toEqual([]);
 
   await page.goto(`${base()}/inbox`);
   await settle(page);
@@ -7004,7 +7071,7 @@ test('health: a node that stops heartbeating keeps one open offline item through
   await check(page, w, info, 'health-node-offline-inbox');
   await page.goto(`${base()}/activity`);
   await settle(page);
-  await expect(page.getByText(/is offline \(recovered/)).toHaveCount(0);
+  await expect(page.getByText(/is offline \(recovered/)).toHaveCount(earlier.length);
   await page.goto(`${base()}/settings/diagnostics`);
   await settle(page);
   await expect(page.getByText(`${node.name} is offline`, { exact: false }).first()).toBeVisible();
@@ -7663,4 +7730,62 @@ test('lanes: the project header names each stream that does not run and why (VM-
   await expect(lines.nth(1)).toContainText('capacity.max_runs 1');
   await expect(lines.nth(2)).toContainText('Main stream · idle:');
   await check(page, w, info, 'lanes-streams-status');
+});
+
+test('screen accounts: accounts per role — per-mode lists in Settings, role chips on Accounts (VM-503)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const accounts = (await api<{ items: (Item & { name: string; provider: string })[] }>(page, '/accounts')).items;
+  const claude = accounts.find((a) => a.provider === 'claude')!;
+  const codex = accounts.find((a) => a.provider === 'codex')!;
+  const setLimits = (limits: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { limits } });
+  try {
+    // An account of another provider than the mode's is refused with the reason.
+    const wrong = await setLimits({ accounts: { design: [codex.name] } });
+    expect(wrong.status()).toBe(400);
+    expect(await wrong.text()).toContain(`${codex.name} is a codex account, but design runs use claude`);
+    expect(
+      (
+        await setLimits({
+          accounts: { design: [claude.name], controller: [claude.name] },
+          reserved_accounts: [claude.name],
+        })
+      ).ok(),
+    ).toBe(true);
+    await page.goto(`${base()}/accounts`);
+    await settle(page);
+    const roles = page.getByLabel(`Roles of ${claude.name}`).filter({ visible: true });
+    await expect(roles).toBeVisible();
+    await expect(roles.getByText('reserved', { exact: true })).toBeVisible();
+    await expect(roles.getByText('design', { exact: true })).toBeVisible();
+    await expect(roles.getByText('controller', { exact: true })).toBeVisible();
+    await expect(page.getByLabel(`Roles of ${codex.name}`)).toHaveCount(0);
+    await check(page, w, info, 'accounts-roles');
+    // Settings › Limits: one account list per mode and the reserved accounts.
+    await page.goto(`${base()}/settings?section=limits`);
+    await settle(page);
+    const advanced = page.getByRole('radio', { name: 'Advanced' });
+    if (await advanced.count()) await advanced.first().click();
+    await expect(page.getByText('Accounts (design runs)').filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText('Accounts (global controller)').filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
+    await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
+    await check(page, w, info, 'settings-limits-accounts-per-role');
+    // A close-up of the per-mode lists for the review.
+    const box = await page.getByText('Accounts (design runs)').filter({ visible: true }).first().boundingBox();
+    if (box) {
+      await page.screenshot({
+        path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png'),
+        clip: { x: 0, y: Math.max(0, box.y - 300), width: page.viewportSize()!.width, height: 900 },
+        fullPage: true,
+      });
+    }
+  } finally {
+    await setLimits({
+      accounts: { design: [], controller: [] },
+      reserved_accounts: [],
+    });
+  }
+  expect(w.problems).toEqual([]);
 });

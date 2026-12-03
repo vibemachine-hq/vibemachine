@@ -104,6 +104,9 @@ describe('sideRoutes / path guard / harness', () => {
     expect(text).toContain('docs/design/proposals/<KEY>/');
     expect(text).toMatch(/1280 px[\s\S]*390 px/);
     expect(text).toContain('vibem task review <KEY>');
+    // VM-524/VM-536: headless runs have no claude.ai artifact tools; the repo export is the reference.
+    expect(text).toContain('No Artifact or DesignSync tools in runs');
+    expect(text).toContain('`docs/design/mockups/`');
     expect(text).toMatchSnapshot();
   });
 

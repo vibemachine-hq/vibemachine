@@ -26,7 +26,7 @@ export const MERGE_RULES_DEFAULT = `# Merge rules of this project
 `;
 
 /** Title of the merge task of a conflicting branch; {@link MERGE_TASK_TITLE} parses it back. */
-const mergeTaskTitle = (branch: string, base: string, repo: string) => `Merge ${branch} into ${base} (${repo})`;
+export const mergeTaskTitle = (branch: string, base: string, repo: string) => `Merge ${branch} into ${base} (${repo})`;
 const MERGE_TASK_TITLE = /^Merge (\S+) into (\S+) \(([^()]+)\)$/;
 /** Merge tasks whose conflicting branch is still cleaned up after a successful merge (task 300). */
 const CLEANUP_WINDOW_MS = 14 * 24 * 3600_000;
@@ -233,7 +233,10 @@ export class MergeService {
     const open = repos.tasks
       .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
       .find((t) => t.type === 'merge' && t.title === title);
-    if (open) return open.key;
+    if (open) {
+      this.waitForMerge(run, open);
+      return open.key;
+    }
     this.ensureRules(run.project_id);
     const task = this.opts.tasks.create(
       run.project_id,
@@ -264,7 +267,22 @@ export class MergeService {
       },
       { kind: 'controller', actor: 'system' },
     );
+    this.waitForMerge(run, task);
     return task.key;
+  }
+
+  /**
+   * The run's tasks in `review` wait for the merge task of its conflicting branch (VM-529): their work is not on
+   * `merge_to` until it is merged, so a test run must not verify them before (a dependency in review/done unblocks).
+   */
+  private waitForMerge(run: Run, merge: Task): void {
+    if (this.terminals.has(run.id)) return;
+    const { repos } = this.opts;
+    for (const id of run.task_ids) {
+      const t = repos.tasks.get(id);
+      if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+      repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] });
+    }
   }
 
   /**

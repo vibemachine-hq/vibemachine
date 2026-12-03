@@ -14,6 +14,7 @@ import {
   type NodeImageBuildMessage,
   type NodeRegistryTestMessage,
 } from '@vibem/shared';
+import type { NodeAgentMemoryMonitor } from './agent-memory.js';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeResourceHistory } from './resource-history.js';
 import type { NodeUpdateMonitor } from './updates.js';
@@ -35,6 +36,7 @@ import { describeCommand } from './probes.js';
 import type { DeviceService } from './devices.js';
 import type { AccountService } from '../accounts/index.js';
 import type {
+  NodePreviousExit,
   MasterToNodeMessage,
   NodeAttachment,
   NodeAccountLoginDoneMessage,
@@ -370,6 +372,8 @@ export class NodeService {
   vram: NodeVramMonitor | undefined;
   /** Resource history (task VM-310): every heartbeat is folded into the node's 1m/15m buckets. */
   history: NodeResourceHistory | undefined;
+  /** The node agent's own memory against its limit (task VM-551; set by the app). */
+  agentMemory: NodeAgentMemoryMonitor | undefined;
   /** Thermal policy (task VM-3): set by the app once runs can be controlled. */
   thermal: NodeThermalMonitor | undefined;
   /** Node re-check (task VM-37): pending OS updates, reboot, agent version → one health item per node. */
@@ -384,7 +388,7 @@ export class NodeService {
         /** `run.salvaged` (protocol 28, task VM-155): a restarted node saved a lost run's work. */
         salvaged?(nodeId: string, msg: NodeRunSalvagedMessage): void;
         /** The node's live sessions at (re)connect: its other active runs are lost (task 269). */
-        lost(nodeId: string, activeRuns: readonly string[]): void;
+        lost(nodeId: string, activeRuns: readonly string[], previousExit?: NodePreviousExit): void;
         /** The node has been unreachable past {@link NODE_LOST_AFTER_MS}: its active runs are lost (task VM-4). */
         unreachable?(node: Node, minutes: number): void;
       }
@@ -2476,7 +2480,7 @@ export class NodeService {
         protocolFixed ? `node ${node.name} is back: protocol ${hello.proto}` : `node ${node.name} is back`,
       );
     }
-    if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs);
+    if (hello.active_runs) this.runReports?.lost(nodeId, hello.active_runs, hello.previous_exit);
     // A (re)connecting node lost the connection its pending logins would report over; a restarted node also removed
     // their containers (task 285). Report them failed; a login that still completes reports ok afterwards.
     for (const accountId of this.pendingLogins.get(nodeId) ?? []) {
@@ -2547,6 +2551,11 @@ export class NodeService {
       }
     }
     this.vram?.onHeartbeat(node, stamped);
+    try {
+      this.agentMemory?.onHeartbeat(node, stamped);
+    } catch {
+      // a health item problem must not break the heartbeat
+    }
     if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {
       const updated = this.repos.nodes.update(nodeId, { status: 'ready' });

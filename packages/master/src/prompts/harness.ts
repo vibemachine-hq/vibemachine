@@ -126,6 +126,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
+    '365c0e4e5862657904bbdeb6b2a18ce1a5c2d18e164f16c04e12fb84389e2c86', // task VM-536 (no Artifact/DesignSync tools; repo mockups)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

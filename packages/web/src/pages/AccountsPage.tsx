@@ -40,7 +40,32 @@ type LimitsConfig = {
   fallback?: Record<string, string>;
   wait?: { max_hours?: number; then?: string };
   account_order?: string[];
+  /** Accounts per role (VM-503): names per mode; reserved accounts serve only the modes that list them. */
+  accounts?: Record<string, string[]>;
+  reserved_accounts?: string[];
 };
+
+/** Mode keys of `limits.accounts` in display order, with labels (VM-503). */
+const ROLE_LABEL: Record<string, string> = {
+  dev: 'dev',
+  test: 'test',
+  merge: 'merge',
+  research: 'research',
+  design: 'design',
+  controller: 'controller',
+  global_controller: 'global controller',
+  chat: 'chat',
+};
+
+/**
+ * The roles of an account (VM-503): the modes whose `limits.accounts` list names it, in display order, and whether
+ * it is reserved for them (no other mode uses it).
+ */
+export function accountRoles(limits: LimitsConfig, name: string): { modes: string[]; reserved: boolean } {
+  const lists = limits.accounts ?? {};
+  const modes = Object.keys(ROLE_LABEL).filter((m) => (lists[m] ?? []).includes(name));
+  return { modes, reserved: (limits.reserved_accounts ?? []).includes(name) };
+}
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -247,7 +272,17 @@ export function AccountsPage() {
     const next = moveName(names, name, dir);
     if (next !== names) patch.mutate({ limits: { account_order: next }, version: config.data.version });
   };
-  const ctx: RowCtx = { nodeNames, projects, canMove, move, last: rows.length - 1, now, today, rename: setRenaming };
+  const ctx: RowCtx = {
+    nodeNames,
+    projects,
+    canMove,
+    move,
+    last: rows.length - 1,
+    now,
+    today,
+    rename: setRenaming,
+    roles: (name) => accountRoles(limits, name),
+  };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
   const setView = (v: View) => {
@@ -342,6 +377,8 @@ type RowCtx = {
   now: number;
   today: Map<string, number | undefined>;
   rename: (a: Account) => void;
+  /** The account's roles (VM-503). */
+  roles: (name: string) => { modes: string[]; reserved: boolean };
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
@@ -488,6 +525,34 @@ function AccountName({ a, ctx }: { a: Account; ctx: RowCtx }) {
       <div className="truncate font-mono text-[11px] text-tx3">
         {a.provider} · {a.kind === 'api_key' ? 'API key' : 'subscription'}
       </div>
+      <AccountRoles a={a} ctx={ctx} />
+    </div>
+  );
+}
+
+/** Role chips (VM-503): the modes that list the account under Settings › Limits, reserved marked. */
+function AccountRoles({ a, ctx }: { a: Account; ctx: RowCtx }) {
+  const { modes, reserved } = ctx.roles(a.name);
+  if (modes.length === 0 && !reserved) return null;
+  return (
+    <div className="mt-1 flex min-w-0 flex-wrap gap-1" aria-label={`Roles of ${a.name}`}>
+      {reserved ? (
+        <Pill
+          tone="yellow"
+          title={
+            modes.length
+              ? `Reserved: only ${modes.map((m) => ROLE_LABEL[m]).join(', ')} runs use it`
+              : 'Reserved, but no mode lists it: no run uses it'
+          }
+        >
+          reserved
+        </Pill>
+      ) : null}
+      {modes.map((m) => (
+        <Pill key={m} tone="blue" title={`${ROLE_LABEL[m]} runs use it (limits.accounts.${m})`}>
+          {ROLE_LABEL[m]}
+        </Pill>
+      ))}
     </div>
   );
 }

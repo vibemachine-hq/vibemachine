@@ -56,6 +56,11 @@ describe('MetricsCollector (task 31)', () => {
         '/data/accounts/codex-pi/codex/auth.json': '{}',
         '/data/accounts/01M86FZHSRF01VPGYT0000000A/claude/.credentials.json': '{}',
         '/data/accounts/half/codex/config.toml': '',
+        // The node container's cgroup (task VM-551): 200 MB used of which 40 MB inactive file cache, 256 MB limit.
+        '/sys/fs/cgroup/memory.current': `${200 * 1024 * 1024}\n`,
+        '/sys/fs/cgroup/memory.peak': `${230 * 1024 * 1024}\n`,
+        '/sys/fs/cgroup/memory.max': `${256 * 1024 * 1024}\n`,
+        '/sys/fs/cgroup/memory.stat': `anon 1\ninactive_file ${40 * 1024 * 1024}\nactive_file 5\n`,
       },
       commands: {
         'vcgencmd get_throttled': 'throttled=0x50000\n',
@@ -70,7 +75,7 @@ describe('MetricsCollector (task 31)', () => {
       docker: true,
     });
     const c = new MetricsCollector({
-      probe,
+      probe: { ...probe, rss: () => 90 * 1024 * 1024 },
       home: '/home/n',
       dataAccountsDir: '/data/accounts',
       now: () => Date.parse('2026-11-25T10:00:00Z'),
@@ -90,7 +95,20 @@ describe('MetricsCollector (task 31)', () => {
       clis: { claude: '2.1.325 (Claude Code)', codex: 'codex-cli 0.163.0', git: 'git version 2.39.5' },
       // The node user's own ~/.claude is not an account (never mounted, SPEC §17.30).
       accounts: ['claude/01M86FZHSRF01VPGYT0000000A', 'codex/codex-pi', 'claude/work', 'codex/main'],
+      agent_memory: { rss_mb: 90, used_mb: 160, peak_mb: 230, limit_mb: 256 },
     });
+  });
+
+  it("the agent's memory without cgroup v2 files, or unlimited: only RSS is known (VM-551)", async () => {
+    const none = await new MetricsCollector({ probe: { ...fakeProbe({}), rss: () => 50 * 1024 * 1024 } }).collect();
+    expect(none.agent_memory).toEqual({ rss_mb: 50, used_mb: null, peak_mb: null, limit_mb: null });
+    const unlimited = await new MetricsCollector({
+      probe: {
+        ...fakeProbe({ files: { '/sys/fs/cgroup/memory.max': 'max\n', '/sys/fs/cgroup/memory.current': '1048576\n' } }),
+        rss: () => 0,
+      },
+    }).collect();
+    expect(unlimited.agent_memory).toEqual({ rss_mb: 0, used_mb: 1, peak_mb: null, limit_mb: null });
   });
 
   it('without vcgencmd access the rpi_volt under-voltage alarm gives the throttling bit', async () => {

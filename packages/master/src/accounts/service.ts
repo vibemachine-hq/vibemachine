@@ -1,6 +1,7 @@
 import {
   resolveConfig,
   type Account,
+  type Config,
   type AccountCreate,
   type AccountPatch,
   type AccountState,
@@ -57,6 +58,44 @@ export interface AccountQuery {
   provider: Provider;
   projectId: string;
   nodeId: string;
+  /** The run's role (VM-503): its `limits.accounts.<mode>` list and the reserved accounts apply. */
+  mode?: AccountMode;
+}
+
+/** Keys of `limits.accounts` (VM-503): the session modes plus the global controller's sessions. */
+export type AccountMode = keyof Config['limits']['accounts'];
+
+/** Config paths that name accounts (VM-120, VM-503): unknown names refused, renames and deletions followed. */
+export const ACCOUNT_REF_PATHS = ['limits.account_order', 'limits.accounts.*', 'limits.reserved_accounts'] as const;
+
+/**
+ * The accounts a run of `mode` may use, in selection order (VM-503, SPEC §9): when `limits.accounts.<mode>` names
+ * accounts of the provider, exactly those in that order; else every account of the provider except the reserved ones
+ * (`limits.reserved_accounts`, kept for the modes that list them), ordered by `limits.account_order`, then the pool
+ * order (priority, name). Without a mode only the common order applies (reserved accounts included: an owner check).
+ */
+export function modeAccounts<A extends Pick<Account, 'name' | 'provider'>>(
+  limits: Pick<Config['limits'], 'account_order' | 'accounts' | 'reserved_accounts'>,
+  pool: readonly A[],
+  provider: Provider,
+  mode?: AccountMode,
+): { accounts: A[]; listed: boolean } {
+  const ofProvider = pool.filter((a) => a.provider === provider);
+  const list = mode ? (limits.accounts[mode] ?? []) : [];
+  const listed = list.map((name) => ofProvider.find((a) => a.name === name)).filter((a): a is A => a !== undefined);
+  if (listed.length > 0) return { accounts: listed, listed: true };
+  const reserved = new Set(mode ? limits.reserved_accounts : []);
+  const order = limits.account_order;
+  const rank = (a: A) => {
+    const i = order.indexOf(a.name);
+    return i < 0 ? order.length : i;
+  };
+  const accounts = ofProvider
+    .map((a, i) => ({ a, i }))
+    .filter((x) => !reserved.has(x.a.name))
+    .sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i)
+    .map((x) => x.a);
+  return { accounts, listed: false };
 }
 
 /** The account order setting (SPEC §9): only names of existing accounts (task VM-120). */
@@ -157,14 +196,34 @@ export class AccountService {
    * returns the layers changed (`global`, project slugs).
    */
   private renameInConfig(from: string, to: string): string[] {
+    // `account_order`, `reserved_accounts` and every mode's `accounts` list (VM-503).
+    const rename = (list: unknown) =>
+      Array.isArray(list) && list.includes(from) ? list.map((n) => (n === from ? to : n)) : null;
     const swap = (data: JsonObject | null | undefined): JsonObject | null => {
-      const limits = data?.limits as { account_order?: unknown } | undefined;
-      const order = limits?.account_order;
-      if (!Array.isArray(order) || !order.includes(from)) return null;
-      return {
-        ...data,
-        limits: { ...(limits as JsonObject), account_order: order.map((n) => (n === from ? to : n)) },
-      } as JsonObject;
+      const limits = data?.limits as
+        { account_order?: unknown; reserved_accounts?: unknown; accounts?: Record<string, unknown> } | undefined;
+      if (!limits) return null;
+      const next: JsonObject = { ...(limits as JsonObject) };
+      let changed = false;
+      for (const key of ['account_order', 'reserved_accounts'] as const) {
+        const list = rename(limits[key]);
+        if (list) {
+          next[key] = list;
+          changed = true;
+        }
+      }
+      if (limits.accounts && typeof limits.accounts === 'object' && !Array.isArray(limits.accounts)) {
+        const modes: JsonObject = { ...(limits.accounts as JsonObject) };
+        for (const [mode, value] of Object.entries(limits.accounts)) {
+          const list = rename(value);
+          if (list) {
+            modes[mode] = list;
+            changed = true;
+          }
+        }
+        next.accounts = modes;
+      }
+      return changed ? ({ ...data, limits: next } as JsonObject) : null;
     };
     const changed: string[] = [];
     const config = this.opts.repos.config;
@@ -263,7 +322,7 @@ export class AccountService {
         this.opts.events?.publish({
           type: 'account.renamed',
           actor,
-          summary: `account renamed ${account.name} → ${updated.name}${config.length ? ` (account_order in ${config.join(', ')})` : ''}`,
+          summary: `account renamed ${account.name} → ${updated.name}${config.length ? ` (account lists in ${config.join(', ')})` : ''}`,
           data: { account_id: account.id, from: account.name, name: updated.name, config },
         });
       }
@@ -419,21 +478,49 @@ export class AccountService {
         this.opts.vault?.delete(s);
       }
       // Its name leaves `limits.account_order` everywhere (task VM-120); an order it empties stays empty, with a note.
-      const order = this.opts.repos.config
-        ? removeFromLayers(
-            { config: this.opts.repos.config, projects: this.opts.repos.projects },
-            ACCOUNT_ORDER_PATH,
-            account.name,
-          )
+      const layers = this.opts.repos.config
+        ? { config: this.opts.repos.config, projects: this.opts.repos.projects }
+        : null;
+      const order = layers ? removeFromLayers(layers, ACCOUNT_ORDER_PATH, account.name) : { changed: [], emptied: [] };
+      // And every mode's account list and the reserved accounts (VM-503); a mode list it empties is noted too.
+      const before = layers ? this.modeLists() : new Map<string, string[]>();
+      const roles = layers ? removeFromLayers(layers, 'limits.accounts.*', account.name) : { changed: [], emptied: [] };
+      const reserved = layers
+        ? removeFromLayers(layers, 'limits.reserved_accounts', account.name)
         : { changed: [], emptied: [] };
+      const emptiedModes = [...before].filter(([layer, modes]) => {
+        const now = this.modeLists().get(layer) ?? [];
+        return modes.some((m) => !now.includes(m));
+      });
       this.opts.events?.publish({
         type: 'account.deleted',
         actor,
         summary:
           `account ${account.name} deleted` +
-          `${order.changed.length ? ` (removed from account_order in ${order.changed.join(', ')})` : ''}`,
-        data: { id: account.id, name: account.name, config: order.changed },
+          `${order.changed.length ? ` (removed from account_order in ${order.changed.join(', ')})` : ''}` +
+          `${roles.changed.length ? ` (removed from mode account lists in ${roles.changed.join(', ')})` : ''}` +
+          `${reserved.changed.length ? ` (no longer reserved in ${reserved.changed.join(', ')})` : ''}`,
+        data: {
+          id: account.id,
+          name: account.name,
+          config: [...new Set([...order.changed, ...roles.changed, ...reserved.changed])],
+        },
       });
+      for (const [layer, modes] of emptiedModes) {
+        const now = this.modeLists().get(layer) ?? [];
+        const lost = modes.filter((m) => !now.includes(m));
+        const project = layer === 'global' ? undefined : this.opts.repos.projects.list().find((p) => p.slug === layer);
+        this.health.raise({
+          key: `${accountOrderEmptyKey(layer)}:modes`,
+          title: `Account list of ${lost.join(', ')} runs is empty${layer === 'global' ? '' : ` in ${layer}`}`,
+          context:
+            `Deleting account ${account.name} emptied \`limits.accounts\` of ${lost.join(', ')}` +
+            `${layer === 'global' ? '' : ` in project ${layer}`}: those runs now use the common account order ` +
+            '(without reserved accounts). Pick their accounts again in Settings → Limits (/settings), or leave it so.',
+          urgency: 'low',
+          ...(project ? { project_id: project.id } : {}),
+        });
+      }
       for (const layer of order.emptied) {
         const project = layer === 'global' ? undefined : this.opts.repos.projects.list().find((p) => p.slug === layer);
         this.health.raise({
@@ -448,6 +535,21 @@ export class AccountService {
         });
       }
     });
+  }
+
+  /** Per layer (`global`, project slugs): the modes whose `limits.accounts` list is set and not empty (VM-503). */
+  private modeLists(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    const of = (data: unknown) => {
+      const accounts = ((data as JsonObject | undefined)?.limits as JsonObject | undefined)?.accounts;
+      if (!accounts || typeof accounts !== 'object' || Array.isArray(accounts)) return [];
+      return Object.entries(accounts)
+        .filter(([, v]) => Array.isArray(v) && v.length > 0)
+        .map(([m]) => m);
+    };
+    out.set('global', of(this.opts.repos.config?.get()?.data));
+    for (const p of this.opts.repos.projects.list()) out.set(p.slug, of(p.config_overrides));
+    return out;
   }
 
   /** Appends `name` to the global `limits.account_order`; false when it is listed already (or there is no config). */
@@ -472,6 +574,64 @@ export class AccountService {
     };
   }
 
+  /** Every config reference to account names (VM-120, VM-503): the order, the mode lists, the reserved accounts. */
+  accountRefs(): ConfigRef[] {
+    const known = () => new Set(this.opts.repos.accounts.list().map((a) => a.name));
+    return ACCOUNT_REF_PATHS.map((path) => ({ path, kind: 'account', known }));
+  }
+
+  /**
+   * A mode's account list must hold accounts of the mode's provider (VM-503): `modes.<mode>.provider`, the
+   * controller's for `controller` and `global_controller`; chats pick their provider per chat and are not checked.
+   * Returns the problems of the effective config (empty = fine). Unknown names are the reference check's job.
+   */
+  modeAccountProblems(config: Config): string[] {
+    const problems: string[] = [];
+    const providerOf = (mode: string): Provider | null => {
+      if (mode === 'controller' || mode === 'global_controller') return config.controller.provider;
+      const profile = (config.modes as Record<string, { provider: Provider } | undefined>)[mode];
+      return profile?.provider ?? null;
+    };
+    for (const [mode, names] of Object.entries(config.limits.accounts)) {
+      const provider = providerOf(mode);
+      if (!provider) continue;
+      const other = names
+        .map((n) => this.opts.repos.accounts.getByName(n))
+        .filter((a): a is Account => !!a && a.provider !== provider);
+      if (other.length) {
+        problems.push(
+          `limits.accounts.${mode}: ${other.map((a) => `${a.name} is a ${a.provider} account`).join(', ')}, but ` +
+            `${mode} runs use ${provider}${mode === 'controller' || mode === 'global_controller' ? ' (controller.provider)' : ` (modes.${mode}.provider)`}; ` +
+            'list accounts of that provider or change the provider first',
+        );
+      }
+    }
+    return problems;
+  }
+
+  /**
+   * Why a run of `q` finds no account (VM-503, scheduler status and placement): which accounts its mode may use and
+   * the state of each, e.g. `design runs use only claude-b (limits.accounts.design): claude-b limited until …`.
+   */
+  explain(q: AccountQuery): string {
+    const limits = this.limitsFor(q.projectId);
+    const { accounts, listed } = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode);
+    const state = (a: Account) =>
+      a.state === 'limited' && a.limited_until
+        ? `${a.name} limited until ${a.limited_until}`
+        : a.state !== 'ok'
+          ? `${a.name} ${a.state}`
+          : `${a.name} not usable on this node or project`;
+    const busy = accounts.filter((a) => !this.usable(a, q));
+    const who = q.mode ? `${q.mode} runs` : 'runs';
+    if (accounts.length === 0) {
+      const reserved = q.mode && limits.reserved_accounts.length ? ' (the others are reserved for other modes)' : '';
+      return `no ${q.provider} account for ${who}${reserved}`;
+    }
+    const scope = listed ? `${who} use only ${accounts.map((a) => a.name).join(', ')} (limits.accounts.${q.mode})` : '';
+    return `${scope ? `${scope}: ` : ''}${busy.map(state).join(', ')}`.slice(0, 500);
+  }
+
   /**
    * Master start (task VM-120): drops names of accounts that do not exist from every stored `limits.account_order`
    * (placeholders of the old default, accounts deleted before deletions cleaned up), with a `config.cleaned` event.
@@ -481,19 +641,19 @@ export class AccountService {
     const config = this.opts.repos.config;
     if (!config) return {};
     return this.atomic(() => {
-      const removed = dropUnknown({ config, projects: this.opts.repos.projects }, [this.accountOrderRef()]);
+      const removed = dropUnknown({ config, projects: this.opts.repos.projects }, this.accountRefs());
       const perLayer = Object.fromEntries(
-        Object.entries(removed).map(([layer, r]) => [layer, r[ACCOUNT_ORDER_PATH] ?? []]),
+        Object.entries(removed).map(([layer, r]) => [layer, [...new Set(Object.values(r).flat())]]),
       );
       const layers = Object.keys(perLayer);
       if (layers.length) {
         this.opts.events?.publish({
           type: 'config.cleaned',
           actor: 'system',
-          summary: `unknown accounts removed from limits.account_order (${layers
+          summary: `unknown accounts removed from account lists (${layers
             .map((l) => `${l}: ${perLayer[l]!.join(', ')}`)
             .join('; ')})`,
-          data: { path: ACCOUNT_ORDER_PATH, removed: perLayer },
+          data: { path: ACCOUNT_ORDER_PATH, removed: perLayer, paths: removed } as unknown as JsonObject,
         });
       }
       return perLayer;
@@ -550,28 +710,27 @@ export class AccountService {
    * first, in that order (task 50), then priority, then name.
    */
   select(q: AccountQuery): Account | undefined {
-    const order = this.accountOrder(q.projectId);
-    const rank = (a: Account) => {
-      const i = order.indexOf(a.name);
-      return i < 0 ? order.length : i;
-    };
-    return this.list({ provider: q.provider })
-      .map((a, i) => ({ a, i }))
-      .sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i)
-      .map((x) => x.a)
-      .find((a) => this.usable(a, q));
+    const limits = this.limitsFor(q.projectId);
+    return modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode).accounts.find((a) =>
+      this.usable(a, q),
+    );
   }
 
-  private accountOrder(projectId: string): string[] {
+  /** The accounts `mode` may use in the project, in selection order (VM-503; the Accounts page roles, explain). */
+  forMode(projectId: string, provider: Provider, mode?: AccountMode): Account[] {
+    return modeAccounts(this.limitsFor(projectId), this.list({ provider }), provider, mode).accounts;
+  }
+
+  private limitsFor(projectId: string): Config['limits'] {
     const global = this.opts.repos.config?.get()?.data;
     const project = this.opts.repos.projects.get(projectId);
     try {
       return resolveConfig({
         global: (global ?? {}) as ConfigOverrides,
         ...(project ? { project: project.config_overrides as ConfigOverrides } : {}),
-      }).config.limits.account_order;
+      }).config.limits;
     } catch {
-      return [];
+      return resolveConfig({}).config.limits;
     }
   }
 

@@ -504,6 +504,58 @@ describe('node join and channel (task 30)', () => {
     expect(agent.state).toBe('connected');
   });
 
+  it('hello after a restart (VM-528): previous_exit reaches the master and names the cause on the lost runs; a reconnect keeps live runs', async () => {
+    const t = await setup();
+    const project = t.db.repos.projects.create({ slug: 'rst', name: 'Restart' });
+    const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
+    const joined = await joinMaster({ master: t.url, joinToken: jt, name: 'rst', hello: nodeHello() });
+    const mk = () =>
+      t.db.repos.runs.create({
+        project_id: project.id,
+        node_id: joined.node.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+        task_ids: [],
+      } as never) as { id: string };
+    const live = mk();
+    const gone = mk();
+    let first = true;
+    const agent = new NodeAgent({
+      master: t.url,
+      token: joined.token,
+      hello: () => {
+        const exit = first
+          ? {
+              previous_exit: {
+                cause: 'killed' as const,
+                at: null,
+                detail: 'the previous node process was killed without a clean stop: an OOM kill of the node agent',
+              },
+            }
+          : {};
+        first = false;
+        return nodeHello({ active_runs: [live.id], ...exit });
+      },
+      heartbeat: () => ({}),
+      initialBackoffMs: 20,
+    });
+    cleanups.push(() => agent.stop());
+    agent.start();
+    await until(() => (t.db.repos.runs.get(gone.id) as { status: string }).status === 'lost');
+    expect((t.db.repos.runs.get(gone.id) as { reason: string }).reason).toBe(
+      'the node restarted (the previous node process was killed without a clean stop: an OOM kill of the node agent); the session is gone',
+    );
+    expect((t.db.repos.runs.get(live.id) as { status: string }).status).toBe('running');
+    // The channel drops and comes back (same process): the live run stays.
+    (agent as unknown as { ws: { close(): void } }).ws.close();
+    await until(() => agent.state !== 'connected');
+    await until(() => agent.state === 'connected');
+    expect((t.db.repos.runs.get(live.id) as { status: string }).status).toBe('running');
+  });
+
   it('rejects non-node tokens on the channel and bad join requests', async () => {
     const t = await setup();
     const ws = new WebSocket(`${t.url.replace('http', 'ws')}/api/v1/nodes/ws`, {

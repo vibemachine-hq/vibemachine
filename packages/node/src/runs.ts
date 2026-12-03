@@ -36,6 +36,7 @@ import {
   type RuntimeMount,
   type RuntimeGpu,
   type RuntimeSpec,
+  type RuntimeExit,
   type RuntimeHandle,
   type ScriptRunResult,
   runPressureLimits,
@@ -330,6 +331,14 @@ interface ActiveRun {
   git?: RunGit;
   /** The session's container exited: post-run git owns the repos now (task VM-154). */
   exited?: boolean;
+  /**
+   * Steer messages that arrived while the session took no live input but the run was not over yet (VM-527): stdin
+   * closed after a result (the background-job hold ran out) while the CLI kept working, or between its exit and
+   * post-run. They resume the session as its next input once the CLI exits.
+   */
+  queuedSteers?: { text: string; by: string; message: string; images: AgentImage[] }[];
+  /** Post-run (commit, push, merge) started: steer is refused from here on (VM-527). */
+  postRun?: boolean;
   /** A push on demand in progress (one at a time per run, task VM-154). */
   pushing?: boolean;
   /** Set while a push on demand keeps the container frozen; stop and control wait for it (task VM-154). */
@@ -1677,24 +1686,43 @@ export class RunExecutor {
    * A steer message into the running session (task 316): written to the CLI's stdin at once (the CLI takes it at its
    * next turn) and recorded in the transcript as an owner event. Sessions without live input (Codex exec) refuse.
    */
-  async steer(runId: string, text: string, by: string, attachments: readonly NodeAttachment[] = []): Promise<void> {
+  async steer(
+    runId: string,
+    text: string,
+    by: string,
+    attachments: readonly NodeAttachment[] = [],
+  ): Promise<{ delivered: boolean; queued: boolean }> {
     const entry = this.active.get(runId);
     if (!entry?.handle || entry.startedAt === undefined) throw new Error('the run is not running on this node');
+    if (entry.postRun) throw postRunError();
     if (entry.stopReason) throw new Error('the run is stopping');
     const steer = entry.adapter?.steer?.bind(entry.adapter);
     if (!steer || !entry.input || !entry.handle.write) {
       throw new Error(`${entry.adapter?.name ?? 'this'} sessions take no live input; steer needs a Claude run`);
     }
-    if (!entry.input.open) throw new Error(FINISHED);
+    // An idle interactive session ends for good (its next message resumes it); a work run between turns does not.
+    if (entry.interactive && !entry.input.open) throw new Error(FINISHED);
     const { message, images } = await this.withAttachments(entry, text, attachments);
-    if (!entry.input.open) throw new Error(FINISHED);
-    // A waiting session (VM-213): the message starts its next turn now instead of at the wake-up.
-    if (entry.input.holding) this.endHold(entry.input, false);
-    if (!entry.handle.write(steer(message, images))) throw new Error('the session no longer reads its input');
-    entry.input.written++;
+    if (entry.postRun) throw postRunError();
+    if (entry.stopReason) throw new Error('the run is stopping');
+    if (entry.interactive && !entry.input.open) throw new Error(FINISHED);
+    let queued = false;
+    if (!entry.input.open || entry.exited) {
+      // VM-527: stdin is closed but the run goes on (the CLI still works, or post-run has not started): the message
+      // waits and resumes the session as its next input when the CLI exits.
+      (entry.queuedSteers ??= []).push({ text, by, message, images });
+      queued = true;
+    } else {
+      // A waiting session (VM-213): the message starts its next turn now instead of at the wake-up.
+      if (entry.input.holding) this.endHold(entry.input, false);
+      if (!entry.handle.write(steer(message, images))) {
+        (entry.queuedSteers ??= []).push({ text, by, message, images });
+        queued = true;
+      } else entry.input.written++;
+    }
     await this.ownerEvent(runId, {
       action: 'steer',
-      text,
+      text: queued ? `${text}\n${QUEUED_NOTE}` : text,
       by,
       // What the transcript shows with the message (task 537): names and artifacts, never the bytes.
       ...(attachments.length
@@ -1710,6 +1738,7 @@ export class RunExecutor {
           }
         : {}),
     });
+    return { delivered: !queued, queued };
   }
 
   /** Saves a message's attachments into the session workspace (task 537); the images for the adapter. */
@@ -2203,7 +2232,7 @@ export class RunExecutor {
         images = saved.images;
         prompt += failedNote(saved.failed);
       }
-      const command = adapter.command({
+      const commandSpec = {
         runId: run.id,
         prompt,
         ...(images.length ? { images } : {}),
@@ -2216,7 +2245,8 @@ export class RunExecutor {
         ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
         ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
         ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
-      });
+      };
+      const command = adapter.command(commandSpec);
       const files = {
         ...skills.files,
         ...command.files,
@@ -2366,7 +2396,7 @@ export class RunExecutor {
       }
       begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
       entry.handle = await runtime.start(spec);
-      const handle = entry.handle;
+      let handle = entry.handle;
       done('ok');
       if (entry.host) {
         entry.hostShell = {
@@ -2389,19 +2419,18 @@ export class RunExecutor {
       if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       entry.startedAt = this.now();
       entry.adapter = adapter;
-      if (command.stdinOpen && handle.write) {
-        entry.input = {
-          written: 1,
-          results: 0,
-          open: true,
-          jobs: new Map(),
-          holdMs:
-            run.background_hold_minutes !== undefined
-              ? run.background_hold_minutes * 60_000
-              : (this.opts.backgroundHoldMs ?? DEFAULT_BACKGROUND_HOLD_MS),
-          logHold: (detail) => report('session', 'info', { detail }),
-        };
-      }
+      const liveInput = (written: number): NonNullable<ActiveRun['input']> => ({
+        written,
+        results: 0,
+        open: true,
+        jobs: new Map(),
+        holdMs:
+          run.background_hold_minutes !== undefined
+            ? run.background_hold_minutes * 60_000
+            : (this.opts.backgroundHoldMs ?? DEFAULT_BACKGROUND_HOLD_MS),
+        logHold: (detail) => report('session', 'info', { detail }),
+      });
+      if (command.stdinOpen && handle.write) entry.input = liveInput(1);
       if (run.interactive && entry.input) {
         entry.interactive = {
           idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
@@ -2416,38 +2445,100 @@ export class RunExecutor {
       if (run.warn_before_minutes) entry.warn = { minutes: run.warn_before_minutes, sent: false };
       this.arm(entry, run.max_run_minutes);
       let threadId: string | undefined;
-      for await (const line of handle.output()) {
-        const events = adapter.parse(line);
-        await channel.runEvent(run.id, line, events);
-        for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
-        for (const ev of events) tallyEvent(tally, ev);
-        if (entry.input?.open) {
-          const input = entry.input;
-          // VM-338: a batch with only job updates (a completion notification) is not yet the next turn; the last job
-          // completing with nothing else pending lets the session go at once.
-          for (const ev of events) noteWake(input, ev, this.now());
-          if (input.holding && events.length > 0) {
-            const turn = events.some((e) => e.kind !== 'background_task');
-            if (turn) this.endHold(input, false);
-            else if (holdUntil(input, this.now()) <= this.now()) this.graceHold(input, entry);
-          }
-          const results = events.filter((e) => e.kind === 'result').length;
-          if (results > 0) {
-            entry.input.results += results;
-            this.settleInput(entry);
-            if (run.autocommit && ws) this.queueAutoCommit(run, entry, ws.dir);
-          } else if (entry.input.quiet) {
-            // Output again: the CLI is working on the unanswered message; wait for its result.
-            clearTimeout(entry.input.quiet);
-            entry.input.quiet = undefined;
+      let ended: RuntimeExit;
+      let continuations = 0;
+      for (;;) {
+        for await (const line of handle.output()) {
+          const events = adapter.parse(line);
+          await channel.runEvent(run.id, line, events);
+          for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
+          for (const ev of events) tallyEvent(tally, ev);
+          if (entry.input?.open) {
+            const input = entry.input;
+            // VM-338: a batch with only job updates (a completion notification) is not yet the next turn; the last job
+            // completing with nothing else pending lets the session go at once.
+            for (const ev of events) noteWake(input, ev, this.now());
+            if (input.holding && events.length > 0) {
+              const turn = events.some((e) => e.kind !== 'background_task');
+              if (turn) this.endHold(input, false);
+              else if (holdUntil(input, this.now()) <= this.now()) this.graceHold(input, entry);
+            }
+            const results = events.filter((e) => e.kind === 'result').length;
+            if (results > 0) {
+              entry.input.results += results;
+              this.settleInput(entry);
+              if (run.autocommit && ws) this.queueAutoCommit(run, entry, ws.dir);
+            } else if (entry.input.quiet) {
+              // Output again: the CLI is working on the unanswered message; wait for its result.
+              clearTimeout(entry.input.quiet);
+              entry.input.quiet = undefined;
+            }
           }
         }
+        ended = await handle.wait();
+        exited = true;
+        entry.exited = true;
+        // A push on demand still importing holds the mirror lock; post-run git queues behind it.
+        await entry.frozen;
+        // VM-527: steer messages that came while the session took no live input resume it as its next input — the
+        // same workspace and conversation in a new process (Claude `--resume`), before post-run.
+        const queued = entry.queuedSteers ?? [];
+        const write = adapter.steer?.bind(adapter);
+        if (
+          queued.length === 0 ||
+          entry.stopReason ||
+          !threadId ||
+          !write ||
+          continuations >= MAX_STEER_CONTINUATIONS ||
+          outcomeOf(ended, tally, undefined).outcome !== 'succeeded'
+        ) {
+          break;
+        }
+        continuations++;
+        entry.queuedSteers = [];
+        report('session', 'info', {
+          detail: `resuming the session for ${queued.length} steer message(s) that came after its input closed`,
+        });
+        const resume = adapter.command({ ...commandSpec, prompt: '', images: undefined, resumeSessionId: threadId });
+        try {
+          handle = await runtime.start({
+            ...spec,
+            argv: resume.argv,
+            stdin: queued.map((q) => write(q.message, q.images)).join(''),
+            stdinOpen: true,
+          });
+        } catch (err) {
+          // Not delivered: reported with the run's end below.
+          entry.queuedSteers = [...queued, ...(entry.queuedSteers ?? [])];
+          report('session', 'warn', {
+            detail: `could not resume the session for steer messages: ${err instanceof Error ? err.message : String(err)}`,
+          });
+          break;
+        }
+        entry.handle = handle;
+        exited = false;
+        entry.exited = false;
+        entry.input = liveInput(queued.length);
+        this.arm(entry, entry.control.max_run_minutes ?? run.max_run_minutes);
+        // A stop that raced the resume.
+        if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
       }
-      const ended = await handle.wait();
-      exited = true;
-      entry.exited = true;
-      // A push on demand still importing holds the mirror lock; post-run git queues behind it.
-      await entry.frozen;
+      // From here on a steer cannot reach this run (VM-527); one queued too late is reported, not lost silently.
+      entry.postRun = true;
+      if (entry.queuedSteers?.length) {
+        const lost = entry.queuedSteers;
+        entry.queuedSteers = [];
+        report('session', 'warn', {
+          detail: `${lost.length} steer message(s) were not delivered: the session ended (${entry.stopReason ?? outcomeOf(ended, tally, undefined).reason}) before it could take them`,
+        });
+        for (const q of lost) {
+          await this.ownerEvent(run.id, {
+            action: 'steer_not_delivered',
+            text: `Not delivered (the run ended before the session could take it): ${q.text}`,
+            by: q.by,
+          });
+        }
+      }
       // Codex account limits from the thread's rollout (task 540): a synthetic line carries the rate_windows event.
       if (codexHome && threadId) {
         const windows = await codexRateWindows(codexHome, threadId);
@@ -3186,9 +3277,25 @@ export function runDockerSocketPath(
   return candidates.find((p) => Buffer.byteLength(p) <= UNIX_SOCKET_MAX);
 }
 
-/** Steer refusal when the session's stdin is closed (VM-213: says what the run does now). */
+/** Steer refusal when an interactive session went idle (VM-213: says what the run does now). */
 const FINISHED =
   'the session finished its last turn and the run is ending (post-run: commit, push, merge); add a task or steer the next run';
+
+/** Steer refusal once post-run started (VM-527): code `post_run`, the master answers 409 with that reason. */
+function postRunError(): Error {
+  return Object.assign(
+    new Error(
+      'the session ended and post-run started (commit, push, merge); the message cannot reach this run — add a task or steer the next run',
+    ),
+    { code: 'post_run' },
+  );
+}
+
+/** Added to a queued steer in the transcript (VM-527). */
+const QUEUED_NOTE = '(queued: the session takes no live input right now; delivered as its next input when it resumes)';
+
+/** A run resumes its session for queued steer messages at most this often (VM-527). */
+export const MAX_STEER_CONTINUATIONS = 10;
 
 /** Slack after a scheduled wake-up before a holding session's stdin closes (VM-213). */
 export const WAKE_SLACK_MS = 5 * 60_000;

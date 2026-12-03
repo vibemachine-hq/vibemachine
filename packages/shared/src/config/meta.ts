@@ -144,7 +144,7 @@ export type SettingControl =
   | { kind: 'node' }
   | { kind: 'project' }
   /** An account name; `multiple` = an ordered list. */
-  | { kind: 'account'; multiple?: boolean }
+  | { kind: 'account'; multiple?: boolean; /** What an empty list means (VM-503). */ empty?: string }
   | { kind: 'timezone' }
   /** Records and complex values. */
   | { kind: 'json' }
@@ -630,6 +630,35 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'account whose limits you want spent first at the top.',
       control: { kind: 'account', multiple: true },
       effect: 'immediate',
+      related: ['limits.accounts.*', 'limits.reserved_accounts'],
+    },
+    'limits.accounts.*': {
+      label: 'Accounts ({1} runs)',
+      description:
+        'The accounts {1} runs use, in this order. When it names accounts of the run’s provider, {1} runs use only ' +
+        'those — e.g. a separate account for design, or a Codex account for one role (set the mode’s provider too). ' +
+        'Empty = the common account order, without reserved accounts.',
+      control: { kind: 'account', multiple: true, empty: 'the common account order' },
+      effect: 'immediate',
+      related: ['limits.account_order', 'limits.reserved_accounts'],
+    },
+    'limits.accounts.global_controller': {
+      label: 'Accounts (global controller)',
+      description:
+        'The accounts the global controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
+        'the common account order, without reserved accounts.',
+      control: { kind: 'account', multiple: true, empty: 'the common account order' },
+      effect: 'immediate',
+      related: ['limits.accounts.controller', 'limits.reserved_accounts'],
+    },
+    'limits.reserved_accounts': {
+      label: 'Reserved accounts',
+      description:
+        'Accounts kept for the roles that list them under Accounts (mode runs): no other mode uses them, so e.g. ' +
+        'dev runs never spend the limit of the account the controller and merge runs rely on.',
+      control: { kind: 'account', multiple: true, empty: 'none reserved' },
+      effect: 'immediate',
+      related: ['limits.accounts.*'],
     },
     'budget.daily_usd': {
       label: 'Daily budget',
@@ -869,6 +898,41 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       effect: 'immediate',
       nullLabel: "the master's host",
+    },
+    'controllers.danger_repos': {
+      label: 'Danger mode repos',
+      description:
+        'Projects whose repos the danger-mode session gets as read-write checkouts (under danger/<project>/ in its ' +
+        'workspace). Their run branch is pushed like any run branch, never merged by itself.',
+      control: { kind: 'chips' },
+      risk: 'careful',
+      effect: 'next_run',
+    },
+    'controllers.danger_companion_remote': {
+      label: 'Danger mode companion repo',
+      description:
+        'A private companion repo the danger-mode session gets as a read-write checkout (under danger/companion/), ' +
+        'e.g. the host rules of this installation. An http(s) remote without credentials.',
+      control: text,
+      risk: 'careful',
+      effect: 'next_run',
+      nullLabel: 'none',
+    },
+    'controllers.danger_companion_credential': {
+      label: 'Companion repo credential',
+      description:
+        "Vault secret with the companion remote's credential (user:password or a token). Only the node uses it, " +
+        'never the session itself.',
+      control: { kind: 'secret' },
+      risk: 'careful',
+      effect: 'next_run',
+      nullLabel: 'anonymous',
+    },
+    'controllers.danger_companion_branch': {
+      label: 'Companion repo branch',
+      description: 'The companion repo branch the session starts from and its run branch is based on.',
+      control: text,
+      effect: 'next_run',
     },
     ...guardEntries(),
     'guards.run.*.self_raise_max': {

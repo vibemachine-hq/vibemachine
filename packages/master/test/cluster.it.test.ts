@@ -5,6 +5,7 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const env = process.env;
@@ -452,6 +453,30 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         expect(ended.status, ended.reason ?? '').toBe('succeeded');
         const log = await api<{ text?: string }>('GET', `/runs/${run.id}/log?format=text`);
         expect(JSON.stringify(log.body)).toContain(`to node ${node}`);
+      }
+      // The node agent's own memory (VM-551): reported against the container's 256 MB limit; the peak of a join, a
+      // replayed run and its log streaming is printed (the measurement behind the default limit, INSTALL-NODE.md).
+      for (const n of nodes) {
+        const mem = await until(
+          async () => {
+            const hb = (
+              await api<{ last_heartbeat: { agent_memory?: Record<string, number | null> } | null }>(
+                'GET',
+                `/nodes/${n.id}`,
+              )
+            ).body.last_heartbeat;
+            return hb?.agent_memory ?? undefined;
+          },
+          () => started.map((x) => `${x}:\n${logs(x)}`).join('\n'),
+        );
+        expect(mem.limit_mb).toBe(256);
+        expect(mem.rss_mb).toBeGreaterThan(0);
+        expect(mem.used_mb).toBeLessThan(256);
+        // Passed tests' console output is hidden: the numbers go to a file next to the test's temp files.
+        appendFileSync(
+          join(tmpdir(), 'vibem-cluster-agent-memory.log'),
+          `${new Date().toISOString()} ${n.name} ${JSON.stringify(mem)}\n`,
+        );
       }
     },
   );

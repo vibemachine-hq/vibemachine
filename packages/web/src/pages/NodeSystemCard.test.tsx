@@ -2,7 +2,7 @@
 import type { Node } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { NodeSystemCard, uptimeText } from './NodeSystemCard.js';
+import { agentMemoryText, NodeSystemCard, uptimeText } from './NodeSystemCard.js';
 
 const system = {
   collected_at: new Date().toISOString(),
@@ -104,6 +104,22 @@ describe('NodeSystemCard (task VM-133)', () => {
     expect(none).toContain('linux/amd64 (native) · no emulation');
     expect(none).toContain('no QEMU binfmt entries');
     expect(renderToString(<NodeSystemCard node={node({ system })} />)).toContain('not reported (older node)');
+  });
+
+  it("shows the node agent's own memory against its limit; nodes that do not report it show no row (VM-551)", () => {
+    const html = renderToString(
+      <NodeSystemCard
+        node={node({
+          ram: { total_mb: 8062, free_mb: 4000 },
+          agent_memory: { rss_mb: 85, used_mb: 160, peak_mb: 230, limit_mb: 256 },
+          system,
+        })}
+      />,
+    );
+    expect(html).toContain('Node agent');
+    expect(html).toContain('85 MB RSS · 160 of 256 MB limit (63 %) · peak 230 MB');
+    expect(renderToString(<NodeSystemCard node={node({ system })} />)).not.toContain('Node agent');
+    expect(agentMemoryText({ rss_mb: 40, used_mb: 50, peak_mb: null, limit_mb: null })).toBe('40 MB RSS · no limit');
   });
 
   it('older nodes and nodes without a heartbeat get a note', () => {

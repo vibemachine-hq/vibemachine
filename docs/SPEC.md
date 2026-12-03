@@ -265,7 +265,23 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   is removed as before. On `run.salvaged` the master revokes the salvage tokens, puts a note on top of the handoff of
   the run's open tasks (the branch to continue from; the lost run already released them to `ready`, task VM-128),
   raises one `node` inbox item listing the run, tasks, repos, branch and commits (scripted, no LLM) and records event
-  `run.salvaged`. The salvaged branch is not merged automatically.
+  `run.salvaged`. The salvaged branch is not merged automatically: **VM-528** a salvaged branch with commits becomes a
+  **merge task** (`Merge <branch> into <merge_to> (<repo>)`, type `merge`, priority 0, labels `merge`, `salvage`; one
+  open task per branch, the same title as a conflict's merge task so the conflict-branch cleanup settles it), and the
+  run's tasks already in `review` get a dependency on it — a test run verifies them only once the merge task reached
+  `review`/`done`; the inbox item names the merge task. **Restart cause (VM-528):** the node keeps a marker
+  (`<data>/process/running.json`) while it runs and records an uncaught exception / unhandled rejection
+  (`crash.json`) before the process dies; at the next start a crash record means `crash`, a marker without one means
+  `killed` (no clean stop: an OOM kill of the node agent — its cgroup memory limit is named —, a Docker/host restart, a
+  power loss). The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
+  the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
+  process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running.
+  **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, peak_mb, limit_mb}` — the agent's
+  RSS and its cgroup (cgroup v2: `memory.current` without inactive file cache, `memory.peak`, `memory.max`; null where
+  unknown or unlimited). At ≥ 80 % of the limit the node shows the problem `agent_memory_high` (warning) and the owner
+  gets one `health` item per episode (key `node-agent-memory:<node>`), resolved below 70 %. The node page's System card
+  shows the line "Node agent". The 256 MB default stays (measured: ~50 MB in use under replayed runs, git preparing a
+  127 MB workspace ~20 MB more; INSTALL-NODE.md).
 - **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
   minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
   (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and
@@ -1010,6 +1026,9 @@ limits:
   fallback: { dev: codex, test: none, merge: none }
   wait: { max_hours: 6, then: ask }
   account_order: []                  # existing account names only; the first account added goes here (VM-120)
+  accounts: { dev: [], test: [], merge: [], controller: [], chat: [], research: [], design: [], global_controller: [] }
+                                     # accounts per role (VM-503): names in order; [] = the common order
+  reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
@@ -1040,7 +1059,7 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -1244,8 +1263,20 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
   task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
   handoff; VM-218 acts on the answer. A design task filed `--for <KEY>` makes `<KEY>` depend on it, so the
-  implementation waits for the design (the dev harness says so). Still open: Claude artifacts and Codex image
-  generation (VM-524).
+  implementation waits for the design (the dev harness says so). **Design tools (VM-524 finding, VM-536):** headless
+  runs get no Claude Artifact tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `ArtifactCheck`: off by default
+  for `-p`/SDK sessions, and they need a full claude.ai `/login` — the vault's `claude setup-token` token, injected as
+  `CLAUDE_CODE_OAUTH_TOKEN`, carries only `user:inference` and cannot publish) and no working `DesignSync` (it needs
+  the design scopes of an interactive `/design-login`; its target, standalone claude.ai/design, closes 2026-12-14). So
+  local HTML mockups in the repo are the default design path for every provider; the reference is the repo export
+  `docs/design/mockups/` (plus an artifact export the owner attaches to a task), and the harness says so. A per-node
+  claude.ai login for artifacts and Codex image generation wait for the owner's decision
+  (`docs/proposals/VM-524-design-tools-headless.md`, steps 2–5). The owner chose to verify first (VM-537):
+  `node scripts/design-tools-check.mjs [--artifact <url>] [--codex-home <account dir>]`, run by the owner by hand on a
+  node (never in the gate or a run), signs in once in a fresh private `CLAUDE_CONFIG_DIR` and spends at most 3 small
+  Claude sessions (haiku, low effort, ≤ 4 turns: login + `CLAUDE_CODE_ARTIFACT=1` tool list and a tiny publish, a read
+  of the given artifact, an injected `CLAUDE_CODE_OAUTH_TOKEN` + `CLAUDE_CODE_ARTIFACT=1`) and 1 Codex `image_gen`
+  call; it writes a redacted `report.md`/`report.json` (private transcripts beside them) and deletes the login.
 - **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
@@ -1366,7 +1397,22 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   again; a config patch writing an unknown name there is refused with 400 `validation_failed` (`details: {reason:
   unknown_reference, unknown: {<path>: [names]}}`; `config/refs.ts`, the check other entity references reuse, VM-124);
   at start the master drops unknown names from stored orders
-  (`config.cleaned` event). History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
+  (`config.cleaned` event). **Accounts per role (VM-503):** `limits.accounts.<mode>` (`dev`, `test`, `merge`,
+  `research`, `design`, `controller`, `chat`, `global_controller` = the global controller's sessions) names accounts in
+  selection order; when it names accounts of the run's provider, runs of that mode use **only** those, in that order
+  (e.g. design on its own account; a Codex account for one role with `modes.<mode>.provider: codex`). An empty list
+  (default) = the common order above **without reserved accounts**: `limits.reserved_accounts` are used only by the
+  modes whose list names them (e.g. one account for controller + merge that dev runs never spend). A provider with no
+  account in the mode's list (a limit fallback) uses its common order. Global and project layers as usual; the same
+  reference rules as the order (unknown names 400, renames and deletions followed in every layer — a mode list a
+  deletion empties raises a low `health` item `account-order-empty:<layer>:modes`, the start sweep cleans all three);
+  a mode's list may hold only accounts of its provider (`modes.<mode>.provider`, `controller.provider` for the
+  controllers; chats are not checked): a patch breaking that — also by changing the provider — is refused with 400
+  `validation_failed` `details.reason: account_provider_mismatch`. When every account of a mode is limited, that mode
+  waits or falls back per `limits.on_limit` (placement finds no account for it) while other modes keep running; the
+  placement refusal names why: `no usable claude account (design runs use only claude-b (limits.accounts.design):
+  claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
+  Limits a per-mode account list and the reserved accounts; `vibem account ls` prints `roles: …`. History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
   usage event and count ended runs; a window restarts at the first usage after it elapsed. These are **VibeMachine's
   share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
   session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization
@@ -1409,7 +1455,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   pushed a run branch with commits for, after runs that ended `succeeded`, `stopped` or `limited` (a failed run's
   work stays on its branch). A conflict creates one merge task per branch (`Merge <branch> into <merge_to> (<repo>)`,
   type `merge`, priority 0, label `merge`, the branch's files and how to merge it) and seeds the project's
-  agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The conflicting
+  agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The run's tasks
+  in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
+  runs wait for it (a merge task in `review` or `done` satisfies it). **Test runs get only merged work (VM-529):**
+  `tasks/next?mode=test` (also a test run's own task and its prompt's review queue) skips a review task whose newest
+  work run is still active (its branch merges when that run ends) or was lost less than 24 h ago with no merge task
+  it depends on in `review`/`done` (the salvaged branch becomes a merge task first, VM-528); the explain reason says
+  `<KEY> is not merged yet: …`. The conflicting
   branch is already in the merge run's session repo as `origin/<branch>`; once a later merge moves `merge_to` past
   it (the merge run merged it), the master deletes it on the provider (`GitProvider.deleteMergedBranch`, only when
   `merge_to` contains its head; merge tasks of the last 14 days; task 300). A merge task of a branch deleted that way
@@ -1627,8 +1679,20 @@ event's `data.placement`.
   starts or ends (`danger.started`/`danger.ended`, off or expiry), a session whose rights no longer match ends at once
   like a refresh — an elevated one mid-turn too, its unit and sudoers drop-in go with it — and the next message starts
   one with the right rights; a missed event is caught by the next message. The chat keeps its history (earlier
-  sessions, refresh summary). Project controllers are never affected. Still to come: the workspace with the
-  VibeMachine and companion repo checkouts, the "Host admin" prompt block (VM-474).
+  sessions, refresh summary). Project controllers are never affected. Workspace (task VM-548): the danger session also
+  gets read-write checkouts of the repos of the projects in `controllers.danger_repos` (slugs) under
+  `danger/<slug>/` of its workspace (repo names `<slug>.<name>`; the project's workspace repo at `danger/<slug>`, its
+  other repos at their paths inside it, as a code repo since the session has one workspace repo) and, when
+  `controllers.danger_companion_remote` is set (an http(s) remote without credentials), the companion repo under
+  `danger/companion/` on `controllers.danger_companion_branch` (default `main`). Credentials are node-only
+  (`VIBEM_GIT_REMOTE_CREDS`): scoped tokens of each project's own machine account (the push token where a repo may be
+  changed; revoked when the session ends), a repo's own vault credential, and `controllers.danger_companion_credential`
+  (a vault secret) for the companion. They follow the normal run rules: the node pushes the session branch of a repo
+  with commits where it allows pushing, nothing is merged by itself (the merge service merges only the internal
+  project's own repos). SSH remotes are left out (deploy keys are per project), and so is everything when the internal
+  project has no workspace repo (its scratch workspace holds no other repos); the run log lists the repos and what was
+  left out. The keys are owner-only like every `controllers.*` key (a plain owner patch or `vibem config set` sets
+  them; read-only in Settings). Still to come: the "Host admin" prompt block (VM-474).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags
@@ -2719,8 +2783,18 @@ The owner can see **everything a run has started right now** and control it by h
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
   ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
-  interrupt. A session whose stdin is closed answers 409 "the session finished its last turn and the run is ending
-  (post-run: commit, push, merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
+  interrupt. **VM-527:** a work run whose stdin is closed is not over yet — the CLI may still work (the background-job
+  hold ran out while the job ran on and its notification started a new turn) or its process exited and post-run has
+  not begun: a steer then is **queued** on the node (node result `{delivered: false, queued: true}`; the transcript's
+  owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,
+  no stop pending and a succeeded outcome, the node resumes the session instead of going to post-run: a new process
+  in the same workspace and container spec with the provider's resume (Claude `--resume <session id>`) and the queued
+  messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
+  at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
+  started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
+  reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. An interactive session
+  that went idle answers 409 "the session finished its last turn and the run is ending (post-run: commit, push,
+  merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
   action are **owner events** in the run's transcript (`{kind: owner, action, text, by?}`, written by the node in seq
   order) and audit events `run.steer {text}` / `run.control`. CLI `vibem run steer <id> <text|->`. Not yet: close a
   browser session / attached terminal (M4/M5).

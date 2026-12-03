@@ -66,6 +66,8 @@ export const NODE_DATA_SUBDIRS = [
   'watchdog',
   /** Docker-in-run sockets when the session dir is too deep for a unix socket path (task VM-109; private). */
   'sock',
+  /** The node process's own marker and crash record: why the previous process ended (task VM-528; private). */
+  'process',
 ] as const;
 
 /** Where a session sees the parts of the data directory. */

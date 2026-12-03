@@ -2329,3 +2329,53 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   update of their own. Nothing else of the channel opens — no greeting, placement, heartbeats or uncordon — and the
   master closes it with 4426 once the images are pushed, so the node's restart brings it to the update offer. Building
   foreign-arch images right after a deploy (part 3 of the bug) is a separate follow-up.
+- **2026-12-03 — Steer between turns is queued and resumes the session (task VM-527).** A work run's stdin closes after
+  a result once nothing holds it (VM-338 caps a background-job hold at `runs.background_hold_minutes`), but the Claude
+  CLI can live on (its job's notification starts a new turn) and a closed pipe cannot be reopened. Instead of refusing
+  ("the run is ending") the node queues the steer and, when the CLI exits with a succeeded outcome and no stop, starts
+  a continuation process with `--resume <session id>` and the queued messages as stdin before post-run. Steer is
+  refused only once post-run began (409 `post_run`); steers left queued at a stop/failure are reported as owner events
+  `steer_not_delivered`. The hold cap itself is unchanged. SPEC §17.29.
+- **2026-12-03 — Salvaged branches become merge tasks; nodes record why they restarted (task VM-528).** The
+  2026-12-02 21:55Z steamdeck incident was a real restart of the node process (salvage only runs at a node start), not
+  a misjudged reconnect; its log and container state were gone by the next update, so the cause (likely an OOM kill of
+  the 256 MB node agent or an unhandled rejection, which kills Node 22) could not be confirmed. Nodes now record the
+  cause (crash record / marker without a clean stop) and send it in the first hello; lost runs name it. A salvaged
+  branch is no longer left to the next run: it becomes a merge task like a conflict, and the run's tasks in review
+  depend on it, so no test run verifies code that is in no merge branch. SPEC §3.3.
+- **2026-12-03 — Accounts per role: per-mode lists and reserved accounts in config (task VM-503).** Owner request
+  2026-12-02. `limits.accounts.<mode>` (session modes + `global_controller`) names a mode's accounts in order and, when
+  it names accounts of the run's provider, restricts the mode to them; `limits.reserved_accounts` keeps accounts for the
+  modes that list them. Reserved is a config list of names (not an account field) so the existing reference machinery
+  (unknown names refused, renames and deletions followed, start sweep) covers it and projects can override it. Empty
+  lists keep today's behaviour. A provider without accounts in a mode's list (a limit fallback) uses the common order,
+  so fallbacks keep working; a mode's list must match its configured provider (400 otherwise).
+- **2026-12-03 — Test runs get only review work that is merged (task VM-529).** A test run verified (and kept
+  re-taking) a task whose run was lost: its work was on no merge branch, so the test checked code that was not there.
+  `tasks/next?mode=test` now skips review tasks whose newest work run is active or was lost within 24 h without a merge
+  task in review/done that the task depends on, and a merge conflict makes the run's review tasks depend on the merge
+  task. The 24 h grace keeps old lost runs (work merged by hand, or none) from blocking verification forever; the
+  dependency on the merge task is the durable signal. SPEC §6.5.
+- **2026-12-02 — Design runs: no Claude artifacts or DesignSync headless; local HTML mockups stay the default (VM-524
+  finding, recorded by task VM-536).** The VM-524 spike found that a headless design run gets none of the Artifact
+  tools (off by default for `-p`/SDK entrypoints; publishing needs a full claude.ai login, and the vault setup token
+  is inference-only and injected by the host) and that `DesignSync` is listed but refused without an interactive
+  `/design-login`; standalone claude.ai/design closes 2026-12-14. The design harness therefore says runs have no
+  Artifact/DesignSync tools and uses the repo export `docs/design/mockups/` as the reference. A per-node claude.ai
+  login (option B) and Codex image generation (option D) are open owner questions, not built. SPEC §6.2.1.
+- **2026-12-03 — Danger session workspace: extra repos as run-spec checkouts under `danger/` (task VM-548).** The
+  danger session's VibeMachine and companion checkouts are ordinary entries of its run spec, cloned by the node like
+  any repo, instead of bind mounts of existing host paths: the node already isolates, fetches and pushes them, the
+  session ends with the mode (VM-473) so nothing needs cleaning up, and no host path of the installation enters the
+  public tree. Which projects is a config list of slugs (`controllers.danger_repos`), the companion a remote plus a
+  vault secret; all owner-only under `controllers.*`. Pushing follows the run rules (session branch, never merged by
+  itself) — the owner or the controller merges through the normal paths; direct pushes to a base branch stay out.
+  Credentials stay node-only: each project's own machine account issues the tokens, so the internal project gets no
+  standing access to other projects' repos. Masters whose internal project has no workspace repo get no checkouts
+  (the node's scratch workspace holds no other repos) — a node change for later if needed.
+- **2026-12-03 — The node agent reports its own memory; the 256 MB default stays (task VM-551).** Measured in Docker
+  with a 256 MB limit: a joined node replaying runs uses about 50 MB (peak 91 MB with file cache), and git preparing a
+  127 MB / 2000-file workspace (mirror clone, session clone, status, gc) adds about 20 MB of anonymous memory. That
+  does not come near the limit, so the default is not raised blindly; the steamdeck restart (VM-528) may have had
+  another cause or a load the test does not reproduce. Instead the agent reports `agent_memory` in every heartbeat and
+  warns at 80 % of its limit (problem + health item), so a node near the limit is seen before it is killed.

@@ -10,6 +10,7 @@ import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
 import {
   ACCOUNTS_KEYS,
   AccountsPage,
+  accountRoles,
   WINDOW_MS,
   dailyStacks,
   moveName,
@@ -151,6 +152,35 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>fallback</);
     expect(html).toContain('dev → codex');
     expect(html).toContain('up to 6 h, then ask');
+  });
+
+  it('roles (VM-503): the modes listing an account as chips, reserved marked', () => {
+    const limits = {
+      accounts: { design: ['claude-main'], controller: ['claude-main'], global_controller: ['claude-main'], dev: [] },
+      reserved_accounts: ['claude-main'],
+    };
+    expect(accountRoles(limits, 'claude-main')).toEqual({
+      modes: ['design', 'controller', 'global_controller'],
+      reserved: true,
+    });
+    expect(accountRoles(limits, 'codex-main')).toEqual({ modes: [], reserved: false });
+    expect(accountRoles({}, 'claude-main')).toEqual({ modes: [], reserved: false });
+    const html = render((c) => {
+      c.setQueryData(ACCOUNTS_KEYS.config, {
+        layer: 'global',
+        project_id: null,
+        data: {},
+        version: 3,
+        updated_at: null,
+        effective: { limits: { on_limit: 'wait', account_order: [], ...limits } },
+      });
+      c.setQueryData(ACCOUNTS_KEYS.list, [account({}), account({ id: '01A2', name: 'codex-main', provider: 'codex' })]);
+    });
+    expect(html).toContain('aria-label="Roles of claude-main"');
+    expect(html).not.toContain('aria-label="Roles of codex-main"');
+    expect(html).toContain('>reserved<');
+    expect(html).toContain('>global controller<');
+    expect(html).toContain('title="Reserved: only design, controller, global controller runs use it"');
   });
 
   it('a limited account whose reset passed shows ok without an until line (VM-452)', () => {

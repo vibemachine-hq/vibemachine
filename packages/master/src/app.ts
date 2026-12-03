@@ -1,4 +1,5 @@
 import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
+import { NodeAgentMemoryMonitor } from './nodes/agent-memory.js';
 import {
   TEST_NODE_LABEL,
   TEST_NODE_RUN_LABEL,
@@ -194,7 +195,7 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
-import type { ExtensionRegistry } from '@vibem/shared';
+import type { Config, ExtensionRegistry } from '@vibem/shared';
 import { giteaFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { registerGitHttp } from './git/http.js';
@@ -965,6 +966,8 @@ export async function buildApp({
   // services that know those names exist below (a `let`, so config patches during startup — the scheduler seed — run
   // before them without a reference check).
   let configRefs: () => ConfigRef[] = () => [];
+  // Accounts per role (VM-503): set once the account service exists below.
+  let modeAccountProblems: (config: Config) => string[] = () => [];
   // Config (SPEC §5) with the danger switches of decision 51: password re-entry and an auto-revert sweep (task 319).
   const configService = db
     ? new ConfigService({
@@ -977,6 +980,8 @@ export async function buildApp({
             runResources(config),
           ),
         refs: () => configRefs(),
+        // Accounts per role (VM-503): a mode lists only accounts of its provider.
+        checkModeAccounts: (config) => modeAccountProblems(config),
         // Danger mode's host node (task VM-471): by id or name.
         resolveNode: (ref) => {
           const n = db.repos.nodes.get(ref) ?? db.repos.nodes.list().find((x) => x.name === ref);
@@ -1027,6 +1032,7 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  if (accountService) modeAccountProblems = (config) => accountService.modeAccountProblems(config);
   // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
   // Budget limits (task 55): per-run and daily budgets checked after every usage event and before scheduling; the
   // inbox and the run service it needs are created further down.
@@ -1593,6 +1599,8 @@ export async function buildApp({
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
           repos: db.repos,
+          // The danger session's repo credentials (task VM-548).
+          ...(secretVault ? { vault: secretVault } : {}),
           ...(deviceService ? { devices: deviceService } : {}),
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
           nextTask: (projectId, mode, runId) => new TaskService({ db, laneScope }).next(projectId, mode, { runId }),
@@ -1679,6 +1687,8 @@ export async function buildApp({
         issue: (projectId, slug, repos, tokenName) => runDispatcher.terminalGitEnv(projectId, slug, repos, tokenName),
         revoke: (slug, tokenName) => runDispatcher.revokeTerminalGit(slug, tokenName),
       },
+      // A salvaged branch becomes a merge task (VM-528).
+      tasks: new TaskService({ db: db!, ...(bus ? { events: bus } : {}) }),
       ...(bus ? { events: bus } : {}),
       now,
       log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -1687,7 +1697,7 @@ export async function buildApp({
       status: (nodeId, msg) => runDispatcher.onStatus(nodeId, msg),
       exit: (nodeId, msg) => runDispatcher.onExit(nodeId, msg),
       step: (nodeId, msg) => runDispatcher.onStep(nodeId, msg),
-      lost: (nodeId, active) => runDispatcher.onNodeSessions(nodeId, active),
+      lost: (nodeId, active, previousExit) => runDispatcher.onNodeSessions(nodeId, active, previousExit),
       salvaged: (nodeId, msg) => runSalvage?.onSalvaged(nodeId, msg),
       unreachable: (node, minutes) => runDispatcher.onNodeUnreachable(node, minutes),
     };
@@ -2083,6 +2093,8 @@ export async function buildApp({
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
     nodeService.history = nodeHistory;
+    // The node agent's own memory against its container limit (task VM-551).
+    nodeService.agentMemory = new NodeAgentMemoryMonitor({ repos: db.repos, ...(bus ? { events: bus } : {}), now });
     // GPU VRAM per run (task VM-191): a run above its GPU request's vram_mb is warned or stopped (gpu.enforce_vram).
     nodeService.vram = new NodeVramMonitor({
       repos: db.repos,
