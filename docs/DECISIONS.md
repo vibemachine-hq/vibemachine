@@ -2393,3 +2393,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   resolves itself after 24 h as `resolved` (not `expired`, which would ask the owner to review an auto-answer). The
   existing held-notifications push becomes its announcement and links to it. Relative app links (`/inbox?item=…`) are
   now allowed in the markdown renderer (same origin only, never `//host`) so the digest can link into the UI.
+- **2026-12-03 — Lane path overlap compares segments, not only directories (task VM-300).** The directory-only check
+  refused lane C's `packages/web/src/pages/SearchPage.tsx` against lane B's `packages/web/src/pages/NodesPage*`. Globs
+  are now compared segment by segment: `**` still overlaps everything below, a literal segment against a wildcard one
+  only when it matches, two wildcards when their literal prefixes are compatible; braces/classes count as overlapping.
+  One consequence: `*.md` no longer overlaps `src/**` (it names root files only).

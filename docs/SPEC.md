@@ -3293,9 +3293,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   and/or all of the labels), so new matching tasks join it. Opening or changing a lane is refused (409, `details.reason`)
   when lanes are off (`lanes_disabled`), the owner-set number of open lanes is reached (`lane_limit`), a task is in
   another open lane or owned paths overlap (`lane_overlap`), or an unfinished task depends on one of another lane
-  (`lane_dependency`); a set without open tasks or an unknown/finished task is 400. Path overlap is conservative: two
-  globs overlap when one's fixed directory part contains the other's (`src/a/**` and `src/b/**` are disjoint,
-  `*.md` overlaps everything). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
+  (`lane_dependency`); a set without open tasks or an unknown/finished task is 400. Path overlap is conservative and compared
+  segment by segment (task VM-300): `**` overlaps everything below it; a literal segment meets a wildcard one only when
+  it matches (`SearchPage.tsx` vs `NodesPage*` disjoint), two wildcard segments when their literal prefixes are
+  compatible (`N*` vs `Nodes*` overlap, `Usage*` vs `Nodes*` not); a glob that ends first overlaps what lies below it
+  (`src/a/**` and `src/b/**` are disjoint, `src/**` and `src/a/*.ts` overlap, `*.md` only overlaps root `.md` files). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
   Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
   A lane's task set includes the subtasks of its tasks, recursively — also subtasks filed after it opened (VM-505: a
   parent with open subtasks is a container, so its subtasks are the lane's real work; before, they fell to the main

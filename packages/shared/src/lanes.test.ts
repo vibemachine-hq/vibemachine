@@ -23,10 +23,34 @@ describe('lane globs (SPEC §17.35)', () => {
     expect(globBase('*.md')).toBe('');
     expect(globsOverlap('packages/web/**', 'packages/master/**')).toBe(false);
     expect(globsOverlap('packages/**', 'packages/web/src/*.ts')).toBe(true);
-    expect(globsOverlap('*.md', 'src/**')).toBe(true);
+    // Same directory (the root): `*.md` names root files only, so it no longer overlaps `src/**` (VM-300).
+    expect(globsOverlap('*.md', 'src/**')).toBe(false);
+    expect(globsOverlap('*.md', 'README.md')).toBe(true);
     expect(globsOverlap('docs/API.md', 'docs/SPEC.md')).toBe(false);
     expect(globsOverlap('docs', 'docs/SPEC.md')).toBe(true);
     expect(globsOverlap('src/a/**', 'src/ab/**')).toBe(false);
     expect(overlappingGlobs(['a/**', 'b/**'], ['c/**', 'b/x/*'])).toEqual([['b/**', 'b/x/*']]);
+  });
+
+  it('files in one directory are compared by their segment (VM-300)', () => {
+    const pages = 'packages/web/src/pages';
+    expect(globsOverlap(`${pages}/SearchPage.tsx`, `${pages}/NodesPage*`)).toBe(false);
+    expect(globsOverlap(`${pages}/Usage*`, `${pages}/NodesPage*`)).toBe(false);
+    expect(globsOverlap(`${pages}/NodesPage.tsx`, `${pages}/NodesPage*`)).toBe(true);
+    expect(globsOverlap(`${pages}/N*`, `${pages}/NodesPage*`)).toBe(true);
+    expect(globsOverlap('src/**', 'src/a/*.ts')).toBe(true);
+    expect(globsOverlap('packages/**/*.ts', 'packages/web/x.md')).toBe(true); // `**` stays conservative
+    expect(globsOverlap('src/*/x.ts', 'src/a/y.ts')).toBe(false);
+    expect(globsOverlap('src/*/x.ts', 'src/a/x.ts')).toBe(true);
+    expect(globsOverlap('src/{a,b}.ts', 'src/c.ts')).toBe(true); // braces: conservative
+    expect(globsOverlap('src/a.ts', 'src/a.tsx')).toBe(false);
+    expect(globsOverlap('src/*', 'src/a/b.ts')).toBe(true); // one glob ends first: conservative
+    // Lane C's web paths against lane B's (the case that refused lane C).
+    expect(
+      overlappingGlobs(
+        [`${pages}/SearchPage.tsx`, `${pages}/UsagePage*`],
+        [`${pages}/NodesPage*`, 'packages/master/src/nodes/**'],
+      ),
+    ).toEqual([]);
   });
 });
