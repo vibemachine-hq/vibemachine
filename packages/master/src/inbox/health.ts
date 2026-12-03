@@ -150,3 +150,36 @@ export class HealthItems {
     if (quiet?.answer?.option === HEALTH_ACK_OPTION) this.opts.repos.inbox.update(quiet.id, { muted_until: null });
   }
 }
+
+/** Item types about a node's state that end with the node (task VM-326); questions and approvals stay. */
+const NODE_STATE_TYPES = new Set<InboxItem['type']>(['health', 'node']);
+
+/**
+ * A node was removed (task VM-326): its open `health` and `node` items (offline, tool installs, memory, provisioning
+ * and smoke reports, …) are resolved with the note, so none waits for a recovery that cannot come.
+ */
+export function resolveNodeItems(
+  opts: Pick<HealthItemsOptions, 'repos' | 'events'>,
+  node: { id: string; name: string },
+  note = 'node removed',
+): InboxItem[] {
+  const out: InboxItem[] = [];
+  for (const item of opts.repos.inbox.list({ status: 'open' })) {
+    if (item.node_id !== node.id || !NODE_STATE_TYPES.has(item.type)) continue;
+    const resolved =
+      opts.repos.inbox.update(item.id, {
+        status: 'resolved',
+        context: `${item.context}\n\nResolved: ${note} (${node.name}).`.slice(0, 65_536),
+      }) ?? item;
+    opts.events?.publish({
+      type: 'inbox.resolved',
+      actor: 'system',
+      ...(item.project_id ? { project_id: item.project_id } : {}),
+      node_id: node.id,
+      summary: `${item.title} (${note})`,
+      data: resolved as unknown as JsonObject,
+    });
+    out.push(resolved);
+  }
+  return out;
+}

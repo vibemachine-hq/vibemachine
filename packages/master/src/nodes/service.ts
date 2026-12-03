@@ -129,6 +129,7 @@ import { withEnv, withMount, withoutEnv, withoutMount } from './mounts.js';
 const MOUNTS_WATCH_PROTOCOL = 32;
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
+import { resolveNodeItems } from '../inbox/health.js';
 
 /** The part of a WebSocket the hub uses (the `ws` socket in production, a fake in unit tests). */
 export interface NodeSocket {
@@ -140,7 +141,7 @@ export interface NodeSocket {
 
 export interface NodeServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> & Partial<Pick<Repositories, 'events'>>;
+    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> & Partial<Pick<Repositories, 'events' | 'inbox'>>;
   };
   tokens: TokenService;
   events?: EventBus;
@@ -2193,6 +2194,9 @@ export class NodeService {
       this.connections.delete(node.id);
       conn.socket.close(NODE_WS_CLOSE.replaced, 'node removed');
     }
+    // Its health and node items end with it (task VM-326).
+    const inbox = this.repos.inbox;
+    if (inbox) resolveNodeItems({ repos: { inbox }, events: this.opts.events }, node);
     this.opts.events?.publish({
       type: 'node.removed',
       actor,

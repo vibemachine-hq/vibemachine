@@ -2508,3 +2508,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   token is kept out the same way. `POST /tokens`, `/nodes/tokens` and `/nodes/join` used to ignore the key (a retry
   minted a second token silently); they now follow the same rule, so a CLI retry after a lost answer says so instead.
   Rows from before go at start; backups and the maintenance copies empty the table.
+- **2026-12-03 — One preinstall item per node-level cause; removing a node resolves its items (task VM-326).** A node
+  without its run image raised nine per-tool items with the same Docker error. A pass now groups failures with a known
+  node-level cause (no such image, Docker unreachable, no disk, the node disconnected) or the same error for several
+  tools (tool name taken out) into one `tool-preinstall-node:<node>` item; tool-specific failures keep their per-tool
+  items. Skipping the pass while the run image is missing was not done: the master does not know whether a node has
+  the image before it tries (the update state only knows the tag), and the single item already says so. Removing a
+  node resolves its open `health` and `node` items with a note (questions and approvals stay: they may still need an
+  answer); the provisioning report now carries the node's id so it is among them.
