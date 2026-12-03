@@ -75,7 +75,7 @@ the units restart on the old one (exit 1, status `rolled_back`; `rollback_failed
 release is not healthy either — restore it with `vibem-master restore`). Paths come from
 `/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or
 rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
-Cordon a node with runs first and wait for them to end (`vibem node cordon <name>`): the restart ends its sessions.
+Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs, it waits for the active ones to end): the restart ends its sessions.
 
 ## Uninstall
 

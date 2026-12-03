@@ -500,6 +500,7 @@ function NodeRow({ node: n }: { node: Node }) {
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}
           <TestMachinePill node={n} />
           <UpdatePill node={n} />
+          <MainProblemFix node={n} />
         </span>
         <MainProblem node={n} />
       </td>
@@ -537,7 +538,10 @@ function NodeCard({ node: n }: { node: Node }) {
           <UpdatePill node={n} />
           <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{nodeRunsText(n, true)}</span>
         </div>
-        <MainProblem node={n} className="-mt-1 mb-2" />
+        <div className="-mt-1 mb-2 flex flex-wrap items-center gap-2">
+          <MainProblem node={n} className="mt-0" />
+          <MainProblemFix node={n} />
+        </div>
         <StaleMeters stale={nodeState(n) === 'unreachable'} lastSeen={hb?.at}>
           <ResourceMeter
             label="CPU"
@@ -719,7 +723,7 @@ function StateBanner({ node: n }: { node: Node }) {
             ? `Unreachable${hb ? ` — last heartbeat ${ago(hb)}` : ' — no heartbeat yet'}`
             : state === 'cordoned'
               ? 'Cordoned — no new runs'
-              : 'Draining — no new runs; active runs finish'}
+              : 'Draining — no new runs; active runs finish, then it stays cordoned'}
         </p>
         {state === 'cordoned' && cordonReasonText(n.cordon_reason) ? (
           <p className="mt-0.5 text-[12px] text-tx2">{cordonReasonText(n.cordon_reason)}</p>
@@ -763,6 +767,28 @@ function MainProblem({ node: n, className = '' }: { node: Node; className?: stri
       {p.title}
       {n.problems!.length > 1 ? <span className="text-tx3">{` · +${n.problems!.length - 1} more`}</span> : null}
     </div>
+  );
+}
+
+/**
+ * The fix of the node's main problem as a small button on the Nodes list (VM-5): Uncordon for a cordoned or draining
+ * node. Cordon and Drain stay on the node page (DESIGN.md: the list has no per-row actions besides this fix).
+ */
+function MainProblemFix({ node: n }: { node: Node }) {
+  const qc = useQueryClient();
+  const fix = useMutation({
+    mutationFn: (action: 'uncordon') => nodeAction(n.id, action),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['nodes'] }),
+  });
+  const p = n.problems?.find((x) => x.fix);
+  if (!p?.fix || !NODE_ACTIONS_OFFERED) return null;
+  return (
+    <span className="inline-flex items-center gap-2" data-row-stop="">
+      <Button disabled={fix.isPending} label={`${p.fix.label} ${n.name}`} onClick={() => fix.mutate(p.fix!.action)}>
+        {p.fix.label}
+      </Button>
+      {fix.error ? <span className="text-[11.5px] text-red">{errorMessage(fix.error)}</span> : null}
+    </span>
   );
 }
 
@@ -1022,7 +1048,11 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
               {NODE_DRAIN_OFFERED ? (
                 <Button
                   kind="danger"
-                  disabled={action.isPending || n.status === 'draining'}
+                  disabled={
+                    action.isPending ||
+                    n.status === 'draining' ||
+                    (n.status === 'cordoned' && n.cordon_reason === 'drain')
+                  }
                   onClick={() => setConfirm(true)}
                 >
                   Drain
@@ -1048,7 +1078,8 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
             </>
           }
         >
-          The node takes no new runs; its {plural(activeRuns(n), 'active run')} finish first.
+          The node takes no new runs; its {plural(activeRuns(n), 'active run')}{' '}
+          {activeRuns(n) === 1 ? 'finishes' : 'finish'} first. Then it stays cordoned until you uncordon it.
           {action.error ? <p className="mt-2 text-red">{errorMessage(action.error)}</p> : null}
         </Dialog>
       )}

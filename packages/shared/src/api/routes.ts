@@ -3612,6 +3612,17 @@ export const routes = defineRoutes({
     params: NodeParams,
     response: Node,
   },
+  drainNode: {
+    method: 'POST',
+    path: '/nodes/:id/drain',
+    summary:
+      'Drain a node: no new runs and its active runs finish — `draining` until they ended, then `cordoned` ' +
+      '(`cordon_reason: drain`) until uncordoned (task VM-5)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: Node,
+  },
   getTestMachines: {
     method: 'GET',
     path: '/runs/:id/test-machines',

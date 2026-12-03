@@ -644,6 +644,38 @@ export const nodeCommands: Command[] = [
     },
   },
   {
+    path: ['node', 'drain'],
+    summary:
+      'drain a node: no new runs, its active runs finish; draining until they ended, then cordoned until `vibem node uncordon` (task VM-5)',
+    args: [{ name: 'node', required: true }],
+    options: {
+      wait: {
+        type: 'string',
+        value: '<s>',
+        description: 'wait up to this many seconds for the active runs to end (exit 1 if still draining)',
+      },
+    },
+    async run(ctx) {
+      const id = ctx.arg('node') as string;
+      const wait = ctx.int('wait', { min: 0, max: 86_400 }) ?? 0;
+      const state = (n: Node) =>
+        n.status === 'draining'
+          ? `${n.name}: draining — ${n.runs_resources?.active_runs ?? '?'} active run(s) left`
+          : `${n.name}: ${n.status}${n.cordon_reason ? ` (${n.cordon_reason})` : ''}`;
+      let n = await ctx.call('drainNode', { params: { id } });
+      const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+      // Counted in slept time (the master finishes a drain within its 10 s sweep).
+      for (let waited = 0; n.status === 'draining' && waited < wait * 1000;) {
+        const step = Math.min(5000, wait * 1000 - waited);
+        await sleep(step);
+        waited += step;
+        n = await ctx.call('getNode', { params: { id } });
+      }
+      ctx.print(n, () => [state(n)]);
+      return wait > 0 && n.status === 'draining' ? 1 : 0;
+    },
+  },
+  {
     path: ['node', 'exec'],
     summary:
       "run a shell command on a node and stream its output — as the node's own user (no root), or --as host = root on the machine where the owner allowed it (controllers: the owner approves each): vibem node exec pi -- df -h /",
@@ -685,7 +717,8 @@ export const nodeCommands: Command[] = [
   },
   {
     path: ['node', 'uncordon'],
-    summary: 'uncordon a node whatever cordoned it (owner, protocol mismatch, an update): it takes runs again',
+    summary:
+      'uncordon a node whatever cordoned it (owner, protocol mismatch, an update, a drain) or end a drain: it takes runs again',
     args: [{ name: 'node', required: true }],
     async run(ctx) {
       const n = await ctx.call('uncordonNode', { params: { id: ctx.arg('node') as string } });

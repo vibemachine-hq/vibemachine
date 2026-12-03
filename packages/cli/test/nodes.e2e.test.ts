@@ -509,6 +509,32 @@ describe('vibem device set --projects (task VM-39)', () => {
     expect((await vibem(['node', 'uncordon'])).code).toBe(2);
   });
 
+  it('drain (task VM-5): draining while runs are active, --wait until drained; uncordon ends it', async () => {
+    const node = m.db.repos.nodes.create({ name: 'drain-me', arch: 'arm64' });
+    const project = m.db.repos.projects.create({ slug: 'drain-p', name: 'Drain' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'haiku',
+      effort: 'low',
+      status: 'running',
+      node_id: node.id,
+    });
+    expect((await vibem(['node', 'drain', 'drain-me'])).out).toEqual(['drain-me: draining — 1 active run(s) left']);
+    // Still busy after the wait: exit 1.
+    const busy = await vibem(['node', 'drain', 'drain-me', '--wait', '6']);
+    expect(busy.code).toBe(1);
+    expect(busy.out).toEqual(['drain-me: draining — 1 active run(s) left']);
+    m.db.repos.runs.update(run.id, { status: 'succeeded' });
+    const done = await vibem(['node', 'drain', 'drain-me', '--wait', '60']);
+    expect(done.code).toBe(0);
+    expect(done.out).toEqual(['drain-me: cordoned (drain)']);
+    expect((await vibem(['node', 'show', 'drain-me'])).out).toContain('status: cordoned (drain)');
+    expect((await vibem(['node', 'uncordon', 'drain-me'])).out).toEqual(['drain-me: unreachable']);
+    expect((await vibem(['node', 'drain'])).code).toBe(2);
+  });
+
   it('exec streams a command on a node: stdout to stdout, stderr to stderr, its exit code (task VM-347)', async () => {
     const created = await vibem(['node', 'token', 'create', '--name', 'exec-pi']);
     const joined = await joinMaster({

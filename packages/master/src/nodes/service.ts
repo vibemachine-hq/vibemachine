@@ -146,7 +146,8 @@ export interface NodeSocket {
 
 export interface NodeServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> & Partial<Pick<Repositories, 'events' | 'inbox'>>;
+    repos: Pick<Repositories, 'nodes' | 'apiTokens' | 'nodePurges'> &
+      Partial<Pick<Repositories, 'events' | 'inbox' | 'runs'>>;
   };
   tokens: TokenService;
   events?: EventBus;
@@ -713,6 +714,68 @@ export class NodeService {
     const updated = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' }) ?? node;
     this.publish('node.status', updated, `node ${node.name} cordoned by ${actor}`, actor);
     return updated;
+  }
+
+  /**
+   * `POST /nodes/:id/drain` (task VM-5): no new runs, and the node empties — its active (queued/starting/running) runs
+   * finish. `draining` while any is active; then `cordoned` with `cordon_reason: drain` (checked now and by every
+   * sweep), so it stays empty until uncordoned. A node without active runs is drained at once; an offline one holds
+   * the drain like a cordon (VM-557) and comes back cordoned. Audited as `node.status` with the actor.
+   */
+  drain(ref: string, actor = 'owner'): Node {
+    const node = this.load(ref);
+    if (node.status === 'cordoned' && node.cordon_reason === 'drain') return node;
+    if (node.status === 'unreachable') {
+      if (node.cordon_reason === 'drain') return node;
+      const held = this.repos.nodes.update(node.id, { cordon_reason: 'drain' }) ?? node;
+      this.publish(
+        'node.status',
+        held,
+        `node ${node.name} drained by ${actor} (offline: applies when it is back)`,
+        actor,
+      );
+      return held;
+    }
+    const active = this.activeRuns(node.id);
+    if (active === 0) {
+      const drained = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'drain' }) ?? node;
+      this.publish('node.status', drained, `node ${node.name} drained by ${actor} (no active runs)`, actor);
+      return drained;
+    }
+    // Draining again changes nothing while runs are left (once they ended, the call above finishes it).
+    if (node.status === 'draining') return node;
+    const updated = this.repos.nodes.update(node.id, { status: 'draining' }) ?? node;
+    this.publish(
+      'node.status',
+      updated,
+      `node ${node.name} draining by ${actor}: waiting for ${active} active run(s) to end`,
+      actor,
+    );
+    return updated;
+  }
+
+  /** Queued, starting or running runs placed on the node (what a drain waits for; none without a runs repository). */
+  activeRuns(nodeId: string): number {
+    const runs = this.repos.runs;
+    if (!runs) return 0;
+    return (['queued', 'starting', 'running'] as const).reduce(
+      (sum, status) => sum + runs.list({ node_id: nodeId, status }).length,
+      0,
+    );
+  }
+
+  /** `draining` nodes whose runs all ended become `cordoned` (`drain`), task VM-5. Returns the nodes that changed. */
+  finishDrains(): Node[] {
+    const changed: Node[] = [];
+    for (const node of this.repos.nodes.list()) {
+      if (node.status !== 'draining' || this.activeRuns(node.id) > 0) continue;
+      const updated = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'drain' });
+      if (updated) {
+        changed.push(updated);
+        this.publish('node.status', updated, `node ${node.name} drained: its runs ended`);
+      }
+    }
+    return changed;
   }
 
   /**
@@ -2702,13 +2765,22 @@ export class NodeService {
       const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : undefined;
       const stale = at === undefined ? !this.connected(node.id) : this.now() - at > limit;
       if (!stale) continue;
-      const updated = this.repos.nodes.update(node.id, { status: 'unreachable' });
+      // A draining node holds its drain while offline (VM-5): it comes back cordoned, not ready.
+      const updated = this.repos.nodes.update(node.id, {
+        status: 'unreachable',
+        ...(node.status === 'draining' ? { cordon_reason: 'drain' as const } : {}),
+      });
       if (updated) {
         changed.push(updated);
         this.publish('node.status', updated, `node ${node.name} is unreachable (no heartbeat)`);
       }
     }
     this.sweepLost();
+    try {
+      this.finishDrains();
+    } catch (err) {
+      this.opts.onError?.(err);
+    }
     return changed;
   }
 

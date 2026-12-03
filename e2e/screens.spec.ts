@@ -6457,7 +6457,7 @@ const freshNode = (n: Record<string, unknown>): Record<string, unknown> => {
   return { ...n, status, problems, last_heartbeat: hb ? { ...hb, at: new Date().toISOString() } : hb };
 };
 
-test('node detail: a cordoned node says why and Uncordon brings it back; no Drain yet (VM-450)', async ({
+test('node detail: a cordoned node says why and Uncordon brings it back; Drain drains it until uncordoned (VM-450, VM-5)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -6484,7 +6484,6 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
   await expect(page.getByRole('status').filter({ hasText: 'Cordoned — no new runs' })).toContainText(
     'Its protocol does not match this master: update the node',
   );
-  await expect(page.getByRole('button', { name: 'Drain' })).toHaveCount(0);
   await check(page, w, info, 'node-cordoned-protocol');
   stubCordon = false;
   // The owner's cordon, for real: Cordon, then Uncordon.
@@ -6500,6 +6499,23 @@ test('node detail: a cordoned node says why and Uncordon brings it back; no Drai
   await expect(page.getByRole('button', { name: 'Cordon', exact: true })).toBeVisible();
   await expect(page.getByRole('status').filter({ hasText: 'Cordoned' })).toHaveCount(0);
   expect((await api<{ status: string }>(page, `/nodes/${node.id}`)).status).not.toBe('cordoned');
+  // Drain (VM-5): a confirmation naming the node; the seeded node has active runs, so it is draining (no new runs,
+  // they finish, then it stays cordoned) — Drain is disabled meanwhile and Uncordon ends the drain.
+  await page.getByRole('button', { name: 'Drain', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Drain ${node.name}?` });
+  await expect(dialog).toContainText('Then it stays cordoned until you uncordon it.');
+  await check(page, w, info, 'node-drain-dialog');
+  await dialog.getByRole('button', { name: 'Drain node' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toContainText(
+    'Draining — no new runs; active runs finish, then it stays cordoned',
+  );
+  await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeDisabled();
+  await check(page, w, info, 'node-draining');
+  await page.getByRole('button', { name: 'Uncordon' }).first().click();
+  await expect(page.getByRole('button', { name: 'Drain', exact: true })).toBeEnabled();
+  await expect(page.getByRole('status').filter({ hasText: 'Draining' })).toHaveCount(0);
+  expect((await api<{ cordon_reason: string | null }>(page, `/nodes/${node.id}`)).cordon_reason).toBeNull();
   expect(w.problems).toEqual([]);
 });
 
@@ -6558,6 +6574,11 @@ test('nodes: the main problem in the list, every problem on the node page (VM-46
   await settle(page);
   await expect(page.getByText('Protocol mismatch — update needed').filter({ visible: true })).toHaveCount(1);
   await expect(page.getByText('Offline — no heartbeat').filter({ visible: true })).toHaveCount(1);
+  // The main problem's fix on the list (VM-5): Uncordon on the cordoned node's row, none on the offline one.
+  await expect(
+    page.getByRole('button', { name: 'Uncordon steamdeck-бухгалтерія-з-дуже-довгою-назвою' }).filter({ visible: true }),
+  ).toHaveCount(1);
+  await expect(page.getByRole('button', { name: 'Uncordon vps-offline' })).toHaveCount(0);
   await check(page, w, info, 'nodes-problems');
   await page.goto(`${base()}/nodes/01NDECK0000000000000000000`);
   await settle(page);

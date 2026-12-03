@@ -2,7 +2,7 @@
 // master from this tree and passes its URL, an owner token and how to start node containers (base image, overlay of
 // this tree's build, network, label). Skipped unless VIBEM_IT_CLUSTER=1. Node containers are memory-capped, labelled
 // and removed by the script's EXIT trap (and here after each test).
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -1088,6 +1088,98 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
     },
   );
 
-  // Cordon/drain (VM-5): the node actions (POST /nodes/:id/cordon|uncordon|drain) are not served yet.
-  it.todo('cordon/drain: a cordoned node takes no new runs; a drained one empties (VM-5)');
+  it(
+    'cordon/drain: a cordoned node takes no new runs; a drained one lets its run finish, then stays cordoned (VM-5)',
+    { timeout: 300_000 },
+    async () => {
+      // Its own node, project and account: runnable alone (VIBEM_IT_CLUSTER_FILTER=drain).
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-drain' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const container = startNode('drain', { token: created.body.secret, ca: created.body.ca_fingerprint! });
+      const node = await until(
+        async () =>
+          (await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items.find(
+            (n) => n.name === 'it-drain' && n.status === 'ready',
+          ),
+        () => logs(container),
+      );
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Drain', key_prefix: 'DRN' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/drain.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const account = await api('POST', '/accounts', {
+        provider: 'codex',
+        name: 'codex-drain',
+        kind: 'api_key',
+        credential: 'replay-not-a-real-key',
+      });
+      expect(account.status, JSON.stringify(account.body)).toBe(201);
+      type Placed = { id: string; node_id: string; error?: { details?: { reason?: string; nodes?: string[] } } };
+      const start = () => api<Placed>('POST', `/projects/${slug}/runs`, { mode: 'dev', node: 'it-drain' });
+      const nodeStatus = async () =>
+        (await api<NodeRow & { cordon_reason: string | null }>('GET', `/nodes/${node.id}`)).body;
+
+      // Cordoned (CLI): the chosen node refuses the run and says why.
+      expect(vibem('node', 'cordon', 'it-drain').trim()).toBe('it-drain: cordoned (owner)');
+      const refused = await start();
+      expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+      expect(refused.body.error?.details?.reason).toBe('no_placement');
+      expect(JSON.stringify(refused.body.error?.details?.nodes)).toMatch(/it-drain[^"]*cordoned/);
+
+      // Uncordoned: it takes the run again (each replayed session holds the node 20 s).
+      expect(vibem('node', 'uncordon', 'it-drain').trim()).toBe('it-drain: ready');
+      const run = await start();
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      expect(run.body.node_id).toBe(node.id);
+      await until(
+        async () =>
+          (await api<{ status: string }>('GET', `/runs/${run.body.id}`)).body.status === 'running' ? true : undefined,
+        () => logs(container),
+      );
+
+      // Drain (CLI): draining while the run is active, no new run placed, the run finishes normally.
+      expect(vibem('node', 'drain', 'it-drain').trim()).toBe('it-drain: draining — 1 active run(s) left');
+      expect(await nodeStatus()).toMatchObject({ status: 'draining', cordon_reason: null });
+      const duringDrain = await start();
+      expect(duringDrain.status, JSON.stringify(duringDrain.body)).toBe(409);
+      expect(JSON.stringify(duringDrain.body.error?.details?.nodes)).toMatch(/it-drain[^"]*draining/);
+      // --wait returns once the run ended and the master cordoned the node (its sweep runs every 10 s; the CLI exits 1
+      // when still draining after the wait, which fails here).
+      // Async: a spawnSync would block this process's event loop for the whole wait, and the master closes the idle
+      // keep-alive socket that the next fetch would then reuse ("other side closed").
+      const waited = await new Promise<{ code: number | null; out: string; err: string }>((resolve) => {
+        execFile(
+          process.execPath,
+          [CLI, 'node', 'drain', 'it-drain', '--wait', '90'],
+          { encoding: 'utf8', env: { ...env, VIBEM_API: url, VIBEM_TOKEN: token }, timeout: 120_000 },
+          (error, out, err) => resolve({ code: error ? ((error as { code?: number }).code ?? 1) : 0, out, err }),
+        );
+      });
+      expect([waited.code, waited.out.trim()], waited.err).toEqual([0, 'it-drain: cordoned (drain)']);
+      const ended = await until(async () => {
+        const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${run.body.id}`)).body;
+        return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+      });
+      expect(ended.status, ended.reason ?? '').toBe('succeeded');
+      expect(await nodeStatus()).toMatchObject({ status: 'cordoned', cordon_reason: 'drain' });
+      expect(vibem('node', 'show', 'it-drain')).toMatch(/status: cordoned \(drain\)/);
+      expect((await start()).status).toBe(409);
+
+      // Uncordon restores it: a new run is placed on it again.
+      expect(vibem('node', 'uncordon', 'it-drain').trim()).toBe('it-drain: ready');
+      const again = await start();
+      expect(again.status, JSON.stringify(again.body)).toBe(201);
+      expect(again.body.node_id).toBe(node.id);
+      await api('POST', `/runs/${again.body.id}/stop`, {});
+    },
+  );
 });

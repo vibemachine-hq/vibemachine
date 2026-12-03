@@ -323,6 +323,10 @@ export function registerNodeRoutes(
   registerRoute(api, routes.uncordonNode, deps, ({ params, principal }) =>
     withRuns(nodes.uncordon(params.id, actorOf(principal))),
   );
+  // Drain (task VM-5): draining until its active runs ended, then cordoned (`drain`) until uncordoned.
+  registerRoute(api, routes.drainNode, deps, ({ params, principal }) =>
+    withRuns(nodes.drain(params.id, actorOf(principal))),
+  );
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
   registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {
     const node = nodes.load(params.id);
