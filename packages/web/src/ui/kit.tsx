@@ -58,7 +58,6 @@ export function statusTone(status: string): Tone {
       return 'blue';
     case 'review':
     case 'paused':
-    case 'limited':
       return 'yellow';
     case 'verified':
       return 'teal';
@@ -72,6 +71,7 @@ export function statusTone(status: string): Tone {
     case 'failed':
     case 'offline':
     case 'killed':
+    case 'limited': // DESIGN §2: red = urgent, failed, limited, destructive (VM-377)
       return 'red';
     case 'blocked':
     case 'stopping':

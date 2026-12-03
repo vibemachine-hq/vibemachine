@@ -3790,6 +3790,38 @@ test('inbox: "Tap an option" only on items with option buttons — not health or
   }
 });
 
+test('limited accounts are red on the Dashboard accounts card and the Accounts page (VM-377)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const red = async () =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--red)';
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const card = page.getByRole('heading', { name: 'Accounts · 5 h window' }).locator('xpath=ancestor::section[1]');
+    const pill = card.locator('li', { hasText: 'codex-pi' }).getByText('limited', { exact: true });
+    await pill.scrollIntoViewIfNeeded();
+    await expect(pill).toBeVisible();
+    await expect(pill).toHaveCSS('color', await red());
+    await check(page, w, info, `dashboard-accounts-limited-${theme}`);
+
+    await page.goto(`${base()}/accounts`);
+    await settle(page);
+    const accPill = page.getByText('limited', { exact: true }).filter({ visible: true }).first();
+    await expect(accPill).toHaveCSS('color', await red());
+  }
+});
+
 test('inbox: system health — shell badge, recovered and muted in the archive, mute from the item (VM-145)', async ({
   page,
 }, info) => {
