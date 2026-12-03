@@ -220,6 +220,16 @@ function build() {
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
       /** Account names in selection order. */
       account_order: z.array(z.string().min(1)),
+      /**
+       * Accounts per role (VM-503): names in selection order for runs of the mode; when a list names accounts of the
+       * run's provider, those are the only ones the mode uses. [] = the common `account_order` (without reserved
+       * accounts). `global_controller` = the global controller's sessions.
+       */
+      accounts: byRunMode(z.array(z.string().min(1)).max(50)).extend({
+        global_controller: z.array(z.string().min(1)).max(50),
+      }),
+      /** Reserved accounts (VM-503): used only by the modes whose `limits.accounts.<mode>` names them. */
+      reserved_accounts: z.array(z.string().min(1)).max(50),
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
     /**
@@ -937,6 +947,17 @@ export const DEFAULT_CONFIG: Config = {
     fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: [],
+    accounts: {
+      dev: [],
+      test: [],
+      merge: [],
+      controller: [],
+      chat: [],
+      research: [],
+      design: [],
+      global_controller: [],
+    },
+    reserved_accounts: [],
   },
   budget: { daily_usd: null, per_run_usd: null },
   model_policy: {

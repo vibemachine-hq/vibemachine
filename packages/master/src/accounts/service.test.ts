@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import type { Project, Run } from '@vibem/shared';
+import { DEFAULT_CONFIG, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -211,7 +211,7 @@ describe('AccountService rename (task VM-46)', () => {
     expect(svc.select({ ...q, projectId: other.id })?.id).toBe(spare.id);
     const [ev] = mdb.repos.events.list({ type: 'account.renamed' });
     expect(ev).toMatchObject({
-      summary: 'account renamed claude-bio → claude-main (account_order in global, alpha)',
+      summary: 'account renamed claude-bio → claude-main (account lists in global, alpha)',
       data: { account_id: bio.id, from: 'claude-bio', name: 'claude-main' },
     });
     // The old name still finds it (callers see the new name); a reused old name wins over the alias.
@@ -578,5 +578,158 @@ describe('limits.account_order holds existing accounts only (task VM-120)', () =
     });
     expect(svc.cleanAccountOrder()).toEqual({});
     expect(mdb.repos.events.list({ type: 'config.cleaned' })).toHaveLength(1);
+  });
+});
+
+describe('accounts per role (VM-503)', () => {
+  const n = () => node('pi');
+  const claude = (name: string) => {
+    vault.put({ name: `TOK_${name.toUpperCase().replace(/-/g, '_')}`, value: 'sk-ant-oat01-abcdef' });
+    return svc.create(
+      {
+        provider: 'claude',
+        name,
+        kind: 'subscription',
+        secret: `TOK_${name.toUpperCase().replace(/-/g, '_')}`,
+      },
+      'owner',
+    );
+  };
+  const limit = (id: string, until = '2026-11-25T18:00:00.000Z') =>
+    mdb.repos.accounts.update(id, { state: 'limited', limited_until: until });
+
+  it('a mode with its own list uses only those accounts, in that order; the others keep the common order', () => {
+    const pi = n();
+    const a = claude('claude-a');
+    const b = claude('claude-b');
+    claude('claude-c');
+    mdb.repos.config.put({
+      limits: { account_order: ['claude-a', 'claude-c', 'claude-b'], accounts: { design: ['claude-b'] } },
+    });
+    const q = { provider: 'claude' as const, projectId: project.id, nodeId: pi.id };
+    expect(svc.select({ ...q, mode: 'design' })?.name).toBe('claude-b');
+    expect(svc.select({ ...q, mode: 'dev' })?.name).toBe('claude-a');
+    expect(svc.select({ ...q, mode: 'test' })?.name).toBe('claude-a');
+    expect(svc.forMode(project.id, 'claude', 'design').map((x) => x.name)).toEqual(['claude-b']);
+    expect(svc.forMode(project.id, 'claude', 'dev').map((x) => x.name)).toEqual(['claude-a', 'claude-c', 'claude-b']);
+    // Every account of the design list limited: design waits (no account), dev and test go on.
+    limit(b.id);
+    expect(svc.select({ ...q, mode: 'design' })).toBeUndefined();
+    expect(svc.explain({ ...q, mode: 'design' })).toBe(
+      'design runs use only claude-b (limits.accounts.design): claude-b limited until 2026-11-25T18:00:00.000Z',
+    );
+    expect(svc.select({ ...q, mode: 'dev' })?.id).toBe(a.id);
+    // A project layer gives its design runs another list.
+    mdb.repos.projects.update(project.id, { config_overrides: { limits: { accounts: { design: ['claude-c'] } } } });
+    expect(svc.select({ ...q, mode: 'design' })?.name).toBe('claude-c');
+    expect(svc.select({ ...q, projectId: other.id, mode: 'design' })).toBeUndefined();
+    // A list without accounts of the run's provider (a Codex fallback of dev) leaves that provider's common order.
+    expect(svc.select({ ...q, provider: 'codex', mode: 'design' })).toBeUndefined();
+  });
+
+  it('a reserved account is never picked by modes outside its list: a dev run with only the reserved account free waits', () => {
+    const pi = n();
+    const main = claude('claude-main');
+    const ctl = claude('claude-ctl');
+    mdb.repos.config.put({
+      limits: {
+        account_order: ['claude-ctl', 'claude-main'],
+        accounts: { controller: ['claude-ctl'], merge: ['claude-ctl', 'claude-main'] },
+        reserved_accounts: ['claude-ctl'],
+      },
+    });
+    const q = { provider: 'claude' as const, projectId: project.id, nodeId: pi.id };
+    // First in the common order, but reserved: dev and test skip it.
+    expect(svc.select({ ...q, mode: 'dev' })?.id).toBe(main.id);
+    expect(svc.select({ ...q, mode: 'controller' })?.id).toBe(ctl.id);
+    expect(svc.select({ ...q, mode: 'merge' })?.id).toBe(ctl.id);
+    expect(svc.select({ ...q, mode: 'global_controller' })?.id).toBe(main.id);
+    limit(main.id);
+    expect(svc.select({ ...q, mode: 'dev' })).toBeUndefined();
+    expect(svc.explain({ ...q, mode: 'dev' })).toBe('claude-main limited until 2026-11-25T18:00:00.000Z');
+    expect(svc.select({ ...q, mode: 'test' })).toBeUndefined();
+    expect(svc.select({ ...q, mode: 'controller' })?.id).toBe(ctl.id);
+    // Without a mode (an owner check) the common order applies as before.
+    expect(svc.select(q)?.id).toBe(ctl.id);
+  });
+
+  it('a mode list must hold accounts of the mode’s provider', () => {
+    claude('claude-a');
+    svc.create({ provider: 'codex', name: 'codex-a', kind: 'subscription' }, 'owner');
+    const cfg = (limits: object, extra: object = {}) =>
+      ({
+        ...DEFAULT_CONFIG,
+        ...extra,
+        limits: { ...DEFAULT_CONFIG.limits, ...limits },
+      }) as typeof DEFAULT_CONFIG;
+    expect(
+      svc.modeAccountProblems(cfg({ accounts: { ...DEFAULT_CONFIG.limits.accounts, design: ['claude-a'] } })),
+    ).toEqual([]);
+    expect(
+      svc.modeAccountProblems(cfg({ accounts: { ...DEFAULT_CONFIG.limits.accounts, dev: ['claude-a', 'codex-a'] } })),
+    ).toEqual([
+      'limits.accounts.dev: codex-a is a codex account, but dev runs use claude (modes.dev.provider); list accounts of that provider or change the provider first',
+    ]);
+    // A Codex role: with the mode's provider switched, its Codex account is fine.
+    expect(
+      svc.modeAccountProblems(
+        cfg(
+          { accounts: { ...DEFAULT_CONFIG.limits.accounts, research: ['codex-a'] } },
+          { modes: { ...DEFAULT_CONFIG.modes, research: { ...DEFAULT_CONFIG.modes.research, provider: 'codex' } } },
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      svc.modeAccountProblems(cfg({ accounts: { ...DEFAULT_CONFIG.limits.accounts, global_controller: ['codex-a'] } })),
+    ).toEqual([expect.stringContaining('global_controller runs use claude (controller.provider)')]);
+  });
+
+  it('rename and delete follow the mode lists and the reserved accounts; an emptied mode list gets a low item', () => {
+    const a = claude('claude-a');
+    claude('claude-b');
+    mdb.repos.config.put({
+      limits: {
+        account_order: [],
+        accounts: { design: ['claude-a'], merge: ['claude-b', 'claude-a'] },
+        reserved_accounts: ['claude-a'],
+      },
+    });
+    mdb.repos.projects.update(project.id, { config_overrides: { limits: { accounts: { controller: ['claude-a'] } } } });
+    svc.update(a, { name: 'claude-design' }, 'owner');
+    expect(mdb.repos.config.get()?.data).toMatchObject({
+      limits: {
+        accounts: { design: ['claude-design'], merge: ['claude-b', 'claude-design'] },
+        reserved_accounts: ['claude-design'],
+      },
+    });
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({
+      limits: { accounts: { controller: ['claude-design'] } },
+    });
+    svc.delete(svc.load('claude-design'), 'owner');
+    expect(mdb.repos.config.get()?.data).toMatchObject({
+      limits: { accounts: { design: [], merge: ['claude-b'] }, reserved_accounts: [] },
+    });
+    expect(mdb.repos.projects.get(project.id)?.config_overrides).toEqual({ limits: { accounts: { controller: [] } } });
+    const items = mdb.repos.inbox.list({ status: 'open', type: 'health' }).map((i) => i.title);
+    expect(items).toEqual(
+      expect.arrayContaining([
+        'Account list of design runs is empty',
+        'Account list of controller runs is empty in alpha',
+      ]),
+    );
+    expect(mdb.repos.events.list({ type: 'account.deleted' })[0]!.summary).toContain(
+      'removed from mode account lists in global, alpha',
+    );
+  });
+
+  it('the start sweep drops unknown names from the mode lists and the reserved accounts too', () => {
+    claude('claude-a');
+    mdb.repos.config.put({
+      limits: { account_order: ['claude-a'], accounts: { design: ['gone', 'claude-a'] }, reserved_accounts: ['old'] },
+    });
+    expect(svc.cleanAccountOrder()).toEqual({ global: ['gone', 'old'] });
+    expect(mdb.repos.config.get()?.data).toMatchObject({
+      limits: { accounts: { design: ['claude-a'] }, reserved_accounts: [] },
+    });
   });
 });

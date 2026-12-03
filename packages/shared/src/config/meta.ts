@@ -630,6 +630,26 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'account whose limits you want spent first at the top.',
       control: { kind: 'account', multiple: true },
       effect: 'immediate',
+      related: ['limits.accounts.*', 'limits.reserved_accounts'],
+    },
+    'limits.accounts.*': {
+      label: 'Accounts ({1} runs)',
+      description:
+        'The accounts {1} runs use, in this order. When it names accounts of the run’s provider, {1} runs use only ' +
+        'those — e.g. a separate account for design, or a Codex account for one role (set the mode’s provider too). ' +
+        'Empty = the common account order, without reserved accounts.',
+      control: { kind: 'account', multiple: true },
+      effect: 'immediate',
+      related: ['limits.account_order', 'limits.reserved_accounts'],
+    },
+    'limits.reserved_accounts': {
+      label: 'Reserved accounts',
+      description:
+        'Accounts kept for the roles that list them under Accounts (mode runs): no other mode uses them, so e.g. ' +
+        'dev runs never spend the limit of the account the controller and merge runs rely on.',
+      control: { kind: 'account', multiple: true },
+      effect: 'immediate',
+      related: ['limits.accounts.*'],
     },
     'budget.daily_usd': {
       label: 'Daily budget',

@@ -3,6 +3,9 @@ export {
   AccountService,
   ACCOUNT_SECRET_PREFIX,
   DEFAULT_LIMIT_BACKOFF_MS,
+  modeAccounts,
+  ACCOUNT_REF_PATHS,
+  type AccountMode,
   type AccountQuery,
   type AccountServiceOptions,
 } from './service.js';

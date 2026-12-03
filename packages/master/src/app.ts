@@ -191,7 +191,7 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
-import type { ExtensionRegistry } from '@vibem/shared';
+import type { Config, ExtensionRegistry } from '@vibem/shared';
 import { giteaFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { registerGitHttp } from './git/http.js';
@@ -954,6 +954,8 @@ export async function buildApp({
   // services that know those names exist below (a `let`, so config patches during startup — the scheduler seed — run
   // before them without a reference check).
   let configRefs: () => ConfigRef[] = () => [];
+  // Accounts per role (VM-503): set once the account service exists below.
+  let modeAccountProblems: (config: Config) => string[] = () => [];
   // Config (SPEC §5) with the danger switches of decision 51: password re-entry and an auto-revert sweep (task 319).
   const configService = db
     ? new ConfigService({
@@ -966,6 +968,8 @@ export async function buildApp({
             runResources(config),
           ),
         refs: () => configRefs(),
+        // Accounts per role (VM-503): a mode lists only accounts of its provider.
+        checkModeAccounts: (config) => modeAccountProblems(config),
         // Danger mode's host node (task VM-471): by id or name.
         resolveNode: (ref) => {
           const n = db.repos.nodes.get(ref) ?? db.repos.nodes.list().find((x) => x.name === ref);
@@ -1016,6 +1020,7 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  if (accountService) modeAccountProblems = (config) => accountService.modeAccountProblems(config);
   // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
   // Budget limits (task 55): per-run and daily budgets checked after every usage event and before scheduling; the
   // inbox and the run service it needs are created further down.

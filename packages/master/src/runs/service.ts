@@ -42,7 +42,7 @@ import {
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
 import type { ProviderAdapter } from '@vibem/shared';
-import type { AccountService } from '../accounts/index.js';
+import type { AccountMode, AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
@@ -124,7 +124,7 @@ export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
     Partial<Pick<Repositories, 'repos' | 'devices' | 'events'>>;
-  accounts?: Pick<AccountService, 'select'>;
+  accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
@@ -1874,6 +1874,18 @@ export class RunService {
         .filter((id): id is string => !!id),
     );
     const accounts = this.opts.accounts;
+    // Accounts per role (VM-503): the global controller's sessions have a list of their own.
+    const accountMode: AccountMode | undefined = runMode
+      ? project.internal && runMode === 'controller'
+        ? 'global_controller'
+        : runMode
+      : undefined;
+    const accountQuery = (node: Node) => ({
+      provider,
+      projectId: project.id,
+      nodeId: node.id,
+      ...(accountMode ? { mode: accountMode } : {}),
+    });
     // Without the devices repository (tests without devices) a device requirement cannot be met anywhere.
     const deviceRefusal = (node: Node): string | null => {
       const res = pickDevices(repos.devices?.list(node.id) ?? [], devices, project.id, null, (id) => {
@@ -1903,7 +1915,10 @@ export class RunService {
         fitShare: (node, list) => requestShare(node, resolveRunResources(node, wanted), list),
         ...(gpu ? {} : { spareGpus: (node: Node) => spareGpus(repos.devices?.list(node.id) ?? []) }),
         ...(accounts
-          ? { account: (node: Node) => accounts.select({ provider, projectId: project.id, nodeId: node.id }) ?? null }
+          ? {
+              account: (node: Node) => accounts.select(accountQuery(node)) ?? null,
+              ...(accounts.explain ? { accountWhy: (node: Node) => accounts.explain!(accountQuery(node)) } : {}),
+            }
           : {}),
         recentNodes,
         provider,

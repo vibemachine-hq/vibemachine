@@ -157,3 +157,31 @@ describe('usage limits (task 50)', () => {
     expect(w.weekly).toMatchObject({ window_start: at(0), input: 151, runs: 1 });
   });
 });
+
+describe('accounts per role (VM-503)', () => {
+  it('a mode whose accounts are all limited waits with the reason; other modes keep running; fallback per on_limit', async () => {
+    const tester = accounts.create(
+      { provider: 'claude', name: 'claude-test', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    setConfig({ accounts: { test: ['claude-test'] }, reserved_accounts: ['claude-test'] });
+    const startMode = (mode: 'dev' | 'test') => runs.start(mdb.repos.projects.get(project.id)!, { mode }, 'scheduler');
+    expect((await startMode('test')).account_id).toBe(tester.id);
+    // Reserved for test: dev runs never take it.
+    expect((await startMode('dev')).account_id).toBe(claude.id);
+    mdb.repos.accounts.update(tester.id, { state: 'limited', limited_until: new Date(now + 2 * HOUR).toISOString() });
+    await expect(startMode('test')).rejects.toThrow(
+      'pi: no usable claude account (test runs use only claude-test (limits.accounts.test): claude-test limited until 2026-11-26T10:00:00.000Z)',
+    );
+    expect((await startMode('dev')).account_id).toBe(claude.id);
+    // on_limit fallback with a fallback provider for test: test runs switch to codex while dev stays on claude.
+    setConfig({
+      accounts: { test: ['claude-test'] },
+      reserved_accounts: ['claude-test'],
+      on_limit: 'fallback',
+      fallback: { test: 'codex' },
+    });
+    expect((await startMode('test')).provider).toBe('codex');
+    expect((await startMode('dev')).provider).toBe('claude');
+  });
+});

@@ -19,6 +19,8 @@ export interface ConfigRefSpec {
 
 export const CONFIG_REFS: readonly ConfigRefSpec[] = [
   { path: 'limits.account_order', kind: 'account', onUnknown: 'reject' },
+  { path: 'limits.accounts.*', kind: 'account', onUnknown: 'reject' },
+  { path: 'limits.reserved_accounts', kind: 'account', onUnknown: 'reject' },
   { path: 'notifications.telegram.bot_token_secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'notifications.ntfy.token_secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'gate_hooks.*.secret', kind: 'secret', onUnknown: 'warn' },
