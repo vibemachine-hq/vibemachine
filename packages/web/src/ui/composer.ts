@@ -36,7 +36,9 @@ function insertNewline(el: HTMLTextAreaElement, set: (v: string) => void): void 
   requestAnimationFrame(() => el.setSelectionRange(a + 1, a + 1));
 }
 
-export function sendHint(mode: SendWith): string {
+/** The composer's key hint (VM-403): on a touch-only device Enter is a new line and the Send button sends. */
+export function sendHint(mode: SendWith, touch = false): string {
+  if (touch) return 'Enter adds a new line · tap Send to send';
   return mode === 'enter'
     ? 'Enter sends · Shift+Enter or Ctrl+Enter for a new line'
     : 'Ctrl+Enter sends · Enter for a new line';
@@ -53,5 +55,5 @@ export function useComposerKeys(send: () => void, setText: (v: string) => void) 
     if (action === 'send') send();
     else insertNewline(e.currentTarget, setText);
   };
-  return { mode, onKeyDown, hint: sendHint(mode) };
+  return { mode, onKeyDown, hint: sendHint(mode, touchOnly()) };
 }

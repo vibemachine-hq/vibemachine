@@ -2121,6 +2121,34 @@ test('chats: an unknown chat id shows a not-found card with the way back, no com
   }
 });
 
+test('composer hint matches what Enter does on the device (VM-403)', async ({ page }, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const touch = await page.evaluate(
+    () => matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches,
+  );
+  expect(touch, 'the phone project emulates a touch-only device').toBe(phone);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/sync-music/controller`);
+    await settle(page);
+    const box = page.locator('textarea').filter({ visible: true }).first();
+    await expect(box).toBeVisible();
+    const hint = page.getByText(phone ? /Enter adds a new line · tap Send to send/ : /Enter sends · Shift\+Enter/);
+    await expect(hint.first()).toBeVisible();
+    if (phone) {
+      await expect(page.getByText(/Enter sends/)).toHaveCount(0);
+      // And it is true: Enter inserts a new line, nothing is sent.
+      await box.fill('hello');
+      await box.press('Enter');
+      await expect(box).toHaveValue('hello\n');
+      await box.fill('');
+    }
+    await check(page, w, info, `vm403-hint-${theme}`);
+  }
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
