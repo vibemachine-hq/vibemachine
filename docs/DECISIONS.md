@@ -2477,3 +2477,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   danger mode. Gap left open: a throwaway machine's bootstrap line still goes to the owner's inbox for the global
   controller (decision of VM-437, not reversed here), so a fresh-machine check needs the owner for that line until a
   follow-up decides whether danger mode may receive it; the skill says so.
+- **2026-12-03 — Database maintenance through the master, not raw SQLite (task VM-461).** Choices the task left
+  open: copies are `VACUUM INTO` files next to the pre-migration copies (`<backups dir>/<db>.bak-<stamp>`, newest 10),
+  not the full backup job (a repair needs only the database, at once); only actions that change data take one — the
+  integrity check, the migration list, the secret scan and reads do not (a copy before a read protects nothing). Applying
+  migrations runs the same out-of-order-aware migrator as the start (VM-455), so it fixes a database a start skipped
+  without a restart. Danger mode gets everything here except credential tables in SQL (`inbox_secrets`, `secrets`,
+  `api_tokens`, `provision_tokens`, `sessions`, `owner`: matched by name in the statement, 403), keeping VM-472's "secret
+  values stay the owner's"; `allow_all` gets nothing (tag `database` on the never-list). A controller's SQL write reuses
+  the confirmation flow of task 147 instead of a new item type; the item gains a preview line from a dry run. Node
+  status repair writes the stored status like the planning chat did (VM-450's uncordon remains the normal way).

@@ -2368,6 +2368,23 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
   `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
   configured directory.
+- **Database maintenance** (task VM-461, part of the danger mode epic VM-457): repairs of the master's database
+  through the running master instead of raw SQLite edits. `/admin/db/*` (API.md, next to `/backups`; `vibem admin
+  db …`): a copy now (`POST /admin/db/backup`: `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>`, consistent next
+  to running writers; the newest 10 kept; `GET /admin/db/backups`); the integrity check (`integrity_check` +
+  `foreign_key_check`); the migrations of this build with their state — applied, pending, out of order (pending although
+  a newer one is applied, VM-455) — and applied rows no entry matches, and applying the pending ones; a node's stored
+  status with a reason (a stuck cordon, a node left `draining`); the secret scan (every text column of every table
+  against the redactor's patterns and the vault's values: table, column and row counts, never a value; credential
+  tables — `inbox_secrets`, `secrets`, `api_tokens`, `provision_tokens`, `sessions`, `owner` — marked expected); and
+  one SQL statement (`POST /admin/db/sql`, several statements refused): reads by default (rows redacted, 200 rows,
+  at most 1000), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
+  reports the rows it would change. Every repair (migrations, node status, a SQL write) takes a copy first and refuses
+  without one (an in-memory database); every action is audited as event `db.maintenance` (action, what, the copy;
+  statements redacted, never values). Who: the owner; the global controller only in danger mode (routes tagged
+  `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
+  (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
+  statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,

@@ -63,7 +63,7 @@ import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import Fastify, {
@@ -92,6 +92,8 @@ import {
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { BackupService } from './backups/service.js';
+import { DbMaintenance } from './dbmaint/service.js';
+import { registerDbMaintenanceRoutes } from './api/dbmaint.js';
 import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
 import { registerTestMachineRoutes } from './api/test-machines.js';
@@ -365,6 +367,8 @@ export interface AppDeps {
   events?: EventBus;
   /** Redaction registry shared with the logger; a fresh one when omitted. */
   redactor?: Redactor;
+  /** Where database maintenance puts its copies (task VM-461; tests with an in-memory database). */
+  dbMaintenanceDir?: string;
   /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
   vault?: SecretVault;
   /** Git provider (SPEC §4.2); selected from the extension registry by `VIBEM_GIT_PROVIDER` when omitted. */
@@ -483,6 +487,7 @@ export async function buildApp({
   ntfyTransport,
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
+  dbMaintenanceDir,
 }: AppDeps): Promise<FastifyInstance> {
   // The master's build stamp, read once (VM-533: tags and "current" follow its commit).
   const masterBuildInfo = buildInfo ?? loadBuildInfo();
@@ -829,6 +834,18 @@ export async function buildApp({
           now,
         })
       : undefined;
+  // Database maintenance (task VM-461): copies next to the other backups; an in-memory database gets none.
+  const dbMaintenance = db
+    ? new DbMaintenance({
+        sqlite: db.sqlite,
+        dbName: env.dbPath === ':memory:' ? 'vibemachine.db' : basename(env.dbPath),
+        backupDir: dbMaintenanceDir ?? (env.dbPath === ':memory:' ? null : join(env.dataDir, 'backups')),
+        repos: db.repos,
+        redactor,
+        ...(bus ? { events: bus } : {}),
+        now,
+      })
+    : undefined;
   const jobs = db
     ? new JobService({
         db,
@@ -2549,7 +2566,19 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void off());
         }
-        app.decorate('confirmations', new ConfirmationService({ repos: db.repos, inbox, now }));
+        app.decorate(
+          'confirmations',
+          new ConfirmationService({
+            repos: db.repos,
+            inbox,
+            now,
+            // A SQL write's confirmation shows its dry run (task VM-461).
+            preview: (op, raw) =>
+              op === 'runDbSql' && typeof (raw.body as { statement?: unknown } | null)?.statement === 'string'
+                ? dbMaintenance?.preview((raw.body as { statement: string }).statement)
+                : null,
+          }),
+        );
         registerInboxRoutes(
           api,
           { repos: db.repos },
@@ -3542,6 +3571,7 @@ export async function buildApp({
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
       if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups);
+      if (db && dbMaintenance) registerDbMaintenanceRoutes(api, { repos: db.repos }, dbMaintenance);
       if (db && artifactService) {
         await registerArtifactRoutes(api, { repos: db.repos }, artifactService, {
           // Task attachments (task VM-147) are validated like message attachments: the project's config.

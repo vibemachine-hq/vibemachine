@@ -1,0 +1,328 @@
+/**
+ * Database maintenance (task VM-461, part of the danger mode epic VM-457; SPEC §15 "Database maintenance"). What the
+ * planning chat did by opening the SQLite file by hand — uncordon a stuck node, apply a skipped migration, scan for
+ * leaked tokens, all after a `VACUUM INTO` copy — as guarded actions of the running master:
+ * - every repair (migrations, a node's status, a SQL write) takes a copy first (`<db file>.bak-<stamp>` in the backups
+ *   directory, the newest {@link DB_BACKUPS_KEEP} kept) and is audited as `db.maintenance`;
+ * - the secret scan reports table, column and row counts, never a value; read results redact secrets;
+ * - SQL is one statement: reads only unless `read_only: false`; a write can be dry-run (rolled back) and, from a
+ *   controller, runs only with the owner's confirmation, whose item shows the statement and the dry run's row count.
+ * Who may call: the owner, and the global controller in danger mode (routes tagged `database`, never `allow_all`).
+ */
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import type {
+  DbBackup,
+  DbBackupList,
+  DbIntegrity,
+  DbMigrations,
+  DbRepairResult,
+  DbSecretScan,
+  DbSqlResult,
+  Node,
+  NodeStatus,
+  Redactor,
+} from '@vibem/shared';
+import type Database from 'better-sqlite3';
+import { migrationReport, runMigrations } from '../db/database.js';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/index.js';
+
+/** Database copies kept by maintenance (older ones are pruned after each new copy). */
+export const DB_BACKUPS_KEEP = 10;
+/** Event of every maintenance action (audit). */
+export const DB_MAINTENANCE_EVENT = 'db.maintenance';
+/** Rows a read returns by default / at most. */
+const SQL_ROWS_DEFAULT = 200;
+const LIST_MAX = 100;
+/** Cells longer than this are cut in read results. */
+const CELL_MAX = 4000;
+
+/**
+ * Tables that hold credentials by design: owner-only inbox values, the encrypted vault, token and session hashes,
+ * the owner's password hash. The scan marks their findings `expected`; reads of them are refused for controllers.
+ */
+export const CREDENTIAL_TABLES: ReadonlySet<string> = new Set([
+  'inbox_secrets',
+  'secrets',
+  'api_tokens',
+  'provision_tokens',
+  'sessions',
+  'owner',
+]);
+
+export interface DbMaintenanceOptions {
+  sqlite: Database.Database;
+  /** File name of the database (`vibemachine.db`), the prefix of its copies. */
+  dbName: string;
+  /** Where copies go; null = none possible (in-memory database): repairs are refused. */
+  backupDir: string | null;
+  repos: Pick<Repositories, 'nodes'>;
+  redactor: Redactor;
+  events?: EventBus;
+  now?: () => number;
+  keep?: number;
+  migrationsDir?: string;
+}
+
+const quoteId = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+export class DbMaintenance {
+  private readonly now: () => number;
+
+  constructor(private readonly opts: DbMaintenanceOptions) {
+    this.now = opts.now ?? Date.now;
+  }
+
+  private get prefix(): string {
+    return `${this.opts.dbName}.bak-`;
+  }
+
+  /** The copies, newest first. */
+  backups(): DbBackupList {
+    const dir = this.opts.backupDir;
+    const keep = this.opts.keep ?? DB_BACKUPS_KEEP;
+    if (!dir || !existsSync(dir)) return { dir: dir ?? '', keep, items: [] };
+    const items = readdirSync(dir)
+      .filter((f) => f.startsWith(this.prefix))
+      .sort()
+      .reverse()
+      .map((name) => {
+        const path = join(dir, name);
+        const st = statSync(path);
+        return { name, path, bytes: st.size, created_at: st.mtime.toISOString() };
+      });
+    return { dir, keep, items };
+  }
+
+  /** A consistent copy now (`VACUUM INTO`, safe next to running writers), then prunes old copies. */
+  backup(actor: string, reason = 'manual'): DbBackup {
+    const dir = this.opts.backupDir;
+    if (!dir) throw HttpError.conflict('this master has no database file to copy (in-memory database)');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stamp = new Date(this.now())
+      .toISOString()
+      .replace(/[-:]/g, '')
+      .replace(/\.(\d+)Z$/, '$1Z');
+    let name = `${this.prefix}${stamp}`;
+    for (let n = 2; existsSync(join(dir, name)); n++) name = `${this.prefix}${stamp}-${n}`;
+    const path = join(dir, name);
+    this.opts.sqlite.prepare('VACUUM INTO ?').run(path);
+    const { size, mtime } = statSync(path);
+    const keep = this.opts.keep ?? DB_BACKUPS_KEEP;
+    for (const old of this.backups().items.slice(keep)) rmSync(old.path, { force: true });
+    const backup = { name, path, bytes: size, created_at: mtime.toISOString() };
+    this.audit(actor, 'backup', `database copied to ${name} (${reason})`, { backup: name, bytes: size, reason });
+    return backup;
+  }
+
+  integrity(): DbIntegrity {
+    const sqlite = this.opts.sqlite;
+    const integrity = (sqlite.pragma('integrity_check') as { integrity_check: string }[])
+      .map((r) => r.integrity_check)
+      .filter((line) => line !== 'ok')
+      .slice(0, LIST_MAX);
+    const foreign_keys = (
+      sqlite.pragma('foreign_key_check') as { table: string; rowid: number | null; parent: string }[]
+    )
+      .slice(0, LIST_MAX)
+      .map((r) => ({ table: r.table, rowid: r.rowid ?? null, parent: r.parent }));
+    return { ok: integrity.length === 0 && foreign_keys.length === 0, integrity, foreign_keys };
+  }
+
+  migrations(): DbMigrations {
+    const { migrations, unknown } = migrationReport(this.opts.sqlite, this.opts.migrationsDir);
+    return { migrations, pending: migrations.filter((m) => !m.applied).map((m) => m.tag), unknown };
+  }
+
+  /** Applies pending (also out-of-order) migrations after a copy; refused when nothing is pending. */
+  applyMigrations(actor: string): DbRepairResult {
+    const { pending } = this.migrations();
+    if (pending.length === 0) throw HttpError.conflict('no pending migrations');
+    const backup = this.backup(actor, `before migrations ${pending.join(', ')}`);
+    const result = runMigrations(this.opts.sqlite, this.opts.migrationsDir);
+    const what = `applied migrations ${result.applied.join(', ')}${
+      result.outOfOrder.length ? ` (out of order: ${result.outOfOrder.join(', ')})` : ''
+    }`;
+    this.audit(actor, 'migrations', what, { applied: result.applied, backup: backup.name });
+    return { ok: true, what, backup, applied: result.applied };
+  }
+
+  /** Repairs a node's stored status (a stuck cordon, a node left `draining`) after a copy, with the reason. */
+  setNodeStatus(ref: string, status: NodeStatus, reason: string, actor: string): DbRepairResult {
+    const repos = this.opts.repos;
+    const node = (repos.nodes.get(ref) ?? repos.nodes.getByName(ref)) as Node | undefined;
+    if (!node) throw HttpError.notFound(`node ${ref.slice(0, 64)} not found`);
+    const backup = this.backup(actor, `before node ${node.name} status ${status}`);
+    repos.nodes.update(node.id, { status, ...(status === 'cordoned' ? { cordon_reason: 'owner' } : {}) } as never);
+    const what = `node ${node.name}: status ${node.status} → ${status} (${reason})`;
+    this.audit(actor, 'node_status', what, {
+      node_id: node.id,
+      from: node.status,
+      to: status,
+      reason,
+      backup: backup.name,
+    });
+    return { ok: true, what, backup };
+  }
+
+  /** Every TEXT column of every table, scanned for token-shaped values (the redactor's patterns and vault values). */
+  scanSecrets(actor: string): DbSecretScan {
+    const sqlite = this.opts.sqlite;
+    const tables = (
+      sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '__drizzle_migrations' ORDER BY name",
+        )
+        .all() as { name: string }[]
+    ).map((t) => t.name);
+    const findings: DbSecretScan['findings'] = [];
+    let values = 0;
+    for (const table of tables) {
+      const columns = (sqlite.pragma(`table_info(${quoteId(table)})`) as { name: string; type: string }[]).filter(
+        (c) => c.type === '' || /TEXT|CHAR|CLOB|JSON/i.test(c.type),
+      );
+      for (const col of columns) {
+        let rows = 0;
+        const stmt = sqlite.prepare(
+          `SELECT ${quoteId(col.name)} AS v FROM ${quoteId(table)} WHERE typeof(${quoteId(col.name)}) = 'text'`,
+        );
+        for (const row of stmt.iterate() as Iterable<{ v: string }>) {
+          values++;
+          if (this.opts.redactor.redactString(row.v) !== row.v) rows++;
+        }
+        if (rows > 0) findings.push({ table, column: col.name, rows, expected: CREDENTIAL_TABLES.has(table) });
+      }
+    }
+    const unexpected = findings.filter((f) => !f.expected);
+    this.audit(
+      actor,
+      'scan_secrets',
+      `secret scan: ${unexpected.length} column(s) with token-shaped values outside credential tables`,
+      { findings: findings.map((f) => `${f.table}.${f.column}: ${f.rows}`) },
+    );
+    return { tables: tables.length, values, findings };
+  }
+
+  /**
+   * One statement. Reads: rows with secrets redacted (credential tables refused for controllers). Writes need
+   * `read_only: false`: a dry run rolls back and reports the rows it would change; a real write takes a copy first.
+   */
+  sql(
+    input: { statement: string; read_only: boolean; dry_run: boolean; limit?: number | undefined },
+    actor: string,
+  ): DbSqlResult {
+    const sqlite = this.opts.sqlite;
+    let stmt: Database.Statement;
+    try {
+      stmt = sqlite.prepare(input.statement);
+    } catch (err) {
+      throw new HttpError(400, 'validation_failed', `SQL: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (actor !== 'owner') {
+      const used = this.credentialTables(input.statement);
+      if (used.length) {
+        throw new HttpError(
+          403,
+          'forbidden',
+          `credential tables are the owner's: ${used.join(', ')} (the vault and owner-only values stay unread)`,
+        );
+      }
+    }
+    if (stmt.readonly) {
+      if (!stmt.reader) {
+        stmt.run();
+        return { read_only: true, dry_run: false, columns: [], rows: [], truncated: false, changes: 0, backup: null };
+      }
+      const limit = input.limit ?? SQL_ROWS_DEFAULT;
+      const columns = stmt.columns().map((c) => c.name);
+      const rows: unknown[][] = [];
+      let truncated = false;
+      for (const row of stmt.raw(true).iterate() as Iterable<unknown[]>) {
+        if (rows.length >= limit) {
+          truncated = true;
+          break;
+        }
+        rows.push(row.map((v) => this.cell(v)));
+      }
+      this.audit(actor, 'sql_read', `read: ${this.shown(input.statement)} (${rows.length} rows)`, {
+        statement: this.shown(input.statement),
+      });
+      return { read_only: true, dry_run: false, columns, rows, truncated, changes: 0, backup: null };
+    }
+    if (input.read_only) {
+      throw new HttpError(400, 'validation_failed', 'this statement writes: send it with read_only: false');
+    }
+    if (input.dry_run) {
+      const changes = this.dryRun(stmt);
+      return { read_only: false, dry_run: true, columns: [], rows: [], truncated: false, changes, backup: null };
+    }
+    const backup = this.backup(actor, 'before a SQL write');
+    const info = sqlite.transaction(() => stmt.run())();
+    this.audit(actor, 'sql_write', `write: ${this.shown(input.statement)} (${info.changes} rows)`, {
+      statement: this.shown(input.statement),
+      changes: info.changes,
+      backup: backup.name,
+    });
+    return { read_only: false, dry_run: false, columns: [], rows: [], truncated: false, changes: info.changes, backup };
+  }
+
+  /** What the owner's confirmation of a SQL write shows: the dry run's row count (or why it fails). */
+  preview(statement: string): string {
+    try {
+      const stmt = this.opts.sqlite.prepare(statement);
+      if (stmt.readonly) return 'Dry run: the statement only reads.';
+      const changes = this.dryRun(stmt);
+      return `Dry run (rolled back): ${changes} row${changes === 1 ? '' : 's'} would change. A copy of the database is taken before it runs.`;
+    } catch (err) {
+      return `Dry run failed: ${(err instanceof Error ? err.message : String(err)).slice(0, 300)}`;
+    }
+  }
+
+  private dryRun(stmt: Database.Statement): number {
+    const rollback = new Error('dry run');
+    let changes = 0;
+    try {
+      this.opts.sqlite.transaction(() => {
+        changes = stmt.run().changes;
+        throw rollback;
+      })();
+    } catch (err) {
+      if (err !== rollback) {
+        throw new HttpError(400, 'validation_failed', `SQL: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    return changes;
+  }
+
+  /** Credential tables a statement names (word match on the identifiers, quoted or not). */
+  private credentialTables(statement: string): string[] {
+    const words = new Set(statement.toLowerCase().match(/[a-z_][a-z0-9_]*/g) ?? []);
+    return [...CREDENTIAL_TABLES].filter((t) => words.has(t));
+  }
+
+  private cell(v: unknown): unknown {
+    if (typeof v === 'string') {
+      const r = this.opts.redactor.redactString(v);
+      return r.length > CELL_MAX ? `${r.slice(0, CELL_MAX)}…` : r;
+    }
+    if (typeof v === 'bigint') return Number(v);
+    if (Buffer.isBuffer(v)) return `<blob ${v.length} bytes>`;
+    return v;
+  }
+
+  private shown(statement: string): string {
+    const s = this.opts.redactor.redactString(statement.replace(/\s+/g, ' ').trim());
+    return s.length > 500 ? `${s.slice(0, 499)}…` : s;
+  }
+
+  private audit(actor: string, action: string, what: string, data: Record<string, unknown>): void {
+    this.opts.events?.publish({
+      type: DB_MAINTENANCE_EVENT,
+      actor,
+      summary: what,
+      data: { action, what, ...data } as never,
+    });
+  }
+}

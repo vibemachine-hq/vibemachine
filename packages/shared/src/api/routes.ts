@@ -113,6 +113,18 @@ import {
   NodeUpdatePlanResult,
 } from '../schemas/doctor.js';
 import {
+  DbBackup,
+  DbBackupList,
+  DbBackupRequest,
+  DbIntegrity,
+  DbMigrations,
+  DbNodeStatusRequest,
+  DbRepairResult,
+  DbSecretScan,
+  DbSqlRequest,
+  DbSqlResult,
+} from '../schemas/dbmaint.js';
+import {
   InboxAnswerRequest,
   InboxCreate,
   ControllerRequestCreate,
@@ -2928,6 +2940,83 @@ export const routes = defineRoutes({
     tags: ['jobs'],
     scopes: [O],
     response: BackupList,
+  },
+
+  // ── Database maintenance (task VM-461; owner, danger mode; never allow_all) ─
+  getDbBackups: {
+    method: 'GET',
+    path: '/admin/db/backups',
+    summary: "Copies of the master's database taken by database maintenance, newest first",
+    tags: ['database'],
+    scopes: [O],
+    response: DbBackupList,
+  },
+  createDbBackup: {
+    method: 'POST',
+    path: '/admin/db/backup',
+    summary: "A consistent copy of the master's database now (`<db>.bak-<stamp>` in the backups directory, pruned)",
+    tags: ['database'],
+    scopes: [O],
+    body: DbBackupRequest,
+    response: DbBackup,
+    status: 201,
+  },
+  getDbIntegrity: {
+    method: 'GET',
+    path: '/admin/db/integrity',
+    summary: 'SQLite integrity and foreign key check of the master database',
+    tags: ['database'],
+    scopes: [O],
+    response: DbIntegrity,
+  },
+  getDbMigrations: {
+    method: 'GET',
+    path: '/admin/db/migrations',
+    summary: 'Every migration of this build: applied, pending, out of order; applied rows no build entry matches',
+    tags: ['database'],
+    scopes: [O],
+    response: DbMigrations,
+  },
+  applyDbMigrations: {
+    method: 'POST',
+    path: '/admin/db/migrations/apply',
+    summary: 'Apply pending (also skipped, out-of-order) migrations after a copy of the database',
+    tags: ['database'],
+    scopes: [O],
+    response: DbRepairResult,
+  },
+  setDbNodeStatus: {
+    method: 'POST',
+    path: '/admin/db/nodes/:id/status',
+    summary: "Repair a node's stored status (e.g. a stuck cordon) after a copy of the database, with the reason",
+    tags: ['database'],
+    scopes: [O],
+    params: NodeParams,
+    body: DbNodeStatusRequest,
+    response: DbRepairResult,
+  },
+  scanDbSecrets: {
+    method: 'POST',
+    path: '/admin/db/scan-secrets',
+    summary: 'Scan every text column for token-shaped values: table, column and row counts, never the values',
+    tags: ['database'],
+    scopes: [O],
+    response: DbSecretScan,
+  },
+  runDbSql: {
+    method: 'POST',
+    path: '/admin/db/sql',
+    summary:
+      'One SQL statement on the master database: reads (secrets redacted), or a write — dry run first; from a controller ' +
+      'only with the owner confirmation that shows the statement and the rows it changes; a copy is taken first',
+    tags: ['database'],
+    scopes: [O],
+    body: DbSqlRequest,
+    response: DbSqlResult,
+    destructive: ({ body }) => {
+      const b = body as { read_only?: boolean; dry_run?: boolean } | undefined;
+      return b?.read_only === false && b.dry_run !== true;
+    },
   },
 
   // ── Nodes and accounts (read) ─────────────────────────────────────────────

@@ -64,6 +64,14 @@ export class ConfirmationService {
       repos: Repos;
       inbox: Pick<InboxService, 'raiseConfirmation' | 'closeConfirmation'>;
       now?: () => number;
+      /**
+       * Extra lines for an operation's confirmation item (task VM-461: a SQL write's dry run and row count); null or
+       * undefined adds nothing.
+       */
+      preview?: (
+        operationId: string,
+        raw: { params: unknown; query: unknown; body: unknown },
+      ) => string | null | undefined;
     },
   ) {
     this.now = opts.now ?? Date.now;
@@ -202,6 +210,8 @@ export class ConfirmationService {
     if (!isEmpty(raw.params)) lines.push(`- Target: \`${stableJson(raw.params).slice(0, 300)}\``);
     if (!isEmpty(raw.query)) lines.push(`- Query: \`${stableJson(raw.query).slice(0, 300)}\``);
     if (!isEmpty(raw.body)) lines.push('', '```json', shown(raw.body), '```');
+    const preview = this.opts.preview?.(route.operationId, raw);
+    if (preview) lines.push('', preview);
     lines.push(
       '',
       `**Approve** lets the controller make exactly this call once (within ${CONFIRM_TTL_MS / 3_600_000} h). **Reject** refuses it.`,
