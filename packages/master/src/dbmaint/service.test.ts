@@ -1,6 +1,6 @@
 // Database maintenance (task VM-461): a migration skipped by an out-of-order merge shows as such and is applied after
 // a copy — on a throwaway migrations folder and an in-memory database.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Redactor } from '@vibem/shared';
@@ -87,5 +87,36 @@ describe('DbMaintenance migrations (VM-461)', () => {
     });
     expect(() => db.applyMigrations('owner')).toThrow(/no database file to copy/);
     expect(db.migrations().pending).toEqual(['0001_a']);
+  });
+});
+
+describe('DbMaintenance SQL guard (VM-461)', () => {
+  it('refuses connection-changing and file-writing statements, as reads and as writes, and runs none of them', () => {
+    const db = service();
+    sqlite.pragma('foreign_keys = ON');
+    const evil = join(dir, 'evil.db');
+    for (const statement of [
+      'PRAGMA foreign_keys=OFF',
+      'PRAGMA query_only=1',
+      'PRAGMA writable_schema=1',
+      `ATTACH DATABASE '${evil}' AS a`,
+      `VACUUM INTO '${evil}'`,
+      'BEGIN',
+      'EXPLAIN PRAGMA foreign_keys=OFF',
+      'PRAGMA foreign_keys=OFF; SELECT 1',
+    ]) {
+      for (const read_only of [true, false]) {
+        expect(() => db.sql({ statement, read_only, dry_run: false }, 'owner'), statement).toThrow(
+          /does not run here|PRAGMA|one statement/,
+        );
+      }
+      expect(db.preview(statement)).toMatch(/^Refused: /);
+    }
+    expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+    expect(sqlite.pragma('query_only', { simple: true })).toBe(0);
+    expect(sqlite.inTransaction).toBe(false);
+    expect(existsSync(evil)).toBe(false);
+    // Reading pragmas still work.
+    expect(db.sql({ statement: 'PRAGMA foreign_keys', read_only: true, dry_run: false }, 'owner').rows).toEqual([[1]]);
   });
 });

@@ -2556,6 +2556,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   values stay the owner's"; `allow_all` gets nothing (tag `database` on the never-list). A controller's SQL write reuses
   the confirmation flow of task 147 instead of a new item type; the item gains a preview line from a dry run. Node
   status repair writes the stored status like the planning chat did (VM-450's uncordon remains the normal way).
+  SQL kinds are an allowlist by text, not SQLite's read-only flag (review of attempt 1): SQLite calls PRAGMA settings,
+  ATTACH/DETACH and transaction control read-only and applies many PRAGMA settings already while compiling them (also
+  under `EXPLAIN` and as the first of several statements), so the text is checked before `prepare`: one statement;
+  reads SELECT/WITH/VALUES/EXPLAIN or a PRAGMA from a read allowlist (introspection with one argument, settings only
+  bare); writes INSERT/UPDATE/DELETE/REPLACE/CREATE/DROP/ALTER; ATTACH/DETACH, VACUUM, ANALYZE, REINDEX, transaction
+  control and every PRAGMA setting are refused for everyone, the owner too (copies, integrity and migrations have
+  endpoints; a connection setting changed on the live master is not a data repair). Refused statements fail the
+  route's validation, so a controller's refused write asks the owner nothing.
 - **2026-12-03 — Danger mode's node admin is node exec plus the existing node ops (task VM-462).** The task was written
   before VM-347 (node exec), VM-448/466 (updates of protocol-mismatch nodes through the update offer), VM-277 (node
   image builds) and VM-292/451 (the node writes the registry CA into `certs.d` itself) were done; together they cover

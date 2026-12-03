@@ -5,7 +5,8 @@
  * - every repair (migrations, a node's status, a SQL write) takes a copy first (`<db file>.bak-<stamp>` in the backups
  *   directory, the newest {@link DB_BACKUPS_KEEP} kept) and is audited as `db.maintenance`;
  * - the secret scan reports table, column and row counts, never a value; read results redact secrets;
- * - SQL is one statement: reads only unless `read_only: false`; a write can be dry-run (rolled back) and, from a
+ * - SQL is one statement of an allowed kind (`./sql-guard.ts`: no PRAGMA settings, ATTACH, VACUUM or transaction
+ *   control): reads only unless `read_only: false`; a write can be dry-run (rolled back) and, from a
  *   controller, runs only with the owner's confirmation, whose item shows the statement and the dry run's row count.
  * Who may call: the owner, and the global controller in danger mode (routes tagged `database`, never `allow_all`).
  */
@@ -28,6 +29,7 @@ import type Database from 'better-sqlite3';
 import { migrationReport, runMigrations } from '../db/database.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import { classifySql, precheckSql } from './sql-guard.js';
 import type { EventBus } from '../events/index.js';
 
 /** Database copies kept by maintenance (older ones are pruned after each new copy). */
@@ -208,22 +210,21 @@ export class DbMaintenance {
   }
 
   /**
-   * One statement. Reads: rows with secrets redacted (credential tables refused for controllers). Writes need
-   * `read_only: false`: a dry run rolls back and reports the rows it would change; a real write takes a copy first.
+   * Prepares one statement and refuses what never runs here (before an owner confirmation is asked, too): SQL errors,
+   * several statements, kinds outside `./sql-guard.ts`, credential tables for controllers.
    */
-  sql(
-    input: { statement: string; read_only: boolean; dry_run: boolean; limit?: number | undefined },
-    actor: string,
-  ): DbSqlResult {
-    const sqlite = this.opts.sqlite;
+  check(statement: string, actor: string): { stmt: Database.Statement; kind: 'read' | 'write' } {
+    // Before prepare: compiling a PRAGMA already applies it.
+    const early = precheckSql(statement);
+    if (early) throw new HttpError(400, 'validation_failed', `SQL: ${early}`);
     let stmt: Database.Statement;
     try {
-      stmt = sqlite.prepare(input.statement);
+      stmt = this.opts.sqlite.prepare(statement);
     } catch (err) {
       throw new HttpError(400, 'validation_failed', `SQL: ${err instanceof Error ? err.message : String(err)}`);
     }
     if (actor !== 'owner') {
-      const used = this.credentialTables(input.statement);
+      const used = this.credentialTables(statement);
       if (used.length) {
         throw new HttpError(
           403,
@@ -232,11 +233,22 @@ export class DbMaintenance {
         );
       }
     }
-    if (stmt.readonly) {
-      if (!stmt.reader) {
-        stmt.run();
-        return { read_only: true, dry_run: false, columns: [], rows: [], truncated: false, changes: 0, backup: null };
-      }
+    const kind = classifySql(statement, stmt);
+    if (kind.kind === 'refused') throw new HttpError(400, 'validation_failed', `SQL: ${kind.reason}`);
+    return { stmt, kind: kind.kind };
+  }
+
+  /**
+   * One statement. Reads: rows with secrets redacted (credential tables refused for controllers). Writes need
+   * `read_only: false`: a dry run rolls back and reports the rows it would change; a real write takes a copy first.
+   */
+  sql(
+    input: { statement: string; read_only: boolean; dry_run: boolean; limit?: number | undefined },
+    actor: string,
+  ): DbSqlResult {
+    const sqlite = this.opts.sqlite;
+    const { stmt, kind } = this.check(input.statement, actor);
+    if (kind === 'read') {
       const limit = input.limit ?? SQL_ROWS_DEFAULT;
       const columns = stmt.columns().map((c) => c.name);
       const rows: unknown[][] = [];
@@ -273,8 +285,12 @@ export class DbMaintenance {
   /** What the owner's confirmation of a SQL write shows: the dry run's row count (or why it fails). */
   preview(statement: string): string {
     try {
+      const early = precheckSql(statement);
+      if (early) return `Refused: ${early}`;
       const stmt = this.opts.sqlite.prepare(statement);
-      if (stmt.readonly) return 'Dry run: the statement only reads.';
+      const kind = classifySql(statement, stmt);
+      if (kind.kind === 'refused') return `Refused: ${kind.reason}`;
+      if (kind.kind === 'read') return 'Dry run: the statement only reads.';
       const changes = this.dryRun(stmt);
       return `Dry run (rolled back): ${changes} row${changes === 1 ? '' : 's'} would change. A copy of the database is taken before it runs.`;
     } catch (err) {

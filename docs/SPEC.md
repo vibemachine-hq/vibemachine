@@ -2455,7 +2455,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   status with a reason (a stuck cordon, a node left `draining`); the secret scan (every text column of every table
   against the redactor's patterns and the vault's values: table, column and row counts, never a value; credential
   tables — `inbox_secrets`, `secrets`, `api_tokens`, `provision_tokens`, `sessions`, `owner` — marked expected); and
-  one SQL statement (`POST /admin/db/sql`, several statements refused): reads by default (rows redacted, 200 rows,
+  one SQL statement (`POST /admin/db/sql`, several statements refused; only SELECT/WITH/VALUES/EXPLAIN, reading
+  PRAGMAs and INSERT/UPDATE/DELETE/REPLACE/CREATE/DROP/ALTER — PRAGMA settings, ATTACH/DETACH, VACUUM, ANALYZE,
+  REINDEX and transaction control are refused before the statement is even compiled): reads by default (rows redacted, 200 rows,
   at most 1000), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
   reports the rows it would change. Every repair (migrations, node status, a SQL write) takes a copy first and refuses
   without one (an in-memory database); every action is audited as event `db.maintenance` (action, what, the copy;

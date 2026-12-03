@@ -207,6 +207,16 @@ describe('database maintenance (VM-461)', () => {
     expect((await call('POST', '/admin/db/sql', { ...body, dry_run: true }, globalCtl)).body).toMatchObject({
       changes: 1,
     });
+    // A statement that never runs is refused before the owner is asked (no confirmation item).
+    const before = mdb.repos.inbox.list().length;
+    const pragma = await call(
+      'POST',
+      '/admin/db/sql',
+      { statement: 'PRAGMA foreign_keys=OFF', read_only: false },
+      globalCtl,
+    );
+    expect(pragma.status).toBe(400);
+    expect(mdb.repos.inbox.list().length).toBe(before);
     const asked = await call('POST', '/admin/db/sql', body, globalCtl);
     expect(asked.status).toBe(409);
     expect(asked.body.error?.code).toBe('confirmation_required');

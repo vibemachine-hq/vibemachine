@@ -21,5 +21,8 @@ export function registerDbMaintenanceRoutes(api: FastifyInstance, deps: Register
     db.setNodeStatus(params.id, body.status, body.reason, actorOf(principal)),
   );
   registerRoute(api, routes.scanDbSecrets, deps, ({ principal }) => db.scanSecrets(actorOf(principal)));
-  registerRoute(api, routes.runDbSql, deps, ({ body, principal }) => db.sql(body, actorOf(principal)));
+  registerRoute(api, routes.runDbSql, deps, ({ body, principal }) => db.sql(body, actorOf(principal)), {
+    // A statement that never runs (a PRAGMA setting, ATTACH, a credential table, …) must not ask the owner first.
+    validate: ({ body, principal }) => void db.check(body.statement, actorOf(principal)),
+  });
 }
