@@ -1959,6 +1959,46 @@ test('board columns wrap instead of scrolling sideways: Cancelled and the Classi
   await page.evaluate(() => localStorage.removeItem('vm-board'));
 });
 
+test('board cards and list rows show the run working on a task (VM-397)', async ({ page }, info) => {
+  const w = watch(page);
+  const music = await api<Item>(page, '/projects/sync-music');
+  type R = Item & { mode: string; task_ids: string[]; lane_id: string | null };
+  const runs = (await api<{ items: R[] }>(page, `/runs?project=${music.id}&limit=100`)).items;
+  const live = runs.find((r) => r.status === 'running' && r.lane_id && r.task_ids.length)!;
+  expect(live, 'seeded live lane run').toBeTruthy();
+  const task = await api<{ key: string; title: string }>(page, `/tasks/${live.task_ids[0]}`);
+  const short = live.id.slice(-8).toLowerCase();
+  const accent = () =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--ac)';
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await settle(page);
+    // Phones show one column: open In progress, where the live task is.
+    if (info.project.name === 'phone') await page.getByRole('tab', { name: /^In progress/ }).click();
+    const card = page.locator('article[data-live]').filter({ visible: true }).filter({ hasText: task.key });
+    await expect(card).toHaveCount(1);
+    await expect(card).toHaveCSS('border-top-color', await accent());
+    await expect(card.getByTestId('live-run')).toContainText(`dev run ${short} · pi5-master`);
+    // Only tasks with an active run are marked.
+    expect(await page.locator('article[data-live]').filter({ visible: true }).count()).toBe(1);
+    await check(page, w, info, `board397-kanban-${theme}`);
+    await page.goto(`${base()}/projects/sync-music/board?view=list`);
+    await settle(page);
+    const row = page.locator('li', { hasText: task.title }).filter({ visible: true }).first();
+    await expect(row.getByTestId('live-run')).toContainText(`run ${short}`);
+    await check(page, w, info, `board397-list-${theme}`);
+  }
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;

@@ -96,6 +96,25 @@ export function laneIndex(lanes: readonly LaneView[]): Map<string, LaneView> {
   return out;
 }
 
+/** A task's live run and the name of its node (VM-397). */
+export interface LiveRun {
+  run: Run;
+  node: string;
+}
+
+/** Task id → the active run working on it (newest first wins), for the live marker on cards and list rows (VM-397). */
+export function liveRunIndex(runs: readonly Run[], nodeName: (id: string | null) => string): Map<string, LiveRun> {
+  const out = new Map<string, LiveRun>();
+  for (const r of runs) {
+    if (!ACTIVE.has(r.status)) continue;
+    for (const id of r.task_ids) if (!out.has(id)) out.set(id, { run: r, node: nodeName(r.node_id) });
+  }
+  return out;
+}
+
+/** Task id → its live run (empty without one). */
+export const LiveRuns = createContext<ReadonlyMap<string, LiveRun>>(new Map());
+
 /** Task id → open lane, for the badges on task cards and list rows (empty without lanes). */
 export const LaneContext = createContext<ReadonlyMap<string, LaneView>>(new Map());
 

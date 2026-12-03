@@ -165,3 +165,22 @@ describe('swimlane cells (VM-395)', () => {
     expect(cells[2]).toContain('Verified one');
   });
 });
+
+describe('live runs of tasks (VM-397)', () => {
+  it('maps each task to its active run and node; ended runs do not count', async () => {
+    const { liveRunIndex } = await import('./Lanes.js');
+    const a = tasks[0]!.id;
+    const b = tasks[1]!.id;
+    const index = liveRunIndex(
+      [
+        run('01JRUN00000000000000000003', { status: 'running', task_ids: [a], node_id: 'N1' }),
+        run('01JRUN00000000000000000002', { status: 'succeeded', task_ids: [b], node_id: 'N1' }),
+        run('01JRUN00000000000000000001', { status: 'queued', task_ids: [a], node_id: null }),
+      ],
+      (id) => (id === 'N1' ? 'pi5-master' : '–'),
+    );
+    expect(index.get(a)?.run.id).toBe('01JRUN00000000000000000003');
+    expect(index.get(a)?.node).toBe('pi5-master');
+    expect(index.has(b)).toBe(false);
+  });
+});

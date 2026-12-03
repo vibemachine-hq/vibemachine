@@ -47,11 +47,16 @@ import { Segmented, Tag } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { NotePrompt, TaskDrawer } from './TaskDrawer.js';
 import { AttachmentCounts, useTaskAttachmentCounts } from './TaskAttachments.js';
+import { shortRun } from '../runs/model.js';
+import { useRunNames } from '../runs/RunsPage.js';
 import { TaskFormDialog } from './TaskForm.js';
 import { heldIndex, runPath, startOffer, StartedNote, StartRunContext, StartRunDialog } from './StartRun.js';
 import {
   LaneBadge,
   LaneContext,
+  liveRunIndex,
+  LiveRuns,
+  type LiveRun,
   LanesPanel,
   laneIndex,
   RunsByLane,
@@ -178,6 +183,7 @@ export function BoardPage({ project }: { project: Project }) {
   const lanes = useLanes(project.id);
   const maxLanes = useMaxLanes(project.id);
   const runs = useProjectRuns(project.id);
+  const runNames = useRunNames();
   const openLanes = lanes.data ?? [];
   const rawView = params.get('view');
   // The swimlane view (task 476) exists while lanes are open.
@@ -244,132 +250,135 @@ export function BoardPage({ project }: { project: Project }) {
   };
 
   const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
+  const liveRuns = liveRunIndex(runs.data ?? [], runNames.node);
 
   return (
     <LaneContext.Provider value={laneIndex(openLanes)}>
-      <OwnerWaits.Provider value={waits}>
-        <AttachmentCounts.Provider value={attachmentCounts}>
-          <StartRunContext.Provider value={startRun}>
-            <div className="flex flex-col gap-3">
-              <LanesPanel
-                project={project}
-                lanes={openLanes}
-                maxLanes={maxLanes}
-                runs={runs.data ?? []}
-                tasks={all}
-                milestones={ms}
-              />
-              <Toolbar
-                view={view}
-                hasLanes={openLanes.length > 0}
-                filter={filter}
-                set={set}
-                clear={() => setParams(clearedFilters(params), { replace: true })}
-                milestones={ms}
-                labels={allLabels(all)}
-                count={shown.length}
-                total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
-                stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
-                prefs={prefs}
-                setPrefs={setPrefs}
-                onNew={() => setForm({ task: null })}
-              />
-              {refusal ? (
-                <p role="alert" className="text-[13px] text-red">
-                  {refusal}
-                </p>
-              ) : move.error ? (
-                <p role="alert" className="text-[13px] text-red">
-                  {errorMessage(move.error)}
-                </p>
-              ) : null}
-              {started ? <StartedNote project={project} run={started} /> : null}
-              {tasks.error ? (
-                <Note tone="red">{errorMessage(tasks.error)}</Note>
-              ) : tasks.isPending ? (
-                <Note>Loading tasks…</Note>
-              ) : all.length === 0 ? (
-                <EmptyState title="No tasks yet">
-                  Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan the
-                  work.
-                </EmptyState>
-              ) : view === 'lanes' ? (
-                <>
-                  <SwimlaneBoard
-                    lanes={openLanes}
-                    tasks={shown}
-                    runs={runs.data ?? []}
-                    onOpen={(t) => set('task', t.key)}
-                  />
-                  <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
-                </>
-              ) : view === 'kanban' ? (
-                <Kanban
-                  tasks={shown}
+      <LiveRuns.Provider value={liveRuns}>
+        <OwnerWaits.Provider value={waits}>
+          <AttachmentCounts.Provider value={attachmentCounts}>
+            <StartRunContext.Provider value={startRun}>
+              <div className="flex flex-col gap-3">
+                <LanesPanel
+                  project={project}
+                  lanes={openLanes}
+                  maxLanes={maxLanes}
+                  runs={runs.data ?? []}
+                  tasks={all}
+                  milestones={ms}
+                />
+                <Toolbar
+                  view={view}
+                  hasLanes={openLanes.length > 0}
                   filter={filter}
+                  set={set}
+                  clear={() => setParams(clearedFilters(params), { replace: true })}
+                  milestones={ms}
+                  labels={allLabels(all)}
+                  count={shown.length}
+                  total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
+                  stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
                   prefs={prefs}
                   setPrefs={setPrefs}
-                  msKey={msKey}
-                  projectName={projectName}
-                  onOpen={(t) => set('task', t.key)}
-                  onDrop={drop}
+                  onNew={() => setForm({ task: null })}
                 />
-              ) : shown.length === 0 ? (
-                <EmptyState title="No task matches">Try other filters.</EmptyState>
-              ) : (
-                <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
-              )}
-              {openKey ? (
-                <TaskDrawer
-                  project={project}
-                  taskRef={openKey}
-                  listed={open}
-                  all={all}
-                  milestones={ms}
-                  onClose={() => set('task', null)}
-                  onOpen={(key) => set('task', key)}
-                  onEdit={(t) => setForm({ task: t })}
-                />
-              ) : null}
-              {form ? (
-                <TaskFormDialog
-                  project={project}
-                  task={form.task}
-                  all={all}
-                  milestones={ms}
-                  onClose={() => setForm(null)}
-                  onSaved={(t) => {
-                    setForm(null);
-                    set('task', t.key);
-                  }}
-                />
-              ) : null}
-              {startFor ? (
-                <StartRunDialog
-                  project={project}
-                  task={startFor}
-                  onClose={() => setStartFor(null)}
-                  onStarted={(r) => {
-                    setStartFor(null);
-                    setStarted(r);
-                  }}
-                />
-              ) : null}
-              {pending ? (
-                <NotePrompt
-                  task={pending.task}
-                  action={pending.action}
-                  onCancel={() => setPending(null)}
-                  onConfirm={(note) => {
-                    move.mutate({ task: pending.task, to: pending.to, note });
-                    setPending(null);
-                  }}
-                />
-              ) : null}
-            </div>
-          </StartRunContext.Provider>
-        </AttachmentCounts.Provider>
-      </OwnerWaits.Provider>
+                {refusal ? (
+                  <p role="alert" className="text-[13px] text-red">
+                    {refusal}
+                  </p>
+                ) : move.error ? (
+                  <p role="alert" className="text-[13px] text-red">
+                    {errorMessage(move.error)}
+                  </p>
+                ) : null}
+                {started ? <StartedNote project={project} run={started} /> : null}
+                {tasks.error ? (
+                  <Note tone="red">{errorMessage(tasks.error)}</Note>
+                ) : tasks.isPending ? (
+                  <Note>Loading tasks…</Note>
+                ) : all.length === 0 ? (
+                  <EmptyState title="No tasks yet">
+                    Add one with <span className="font-semibold">+ Task</span>, or ask the project controller to plan
+                    the work.
+                  </EmptyState>
+                ) : view === 'lanes' ? (
+                  <>
+                    <SwimlaneBoard
+                      lanes={openLanes}
+                      tasks={shown}
+                      runs={runs.data ?? []}
+                      onOpen={(t) => set('task', t.key)}
+                    />
+                    <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
+                  </>
+                ) : view === 'kanban' ? (
+                  <Kanban
+                    tasks={shown}
+                    filter={filter}
+                    prefs={prefs}
+                    setPrefs={setPrefs}
+                    msKey={msKey}
+                    projectName={projectName}
+                    onOpen={(t) => set('task', t.key)}
+                    onDrop={drop}
+                  />
+                ) : shown.length === 0 ? (
+                  <EmptyState title="No task matches">Try other filters.</EmptyState>
+                ) : (
+                  <TaskList tasks={shown} msKey={msKey} projectName={projectName} onOpen={(t) => set('task', t.key)} />
+                )}
+                {openKey ? (
+                  <TaskDrawer
+                    project={project}
+                    taskRef={openKey}
+                    listed={open}
+                    all={all}
+                    milestones={ms}
+                    onClose={() => set('task', null)}
+                    onOpen={(key) => set('task', key)}
+                    onEdit={(t) => setForm({ task: t })}
+                  />
+                ) : null}
+                {form ? (
+                  <TaskFormDialog
+                    project={project}
+                    task={form.task}
+                    all={all}
+                    milestones={ms}
+                    onClose={() => setForm(null)}
+                    onSaved={(t) => {
+                      setForm(null);
+                      set('task', t.key);
+                    }}
+                  />
+                ) : null}
+                {startFor ? (
+                  <StartRunDialog
+                    project={project}
+                    task={startFor}
+                    onClose={() => setStartFor(null)}
+                    onStarted={(r) => {
+                      setStartFor(null);
+                      setStarted(r);
+                    }}
+                  />
+                ) : null}
+                {pending ? (
+                  <NotePrompt
+                    task={pending.task}
+                    action={pending.action}
+                    onCancel={() => setPending(null)}
+                    onConfirm={(note) => {
+                      move.mutate({ task: pending.task, to: pending.to, note });
+                      setPending(null);
+                    }}
+                  />
+                ) : null}
+              </div>
+            </StartRunContext.Provider>
+          </AttachmentCounts.Provider>
+        </OwnerWaits.Provider>
+      </LiveRuns.Provider>
     </LaneContext.Provider>
   );
 }
@@ -1074,6 +1083,7 @@ export function TaskCard({
   const lane = useContext(LaneContext).get(task.id);
   const files = useContext(AttachmentCounts).get(task.id) ?? 0;
   const wait = useContext(OwnerWaits).get(task.id);
+  const live = useContext(LiveRuns).get(task.id);
   const compact = density === 'compact';
   const interactive = Boolean(dragProps);
   return (
@@ -1099,8 +1109,14 @@ export function TaskCard({
       }}
       onPointerDown={dragProps?.onPointerDown}
       data-owner-wait={wait ? '' : undefined}
+      data-live={live ? '' : undefined}
+      // A run works on the task (VM-397): the accent border, as on the Lanes view.
       className={`group relative cursor-pointer rounded-md border text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
-        wait ? 'border-yellow/50 border-l-[3px] border-l-yellow bg-yellow/10' : 'border-bd bg-s1'
+        wait
+          ? 'border-yellow/50 border-l-[3px] border-l-yellow bg-yellow/10'
+          : live
+            ? 'border-ac bg-s1'
+            : 'border-bd bg-s1'
       } ${
         compact ? 'px-2 py-1.5' : 'px-3 py-2'
       } ${dragging ? 'opacity-40' : dim ? 'opacity-60 hover:opacity-100 focus-visible:opacity-100' : ''}`}
@@ -1114,6 +1130,7 @@ export function TaskCard({
           {`P${task.priority}`}
         </Pill>
         {lane ? <LaneBadge lane={lane} /> : null}
+        {compact && live ? <LiveMark live={live} /> : null}
         {compact ? (
           flags.map((f) => (
             <Pill key={f.label} tone={f.tone}>
@@ -1142,6 +1159,7 @@ export function TaskCard({
       ) : null}
       {!compact ? (
         <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
+          {live ? <LiveMark live={live} /> : null}
           {ms ? <span>{ms}</span> : null}
           {task.mode !== 'any' ? <span>{task.mode}</span> : null}
           {task.type !== 'feature' ? <span>{task.type}</span> : null}
@@ -1162,6 +1180,21 @@ export function TaskCard({
       ) : null}
       {wait ? <OwnerWaitNote wait={wait} compact={compact} /> : null}
     </article>
+  );
+}
+
+/** "● dev run 1a2b3c4d · pi5-master": the run working on a task and its node (VM-397, DESIGN §4 TaskCard meta). */
+function LiveMark({ live }: { live: LiveRun }) {
+  const { run, node } = live;
+  return (
+    <span
+      data-testid="live-run"
+      className="inline-flex min-w-0 items-center gap-1 font-mono text-[11px] text-ac"
+      title={`${run.mode} ${shortRun(run.id)} is ${run.status} on ${node}`}
+    >
+      <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-ac" aria-hidden="true" />
+      <span className="min-w-0 truncate">{`${run.mode} ${shortRun(run.id)} · ${node}`}</span>
+    </span>
   );
 }
 
@@ -1357,6 +1390,7 @@ function TaskList({
   const grid = 'grid grid-cols-[72px_minmax(0,1fr)_96px_40px_56px_minmax(0,140px)_80px] items-center gap-3';
   const laneOf = useContext(LaneContext);
   const waits = useContext(OwnerWaits);
+  const lives = useContext(LiveRuns);
   return (
     <Card>
       <div
@@ -1375,6 +1409,7 @@ function TaskList({
           const flags = taskFlags(t).filter((f) => f.label !== t.status);
           const lane = laneOf.get(t.id);
           const wait = waits.get(t.id);
+          const live = lives.get(t.id);
           return (
             <li key={t.id} className={wait ? 'relative border-l-[3px] border-l-yellow bg-yellow/10' : 'relative'}>
               <div className="flex min-w-0 items-start hover:bg-s2">
@@ -1386,9 +1421,10 @@ function TaskList({
                   <span className="font-mono text-[12px] text-tx3 max-lg:order-1">{t.key}</span>
                   <span className="min-w-0 max-lg:order-3 max-lg:col-span-2">
                     <span className="line-clamp-2 break-words">{t.title}</span>
-                    {flags.length || lane ? (
-                      <span className="mt-0.5 flex flex-wrap gap-1">
+                    {flags.length || lane || live ? (
+                      <span className="mt-0.5 flex flex-wrap items-center gap-1">
                         {lane ? <LaneBadge lane={lane} /> : null}
+                        {live ? <LiveMark live={live} /> : null}
                         {flags.map((f) => (
                           <Pill key={f.label} tone={f.tone}>
                             {f.label}
