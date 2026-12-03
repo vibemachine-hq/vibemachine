@@ -509,7 +509,9 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         (await api<{ status: string }>('GET', `/runs/${first.body.id}`)).body.status === 'running' ? true : undefined,
       );
       // Pull the plug: the node container dies with its replayed session.
-      const node1 = started.find((n) => n.includes('-1'))!;
+      // By its full name: a run id suffix may contain '-1' too (-1f818map).
+      const node1 = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-1${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
+      expect(started).toContain(node1);
       execFileSync('docker', ['kill', node1], { stdio: 'ignore' });
       const lost = await until(
         async () => {
