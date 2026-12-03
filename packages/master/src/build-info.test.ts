@@ -48,6 +48,14 @@ describe('build info (task 371)', () => {
         env: { ...process.env, VIBEM_BUILD_COMMIT: 'abc1234def', VIBEM_BUILD_RELEASE: '1' },
       });
       expect(JSON.parse(readFileSync(rel, 'utf8'))).toMatchObject({ release: true });
+      // The build identity for image labels (VM-533): `<version>+<short sha>`, `-dirty` from a dirty tree.
+      const ident = (env: Record<string, string>) =>
+        execFileSync(process.execPath, [join(root, 'scripts/build-info.mjs'), '--ident'], {
+          env: { ...process.env, ...env },
+          encoding: 'utf8',
+        }).trim();
+      expect(ident({ VIBEM_BUILD_COMMIT: '3ecb144f0123', VIBEM_BUILD_DIRTY: '0' })).toBe(`${VERSION}+3ecb144f`);
+      expect(ident({ VIBEM_BUILD_COMMIT: '3ecb144f0123', VIBEM_BUILD_DIRTY: '1' })).toBe(`${VERSION}+3ecb144f-dirty`);
       const fromGit = join(dir, 'b.json');
       const env = { ...process.env };
       delete env.VIBEM_BUILD_COMMIT;

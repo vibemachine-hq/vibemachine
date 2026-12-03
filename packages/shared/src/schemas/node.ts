@@ -623,6 +623,11 @@ export const Node = named(
       })
       .nullable()
       .optional(),
+    /**
+     * The build the connected node runs (task VM-533): `<vibem_version>+<short sha>` from its hello, `+unknown` when it
+     * sent no commit (built from sources, older nodes); null while not connected. Computed on read.
+     */
+    build: z.string().nullable().optional(),
     /** Auto-update state (task VM-438): computed on read; absent from older masters. */
     auto_update: NodeAutoUpdate.optional(),
     /** Manual update offer (task VM-448): computed on read; absent from older masters. */

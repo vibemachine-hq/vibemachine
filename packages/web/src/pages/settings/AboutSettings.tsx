@@ -45,15 +45,28 @@ export function buildTime(iso: string | null): string {
   return `${utc} · ${local} local`;
 }
 
+/**
+ * A node against the master (task VM-533): `current` = the same commit, `differs` = another version or commit,
+ * `unknown` = the same version but one side has no commit (built from sources): never called current. A node that is
+ * not connected (no `build`) is compared by version only.
+ */
+export function nodeBuildState(n: Node, info: VersionInfo): 'current' | 'differs' | 'unknown' {
+  if (n.vibem_version !== info.version) return 'differs';
+  if (!n.build) return 'current';
+  const strip = (b: string) => b.replace(/-dirty$/, '');
+  if (n.build.endsWith('+unknown') || !info.build || info.build.endsWith('+unknown')) return 'unknown';
+  return strip(n.build) === strip(info.build) ? 'current' : 'differs';
+}
+
 export function diagnostics(v: VersionInfo, nodes: Node[]): string {
   return [
-    `VibeMachine ${v.version}`,
+    `VibeMachine ${v.build ?? v.version}`,
     `commit: ${v.commit ?? 'unknown'}${v.dirty ? ' (dirty)' : ''}`,
     `built: ${v.built_at ?? 'unknown'}`,
     `image: ${v.image ?? 'not in an image'}`,
     `api: ${v.api} · node protocol: ${v.protocol}`,
     `master uptime: ${uptime(v.uptime_s)}`,
-    ...nodes.map((n) => `node ${n.name}: ${n.vibem_version} · ${n.arch} · ${nodeState(n)}`),
+    ...nodes.map((n) => `node ${n.name}: ${n.build ?? n.vibem_version} · ${n.arch} · ${nodeState(n)}`),
   ].join('\n');
 }
 
@@ -119,7 +132,7 @@ export function AboutSettings() {
           <div className="min-w-0 flex-1">
             <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
               <span className="text-[18px] font-[650]">VibeMachine</span>
-              <span className="font-mono text-[14px] text-tx2">{info.version}</span>
+              <span className="font-mono text-[14px] text-tx2">{info.build ?? info.version}</span>
               {info.dirty ? <Pill tone="yellow">dirty build</Pill> : null}
             </p>
             <p className="text-[13px] text-tx3">Self-hosted autonomous development · MIT licence</p>
@@ -134,6 +147,9 @@ export function AboutSettings() {
         <CardHeader title="Version" />
         <dl className="py-1.5">
           <Row label="Version">{info.version}</Row>
+          <Row label="Build" {...(info.build ? { copy: info.build } : {})}>
+            {info.build ?? info.version}
+          </Row>
           <Row label="Commit" {...(info.commit ? { copy: info.commit } : {})}>
             {info.commit ? `${info.commit.slice(0, 12)}${info.dirty ? ' · uncommitted changes' : ''}` : 'unknown'}
           </Row>
@@ -179,7 +195,7 @@ export function AboutSettings() {
                       >
                         {n.name}
                       </td>
-                      <td className="px-2 py-2 font-mono text-[12px] max-md:p-0">{n.vibem_version}</td>
+                      <td className="px-2 py-2 font-mono text-[12px] max-md:p-0">{n.build ?? n.vibem_version}</td>
                       <td className="px-2 py-2 font-mono text-[12px] text-tx3 max-md:p-0">{n.arch}</td>
                       <td className="px-2 py-2 text-[12px] text-tx3 max-md:p-0">
                         {n.last_heartbeat?.at ? ago(n.last_heartbeat.at) : 'never'}
@@ -187,13 +203,25 @@ export function AboutSettings() {
                       <td className="px-4 py-2 max-md:p-0">
                         <span className="flex flex-wrap gap-1">
                           <NodeStatePill state={state} />
-                          {n.vibem_version === info.version ? (
-                            <Pill tone="tx3">current</Pill>
-                          ) : (
-                            <Pill tone="yellow" title={`The master runs ${info.version}`}>
-                              differs from master
-                            </Pill>
-                          )}
+                          {(() => {
+                            const b = nodeBuildState(n, info);
+                            if (b === 'current') return <Pill tone="tx3">current</Pill>;
+                            if (b === 'unknown') {
+                              return (
+                                <Pill
+                                  tone="tx3"
+                                  title="The node or the master runs without a build stamp (from sources)"
+                                >
+                                  build unknown
+                                </Pill>
+                              );
+                            }
+                            return (
+                              <Pill tone="yellow" title={`The master runs ${info.build ?? info.version}`}>
+                                differs from master
+                              </Pill>
+                            );
+                          })()}
                         </span>
                       </td>
                     </tr>

@@ -113,6 +113,12 @@ COPY --chmod=755 images/vibemachine/healthcheck.sh /usr/local/bin/vibem-healthch
 RUN ln -s /app/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /app/cli/dist/bundle/vibem.mjs \
  && ln -s /app/cli/dist/bundle/vibem-mcp.mjs /usr/local/bin/vibem-mcp \
  && ln -s /app/master/dist/main.js /usr/local/bin/vibem-master && chmod 755 /app/master/dist/main.js
+# Build identity (task VM-533): the commit and `<version>+<short sha>` as OCI labels, last so a new commit only adds
+# this metadata layer. Deploy scripts, compose-smoke and node image builds pass them; empty = unknown.
+ARG VIBEM_BUILD_COMMIT=""
+ARG VIBEM_BUILD_VERSION=""
+LABEL org.opencontainers.image.revision="${VIBEM_BUILD_COMMIT}" \
+      org.opencontainers.image.version="${VIBEM_BUILD_VERSION}"
 USER node
 VOLUME ["/data"]
 EXPOSE 3100

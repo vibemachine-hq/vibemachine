@@ -342,7 +342,7 @@ function NodeList() {
     : null;
   // Work runs against work slots, sessions apart: the Dashboard's Runs KPI from the same query (VM-358).
   const runLine = runs.data ? nodesRunSummary(runKpi(runs.data), ready === 0 ? 0 : slots) : null;
-  const versions = [...new Set(nodes.map((n) => n.vibem_version))];
+  const versions = [...new Set(nodes.map((n) => n.build ?? n.vibem_version))];
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
       {/* Cluster summary (task 383): ready nodes, run slots in use, versions. */}
@@ -516,7 +516,7 @@ function NodeRow({ node: n }: { node: Node }) {
       <td className="max-w-[320px] px-2 py-2.5">
         <Tags node={n} />
       </td>
-      <td className="px-4 py-2.5 font-mono text-[12px] text-tx2">{n.vibem_version || '—'}</td>
+      <td className="px-4 py-2.5 font-mono text-[12px] text-tx2">{n.build ?? (n.vibem_version || '—')}</td>
     </tr>
   );
 }
@@ -556,7 +556,7 @@ function NodeCard({ node: n }: { node: Node }) {
           <div className="min-w-0 flex-1">
             <Tags node={n} />
           </div>
-          <span className="shrink-0 font-mono text-[11px] text-tx3">{n.vibem_version}</span>
+          <span className="shrink-0 font-mono text-[11px] text-tx3">{n.build ?? n.vibem_version}</span>
         </div>
       </Card>
     </li>
@@ -1083,7 +1083,7 @@ function NodeFacts({ node: n }: { node: Node }) {
         ))}
       </span>
       <span>
-        vibem <span className="font-mono text-tx">{n.vibem_version || '?'}</span>
+        vibem <span className="font-mono text-tx">{n.build ?? (n.vibem_version || '?')}</span>
       </span>
       {n.auto_update && n.auto_update.channel !== 'off' ? (
         <span title={n.auto_update.reason} data-testid="auto-update">

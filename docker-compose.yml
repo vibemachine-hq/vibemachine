@@ -14,6 +14,8 @@ x-vibem-image: &vibem-image
       VIBEM_BUILD_COMMIT: ${VIBEM_BUILD_COMMIT:-}
       VIBEM_BUILD_DIRTY: ${VIBEM_BUILD_DIRTY:-}
       VIBEM_BUILD_TIME: ${VIBEM_BUILD_TIME:-}
+      # `<version>+<short sha>` for the image label (task VM-533): `node scripts/build-info.mjs --ident`.
+      VIBEM_BUILD_VERSION: ${VIBEM_BUILD_VERSION:-}
   init: false # tini is the entrypoint
   restart: unless-stopped
 

@@ -54,6 +54,7 @@ fi
 export VIBEM_BUILD_COMMIT="$(git rev-parse HEAD)"
 export VIBEM_BUILD_DIRTY="$([ -n "$(git status --porcelain --untracked-files=no)" ] && echo 1 || echo 0)"
 export VIBEM_BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+export VIBEM_BUILD_VERSION="$(node scripts/build-info.mjs --ident)"
 "${compose[@]}" build master
 compose_host_chown_data "${compose[@]}"
 "${compose[@]}" up -d master
@@ -89,6 +90,10 @@ done
 version=$(curl -sf "http://127.0.0.1:${port}/api/v1/version")
 echo "version: ${version}"
 grep -q "\"commit\":\"${VIBEM_BUILD_COMMIT}\"" <<<"$version" || { echo "version has no build stamp" >&2; exit 1; }
+# Build identity (task VM-533): /version and the image label say `<version>+<short sha>`.
+grep -q "\"build\":\"${VIBEM_BUILD_VERSION}\"" <<<"$version" || { echo "version has no build identity" >&2; exit 1; }
+label=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "vibemachine:${VIBEM_TAG:-dev}")
+[[ $label == "$VIBEM_BUILD_VERSION" ]] || { echo "image label version '${label}' != ${VIBEM_BUILD_VERSION}" >&2; exit 1; }
 echo "local node: connected"
 # The in-process node prepares workspaces with git inside the image (task 205).
 git_version=$("${compose[@]}" exec -T master git --version)

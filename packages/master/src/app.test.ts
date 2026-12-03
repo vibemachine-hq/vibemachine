@@ -54,6 +54,8 @@ describe('master app', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({
       version: VERSION,
+      // A master from sources has no build stamp: never mistaken for a build (VM-533).
+      build: `${VERSION}+unknown`,
       protocol: PROTOCOL_VERSION,
       api: 'v1',
       commit: null,

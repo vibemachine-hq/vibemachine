@@ -23,12 +23,34 @@ const { main, processIO } = await import('./main.mjs');
 process.exitCode = await main(process.argv.slice(2), await processIO());
 `;
 
+/**
+ * The build stamp baked into the bundle (task VM-533: `vibem --version` = `<version>+<short sha>`): the repo's
+ * `scripts/build-info.mjs` (VIBEM_BUILD_COMMIT/DIRTY or git); null where it is not there (the run image copies only
+ * the CLI and shared packages: then VIBEM_BUILD_COMMIT alone, else unknown).
+ */
+async function stamp() {
+  try {
+    const { buildInfo } = await import('../../scripts/build-info.mjs');
+    const info = buildInfo();
+    return { commit: info.commit, dirty: info.dirty };
+  } catch {
+    const commit = (process.env.VIBEM_BUILD_COMMIT ?? '').trim();
+    const dirty = (process.env.VIBEM_BUILD_DIRTY ?? '').trim();
+    return {
+      commit: /^[0-9a-f]{7,40}$/.test(commit) ? commit : null,
+      dirty: dirty ? dirty === '1' || dirty === 'true' : null,
+    };
+  }
+}
+
 export async function bundleCli(outdir = join(here, 'dist', 'bundle')) {
   const out = resolve(outdir);
   await mkdir(out, { recursive: true });
+  const define = { __VIBEM_CLI_BUILD__: JSON.stringify(await stamp()) };
   await build({
     entryPoints: [join(here, 'src', 'bundle-entry.ts')],
     outfile: join(out, 'main.mjs'),
+    define,
     bundle: true,
     platform: 'node',
     format: 'esm',

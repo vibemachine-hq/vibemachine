@@ -20,6 +20,9 @@ RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store \
 COPY tsconfig.base.json tsconfig.json ./
 COPY packages/shared packages/shared
 COPY packages/cli packages/cli
+# The CLI's build identity (task VM-533: `vibem --version` = `<version>+<short sha>`); no .git in the context.
+ARG VIBEM_BUILD_COMMIT=""
+ARG VIBEM_BUILD_DIRTY=""
 RUN pnpm --filter @vibem/cli... build \
  && pnpm --filter @vibem/cli --prod deploy --legacy /out/cli
 
@@ -79,6 +82,12 @@ RUN groupmod -n vibem node \
  && usermod -l vibem -d /home/vibem -m node \
  && chmod 1777 /home/vibem \
  && mkdir -p /workspace && chown vibem:vibem /workspace
+# Build identity (task VM-533): the commit and `<version>+<short sha>` as OCI labels, last so a new commit only adds
+# this metadata layer. Deploy scripts, compose-smoke and node image builds pass them; empty = unknown.
+ARG VIBEM_BUILD_COMMIT=""
+ARG VIBEM_BUILD_VERSION=""
+LABEL org.opencontainers.image.revision="${VIBEM_BUILD_COMMIT}" \
+      org.opencontainers.image.version="${VIBEM_BUILD_VERSION}"
 USER vibem
 WORKDIR /workspace
 # -g: signals go to the entrypoint's whole process group (the entrypoint stays the parent of the command, task 368).

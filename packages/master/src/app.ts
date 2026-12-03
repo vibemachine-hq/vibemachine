@@ -8,6 +8,7 @@ import {
   DEFAULT_CONFIG,
   IMAGE_BUILD_PROTOCOL,
   PROTOCOL_VERSION,
+  buildIdent,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
   REGISTRY_KEEP_DEFAULT,
@@ -23,6 +24,7 @@ import {
   type Health,
   type InboxItem,
   type OpenApiDocument,
+  type Node,
   type Project,
   type ActivityEvent,
   type Task,
@@ -1471,6 +1473,18 @@ export async function buildApp({
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
         ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        // Run stamps name builds, not bare versions (task VM-533): `0.4.0+3ecb144f`.
+        buildStamps: (node: Node) => {
+          const live = nodeService?.liveBuild(node.id);
+          return {
+            vibem_version: buildIdent(loadBuildInfo()),
+            node_version: node.vibem_version
+              ? live
+                ? buildIdent({ version: node.vibem_version, commit: live.commit })
+                : node.vibem_version
+              : null,
+          };
+        },
         // Message attachments (task 537): stored as artifacts of the run, text files redacted like logs.
         redact: (text: string) => redactor.redactString(text),
         ...(artifactService ? { attachmentStore: attachmentArtifacts(artifactService) } : {}),
@@ -3411,6 +3425,7 @@ export async function buildApp({
       const build = loadBuildInfo();
       api.get('/version', async (): Promise<VersionInfo> => ({
         version: build.version,
+        build: buildIdent(build),
         protocol: PROTOCOL_VERSION,
         api: API_VERSION,
         commit: build.commit,

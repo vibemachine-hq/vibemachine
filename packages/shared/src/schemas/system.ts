@@ -23,6 +23,11 @@ export const VersionInfo = named(
   'VersionInfo',
   z.object({
     version: z.string(),
+    /**
+     * The build identity (task VM-533): `<version>+<short sha>` (`-dirty` for a dirty tree), `<version>+unknown`
+     * without a build stamp.
+     */
+    build: z.string().optional(),
     /** Master ⇄ node protocol version. */
     protocol: z.int(),
     api: z.string(),

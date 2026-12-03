@@ -467,6 +467,8 @@ function nodeLine(n: Node): string {
     n.name,
     n.status,
     n.arch,
+    // The build it runs (VM-533): `0.4.0+3ecb144f`; the bare version while it is not connected.
+    n.build ?? n.vibem_version,
     hb?.cpu !== undefined ? `cpu ${hb.cpu}%` : '',
     hb?.ram ? `ram ${hb.ram.free_mb}/${hb.ram.total_mb}MB free` : '',
     hb?.temperature !== undefined && hb.temperature !== null ? `${hb.temperature}°C` : '',
@@ -532,7 +534,7 @@ export const nodeCommands: Command[] = [
               : undefined,
           ],
           ['arch', n.arch],
-          ['vibem version', n.vibem_version],
+          ['vibem version', n.build ?? n.vibem_version],
           // Auto-update (task VM-438): channel, the build it runs, the target and why.
           [
             'auto-update',

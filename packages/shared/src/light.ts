@@ -6,6 +6,7 @@
  */
 export * from './client/core.js';
 export * from './constants.js';
+export * from './build-ident.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
 export { formatTaskNext } from './format/next.js';

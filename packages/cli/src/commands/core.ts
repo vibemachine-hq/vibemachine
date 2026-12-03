@@ -1,9 +1,18 @@
 import type { AuthMe } from '@vibem/shared';
-import { ApiError, createClient, VERSION } from '@vibem/shared/light';
+import { ApiError, buildIdent, createClient, VERSION } from '@vibem/shared/light';
 import type { Command } from '../command.js';
 import { UsageError } from '../command.js';
 import { line } from '../output.js';
 import { readConfigFile, writeConfigFile } from '../settings.js';
+
+/** Set by the CLI bundle (`build.mjs`, task VM-533): the build stamp it was bundled from; absent from sources. */
+declare const __VIBEM_CLI_BUILD__: { commit: string | null; dirty: boolean | null } | undefined;
+
+/** The CLI's build identity (task VM-533): `0.4.0+3ecb144f`, `0.4.0+unknown` from sources. */
+export function cliBuild(): string {
+  const stamp = typeof __VIBEM_CLI_BUILD__ === 'undefined' ? null : __VIBEM_CLI_BUILD__;
+  return buildIdent({ version: VERSION, commit: stamp?.commit ?? null, dirty: stamp?.dirty ?? null });
+}
 
 const describeAuth = (me: AuthMe) =>
   me.authenticated ? `authenticated as ${me.scope ?? '?'} via ${me.via ?? '?'}` : 'not authenticated';
@@ -13,7 +22,8 @@ export const coreCommands: Command[] = [
     path: ['version'],
     summary: 'print the CLI version',
     async run(ctx) {
-      ctx.print({ version: VERSION }, () => [VERSION]);
+      const build = cliBuild();
+      ctx.print({ version: VERSION, build }, () => [build]);
     },
   },
   {
@@ -27,7 +37,12 @@ export const coreCommands: Command[] = [
       ]);
       ctx.print({ api: ctx.settings.api, health, version, auth: me }, () => [
         line(ctx.settings.api, health.status, `role ${health.role}`, `up ${health.uptime_s}s`),
-        line(`master ${version.version}`, `protocol ${version.protocol}`, `api ${version.api}`, `cli ${VERSION}`),
+        line(
+          `master ${version.build ?? version.version}`,
+          `protocol ${version.protocol}`,
+          `api ${version.api}`,
+          `cli ${cliBuild()}`,
+        ),
         // Build stamp (task 371): absent when the master runs from sources.
         ...(version.commit
           ? [

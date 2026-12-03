@@ -1,5 +1,6 @@
 import {
   TEST_NODE_RUN_LABEL,
+  buildIdent,
   filtersOf,
   routes,
   type JsonObject,
@@ -186,9 +187,12 @@ export function registerNodeRoutes(
     const active = (['queued', 'starting', 'running'] as const).flatMap((status) =>
       deps.repos.runs.list({ node_id: node.id, status }),
     );
+    const live = nodes.liveBuild(node.id);
     const full: Node = {
       ...node,
       runs_resources: nodeRunResources(node, active),
+      // The build it runs (VM-533): version + the commit of its hello.
+      build: live ? buildIdent({ version: node.vibem_version, commit: live.commit }) : null,
       // Live from the node's hello (VM-257): the master stores no deploy targets.
       deploy_targets: nodes.deployTargetsInfo(node.id),
       // Auto-update target and state (task VM-438): the master's build, the node's hello and the image build jobs.
@@ -197,7 +201,7 @@ export function registerNodeRoutes(
             auto_update: {
               ...autoUpdateState({
                 node,
-                live: nodes.liveBuild(node.id),
+                live,
                 master: build(),
                 jobs: deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? [],
               }),

@@ -128,6 +128,11 @@ export interface RunServiceOptions {
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
+  /**
+   * The build identities stamped on a run (task VM-533): the master's and the node's `<version>+<short sha>`; default
+   * the bare versions.
+   */
+  buildStamps?: (node: Node) => { vibem_version: string; node_version: string | null };
   dispatcher?: RunDispatcher;
   /** MCP servers a run of the project/mode/provider gets (stamped on the run; task 156). */
   mcpStamps?: (project: Project, mode: Run['mode'], provider: Provider) => RunMcpStamp[];
@@ -621,8 +626,7 @@ export class RunService {
         },
         // Version stamps known at creation (SPEC §17.7); the dispatcher adds the prompt, the node image and CLI.
         stamps: {
-          vibem_version: VERSION,
-          node_version: node.vibem_version || null,
+          ...(this.opts.buildStamps?.(node) ?? { vibem_version: VERSION, node_version: node.vibem_version || null }),
           config_hash: stampHash(config),
           model_reason: profile.reason,
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],

@@ -7,7 +7,8 @@ describe('cli smoke', () => {
   it('prints the version', async () => {
     const io = fakeIO();
     expect(await main(['--version'], io)).toBe(0);
-    expect(io.stdout).toEqual([VERSION]);
+    // From sources there is no build stamp (VM-533); the bundle carries `<version>+<short sha>`.
+    expect(io.stdout).toEqual([`${VERSION}+unknown`]);
   });
 
   it('prints the overview, and fails with usage on unknown input', async () => {
