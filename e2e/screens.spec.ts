@@ -1825,6 +1825,14 @@ test('node update packages (VM-489): the button, the steps dialog, the running j
     current = job('running');
     await r.fulfill({ status: 202, json: { job_id: '01JJ0B00000000000000000001', job: current } });
   });
+  // The seeded heartbeat ages (and the health test stops it): the button needs a ready node, so report one.
+  await page.route(/\/api\/v1\/nodes(\/[^/?]+)?(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items?: Item[]; status?: string };
+    const ready = (n: object) => ({ ...n, status: 'ready' });
+    await r.fulfill({ response: res, json: body.items ? { ...body, items: body.items.map(ready) } : ready(body) });
+  });
   await page.goto(`${base()}/nodes/${id}`);
   await settle(page);
   const card = page.locator('section', { has: page.getByRole('heading', { name: 'Packages', exact: true }) });
