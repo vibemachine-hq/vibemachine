@@ -85,6 +85,7 @@ import {
   NodeSettings,
   nodeSetting,
   OWNER_ONLY_NODE_SETTINGS,
+  TEST_MACHINE_PROTOCOL,
   nodeSettingIssue,
   nodeSettingMeta,
   nodeSettingsProblems,
@@ -857,6 +858,11 @@ export class NodeService {
 
   /** Completion of device logins on nodes (task 281); set by the app to the account registry. */
   loginReports?: (nodeId: string, msg: NodeAccountLoginDoneMessage) => void;
+  /**
+   * Labels and taints a joining node gets from the join token it used (task VM-535: a run's test machine joins with
+   * `vibem.test-machine` labels and taint); null = none. Set by the app.
+   */
+  joinDecorator?: (joinTokenId: string) => { labels: Record<string, string>; taints: string[] } | null;
   /** Called after a node's `welcome` (tool preinstall, task 266; set by the app). */
   onConnected?: (nodeId: string) => void;
   /**
@@ -1706,6 +1712,39 @@ export class NodeService {
     return conn;
   }
 
+  /**
+   * A `test_machine.*` request (protocol 37, task VM-534): sends `message` to a connected node and resolves its
+   * `command.result` (ok or not); progress lines (a script's output, `stream` set) go to `onOutput`. 409
+   * `node_unavailable` / `node_outdated`; 504 when the node does not answer in `timeoutMs`. The caller checks the
+   * opt-ins and audits.
+   */
+  testMachineRequest(
+    nodeId: string,
+    timeoutMs: number,
+    message: (requestId: string) => MasterToNodeMessage,
+    onOutput?: (stream: 'stdout' | 'stderr', lines: string[]) => void,
+  ): Promise<NodeCommandResultMessage> {
+    return this.request<NodeCommandResultMessage>(
+      nodeId,
+      TEST_MACHINE_PROTOCOL,
+      'test machines',
+      timeoutMs,
+      message,
+      onOutput ? (_percent, lines, stream) => onOutput(stream ?? 'stdout', lines) : undefined,
+    );
+  }
+
+  /** Sends `test_machine.exec_cancel` for a running script (no answer expected; task VM-534). */
+  cancelTestMachineExec(nodeId: string, requestId: string): void {
+    const conn = this.connections.get(nodeId);
+    if (conn?.greeted) this.send(conn.socket, { type: 'test_machine.exec_cancel', request_id: requestId });
+  }
+
+  /** Ids of the greeted nodes of at least protocol `minProto` (task VM-534). */
+  connectedNodeIds(minProto = 0): string[] {
+    return [...this.connections.entries()].filter(([, c]) => c.greeted && c.proto >= minProto).map(([id]) => id);
+  }
+
   /** Sends a request message to a connected node of at least protocol `minProto` and waits for its result. */
   private request<R>(
     nodeId: string,
@@ -1974,6 +2013,7 @@ export class NodeService {
       // Single use: a replayed join token fails.
       this.repos.apiTokens.delete(granted.token.id);
       // A node renamed on the master still joins under the name in its own config (task VM-102): same node.
+      const decor = this.joinDecorator?.(granted.token.id) ?? null;
       const existing = this.repos.nodes.getByName(name) ?? this.byFormerName(name);
       let node: Node;
       if (existing) {
@@ -1983,6 +2023,13 @@ export class NodeService {
           existing;
       } else {
         node = this.repos.nodes.create({ name, arch: normalArch(hello.arch), vibem_version: hello.vibem_version });
+      }
+      if (decor) {
+        node =
+          this.repos.nodes.update(node.id, {
+            labels: { ...node.labels, ...decor.labels },
+            taints: [...new Set([...node.taints, ...decor.taints])],
+          }) ?? node;
       }
       const token = this.opts.tokens.create({ name: `node ${name}`, scope: `node:${node.id}` });
       return { node, token: token.secret, rejoined: existing !== undefined };

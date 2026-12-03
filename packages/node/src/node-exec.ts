@@ -128,7 +128,7 @@ export function hostHelperBody(image: string, input: NodeExecInput, nodeId?: str
 }
 
 /** Splits a byte stream into lines, caps it, redacts and hands complete lines on (flushed every 200 ms). */
-class LineSink {
+export class LineSink {
   private partial = '';
   private pending: string[] = [];
   private timer: NodeJS.Timeout | undefined;

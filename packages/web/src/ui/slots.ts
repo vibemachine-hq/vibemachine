@@ -1,10 +1,11 @@
 /**
  * Run slots shown on the Dashboard and the Nodes summary (task 398): one definition for both, so they never disagree.
  * The scheduler starts at most `cluster.max_parallel_runs` runs and each node at most its `capacity.max_runs`, so the
- * usable slots are the smaller of the cluster cap and the sum over ready nodes (no ready node = no slot).
+ * usable slots are the smaller of the cluster cap and the sum over ready nodes (no ready node = no slot). A run's test
+ * machine node (task VM-535) takes no runs and adds no slot.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Node, Run } from '@vibem/shared';
+import { isTestNode, type Node, type Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
 
 export type EffectiveConfig = {
@@ -24,12 +25,12 @@ export function useGlobalEffectiveConfig() {
   });
 }
 
-export function runSlots<N extends Pick<Node, 'capacity'>>(
+export function runSlots<N extends Pick<Node, 'capacity'> & Partial<Pick<Node, 'labels'>>>(
   nodes: N[],
   isReady: (n: N) => boolean,
   clusterMax: number | undefined,
 ): number {
-  const sum = nodes.filter(isReady).reduce((s, n) => s + (n.capacity.max_runs ?? 0), 0);
+  const sum = nodes.filter((n) => isReady(n) && !isTestNode(n)).reduce((s, n) => s + (n.capacity.max_runs ?? 0), 0);
   return clusterMax == null ? sum : Math.min(sum, clusterMax);
 }
 

@@ -616,6 +616,130 @@ export const NodeExecResult = named(
 );
 export type NodeExecResult = z.infer<typeof NodeExecResult>;
 
+// ── Test machines (protocol 37, task VM-534, SPEC §17.43) ──────────────────────
+
+/** First protocol with the `test_machine.*` messages (node-managed privileged test machines, task VM-534). */
+export const TEST_MACHINE_PROTOCOL = 37;
+/** `vibem.kind` of a test machine's container and its Docker volume: the only objects the test-machine code touches. */
+export const TEST_MACHINE_KIND = 'test-machine';
+/** Name prefix of test machine containers (`vibem-test-machine-<id>`) and volumes (`…-<id>-docker`). */
+export const TEST_MACHINE_PREFIX = 'vibem-test-machine-';
+/** Label with the test machine's id (`<run suffix>-<n>`). */
+export const TEST_MACHINE_ID_LABEL = 'vibem.test_machine';
+/** Label with the test machine's expiry (ISO timestamp): the node removes it after that, also after a restart. */
+export const TEST_MACHINE_EXPIRES_LABEL = 'vibem.expires';
+/** Memory of a test machine (MB): default, minimum and maximum. */
+export const TEST_MACHINE_MEMORY_DEFAULT_MB = 3072;
+export const TEST_MACHINE_MEMORY_MIN_MB = 512;
+export const TEST_MACHINE_MEMORY_MAX_MB = 4096;
+/** Longest life of a test machine (minutes). */
+export const TEST_MACHINE_TTL_MAX_MIN = 240;
+/** Longest script in a test machine (s) and the default. */
+export const TEST_MACHINE_EXEC_MAX_S = 3600;
+export const TEST_MACHINE_EXEC_DEFAULT_S = 600;
+/** Test machines one run may have at once. */
+export const TEST_MACHINES_PER_RUN = 1;
+/** A test machine's id: `<run suffix>-<n>` (lowercase, the container name without the prefix). */
+export const TestMachineId = z.string().regex(/^[a-z0-9]{4,16}-[0-9]{1,4}$/);
+
+/** A test machine as its node sees it (from the container's labels and state). */
+export const NodeTestMachine = named(
+  'NodeTestMachine',
+  z.object({
+    id: TestMachineId,
+    run_id: Ulid,
+    container: z.string(),
+    volume: z.string(),
+    image: z.string(),
+    /** The node's Docker architecture (`amd64`, `arm64`, …): test machines are always native. */
+    arch: z.string(),
+    /** Docker state: `running`, `created`, `exited`, … */
+    status: z.string(),
+    memory_mb: z.int().min(0),
+    created_at: Timestamp.nullable(),
+    expires_at: Timestamp.nullable(),
+  }),
+);
+export type NodeTestMachine = z.infer<typeof NodeTestMachine>;
+
+/**
+ * Master → node (protocol 37, task VM-534): create and start test machine `id` for run `run_id` — a privileged
+ * container (`--cgroupns private`, systemd as PID 1, its own dockerd on a Docker volume) of the node's natively built
+ * `vibem-test-machine` image, memory capped without swap, on the default bridge. Answered by `command.result` with a
+ * {@link NodeTestMachine}; error codes `limit` (the run has one already), `unsupported`, `failed`.
+ */
+export const NodeTestMachineCreateMessage = z.object({
+  type: z.literal('test_machine.create'),
+  request_id: z.string().min(1).max(64),
+  id: TestMachineId,
+  run_id: Ulid,
+  memory_mb: z.int().min(TEST_MACHINE_MEMORY_MIN_MB).max(TEST_MACHINE_MEMORY_MAX_MB),
+  expires_at: Timestamp,
+});
+export type NodeTestMachineCreateMessage = z.infer<typeof NodeTestMachineCreateMessage>;
+
+/** Master → node (protocol 37): the node's test machines (of `run_id`); `command.result` with `{items}`. */
+export const NodeTestMachineListMessage = z.object({
+  type: z.literal('test_machine.list'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid.optional(),
+});
+export type NodeTestMachineListMessage = z.infer<typeof NodeTestMachineListMessage>;
+
+/**
+ * Master → node (protocol 37): run a shell script (`sh -c`, as root) inside test machine `id` of run `run_id`. Output
+ * lines stream as `command.progress` with `stream`; the answer is `command.result` with a {@link NodeExecResult}.
+ */
+export const NodeTestMachineExecMessage = z.object({
+  type: z.literal('test_machine.exec'),
+  request_id: z.string().min(1).max(64),
+  id: TestMachineId,
+  run_id: Ulid,
+  script: z
+    .string()
+    .min(1)
+    .max(256 * 1024),
+  timeout_s: z.int().min(1).max(TEST_MACHINE_EXEC_MAX_S),
+});
+export type NodeTestMachineExecMessage = z.infer<typeof NodeTestMachineExecMessage>;
+
+/** Master → node (protocol 37): stop the `test_machine.exec` of `request_id`; its result says `cancelled`. */
+export const NodeTestMachineExecCancelMessage = z.object({
+  type: z.literal('test_machine.exec_cancel'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeTestMachineExecCancelMessage = z.infer<typeof NodeTestMachineExecCancelMessage>;
+
+/**
+ * Master → node (protocol 37): remove test machine `id`, or every one of `run_id` (container and its Docker volume,
+ * nothing else). `command.result` with `{removed: NodeTestMachine[], errors: string[]}`.
+ */
+export const NodeTestMachineRemoveMessage = z.object({
+  type: z.literal('test_machine.remove'),
+  request_id: z.string().min(1).max(64),
+  run_id: Ulid,
+  id: TestMachineId.optional(),
+});
+export type NodeTestMachineRemoveMessage = z.infer<typeof NodeTestMachineRemoveMessage>;
+
+/**
+ * Master → node (protocol 37): orphan reaping — remove every test machine whose run is not in `active_runs` or whose
+ * expiry passed, and test-machine volumes without their container. `command.result` like `test_machine.remove`.
+ */
+export const NodeTestMachineReapMessage = z.object({
+  type: z.literal('test_machine.reap'),
+  request_id: z.string().min(1).max(64),
+  active_runs: z.array(Ulid).max(10_000),
+});
+export type NodeTestMachineReapMessage = z.infer<typeof NodeTestMachineReapMessage>;
+
+/** `command.result.result` of `test_machine.remove` / `test_machine.reap`. */
+export const NodeTestMachineRemoved = z.object({
+  removed: z.array(NodeTestMachine),
+  errors: z.array(z.string().max(2000)),
+});
+export type NodeTestMachineRemoved = z.infer<typeof NodeTestMachineRemoved>;
+
 /**
  * Master → node (protocol 31, task VM-7): delete the provider session files the platform created for runs whose
  * transcripts retention removed — the CLI's conversation under the account dir (`accounts/<id>/claude/projects/<cwd>/
@@ -1834,6 +1958,12 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeHostInspectMessage,
   NodeExecMessage,
   NodeExecCancelMessage,
+  NodeTestMachineCreateMessage,
+  NodeTestMachineListMessage,
+  NodeTestMachineExecMessage,
+  NodeTestMachineExecCancelMessage,
+  NodeTestMachineRemoveMessage,
+  NodeTestMachineReapMessage,
   NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,

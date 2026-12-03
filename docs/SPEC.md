@@ -661,7 +661,10 @@ of the node's next connect (its restart policy brings it back within a minute). 
 JSON, so it works across protocols; later versions only add fields. Then the job waits (10 min) for a hello on the
 master's protocol and build and runs the smoke — connected, build, Docker (a fresh inventory), the master's run image
 present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images, built,
-result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure), the node back to ready. A node of a
+result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure; one open per node — a later attempt
+resolves the earlier one, VM-532), the node back to ready. The node pulls with the login in `X-Registry-Auth` as
+padded URL-safe base64: the daemon decodes it with Go's padded decoder and pulls anonymously when it cannot (the
+built-in registry then answers "no basic auth credentials", VM-532). A node of a
 protocol without the offer (before VM-448) is updated by hand once. *Old container (VM-465):* the update asks the
 helper to keep the old container (`keep_old`: stopped, renamed `<name>-old`) instead of removing it; after a passed
 smoke the job sends `node.update_finish {ok: true}` and the node removes it; after a failed smoke `{ok: false}`: the
@@ -1897,6 +1900,8 @@ event's `data.placement`.
   the run container itself (and its browsers/terminals) is foreign to the proxy — no exec (as root), inspect, stop —
   and does not count against the budget (tasks 506/507). Foreign objects answer "not found". Everything the run created is removed when
   its container exits (every endpoint still attached to the run's networks is disconnected first). Image pulls are done by the node's daemon (not subject to the run's egress allowlist).
+  The proxy stays strict about privileged containers: the only privileged container a run can obtain is a node-managed
+  test machine (§17.43, owner opt-in per node and project), which the node creates and the run reaches through the API.
 - The master container may be privileged / have the docker socket (it is also a node); this is documented as the
   trust boundary.
 
@@ -3377,6 +3382,15 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   plan; the owner approves the plan as usual (ask-first) or drops the step by rejecting it with a note.
 - Owner-only steps stay owner steps (BIOS virtualisation, Secure Boot keys) — the session tells the owner exactly what to do.
 
+**A run's own test machine (task VM-535, §17.43).** A run can provision the test machine it created itself, without the
+owner and without a provisioning agent: `POST /runs/:id/test-machines/:tm/bootstrap` gives it a provision token bound
+to that run and machine (the probe registered with it shows `test_machine {run_id, id}`); the run's token may start a
+session only on such a probe of its own (`POST /provisions {probe_id}`, any other probe 404; no agent is started) and
+approves the plan itself, every step including the dangerous ones (`approved_by` = `"<run> (test machine)"`). No owner
+inbox item is raised (plan approval, joined node), the after-join work skips the node recipe, and the join token's
+default name is `tm-<machine id>`. A run token approving, retrying or cancelling any other session gets 403
+`owner_only`.
+
 ### 17.37 Self-test and agent-assisted diagnostics (owner 2026-11-27)
 - **Self-test** (`vibem doctor`, Settings → About/Diagnostics, node pages): checks of master and every node — DB health
   and migrations, disk space/budgets, backups, container runtime, node connectivity/protocol/clock skew, internal TLS
@@ -3802,3 +3816,62 @@ When a node has a problem the owner reads what the node said, also after it disc
   lines and why (exit 0).
 - **Not covered**: the master's in-process node (`master+node`) has no node log of its own (its log is the master's);
   lines a node wrote before `run` started (join) are not in the buffer.
+
+### 17.43 Test machines (task VM-534, owner 2026-12-02)
+
+Runs check machine installs and joins themselves (first: VM-270, a fresh amd64 machine joins the master and pulls its
+node image from the built-in registry). That needs a throwaway "machine" with systemd as PID 1 and its own dockerd —
+a privileged container, which a run may not start (rule 4; the run's Docker proxy refuses privileged creates, §12).
+So the **node agent** creates and owns such machines; the run only asks for one and execs scripts in it. These are the
+only privileged containers a run can obtain.
+
+- **Opt-ins (both, owner-only)**: the node setting `runtime.allow_test_machines` (default off) and the project config
+  `test_machines.enabled` (default off). A controller's change of either → 403, also under `controllers.allow_all`,
+  `allow_security_changes` or danger mode (`test_machines` is a strict owner path like `full_access`; the node setting
+  is in `OWNER_ONLY_NODE_SETTINGS`). While either is off, create and exec answer 403 `test_machines_not_allowed`
+  (the message names the switch); list and remove keep working.
+- **API** (scopes O + R; a run token only for its own run, 403 otherwise; controllers have no access):
+  `POST /runs/:id/test-machines {node, memory_mb (512–4096, default 3072), ttl_min (1–240, default the run's time
+  left)}` → 201 `TestMachine {id, run_id, node_id, node, arch, status, container, volume, image, memory_mb,
+  created_at, expires_at}`; `GET /runs/:id/test-machines` → `{items, errors}` (asked from every connected node);
+  `POST /runs/:id/test-machines/:tm/exec {script, timeout_s (≤ 3600, default 600)}` → 202 `JobAccepted` of a
+  `test_machine.exec` job whose log is the output (`out| ` / `err| ` lines, redacted like `node.exec`, §17.41);
+  `GET /runs/:id/test-machines/:tm/exec/:job?after=<seq>` → `{job, lines, more}` (a run token cannot read jobs
+  otherwise); `DELETE /runs/:id/test-machines/:tm` → `{id, node, container, volume}`. The run must be `starting` or
+  `running` (409 `run_not_active`); the node is the one the run names (any node; the run can live elsewhere); one
+  machine per run (409 `limit`).
+- **Network**: the machine sits on the node's default bridge so it reaches the master over the LAN like a real
+  machine — outside any egress policy. A run whose project restricts its mode's network (`network.<mode>.policy` not
+  `full`) gets 409 `egress_restricted`.
+- **On the node**: image `vibem-test-machine:<first 12 hex of the Dockerfile's sha256>` from
+  `images/vibemachine-test-machine/Dockerfile` (debian:bookworm-slim + systemd + docker.io + curl/ca-certificates;
+  embedded in the node, a unit test keeps both equal), built natively on first use with the classic builder (memory
+  capped at 1 GiB), never pushed. Container `vibem-test-machine-<id>` (`<id>` = the run id's last 8 characters,
+  lowercase, `-<n>`) and volume `vibem-test-machine-<id>-docker` at `/var/lib/docker`, both labelled `vibem.managed=true`,
+  `vibem.kind=test-machine`, `vibem.run`, `vibem.node`, `vibem.test_machine`, `vibem.expires`; privileged,
+  `CgroupnsMode: private`, memory = `memory_mb` with no swap, 4096 pids, restart policy `no`, tmpfs `/run`,
+  `/run/lock`, `/tmp`, stop signal `SIGRTMIN+3`. A script runs as root through `docker exec` under coreutils
+  `timeout` (exit 124 = timed out; cancel sends TERM).
+- **Lifecycle**: removed (container and its volume, nothing else) when the run ends with any status, at its expiry
+  (the node checks `vibem.expires` on start and every minute, also while the master is unreachable), and by orphan
+  reaping: when a node connects and every 5 min the master sends `test_machine.reap {active_runs}` and the node removes
+  the machines of other runs plus test-machine volumes without their container. Every object is checked in code
+  (labels, name prefix, own node) before it is touched; Docker's label filter is only a pre-selection — the node's own
+  `vibem-node` container and `vibem-node-data` volume can never match.
+- **Audit**: Activity events `test_machine.created` / `test_machine.exec` (command redacted, ≤ 500 characters, exit
+  code, duration, job) / `test_machine.removed` (reason: request, run status, orphan reaping) carry the run, project
+  and node, so they show on the run page and in the node's activity.
+- **Protocol 37**: `test_machine.create|list|exec|exec_cancel|remove|reap`, answered by `command.result` (exec output
+  as `command.progress` with `stream`). Older nodes → 409 `node_outdated`, offline → 409 `node_unavailable`, a node
+  without Docker access → 409 `node_unsupported`.
+- **Clients**: `vibem test-machine create --node <n> [--memory-mb] [--ttl]`, `ls`, `exec <id> -- <script>` (or the
+  script on stdin; exits with its exit code), `rm <id>`; `--run <id>` outside a run. `probe-it.sh` and
+  `compose-smoke.sh` (host-only today) may later run through a test machine.
+- **Joining as a node (task VM-535)**: the run may provision its own machine (§17.36) — bootstrap line, probe,
+  session, self-approval, join token. The node that joins from it gets the labels `vibem.test-machine=<id>` and
+  `vibem.test-run=<run id>` and the taint `vibem.test-machine:NoSchedule`; placement refuses it for every run, even one
+  that requires the label. The run may remove that node (`DELETE /nodes/:id[?wipe=true]`, `vibem node rm --wipe`) and
+  no other (403). Removing the machine (request, run end, expiry, reaping seen by the master) also removes its probe,
+  its provisioning sessions and the node joined from it. The Nodes list, cards and detail show a `test machine` pill.
+- **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
+  later); a UI beyond the Activity events and the test node's pill.

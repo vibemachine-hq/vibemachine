@@ -187,9 +187,10 @@ describe('node log on the node channel (protocol 36)', () => {
       statusCode: 409,
       details: { reason: 'node_unavailable' },
     });
-    // N-1 node: connected, but no live log.
+    // A node without the `node_log` capability (N-1 of protocol 37 has the protocol, not necessarily the capability):
+    // connected, but no live log.
     await hello(node.id, PROTOCOL_VERSION - 1);
-    expect(svc.nodeLogUnavailable(node.id)).toMatch(/protocol 35 without a live log/);
+    expect(svc.nodeLogUnavailable(node.id)).toMatch(new RegExp(`protocol ${PROTOCOL_VERSION - 1} without a live log`));
     const err = await svc.followNodeLog(node.id, 10).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HttpError);
     expect((err as HttpError).details).toEqual({ reason: 'node_outdated' });

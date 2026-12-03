@@ -2289,3 +2289,22 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   danger mode is the owner's switch for the controller, the node setting is the owner's switch for the machine, and
   both must agree. Without a node of its own (role `master`) and none chosen, the start is refused rather than placed
   on an arbitrary node.
+- **2026-12-02 — Node-managed privileged test machines are the only privileged containers a run can obtain (owner
+  request, task VM-534).** Owner checks of machine installs and joins (first: VM-270, a fresh amd64 machine joins via
+  the registry) are done by runs, not by the owner. Rule 4 stays — runs never start privileged containers and the run's
+  Docker proxy stays strict — so the node agent creates and owns the machine (systemd as PID 1, its own dockerd,
+  privileged with a private cgroup namespace, memory capped, labelled `vibem.kind=test-machine`) and the run only asks
+  for one and execs into it through the API. Chosen from the owner's options as "a dedicated test-only capability the
+  owner can switch on per node": the node setting `runtime.allow_test_machines` and the project config
+  `test_machines.enabled`, both owner-only and opened by no danger switch. State lives in the containers' labels (no
+  table): lists ask the nodes, and the machines go at run end, at their expiry (also while the master is unreachable)
+  and by label-based orphan reaping that never touches anything else. The machine sits on the node's default bridge,
+  so projects with a restricted run network are refused. SPEC §17.43.
+- **2026-12-03 — A run provisions and joins its own test machine without the owner (task VM-535).** For VM-270 a run
+  must take a fresh machine through the real bootstrap → probe → session → join path. With the test machine already
+  behind both owner opt-ins (§17.43), the run gets a bootstrap line bound to its machine, starts a session only on that
+  machine's probe (no provisioning agent) and approves every step itself, dangerous ones included; nothing reaches the
+  owner's inbox. The blast radius stays the throwaway container: the joined node is tainted
+  `vibem.test-machine:NoSchedule` and refused by placement even when a run requires its label, the run may remove only
+  that node, and the node, its probe and sessions go with the machine. Bindings are columns on `provision_tokens`,
+  `probes` and `provision_sessions` (migration 0082). SPEC §17.36, §17.43.

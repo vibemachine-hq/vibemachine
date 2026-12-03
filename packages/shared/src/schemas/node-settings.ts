@@ -53,6 +53,7 @@ export interface NodeSettingValues {
   'runtime.gpus': boolean;
   'runtime.allow_full_access': boolean;
   'runtime.allow_host_exec': boolean;
+  'runtime.allow_test_machines': boolean;
   preferred_projects: string[];
   'maintenance.auto_update': (typeof AUTO_UPDATE_CHANNELS)[number];
   'maintenance.prune_window': string | null;
@@ -102,10 +103,14 @@ export function nodeSettingsProblems(settings: Readonly<Record<string, unknown>>
 }
 
 /**
- * Node settings only the owner changes (task VM-36; `runtime.allow_host_exec` task VM-347): a controller's patch of
- * one gets 403.
+ * Node settings only the owner changes (task VM-36; `runtime.allow_host_exec` task VM-347; `runtime.allow_test_machines`
+ * task VM-534): a controller's patch of one gets 403 — no danger switch opens them.
  */
-export const OWNER_ONLY_NODE_SETTINGS: readonly string[] = ['runtime.allow_full_access', 'runtime.allow_host_exec'];
+export const OWNER_ONLY_NODE_SETTINGS: readonly string[] = [
+  'runtime.allow_full_access',
+  'runtime.allow_host_exec',
+  'runtime.allow_test_machines',
+];
 
 const STORED = new Set(NODE_SETTINGS.filter((s) => s.storage === 'settings').map((s) => s.key));
 

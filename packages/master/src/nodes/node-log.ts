@@ -1,5 +1,5 @@
 /**
- * The node agents' own logs on the master (task VM-470, SPEC §17.42): the lines a node ships on `hello` (also a
+ * The node agents' own logs on the master (task VM-470, SPEC §17.43): the lines a node ships on `hello` (also a
  * refused one, so a cordoned node shows why) and with heartbeats are stored once per `(boot, seq)`, redacted with the
  * master's redactor (vault values and token shapes) and pruned to the last {@link NODE_LOG_KEEP_LINES} lines / 24 h
  * per node. A live follow streams the connected node's log over the node channel (`logs.open` with `source: node`) and

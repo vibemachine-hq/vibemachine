@@ -122,6 +122,16 @@ describe('placement engine (task 91)', () => {
     expect(parseTaint('bogus')).toBeNull();
   });
 
+  it("a run's test machine node (task VM-535) takes no runs, even one that requires its label", () => {
+    const tm = node('tm-x', {
+      labels: { 'vibem.test-machine': 'abcd1234-1', 'vibem.test-run': 'r' },
+      taints: ['vibem.test-machine:NoSchedule'],
+    });
+    const res = placeRun(base([tm], { require: { 'vibem.test-machine': 'abcd1234-1' } }));
+    expect(res.chosen).toBeNull();
+    expect(explainPlacement(res)).toEqual(["tm-x: a run's test machine (taint vibem.test-machine)"]);
+  });
+
   it('score: load per core, active runs, locality; unknown telemetry does not refuse', () => {
     const busy = node('busy', {}, { load: [4, 4, 4] });
     const idle = node('idle', {}, { load: [0.4, 0, 0] });

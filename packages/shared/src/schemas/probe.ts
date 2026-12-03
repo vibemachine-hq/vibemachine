@@ -93,6 +93,8 @@ export const Probe = named(
     sessions: z.array(z.string()),
     created_at: Timestamp,
     last_seen_at: Timestamp.nullable(),
+    /** The run's test machine this probe runs in (task VM-535): that run drives its provisioning; absent/null = none. */
+    test_machine: z.object({ run_id: Ulid, id: z.string() }).nullable().optional(),
   }),
 );
 export type Probe = z.infer<typeof Probe>;

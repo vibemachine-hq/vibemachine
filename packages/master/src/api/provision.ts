@@ -213,8 +213,10 @@ export function registerProvisionSessionRoutes(
 ): void {
   registerRoute(api, routes.createProvision, deps, async ({ body, principal }) => {
     const actor = actorOf(principal);
-    const created = sessions.create(body.probe_id, actor);
-    // The agent starts with it (task 510); a failure is kept as the session's error, the session still exists.
+    const created = sessions.create(body.probe_id, actor, principal?.grant);
+    // The agent starts with it (task 510); a failure is kept as the session's error, the session still exists. A run
+    // driving its own test machine is the agent itself (task VM-535).
+    if (principal?.grant.kind === 'run') return created;
     if (body.agent !== false && sessions.canStartAgent) return sessions.startAgent(created.id, actor, body.node, true);
     return created;
   });
@@ -235,13 +237,13 @@ export function registerProvisionSessionRoutes(
     sessions.propose(params.id, body, actorOf(principal), principal?.grant),
   );
   registerRoute(api, routes.approveProvision, deps, ({ params, body, principal }) =>
-    sessions.approve(params.id, body, actorOf(principal)),
+    sessions.approve(params.id, body, actorOf(principal), principal?.grant),
   );
   registerRoute(api, routes.rejectProvision, deps, ({ params, body, principal }) =>
     sessions.reject(params.id, body.note, actorOf(principal)),
   );
   registerRoute(api, routes.retryProvisionStep, deps, ({ params, principal }) =>
-    sessions.retryStep(params.id, params.step, actorOf(principal)),
+    sessions.retryStep(params.id, params.step, actorOf(principal), principal?.grant),
   );
   registerRoute(api, routes.updateProvisionStep, deps, ({ params, body, principal }) =>
     sessions.updateStep(params.id, params.step, body, actorOf(principal), principal?.grant),
@@ -253,7 +255,7 @@ export function registerProvisionSessionRoutes(
     sessions.finish(params.id, body, actorOf(principal), principal?.grant),
   );
   registerRoute(api, routes.cancelProvision, deps, ({ params, principal }) =>
-    sessions.cancel(params.id, actorOf(principal)),
+    sessions.cancel(params.id, actorOf(principal), principal?.grant),
   );
   // Removing a machine completely (task VM-182).
   registerRoute(api, routes.deleteProbe, deps, ({ params, query, principal }) =>

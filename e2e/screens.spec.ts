@@ -1916,6 +1916,41 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
   await check(page, w, info, 'dashboard-run-kpi');
 });
 
+test("nodes: a run's test machine node carries a test machine pill in the list and the detail (VM-535)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const asTestNode = (n: Record<string, unknown>) => ({
+    ...freshNode(n),
+    labels: { ...(n.labels as Record<string, string>), 'vibem.test-machine': 'abcd1234-1', 'vibem.test-run': id },
+    taints: ['vibem.test-machine:NoSchedule'],
+  });
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map(asTestNode) } });
+  });
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: asTestNode((await res.json()) as Record<string, unknown>) });
+  });
+  await page.goto(`${base()}/nodes`);
+  await settle(page);
+  const pill = page.getByText('test machine', { exact: true }).filter({ visible: true }).first();
+  await expect(pill).toBeVisible();
+  await expect(pill).toHaveAttribute('title', /^Test machine abcd1234-1 of run .*takes no runs/);
+  await check(page, w, info, 'nodes-test-machine');
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  await expect(page.getByText('test machine', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+  await check(page, w, info, 'node-detail-test-machine');
+  expect(w.problems).toEqual([]);
+});
+
 test('settings registry: a plain-HTTP registry URL shows the insecure-registries note (VM-291)', async ({
   page,
 }, info) => {

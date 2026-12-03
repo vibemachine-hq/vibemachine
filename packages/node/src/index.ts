@@ -240,3 +240,15 @@ export { UPDATE_SCRIPT, parseUpdateOutput } from './updates.js';
 export { mountSourceProblem, checkNodeMounts } from './node-mounts.js';
 export { NodeExecutor, NodeExecError, execArgv, hostHelperBody, hostExecMode, EXEC_WRAPPER } from './node-exec.js';
 export type { NodeExecInput, NodeExecOutput, NodeExecutorOptions, HostExecMode } from './node-exec.js';
+export {
+  TestMachines,
+  TestMachineError,
+  TEST_MACHINE_DOCKERFILE,
+  TEST_MACHINE_IMAGE,
+  TEST_MACHINE_EXEC_WRAPPER,
+  isOwnTestMachine,
+  testMachineBody,
+  testMachineNames,
+} from './test-machines.js';
+export type { TestMachineDocker, TestMachinesOptions, TestMachineCreateInput } from './test-machines.js';
+export type { TestMachineHandler } from './agent.js';

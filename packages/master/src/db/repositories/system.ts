@@ -418,10 +418,17 @@ export type ProvisionTokenRecord = typeof provisionTokens.$inferSelect;
 /** One-time provisioning tokens (task 420): hashes only; `use` marks one used exactly once. */
 export function provisionTokenRepository({ db, newId, now }: RepoContext) {
   return {
-    create(input: { name: string; hash: string; expires_at: string; created_by: string }): ProvisionTokenRecord {
+    create(input: {
+      name: string;
+      hash: string;
+      expires_at: string;
+      created_by: string;
+      test_run_id?: string | null;
+      test_machine_id?: string | null;
+    }): ProvisionTokenRecord {
       return db
         .insert(provisionTokens)
-        .values({ id: newId(), ...input, used_at: null, created_at: now() })
+        .values({ id: newId(), test_run_id: null, test_machine_id: null, ...input, used_at: null, created_at: now() })
         .returning()
         .get();
     },
@@ -449,10 +456,21 @@ export type ProbeRecord = typeof probes.$inferSelect;
 /** Provisioning probes (task 503). */
 export function probeRepository({ db, newId, now }: RepoContext) {
   return {
-    create(input: Omit<ProbeRecord, 'id' | 'created_at' | 'last_seen_at' | 'inventory'>): ProbeRecord {
+    create(
+      input: Omit<ProbeRecord, 'id' | 'created_at' | 'last_seen_at' | 'inventory' | 'test_run_id' | 'test_machine_id'> &
+        Partial<Pick<ProbeRecord, 'test_run_id' | 'test_machine_id'>>,
+    ): ProbeRecord {
       return db
         .insert(probes)
-        .values({ id: newId(), ...input, inventory: null, created_at: now(), last_seen_at: null })
+        .values({
+          id: newId(),
+          test_run_id: null,
+          test_machine_id: null,
+          ...input,
+          inventory: null,
+          created_at: now(),
+          last_seen_at: null,
+        })
         .returning()
         .get();
     },
@@ -638,15 +656,19 @@ export type ProvisionSessionRecord = typeof provisionSessions.$inferSelect;
 /** Provisioning sessions (task 509). */
 export function provisionSessionRepository({ db, newId, now }: RepoContext) {
   return {
-    create(input: Pick<ProvisionSessionRecord, 'probe_id' | 'created_by'>): ProvisionSessionRecord {
+    create(
+      input: Pick<ProvisionSessionRecord, 'probe_id' | 'created_by'> &
+        Partial<Pick<ProvisionSessionRecord, 'run_id' | 'test_machine_id'>>,
+    ): ProvisionSessionRecord {
       const at = now();
       return db
         .insert(provisionSessions)
         .values({
           id: newId(),
+          test_machine_id: null,
           ...input,
           status: 'inspecting',
-          run_id: null,
+          run_id: input.run_id ?? null,
           plan: null,
           rejection: null,
           node_id: null,

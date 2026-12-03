@@ -150,6 +150,9 @@ export function nodeRunImages(
   return { tags: [...new Set(tags)], hasMaster };
 }
 
+/** `dedup_key` prefix of a node's update outcome item (task VM-532): one open item per node. */
+export const NODE_UPDATE_ITEM_KEY = 'node-update:';
+
 /** Where the update pulls from (the registry's read-only pull credentials). */
 export interface UpdateRefs {
   image: string;
@@ -727,9 +730,36 @@ export class NodeUpdates {
         ...(error ? { error: error.slice(0, 2000) } : {}),
       } as unknown as JsonObject,
     });
+    // One open outcome item per node (task VM-532): a new attempt closes the earlier one, so failed retries do not pile up.
+    const key = `${NODE_UPDATE_ITEM_KEY}${node.id}`;
+    // Items from before the key (same node, the failure title, no key) are closed the same way.
+    const earlier = this.deps.repos.inbox
+      .list({ status: 'open', type: 'node' })
+      .filter(
+        (i) =>
+          i.dedup_key === key ||
+          (i.dedup_key === null && i.node_id === node.id && i.title === `Update of ${node.name} failed`),
+      );
+    for (const old of earlier) {
+      const note = error ? 'superseded by a later update attempt' : `${node.name} has been updated since`;
+      const r = this.deps.repos.inbox.update(old.id, {
+        status: 'resolved',
+        context: `${old.context}\n\nResolved: ${note}.`.slice(0, 20_000),
+      });
+      if (r) {
+        this.deps.events?.publish({
+          type: 'inbox.resolved',
+          actor: 'system',
+          node_id: node.id,
+          summary: `${old.title} (${note})`,
+          data: r as unknown as JsonObject,
+        });
+      }
+    }
     const item = this.deps.repos.inbox.create({
       type: 'node',
       node_id: node.id,
+      dedup_key: key,
       title: (error
         ? `Update of ${node.name} failed`
         : `${node.name} updated ${fromProto} → ${result.to.proto}, smoke ok`

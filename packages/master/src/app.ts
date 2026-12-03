@@ -1,5 +1,8 @@
 import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
 import {
+  TEST_NODE_LABEL,
+  TEST_NODE_RUN_LABEL,
+  TEST_NODE_TAINT,
   API_PREFIX,
   ARTIFACT_MAX_BYTES,
   DEFAULT_CONFIG,
@@ -84,6 +87,8 @@ import {
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
 import { NodeExecs } from './nodes/exec.js';
+import { TestMachines } from './runs/test-machines.js';
+import { registerTestMachineRoutes } from './api/test-machines.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
 import {
@@ -3027,6 +3032,67 @@ export async function buildApp({
           nodeLogService,
           () => inboxService,
         );
+        // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
+        // orphan reaping when a node connects and every few minutes.
+        const testMachines = new TestMachines({
+          repos: db.repos,
+          nodes: nodeService,
+          ...(jobs ? { jobs } : {}),
+          ...(bus ? { events: bus } : {}),
+          redact: (text) => redactor.redactString(text),
+          log: (msg) => api.log.warn(msg),
+          // Run-driven provisioning of its own test machine (task VM-535).
+          ...(provision
+            ? {
+                bootstrap: (tm: { run_id: string; id: string }, actor: string, host: string | undefined) =>
+                  provision.create({ name: `test machine ${tm.id}` }, actor, host, tm),
+              }
+            : {}),
+          onRemoved: async (tm: { run_id: string; id: string }, actor: string) => {
+            const joined = (await provisionSessions?.removeTestMachine(tm.id, actor)) ?? [];
+            const labelled = db.repos.nodes
+              .list()
+              .filter((n) => n.labels[TEST_NODE_LABEL] === tm.id)
+              .map((n) => n.id);
+            for (const id of new Set([...joined, ...labelled])) {
+              const node = db.repos.nodes.get(id);
+              if (node?.labels[TEST_NODE_LABEL] !== tm.id) continue; // only the machine's own test node
+              await nodeService
+                .remove(id, actor)
+                .catch((err: unknown) => api.log.warn({ err }, 'test node not removed'));
+            }
+          },
+        });
+        registerTestMachineRoutes(api, { repos: db.repos }, testMachines);
+        // A node that joins from a run's test machine is labelled and tainted (task VM-535).
+        nodeService.joinDecorator = (tokenId) => {
+          const session = db.repos.provisionSessions
+            .list()
+            .find((x) => x.join_token_id === tokenId && x.test_machine_id);
+          if (!session?.test_machine_id) return null;
+          const runId = session.run_id ?? db.repos.probes.get(session.probe_id)?.test_run_id ?? '';
+          return {
+            labels: { [TEST_NODE_LABEL]: session.test_machine_id, ...(runId ? { [TEST_NODE_RUN_LABEL]: runId } : {}) },
+            taints: [TEST_NODE_TAINT],
+          };
+        };
+        {
+          const previous = nodeService.onConnected;
+          nodeService.onConnected = (nodeId) => {
+            previous?.(nodeId);
+            void testMachines.reapNode(nodeId);
+          };
+          const off = bus?.subscribe((event) => {
+            if (event.type !== 'run.ended') return;
+            const run = (event.data as { run?: Run }).run;
+            if (run) void testMachines.onRunEnded(run);
+          });
+          api.addHook('onReady', async () => testMachines.start());
+          api.addHook('onClose', async () => {
+            off?.();
+            testMachines.stop();
+          });
+        }
         // "Update all" of the updates digest (task VM-486): install the offered tool versions on every node.
         registerRoute(api, routes.applyUpdates, { repos: db.repos }, ({ principal }) => {
           if (!jobs || !updateDigest) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');

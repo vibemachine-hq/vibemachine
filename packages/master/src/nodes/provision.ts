@@ -74,6 +74,8 @@ export class ProvisionService {
     actor: string,
     /** `Host` header of the creating request: the address the owner reached the master by. */
     requestHost?: string,
+    /** Binds the token (and the probe it registers) to a run's test machine (task VM-535). */
+    testMachine?: { run_id: string; id: string },
   ): ProvisionTokenCreated {
     const ca = this.opts.ca();
     if (!ca) {
@@ -96,6 +98,7 @@ export class ProvisionService {
       hash: hashOf(token),
       expires_at: new Date(this.now() + ttl * 1000).toISOString(),
       created_by: actor,
+      ...(testMachine ? { test_run_id: testMachine.run_id, test_machine_id: testMachine.id } : {}),
     });
     const certHosts = this.opts.certHosts?.() ?? [];
     const where = bootstrapUrl({

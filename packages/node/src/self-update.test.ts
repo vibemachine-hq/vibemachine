@@ -205,6 +205,36 @@ describe('SelfUpdater run image (VM-448)', () => {
     expect(current.pulls.map((p) => p.ref)).toEqual([input.image, input.run_image]);
   });
 
+  it('a registry that requires a login gets it for both pulls, whatever the token length (VM-532)', async () => {
+    // The daemon decodes X-Registry-Auth with Go's padded base64.URLEncoding and pulls anonymously when it cannot:
+    // the built-in registry then answers "no basic auth credentials".
+    const daemonAuth = (header?: string): { username?: string; password?: string } | null => {
+      if (!header || header.length % 4 !== 0 || !/^[A-Za-z0-9_-]*={0,2}$/.test(header)) return null;
+      return JSON.parse(Buffer.from(header.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString()) as {
+        username?: string;
+      };
+    };
+    for (const password of ['t', 'to', 'tok', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJqb2luIn0.sig-_x']) {
+      const pulls: string[] = [];
+      const docker = fakeDocker();
+      docker.imagePull = (ref: string, auth?: string) => {
+        const login = daemonAuth(auth);
+        if (login?.username !== 'vibem' || login.password !== password) {
+          return Promise.reject(new Error(`Head "https://10.0.1.5:3200/v2/${ref}": no basic auth credentials`));
+        }
+        pulls.push(ref);
+        return Promise.resolve();
+      };
+      await new SelfUpdater({ selfContainer: 'aaaabbbbcccc', docker }).start({
+        ...input,
+        registry: '10.0.1.5:3200',
+        username: 'vibem',
+        password,
+      });
+      expect(pulls).toEqual([input.image, input.run_image]);
+    }
+  });
+
   it('splits image references', () => {
     expect(splitRef('reg.example:5000/ns/vibemachine-run:prod-b')).toEqual({
       repo: 'reg.example:5000/ns/vibemachine-run',

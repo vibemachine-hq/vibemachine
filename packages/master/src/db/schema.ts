@@ -656,6 +656,9 @@ export const provisionTokens = sqliteTable('provision_tokens', {
   used_at: text('used_at'),
   created_by: text('created_by').notNull(),
   created_at: text('created_at').notNull(),
+  /** Bound to a run's test machine (task VM-534/VM-535): the run drives its provisioning itself. */
+  test_run_id: text('test_run_id'),
+  test_machine_id: text('test_machine_id'),
 });
 
 /**
@@ -687,6 +690,9 @@ export const probes = sqliteTable('probes', {
   inventory: json<ProbeInventory>('inventory'),
   created_at: text('created_at').notNull(),
   last_seen_at: text('last_seen_at'),
+  /** From its provisioning token: the run's test machine it runs in (task VM-535); null = an ordinary machine. */
+  test_run_id: text('test_run_id'),
+  test_machine_id: text('test_machine_id'),
 });
 
 /**
@@ -712,6 +718,8 @@ export const provisionSessions = sqliteTable('provision_sessions', {
   smoke: json<ProvisionSmoke>('smoke'),
   recipe_runbook_id: text('recipe_runbook_id'),
   probe_removed_at: text('probe_removed_at'),
+  /** The run's test machine the session provisions (task VM-535): the run approves itself, no owner items. */
+  test_machine_id: text('test_machine_id'),
   created_by: text('created_by').notNull(),
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),

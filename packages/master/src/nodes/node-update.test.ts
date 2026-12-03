@@ -335,6 +335,28 @@ describe('NodeUpdates job', () => {
     expect(events.find((e) => e.type === 'node.update')?.data).toMatchObject({ result: 'failed' });
   });
 
+  it('keeps one open outcome item per node: a retry closes the earlier failure, a success closes it too (VM-532)', async () => {
+    // An item from before the key (same node, the failure title) is closed too; other node items are not.
+    const legacy = mdb.repos.inbox.create({ type: 'node', node_id: node.id, title: 'Update of deck failed' });
+    const joined = mdb.repos.inbox.create({ type: 'node', node_id: node.id, title: 'deck joined' });
+    const updates = new NodeUpdates(deps());
+    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/no amd64 builder/);
+    expect(mdb.repos.inbox.get(legacy.id)?.status).toBe('resolved');
+    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/no amd64 builder/);
+    const failures = mdb.repos.inbox.list({}).filter((i) => i.title === 'Update of deck failed' && i.id !== legacy.id);
+    expect(failures.map((i) => i.status)).toEqual(['open', 'resolved']);
+    expect(failures[1]!.context).toMatch(/Resolved: superseded by a later update attempt\.$/);
+    expect(events.filter((e) => e.type === 'inbox.resolved')).toHaveLength(2);
+    builtNodeImage();
+    await updates.runner()(ctx({ node_id: node.id, force: false }));
+    expect(mdb.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toEqual([
+      `deck updated ${PROTOCOL_VERSION} → ${PROTOCOL_VERSION}, smoke ok`,
+      'deck joined',
+    ]);
+    expect(mdb.repos.inbox.get(failures[0]!.id)!.context).toMatch(/deck has been updated since\.$/);
+    expect(mdb.repos.inbox.get(joined.id)?.status).toBe('open');
+  });
+
   it('reaches a node refused for its protocol through the update offer and lifts the cordon', async () => {
     builtNodeImage();
     conn = null;

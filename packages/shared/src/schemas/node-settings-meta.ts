@@ -451,6 +451,19 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     storage: 'settings',
     applies: 'node',
   },
+  {
+    key: 'runtime.allow_test_machines',
+    group: 'runtime',
+    label: 'Allow test machines',
+    description:
+      'Runs of projects with test machines turned on may ask this node for throwaway privileged test machines ' +
+      '(systemd and their own dockerd, memory capped, removed at run end) to check machine installs and joins. ' +
+      'The node creates and owns them; runs still cannot start privileged containers themselves. Only you can change it.',
+    type: 'boolean',
+    default: false,
+    storage: 'settings',
+    applies: 'node',
+  },
   // ── Scheduling ──────────────────────────────────────────────────────────
   {
     key: 'labels',

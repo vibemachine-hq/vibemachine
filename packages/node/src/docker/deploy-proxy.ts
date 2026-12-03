@@ -43,11 +43,16 @@ export interface DeployDockerProxyOptions {
   log?: (msg: string) => void;
 }
 
-/** `X-Registry-Auth` of a registry login (base64url JSON, as the Docker Engine API reads it). */
+/**
+ * `X-Registry-Auth` of a registry login: URL-safe base64 **with padding** of the JSON. The daemon decodes it with Go's
+ * padded `base64.URLEncoding`; unpadded base64url loses the last quantum whenever the JSON's length is not a multiple
+ * of 3, and a pull then silently goes out without credentials ("no basic auth credentials", task VM-532).
+ */
 export function registryAuthHeader(r: Pick<RegistryAccess, 'registry' | 'username' | 'password'>): string {
-  return Buffer.from(
-    JSON.stringify({ username: r.username, password: r.password, serveraddress: r.registry }),
-  ).toString('base64url');
+  return Buffer.from(JSON.stringify({ username: r.username, password: r.password, serveraddress: r.registry }))
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
 }
 
 interface DaemonReply {

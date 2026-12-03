@@ -224,6 +224,23 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('md:hidden');
   });
 
+  it("a run's test machine node shows a test machine pill (task VM-535)", () => {
+    const html = render('/nodes', (c) => {
+      c.setQueryData(NODES_KEYS.list, [
+        node(),
+        node({
+          id: '01N3',
+          name: 'tm-abcd1234-1',
+          labels: { 'vibem.test-machine': 'abcd1234-1', 'vibem.test-run': '01RUN' },
+          taints: ['vibem.test-machine:NoSchedule'],
+        }),
+      ]);
+    });
+    // Table and phone card, once each; the plain node has none.
+    expect(html.match(/>test machine</g)).toHaveLength(2);
+    expect(html).toContain('Test machine abcd1234-1 of run 01RUN');
+  });
+
   it('cluster summary without a ready node shows no 2/0 slot count (task 410)', () => {
     const html = render('/nodes', (c) => {
       c.setQueryData(NODES_KEYS.list, [node({ last_heartbeat: { at: iso(600_000) } } as Partial<Node>)]);
