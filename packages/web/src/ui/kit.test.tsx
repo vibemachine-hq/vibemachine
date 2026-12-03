@@ -1,6 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { allowsFullAccess, RunPlacePills } from './kit.js';
+import { allowsFullAccess, RunPlacePills, statusTone } from './kit.js';
 
 describe('RunPlacePills (task 467)', () => {
   it('host and root badges; nothing for a container run as a user', () => {
@@ -22,5 +22,13 @@ describe('full machine access badges (task VM-36)', () => {
     expect(allowsFullAccess({ effective_settings: { 'runtime.allow_full_access': true } })).toBe(true);
     expect(allowsFullAccess({ effective_settings: { 'runtime.allow_full_access': false } })).toBe(false);
     expect(allowsFullAccess({})).toBe(false);
+  });
+});
+
+describe('status tones (VM-377, VM-400)', () => {
+  it('limited and lost runs are red like failed ones', () => {
+    expect(statusTone('lost')).toBe('red');
+    expect(statusTone('limited')).toBe('red');
+    expect(statusTone('failed')).toBe('red');
   });
 });

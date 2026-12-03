@@ -28,11 +28,12 @@ import {
   peakMemoryText,
   runDuration,
   shortRun,
+  isFailedLike,
 } from './model.js';
 import { OomRetryPills } from './OomRetry.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
-import { RunLogView } from './RunLog.js';
+import { RunLogView, useRunLog } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
@@ -74,8 +75,11 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
     queryKey: runKey(runId),
     queryFn: async () => (await api.ops.getRun({ params: { id: runId } })) as Run,
   });
-  // A failed run opens on its system log (VM-55): the step it failed at, the error and the hint.
-  const fallback: RunTab = q.data?.status === 'failed' ? 'log' : 'transcript';
+  // A failed or lost run opens on its system log (VM-55, VM-400): the step it failed at, the error and the hint —
+  // unless it has no log steps, then on its transcript, not on an empty log (VM-390).
+  const failedLike = !!q.data && isFailedLike(q.data.status);
+  const log = useRunLog(runId, failedLike);
+  const fallback: RunTab = failedLike && (log.data?.items.length ?? 0) > 0 ? 'log' : 'transcript';
   const tab: RunTab =
     raw === 'details' || raw === 'live' || raw === 'artifacts' || raw === 'log' || raw === 'transcript'
       ? raw
@@ -94,7 +98,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       </EmptyState>
     );
   }
-  if (!q.data) return <Note>Loading…</Note>;
+  if (!q.data || (failedLike && !raw && log.isPending)) return <Note>Loading…</Note>;
   const run = q.data;
   const live = LIVE_STATUSES.has(run.status);
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
@@ -126,7 +130,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <OomRetryPills run={run} retry={retry} />
           <OomRetryLink run={run} retry={retry} base={back} />
           {/* The run's actions in one row (task 492): Terminal beside Take over / Stop / Release. */}
-          {run.status === 'failed' ? (
+          {isFailedLike(run.status) ? (
             <span className="ml-auto max-md:ml-0">
               <DiagnoseButton subject={{ kind: 'run', id: run.id }} />
             </span>

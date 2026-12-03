@@ -3,6 +3,7 @@ import {
   activeTestSessions,
   canSteer,
   canStop,
+  isFailedLike,
   oomRetries,
   peakMemoryText,
   parseRunFilter,
@@ -83,5 +84,14 @@ describe('peakMemoryText (task VM-441)', () => {
     expect(peakMemoryText({ status: 'succeeded', resources, resources_used: null })).toBe('peak — of 4 GB');
     expect(peakMemoryText({ status: 'running', resources, resources_used: null })).toBeNull();
     expect(peakMemoryText({ status: 'succeeded', resources: null, resources_used: null })).toBeNull();
+  });
+});
+
+describe('failed-like runs (VM-400)', () => {
+  it('failed and lost are failures — the Failed filter, the list expansion and the run page share one predicate', () => {
+    expect(['failed', 'lost'].filter(isFailedLike)).toEqual(['failed', 'lost']);
+    for (const s of ['succeeded', 'stopped', 'yielded', 'limited', 'running', 'idle'])
+      expect(isFailedLike(s)).toBe(false);
+    expect(parseRunFilter(new URLSearchParams('status=failed'))).toMatchObject({ group: 'failed' });
   });
 });

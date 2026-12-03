@@ -1595,6 +1595,102 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
   await check(page, w, info, 'runs-failed-expander');
 });
 
+test('failed and lost runs explain themselves: reason without a log, red lost pill, Log tab and Diagnose (VM-390, VM-400)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type R = Item & { mode: string; status: string; reason: string | null };
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=100`)).items;
+  };
+  const phone = info.project.name === 'phone';
+  const short = (id: string) => id.slice(-8).toLowerCase();
+  const red = () =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--red)';
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+  // The failed controller session without system log steps (seed: 'claude exited 1: API overloaded').
+  const noLog = (await runsOf('shop')).find((r) => r.status === 'failed' && r.reason?.includes('API overloaded'))!;
+  expect(noLog, 'seeded failed run without a log').toBeTruthy();
+  expect((await api<{ items: unknown[] }>(page, `/runs/${noLog.id}/log`)).items).toEqual([]);
+  // A lost run: the seeded failed dev run with a log, answered as lost (no seeded run is lost).
+  const long = 'kvartyrna-bukhhalteriia';
+  const lost = (await runsOf(long)).find((r) => r.mode === 'dev' && r.status === 'failed')!;
+  const lostReason = 'node pi5-master unreachable for 10 min; the session is gone';
+  const asLost = (r: R) => (r.id === lost.id ? { ...r, status: 'lost', reason: lostReason } : r);
+  await page.route(`**/api/v1/runs/${lost.id}`, async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: asLost((await res.json()) as R) });
+  });
+  await page.route('**/api/v1/runs?*', async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: R[] };
+    await route.fulfill({ response: res, json: { ...body, items: body.items.map(asLost) } });
+  });
+  const expand = async (id: string) => {
+    if (phone) {
+      const card = page
+        .locator('li', { hasText: short(id) })
+        .filter({ visible: true })
+        .first();
+      await card.getByText('Why it failed').click();
+      return card;
+    }
+    const row = page.locator('tr', { hasText: short(id) });
+    await row.getByRole('button', { name: 'Why the run failed' }).click();
+    return row.locator('xpath=following-sibling::tr[1]');
+  };
+
+  for (const theme of ['light', 'dark'] as const) {
+    // VM-390: the list shows the reason as the cause and no link to an empty log.
+    await page.goto(`${base()}/projects/shop/runs`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const why = await expand(noLog.id);
+    await expect(why.getByText('claude exited 1: API overloaded')).toBeVisible();
+    await expect(why.getByText('Cause', { exact: true })).toBeVisible();
+    await expect(why.getByText(/No system log/)).toHaveCount(0);
+    await expect(why.getByRole('link', { name: 'Open the run log' })).toHaveCount(0);
+    await check(page, w, info, `runs-failed-no-log-${theme}`);
+    // Its run page opens on Transcript, not on an empty Log; Diagnose is offered.
+    await page.goto(`${base()}/projects/shop/runs/${noLog.id}`);
+    await settle(page);
+    await expect(page.getByRole('radio', { name: 'Transcript' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('button', { name: 'Diagnose with controller' })).toBeVisible();
+    await check(page, w, info, `run-failed-no-log-${theme}`);
+
+    // VM-400: a lost run has a red pill and the same expansion, opens on Log and offers Diagnose.
+    await page.goto(`${base()}/projects/${long}/runs`);
+    await settle(page);
+    const pill = (
+      phone
+        ? page
+            .locator('li', { hasText: short(lost.id) })
+            .filter({ visible: true })
+            .first()
+        : page.locator('tr', { hasText: short(lost.id) })
+    ).getByText('lost', { exact: true });
+    await expect(pill).toHaveCSS('color', await red());
+    const lostWhy = await expand(lost.id);
+    await expect(lostWhy.getByText('Workspace failed')).toBeVisible();
+    await expect(lostWhy.getByRole('link', { name: 'Open the run log' })).toBeVisible();
+    await check(page, w, info, `runs-lost-${theme}`);
+    await page.goto(`${base()}/projects/${long}/runs/${lost.id}`);
+    await settle(page);
+    await expect(page.getByRole('radio', { name: 'Log' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('button', { name: 'Diagnose with controller' })).toBeVisible();
+    await expect(page.getByText(lostReason).first()).toBeVisible();
+    await check(page, w, info, `run-lost-${theme}`);
+  }
+});
+
 test('screen run artifacts: test report, table, screenshot compare (task 377)', async ({ page }, info) => {
   const w = watch(page);
   const music = await api<Item>(page, '/projects/sync-music');

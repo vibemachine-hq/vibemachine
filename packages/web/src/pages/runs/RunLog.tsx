@@ -13,6 +13,7 @@ import { useEventListener } from '../../lib/events.js';
 import { fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note } from '../../ui/kit.js';
 import { shortRun } from './model.js';
+import { Link } from 'react-router';
 import { CodeText } from '../../ui/CodeText.js';
 
 export const runLogKey = (runId: string) => ['runs', runId, 'log'] as const;
@@ -80,10 +81,11 @@ export function appendLogEntry(old: RunLog | undefined, entry: RunLogEntry): Run
 }
 
 /** The run's log, kept live from `run.log` events while the page is open. */
-export function useRunLog(runId: string) {
+export function useRunLog(runId: string, enabled = true) {
   const client = useQueryClient();
   const q = useQuery({
     queryKey: runLogKey(runId),
+    enabled,
     queryFn: async () => (await api.ops.getRunLog({ params: { id: runId }, query: {} })) as RunLog,
   });
   useEventListener((e) => {
@@ -210,15 +212,30 @@ export function errorLines(output: string): string {
   return (errors.length ? errors.slice(0, 6) : lines.slice(-6)).join('\n');
 }
 
-/** Runs list (failed runs): the step the run failed at, the error lines of its output and the hint. */
-export function FailedStep({ runId }: { runId: string }) {
-  const q = useRunLog(runId);
+/**
+ * Runs list (failed and lost runs): the step the run failed at, the error lines of its output and the hint, with a
+ * link to the log. A run without such a step shows its recorded reason instead and no link to an empty log (VM-390).
+ */
+export function FailedStep({ run, href }: { run: Pick<Run, 'id' | 'reason'>; href: string }) {
+  const q = useRunLog(run.id);
   if (q.error) return <span className="text-[12px] text-red">{errorMessage(q.error)}</span>;
   if (!q.data) return <span className="text-[12px] text-tx3">Loading…</span>;
   const failed = [...q.data.items].reverse().find((e) => e.state === 'failed' && e.step !== 'end');
   const end = [...q.data.items].reverse().find((e) => e.step === 'end');
   const shown = failed ?? end;
-  if (!shown) return <span className="text-[12px] text-tx3">No system log for this run.</span>;
+  if (!shown) {
+    return run.reason ? (
+      <span className="text-[12px] break-words">
+        <strong className="font-semibold">Cause</strong>
+        <span className="text-tx2">
+          {' — '}
+          <CodeText text={run.reason} />
+        </span>
+      </span>
+    ) : (
+      <span className="text-[12px] text-tx3">No reason was recorded and the run has no system log.</span>
+    );
+  }
   const tail = shown.output ? errorLines(shown.output) : '';
   return (
     <div className="flex min-w-0 flex-col gap-1 text-[12px]">
@@ -241,6 +258,9 @@ export function FailedStep({ runId }: { runId: string }) {
           <CodeText text={`Fix: ${shown.hint}`} />
         </span>
       ) : null}
+      <Link to={`${href}?tab=log`} className="text-blue hover:underline">
+        Open the run log
+      </Link>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Run, RunLog, RunLogEntry } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { appendLogEntry, errorLines, FailedStep, foldSteps, runLogKey, RunLogView } from './RunLog.js';
 
@@ -41,7 +42,11 @@ const failedLog = (): RunLogEntry[] => [
 function render(node: ReactNode, items: RunLogEntry[]): string {
   const client = new QueryClient();
   client.setQueryData<RunLog>(runLogKey(R), { run_id: R, items });
-  return renderToString(<QueryClientProvider client={client}>{node}</QueryClientProvider>);
+  return renderToString(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>{node}</MemoryRouter>
+    </QueryClientProvider>,
+  );
 }
 
 describe('run system log (VM-55)', () => {
@@ -81,10 +86,22 @@ describe('run system log (VM-55)', () => {
   });
 
   it('the runs list summary names the failed step with its output and hint', () => {
-    const html = render(<FailedStep runId={R} />, failedLog());
+    const html = render(<FailedStep run={{ id: R, reason: 'workspace failed' }} href="/r" />, failedLog());
     expect(html).toContain('Workspace failed');
     expect(html).toContain('remote transport file is not allowed on this node');
     expect(html).toContain('Fix: Check the repo remotes');
+    expect(html).toContain('href="/r?tab=log"');
+  });
+
+  it('without log steps the summary shows the run reason and no link to an empty log (VM-390)', () => {
+    const html = render(<FailedStep run={{ id: R, reason: 'claude exited 1: API overloaded' }} href="/r" />, []);
+    expect(html).toContain('Cause');
+    expect(html).toContain('claude exited 1: API overloaded');
+    expect(html).not.toContain('Open the run log');
+    expect(html).not.toContain('No system log');
+    expect(render(<FailedStep run={{ id: R, reason: null }} href="/r" />, [])).toContain(
+      'No reason was recorded and the run has no system log.',
+    );
   });
 
   it('the summary keeps the error lines of a long output, else its last lines', () => {

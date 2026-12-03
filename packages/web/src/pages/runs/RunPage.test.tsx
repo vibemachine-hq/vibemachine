@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
 import { runGpusText, runKey } from './RunPage.js';
+import { runLogKey } from './RunLog.js';
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';
@@ -63,6 +64,8 @@ function render(path: string) {
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(runKey(R), run);
   c.setQueryData(runKey(ended.id), ended);
+  // No system log steps: the failed run opens on its transcript, not on an empty log (VM-390).
+  c.setQueryData(runLogKey(ended.id), { run_id: ended.id, items: [] });
   c.setQueryData(runsListKey(P, { group: 'all', mode: null }), {
     pages: [{ items: [run, ended], next_cursor: 'c2' }],
     pageParams: [undefined],

@@ -71,6 +71,7 @@ export function statusTone(status: string): Tone {
     case 'failed':
     case 'offline':
     case 'killed':
+    case 'lost': // a run lost with its node is a failure, not a quiet end (VM-400)
     case 'limited': // DESIGN §2: red = urgent, failed, limited, destructive (VM-377)
       return 'red';
     case 'blocked':

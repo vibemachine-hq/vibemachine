@@ -4,13 +4,25 @@
  */
 import type { Run, RunMonitor } from '@vibem/shared';
 
+/**
+ * Failed-like statuses (VM-400): a run that failed or was lost with its node. Both are failures the owner has to
+ * notice — red pill, the "Why it failed" expansion in the runs list, Diagnose on the run page — and both are the
+ * list's Failed filter.
+ */
+const FAILED = ['failed', 'lost'] as const;
+export const FAILED_STATUSES: ReadonlySet<string> = new Set(FAILED);
+
+export function isFailedLike(status: string): boolean {
+  return FAILED_STATUSES.has(status);
+}
+
 /** Status groups of the list's segmented filter; `statuses` is the `filter[status]` any-of value. */
 export const STATUS_GROUPS = [
   { key: 'all', label: 'All', statuses: null },
   // An idle controller/chat session (task 360) is still open: the next message resumes it.
   { key: 'active', label: 'Active', statuses: ['queued', 'starting', 'running', 'idle'] },
   { key: 'succeeded', label: 'Succeeded', statuses: ['succeeded'] },
-  { key: 'failed', label: 'Failed', statuses: ['failed', 'lost'] },
+  { key: 'failed', label: 'Failed', statuses: FAILED },
   { key: 'stopped', label: 'Stopped', statuses: ['stopped', 'yielded', 'limited'] },
 ] as const;
 export type StatusGroup = (typeof STATUS_GROUPS)[number]['key'];

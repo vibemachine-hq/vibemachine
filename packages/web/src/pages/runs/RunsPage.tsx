@@ -31,6 +31,7 @@ import {
   STATUS_GROUPS,
   type RunFilter,
   type StatusGroup,
+  isFailedLike,
 } from './model.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
@@ -215,7 +216,7 @@ function RunRow({ run, href, names, retry }: { run: Run; href: string; names: Ru
             <RunPlacePills run={run} />
             <OomRetryPills run={run} retry={retry} />
             <RunWaiting run={run} />
-            {run.status === 'failed' ? (
+            {isFailedLike(run.status) ? (
               <button
                 type="button"
                 data-row-stop=""
@@ -252,10 +253,7 @@ function RunRow({ run, href, names, retry }: { run: Run; href: string; names: Ru
         <tr className="border-b border-bd bg-s1">
           <td colSpan={9} className="px-4 py-2.5">
             <div className="flex max-w-[900px] flex-col gap-1.5">
-              <FailedStep runId={run.id} />
-              <Link to={`${href}?tab=log`} className="text-[12px] text-blue hover:underline">
-                Open the run log
-              </Link>
+              <FailedStep run={run} href={href} />
             </div>
           </td>
         </tr>
@@ -304,14 +302,11 @@ function RunCard({ run, href, names, retry }: { run: Run; href: string; names: R
           {run.commits.length ? <span>{`${run.commits.length} commits`}</span> : null}
         </span>
       </Link>
-      {run.status === 'failed' ? (
+      {isFailedLike(run.status) ? (
         <details className="mt-1 px-1">
           <summary className="cursor-pointer py-1.5 text-[12px] text-tx2 select-none">Why it failed</summary>
           <div className="flex flex-col gap-1.5 pb-1">
-            <FailedStep runId={run.id} />
-            <Link to={`${href}?tab=log`} className="text-[12px] text-blue hover:underline">
-              Open the run log
-            </Link>
+            <FailedStep run={run} href={href} />
           </div>
         </details>
       ) : null}
