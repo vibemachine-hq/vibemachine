@@ -484,6 +484,78 @@ test('controller chat: a resume the provider could not find shows the continuati
   await check(page, w, info, 'chat-resume-lost');
 });
 
+test('controller chat at its usage limit: a notice and a queued status line, not a failed answer (VM-645)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const global = await api<Item>(page, '/controller');
+  const at = (s: number) => new Date(Date.now() - 120_000 + s * 1000).toISOString();
+  const resetAt = new Date(Date.now() + 35 * 60_000).toISOString();
+  const limitText = "You've hit your session limit · resets 5pm (UTC)";
+  const entries = [
+    { seq: 1, at: at(0), events: [{ kind: 'session', sessionId: 'ab830ce3-7e86-4471-be18-43d09b9670d5' }] },
+    { seq: 2, at: at(1), events: [{ kind: 'text', text: 'Merged VM-12 into main.' }] },
+    { seq: 3, at: at(2), events: [{ kind: 'result', ok: true }] },
+    {
+      seq: 4,
+      at: at(60),
+      events: [{ kind: 'limit', message: 'usage limit reached (five_hour)', reason: 'usage', resetAt }],
+    },
+    { seq: 5, at: at(61), events: [{ kind: 'limit', message: limitText, reason: 'usage' }] },
+    {
+      seq: 6,
+      at: at(62),
+      events: [
+        { kind: 'limit', message: limitText },
+        { kind: 'result', ok: false, summary: limitText },
+      ],
+    },
+  ];
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    await r.fulfill({
+      json: {
+        run_id: global.id,
+        format: 'normalized',
+        items: entries.filter((e) => e.seq > after),
+        last_seq: 6,
+        next_after_seq: null,
+      },
+    });
+  });
+  const held = (id: string, actor: string, text: string, redelivery: boolean) => ({
+    id,
+    project_id: 'P',
+    text,
+    actor,
+    inbox_item_id: null,
+    reason: 'usage limit reached (five_hour)',
+    limited_until: resetAt,
+    redelivery,
+    created_at: at(60),
+  });
+  await page.route('**/api/v1/controller/pending', (r) =>
+    r.fulfill({
+      json: {
+        limited_until: resetAt,
+        items: [
+          held('M1', 'run:01M8Y8MZVNGKVC9S5S2TPE12M7', 'Merge the lost run branch', true),
+          held('M2', 'owner', 'Перенеси VM-564 на перевірку, будь ласка', false),
+        ],
+      },
+    }),
+  );
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(transcript.getByText('Usage limit reached', { exact: true })).toHaveCount(1);
+  await expect(transcript.getByText('turn failed')).toHaveCount(0);
+  await expect(
+    page.getByRole('status').filter({ hasText: /Limited until \d\d:\d\d · 2 messages queued/ }),
+  ).toBeVisible();
+  await check(page, w, info, 'chat-usage-limit');
+});
+
 test('tool call groups: collapsed rows with counts, failed group open, expand all remembered (VM-51)', async ({
   page,
 }, info) => {
