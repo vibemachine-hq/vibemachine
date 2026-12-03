@@ -1496,6 +1496,9 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
   await expect(ws).toBeVisible();
   await expect(ws.getByText("fatal: transport 'file' not allowed")).toBeVisible();
   await expect(ws.getByText(/Check the repo remotes/)).toBeVisible();
+  // Commands in the hint are mono code, never raw backticks (VM-369).
+  await expect(ws.locator('code', { hasText: 'vibem repo ls' })).toBeVisible();
+  expect(await ws.innerText()).not.toContain('`');
   await expect(page.getByText(/Імпорт показників лічильників/)).toBeVisible();
   await check(page, w, info, 'run-log-failed');
   // Download as text.
@@ -1530,6 +1533,9 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
   }
   await expect(page.getByText('Workspace failed').first()).toBeVisible();
   await expect(page.getByRole('link', { name: 'Open the run log' }).first()).toBeVisible();
+  const why = page.getByText('Workspace failed').first().locator('xpath=../..');
+  await expect(why.locator('code', { hasText: 'vibem repo ls' })).toBeVisible();
+  expect(await why.innerText()).not.toContain('`');
   await check(page, w, info, 'runs-failed-expander');
 });
 
@@ -6555,6 +6561,9 @@ test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin 
   await check(page, w, info, 'settings-diagnostics-empty');
   await page.getByRole('button', { name: 'Run now' }).click();
   await expect(page.getByText('2 failing · 2 warnings · 2 ok')).toBeVisible();
+  // Commands in fixes are mono code, never raw backticks (VM-369).
+  await expect(page.locator('code', { hasText: 'docker logs vibem-node' })).toBeVisible();
+  expect(await page.locator('main li').allInnerTexts()).not.toContainEqual(expect.stringContaining('`'));
   await expect(page.getByRole('link', { name: `Node ${node.name}` })).toBeVisible();
   await check(page, w, info, 'settings-diagnostics-report');
   // Diagnose with controller (task VM-30): on failing checks only; a refusal shows inline, success opens the chat.

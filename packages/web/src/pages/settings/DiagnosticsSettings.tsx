@@ -12,6 +12,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { DiagnoseButton } from './DiagnoseButton.js';
+import { CodeText } from '../../ui/CodeText.js';
 
 export const DOCTOR_KEY = ['doctor'] as const;
 
@@ -79,11 +80,13 @@ export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="font-[600] [overflow-wrap:anywhere]">{c.title}</p>
-            <p className="text-tx2 [overflow-wrap:anywhere]">{c.detail}</p>
+            <p className="text-tx2 [overflow-wrap:anywhere]">
+              <CodeText text={c.detail} />
+            </p>
             {c.status !== 'ok' && c.fix ? (
               <p className="mt-1 text-tx [overflow-wrap:anywhere]">
                 <span className="text-tx3">Fix: </span>
-                {c.fix}
+                <CodeText text={c.fix} />
               </p>
             ) : null}
             {c.status === 'fail' ? (

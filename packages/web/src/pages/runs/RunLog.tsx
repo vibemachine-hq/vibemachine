@@ -13,6 +13,7 @@ import { useEventListener } from '../../lib/events.js';
 import { fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note } from '../../ui/kit.js';
 import { shortRun } from './model.js';
+import { CodeText } from '../../ui/CodeText.js';
 
 export const runLogKey = (runId: string) => ['runs', runId, 'log'] as const;
 
@@ -173,7 +174,7 @@ function LogRowView({ row }: { row: LogRow }) {
           </span>
         </span>
         <span className="min-w-0 flex-1 text-[12px] break-words text-tx2 max-md:order-last max-md:basis-full">
-          {e.detail}
+          {e.detail ? <CodeText text={e.detail} /> : null}
         </span>
         <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">
           {e.duration_ms !== null ? formatDuration(e.duration_ms) : row.running ? '…' : ''}
@@ -195,7 +196,7 @@ function LogRowView({ row }: { row: LogRow }) {
           style={{ background: 'color-mix(in srgb, var(--yellow) 14%, transparent)' }}
         >
           <strong className="font-semibold">Fix: </strong>
-          {e.hint}
+          <CodeText text={e.hint} />
         </p>
       ) : null}
     </li>
@@ -223,14 +224,23 @@ export function FailedStep({ runId }: { runId: string }) {
     <div className="flex min-w-0 flex-col gap-1 text-[12px]">
       <span className="break-words">
         <strong className="font-semibold">{`${STEP_LABELS[shown.step]} ${shown.state === 'failed' ? 'failed' : shown.state}`}</strong>
-        {shown.detail ? <span className="text-tx2">{` — ${shown.detail}`}</span> : null}
+        {shown.detail ? (
+          <span className="text-tx2">
+            {' — '}
+            <CodeText text={shown.detail} />
+          </span>
+        ) : null}
       </span>
       {tail ? (
         <pre className="max-h-32 overflow-auto rounded-md bg-s2 p-2 font-mono text-[11px] break-words whitespace-pre-wrap text-tx">
           {tail}
         </pre>
       ) : null}
-      {shown.hint ? <span className="break-words text-tx2">{`Fix: ${shown.hint}`}</span> : null}
+      {shown.hint ? (
+        <span className="break-words text-tx2">
+          <CodeText text={`Fix: ${shown.hint}`} />
+        </span>
+      ) : null}
     </div>
   );
 }
