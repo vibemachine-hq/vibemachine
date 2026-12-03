@@ -13,6 +13,7 @@ import { api, ApiError, errorMessage } from '../lib/api.js';
 import { copyText } from '../ui/clipboard.js';
 import { fullTime } from '../ui/format.js';
 import { countdown } from './AccountLogins.js';
+import { NoReadyNode, useHasReadyNode } from './NoReadyNode.js';
 import { Button } from './controls.js';
 
 /** Where the token goes: a new Claude subscription account or an existing Claude account (id or name). */
@@ -40,7 +41,7 @@ export function loginProblem(err: unknown, phase: 'start' | 'finish'): LoginProb
     return {
       message:
         'No connected node can run the login (it needs an up-to-date node). Use "Paste a setup token" instead: run ' +
-        '`claude setup-token` on any machine with Claude Code.',
+        'claude setup-token on any machine with Claude Code.',
       fallback: true,
       restart: true,
     };
@@ -73,6 +74,7 @@ export function SetupTokenLogin({
   onFallback?: () => void;
 }) {
   const qc = useQueryClient();
+  const hasNode = useHasReadyNode();
   const [code, setCode] = useState('');
   const [now, setNow] = useState(() => Date.now());
   // The login still waiting on the node: cancelled when the step goes away (dialog closed, Back) or restarts.
@@ -134,9 +136,23 @@ export function SetupTokenLogin({
 
   return (
     <div className="flex min-w-0 flex-col gap-3 text-[13px] text-tx2">
+      {/* No ready node (VM-401): the login cannot start; say so and point to the paths that need none. */}
+      {hasNode === false && !prompt ? (
+        <div className="flex flex-col gap-2">
+          <NoReadyNode>
+            No node is ready: a node runs the login. Without one, paste a setup token (run claude setup-token on any
+            machine with Claude Code) or add an API key account.
+          </NoReadyNode>
+          {onFallback ? (
+            <div>
+              <Button onClick={onFallback}>Paste a setup token</Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
       {!prompt && !start.isPending && !start.error ? (
         <div>
-          <Button kind="primary" onClick={() => start.mutate()}>
+          <Button kind="primary" disabled={hasNode === false} onClick={() => start.mutate()}>
             Start
           </Button>
         </div>

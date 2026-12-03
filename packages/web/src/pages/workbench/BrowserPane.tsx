@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Mous
 import { api, errorMessage } from '../../lib/api.js';
 import { EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { NoReadyNode, useHasReadyNode } from '../NoReadyNode.js';
 import { liveRunsQuery } from '../chats/ChatsPage.js';
 import {
   buttonName,
@@ -47,6 +48,7 @@ export function BrowserPane({ project }: { project: Project }) {
   const list = sessions.data ?? [];
   const [chosen, setChosen] = useState<string | null>(null);
   const session = list.find((s) => s.id === chosen) ?? list[0] ?? null;
+  const hasNode = useHasReadyNode();
   const open = useMutation({
     mutationFn: () => api.ops.openBrowser({ params: { id: project.id }, body: {} }) as Promise<BrowserSession>,
     onSuccess: (s) => setChosen(s.id),
@@ -95,11 +97,16 @@ export function BrowserPane({ project }: { project: Project }) {
             Close browser
           </Button>
         ) : null}
-        <Button kind={session ? 'secondary' : 'primary'} disabled={open.isPending} onClick={() => open.mutate()}>
+        <Button
+          kind={session ? 'secondary' : 'primary'}
+          disabled={open.isPending || hasNode === false}
+          onClick={() => open.mutate()}
+        >
           <Plus size={14} aria-hidden="true" />
           {open.isPending ? 'Starting…' : session ? 'Another browser' : 'Open browser'}
         </Button>
       </div>
+      {hasNode === false ? <NoReadyNode>No node is ready: browser sessions run on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       {close.error ? <Note tone="red">{errorMessage(close.error)}</Note> : null}
       {sessions.error ? (

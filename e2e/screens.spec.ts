@@ -2036,6 +2036,71 @@ test('opening a live run or a long chat keeps its header in view; the transcript
   }
 });
 
+test('node actions say "no ready node" up front and stay disabled without one (VM-401)', async ({ page }, info) => {
+  const w = watch(page);
+  let mode: 'none' | 'offline' | 'ready' = 'none';
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    const items =
+      mode === 'none' ? [] : body.items.map((n) => ({ ...n, status: mode === 'ready' ? 'ready' : 'offline' }));
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  const noNode = page.getByTestId('no-ready-node').filter({ visible: true });
+  for (const theme of ['light', 'dark'] as const) {
+    for (const m of ['none', 'offline', 'ready'] as const) {
+      mode = m;
+      const off = m !== 'ready';
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+
+      await page.goto(`${base()}/projects/shop/workbench/terminal`);
+      await settle(page);
+      const openTerminal = page.getByRole('button', { name: 'Open terminal' });
+      await expect(openTerminal).toBeVisible();
+      if (off) {
+        await expect(openTerminal).toBeDisabled();
+        await expect(noNode).toContainText('No node is ready');
+        await expect(page.getByLabel('Terminal target').locator('option', { hasText: /^Run / })).toHaveCount(0);
+      } else {
+        await expect(openTerminal).toBeEnabled();
+        await expect(noNode).toHaveCount(0);
+      }
+      await check(page, w, info, `vm401-terminal-${m}-${theme}`);
+
+      await page.goto(`${base()}/projects/shop/workbench/browser`);
+      await settle(page);
+      const openBrowser = page.getByRole('button', { name: /^(Open browser|Another browser)$/ });
+      if (off) {
+        await expect(openBrowser).toBeDisabled();
+        await expect(noNode).toContainText('browser sessions run on a node');
+      } else {
+        await expect(openBrowser).toBeEnabled();
+        await expect(noNode).toHaveCount(0);
+      }
+      await check(page, w, info, `vm401-browser-${m}-${theme}`);
+
+      await page.goto(`${base()}/accounts`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Account', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('listitem').filter({ hasText: 'Log in here' }).click();
+      const start = dialog.getByRole('button', { name: 'Start', exact: true });
+      if (off) {
+        await expect(start).toBeDisabled();
+        await expect(dialog.getByTestId('no-ready-node')).toContainText('paste a setup token');
+      } else {
+        await expect(start).toBeEnabled();
+        await expect(dialog.getByTestId('no-ready-node')).toHaveCount(0);
+      }
+      const text = await dialog.innerText();
+      expect(text).not.toContain('`');
+      expect(text).not.toMatch(/protocol \d+/);
+      await check(page, w, info, `vm401-claude-login-${m}-${theme}`);
+    }
+  }
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
@@ -2193,7 +2258,13 @@ test('screen accounts: Add account wizard — Claude "Log in here" through a nod
     'x'.repeat(43) +
     '&state=' +
     'y'.repeat(43);
-  // The node side (claude setup-token in a container) is mocked: the seeded master has no live node.
+  // The node side (claude setup-token in a container) is mocked: the seeded master has no live node. Its node is
+  // reported ready, so Start is offered (VM-401 disables it without a ready node).
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) } });
+  });
   let finished: unknown;
   let cancelled = 0;
   await page.route('**/api/v1/accounts/setup-token', (r) =>
