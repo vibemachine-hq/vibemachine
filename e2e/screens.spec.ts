@@ -2067,6 +2067,33 @@ test("nodes: a run's test machine node carries a test machine pill in the list a
   expect(w.problems).toEqual([]);
 });
 
+test('settings tools: the filter chips never run under the header buttons (VM-356)', async ({ page }, info) => {
+  const w = watch(page);
+  const widths = info.project.name === 'phone' ? [390] : [1280, 1440, 900];
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${base()}/settings?section=tools`);
+    await settle(page);
+    const chips = page.getByRole('group', { name: 'Tool filters' }).getByRole('button');
+    await expect(chips.last()).toBeVisible();
+    const buttons = [
+      page.getByRole('button', { name: 'Check for updates' }),
+      page.getByRole('button', { name: 'Custom (nix)' }),
+    ];
+    const boxes = await Promise.all(buttons.map((b) => b.boundingBox()));
+    for (const chip of await chips.all()) {
+      const c = (await chip.boundingBox())!;
+      for (const b of boxes) {
+        const overlap =
+          c.x < b!.x + b!.width && b!.x < c.x + c.width && c.y < b!.y + b!.height && b!.y < c.y + c.height;
+        expect(overlap, `${width} px: chip "${await chip.textContent()}" under a header button`).toBe(false);
+      }
+    }
+    await check(page, w, info, `settings-tools-chips-${width}`);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 /** Every time input on the global and project General settings shows its whole value (VM-355). */
 async function timeInputsFit(page: Page, info: TestInfo, suffix: string): Promise<void> {
   const w = watch(page);
