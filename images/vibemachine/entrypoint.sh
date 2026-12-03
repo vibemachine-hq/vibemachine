@@ -31,15 +31,24 @@ vibem_heap_mb() {
   [ "$headroom" -ge 96 ] || headroom=96
   heap=$((mb - headroom))
   [ "$heap" -ge 64 ] || heap=64
-  echo "$heap"
+  # The container size the heap was sized for (task VM-686): the agent reports it, so a container resized later
+  # without a restart (`docker update --memory`) shows up as a heap limit that no longer matches.
+  echo "$heap $mb"
 }
 case " ${NODE_OPTIONS:-} " in
   *--max-old-space-size* | *--max_old_space_size*) ;;
   *)
-    heap="$(vibem_heap_mb)"
+    sized="$(vibem_heap_mb)"
+    heap="${sized%% *}"
     if [ -n "$heap" ]; then
       NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap"
       export NODE_OPTIONS
+      case "$sized" in
+        *" "*)
+          VIBEM_HEAP_SIZED_FOR_MB="${sized#* }"
+          export VIBEM_HEAP_SIZED_FOR_MB
+          ;;
+      esac
     fi
     ;;
 esac

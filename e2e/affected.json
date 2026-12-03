@@ -6,7 +6,8 @@
     "e2e/inline-secrets.spec.ts",
     "e2e/switchers.spec.ts",
     "e2e/pwa.spec.ts",
-    "e2e/fixtures.spec.ts"
+    "e2e/fixtures.spec.ts",
+    "e2e/inbox-gone-project.spec.ts"
   ],
   "rules": [
     {

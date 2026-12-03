@@ -96,6 +96,7 @@ export const NODE_PROBLEM_CODES = [
   'disk_low',
   'too_hot',
   'agent_memory_high',
+  'agent_heap_mismatch',
   'node_image_outdated',
 ] as const;
 
@@ -314,6 +315,8 @@ export const NodeHeartbeat = named(
         limit_mb: z.number().nullable(),
         heap_used_mb: z.number().optional(),
         heap_limit_mb: z.number().optional(),
+        // The container size (MB) the entrypoint sized the heap for (task VM-686); absent when the heap was set by hand.
+        heap_sized_for_mb: z.number().optional(),
         // The agent shares the master's process and container (VIBEM_ROLE=master+node, task VM-600).
         with_master: z.boolean().optional(),
       })

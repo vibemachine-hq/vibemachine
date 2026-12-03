@@ -24,6 +24,8 @@ import {
   type Project,
   type Repo,
   type Task,
+  PUSH_FILE_LIMIT_BYTES,
+  PUSH_REFUSED,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -382,10 +384,52 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /** Push on demand on the run's node (task VM-154); per-repo results. */
-  push(run: Run): Promise<RunPushRepoResult[]> {
+  async push(run: Run): Promise<RunPushRepoResult[]> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!this.opts.nodes.runPush) throw new HttpError(503, 'unavailable', 'this master cannot push runs on demand');
-    return this.opts.nodes.runPush(run.node_id, run.id);
+    const results = await this.opts.nodes.runPush(run.node_id, run.id);
+    this.pushRefused(
+      run,
+      run.node_id,
+      results.flatMap((r) => (r.error ? [`${r.repo}: ${r.error}`] : [])),
+    );
+    return results;
+  }
+
+  /**
+   * The node refused to push a run branch whose new commits add a huge file or a core dump (task VM-675): one inbox
+   * item per run for the owner, and a note on the handoff of each of the run's tasks naming the file and the commit.
+   * The branch stays on the node; nothing of that repo is merged.
+   */
+  private pushRefused(run: Run, nodeId: string, errors: readonly string[]): void {
+    const refused = errors.filter((e) => e.includes(PUSH_REFUSED));
+    const inbox = this.opts.repos.inbox;
+    if (refused.length === 0 || !inbox) return;
+    const node = this.opts.repos.nodes?.get(nodeId)?.name ?? nodeId;
+    const lines = refused.map((e) => `- ${e.slice(0, 1500)}`).join('\n');
+    const { item, created } = new HealthItems({ repos: { inbox }, events: this.opts.events }).raise({
+      key: `push-refused:${run.id}`,
+      project_id: run.project_id,
+      run_id: run.id,
+      node_id: nodeId,
+      urgency: 'normal',
+      oneShot: true,
+      title: `Push of ${runLabel(run)} refused: it adds a huge file or a core dump`,
+      context:
+        `The node ${node} did not push the run's branch because its new commits add files that must never reach the ` +
+        `remote (over ${Math.round(PUSH_FILE_LIMIT_BYTES / 1024 / 1024)} MB, or named like a core dump):\n\n${lines}\n\n` +
+        `Nothing of that repo was merged. The branch stays on the node for a fix run: remove the file from the run's ` +
+        `commits and push again (\`vibem run push\`), or start a run on the task to redo the work without it.`,
+    });
+    if (!created) return;
+    if (run.task_ids.length) inbox.update(item.id, { task_ids: [...run.task_ids] });
+    const note = `Push refused by the node (VM-675):\n${lines}`;
+    for (const id of run.task_ids) {
+      const task = this.opts.repos.tasks.get(id);
+      if (!task) continue;
+      const handoff = task.handoff ? `${task.handoff}\n\n${note}` : note;
+      this.opts.repos.tasks.update(id, { handoff: handoff.slice(0, 20_000) });
+    }
   }
 
   /** `run.status` from the run's node. Reports for foreign or ended runs are ignored. */
@@ -503,6 +547,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     const why = msg.git_errors?.length ? `${reason || msg.outcome}; git: ${msg.git_errors.join('; ')}` : reason;
+    this.pushRefused(run, nodeId, msg.git_errors ?? []);
     if (run.lane_id && msg.changed_paths) this.laneWarning(run, msg.changed_paths);
     this.opts.tokens.revokeRunTokens(run.id);
     this.endGit(run.id);

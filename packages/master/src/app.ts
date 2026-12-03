@@ -2541,7 +2541,9 @@ export async function buildApp({
             ? {
                 discussWith: async (item: InboxItem, message: string, actor: string) => {
                   const project = item.project_id ? db.repos.projects.get(item.project_id) : undefined;
-                  if (!project) return { run_id: (await globalController.say(message, actor)).id };
+                  // A project in the trash has no controller (task VM-677): the global controller discusses it.
+                  if (!project || project.status === 'deleted')
+                    return { run_id: (await globalController.say(message, actor)).id };
                   // Held for the controller's usage limit (task VM-645): the item gets the note, no session yet.
                   const sent = await runService.controllerSend(project as Project, message, actor, [], {
                     item_id: item.id,
@@ -2557,6 +2559,24 @@ export async function buildApp({
             : {}),
         });
         inboxService = inbox;
+        // Archiving or trashing a project closes its open items (task VM-677).
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            // Project events reach live listeners as `activity` envelopes carrying the stored row.
+            const type = event.type === 'activity' ? (event.data as { type?: string } | null)?.type : event.type;
+            if ((type !== 'project.deleted' && type !== 'project.archived') || !event.project_id) return;
+            const project = db.repos.projects.get(event.project_id);
+            try {
+              inbox.closeForProject(
+                { id: event.project_id, name: project?.name ?? event.project_id },
+                type === 'project.deleted' ? 'deleted' : 'archived',
+              );
+            } catch (err) {
+              app.log.error({ err }, 'closing the inbox items of a removed project failed');
+            }
+          });
+          app.addHook('onClose', async () => void off());
+        }
         // Notes of the controller queue (task VM-645) on the items of held messages.
         runService?.setItemNotes((itemId, text) => {
           const current = db.repos.inbox.get(itemId);
