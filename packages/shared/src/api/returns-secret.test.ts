@@ -16,6 +16,7 @@ const SECRET_NAMES = new Set([
   'importMcp .secrets[].secret',
   'cordonNode .env[].secret',
   'uncordonNode .env[].secret',
+  'drainNode .env[].secret',
   'addNodeMount .env[].secret',
   'createAccount .secret',
   'refreshAccountLimits .account.secret',

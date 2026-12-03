@@ -670,6 +670,11 @@ cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_pl
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
+*Drain (task VM-5):* `POST /nodes/:id/drain` (`vibem node drain [--wait <s>]`, the node page's Drain… button; owner and
+global controller) stops new runs and lets the active (queued/starting/running) ones finish: `draining` while any is
+left, then `cordoned` with `cordon_reason: drain` (at once on an empty node; else on the next drain call or the 10 s
+sweep), so the node stays empty until uncordoned. Uncordon ends a drain in progress. An offline node holds the drain
+like an owner's cordon (VM-557), and a draining node that goes offline keeps it: either comes back `cordoned` (drain).
 *Offline nodes (task VM-557):* cordoning an `unreachable` node keeps it `unreachable` with `cordon_reason: owner` (the
 cordon is held), so its "Node is offline" item stays open and no "recovered" is logged; when it is back (hello or
 heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;

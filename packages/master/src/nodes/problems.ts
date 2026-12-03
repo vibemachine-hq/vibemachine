@@ -147,7 +147,10 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
           code: 'cordoned',
           severity: 'warning',
           title: n.cordon_reason === 'drain' ? 'Cordoned after a drain' : 'Cordoned',
-          message: 'It takes no new runs until it is uncordoned; active runs go on.',
+          message:
+            n.cordon_reason === 'drain'
+              ? 'Its runs ended; it takes no new runs until it is uncordoned.'
+              : 'It takes no new runs until it is uncordoned; active runs go on.',
           since,
           fix: UNCORDON,
         });
@@ -157,7 +160,7 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       code: 'draining',
       severity: 'warning',
       title: 'Draining',
-      message: 'It takes no new runs; active runs finish first.',
+      message: 'It takes no new runs; it is cordoned once its active runs have ended.',
       since,
       fix: UNCORDON,
     });

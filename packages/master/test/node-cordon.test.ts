@@ -83,6 +83,7 @@ describe('POST /nodes/:id/cordon|uncordon (task VM-450)', () => {
     const pctl = tokens.create({ scope: `controller:${project.id}` }).secret;
     expect((await post('/nodes/pi/cordon', pctl)).status).toBe(403);
     expect((await post('/nodes/pi/uncordon', pctl)).status).toBe(403);
+    expect((await post('/nodes/pi/drain', pctl)).status).toBe(403);
     const run = db.repos.runs.create({
       project_id: project.id,
       mode: 'dev',
@@ -93,6 +94,30 @@ describe('POST /nodes/:id/cordon|uncordon (task VM-450)', () => {
     });
     const runToken = tokens.create({ scope: `run:${run.id}` }).secret;
     expect((await post('/nodes/pi/cordon', runToken)).status).toBe(403);
+    expect((await post('/nodes/pi/drain', runToken)).status).toBe(403);
     expect(db.repos.nodes.getByName('pi')!.status).toBe('ready');
+  });
+
+  it('POST /nodes/:id/drain (task VM-5): draining with active runs (counted in runs_resources), drained without', async () => {
+    const node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    const run = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'haiku',
+      effort: 'low',
+      status: 'running',
+      node_id: node.id,
+    });
+    const ctl = tokens.create({ scope: 'controller:global' }).secret;
+    const d = await post('/nodes/pi/drain', ctl);
+    expect(d.status, JSON.stringify(d.body)).toBe(200);
+    expect(d.body).toMatchObject({ status: 'draining', cordon_reason: null, runs_resources: { active_runs: 1 } });
+    expect(d.body.problems!.map((p) => p.code)).toContain('draining');
+    db.repos.runs.update(run.id, { status: 'succeeded' });
+    const again = await post(`/nodes/${node.id}/drain`);
+    expect(again.body).toMatchObject({ status: 'cordoned', cordon_reason: 'drain' });
+    expect((await post('/nodes/nope/drain')).status).toBe(404);
   });
 });
