@@ -733,7 +733,10 @@ present, GPU/KVM devices it had connected before — and reports: audit event `n
 result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure; one open per node — a later attempt
 resolves the earlier one, VM-532), the node back to ready. The node pulls with the login in `X-Registry-Auth` as
 padded URL-safe base64: the daemon decodes it with Go's padded decoder and pulls anonymously when it cannot (the
-built-in registry then answers "no basic auth credentials", VM-532). A node of a
+built-in registry then answers "no basic auth credentials", VM-532). Nodes from before that fix encode it unpadded; the
+master therefore hands out built-in registry logins whose header JSON is a multiple of 3 bytes long (the ignored login
+name is `vibem`, `vibem-` or `vibem--`), so the old node's header has no padding to lose and the update that installs
+the fix pulls logged in too. A node of a
 protocol without the offer (before VM-448) is updated by hand once. *Old container (VM-465):* the update asks the
 helper to keep the old container (`keep_old`: stopped, renamed `<name>-old`) instead of removing it; after a passed
 smoke the job sends `node.update_finish {ok: true}` and the node removes it; after a failed smoke `{ok: false}`: the

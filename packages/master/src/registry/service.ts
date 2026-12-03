@@ -65,6 +65,19 @@ export const BUILTIN_USERNAME = 'vibem';
 /** `RegistryTarget.secret` of the built-in registry: no vault secret, the master mints a token per use. */
 const BUILTIN_SECRET = '';
 
+/**
+ * The login name that goes with a built-in registry token sent to nodes (task VM-532): `vibem` with zero to two `-`
+ * so that the node's `X-Registry-Auth` JSON (`{username, password, serveraddress}`) is a multiple of 3 bytes long.
+ * Nodes before the VM-532 fix encode that header as unpadded base64url, which dockerd's padded decoder rejects in two
+ * of three lengths — the pull then goes out anonymously ("no basic auth credentials"). Base64 of a multiple of 3
+ * bytes has no padding, so the N-1 node's header decodes too (a node update runs in the old node). The registry
+ * ignores the username.
+ */
+export function builtinUsername(registry: string, password: string): string {
+  const base = JSON.stringify({ username: BUILTIN_USERNAME, password, serveraddress: registry }).length;
+  return BUILTIN_USERNAME + '-'.repeat((3 - (base % 3)) % 3);
+}
+
 /** The node image of one architecture in the registry (task VM-268): `<registry>/<ns>/vibemachine:<version>-<arch>`. */
 export function nodeImageRef(registry: string, namespace: string, version: string, arch: string): string {
   return `${registry}/${namespace}/vibemachine:${version}-${arch}`;
@@ -284,11 +297,12 @@ export class RegistryService {
       const fromRequest = requestHost && /^[A-Za-z0-9.:[\]-]{1,255}$/.test(requestHost) && !requestHost.includes('..');
       const registry = !r.url && fromRequest ? requestHost : where.registry;
       const target = { ...where, registry, secret: BUILTIN_SECRET };
+      const password = this.password(target, { sub: 'join', repos, ttlMs: 3_600_000, pullOnly: true });
       return {
         image: nodeImageRef(registry, where.namespace, version, arch),
         registry,
-        username: BUILTIN_USERNAME,
-        password: this.password(target, { sub: 'join', repos, ttlMs: 3_600_000, pullOnly: true }),
+        username: builtinUsername(registry, password),
+        password,
         scheme: 'https',
         ca: true,
       };
@@ -314,17 +328,19 @@ export class RegistryService {
     try {
       const target = this.target(project);
       if (!vault && target.kind !== 'builtin') return { access: null, reason: 'credentials_missing' };
+      const password = this.password(target, {
+        sub: `project:${project.slug}`,
+        repos: [`${project.slug}-*`, 'vibemachine-run'],
+        ttlMs: 24 * 3_600_000,
+      });
       return {
         access: {
           registry: target.registry,
           prefix: registryImagePrefix(target.registry, target.namespace, project.slug),
           base_image: registryBaseImage(target.registry, target.namespace, VERSION),
-          username: target.username,
-          password: this.password(target, {
-            sub: `project:${project.slug}`,
-            repos: [`${project.slug}-*`, 'vibemachine-run'],
-            ttlMs: 24 * 3_600_000,
-          }),
+          // Built-in: a header-safe login name for nodes before the VM-532 fix (their run-image pulls and deploy pushes).
+          username: target.kind === 'builtin' ? builtinUsername(target.registry, password) : target.username,
+          password,
         },
         reason: null,
       };

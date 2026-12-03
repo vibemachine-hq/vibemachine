@@ -372,7 +372,7 @@ describe('built-in registry kind (task VM-292)', () => {
     expect(pull).toMatchObject({
       image: 'master.example.com:3100/vibemachine/vibemachine:1.2.3-amd64',
       registry: 'master.example.com:3100',
-      username: 'vibem',
+      username: expect.stringMatching(/^vibem-{0,2}$/),
       scheme: 'https',
       ca: true,
     });
@@ -389,11 +389,44 @@ describe('built-in registry kind (task VM-292)', () => {
     expect(access).toMatchObject({
       registry: '10.0.1.5:3100',
       prefix: '10.0.1.5:3100/vibemachine/shop-',
-      username: 'vibem',
+      username: expect.stringMatching(/^vibem-{0,2}$/),
     });
     const claims = tokens.verify(access!.password)!;
     expect(claims.repos).toEqual(['vibemachine/shop-*', 'vibemachine/vibemachine-run']);
     expect(claims.actions).toEqual(['pull', 'push']);
+  });
+
+  it('logins reach dockerd intact from a node before the VM-532 fix (unpadded base64url header)', () => {
+    // The N-1 node (it runs the update that installs the fix) builds X-Registry-Auth exactly like this:
+    const oldNodeHeader = (r: { registry: string; username: string | null; password: string | null }) =>
+      Buffer.from(JSON.stringify({ username: r.username, password: r.password, serveraddress: r.registry })).toString(
+        'base64url',
+      );
+    // dockerd: Go's padded base64.URLEncoding; an undecodable header means an anonymous pull.
+    const daemonLogin = (header: string) => {
+      if (header.length % 4 !== 0 || !/^[A-Za-z0-9_-]*={0,2}$/.test(header)) return null;
+      return JSON.parse(Buffer.from(header, 'base64url').toString()) as Record<string, string>;
+    };
+    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const remainders = new Set<number>();
+    for (const host of ['10.0.1.5:3200', '10.0.1.50:3200', '10.0.1.150:3200', 'vm.example.com:443', 'a:1']) {
+      const svc = service(host);
+      const logins = [
+        svc.nodeImagePull('amd64', '0.4.0-3c1a7385', undefined, ['vibemachine', 'vibemachine-run'])!,
+        svc.nodeImagePull('arm64', '1.2.3', host)!,
+        svc.imageAccess(project).access!,
+      ];
+      for (const login of logins) {
+        remainders.add(
+          JSON.stringify({ username: 'vibem', password: login.password, serveraddress: login.registry }).length % 3,
+        );
+        const got = daemonLogin(oldNodeHeader(login));
+        expect(got).toEqual({ username: login.username, password: login.password, serveraddress: login.registry });
+        expect(tokens.verify(got!.password!)).not.toBeNull();
+      }
+    }
+    // The hosts cover every length the plain name would have had.
+    expect([...remainders].sort()).toEqual([0, 1, 2]);
   });
 
   it('the test sends a token scoped to the test image', async () => {

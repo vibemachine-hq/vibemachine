@@ -2459,3 +2459,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   path. Without systemd the restart and rollback cannot be checked, so self-update refuses unless `--no-restart`.
   The plain-container test drives units through a test-only `systemctl` stand-in because the run's Docker cannot boot
   systemd; real systemd is checked on a systemd machine.
+- **2026-12-03 — The master makes built-in registry logins survive the N-1 node's header encoding (task VM-532).**
+  The padded `X-Registry-Auth` fix lives in the node, but a node update runs in the old node, which still sends
+  unpadded base64url; dockerd (checked on 26.1.5) then pulls anonymously in two of three JSON lengths. The built-in
+  registry ignores the login name, so the master picks `vibem` plus zero to two `-` to make the JSON a multiple of
+  3 bytes (no padding to lose) for every login it hands to nodes (node image pulls for joins and updates, project image
+  access). No protocol bump and no helper container. External registries keep their configured name: an old node
+  pulling from one with credentials can still hit it until it is updated (or the update is done by hand once).
