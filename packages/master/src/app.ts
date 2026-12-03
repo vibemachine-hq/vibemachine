@@ -1759,6 +1759,9 @@ export async function buildApp({
       : undefined;
   if (runDispatcher && runService && nodeService) {
     runService.setDispatcher(runDispatcher);
+    // Messages held for controllers at their usage limit (task VM-645) go out after the reset, after a restart too.
+    runService.startPendingDelivery();
+    app.addHook('onClose', async () => runService.stopPendingDelivery());
     runSalvage = new RunSalvage({
       repos: db!.repos,
       git: {
@@ -2526,10 +2529,12 @@ export async function buildApp({
             ? {
                 discussWith: async (item: InboxItem, message: string, actor: string) => {
                   const project = item.project_id ? db.repos.projects.get(item.project_id) : undefined;
-                  const run = project
-                    ? await runService.controllerSay(project as Project, message, actor)
-                    : await globalController.say(message, actor);
-                  return { run_id: run.id };
+                  if (!project) return { run_id: (await globalController.say(message, actor)).id };
+                  // Held for the controller's usage limit (task VM-645): the item gets the note, no session yet.
+                  const sent = await runService.controllerSend(project as Project, message, actor, [], {
+                    item_id: item.id,
+                  });
+                  return { run_id: sent.run?.id ?? null };
                 },
                 // "Take this check" (task VM-460): owner checks go to the global controller (its danger session).
                 takeWith: async (_item: InboxItem, message: string, actor: string) => {
@@ -2540,6 +2545,11 @@ export async function buildApp({
             : {}),
         });
         inboxService = inbox;
+        // Notes of the controller queue (task VM-645) on the items of held messages.
+        runService?.setItemNotes((itemId, text) => {
+          const current = db.repos.inbox.get(itemId);
+          if (current && current.status === 'open') inbox.message(current, text, 'system');
+        });
         // Live answers (task VM-141): the owner's answer reaches running work runs on the task and the asking controller.
         if (bus && runService) {
           const live = new LiveAnswers({
@@ -2562,7 +2572,8 @@ export async function buildApp({
         if (bus && runService) {
           const designReviews = new DesignReviewRouter({
             repos: db.repos,
-            say: (project, text, actor) => runService.controllerSay(project, text, actor),
+            send: (project, text, actor, itemId) =>
+              runService.controllerSend(project, text, actor, [], { item_id: itemId }),
             note: (item, text) => {
               const current = db.repos.inbox.get(item.id);
               if (current) inbox.message(current, text, 'system');
@@ -2597,7 +2608,9 @@ export async function buildApp({
           runService
             ? new ControllerRequests({
                 inbox,
-                say: (project, text, actor) => runService.controllerSay(project, text, actor),
+                reload: (id) => db.repos.inbox.get(id),
+                send: (project, text, actor, itemId) =>
+                  runService.controllerSend(project, text, actor, [], { item_id: itemId }),
               })
             : undefined,
         );

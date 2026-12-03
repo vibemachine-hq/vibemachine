@@ -8,7 +8,7 @@ import { Link, useLocation } from 'react-router';
 import { NAV } from '../shell/nav.js';
 import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
 import { useQuery } from '@tanstack/react-query';
-import type { ConfigDocument, Run } from '@vibem/shared';
+import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
 import { ControllerChat, refreshAfter } from './controller/ControllerChat.js';
 import { GlobalSettings } from './settings/GlobalSettings.js';
@@ -38,6 +38,7 @@ export function ControllerPage() {
         send={async (text, attachments) =>
           (await api.ops.sayGlobalController({ body: { text, ...(attachments.length ? { attachments } : {}) } })) as Run
         }
+        loadPending={async () => (await api.ops.getGlobalControllerPending({})) as ControllerPendingList}
         refresh={async () => (await api.ops.refreshGlobalController({})) as Run}
         compact={async (instructions) =>
           (await api.ops.compactGlobalController({ body: instructions ? { instructions } : {} })) as Run

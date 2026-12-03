@@ -285,6 +285,28 @@ describe('controller sessions that end without a refresh (task VM-87)', () => {
   });
 });
 
+describe('controller refresh: limit errors are no answers (VM-645)', () => {
+  it('"Your last answers" leaves out a turn that failed on a usage limit', () => {
+    const limit = "You've hit your session limit · resets 5pm (UTC)";
+    transcript = [
+      { seq: 1, at, line: '{}', events: [{ kind: 'result', ok: true, summary: 'Merged VM-12.' }] },
+      {
+        seq: 2,
+        at,
+        line: '{}',
+        events: [
+          { kind: 'limit', message: limit, reason: 'usage' },
+          { kind: 'result', ok: false, summary: limit },
+        ],
+      },
+      { seq: 3, at, line: '{}', events: [{ kind: 'result', ok: false, summary: 'Gate failed: lint.' }] },
+    ];
+    const memo = summaries.refresh(mkRun({ mode: 'controller', started_at: at } as never), 'tokens 150000');
+    expect(memo.body).toContain('### Your last answers\n- Merged VM-12.\n- Gate failed: lint.');
+    expect(memo.body).not.toContain('hit your session limit');
+  });
+});
+
 describe('controller summary title (VM-378)', () => {
   it('says "refreshed" once, by owner or by controller', async () => {
     const { controllerSummaryTitle } = await import('./summary.js');

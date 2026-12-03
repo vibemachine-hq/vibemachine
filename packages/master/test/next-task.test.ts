@@ -329,6 +329,65 @@ describe('test runs get only merged review work (VM-529)', () => {
     expect(await nextKey('', token)).toBe(lostTask.key);
   });
 
+  it('a done merge task for the lost run’s branch counts without a dependency link (VM-654)', async () => {
+    const lostTask = await review('reviewed by a lost run, merged by hand');
+    const lost = workRun('lost', [lostTask.id], 60_000);
+    const { token } = testRun();
+    // Nothing names the branch yet: the explanation says how to get it merged.
+    expect(await nextKey('', token)).toBeNull();
+    const explained = async () =>
+      (await call<{ task: null; reason: string }>('GET', '/projects/sync-music/tasks/next?mode=test', undefined, ctl))
+        .body.reason;
+    expect(await explained()).toContain(`file a merge task for vibem/run-${lost.id} (vibem task add --type merge)`);
+    // A merge task filed by hand for the branch, already done, with no depends_on link (as the controller's VM-646).
+    const merge = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: `Merge lost run branch vibem/run-${lost.id} into main`,
+      type: 'merge',
+      status: 'done',
+    } as never);
+    expect(mdb.repos.tasks.get(lostTask.id)?.depends_on).toEqual([]);
+    expect(await nextKey('', token)).toBe(lostTask.key);
+    // Still open: the explanation names it.
+    mdb.repos.tasks.update(merge.id, { status: 'ready' });
+    expect(await nextKey('', token)).toBeNull();
+    expect(await explained()).toContain(`merge task ${merge.key} merges its branch vibem/run-${lost.id} first`);
+  });
+
+  it('a merge task filed for a run’s branch becomes a dependency of that run’s review tasks (VM-654)', async () => {
+    const lostTask = await review('reviewed by a lost run');
+    const other = await review('reviewed by another run');
+    const lost = workRun('lost', [lostTask.id, other.id], 60_000);
+    const ready = await create({ title: 'not in review yet' });
+    mdb.repos.runs.update(lost.id, { task_ids: [lostTask.id, other.id, ready.id] } as never);
+    const merge = await create({
+      title: 'Merge the lost branch',
+      type: 'merge',
+      description: `Branch \`vibem/run-${lost.id.toLowerCase()}\` was not merged: merge it into main.`,
+    });
+    expect(mdb.repos.tasks.get(lostTask.id)?.depends_on).toEqual([merge.id]);
+    expect(mdb.repos.tasks.get(other.id)?.depends_on).toEqual([merge.id]);
+    expect(mdb.repos.tasks.get(ready.id)?.depends_on).toEqual([]);
+    // Not for other task types, nor twice.
+    await create({ title: `Look at vibem/run-${lost.id}`, type: 'bug' });
+    expect(mdb.repos.tasks.get(lostTask.id)?.depends_on).toEqual([merge.id]);
+  });
+
+  it('a task the test run rejected is not its own any more: next gives the next review task (VM-655)', async () => {
+    const first = await review('rejected by the test run');
+    const second = await review('next in the review queue');
+    // The run took it (its own task, as after `vibem next` + acting on it).
+    const { run, token } = testRun([first.id]);
+    expect(await nextKey('', token)).toBe(first.key);
+    const rejected = await call<Task>('POST', `/tasks/${first.key}/reject`, { note: 'acceptance 2 fails' }, token);
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(200);
+    expect(rejected.body.status).toBe('ready');
+    expect(mdb.repos.runs.get(run.id)?.task_ids).toContain(first.id);
+    expect(await nextKey('', token)).toBe(second.key);
+    mdb.repos.tasks.update(second.id, { status: 'done' });
+    expect(await nextKey('', token)).toBeNull();
+  });
+
   it('a lost run long ago no longer blocks; a still-running work run does until it ends', async () => {
     const old = await review('lost two days ago');
     workRun('lost', [old.id], 25 * 3600_000);

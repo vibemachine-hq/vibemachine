@@ -8,7 +8,14 @@
  * the chat, never messages to the agent. Any other `/something` goes to the agent as text.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { refreshThreshold, type ActivityEvent, type MessageAttachment, type Node, type Run } from '@vibem/shared';
+import {
+  refreshThreshold,
+  type ActivityEvent,
+  type ControllerPendingList,
+  type MessageAttachment,
+  type Node,
+  type Run,
+} from '@vibem/shared';
 import { FoldVertical, Loader2, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
@@ -28,6 +35,7 @@ import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
 import { DangerModeStrip } from './DangerModeStrip.js';
+import { LimitStatus } from './LimitStatus.js';
 import { EarlierSessions } from './EarlierSessions.js';
 import { Composer, ComposerChip } from '../../ui/Composer.js';
 import { attachIntent, StickToBottom } from '../../ui/stick-bottom.js';
@@ -49,6 +57,11 @@ export interface ControllerChatProps {
   load: () => Promise<Run | null>;
   /** The message with its attachments (task 537). */
   send: (text: string, attachments: MessageAttachment[]) => Promise<Run>;
+  /**
+   * Messages held for the controller's usage limit (task VM-645, `GET …/controller/pending`): a status line above the
+   * composer. Manual chats have none.
+   */
+  loadPending?: () => Promise<ControllerPendingList>;
   /** Fresh context (task 78): ends the session after a summary (`POST …/controller/refresh`). */
   refresh?: () => Promise<Run>;
   /**
@@ -119,6 +132,7 @@ export function ControllerChat({
   queryKey,
   load,
   send,
+  loadPending,
   refresh,
   refreshConfig,
   compact,
@@ -165,7 +179,19 @@ export function ControllerChat({
     staleTime: 15_000,
   });
   const nodeDown = node.data?.status === 'unreachable' ? node.data.name : null;
+  const pendingKey = useMemo(() => [...queryKey, 'pending'], [queryKey]);
+  const pending = useQuery({
+    queryKey: pendingKey,
+    queryFn: () => loadPending!(),
+    enabled: Boolean(loadPending),
+    staleTime: 15_000,
+  });
   useEventListener((e) => {
+    // The controller queue changed (task VM-645): an activity event of type `controller.pending`.
+    if (loadPending && e.type === 'activity' && (e.data as { type?: string } | null)?.type === 'controller.pending') {
+      if (!projectId || e.project_id === projectId) void qc.invalidateQueries({ queryKey: pendingKey });
+      return;
+    }
     if (e.type === 'node.status' && run?.node_id) {
       void qc.invalidateQueries({ queryKey: ['nodes', 'detail', run.node_id] });
       return;
@@ -193,6 +219,7 @@ export function ControllerChat({
       qc.setQueryData(queryKey, r);
       void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
       void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
+      if (loadPending) void qc.invalidateQueries({ queryKey: pendingKey });
     },
   });
   const [confirmRefresh, setConfirmRefresh] = useState(false);
@@ -648,6 +675,7 @@ export function ControllerChat({
             {`↓ New messages (${scroll.unseen})`}
           </button>
         ) : null}
+        {loadPending ? <LimitStatus list={pending.data} /> : null}
         {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
         <Composer
           className="px-4 pt-3 pb-2"

@@ -105,6 +105,13 @@ export interface HarnessInput {
   concurrentTest?: boolean;
   /** Parallel test sessions (`parallel.max_test_sessions` > 1, task VM-333): a test run's block says so. */
   parallelTests?: boolean;
+  /**
+   * The test run's role in its pass of parallel test sessions (task VM-657): `gate` keeps the full suites and gate,
+   * `tasks` gets targeted checks instead. Unset (previews, single sessions): the full gate step as before.
+   */
+  testRole?: 'gate' | 'tasks' | null;
+  /** The pass's gate session, named to a `tasks` session (task VM-657). */
+  gateRunId?: string | null;
   /** The review-queue gate (`alternation.review_gate`, VM-305; default on): off = no "end the run" line for dev runs. */
   reviewGate?: boolean;
 }
@@ -125,6 +132,21 @@ export const PARALLEL_TESTS_BLOCK = `## Other test runs share the review queue
 - Take tasks only through \`vibem next\`: it hands each review task to one test run. A task listed in your run context
   may go to another run first — then \`vibem next\` skips it; verify or reject only the tasks it gave you.
 - Commit fixes on your own branch as usual; every test run's branch is merged through the same queue.`;
+
+/** The role block of a parallel test session (task VM-657): who runs the full quality gate in this pass. */
+export function testRoleBlock(role: 'gate' | 'tasks', gateRunId?: string | null): string {
+  if (role === 'gate') {
+    return `## You are this pass's gate session
+Of the test runs verifying the review queue now, you run the project's full test suites and quality gate — once,
+before you finish; the others run targeted checks only and rely on you. File what fails on the merge branch as tasks.`;
+  }
+  return `## Another test run runs the full gate
+${gateRunId ? `Run ${gateRunId}` : 'Another test run of this pass'} is the gate session: it runs the project's full test suites and quality gate. Do
+not run the full gate or the full suites yourself (even where the steps above say so); check your tasks with targeted
+checks: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own
+integration tests. Name the gate session in your handoffs. If you are told you became the gate session, run the
+full gate once before you finish.`;
+}
 
 /** The prompt block of a full-access project (task VM-36). */
 export const FULL_ACCESS_BLOCK = `## Full machine access
@@ -218,10 +240,17 @@ const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, 
    checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
    task in review with only "needs the owner/host" in the handoff.`;
 
-function testSteps(o: Builder['test']): HarnessBlock {
+function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessBlock {
   const options: string[] = [];
   let step1 = "1. Run the project's full test suites (unit, integration, e2e) and its quality gate.";
-  if (o.full_suite === 'when_review') {
+  if (role === 'tasks') {
+    // Another session of the pass runs the full gate (VM-657).
+    options.push('parallel.max_test_sessions');
+    step1 = step(
+      1,
+      "Run targeted checks for the tasks you verify: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own integration tests. The full suites and quality gate are the gate session's.",
+    );
+  } else if (o.full_suite === 'when_review') {
     options.push('prompt_builder.test.full_suite');
     step1 = step(
       1,
@@ -312,6 +341,13 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   }
   if (mode === 'test' && input.parallelTests) {
     out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.max_test_sessions'] });
+    if (input.testRole) {
+      out.push({
+        id: 'test_role',
+        text: testRoleBlock(input.testRole, input.gateRunId),
+        options: ['parallel.max_test_sessions'],
+      });
+    }
   }
   if (forbid.length > 0) {
     out.push({
@@ -375,7 +411,7 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
         });
       }
     } else if (mode === 'test') {
-      blocks.push(testSteps(o.test));
+      blocks.push(testSteps(o.test, input.parallelTests ? input.testRole : null));
       if (o.test.browser_checks === 'always') blocks.push({ id: 'ui_checks', text: UI_CHECKS, options: [] });
     } else if (mode === 'research' || mode === 'design') {
       // Side modes (VM-112, VM-521): their steps come from the side mode's harness with its paths and task limit.

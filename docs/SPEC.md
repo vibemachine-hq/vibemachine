@@ -1579,7 +1579,11 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `tasks/next?mode=test` (also a test run's own task and its prompt's review queue) skips a review task whose newest
   work run is still active (its branch merges when that run ends) or was lost less than 24 h ago with no merge task
   it depends on in `review`/`done` (the salvaged branch becomes a merge task first, VM-528); the explain reason says
-  `<KEY> is not merged yet: …`. The conflicting
+  `<KEY> is not merged yet: …`. Any merge task that names the lost run's branch (`vibem/run-<id>`, a recorded branch
+  of the run, or its id) in its title or description counts as well, linked or not (VM-654: a merge filed by hand);
+  the reason names an open one ("merge task <KEY> merges its branch … first") or says how to get it merged ("file a
+  merge task for vibem/run-<id>"). A merge task created for a run's branch (`vibem/run-<id>` in its title or
+  description, whoever files it) becomes a dependency of that run's tasks in `review`, as after a salvage. The conflicting
   branch is already in the merge run's session repo as `origin/<branch>`; once a later merge moves `merge_to` past
   it (the merge run merged it), the master deletes it on the provider (`GitProvider.deleteMergedBranch`, only when
   `merge_to` contains its head; merge tasks of the last 14 days; task 300). A merge task of a branch deleted that way
@@ -2495,6 +2499,24 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   the project's rules and its permissions allow and answers the item, else leaves it open for the owner with the reason
   in its thread. When no controller session can take it (no node, refused start) the item stays with the owner and
   says why. The run prompt names the command; the post-run check above counts these items as filed.
+- **Controllers at their usage limit** (task VM-645): a message to a project or the global controller is never lost to
+  a usage limit. When the controller's account is known to be limited before delivery (its session's account is
+  `limited`/`exhausted`, or a fresh session cannot start because every usable account is limited) the message is kept
+  as **pending** (table `controller_pending`, persisted: a master restart keeps it); when the controller's turn fails on
+  the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
+  "again"). An idle session on a limited account first moves to another free account of the provider (the runs'
+  account choice; a fresh session with the refresh summary), and the message goes in now. Otherwise the master looks
+  again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at most) and
+  sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
+  fresh one); a new message after the reset carries the pending ones in front of it. This covers controller requests,
+  routed inbox items (design reviews, Discuss) and owner chat messages (their files are not kept while they wait, only
+  their names). A controller request answers `routed_to: controller_queued` with the note as `reason` and
+  `queued_until`; its item gets the note ("Controller is at its usage limit until 17:00 Z; queued."), a later
+  "Delivered to the controller after its usage limit", and, when the wait is longer than 2 h or the reset is unknown, a
+  note for the owner to decide it (once). The chats show the limit as one notice per refused turn (not a failed turn
+  with the limit text as the answer) and a status line above the composer ("Limited until 17:00 · 2 messages queued",
+  `GET /projects/:id/controller/pending`, `GET /controller/pending`, activity event `controller.pending`); a
+  controller's refresh summary does not list a limit error under "Your last answers".
 
 ## 17. Architecture foundations (owner 2026-11-25)
 Cross-cutting rules every package follows. They are cheap now and expensive to retrofit; new code must comply and
@@ -3548,6 +3570,17 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   goes through the serialized merge queue as usual. The scheduler status groups them — "2 test sessions running",
   `projects[].test_sessions` = the number of active test sessions — and the Runs page lists them like other runs
   of the project.
+  **One full gate per pass** (task VM-657, owner 2026-12-03): a pass is the stretch in which test sessions of the
+  project overlap. Its first session is the **gate session** (`run.test_role = gate`, shown as a `gate` badge on the
+  Runs and run pages and in `vibem run show`): its prompt keeps step 1 (the full suites and quality gate) and says it
+  is the gate session; every other session (`test_role = tasks`) gets step 1 as targeted checks (typecheck, unit tests
+  of the changed files, the e2e tests the changes affect, the tasks' own integration tests) and a block naming the
+  gate session's run, which its handoffs name too. A session that starts while no gate session is active and none
+  succeeded since the pass began becomes the gate session; a gate session that ends without succeeding (failed, lost,
+  stopped, limited) hands the role to the oldest other active session of the pass (event `run.test_role`; a running
+  one is told through a steer message to run the full gate once before it finishes, a queued one gets the gate prompt
+  at dispatch). So the gate runs once per pass and at least once. The gate session files what fails on the merge
+  branch as tasks. With `max_test_sessions` = 1 no role is set and the prompt is unchanged.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
 "Add node" offers two ways:

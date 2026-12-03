@@ -254,6 +254,7 @@ import {
   RunActivityView,
   RunMonitor,
   RunCompactRequest,
+  ControllerPendingList,
   RunInputList,
   RunInputPatch,
   RunInputRecord,
@@ -2002,6 +2003,16 @@ export const routes = defineRoutes({
     params: ProjectParams,
     response: Run,
   },
+  getProjectControllerPending: {
+    method: 'GET',
+    path: '/projects/:id/controller/pending',
+    summary:
+      'Messages held for the project controller while it is at its usage limit (task VM-645), oldest first, and until when it is limited',
+    tags: ['runs'],
+    scopes: [O],
+    params: ProjectParams,
+    response: ControllerPendingList,
+  },
   sayProjectController: {
     method: 'POST',
     path: '/projects/:id/controller',
@@ -2022,6 +2033,14 @@ export const routes = defineRoutes({
     tags: ['runs'],
     scopes: [O],
     response: Run,
+  },
+  getGlobalControllerPending: {
+    method: 'GET',
+    path: '/controller/pending',
+    summary: 'Messages held for the global controller while it is at its usage limit (task VM-645), oldest first',
+    tags: ['runs'],
+    scopes: [O],
+    response: ControllerPendingList,
   },
   sayGlobalController: {
     method: 'POST',

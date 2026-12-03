@@ -366,6 +366,43 @@ export type RunInputRecord = z.infer<typeof RunInputRecord>;
 export const RunInputList = named('RunInputList', z.object({ busy: z.boolean(), items: z.array(RunInputRecord) }));
 export type RunInputList = z.infer<typeof RunInputList>;
 
+/**
+ * A message to a project or global controller held while the controller's account is at its usage limit (task VM-645):
+ * persisted, delivered in order once the limit resets (or at once on another free account of the provider).
+ */
+export const ControllerPendingMessage = named(
+  'ControllerPendingMessage',
+  z.object({
+    id: z.string(),
+    project_id: z.string(),
+    text: z.string(),
+    /** Who sent it (`owner`, `run:<id>`, `system`, …). */
+    actor: z.string(),
+    /** The inbox item it belongs to (a run request, a design review), else null. */
+    inbox_item_id: z.string().nullable(),
+    /** Why it waits: the limit message of the account or the failed turn. */
+    reason: z.string(),
+    /** When the limit resets, as far as known (null: unknown, e.g. credits exhausted). */
+    limited_until: Timestamp.nullable(),
+    /** The controller got it already in a turn that failed on the limit; it goes in again. */
+    redelivery: z.boolean(),
+    created_at: Timestamp,
+  }),
+);
+export type ControllerPendingMessage = z.infer<typeof ControllerPendingMessage>;
+
+/** `GET /projects/:id/controller/pending` · `/controller/pending` (task VM-645): the controller's held messages. */
+export const ControllerPendingList = named(
+  'ControllerPendingList',
+  z.object({
+    /** Until when the controller is at its usage limit (null: not limited now, or the reset is unknown). */
+    limited_until: Timestamp.nullable(),
+    /** Oldest first. */
+    items: z.array(ControllerPendingMessage),
+  }),
+);
+export type ControllerPendingList = z.infer<typeof ControllerPendingList>;
+
 /** `PATCH /runs/:id/inputs/:input_id` (task VM-172): new text of a message that is still queued. */
 export const RunInputPatch = named('RunInputPatch', z.object({ text: z.string().trim().min(1).max(20_000) }));
 export type RunInputPatch = z.infer<typeof RunInputPatch>;
@@ -454,6 +491,11 @@ export const Run = named(
      * sudo, Docker runs are container root with default capabilities. Shown as a badge on every run.
      */
     full_access: z.boolean(),
+    /**
+     * Parallel test sessions (task VM-657): `gate` = this pass's gate session (runs the full quality gate), `tasks` =
+     * verifies its tasks with targeted checks; null for other runs and when only one test session runs at a time.
+     */
+    test_role: z.enum(['gate', 'tasks']).nullable().optional(),
     /** Where it runs (config `runtime`, SPEC §3.4, task 467): a container, or a systemd unit on the node. */
     runtime: z.enum(['docker', 'host']),
     stamps: RunStamps,

@@ -519,6 +519,15 @@ export const runCommands: Command[] = [
           ['account', account],
           ['provider', `${r.provider} ${r.model} (effort ${r.effort})`],
           ['as root', r.as_root ? 'yes' : undefined],
+          // Parallel test sessions (VM-657): `gate` runs the pass's full quality gate, `tasks` targeted checks.
+          [
+            'test role',
+            r.test_role === 'gate'
+              ? 'gate (runs the full quality gate)'
+              : r.test_role === 'tasks'
+                ? 'tasks (targeted checks)'
+                : undefined,
+          ],
           ['control', controlDetail(r)],
           ['tasks', tasks],
           ['created', r.created_at],
@@ -670,7 +679,9 @@ export const runCommands: Command[] = [
       ctx.print(r, () => [
         r.routed_to === 'controller'
           ? `request ${r.item.id} sent to the project controller (session ${r.controller_run_id}); it answers the item`
-          : `request ${r.item.id} left for the owner: ${r.reason ?? 'the controller cannot take it'}`,
+          : r.routed_to === 'controller_queued'
+            ? `request ${r.item.id} queued for the project controller: ${r.reason ?? 'it is at its usage limit'}`
+            : `request ${r.item.id} left for the owner: ${r.reason ?? 'the controller cannot take it'}`,
       ]);
     },
   },

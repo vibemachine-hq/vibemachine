@@ -60,14 +60,32 @@ export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: T
 /** A lost run's work may still be salvaged this long after it ended (VM-529); afterwards its tasks are testable. */
 export const LOST_SALVAGE_GRACE_MS = 24 * 3600_000;
 const MERGE_DONE = new Set(['review', 'verified', 'done']);
+const MERGE_DROPPED = new Set(['cancelled']);
+
+/** Run ids a merge task names through their branch (`vibem/run-<id>` or any agent branch holding the run's ULID). */
+const RUN_BRANCH = /vibem\/run-([0-9A-HJKMNP-TV-Z]{26})(?![0-9A-Za-z])/gi;
+
+/** The runs (ids, upper case) whose branch a merge task names in its title or description (VM-654). */
+export function runsNamedByMerge(task: Pick<Task, 'type' | 'title' | 'description'>): string[] {
+  if (task.type !== 'merge') return [];
+  const text = `${task.title}\n${task.description ?? ''}`;
+  return [...new Set([...text.matchAll(RUN_BRANCH)].map((m) => m[1]!.toUpperCase()))];
+}
+
+/** Whether a merge task is about this run's work: it names the run's branch (recorded or default) or its id. */
+function mergeNamesRun(task: Pick<Task, 'title' | 'description'>, run: Pick<Run, 'id' | 'branches'>): boolean {
+  const text = `${task.title}\n${task.description ?? ''}`.toUpperCase();
+  if (text.includes(run.id.toUpperCase())) return true;
+  return Object.values(run.branches ?? {}).some((b) => b && text.includes(b.toUpperCase()));
+}
 
 /**
  * Review tasks whose work is not on the merge branch yet (VM-529), with why — no test run is offered them (`next`,
  * the run's own tasks, the review queue in its prompt). By the newest non-test run that worked on the task:
  * - still active (queued … idle): its branch is merged when it ends;
  * - `lost` less than {@link LOST_SALVAGE_GRACE_MS} ago: its node may still salvage the work, which then becomes a
- *   merge task the task depends on (VM-528); a salvage merge task the task depends on that reached review/done counts
- *   as merged.
+ *   merge task the task depends on (VM-528). Merged = a merge task the task depends on, or any merge task naming the
+ *   run's branch (`vibem/run-<id>`, filed by hand or by the salvage; VM-654), reached review/verified/done.
  * Merge conflicts and salvaged branches are dependencies (merge tasks), which `next` checks on its own.
  */
 export function unmergedReview(
@@ -87,6 +105,7 @@ export function unmergedReview(
     .filter((r) => r.id !== selfRunId && r.mode !== 'test')
     .sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const r of runs) for (const id of r.task_ids) if (wanted.has(id)) last.set(id, r);
+  let merges: Task[] | null = null;
   for (const task of review) {
     const r = last.get(task.id);
     if (!r) continue;
@@ -102,7 +121,17 @@ export function unmergedReview(
       return dep?.type === 'merge' && MERGE_DONE.has(dep.status);
     });
     if (salvaged) continue;
-    out.set(task.id, `its run ${r.id} was lost; its work is not merged (a salvaged branch becomes a merge task first)`);
+    merges ??= repos.tasks.list(projectId).filter((t) => t.type === 'merge' && !MERGE_DROPPED.has(t.status));
+    const named = merges.filter((m) => mergeNamesRun(m, r));
+    if (named.some((m) => MERGE_DONE.has(m.status))) continue;
+    const branch = Object.values(r.branches ?? {})[0] ?? `vibem/run-${r.id}`;
+    out.set(
+      task.id,
+      named.length
+        ? `its run ${r.id} was lost; merge task ${named.map((m) => m.key).join(', ')} merges its branch ${branch} first`
+        : `its run ${r.id} was lost; its work is not merged: a salvaged branch becomes a merge task, or file a merge ` +
+            `task for ${branch} (vibem task add --type merge)`,
+    );
   }
   return out;
 }

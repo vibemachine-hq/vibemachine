@@ -10,6 +10,7 @@ import type { ControllerRequestCreate, ControllerRequestResult, InboxItem, Proje
 import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
 import type { TaskActor } from '../tasks/index.js';
+import type { ControllerDelivery } from '../runs/controller-queue.js';
 import type { InboxService } from './service.js';
 
 /** Options of the request's inbox item. */
@@ -28,8 +29,13 @@ const ACTION_LABEL: Record<NonNullable<ControllerRequestCreate['action']>, strin
 
 export interface ControllerRequestsOptions {
   inbox: Pick<InboxService, 'create' | 'message'>;
-  /** Sends a message to the project controller (`RunService.controllerSay`); returns its session. */
-  say: (project: Project, text: string, actor: string) => Promise<Pick<Run, 'id'>>;
+  /** The stored item (with the notes the controller queue added; task VM-645). */
+  reload?: (id: string) => InboxItem | undefined;
+  /**
+   * Sends a message about an inbox item to the project controller (`RunService.controllerSend`): its session, or held
+   * for the controller's usage limit (task VM-645; the service notes the item itself).
+   */
+  send: (project: Project, text: string, actor: string, itemId: string) => Promise<ControllerDelivery>;
 }
 
 export const runShort = (run: Pick<Run, 'id' | 'mode'>) => `${run.mode} run ${run.id.slice(-6).toUpperCase()}`;
@@ -74,8 +80,18 @@ export class ControllerRequests {
       `(\`vibem inbox answer ${item.id} done -m "<what you did>"\`). If not, leave it open for the owner and add why ` +
       `to its thread (\`vibem inbox say ${item.id} "<why>"\`).`;
     try {
-      const controller = await this.opts.say(project, message, who.actor);
-      return { item, routed_to: 'controller', controller_run_id: controller.id, reason: null };
+      const sent = await this.opts.send(project, message, who.actor, item.id);
+      if (sent.queued) {
+        // Held for the controller's usage limit (task VM-645): its note is on the item already.
+        return {
+          item: this.opts.reload?.(item.id) ?? item,
+          routed_to: 'controller_queued',
+          controller_run_id: sent.run?.id ?? null,
+          reason: sent.queued.note,
+          queued_until: sent.queued.until,
+        };
+      }
+      return { item, routed_to: 'controller', controller_run_id: sent.run?.id ?? null, reason: null };
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       item = this.opts.inbox.message(

@@ -1304,8 +1304,22 @@ export class NodeRunDispatcher implements RunDispatcher {
     // The harness: work modes are assembled by the prompt builder (options, additional instructions, an owner-edited
     // mode prompt; task 142); other modes use their stored prompt (project, else global; task 44).
     // The global controller (internal project, task 77): its project's prompt, else the built-in global harness.
+    // Parallel test sessions (VM-657): a `tasks` session is told which run is the pass's gate session.
+    const gateRunId =
+      run.test_role === 'tasks'
+        ? (repos.runs
+            .list({ project_id: project.id, mode: 'test' })
+            .find((r) => r.test_role === 'gate' && ['queued', 'starting', 'running', 'idle'].includes(r.status))?.id ??
+          null)
+        : null;
     const harness = work
-      ? effectiveHarness(repos, project, work).text
+      ? effectiveHarness(
+          repos,
+          project,
+          work,
+          undefined,
+          run.test_role ? { role: run.test_role, gateRunId } : undefined,
+        ).text
       : ((
           repos.prompts?.list(project.id).find((p) => p.name === run.mode) ??
           (project.internal && run.mode === 'controller'

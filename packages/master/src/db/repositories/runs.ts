@@ -38,6 +38,7 @@ export interface RunInput {
   lane_id?: string | null;
   as_root?: boolean;
   full_access?: boolean;
+  test_role?: 'gate' | 'tasks' | null;
   runtime?: 'docker' | 'host';
   stamps?: Partial<RunStamps>;
   resources?: RunResources | null;
@@ -92,6 +93,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
             lane_id: input.lane_id ?? null,
             as_root: input.as_root ?? false,
             full_access: input.full_access ?? false,
+            test_role: input.test_role ?? null,
             runtime: input.runtime ?? 'docker',
             stamps: { ...EMPTY_RUN_STAMPS, ...input.stamps },
             resources: input.resources ?? null,

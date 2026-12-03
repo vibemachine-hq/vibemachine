@@ -339,6 +339,15 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   .define(v1('run.input.dropped', loose({ input_id: z.string(), dropped_at: z.string(), reason: z.string() })))
   .define(v1('run.input.updated', loose({ input_id: z.string(), text: z.string() })))
+  // A parallel test session became its pass's gate session (task VM-657): the previous one ended without succeeding.
+  .define(v1('run.test_role', loose({ test_role: z.string(), from_run: z.string() })))
+  // Messages held for a controller at its usage limit changed (task VM-645): how many wait, and until when.
+  .define(
+    v1(
+      'controller.pending',
+      loose({ count: z.number().int(), limited_until: z.string().nullable(), delivered: z.number().int().optional() }),
+    ),
+  )
   // A controller session ended for a fresh one (task 78): why, and its approximate context size then.
   // The owner took over a run / released it (task 81).
   .define(v1('run.takeover', loose({ taken: z.boolean() })))

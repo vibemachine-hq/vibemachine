@@ -2585,3 +2585,23 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the image before it tries (the update state only knows the tag), and the single item already says so. Removing a
   node resolves its open `health` and `node` items with a note (questions and approvals stay: they may still need an
   answer); the provisioning report now carries the node's id so it is among them.
+- **2026-12-03 — Controller messages wait for a usage limit instead of being lost (task VM-645).** A controller at its
+  5-hour limit got two run requests; each resumed turn failed at once, the limit text became its "answer" and the
+  requests were never retried while the API said `routed_to: controller`. Messages to a controller whose account is
+  limited (known before delivery, or the turn fails on a `limit` event) are now persisted in `controller_pending` and
+  delivered together, oldest first, just after the reset; an idle session on a limited account moves to another free
+  account first. `ControllerRequestResult.routed_to` gains `controller_queued` (with `reason` = the item's note and
+  `queued_until`) — a new enum value, so clients that switch on it must handle it; the CLI prints the reason. Kept
+  simple: one timer on the master (re-armed from the table at start), no per-message editing of held messages (the
+  session's own Queued block stays for busy turns), files of held owner messages are not kept (only their names), and
+  a turn refused mid-work is sent again whole (marked "again"; the controller checks what is done). Long waits (> 2 h,
+  weekly, unknown reset) note the item for the owner once rather than taking it from the controller.
+- **2026-12-03 — One gate session per pass of parallel test sessions (task VM-657).** With two parallel test sessions
+  both ran the full gate on the same main, on the same node, doubling the load that makes e2e flaky (VM-560). The
+  first session of a pass is now the gate session (`run.test_role`, new nullable column); the others get targeted
+  checks in step 1 and a block naming the gate run. Role chosen at creation from the project's test runs (no separate
+  scheduler state): a pass = overlapping test sessions; a gate session that succeeded counts for the rest of its pass,
+  one that ended otherwise hands the role to the oldest active session by a steer message. Not done: detecting from
+  the transcript whether a succeeded gate session really ran the gate (VM-170's gate state could feed it later).
+  The interim `prompt_builder.test.extra` paragraph "One full gate per test pass" is to be removed once this ships
+  (controller request filed).

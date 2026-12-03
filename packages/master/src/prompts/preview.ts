@@ -16,6 +16,8 @@ export function effectiveHarness(
   mode: BuilderMode,
   /** Draft `prompt_builder` of the edited layer (project, else global) replacing its saved one (task 143). */
   draft?: { prompt_builder: Record<string, unknown> | null },
+  /** A test run's role among parallel test sessions and the pass's gate session (task VM-657). */
+  test?: { role: 'gate' | 'tasks' | null; gateRunId?: string | null },
 ): PromptPreview {
   const withDraft = (layer: ConfigOverrides): ConfigOverrides => {
     if (!draft) return layer;
@@ -48,6 +50,7 @@ export function effectiveHarness(
     fullAccess: resolved.config.full_access,
     concurrentTest: resolved.config.parallel.concurrent_test,
     parallelTests: resolved.config.parallel.max_test_sessions > 1,
+    ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
     reviewGate: resolved.config.alternation.review_gate,
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,

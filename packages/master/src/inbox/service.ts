@@ -51,7 +51,8 @@ export interface InboxServiceOptions {
    * "Discuss" by the owner (task 79): sends the item to the controller — the project's, or the global controller for
    * global items — and resolves with the session's run id. Without it discussing only notes the request.
    */
-  discussWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
+  /** `run_id` null: the controller is at its usage limit and the message waits for the reset (task VM-645). */
+  discussWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string | null }>;
   /**
    * "Take this check" (task VM-460): sends an owner check to the global controller's danger session and resolves with
    * its run id. Without it owner checks cannot be taken (503).
@@ -907,7 +908,9 @@ export class InboxService {
     const record = (text: string, announce: boolean) =>
       this.atomic(() => {
         const msg = { by: actor, text, at: this.iso() };
-        const updated = this.repos.inbox.update(item.id, { thread: [...item.thread, msg] }) ?? item;
+        // Re-read: the controller queue may have added a note meanwhile (task VM-645).
+        const thread = (this.repos.inbox.get(item.id) ?? item).thread;
+        const updated = this.repos.inbox.update(item.id, { thread: [...thread, msg] }) ?? item;
         if (announce) this.publish('inbox.discuss', updated, actor, `discuss: ${item.title}`, { id: item.id });
         else
           this.publish('inbox.message', updated, actor, messageSummary(item.title, text), {

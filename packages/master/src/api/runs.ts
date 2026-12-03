@@ -191,6 +191,9 @@ export function registerRunRoutes(
       if (!run) throw HttpError.notFound('the project has no controller session');
       return run;
     });
+    registerRoute(api, routes.getProjectControllerPending, deps, ({ params }) =>
+      runs.controllerPending(loadProject(params.id)),
+    );
     registerRoute(api, routes.sayProjectController, deps, ({ params, body, principal }) =>
       runs.controllerSay(loadProject(params.id), body.text, actorOf(principal), body.attachments ?? []),
     );
@@ -223,6 +226,10 @@ export function registerRunRoutes(
       registerRoute(api, routes.compactGlobalController, deps, ({ body, principal }) =>
         globalController.compact(actorOf(principal), body.instructions),
       );
+      registerRoute(api, routes.getGlobalControllerPending, deps, () => {
+        const project = globalController.project();
+        return project ? runs.controllerPending(project) : { limited_until: null, items: [] };
+      });
       registerRoute(api, routes.sayGlobalController, deps, ({ body, principal }) =>
         globalController.say(body.text, actorOf(principal), body.attachments ?? []),
       );
