@@ -307,6 +307,33 @@ describe('DockerRuntime project networks (task 364)', () => {
       new DockerRuntime({ engine: failing.engine as never, selfContainer: null }).ensureProjectNetwork('vibem-proj-p1'),
     ).rejects.toThrow(/boom/);
   });
+
+  it('the egress sidecar gets its aliases on the run network (task VM-580: vibem-master)', async () => {
+    const { engine, calls } = engineWith({ 'POST /containers/create': () => Promise.resolve({ Id: 'side1' }) });
+    const full = Object.assign(engine, {
+      putArchive: () => Promise.resolve(),
+      logs: () => Promise.resolve('{"kind":"ready"}'),
+    });
+    const rt = new DockerRuntime({ engine: full as never, selfContainer: null, egressImage: 'img' });
+    const start = (aliases?: string[]) =>
+      (rt as unknown as { startEgress(s: RuntimeSpec): Promise<void> }).startEgress({
+        runId: '01RUN',
+        image: 'img',
+        argv: ['true'],
+        env: {},
+        cwd: '/tmp',
+        egress: { allow: [], ...(aliases ? { aliases } : {}) },
+      });
+    await start(['vibem-master']);
+    const create = calls.find((c) => c.path.startsWith('/containers/create'))!;
+    expect(create.body).toMatchObject({
+      HostConfig: { NetworkMode: 'vibem-net-01run' },
+      NetworkingConfig: { EndpointsConfig: { 'vibem-net-01run': { Aliases: ['vibem-master'] } } },
+    });
+    calls.length = 0;
+    await start();
+    expect(calls.find((c) => c.path.startsWith('/containers/create'))!.body).not.toHaveProperty('NetworkingConfig');
+  });
 });
 
 describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {

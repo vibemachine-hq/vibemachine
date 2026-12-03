@@ -575,7 +575,7 @@ export async function buildApp({
     ? new ProvisionService({
         repos: db.repos,
         ca: () => (nodeTls && tlsMaterial ? nodeTls.ca() : null),
-        certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
+        certHosts: () => (nodeTls && tlsMaterial ? nodeTls.addressNames() : []),
         address: {
           runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
           publicHosts: env.publicHosts,
@@ -3013,7 +3013,7 @@ export async function buildApp({
               runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
               publicHosts: env.publicHosts,
               listenPort: env.port,
-              certHosts: () => (tlsMaterial ? nodeTls.serverNames() : []),
+              certHosts: () => (tlsMaterial ? nodeTls.addressNames() : []),
             },
             now,
           });
@@ -3286,7 +3286,7 @@ export async function buildApp({
             runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
             publicHosts: env.publicHosts,
             listenPort: env.port,
-            certHosts: () => (nodeTls && tlsMaterial ? nodeTls.serverNames() : []),
+            certHosts: () => (nodeTls && tlsMaterial ? nodeTls.addressNames() : []),
           },
           nodeLogService,
           () => inboxService,

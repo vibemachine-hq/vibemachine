@@ -61,6 +61,7 @@ import type { BrowserAttachment } from './browsers.js';
 import type { AccountLease, AccountLocks, NodeDataDir } from './data-dir.js';
 import type { RunControl } from './docker/run-control.js';
 import { skillDelivery } from './skills.js';
+import { cachedCertNames, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
 import type { GitCredentials, PreparedWorkspace, PrepareInput, SshCredentials, WorkspaceRepo } from './workspace.js';
 
@@ -209,6 +210,13 @@ export interface RunExecutorOptions {
    * `NODE_EXTRA_CA_CERTS`) and reach the master over TLS.
    */
   masterCa?: string;
+  /**
+   * The names in the master's server certificate (task VM-580: git reaches the read proxy over TLS when it carries
+   * `vibem-master`); default: read from the master over TLS with {@link masterCa}, cached.
+   */
+  masterCertNames?: () => Promise<string[]>;
+  /** The node's address of a host name (the master's, for a `full` run's `/etc/hosts`); default: DNS. */
+  resolveHost?: (host: string) => Promise<string | null>;
   /**
    * This node's ULID: run containers are labelled `vibem.node=<id>` and orphan reaping only touches those (several
    * nodes or masters may share one Docker daemon; task 232). Without it reaping touches every managed run container.
@@ -397,6 +405,14 @@ export class RunExecutor {
   /** Gets what a salvaged terminal pushed (the terminal manager reports it to the master, task 498). */
   private terminalEnded: ((end: SalvagedTerminal) => void) | undefined;
   private readonly now: () => number;
+  private certNames: (() => Promise<string[]>) | undefined;
+
+  /** The names in the master's certificate (task VM-580), read once per 10 min. */
+  private masterCertNames(): Promise<string[]> {
+    if (this.opts.masterCertNames) return this.opts.masterCertNames();
+    this.certNames ??= cachedCertNames(() => masterCertNames(this.opts.masterUrl, this.opts.masterCa ?? ''));
+    return this.certNames();
+  }
 
   /** The internal CA for sessions when they reach the master over https (task VM-34), else undefined. */
   private sessionCa(): string | undefined {
@@ -1979,6 +1995,8 @@ export class RunExecutor {
     let credentials: GitCredentials | undefined;
     let remoteCreds: Record<string, GitCredentials> | undefined;
     let ssh: SshCredentials | undefined;
+    /** `vibem-master:<ip>` for a `full` run's git to reach the read proxy over TLS (task VM-580). */
+    let proxyHost: string | undefined;
     let git: Pick<NodeRunExitMessage, 'branches' | 'commits' | 'git_errors' | 'changed_paths'> = {};
     let exit: Omit<NodeRunExitMessage, 'type' | 'run_id' | 'at'> = {
       outcome: 'failed',
@@ -2060,8 +2078,22 @@ export class RunExecutor {
       credentials = gitCredentials(secrets);
       remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
       ssh = sshCredentials(secrets);
-      // git cannot pin a CA without checking the host name: the read proxy stays on the plain port (task VM-34).
-      const readProxy = readProxyUrl(plainMasterUrl(this.opts.masterUrl, this.opts.masterCa), secrets);
+      // git checks the host name against the master's certificate: it reaches the read proxy as `vibem-master` over
+      // TLS with the pinned CA where it can, else on the plain port of the same master (task VM-580).
+      const proxyBase =
+        secrets.VIBEM_GIT_PROXY && secrets.VIBEM_GIT_TOKEN
+          ? await readProxyBase({
+              masterUrl: this.opts.masterUrl,
+              ca: this.sessionCa(),
+              restricted: run.network.policy !== 'full',
+              host: entry.host === true,
+              certNames: () => this.masterCertNames(),
+              resolve: this.opts.resolveHost ?? resolveHost,
+            })
+          : undefined;
+      if (proxyBase?.plainBecause) this.opts.log?.(`run ${run.id}: ${proxyBase.plainBecause}`);
+      const readProxy = proxyBase ? readProxyUrl(proxyBase.base, secrets) : undefined;
+      if (proxyBase?.tls?.extraHost) proxyHost = proxyBase.tls.extraHost;
       begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
       ws = await this.opts.workspace.prepare({
         projectSlug: run.project_slug,
@@ -2070,6 +2102,7 @@ export class RunExecutor {
         repos: run.repos,
         asRoot: run.as_root,
         ...(readProxy ? { readProxy } : {}),
+        ...(readProxy && proxyBase?.tls ? { readProxyCaFile: RUN_MASTER_CA_PATH } : {}),
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
         ...(ssh ? { ssh } : {}),
@@ -2360,7 +2393,9 @@ export class RunExecutor {
           ...(run.resources.swap_mb ? { swapMb: run.resources.swap_mb } : {}),
         },
         ...(run.dns?.length ? { dns: run.dns } : {}),
-        ...(run.extra_hosts?.length ? { extraHosts: run.extra_hosts } : {}),
+        ...(run.extra_hosts?.length || proxyHost
+          ? { extraHosts: [...(run.extra_hosts ?? []), ...(proxyHost ? [proxyHost] : [])] }
+          : {}),
         labels: {
           'vibem.run': run.id,
           'vibem.project': run.project_id,

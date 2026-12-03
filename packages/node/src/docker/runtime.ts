@@ -500,6 +500,10 @@ export class DockerRuntime implements Runtime {
             // back a few times. The sidecar is removed with its run, so this never outlives the run.
             RestartPolicy: { Name: 'on-failure', MaximumRetryCount: 5 },
           },
+          // More names on the run's network (task VM-580: the master certificate's name for git's read proxy).
+          ...(egress.aliases?.length
+            ? { NetworkingConfig: { EndpointsConfig: { [net]: { Aliases: [...egress.aliases] } } } }
+            : {}),
         },
       );
       await this.engine.putArchive(

@@ -187,6 +187,11 @@ export interface PrepareInput {
    * proxy read token (`VIBEM_GIT_TOKEN`) instead of the provider's.
    */
   readProxy?: string;
+  /**
+   * The master's internal CA inside the run when {@link readProxy} is https (task VM-580): git trusts it for the proxy
+   * URL only (`http.<proxy>/.sslCAInfo`).
+   */
+  readProxyCaFile?: string;
 }
 
 /** Where session repos start instead of their merge branch heads (VM-255). */
@@ -521,7 +526,11 @@ export class WorkspaceManager {
     );
     await chmod(helper, 0o755);
     const gitconfig = join(metaDir, 'gitconfig');
-    await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes, proxied));
+    const proxyCa =
+      input.readProxy && input.readProxyCaFile && /^https:/.test(input.readProxy)
+        ? { url: `${input.readProxy.replace(/\/+$/, '')}/`, caFile: input.readProxyCaFile }
+        : undefined;
+    await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes, proxied, proxyCa));
     if (!state) {
       const next: SessionState = {
         branch: input.branch,
@@ -1251,6 +1260,7 @@ export function sessionGitConfig(
   denied: readonly { name: string; remote: string }[],
   allowed: readonly string[],
   proxied: readonly { remote: string; proxy: string }[] = [],
+  proxyCa?: { url: string; caFile: string },
 ): string {
   const q = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   // Pushes to a denied remote are rewritten to the dead URL here, where the run cannot remove the rule (the repo's
@@ -1274,6 +1284,8 @@ export function sessionGitConfig(
     ...rewrites,
     // Fetches of provider repos go through the master's read proxy (VM-237); pushes keep the dead push URL above.
     ...proxied.flatMap((p) => [`[url ${q(p.proxy)}]`, `\tinsteadOf = ${q(p.remote)}`]),
+    // The read proxy over TLS (VM-580): the master's internal CA, for the proxy URL only; the host name is checked.
+    ...(proxied.length && proxyCa ? [`[http ${q(proxyCa.url)}]`, `\tsslCAInfo = ${q(proxyCa.caFile)}`] : []),
   ].join('\n')}\n`;
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ConfigOverridesSchema, ConfigSchema, DEFAULT_CONFIG } from './schema.js';
-import { egressHost, planRunNetwork, PROVIDER_ENDPOINTS } from './network.js';
+import { egressHost, MASTER_TLS_NAME, planRunNetwork, PROVIDER_ENDPOINTS } from './network.js';
 
 const runId = '01JRUNAAAAAAAAAAAAAAAAAAAA';
 
@@ -60,6 +60,7 @@ describe('run network policy (task 178)', () => {
       masterUrl: 'https://vibe.example.org',
     });
     expect(plan.egress).toEqual({ allow: [...PROVIDER_ENDPOINTS.claude, 'vibe.example.org'].sort() });
+    expect(plan.env.NO_PROXY).not.toContain(MASTER_TLS_NAME);
     expect(plan.env.VIBEM_API).toBeUndefined();
   });
 
@@ -75,6 +76,10 @@ describe('run network policy (task 178)', () => {
     const host = egressHost(runId);
     expect(plan.egress?.forwards).toEqual([{ port: 3100, target: '10.0.1.10:3100' }]);
     expect(plan.env.VIBEM_API).toBe(`https://${host}:3100`);
+    // git reaches the read proxy as the certificate's fixed name, the sidecar's alias, never through the proxy (VM-580).
+    expect(plan.egress?.aliases).toEqual([MASTER_TLS_NAME]);
+    expect(plan.env.NO_PROXY).toBe(`localhost,127.0.0.1,${host},vibem-master`);
+    expect(plan.env.no_proxy).toBe(plan.env.NO_PROXY);
     // Without a port the TLS default applies.
     const dflt = planRunNetwork({
       runId,

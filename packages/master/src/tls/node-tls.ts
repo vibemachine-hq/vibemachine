@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSy
 import { isIP } from 'node:net';
 import { hostname, networkInterfaces } from 'node:os';
 import { join } from 'node:path';
+import { MASTER_TLS_NAME } from '@vibem/shared';
 import { certFingerprint, createCa, issueCert } from './x509.js';
 
 export interface NodeTlsMaterial {
@@ -121,7 +122,8 @@ export class NodeTls {
     const local = (this.opts.local ?? localNames)();
     const extra = splitHosts(this.opts.hosts ?? []);
     return {
-      dns: [...new Set([...local.dns, ...extra.dns])],
+      // The fixed name runs' git reaches the read proxy under (task VM-580); an older certificate is re-issued for it.
+      dns: [...new Set([...local.dns, ...extra.dns, MASTER_TLS_NAME])],
       ips: [...new Set([...local.ips, ...extra.ips])],
     };
   }
@@ -181,6 +183,11 @@ export class NodeTls {
   /** Names and addresses in the server certificate being served (after {@link ensure}; task VM-81). */
   serverNames(): string[] {
     return certSanNames((this.material ?? this.ensure()).serverCert);
+  }
+
+  /** {@link serverNames} a machine can reach the master by: without the fixed `vibem-master` of runs' git (VM-580). */
+  addressNames(): string[] {
+    return this.serverNames().filter((n) => n !== MASTER_TLS_NAME);
   }
 
   /** The CA certificate and its fingerprint (after {@link ensure}). */

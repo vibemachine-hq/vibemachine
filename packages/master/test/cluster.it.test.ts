@@ -261,6 +261,32 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         );
         expect(health.Log.at(-1)?.Output).toMatch(/^healthy: connected to the master/);
       }
+      // git in a node container reaches the master's read proxy over TLS as vibem-master with only the CA, the host
+      // name checked (task VM-580; runs map the name like curloptResolve does here). The proxy refuses a fetch without
+      // a token: a 401, not a certificate error.
+      const ca = ((await (await fetch(`${url}/api/v1/nodes/ca`)).json()) as { pem: string }).pem;
+      const node1 = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-1${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
+      const git = spawnSync(
+        'docker',
+        [
+          'exec',
+          '-e',
+          `CA=${ca}`,
+          '-e',
+          `M=${env.VIBEM_IT_CLUSTER_MASTER}`,
+          node1,
+          'sh',
+          '-c',
+          'ip=$(getent hosts "$M" | cut -d" " -f1); printf "%s" "$CA" > /tmp/vm580-ca.pem; ' +
+            'GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null git -c http.https://vibem-master:3100/.sslCAInfo=/tmp/vm580-ca.pem ' +
+            '-c "http.curloptResolve=vibem-master:3100:$ip" ls-remote https://vibem-master:3100/git-proxy/none.git 2>&1; true',
+        ],
+        { encoding: 'utf8', timeout: 60_000 },
+      );
+      expect(git.stdout).not.toMatch(/SSL|certificate|subject name/i);
+      expect(git.stdout).toMatch(
+        /401|terminal prompts disabled|could not read Username|Authentication failed|not found/i,
+      );
       const ls = vibem('node', 'ls');
       expect(ls).toMatch(/it-1/);
       expect(ls).toMatch(/it-2/);

@@ -15,6 +15,7 @@ import {
   nodeCredentials,
   gitFailure,
   remoteProtocol,
+  sessionGitConfig,
   WorkspaceManager,
   type WorkspaceRepo,
 } from './workspace.js';
@@ -648,6 +649,41 @@ describe('fetch through the master read proxy (VM-237)', () => {
       await provider?.close();
       await proxy?.close();
     }
+  });
+});
+
+describe('the read proxy over TLS (VM-580)', () => {
+  it("git trusts the master's CA for the proxy URL only", async () => {
+    const proxy = 'https://vibem-master:3100/git-proxy';
+    const config = sessionGitConfig(
+      '/h',
+      [],
+      [],
+      [{ remote: 'https://git.example/o/code.git', proxy: `${proxy}/code.git` }],
+      {
+        url: `${proxy}/`,
+        caFile: '/tmp/vibem-master-ca.pem',
+      },
+    );
+    const file = join(tmp, 'gitconfig');
+    await writeFile(file, config);
+    const get = (url: string) => {
+      try {
+        return execFileSync('git', ['config', '--file', file, '--get-urlmatch', 'http.sslCAInfo', url], {
+          encoding: 'utf8',
+        }).trim();
+      } catch {
+        return null;
+      }
+    };
+    expect(get(`${proxy}/code.git`)).toBe('/tmp/vibem-master-ca.pem');
+    expect(get('https://git.example/o/code.git')).toBeNull();
+    expect(get('https://vibem-master:3100/api/v1')).toBeNull();
+    // No proxied repo, or no CA: nothing about TLS.
+    expect(sessionGitConfig('/h', [], [], [], { url: `${proxy}/`, caFile: '/x' })).not.toContain('sslCAInfo');
+    expect(sessionGitConfig('/h', [], [], [{ remote: 'https://g/x.git', proxy: `${proxy}/x.git` }])).not.toContain(
+      'sslCAInfo',
+    );
   });
 });
 

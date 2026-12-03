@@ -25,6 +25,13 @@ export const EGRESS_MASTER_PORT = 3100;
  */
 export const projectNetworkName = (projectId: string) => `vibem-proj-${projectId.toLowerCase()}`;
 
+/**
+ * A name every master server certificate of the internal CA carries (task VM-580). git cannot pin a CA without
+ * checking the host name, so a run's git reaches the master's read proxy as `https://vibem-master:<port>`: the egress
+ * sidecar's alias in restricted runs, an `/etc/hosts` entry for the master's address in `full` runs.
+ */
+export const MASTER_TLS_NAME = 'vibem-master';
+
 /** Host name of a run's egress sidecar inside the run's network (its container name). */
 export const egressHost = (runId: string) => `vibem-egress-${runId.toLowerCase()}`;
 
@@ -98,6 +105,7 @@ export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
     no_proxy: `localhost,127.0.0.1,${host}`,
   };
   const forwards: { port: number; target: string }[] = [];
+  const aliases: string[] = [];
   if (input.masterUrl) {
     const u = new URL(input.masterUrl);
     if (u.protocol === 'http:' || input.masterCaPinned) {
@@ -106,6 +114,12 @@ export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
       const tls = u.protocol === 'https:';
       forwards.push({ port: EGRESS_MASTER_PORT, target: `${u.hostname}:${u.port || (tls ? '443' : '80')}` });
       env.VIBEM_API = `${tls ? 'https' : 'http'}://${host}:${EGRESS_MASTER_PORT}${u.pathname.replace(/\/$/, '')}`;
+      if (tls) {
+        // git's read proxy URL (task VM-580): the certificate's fixed name, the sidecar here; never through the proxy.
+        aliases.push(MASTER_TLS_NAME);
+        env.NO_PROXY += `,${MASTER_TLS_NAME}`;
+        env.no_proxy += `,${MASTER_TLS_NAME}`;
+      }
     } else {
       allow.add(u.hostname.toLowerCase());
     }
@@ -115,5 +129,12 @@ export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
     forwards.push({ port: EGRESS_BROWSER_PORT, target: `${input.browser.host}:${input.browser.port}` });
     env.VIBEM_BROWSER_CDP = `http://${host}:${EGRESS_BROWSER_PORT}`;
   }
-  return { egress: { allow: [...allow].sort(), ...(forwards.length ? { forwards } : {}) }, env };
+  return {
+    egress: {
+      allow: [...allow].sort(),
+      ...(forwards.length ? { forwards } : {}),
+      ...(aliases.length ? { aliases } : {}),
+    },
+    env,
+  };
 }

@@ -3182,8 +3182,15 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   VM-34): `VIBEM_API` is the node's https master URL, the CA goes into the session as a file
   (`/tmp/vibem-master-ca.pem`, `VIBEM_CA_FILE`, `NODE_EXTRA_CA_CERTS`) and the vibem CLI (also as MCP server) pins it
   without checking the host name, like the node — so an address outside the certificate (the egress sidecar's TCP
-  forward on restricted networks) works. The git read proxy stays on the plain port (git cannot pin a CA without the
-  host-name check); `VIBEM_RUN_MASTER_URL` (often plain http) still overrides the session URL, without a CA. Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
+  forward on restricted networks) works. git checks host names, so every master certificate also carries the fixed
+  name `vibem-master` (task VM-580; an older certificate is re-issued for it on start) and a run's git fetches the read
+  proxy as `https://vibem-master:<port>/git-proxy/…`, trusting the CA for that URL only (`http.<url>.sslCAInfo` in the
+  session git config): in restricted runs `vibem-master` is a network alias of the egress sidecar (port 3100, its TCP
+  forward to the master; in `NO_PROXY`), in `full` runs an `/etc/hosts` entry for the master's address as the node
+  resolves it. The node reads the served certificate's names before a run (cached 10 min) and keeps the plain port of
+  the same master — with a line in its log — when the name is missing, the master's address is loopback or the run
+  uses the host runtime; join lines and the Add node hint never offer `vibem-master` as an address.
+  `VIBEM_RUN_MASTER_URL` (often plain http) still overrides the session URL, without a CA. Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
   turns the internal TLS off. The node keeps the values in memory and redacts them from the run's
   spool before anything is written. Into the container they never go as Docker `Env` (kept in the container config on
   the node disk until removal; task 252): the docker runtime sets only `VIBEM_SECRETS_STDIN=1` and writes them as the

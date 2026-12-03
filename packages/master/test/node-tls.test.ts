@@ -1,7 +1,8 @@
 // Internal TLS of the node channel (task 260): the CA store (permissions, reuse, rotation) and the master serving
 // plain HTTP and TLS on one port, the CA at /nodes/ca and its fingerprint on join tokens.
 import { X509Certificate } from 'node:crypto';
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpsRequest } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,12 +10,13 @@ import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
+import { masterCertNames } from '@vibem/node';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { bareHost, certHosts, NodeTls, splitHosts } from '../src/tls/node-tls.js';
-import { certFingerprint } from '../src/tls/x509.js';
+import { certFingerprint, issueCert } from '../src/tls/x509.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
 
@@ -56,6 +58,21 @@ describe('NodeTls (task 260)', () => {
     writeFileSync(join(path, 'server.crt'), foreign.serverCert);
     expect(new NodeTls({ dir: path, local: moved }).ensure().issued).toBe('not issued by the current CA');
     expect(new NodeTls({ dir: path, local: moved }).ensure().fingerprint).toBe(first.fingerprint);
+  });
+
+  it('every server certificate carries vibem-master; an older one is re-issued for it (task VM-580)', () => {
+    const path = join(dir, 'tls');
+    const first = new NodeTls({ dir: path, local }).ensure();
+    expect(new X509Certificate(first.serverCert).checkHost('vibem-master')).toBe('vibem-master');
+    const ca = { cert: first.caCert, key: readFileSync(join(path, 'ca.key'), 'utf8') };
+    const old = issueCert({ cn: 'vibem-master', ...local(), serverAuth: true, days: 365, issuer: ca });
+    writeFileSync(join(path, 'server.crt'), old.cert);
+    writeFileSync(join(path, 'server.key'), old.key);
+    expect(new NodeTls({ dir: path, local }).ensure().issued).toBe('missing vibem-master');
+    expect(new NodeTls({ dir: path, local }).serverNames()).toContain('vibem-master');
+    // Not an address to offer anybody (join lines, the Add node dialog's certificate hint).
+    expect(new NodeTls({ dir: path, local }).addressNames()).not.toContain('vibem-master');
+    expect(new NodeTls({ dir: path, local }).addressNames()).toContain('pi.local');
   });
 });
 
@@ -169,6 +186,40 @@ describe('master with node TLS on its port (task 260)', () => {
     // A client pinning another CA refuses the server.
     const other = new NodeTls({ dir: join(dir, 'other'), local }).ca().pem;
     await expect(https('/api/v1/health', other)).rejects.toThrow(/certificate|signature/i);
+  });
+
+  it('git reaches the master as vibem-master with only the CA, host name checked (task VM-580)', async () => {
+    const ca = tls.ca();
+    // What the node reads before a run: the served certificate carries the name.
+    expect(await masterCertNames(`https://127.0.0.1:${port}`, ca.pem)).toContain('vibem-master');
+    const caFile = join(dir, 'ca.pem');
+    writeFileSync(caFile, ca.pem);
+    // A run's git (libcurl): the CA for the URL only, the name mapped like the run's /etc/hosts entry.
+    // Async: the master answering git runs in this process.
+    const git = (url: string) =>
+      new Promise<string>((resolve) => {
+        execFile(
+          'git',
+          [
+            '-c',
+            `http.${url}.sslCAInfo=${caFile}`,
+            '-c',
+            `http.curloptResolve=vibem-master:${port}:127.0.0.1`,
+            '-c',
+            `http.curloptResolve=other-name:${port}:127.0.0.1`,
+            'ls-remote',
+            `${url}git-proxy/none.git`,
+          ],
+          { timeout: 20_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_GLOBAL: '/dev/null' } },
+          (_err, _stdout, stderr) => resolve(String(stderr)),
+        );
+      });
+    const ok = await git(`https://vibem-master:${port}/`);
+    // TLS holds; the proxy itself refuses the missing credentials.
+    expect(ok).not.toMatch(/SSL|certificate/i);
+    expect(ok).toMatch(/401|Authentication|could not read Username|terminal prompts disabled|not found|404/i);
+    // A name outside the certificate fails the host-name check.
+    expect(await git(`https://other-name:${port}/`)).toMatch(/SSL|certificate|subject/i);
   });
 
   it('WebSocket upgrades work over TLS (the node channel answers its auth check)', async () => {

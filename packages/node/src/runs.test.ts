@@ -331,9 +331,51 @@ describe('RunExecutor', () => {
     await until(() => runtime.started.length === 2);
     expect(runtime.started[1]!.env.VIBEM_CA_FILE).toBeUndefined();
     expect(runtime.started[1]!.files?.[RUN_MASTER_CA_PATH]).toBeUndefined();
-    // git cannot pin the CA: its read proxy stays on the plain port of the same master.
     expect(plainMasterUrl('https://master:3100', ca)).toBe('http://master:3100');
     expect(plainMasterUrl('https://master:3100', undefined)).toBe('https://master:3100');
+  });
+
+  it('git reads the master proxy over TLS as vibem-master (VM-580): hosts entry when full, the sidecar when restricted', async () => {
+    const ca = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
+    const proxySecrets = {
+      ...channel,
+      requestSecrets: () => Promise.resolve({ VIBEM_GIT_PROXY: '/git-proxy', VIBEM_GIT_TOKEN: 'vgr_x' }),
+    };
+    let names = ['localhost', 'vibem-master'];
+    const logs: string[] = [];
+    const ex = new RunExecutor(
+      executorOptions({
+        masterUrl: 'https://master.lan:3100',
+        masterCa: ca,
+        masterCertNames: () => Promise.resolve(names),
+        resolveHost: (h) => Promise.resolve(h === 'master.lan' ? '10.0.1.5' : null),
+        log: (m) => logs.push(m),
+      }),
+    );
+    ex.attach(proxySecrets);
+    const go = async (id: string, extra: Partial<RunStart>) => {
+      const n = runtime.started.length;
+      runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
+      await ex.start(run({ id, account: { id: 'codex-pi', node_login: true }, ...extra }));
+      await until(() => runtime.started.length === n + 1);
+      return { input: prepared.at(-1)!, spec: runtime.started.at(-1)! };
+    };
+    const full = await go('01M8A0000000000000000RUNF1', { extra_hosts: ['db:10.0.1.9'] });
+    expect(full.input.readProxy).toBe('https://vibem-master:3100/git-proxy');
+    expect(full.input.readProxyCaFile).toBe(RUN_MASTER_CA_PATH);
+    expect(full.spec.extraHosts).toEqual(['db:10.0.1.9', 'vibem-master:10.0.1.5']);
+    expect(full.spec.files?.[RUN_MASTER_CA_PATH]).toBe(ca);
+    const restricted = await go('01M8A0000000000000000RUNR1', { network: { policy: 'none', allow: [] } });
+    expect(restricted.input.readProxy).toBe('https://vibem-master:3100/git-proxy');
+    expect(restricted.spec.extraHosts).toBeUndefined();
+    expect(restricted.spec.egress?.aliases).toEqual(['vibem-master']);
+    // A master whose certificate lacks the name yet: the plain port of the same master, logged.
+    names = ['localhost'];
+    const old = await go('01M8A0000000000000000RUNO1', {});
+    expect(old.input.readProxy).toBe('http://master.lan:3100/git-proxy');
+    expect(old.input.readProxyCaFile).toBeUndefined();
+    expect(old.spec.extraHosts).toBeUndefined();
+    expect(logs.join('\n')).toMatch(/plain HTTP: the master's certificate lacks vibem-master/);
   });
 
   it('MCP servers (task 292): claude gets --mcp-config with a reference-only file, resolved env in secrets', async () => {

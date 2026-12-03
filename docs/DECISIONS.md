@@ -2444,7 +2444,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   differs per run, and a master in Docker does not know the host's addresses. The vibem CLI in the session therefore
   trusts the CA it gets as `VIBEM_CA_FILE` and skips the host-name check — the same model as the node channel (the
   private CA issues only the master's certificate). Clients that cannot do that (git over libcurl) keep the plain port
-  for the read proxy; a follow-up covers it.
+  for the read proxy; a follow-up covers it (VM-580, entry below).
+- **2026-12-03 — git reaches the read proxy over TLS under a fixed certificate name, `vibem-master` (task VM-580).**
+  libcurl cannot pin a CA without the host-name check, and the names a run uses for the master differ per run (the
+  egress sidecar) or are unknown to a master in Docker. Options weighed: pinning the server's public key with
+  verification off (breaks on every certificate re-issue, which brings a new key), a git remote helper tunnelling
+  through the vibem CLI (a new transport to maintain), a TLS-terminating forward in the sidecar (restricted runs only).
+  Chosen: one fixed name in every master certificate and per-run name resolution — an alias of the sidecar on the
+  run's internal network, an `/etc/hosts` entry in `full` runs — with git trusting the CA for the proxy URL only. A
+  master whose certificate lacks the name and the host runtime keep the plain port (logged by the node).
 - **2026-12-03 — A run finds its test machine's probe on the machine, not in the probe list (task VM-554).** Run tokens
   still cannot list or read probes (their inventory and other machines' probes are the owner's). Instead
   `TestMachine` gains `probe_id`: the newest probe registered from that machine's bootstrap line, null before it ran.

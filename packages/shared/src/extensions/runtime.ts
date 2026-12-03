@@ -118,6 +118,11 @@ export interface RuntimeEgress {
    * support). Inside the run the sidecar is reachable as `egressHost(runId)`.
    */
   forwards?: readonly { port: number; target: string }[];
+  /**
+   * More names of the sidecar inside the run's network (task VM-580: `vibem-master`, a name in the master's server
+   * certificate, so git reaches the master's read proxy over TLS through the forward with the host name checked).
+   */
+  aliases?: readonly string[];
 }
 
 export interface RuntimeMount {
