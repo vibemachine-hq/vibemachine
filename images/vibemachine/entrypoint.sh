@@ -44,6 +44,16 @@ case " ${NODE_OPTIONS:-} " in
     ;;
 esac
 
+# The node's diagnostic report on a fatal error (task VM-602) must not hold the environment: the runtime setting is
+# ignored on that path in Node 22, the flag is not.
+case " ${NODE_OPTIONS:-} " in
+  *--report-exclude-env*) ;;
+  *)
+    NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--report-exclude-env"
+    export NODE_OPTIONS
+    ;;
+esac
+
 if [ "$#" -gt 0 ]; then
   exec "$@"
 fi

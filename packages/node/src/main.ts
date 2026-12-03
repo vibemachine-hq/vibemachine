@@ -33,7 +33,7 @@ import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
-import { installCrashRecorder, markCleanExit, notePreviousExit } from './restart-cause.js';
+import { installCrashRecorder, installFatalReports, markCleanExit, notePreviousExit } from './restart-cause.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
 import { MasterWatchdog, type WatchdogHttp } from './watchdog.js';
@@ -328,6 +328,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       return exit;
     };
     const uninstallCrashRecorder = io.recordCrashes ? installCrashRecorder(processDir, log) : () => undefined;
+    // A fatal runtime error (V8 out of heap) leaves a diagnostic report for the next start (task VM-602).
+    if (io.recordCrashes) installFatalReports(processDir, io.env);
     const watchdog = new MasterWatchdog({
       dir: dataDir.path('watchdog'),
       master: cfg.master,

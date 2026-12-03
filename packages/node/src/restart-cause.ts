@@ -7,13 +7,23 @@
  * - a marker without a crash record → it was killed without a chance to say so: SIGKILL from the kernel's OOM killer
  *   (the node container's memory limit), `docker kill`/a Docker or host restart, or a power loss.
  * The finding goes into the node log and the first hello (`previous_exit`), so lost runs say why.
+ *
+ * A fatal error of the runtime (V8 running out of heap) kills the process before any handler runs, so the node also
+ * turns on Node's diagnostic report for fatal errors (task VM-602): a few KB in the same private dir with the trigger,
+ * the heap by space, RSS and the JS stack. The next start reads the newest report of the previous process into the
+ * crash detail, strips the environment from it and keeps the newest {@link REPORTS_KEPT}. A heap snapshot
+ * (`--heapsnapshot-near-heap-limit`) was measured instead and dropped: it needs about ten times the used heap, so in a
+ * 512 MB node container it turned the V8 abort into a cgroup OOM kill with an empty snapshot.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NodePreviousExit } from '@vibem/shared';
 
 const MARKER = 'running.json';
 const CRASH = 'crash.json';
+/** Diagnostic reports kept in the process dir (newest first). */
+export const REPORTS_KEPT = 3;
+const REPORT_FILE = /^report\..*\.json$/;
 
 interface Marker {
   pid: number;
@@ -64,6 +74,8 @@ export function notePreviousExit(
     };
   }
   if (!marker) return null;
+  const report = fatalReport(dir, Date.parse(marker.started_at));
+  if (report) return { cause: 'crash', at: report.at, detail: report.detail };
   const limit = opts.memoryLimitMb === undefined ? ownMemoryLimitMb() : opts.memoryLimitMb;
   return {
     cause: 'killed',
@@ -72,6 +84,97 @@ export function notePreviousExit(
       `the previous node process (started ${marker.started_at}) was killed without a clean stop: an OOM kill of the ` +
       `node agent${limit !== null ? ` (its memory limit is ${limit} MB)` : ''}, a Docker or host restart, or a power loss`,
   };
+}
+
+const MB = 1024 * 1024;
+const mb = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n / MB) : null);
+
+interface DiagnosticReport {
+  header?: { event?: string; trigger?: string; dumpEventTime?: string };
+  javascriptHeap?: { usedMemory?: number; memoryLimit?: number; heapSpaces?: Record<string, { used?: number }> };
+  resourceUsage?: { rss?: number | string; maxRss?: number | string };
+  environmentVariables?: unknown;
+}
+
+/** One line about a diagnostic report: the event, the heap against its limit, its biggest spaces, RSS. */
+export function reportSummary(r: DiagnosticReport): string {
+  const heap = r.javascriptHeap;
+  const used = mb(heap?.usedMemory);
+  const limit = mb(heap?.memoryLimit);
+  const spaces = Object.entries(heap?.heapSpaces ?? {})
+    .map(([name, s]) => [name.replace(/_space$/, '').replace(/_/g, ' '), mb(s.used) ?? 0] as const)
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([name, n]) => `${name} ${n} MB`);
+  const rss = mb(Number(r.resourceUsage?.rss));
+  const parts = [
+    used !== null ? `heap ${used}${limit !== null ? ` of ${limit}` : ''} MB used` : null,
+    spaces.length ? spaces.join(', ') : null,
+    rss !== null ? `RSS ${rss} MB` : null,
+  ].filter(Boolean);
+  const event = (r.header?.event ?? 'fatal error').replace(/^Allocation failed - /, '');
+  return `${event}${parts.length ? ` (${parts.join('; ')})` : ''}`;
+}
+
+/** Turns on Node's diagnostic report for fatal errors into `dir` (task VM-602); `VIBEM_NODE_REPORTS=0` opts out. */
+export function installFatalReports(dir: string, env: Readonly<Record<string, string | undefined>>): boolean {
+  if (env.VIBEM_NODE_REPORTS === '0') return false;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  process.report.directory = dir;
+  process.report.compact = true;
+  (process.report as { excludeNetwork?: boolean }).excludeNetwork = true;
+  // Ignored on the fatal-error path in Node 22 (the entrypoint passes --report-exclude-env; the next start strips it).
+  process.report.excludeEnv = true;
+  process.report.reportOnFatalError = true;
+  return true;
+}
+
+/**
+ * The newest diagnostic report written since `since` (ms), summed up; every report is stripped of its environment
+ * and made private, and only the newest {@link REPORTS_KEPT} stay. Null without one.
+ */
+export function fatalReport(dir: string, since: number): { at: string | null; detail: string; path: string } | null {
+  let files: { path: string; mtime: number }[];
+  try {
+    files = readdirSync(dir)
+      .filter((f) => REPORT_FILE.test(f))
+      .map((f) => ({ path: join(dir, f), mtime: statSync(join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime);
+  } catch {
+    return null;
+  }
+  for (const old of files.slice(REPORTS_KEPT)) rmSync(old.path, { force: true });
+  let found: { at: string | null; detail: string; path: string } | null = null;
+  for (const [i, f] of files.slice(0, REPORTS_KEPT).entries()) {
+    const r = readJson<DiagnosticReport>(f.path);
+    if (!r) continue;
+    if (r.environmentVariables !== undefined) {
+      delete r.environmentVariables;
+      try {
+        writeFileSync(f.path, JSON.stringify(r));
+      } catch {
+        // Unwritable: left as it is, the dir is private anyway.
+      }
+    }
+    try {
+      chmodSync(f.path, 0o600);
+    } catch {
+      // Best effort.
+    }
+    if (i === 0 && f.mtime >= since) {
+      const at = r.header?.dumpEventTime;
+      found = {
+        at: typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? new Date(Date.parse(at)).toISOString() : null,
+        detail: `the previous node process died of a fatal error: ${reportSummary(r)} — report ${f.path}`.slice(
+          0,
+          1000,
+        ),
+        path: f.path,
+      };
+    }
+  }
+  return found;
 }
 
 /** A clean stop: the next start finds no marker. */

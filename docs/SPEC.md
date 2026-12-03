@@ -320,7 +320,12 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   (`<data>/process/running.json`) while it runs and records an uncaught exception / unhandled rejection
   (`crash.json`) before the process dies; at the next start a crash record means `crash`, a marker without one means
   `killed` (no clean stop: an OOM kill of the node agent — its cgroup memory limit is named —, a Docker/host restart, a
-  power loss). The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
+  power loss). A fatal runtime error (V8 out of heap) kills the process before any handler runs: the node turns on
+  Node's diagnostic report for fatal errors into the same private dir (VM-602; `VIBEM_NODE_REPORTS=0` opts out; the
+  image passes `--report-exclude-env`), and a report written since the marker makes it a `crash` with the event, the
+  heap used of its limit, the biggest heap spaces, RSS and the report's path; every report is stripped of its
+  environment and made 0600, the newest three are kept. No heap snapshots: one needs about ten times the used heap,
+  which in a 512 MB node container turned the V8 abort into a cgroup OOM kill with an empty snapshot. The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running — plus the runs
   whose `run.exit` is still queued from while the channel was down (VM-630), so the master ends them with their real
