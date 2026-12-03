@@ -2238,6 +2238,66 @@ test('phone touch targets are at least 44 px: Settings, Notifications, Prompt bu
   expect(w.problems).toEqual([]);
 });
 
+test('transcript: owner chat messages are right-aligned bubbles; a steer note keeps the steer look (VM-368)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The seeded Shop controller session starts with the owner's message (run.input).
+  await page.goto(`${base()}/projects/shop/controller`);
+  await settle(page);
+  const shop = page.getByRole('region', { name: 'Transcript' }).last();
+  const bubble = shop.locator('[data-owner-message]').last();
+  await expect(bubble).toBeVisible();
+  await expect(shop).not.toContainText('owner · message');
+  // Right-aligned: its right edge is at the transcript's, its left edge well inside.
+  const [b, t] = await Promise.all([bubble.boundingBox(), shop.boundingBox()]);
+  expect(t!.x + t!.width - (b!.x + b!.width)).toBeLessThan(24);
+  expect(b!.x - t!.x).toBeGreaterThan(24);
+  await check(page, w, info, 'transcript-owner-bubble');
+
+  // A session with an owner message, the agent's answer and a steer note (stubbed transcript).
+  const global = await api<Item>(page, '/controller');
+  const t0 = Date.now() - 60_000;
+  const at = (s: number) => new Date(t0 + s * 1000).toISOString();
+  const entries = [
+    {
+      seq: 1,
+      at: at(1),
+      events: [{ kind: 'owner', action: 'message', text: 'Plan the v1.4 release, please.', by: 'owner' }],
+    },
+    { seq: 2, at: at(5), events: [{ kind: 'text', text: 'Three tasks block v1.4: SHO-1, SHO-2 and SHO-3.' }] },
+    { seq: 3, at: at(9), events: [{ kind: 'owner', action: 'steer', text: 'Leave SHO-3 for v1.5.', by: 'owner' }] },
+    {
+      seq: 4,
+      at: at(12),
+      events: [
+        { kind: 'text', text: 'Moved SHO-3 to v1.5.' },
+        { kind: 'result', ok: true },
+      ],
+    },
+  ];
+  await page.route(`**/api/v1/runs/${global.id}/transcript**`, async (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after_seq') ?? 0);
+    await r.fulfill({
+      json: {
+        run_id: global.id,
+        format: 'normalized',
+        items: entries.filter((e) => e.seq > after),
+        last_seq: 4,
+        next_after_seq: null,
+      },
+    });
+  });
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+  await expect(transcript.locator('[data-owner-message]').filter({ hasText: 'Plan the v1.4 release' })).toBeVisible();
+  await expect(transcript.getByText('owner · steer')).toBeVisible();
+  await expect(transcript.locator('[data-owner-message]').filter({ hasText: 'Leave SHO-3' })).toHaveCount(0);
+  await check(page, w, info, 'transcript-owner-bubble-steer');
+  expect(w.problems).toEqual([]);
+});
+
 /** Every time input on the global and project General settings shows its whole value (VM-355). */
 async function timeInputsFit(page: Page, info: TestInfo, suffix: string): Promise<void> {
   const w = watch(page);
