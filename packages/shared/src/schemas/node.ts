@@ -286,6 +286,11 @@ export const NodeHeartbeat = named(
     at: Timestamp.optional(),
     /** Node clock minus master clock at receipt, in ms (set by the master from the node's `at`; task VM-121). */
     clock_skew_ms: z.number().optional(),
+    /**
+     * Master receipt time of the first heartbeat of the current run of `docker_ok: false` heartbeats, carried over
+     * until Docker is back (set by the master; task VM-606): when Docker went down, not the latest heartbeat.
+     */
+    docker_down_since: Timestamp.optional(),
     cpu: z.number().optional(),
     load: z.array(z.number()).optional(),
     /** CPU cores of the node (task 131). */

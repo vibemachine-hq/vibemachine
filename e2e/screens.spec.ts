@@ -3617,6 +3617,52 @@ test('settings registry: Usage and cleanup — usage per project, last cleanup, 
   await dialog.getByRole('button', { name: 'Close' }).last().click();
 });
 
+test('node detail: Docker unavailable keeps the age of the first failing heartbeat (VM-606)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  // Docker went down 18 min ago; heartbeats kept coming (the latest 5 s ago). The master stamps the first failing
+  // heartbeat as `docker_down_since` and the problem's `since` is that, not the latest heartbeat (nodes/problems.ts).
+  const down = new Date(Date.now() - 18 * 60_000).toISOString();
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      status: string;
+      problems?: unknown[];
+      last_heartbeat: { at: string; docker_ok?: boolean; docker_down_since?: string };
+    };
+    n.status = 'ready';
+    n.last_heartbeat.at = new Date(Date.now() - 5_000).toISOString();
+    n.last_heartbeat.docker_ok = false;
+    n.last_heartbeat.docker_down_since = down;
+    n.problems = [
+      {
+        code: 'docker_unavailable',
+        severity: 'error',
+        title: 'Docker unavailable',
+        message: 'The node cannot reach Docker, so container runs cannot start: start Docker on the machine.',
+        since: down,
+        fix: null,
+      },
+    ];
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const item = page.getByRole('list', { name: 'Problems' }).getByRole('listitem').first();
+  await expect(item).toContainText('Docker unavailable');
+  const since = item.getByText('since 18 min ago', { exact: true });
+  await expect(since).toBeVisible();
+  // The absolute time in the title (DESIGN.md §6), never a raw ISO string.
+  await expect(since).toHaveAttribute('title', /^\d{1,2} \w{3} \d{4}, \d\d:\d\d$/);
+  await item.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-docker-down-since');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: System card platforms — QEMU-emulated, none with why (task VM-509)', async ({ page }, info) => {
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');

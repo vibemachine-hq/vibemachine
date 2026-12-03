@@ -379,7 +379,8 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   min), `ram`/`disk` (MB, disk of `/`), `temperature` (°C: hottest CPU-like thermal zone, else a CPU hwmon sensor,
   else zone 0, else null), `throttling` (`vcgencmd get_throttled` value, `0x0` = fine; without access to vcgencmd —
   node user not in the `video` group — only the under-voltage bit from the `rpi_volt` hwmon; null off the Pi),
-  `docker_ok` (Engine `/_ping` on the socket), `clis` (`claude`, `codex`, `git`, `docker` → first line of
+  `docker_ok` (Engine `/_ping` on the socket; the master adds `docker_down_since`, the receipt time of the first
+  heartbeat with `docker_ok: false`, carried over until Docker is back — the Problems card's "since", task VM-606), `clis` (`claude`, `codex`, `git`, `docker` → first line of
   `--version`), `accounts` (`<provider>/<account>` for every `<node data>/accounts/<account>/<provider>/` holding the
   provider's credential file — `<account>` = account ULID or name — plus the legacy
   `~/.config/vibemachine/accounts/<provider>/<name>/` (`$VIBEM_NODE_ACCOUNTS_DIR`); the node user's own `~/.claude` /

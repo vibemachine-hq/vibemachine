@@ -24,7 +24,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode }
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
-import { ago, plural } from '../ui/format.js';
+import { ago, fullTime, plural } from '../ui/format.js';
 import { ContainersPanel } from './containers/ContainersPanel.js';
 import { JoinTokensCard } from './JoinTokensCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
@@ -853,7 +853,11 @@ function ProblemsCard({ node: n }: { node: Node }) {
               <div className="flex flex-wrap items-center gap-2">
                 <Pill tone={PROBLEM_TONE[p.severity]}>{p.severity}</Pill>
                 <span className="font-[650] break-words">{p.title}</span>
-                {p.since ? <span className="text-[12px] text-tx3">since {ago(p.since)}</span> : null}
+                {p.since ? (
+                  <span className="text-[12px] text-tx3" title={fullTime(p.since)}>
+                    since {ago(p.since)}
+                  </span>
+                ) : null}
               </div>
               <p className="mt-1 text-[13px] break-words text-tx2">{p.message}</p>
             </div>

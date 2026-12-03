@@ -14,6 +14,20 @@ export interface NodeProblemsContext {
   statusSince?: string | null;
 }
 
+/**
+ * When Docker went down (task VM-606): the previous heartbeat's stamp (or, for a heartbeat stored before the stamp
+ * existed, its own time) while Docker stays down, `at` on the first failing heartbeat, none once it is back.
+ */
+export function dockerDownSince(
+  prev: Pick<NodeHeartbeat, 'at' | 'docker_ok' | 'docker_down_since'> | null | undefined,
+  dockerOk: boolean | undefined,
+  at: string,
+): string | undefined {
+  if (dockerOk !== false) return undefined;
+  if (prev?.docker_ok === false) return prev.docker_down_since ?? prev.at ?? at;
+  return at;
+}
+
 const ORDER: Record<NodeProblem['severity'], number> = { error: 0, warning: 1, info: 2 };
 
 /** Share of its memory limit at which the node agent is warned about (task VM-551). */
@@ -183,7 +197,7 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       severity: 'error',
       title: 'Docker unavailable',
       message: 'The node cannot reach Docker, so container runs cannot start: start Docker on the machine.',
-      since: hb.at ?? null,
+      since: hb.docker_down_since ?? hb.at ?? null,
     });
   }
   const disk = n.effective_resources.disk;
