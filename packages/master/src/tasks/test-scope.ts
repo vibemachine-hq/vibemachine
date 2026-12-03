@@ -57,6 +57,56 @@ export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: T
   };
 }
 
+/** A lost run's work may still be salvaged this long after it ended (VM-529); afterwards its tasks are testable. */
+export const LOST_SALVAGE_GRACE_MS = 24 * 3600_000;
+const MERGE_DONE = new Set(['review', 'verified', 'done']);
+
+/**
+ * Review tasks whose work is not on the merge branch yet (VM-529), with why — no test run is offered them (`next`,
+ * the run's own tasks, the review queue in its prompt). By the newest non-test run that worked on the task:
+ * - still active (queued … idle): its branch is merged when it ends;
+ * - `lost` less than {@link LOST_SALVAGE_GRACE_MS} ago: its node may still salvage the work, which then becomes a
+ *   merge task the task depends on (VM-528); a salvage merge task the task depends on that reached review/done counts
+ *   as merged.
+ * Merge conflicts and salvaged branches are dependencies (merge tasks), which `next` checks on its own.
+ */
+export function unmergedReview(
+  repos: Pick<Repositories, 'runs' | 'tasks'>,
+  projectId: string,
+  now: number,
+  selfRunId?: string,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  const review = repos.tasks.list(projectId, { status: 'review' });
+  if (review.length === 0) return out;
+  const wanted = new Set(review.map((t) => t.id));
+  const last = new Map<string, Run>();
+  const since = new Date(now - LOOKBACK_MS).toISOString();
+  const runs = repos.runs
+    .list({ project_id: projectId, since })
+    .filter((r) => r.id !== selfRunId && r.mode !== 'test')
+    .sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const r of runs) for (const id of r.task_ids) if (wanted.has(id)) last.set(id, r);
+  for (const task of review) {
+    const r = last.get(task.id);
+    if (!r) continue;
+    if (ACTIVE.has(r.status)) {
+      out.set(task.id, `its run ${r.id} is still ${r.status}; its work is merged when the run ends`);
+      continue;
+    }
+    if (r.status !== 'lost') continue;
+    const ended = Date.parse(r.ended_at ?? r.created_at);
+    if (!Number.isFinite(ended) || now - ended > LOST_SALVAGE_GRACE_MS) continue;
+    const salvaged = task.depends_on.some((id) => {
+      const dep = repos.tasks.get(id);
+      return dep?.type === 'merge' && MERGE_DONE.has(dep.status);
+    });
+    if (salvaged) continue;
+    out.set(task.id, `its run ${r.id} was lost; its work is not merged (a salvaged branch becomes a merge task first)`);
+  }
+  return out;
+}
+
 /**
  * Tasks held by the project's other active test sessions (task VM-333): a task a test run took through `vibem next`
  * or acted on is in its `task_ids`; no other test session is offered it while that run is active. When the run ends,

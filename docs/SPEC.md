@@ -1431,7 +1431,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   pushed a run branch with commits for, after runs that ended `succeeded`, `stopped` or `limited` (a failed run's
   work stays on its branch). A conflict creates one merge task per branch (`Merge <branch> into <merge_to> (<repo>)`,
   type `merge`, priority 0, label `merge`, the branch's files and how to merge it) and seeds the project's
-  agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The conflicting
+  agent-editable prompt `merge-rules` (the `merge.md` above), which merge runs get in their prompt. The run's tasks
+  in `review` get a dependency on that merge task (VM-529): their work is not on `merge_to` until it is merged, so test
+  runs wait for it (a merge task in `review` or `done` satisfies it). **Test runs get only merged work (VM-529):**
+  `tasks/next?mode=test` (also a test run's own task and its prompt's review queue) skips a review task whose newest
+  work run is still active (its branch merges when that run ends) or was lost less than 24 h ago with no merge task
+  it depends on in `review`/`done` (the salvaged branch becomes a merge task first, VM-528); the explain reason says
+  `<KEY> is not merged yet: …`. The conflicting
   branch is already in the merge run's session repo as `origin/<branch>`; once a later merge moves `merge_to` past
   it (the merge run merged it), the master deletes it on the provider (`GitProvider.deleteMergedBranch`, only when
   `merge_to` contains its head; merge tasks of the last 14 days; task 300). A merge task of a branch deleted that way

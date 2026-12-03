@@ -59,7 +59,7 @@ import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
 import { READ_PROXY_PREFIX, readProxyName, type GitReadProxy } from '../git/read-proxy.js';
-import { claimedByOtherTests, testRunScope } from '../tasks/test-scope.js';
+import { claimedByOtherTests, testRunScope, unmergedReview } from '../tasks/test-scope.js';
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -1208,11 +1208,20 @@ export class NodeRunDispatcher implements RunDispatcher {
     const scope = run.mode === 'test' ? testRunScope(repos, run) : null;
     // Parallel test sessions (VM-333): tasks other active test sessions hold are theirs.
     const others = run.mode === 'test' ? claimedByOtherTests(repos, project.id, run.id) : null;
+    // Review tasks whose work is not merged yet (VM-529) are not in the queue either.
+    const unmerged = run.mode === 'test' ? unmergedReview(repos, project.id, this.now(), run.id) : null;
     const queue =
       run.mode === 'test'
         ? repos.tasks
             .list(project.id, { status: 'review' })
-            .filter((t) => t.id !== task?.id && (!scope || scope(t)) && !others?.has(t.id))
+            .filter(
+              (t) =>
+                t.id !== task?.id &&
+                (!scope || scope(t)) &&
+                !others?.has(t.id) &&
+                !unmerged?.has(t.id) &&
+                t.depends_on.every((id) => ['done', 'review'].includes(repos.tasks.get(id)?.status ?? '')),
+            )
             .sort(
               (a, b) => a.created_at.localeCompare(b.created_at) || a.key.localeCompare(b.key, 'en', { numeric: true }),
             )

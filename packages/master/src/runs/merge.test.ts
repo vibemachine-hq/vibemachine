@@ -192,6 +192,20 @@ describe('MergeService (task 52)', () => {
     expect(mdb.repos.events.list({ type: 'prompt.changed' })[0]?.summary).toMatch(/merge-rules v2/);
   });
 
+  it("a conflict makes the run's review tasks wait for the merge task (VM-529)", async () => {
+    const inReview = mdb.repos.tasks.create({ project_id: projectId, title: 'Done work', status: 'review' } as never);
+    const left = mdb.repos.tasks.create({ project_id: projectId, title: 'Unfinished', status: 'ready' } as never);
+    const run = endedRun('succeeded', ['workspace'], 'dev', [inReview.id, left.id]);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['a.ts'] });
+    await merges.afterRun(run);
+    const merge = mdb.repos.tasks.list(projectId).find((t) => t.type === 'merge')!;
+    expect(mdb.repos.tasks.get(inReview.id)!.depends_on).toEqual([merge.id]);
+    expect(mdb.repos.tasks.get(left.id)!.depends_on).toEqual([]);
+    // A retry finds the open merge task: the dependency is not doubled.
+    await merges.afterRun(run);
+    expect(mdb.repos.tasks.get(inReview.id)!.depends_on).toEqual([merge.id]);
+  });
+
   it('after the merge run merged a conflicting branch, that branch is deleted; other repos/bases are left (task 300)', async () => {
     const run = endedRun('succeeded', ['workspace', 'lib']);
     const branch = `vibem/run-${run.id}`;

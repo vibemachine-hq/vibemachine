@@ -233,7 +233,10 @@ export class MergeService {
     const open = repos.tasks
       .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
       .find((t) => t.type === 'merge' && t.title === title);
-    if (open) return open.key;
+    if (open) {
+      this.waitForMerge(run, open);
+      return open.key;
+    }
     this.ensureRules(run.project_id);
     const task = this.opts.tasks.create(
       run.project_id,
@@ -264,7 +267,22 @@ export class MergeService {
       },
       { kind: 'controller', actor: 'system' },
     );
+    this.waitForMerge(run, task);
     return task.key;
+  }
+
+  /**
+   * The run's tasks in `review` wait for the merge task of its conflicting branch (VM-529): their work is not on
+   * `merge_to` until it is merged, so a test run must not verify them before (a dependency in review/done unblocks).
+   */
+  private waitForMerge(run: Run, merge: Task): void {
+    if (this.terminals.has(run.id)) return;
+    const { repos } = this.opts;
+    for (const id of run.task_ids) {
+      const t = repos.tasks.get(id);
+      if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+      repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] });
+    }
   }
 
   /**

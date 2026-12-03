@@ -2329,3 +2329,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (unknown names refused, renames and deletions followed, start sweep) covers it and projects can override it. Empty
   lists keep today's behaviour. A provider without accounts in a mode's list (a limit fallback) uses the common order,
   so fallbacks keep working; a mode's list must match its configured provider (400 otherwise).
+- **2026-12-03 — Test runs get only review work that is merged (task VM-529).** A test run verified (and kept
+  re-taking) a task whose run was lost: its work was on no merge branch, so the test checked code that was not there.
+  `tasks/next?mode=test` now skips review tasks whose newest work run is active or was lost within 24 h without a merge
+  task in review/done that the task depends on, and a merge conflict makes the run's review tasks depend on the merge
+  task. The 24 h grace keeps old lost runs (work merged by hand, or none) from blocking verification forever; the
+  dependency on the merge task is the durable signal. SPEC §6.5.

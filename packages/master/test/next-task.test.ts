@@ -246,3 +246,99 @@ describe('bundle', () => {
     expect(text).toContain('Attempt 2 of 3.');
   });
 });
+
+describe('test runs get only merged review work (VM-529)', () => {
+  // The lost-run grace compares stored times with the real clock: a database whose fake clock starts now.
+  beforeEach(async () => {
+    await app.close();
+    mdb.close();
+    mdb = memoryDb(Date.now());
+    tokens = new TokenService({ repos: mdb.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+    ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      git: new FakeGitProvider(),
+    });
+  });
+  const workRun = (status: string, taskIds: string[], endedMsAgo: number | null = null) => {
+    const r = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status,
+      task_ids: taskIds,
+    } as never);
+    if (endedMsAgo !== null) {
+      mdb.repos.runs.update(r.id, { ended_at: new Date(Date.now() - endedMsAgo).toISOString() } as never);
+    }
+    return r;
+  };
+  const testRun = (taskIds: string[] = []) => {
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'test',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      task_ids: taskIds,
+    } as never);
+    return { run, token: tokens.create({ scope: `run:${run.id}` }).secret };
+  };
+  const review = async (title: string) => {
+    const t = await create({ title });
+    mdb.repos.tasks.update(t.id, { status: 'review' });
+    return t;
+  };
+
+  it('a task of a lost run is not offered — not even as the run’s own task — until its salvage merge task is merged', async () => {
+    const lostTask = await review('reviewed by a lost run');
+    const fine = await review('reviewed and merged');
+    workRun('lost', [lostTask.id], 60_000);
+    workRun('succeeded', [fine.id], 120_000);
+    // The test run had already taken the lost run's task (the reported loop): it is still not handed out again.
+    const { token } = testRun([lostTask.id]);
+    expect(await nextKey('', token)).toBe(fine.key);
+    mdb.repos.tasks.update(fine.id, { status: 'done' });
+    const none = await next('', token);
+    expect(none.task).toBeNull();
+    const explained = await call<{ task: null; reason: string }>(
+      'GET',
+      '/projects/sync-music/tasks/next?mode=test',
+      undefined,
+      ctl,
+    );
+    expect(explained.body.reason).toMatch(
+      new RegExp(`${lostTask.key} is not merged yet: its run \\S+ was lost; its work is not merged`),
+    );
+    // The salvage's merge task (VM-528): while it is open the dependency holds the task; merged → offered.
+    const merge = await create({ title: 'Merge vibem/run-x into main (workspace)', type: 'merge', priority: 0 });
+    mdb.repos.tasks.update(lostTask.id, { depends_on: [merge.id] } as never);
+    expect(await nextKey('', token)).toBeNull();
+    mdb.repos.tasks.update(merge.id, { status: 'review' });
+    const got = await nextKey('', token);
+    expect([merge.key, lostTask.key]).toContain(got);
+    mdb.repos.tasks.update(merge.id, { status: 'done' });
+    expect(await nextKey('', token)).toBe(lostTask.key);
+  });
+
+  it('a lost run long ago no longer blocks; a still-running work run does until it ends', async () => {
+    const old = await review('lost two days ago');
+    workRun('lost', [old.id], 25 * 3600_000);
+    const busy = await review('its run still works');
+    const running = workRun('running', [busy.id]);
+    const { token } = testRun();
+    expect(await nextKey('', token)).toBe(old.key);
+    mdb.repos.tasks.update(old.id, { status: 'done' });
+    expect(await nextKey('', token)).toBeNull();
+    mdb.repos.runs.update(running.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+    expect(await nextKey('', token)).toBe(busy.key);
+  });
+});
