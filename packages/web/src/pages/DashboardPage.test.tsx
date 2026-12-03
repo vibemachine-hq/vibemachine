@@ -13,6 +13,7 @@ import {
   liveWindow,
   runKpi,
   nodeReports,
+  runNodeDown,
   runProgress,
   topItems,
 } from './DashboardPage.js';
@@ -107,6 +108,57 @@ describe('dashboard helpers', () => {
 });
 
 describe('DashboardPage (task 61)', () => {
+  const pi5 = (over: Partial<Node> = {}) =>
+    ({
+      id: 'N1',
+      name: 'pi5-master',
+      status: 'ready',
+      last_heartbeat: { at: iso(5000), cpu: 41, ram: { total_mb: 8192, free_mb: 4096 }, temperature: 62 },
+      runs_resources: { active_runs: 1 },
+      capacity: { max_runs: 3 },
+      problems: [],
+      ...over,
+    }) as unknown as Node;
+
+  it('a live run card on an unreachable node carries a node warning (VM-608)', () => {
+    const down = pi5({ status: 'unreachable', last_heartbeat: { at: iso(7 * 60_000) } as Node['last_heartbeat'] });
+    expect(runNodeDown(run({}), down)).toBe(true);
+    expect(runNodeDown(run({}), pi5())).toBe(false);
+    expect(runNodeDown(run({ status: 'succeeded' }), down)).toBe(false);
+    expect(runNodeDown(run({ node_id: null }), undefined)).toBe(false);
+    const fill = (node: Node) => (c: QueryClient) => {
+      c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);
+      c.setQueryData(DASH_KEYS.runs, [run({})]);
+      c.setQueryData(DASH_KEYS.config, { modes: { dev: { max_run_minutes: 120 } } });
+      c.setQueryData(DASH_KEYS.nodes, [node]);
+    };
+    const html = render(fill(down));
+    expect(html).toContain('aria-label="node unreachable"');
+    expect(html).toContain('Node pi5-master unreachable · last seen 7 min ago');
+    expect(html).toContain('background:var(--tx3)');
+    const healthy = render(fill(pi5()));
+    expect(healthy).not.toContain('aria-label="node unreachable"');
+    expect(healthy).toContain('background:var(--blue)');
+  });
+
+  it('a node with a problem shows it on the Nodes card (VM-608)', () => {
+    const docker = {
+      code: 'docker_unavailable',
+      severity: 'error',
+      title: 'Docker unavailable',
+      message: 'The node cannot reach Docker',
+      since: null,
+      fix: null,
+    } as const;
+    const disk = { ...docker, code: 'disk_low', severity: 'warning', title: 'Disk almost full' } as const;
+    const html = render((c) => c.setQueryData(DASH_KEYS.nodes, [pi5({ problems: [docker, disk] })]));
+    expect(html).toContain('Docker unavailable');
+    expect(html).toContain('+1 more');
+    expect(html).toContain('color:var(--red)');
+    const ok = render((c) => c.setQueryData(DASH_KEYS.nodes, [pi5()]));
+    expect(ok).not.toContain('Docker unavailable');
+  });
+
   it('renders KPIs, a live run card, needs-you, node meters and accounts', () => {
     const html = render((c) => {
       c.setQueryData(PROJECTS_KEY, [{ id: 'P1', slug: 'shop', name: 'Shop' }]);

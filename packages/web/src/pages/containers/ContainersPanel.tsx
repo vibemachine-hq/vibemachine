@@ -157,9 +157,18 @@ export function ContainersPanel(props: { project: Project } | { nodeId: string }
  * Dashboard counter of one node (SPEC §17.28 "Dashboard: counts of running containers and disk used by
  * images/volumes"): `Docker 3 running · images 4.2 GB · 2 volumes`, from the node's last inventory report.
  */
-export function NodeDockerLine({ nodeId }: { nodeId: string }) {
+export function NodeDockerLine({ nodeId, showError = true }: { nodeId: string; showError?: boolean }) {
   const q = useContainers({ nodeId });
-  if (!q.data || q.data.error) return null;
+  if (!q.data) return null;
+  // An inventory error is a problem, not a missing line (VM-608); the caller hides it when the node's problem line
+  // already says "Docker unavailable".
+  if (q.data.error) {
+    return showError ? (
+      <p className="mt-2 truncate text-[12px] text-red" aria-label="Docker usage" title={q.data.error}>
+        {`Docker unavailable: ${q.data.error}`}
+      </p>
+    ) : null;
+  }
   const s = summary(q.data);
   return (
     <p className="mt-2 truncate text-[12px] text-tx3" aria-label="Docker usage">
