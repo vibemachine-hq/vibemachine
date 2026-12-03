@@ -131,7 +131,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               <DiagnoseButton subject={{ kind: 'run', id: run.id }} />
             </span>
           ) : null}
-          {terminal || isTakenOver(run) || (canStop(run) && tab !== 'live') ? (
+          {/* Take over stays in the header on every tab (VM-389); only Stop moves into the Live control bar. */}
+          {terminal || isTakenOver(run) || canTakeover(run) || (canStop(run) && tab !== 'live') ? (
             <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0">
               {terminal ? (
                 <Link
@@ -144,12 +145,12 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               ) : null}
               {isTakenOver(run) ? (
                 <ReleaseButton run={run} />
-              ) : canStop(run) && tab !== 'live' ? (
+              ) : (
                 <>
                   {canTakeover(run) ? <TakeoverButton run={run} /> : null}
-                  <StopButton run={run} />
+                  {canStop(run) && tab !== 'live' ? <StopButton run={run} /> : null}
                 </>
-              ) : null}
+              )}
             </span>
           ) : null}
         </div>
@@ -185,7 +186,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       ) : tab === 'transcript' ? (
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
           <div className="flex min-w-0 flex-col gap-2">
-            {live && !run.takeover ? <ReadOnlyBanner /> : null}
+            {live && !run.takeover ? <ReadOnlyBanner run={run} /> : null}
             <PromptRow run={run} />
             <RunTranscript key={run.id} runId={run.id} live={live} />
             {isTakenOver(run) ? <TakeoverBox run={run} /> : canSteer(run) ? <SteerBox run={run} /> : null}
@@ -367,13 +368,29 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
   );
 }
 
-function ReadOnlyBanner() {
+/**
+ * DESIGN §4 `ReadOnlyBanner`: blue tint + lock. It names Take over only when the header offers it (VM-372); before
+ * the agent's session has started it says when Take over becomes available.
+ */
+function ReadOnlyBanner({ run }: { run: Run }) {
+  const takeover = canTakeover(run);
+  const work = ['dev', 'test', 'merge'].includes(run.mode);
   return (
-    <p className="flex items-start gap-2 rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2">
-      <Lock size={13} className="mt-0.5 shrink-0 text-tx3" aria-hidden="true" />
+    <p
+      data-testid="read-only-banner"
+      className="flex items-start gap-2 rounded-md border border-blue/30 bg-blue/10 px-3 py-2 text-[12px] text-tx2"
+    >
+      <Lock size={13} className="mt-0.5 shrink-0 text-blue" aria-hidden="true" />
       <span>
         <b className="font-semibold text-tx">Read-only:</b> this run is driven by the project loop. Send a note below to
-        steer it (the agent reads it at its next turn), or Take over to continue its session yourself.
+        steer it (the agent reads it at its next turn)
+        {takeover
+          ? ', or Take over to continue its session yourself.'
+          : work && run.status !== 'running'
+            ? '. Take over becomes available once the run is running and its agent session has started.'
+            : work
+              ? '. Take over becomes available once the agent session has started.'
+              : '.'}
       </span>
     </p>
   );

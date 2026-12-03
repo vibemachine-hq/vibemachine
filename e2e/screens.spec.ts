@@ -177,6 +177,62 @@ test('screen run page: transcript, live, details', async ({ page }, info) => {
   await check(page, w, info, 'run-details');
 });
 
+test('run page Take over: banner names it only when offered, blue tint, kept in the header on Live (VM-372, VM-389)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const find = async (slug: string, withSession: boolean) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    const runs = (
+      await api<{ items: (Item & { session_ref?: string | null })[] }>(page, `/runs?project=${p.id}&limit=50`)
+    ).items;
+    return runs.find((r) => r.status === 'running' && r.mode === 'dev' && Boolean(r.session_ref) === withSession)!;
+  };
+  const withSession = await find('shop', true);
+  const noSession = await find('sync-music', false);
+  expect(withSession).toBeTruthy();
+  expect(noSession).toBeTruthy();
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/runs/${withSession.id}`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const header = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
+    const banner = page.getByTestId('read-only-banner');
+    await expect(banner).toContainText('or Take over to continue its session yourself');
+    await expect(header.getByRole('button', { name: 'Take over' })).toBeVisible();
+    // Blue tint (DESIGN §4): the banner's background, painted over the page, is bluish — not the grey s2 surface.
+    const [r, g, b, a] = await banner.evaluate((el) => {
+      const c = document.createElement('canvas').getContext('2d')!;
+      c.fillStyle = getComputedStyle(document.body).backgroundColor;
+      c.fillRect(0, 0, 1, 1);
+      c.fillStyle = getComputedStyle(el).backgroundColor;
+      c.fillRect(0, 0, 1, 1);
+      return [...c.getImageData(0, 0, 1, 1).data];
+    });
+    expect(a).toBe(255);
+    expect(b! - Math.max(r!, g!)).toBeGreaterThan(8);
+    await check(page, w, info, `run-readonly-banner-takeover-${theme}`);
+
+    // Live tab: Terminal and Take over stay in the header; Stop moves into the control bar.
+    await page.goto(`${base()}/projects/shop/runs/${withSession.id}?tab=live`);
+    await settle(page);
+    await expect(header.getByRole('link', { name: 'Terminal' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Take over' })).toBeVisible();
+    await expect(header.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Kill' })).toBeVisible();
+    await check(page, w, info, `run-live-takeover-${theme}`);
+
+    // No session yet: no Take over button, and the banner says when it will be offered.
+    await page.goto(`${base()}/projects/sync-music/runs/${noSession.id}`);
+    await settle(page);
+    await expect(header.getByRole('button', { name: 'Take over' })).toHaveCount(0);
+    await expect(banner).toContainText('Take over becomes available once the agent session has started');
+    await expect(banner).not.toContainText('or Take over to continue');
+    await check(page, w, info, `run-readonly-banner-no-session-${theme}`);
+  }
+});
+
 test('run header: limit fixed at start, deadline and config drift (task VM-171)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
