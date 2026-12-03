@@ -2101,6 +2101,26 @@ test('node actions say "no ready node" up front and stay disabled without one (V
   }
 });
 
+test('chats: an unknown chat id shows a not-found card with the way back, no composer (VM-402)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/chats/01XXXXXXXXXXXXXXXXXXXXXXXX`);
+    await settle(page);
+    await expect(page.getByText('Chat not found', { exact: true })).toBeVisible();
+    await expect(page.locator('textarea')).toHaveCount(0);
+    await expect(page.getByText('Your first message starts the session')).toHaveCount(0);
+    await check(page, w, info, `vm402-unknown-chat-${theme}`);
+    await page.getByRole('link', { name: 'Back to Chats' }).click();
+    await expect(page).toHaveURL(/\/projects\/shop\/chats$/);
+    if (phone) await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
+  }
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;

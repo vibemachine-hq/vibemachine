@@ -156,6 +156,17 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
 
 function ChatView({ project, chatId, title }: { project: Project; chatId: string; title: string | undefined }) {
   const qc = useQueryClient();
+  // The same query ControllerChat loads the session with: a stale or wrong id is a not-found state, never a live
+  // chat with a composer (VM-402).
+  const run = useQuery({
+    queryKey: ['runs', chatId],
+    queryFn: async () => (await api.ops.getRun({ params: { id: chatId } })) as Run,
+    retry: false,
+  });
+  if (run.error || (run.data && (run.data.mode !== 'chat' || run.data.project_id !== project.id))) {
+    return <ChatNotFound project={project} />;
+  }
+  if (!run.data) return <Note>Loading…</Note>;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <ControllerChat
@@ -199,6 +210,20 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
         intro={<p>This chat could not be found.</p>}
       />
     </div>
+  );
+}
+
+/** An unknown chat id (a stale link, a deleted chat, another kind of run): title, one line, the way back. */
+function ChatNotFound({ project }: { project: Project }) {
+  return (
+    <Card>
+      <EmptyState title="Chat not found">
+        This chat does not exist in {project.name} (an old link or a removed chat).{' '}
+        <Link to={`/projects/${encodeURIComponent(project.slug)}/chats`} className="text-blue hover:underline">
+          Back to Chats
+        </Link>
+      </EmptyState>
+    </Card>
   );
 }
 
