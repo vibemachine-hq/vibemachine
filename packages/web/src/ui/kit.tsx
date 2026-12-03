@@ -96,11 +96,22 @@ export function statusTone(status: string): Tone {
 export function RunPlacePills({
   run,
 }: {
-  run: { runtime?: string; as_root: boolean; full_access?: boolean | undefined };
+  run: {
+    runtime?: string;
+    as_root: boolean;
+    full_access?: boolean | undefined;
+    test_role?: 'gate' | 'tasks' | null | undefined;
+  };
 }) {
   return (
     <>
       {run.full_access ? <FullAccessPill /> : null}
+      {/* Parallel test sessions (VM-657): the pass's gate session runs the full quality gate. */}
+      {run.test_role === 'gate' ? (
+        <Pill tone="teal" mono title="Gate session: runs this pass's full quality gate; other test runs verify only">
+          gate
+        </Pill>
+      ) : null}
       {run.runtime === 'host' ? (
         <Pill tone="blue" mono title="Runs directly on the node (systemd unit), not in a container">
           host

@@ -3558,6 +3558,17 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   goes through the serialized merge queue as usual. The scheduler status groups them — "2 test sessions running",
   `projects[].test_sessions` = the number of active test sessions — and the Runs page lists them like other runs
   of the project.
+  **One full gate per pass** (task VM-657, owner 2026-12-03): a pass is the stretch in which test sessions of the
+  project overlap. Its first session is the **gate session** (`run.test_role = gate`, shown as a `gate` badge on the
+  Runs and run pages and in `vibem run show`): its prompt keeps step 1 (the full suites and quality gate) and says it
+  is the gate session; every other session (`test_role = tasks`) gets step 1 as targeted checks (typecheck, unit tests
+  of the changed files, the e2e tests the changes affect, the tasks' own integration tests) and a block naming the
+  gate session's run, which its handoffs name too. A session that starts while no gate session is active and none
+  succeeded since the pass began becomes the gate session; a gate session that ends without succeeding (failed, lost,
+  stopped, limited) hands the role to the oldest other active session of the pass (event `run.test_role`; a running
+  one is told through a steer message to run the full gate once before it finishes, a queued one gets the gate prompt
+  at dispatch). So the gate runs once per pass and at least once. The gate session files what fails on the merge
+  branch as tasks. With `max_test_sessions` = 1 no role is set and the prompt is unchanged.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
 "Add node" offers two ways:

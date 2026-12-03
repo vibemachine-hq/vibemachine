@@ -519,6 +519,15 @@ export const runCommands: Command[] = [
           ['account', account],
           ['provider', `${r.provider} ${r.model} (effort ${r.effort})`],
           ['as root', r.as_root ? 'yes' : undefined],
+          // Parallel test sessions (VM-657): `gate` runs the pass's full quality gate, `tasks` targeted checks.
+          [
+            'test role',
+            r.test_role === 'gate'
+              ? 'gate (runs the full quality gate)'
+              : r.test_role === 'tasks'
+                ? 'tasks (targeted checks)'
+                : undefined,
+          ],
           ['control', controlDetail(r)],
           ['tasks', tasks],
           ['created', r.created_at],

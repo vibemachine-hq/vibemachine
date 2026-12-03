@@ -69,6 +69,7 @@ import {
 } from './resources.js';
 import { groupRuns, stampHash } from './stamps.js';
 import { settledByRuns } from './test-continuation.js';
+import { gateSuccessor, gateTakeoverMessage, testRoleFor } from './test-gate.js';
 import {
   accountLimit,
   longWait,
@@ -631,9 +632,15 @@ export class RunService {
     // A dormant workshop wakes with its next run or chat (task 441) — once one is placed, not on a refused start (445).
     project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
     const run = this.atomic(() => {
+      // Parallel test sessions (VM-657): one gate session per pass runs the full quality gate.
+      const testRole =
+        runMode === 'test' && config.parallel.max_test_sessions > 1
+          ? testRoleFor(this.opts.repos.runs.list({ project_id: project.id, mode: 'test' }) as Run[])
+          : null;
       const created = this.opts.repos.runs.create({
         project_id: project.id,
         mode: runMode,
+        ...(testRole ? { test_role: testRole } : {}),
         node_id: node.id,
         account_id: account?.id ?? null,
         provider: profile.provider,
@@ -1899,6 +1906,7 @@ export class RunService {
     const oomPlan = this.oomRetryPlan({ ...run, status, reason });
     const ended = this.endRecord(run, status, reason, actor, oomPlan);
     if (oomPlan?.retry) void this.startOomRetry(ended, oomPlan);
+    this.handOverGate(ended);
     // A run that never got past setup keeps the hint on the step that failed (task VM-54).
     this.opts.runLog?.record(run.id, {
       step: 'end',
@@ -1923,6 +1931,36 @@ export class RunService {
       });
     }
     return ended;
+  }
+
+  /**
+   * A gate session that ended without succeeding (VM-657) hands the gate to the oldest other active test session of
+   * the pass: its role changes, and a running one is told (steer); a queued one gets the gate prompt at dispatch.
+   */
+  private handOverGate(ended: Run): void {
+    if (ended.mode !== 'test' || ended.test_role !== 'gate') return;
+    const next = gateSuccessor(
+      this.opts.repos.runs.list({ project_id: ended.project_id, mode: 'test' }) as Run[],
+      ended,
+    );
+    if (!next) return;
+    const updated = this.opts.repos.runs.update(next.id, { test_role: 'gate' } as never) as Run;
+    this.opts.events?.publish({
+      type: 'run.test_role',
+      actor: 'system',
+      project_id: ended.project_id,
+      run_id: next.id,
+      ...(next.node_id ? { node_id: next.node_id } : {}),
+      summary: `${runLabel(next)} is the gate session now (gate session ${ended.id} ended ${ended.status})`,
+      data: { test_role: 'gate', from_run: ended.id } as unknown as JsonObject,
+    });
+    if (updated.status !== 'running') return;
+    void this.steer(updated, gateTakeoverMessage(ended), 'system').catch((err: unknown) =>
+      this.opts.log?.('gate hand-over message not delivered', {
+        run_id: next.id,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 
   /**

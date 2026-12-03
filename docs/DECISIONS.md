@@ -2588,3 +2588,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   session's own Queued block stays for busy turns), files of held owner messages are not kept (only their names), and
   a turn refused mid-work is sent again whole (marked "again"; the controller checks what is done). Long waits (> 2 h,
   weekly, unknown reset) note the item for the owner once rather than taking it from the controller.
+- **2026-12-03 — One gate session per pass of parallel test sessions (task VM-657).** With two parallel test sessions
+  both ran the full gate on the same main, on the same node, doubling the load that makes e2e flaky (VM-560). The
+  first session of a pass is now the gate session (`run.test_role`, new nullable column); the others get targeted
+  checks in step 1 and a block naming the gate run. Role chosen at creation from the project's test runs (no separate
+  scheduler state): a pass = overlapping test sessions; a gate session that succeeded counts for the rest of its pass,
+  one that ended otherwise hands the role to the oldest active session by a steer message. Not done: detecting from
+  the transcript whether a succeeded gate session really ran the gate (VM-170's gate state could feed it later).
+  The interim `prompt_builder.test.extra` paragraph "One full gate per test pass" is to be removed once this ships
+  (controller request filed).

@@ -373,6 +373,8 @@ export const runs = sqliteTable(
     as_root: bool('as_root').notNull().default(false),
     /** The project had full machine access when the run was created (decision 67, task VM-36). */
     full_access: bool('full_access').notNull().default(false),
+    /** Parallel test sessions (task VM-657): `gate` runs the pass's full quality gate, `tasks` targeted checks only. */
+    test_role: text('test_role', { enum: ['gate', 'tasks'] }),
     /** `docker` or `host` (task 467). */
     runtime: text('runtime', { enum: ['docker', 'host'] })
       .notNull()

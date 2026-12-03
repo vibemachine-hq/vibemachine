@@ -11,6 +11,14 @@ describe('RunPlacePills (task 467)', () => {
   });
 });
 
+describe('gate session badge (task VM-657)', () => {
+  it('the gate session of parallel test sessions shows `gate`; other roles show nothing', () => {
+    expect(renderToString(<RunPlacePills run={{ as_root: false, test_role: 'gate' }} />)).toContain('>gate<');
+    expect(renderToString(<RunPlacePills run={{ as_root: false, test_role: 'tasks' }} />)).toBe('');
+    expect(renderToString(<RunPlacePills run={{ as_root: false, test_role: null }} />)).toBe('');
+  });
+});
+
 describe('full machine access badges (task VM-36)', () => {
   it('every full-access run shows the red badge; nodes allow it by their setting', () => {
     const html = renderToString(<RunPlacePills run={{ runtime: 'host', as_root: false, full_access: true }} />);

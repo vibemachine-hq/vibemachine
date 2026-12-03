@@ -1,0 +1,1 @@
+ALTER TABLE `runs` ADD `test_role` text;
