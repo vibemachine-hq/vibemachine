@@ -25,6 +25,20 @@ import { SecretField } from '../../ui/SecretField.js';
 
 export const PUSH_KEY = ['push', 'subscriptions'] as const;
 
+/**
+ * The `notifications.*` keys the cards of this page edit (prefixes): "Other notification keys" leaves them out, so each
+ * setting is edited in one place with one label and one look (task VM-360). A new card key belongs here too.
+ */
+export const NOTIFICATION_CARD_KEYS = [
+  'notifications.channels',
+  'notifications.routes',
+  'notifications.allow_approvals',
+  'notifications.allow_approvals_channels',
+  'notifications.telegram',
+  'notifications.ntfy',
+  'notifications.ui_url',
+] as const;
+
 export const NOTIFY_LABELS: Record<NotifyEvent, { label: string; hint: string }> = {
   inbox_blocking: { label: 'Inbox · blocking or urgent', hint: 'a question that holds work, or anything urgent' },
   inbox_approval: { label: 'Inbox · approval', hint: 'a gated action waits for you' },

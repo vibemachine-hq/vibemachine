@@ -9182,3 +9182,29 @@ test('inbox: an approval answers with one click on Approve or Reject, with the n
   expect(answers).toHaveLength(1);
   expect(w.problems).toEqual([]);
 });
+
+test('settings: notifications — each key is edited in one place; Other notification keys skips what the cards edit (VM-360)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=notifications`);
+  await settle(page);
+  await expect(page.getByText('Other notification keys').first()).toBeVisible();
+  const keys = await page
+    .locator('[data-setting^="notifications."]')
+    .evaluateAll((els) =>
+      els.filter((e) => (e as HTMLElement).offsetParent).map((e) => e.getAttribute('data-setting')),
+    );
+  // Every key the generic list shows once; the cards' keys (channels, routes, approvals, Telegram, ntfy, UI address) not.
+  expect([...keys].sort()).toEqual([
+    'notifications.digest',
+    'notifications.digest_inbox',
+    'notifications.urgent_bypass_quiet',
+    'notifications.watchdog.after_minutes',
+    'notifications.watchdog.enabled',
+  ]);
+  // The second, differently labelled copies are gone.
+  await expect(page.getByText('Approve from notifications', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Telegram chat id', { exact: true })).toHaveCount(0);
+  await check(page, w, info, 'settings-notifications-keys-once');
+});
