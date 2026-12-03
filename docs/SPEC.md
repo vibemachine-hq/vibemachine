@@ -294,6 +294,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   Liveness (VM-601): the master answers every heartbeat with `heartbeat.ack`; a node that got one on its connection
   and then hears nothing from the master for 3 heartbeat intervals (at least 30 s) drops the socket and reconnects
   (a half-open connection otherwise stays open for hours while heartbeats and transcripts queue in it).
+  The master side (VM-642): the sweep closes (4410, then drops the socket without the closing handshake) a node
+  connection that sent nothing for longer than the unreachable limit (60 s), so a half-open node is no longer
+  "connected" and is ended as lost after the grace like any other; the master's in-process node and build-only
+  connections are exempt. A live node simply reconnects.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job

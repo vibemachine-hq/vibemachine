@@ -2622,3 +2622,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test machines only through the node, VM-534/535): a fresh-machine install/join check is handed to a run, which
   creates a node-managed test machine and provisions it with self-approval. The built-in skill owner-checks says so
   instead of telling the session to start a privileged container and fetch the line.
+- 2026-12-03 (task VM-642): the master detects a half-open node connection by application silence (no message of
+  any kind for the 60 s unreachable limit, checked by the existing sweep) instead of `ws` ping/pong: heartbeats are
+  already every 10 s, it needs no new timer per socket and works the same with fake sockets in tests. A new close
+  code 4410 tells a live node to simply reconnect; the in-process node and build-only connections are exempt.
