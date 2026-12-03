@@ -58,12 +58,15 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
     const m = document.getElementById('main');
     return !!m && m.scrollHeight > m.clientHeight + 1;
   });
-  if (tall) {
-    await page.addStyleTag({
-      content: 'html,body,#root{height:auto!important;overflow:visible!important} #main{overflow:visible!important}',
-    });
-  }
+  // The override goes again after the shot (VM-581): left in place, the document scrolls instead of #main and sticky
+  // bars that sit on the phone tab bar (VM-407) end up under it, so a later click hits the tab bar.
+  const override = tall
+    ? await page.addStyleTag({
+        content: 'html,body,#root{height:auto!important;overflow:visible!important} #main{overflow:visible!important}',
+      })
+    : null;
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
+  await override?.evaluate((el) => (el as Element).remove()).catch(() => undefined);
   expect(w.problems, `${name}: errors`).toEqual([]);
 }
 
