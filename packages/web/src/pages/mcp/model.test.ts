@@ -165,3 +165,23 @@ describe('mcp model (task 138)', () => {
     expect(projectServers(list, 'P1').map((s) => s.name)).toEqual(['context7', 'mine', 'z']);
   });
 });
+
+describe('mode lists cover the config (VM-404)', () => {
+  it('MCP_MODES and SKILL_MODES are exactly the keys of mcp.<mode> and skills.<mode>', async () => {
+    const { DEFAULT_CONFIG } = await import('@vibem/shared');
+    const { MCP_MODES } = await import('./model.js');
+    const { SKILL_MODES } = await import('../skills/model.js');
+    expect([...MCP_MODES].sort()).toEqual(Object.keys(DEFAULT_CONFIG.mcp).sort());
+    expect([...SKILL_MODES].sort()).toEqual(Object.keys(DEFAULT_CONFIG.skills).sort());
+    expect(MCP_MODES).toContain('research');
+  });
+});
+
+describe('scroll cue (VM-404)', () => {
+  it('shows while content lies right of the visible part', async () => {
+    const { moreToRight } = await import('../../ui/ScrollX.js');
+    expect(moreToRight({ scrollLeft: 0, clientWidth: 364, scrollWidth: 480 })).toBe(true);
+    expect(moreToRight({ scrollLeft: 116, clientWidth: 364, scrollWidth: 480 })).toBe(false);
+    expect(moreToRight({ scrollLeft: 0, clientWidth: 900, scrollWidth: 900 })).toBe(false);
+  });
+});

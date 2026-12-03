@@ -184,7 +184,10 @@ test('run page Take over: banner names it only when offered, blue tint, kept in 
   const find = async (slug: string, withSession: boolean) => {
     const p = await api<Item>(page, `/projects/${slug}`);
     const runs = (
-      await api<{ items: (Item & { session_ref?: string | null })[] }>(page, `/runs?project=${p.id}&limit=50`)
+      await api<{ items: (Item & { mode: string; session_ref?: string | null })[] }>(
+        page,
+        `/runs?project=${p.id}&limit=50`,
+      )
     ).items;
     return runs.find((r) => r.status === 'running' && r.mode === 'dev' && Boolean(r.session_ref) === withSession)!;
   };
@@ -772,12 +775,15 @@ test('chat status bar stays on screen in one compact line; filters, stats and Fr
       await expect(bar).toBeInViewport({ ratio: 1 });
     }
     // Stuck right below the project header (or the top of main), no gap; one row (≤ 46 px desktop; phones keep 44 px touch targets).
+    // A chat's title rides in the same sticky block, right above the bar (VM-399).
     const b = (await bar.boundingBox())!;
+    const titleRow = page.getByTestId('chat-title');
+    const stuckTop = (await titleRow.count()) ? (await titleRow.boundingBox())!.y : b.y;
     const head = page.getByTestId('project-head');
     const top = (await head.count())
       ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
       : (await main.boundingBox())!.y;
-    expect(Math.abs(b.y - top), `${name}: bar right below the header`).toBeLessThan(3);
+    expect(Math.abs(stuckTop - top), `${name}: bar right below the header`).toBeLessThan(3);
     expect(b.height, `${name}: one line`).toBeLessThanOrEqual(phone ? 58 : 46);
     // Exactly one scroller.
     expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
@@ -1698,7 +1704,7 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   const failed = runs.find((r) => r.mode === 'test' && r.status === 'failed')!;
   await page.goto(`${base()}/projects/sync-music/runs/${failed.id}?tab=artifacts`);
   await settle(page);
-  await expect(page.getByRole('radio', { name: 'Artifacts · 6' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Artifacts 6' })).toBeVisible();
   await expect(page.getByText('junit.xml · 4 suites')).toBeVisible();
   await expect(page.getByText('✕ test_rockbox_db_rebuild_after_eject')).toBeVisible();
   await expect(page.getByRole('img', { name: '503 passed, 1 failed, 1 skipped' })).toBeVisible();
@@ -1716,6 +1722,501 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   await page.getByLabel('Compare with run').selectOption({ index: 1 });
   await expect(page.getByLabel('Image compare').locator('img')).toHaveCount(2);
   await check(page, w, info, 'run-artifacts-compare');
+});
+
+test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392)', async ({
+  page,
+}, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  type R = Item & { mode: string; status: string; started_at: string | null; lane_id: string | null };
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=100`)).items;
+  };
+  const phone = info.project.name === 'phone';
+  const short = (id: string) => id.slice(-8).toLowerCase();
+  const color = (v: string) =>
+    page.evaluate((cv) => {
+      const probe = document.createElement('span');
+      probe.style.color = `var(${cv})`;
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    }, v);
+  const long = 'kvartyrna-bukhhalteriia';
+  const longRuns = await runsOf(long);
+  const beforeStart = longRuns.find((r) => r.mode === 'dev' && r.status === 'failed' && !r.started_at)!;
+  const overLimit = longRuns.find((r) => r.mode === 'test' && r.status === 'running')!;
+  const shopRuns = await runsOf('shop');
+  const chat = shopRuns.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const controller = shopRuns.find((r) => r.mode === 'controller' && r.status !== 'failed' && r.status !== 'stopped')!;
+  const shopLive = shopRuns.find((r) => r.mode === 'dev' && r.status === 'running')!;
+  const musicRuns = await runsOf('sync-music');
+  const laneRun = musicRuns.find((r) => r.lane_id && r.status === 'succeeded')!;
+  const ended = musicRuns.find((r) => r.mode === 'dev' && r.status === 'succeeded' && !r.lane_id)!;
+  const musicTest = musicRuns.find((r) => r.mode === 'test' && r.status === 'failed')!;
+  for (const r of [beforeStart, overLimit, chat, controller, shopLive, laneRun, ended, musicTest])
+    expect(r).toBeTruthy();
+  const open = async (path: string) => {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+  };
+
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+
+    // Details: Usage numbers in mono like the meta line.
+    await open(`/projects/sync-music/runs/${ended.id}?tab=details`);
+    for (const label of ['Input', 'Output', 'Cost', 'VibeMachine', 'Image']) {
+      const value = page
+        .locator('dt', { hasText: new RegExp(`^${label}$`) })
+        .locator('xpath=following-sibling::dd[1]/span');
+      await expect(value.first()).toHaveCSS('font-family', /Mono/i);
+    }
+    await check(page, w, info, `run393-details-${theme}`);
+
+    // ?tab=live of an ended run shows and highlights its default tab (VM-374).
+    await open(`/projects/sync-music/runs/${ended.id}?tab=live`);
+    await expect(page.getByRole('radio', { name: 'Transcript' })).toHaveAttribute('aria-checked', 'true');
+    await expect(page.getByRole('radio', { name: 'Live' })).toHaveCount(0);
+
+    // A run that failed before it started: no "queued", no zero tokens; its Transcript is only the empty state with
+    // a link to the Log (VM-391, VM-393, VM-371).
+    await open(`/projects/${long}/runs/${beforeStart.id}?tab=transcript`);
+    const facts = page.getByLabel('Run facts');
+    await expect(facts).not.toContainText('queued');
+    await expect(facts).toContainText('created');
+    await expect(facts).not.toContainText('tokens');
+    await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(0);
+    await expect(page.getByText(/0 msg/)).toHaveCount(0);
+    await expect(page.getByText('The run failed before the agent started — see the')).toBeVisible();
+    await check(page, w, info, `run393-before-start-transcript-${theme}`);
+    await page.getByRole('link', { name: 'Log', exact: true }).click();
+    await expect(page.getByRole('radio', { name: 'Log' })).toHaveAttribute('aria-checked', 'true');
+    await open(`/projects/${long}/runs`);
+    const row = phone
+      ? page
+          .locator('li', { hasText: short(beforeStart.id) })
+          .filter({ visible: true })
+          .first()
+      : page.locator('tr', { hasText: short(beforeStart.id) });
+    await expect(row).not.toContainText('queued');
+    await expect(row).toContainText('created');
+    await expect(row).not.toContainText('0 / 0');
+    await expect(row).not.toContainText('0 in');
+    await check(page, w, info, `run393-list-before-start-${theme}`);
+
+    // A running run past its limit says so; −30 is disabled (VM-392). Its empty Log and Artifacts speak of what will
+    // appear (VM-371).
+    await open(`/projects/${long}/runs/${overLimit.id}`);
+    await expect(page.getByTestId('time-over')).toContainText(/over the limit by \d+ min \(limit 60 min, since/);
+    await expect(page.getByTestId('time-over')).toHaveCSS('color', await color('--red'));
+    await check(page, w, info, `run393-over-limit-${theme}`);
+    await open(`/projects/${long}/runs/${overLimit.id}?tab=live`);
+    await expect(page.getByRole('button', { name: 'Time limit minus 30 minutes' })).toBeDisabled();
+    await open(`/projects/${long}/runs/${overLimit.id}?tab=log`);
+    await expect(page.getByText("Log lines appear as the run's steps start.")).toBeVisible();
+    await expect(page.getByText(/before the log existed/)).toHaveCount(0);
+    await check(page, w, info, `run393-running-log-${theme}`);
+    await open(`/projects/${long}/runs/${overLimit.id}?tab=artifacts`);
+    await expect(page.getByText(/the run uploads appear here/)).toBeVisible();
+    await check(page, w, info, `run393-running-artifacts-${theme}`);
+
+    // Chat and controller runs link to where the session continues; the Task card fits the mode.
+    await open(`/projects/shop/runs/${chat.id}`);
+    await expect(page.getByRole('link', { name: 'Open in Chats' })).toHaveAttribute(
+      'href',
+      `/projects/shop/chats/${chat.id}`,
+    );
+    if (!phone) await expect(page.getByText(/picked its work/)).toHaveCount(0);
+    await check(page, w, info, `run393-chat-${theme}`);
+    await open(`/projects/shop/runs/${controller.id}`);
+    await expect(page.getByRole('link', { name: 'Open controller' })).toHaveAttribute(
+      'href',
+      '/projects/shop/controller',
+    );
+    if (!phone) await expect(page.getByText(/picked its work/)).toHaveCount(0);
+
+    // The Stop dialog has a Cancel.
+    await open(`/projects/shop/runs/${shopLive.id}`);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    await check(page, w, info, `run393-stop-dialog-${theme}`);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // Lane runs carry their LaneBadge in the list and the run header.
+    await open('/projects/sync-music/runs');
+    const laneRow = phone
+      ? page
+          .locator('li', { hasText: short(laneRun.id) })
+          .filter({ visible: true })
+          .first()
+      : page.locator('tr', { hasText: short(laneRun.id) });
+    await expect(laneRow.getByText(/^lane [A-Z]+$/)).toBeVisible();
+    await check(page, w, info, `run393-lane-list-${theme}`);
+    await open(`/projects/sync-music/runs/${laneRun.id}`);
+    await expect(page.locator('header').getByText(/^lane [A-Z]+$/)).toBeVisible();
+
+    // Screenshot compare: the newer pane has the orange border; the tab count is a mono number without a dot.
+    await open(`/projects/sync-music/runs/${musicTest.id}?tab=artifacts`);
+    await expect(page.getByRole('radio', { name: 'Artifacts 6' })).toBeVisible();
+    await page.getByRole('button', { name: 'Show library-1280.png' }).click();
+    await page.getByLabel('Compare with run').selectOption({ index: 1 });
+    const panes = page.getByLabel('Image compare').locator('figure > div');
+    await expect(panes).toHaveCount(2);
+    await expect(page.locator('[data-newer]')).toHaveCount(1);
+    await expect(page.locator('[data-newer]')).toHaveCSS('border-top-color', await color('--ac'));
+    await check(page, w, info, `run393-compare-${theme}`);
+  }
+});
+
+test('lanes view keeps blocked, waiting, verified and backlog tasks in their lane row with badges (VM-395)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const music = await api<Item>(page, '/projects/sync-music');
+  // Statuses rewritten in the board's task list only (the seeded master is shared by the worker's tests).
+  const as: Record<string, string> = {
+    'Playlist sync: resume after network loss': 'blocked',
+    'Playlist sync: conflict dialog': 'waiting',
+    'Playlist sync: dedupe by ISRC': 'verified',
+    'Перекодування FLAC → AAC на пристрої з обмеженою пам’яттю': 'backlog',
+  };
+  await page.route(`**/api/v1/projects/${music.id}/tasks?*`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { title: string; status: string }[] };
+    await route.fulfill({
+      response: res,
+      json: { ...body, items: body.items.map((t) => (as[t.title] ? { ...t, status: as[t.title] } : t)) },
+    });
+  });
+  const board = page.getByRole('table', { name: 'Lanes board' });
+  const card = (title: string) => board.getByRole('button', { name: new RegExp(title.slice(0, 20)) });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    for (const [title, status] of Object.entries(as)) {
+      await expect(card(title)).toBeVisible();
+      await expect(card(title).getByText(status, { exact: true })).toBeVisible();
+    }
+    await check(page, w, info, `lanes395-all-${theme}`);
+    // The Blocked / waiting chip narrows the rows to those tasks, it does not empty them.
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes&stuck=1`);
+    await settle(page);
+    await expect(card('Playlist sync: resume after network loss')).toBeVisible();
+    await expect(card('Playlist sync: conflict dialog')).toBeVisible();
+    await expect(card('Playlist sync: dedupe by ISRC')).toHaveCount(0);
+    await check(page, w, info, `lanes395-stuck-${theme}`);
+  }
+});
+
+test('board columns wrap instead of scrolling sideways: Cancelled and the Classic set (VM-396)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const board = page.getByLabel('Task board');
+  for (const theme of ['light', 'dark'] as const) {
+    for (const [name, setup, path] of [
+      ['cancelled', null, '/projects/shop/board?cancelled=1'],
+      ['classic', JSON.stringify({ columns: 'classic' }), '/projects/shop/board'],
+    ] as const) {
+      await page.goto(`${base()}/`);
+      await page.evaluate(
+        ([t, prefs]) => {
+          localStorage.setItem('vm-theme', t);
+          if (prefs) localStorage.setItem('vm-board', prefs);
+          else localStorage.removeItem('vm-board');
+        },
+        [theme, setup] as const,
+      );
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      if (!phone) {
+        const sideways = await board.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        expect(sideways, `${name}: board scrolls sideways`).toBe(false);
+        const box = (await board.boundingBox())!;
+        const columns = board.locator('section[data-column]');
+        expect(await columns.count()).toBeGreaterThanOrEqual(name === 'classic' ? 7 : 5);
+        for (const col of await columns.all()) {
+          const toggle = col.getByRole('button', { name: /^(Collapse|Expand) / });
+          await expect(toggle).toBeVisible();
+          const b = (await toggle.boundingBox())!;
+          expect(b.x + b.width, `${name}: collapse button inside the board`).toBeLessThanOrEqual(box.x + box.width + 1);
+          const head = (await col.boundingBox())!;
+          expect(head.x + head.width).toBeLessThanOrEqual(box.x + box.width + 1);
+        }
+      } else {
+        await expect(page.getByRole('tablist', { name: 'Board columns' })).toBeVisible();
+      }
+      await check(page, w, info, `board396-${name}-${theme}`);
+    }
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-board'));
+});
+
+test('board cards and list rows show the run working on a task (VM-397)', async ({ page }, info) => {
+  const w = watch(page);
+  const music = await api<Item>(page, '/projects/sync-music');
+  type R = Item & { mode: string; task_ids: string[]; lane_id: string | null };
+  const runs = (await api<{ items: R[] }>(page, `/runs?project=${music.id}&limit=100`)).items;
+  const live = runs.find((r) => r.status === 'running' && r.lane_id && r.task_ids.length)!;
+  expect(live, 'seeded live lane run').toBeTruthy();
+  const task = await api<{ key: string; title: string }>(page, `/tasks/${live.task_ids[0]}`);
+  const short = live.id.slice(-8).toLowerCase();
+  const accent = () =>
+    page.evaluate(() => {
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--ac)';
+      document.body.append(probe);
+      const c = getComputedStyle(probe).color;
+      probe.remove();
+      return c;
+    });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await settle(page);
+    // Phones show one column: open In progress, where the live task is.
+    if (info.project.name === 'phone') await page.getByRole('tab', { name: /^In progress/ }).click();
+    const card = page.locator('article[data-live]').filter({ visible: true }).filter({ hasText: task.key });
+    await expect(card).toHaveCount(1);
+    await expect(card).toHaveCSS('border-top-color', await accent());
+    await expect(card.getByTestId('live-run')).toContainText(`dev run ${short} · pi5-master`);
+    // Only tasks with an active run are marked.
+    expect(await page.locator('article[data-live]').filter({ visible: true }).count()).toBe(1);
+    await check(page, w, info, `board397-kanban-${theme}`);
+    await page.goto(`${base()}/projects/sync-music/board?view=list`);
+    await settle(page);
+    const row = page.locator('li', { hasText: task.title }).filter({ visible: true }).first();
+    await expect(row.getByTestId('live-run')).toContainText(`run ${short}`);
+    await check(page, w, info, `board397-list-${theme}`);
+  }
+});
+
+test('opening a live run or a long chat keeps its header in view; the transcript follows in its box (VM-399)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const shop = await api<Item>(page, '/projects/shop');
+  type R = Item & { mode: string; session_ref?: string | null };
+  const runs = (await api<{ items: R[] }>(page, `/runs?project=${shop.id}&limit=100`)).items;
+  const live = runs.find((r) => r.mode === 'dev' && r.status === 'running')!;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+    await settle(page);
+    await page.waitForTimeout(500);
+    await expect(page.getByRole('heading', { name: `run ${live.id.slice(-8).toLowerCase()}` })).toBeInViewport();
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeInViewport();
+    // The transcript follows its end inside its own box, not by scrolling the page.
+    const box = page.getByTestId('transcript-box');
+    await expect(box).toBeVisible();
+    const pinned = await box.evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 100);
+    expect(pinned, 'live transcript box at its end').toBe(true);
+    await check(page, w, info, `run399-live-${theme}`);
+
+    await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+    await settle(page);
+    await page.waitForTimeout(500);
+    await expect(page.getByTestId('chat-title')).toBeInViewport();
+    if (!phone) await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeInViewport();
+    await check(page, w, info, `chat399-long-${theme}`);
+  }
+});
+
+test('node actions say "no ready node" up front and stay disabled without one (VM-401)', async ({ page }, info) => {
+  const w = watch(page);
+  let mode: 'none' | 'offline' | 'ready' = 'none';
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    const items =
+      mode === 'none' ? [] : body.items.map((n) => ({ ...n, status: mode === 'ready' ? 'ready' : 'offline' }));
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  const noNode = page.getByTestId('no-ready-node').filter({ visible: true });
+  for (const theme of ['light', 'dark'] as const) {
+    for (const m of ['none', 'offline', 'ready'] as const) {
+      mode = m;
+      const off = m !== 'ready';
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+
+      await page.goto(`${base()}/projects/shop/workbench/terminal`);
+      await settle(page);
+      const openTerminal = page.getByRole('button', { name: 'Open terminal' });
+      await expect(openTerminal).toBeVisible();
+      if (off) {
+        await expect(openTerminal).toBeDisabled();
+        await expect(noNode).toContainText('No node is ready');
+        await expect(page.getByLabel('Terminal target').locator('option', { hasText: /^Run / })).toHaveCount(0);
+      } else {
+        await expect(openTerminal).toBeEnabled();
+        await expect(noNode).toHaveCount(0);
+      }
+      await check(page, w, info, `vm401-terminal-${m}-${theme}`);
+
+      await page.goto(`${base()}/projects/shop/workbench/browser`);
+      await settle(page);
+      const openBrowser = page.getByRole('button', { name: /^(Open browser|Another browser)$/ });
+      if (off) {
+        await expect(openBrowser).toBeDisabled();
+        await expect(noNode).toContainText('browser sessions run on a node');
+      } else {
+        await expect(openBrowser).toBeEnabled();
+        await expect(noNode).toHaveCount(0);
+      }
+      await check(page, w, info, `vm401-browser-${m}-${theme}`);
+
+      await page.goto(`${base()}/accounts`);
+      await settle(page);
+      await page.getByRole('button', { name: 'Account', exact: true }).click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('listitem').filter({ hasText: 'Log in here' }).click();
+      const start = dialog.getByRole('button', { name: 'Start', exact: true });
+      if (off) {
+        await expect(start).toBeDisabled();
+        await expect(dialog.getByTestId('no-ready-node')).toContainText('paste a setup token');
+      } else {
+        await expect(start).toBeEnabled();
+        await expect(dialog.getByTestId('no-ready-node')).toHaveCount(0);
+      }
+      const text = await dialog.innerText();
+      expect(text).not.toContain('`');
+      expect(text).not.toMatch(/protocol \d+/);
+      await check(page, w, info, `vm401-claude-login-${m}-${theme}`);
+    }
+  }
+});
+
+test('chats: an unknown chat id shows a not-found card with the way back, no composer (VM-402)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/chats/01XXXXXXXXXXXXXXXXXXXXXXXX`);
+    await settle(page);
+    await expect(page.getByText('Chat not found', { exact: true })).toBeVisible();
+    await expect(page.locator('textarea')).toHaveCount(0);
+    await expect(page.getByText('Your first message starts the session')).toHaveCount(0);
+    await check(page, w, info, `vm402-unknown-chat-${theme}`);
+    await page.getByRole('link', { name: 'Back to Chats' }).click();
+    await expect(page).toHaveURL(/\/projects\/shop\/chats$/);
+    if (phone) await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
+  }
+});
+
+test('composer hint matches what Enter does on the device (VM-403)', async ({ page }, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const touch = await page.evaluate(
+    () => matchMedia('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches,
+  );
+  expect(touch, 'the phone project emulates a touch-only device').toBe(phone);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/sync-music/controller`);
+    await settle(page);
+    const box = page.locator('textarea').filter({ visible: true }).first();
+    await expect(box).toBeVisible();
+    const hint = page.getByText(phone ? /Enter adds a new line · tap Send to send/ : /Enter sends · Shift\+Enter/);
+    await expect(hint.first()).toBeVisible();
+    if (phone) {
+      await expect(page.getByText(/Enter sends/)).toHaveCount(0);
+      // And it is true: Enter inserts a new line, nothing is sent.
+      await box.fill('hello');
+      await box.press('Enter');
+      await expect(box).toHaveValue('hello\n');
+      await box.fill('');
+    }
+    await check(page, w, info, `vm403-hint-${theme}`);
+  }
+});
+
+test('MCP matrix: research can be changed; on phones the matrix shows a scroll cue (VM-404)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const table = page.getByRole('table', { name: 'MCP servers per mode' });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/settings?section=mcp`);
+    await settle(page);
+    await expect(table.locator('th', { hasText: 'research' })).toHaveCount(1);
+    const research = table.getByRole('switch', { name: /^context7 in research$/ });
+    await expect(research).toHaveCount(1);
+    const before = await research.getAttribute('aria-checked');
+    if (theme === 'light') {
+      // Change it and back: research is saved like any other mode.
+      await research.click();
+      await expect(research).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
+      await research.click();
+      await expect(research).toHaveAttribute('aria-checked', before!);
+      // Back to the global list (the seeded master is shared by the worker's tests).
+      const researchFoot = table.locator('tfoot td').nth(1 + 3);
+      await researchFoot.getByRole('button', { name: 'Reset' }).click();
+      await expect(researchFoot.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+    }
+    const cue = page.getByTestId('scroll-cue');
+    if (phone) {
+      await expect(cue).toBeVisible();
+      await check(page, w, info, `vm404-mcp-cue-${theme}`);
+      await table.locator('xpath=..').evaluate((el) => (el.scrollLeft = el.scrollWidth));
+      await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
+      await expect(cue).toHaveCount(0);
+    } else {
+      await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
+      await expect(cue).toHaveCount(0);
+    }
+    await check(page, w, info, `vm404-mcp-${theme}`);
+  }
+});
+
+test('setting labels open the explain panel under their row (VM-405)', async ({ page }, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    for (const [name, path] of [
+      ['global', '/settings?section=general'],
+      ['project', '/projects/shop/settings'],
+      ['registry', '/settings?section=registry'],
+    ] as const) {
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      const label = page.locator('[data-setting] [role="button"][aria-expanded]').filter({ visible: true }).first();
+      await expect(label).toBeVisible();
+      const key = await label.evaluate((el) => el.closest('[data-setting]')!.getAttribute('data-setting')!);
+      const row = page.locator(`[data-setting="${key}"]`);
+      await label.click();
+      await expect(label).toHaveAttribute('aria-expanded', 'true');
+      const panel = row.getByTestId('explain-panel');
+      await expect(panel).toBeVisible();
+      await expect(panel).toContainText('Where the value comes from');
+      await check(page, w, info, `vm405-${name}-${theme}`);
+      // Clicking again closes it.
+      await label.click();
+      await expect(row.getByTestId('explain-panel')).toHaveCount(0);
+    }
+  }
 });
 
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
@@ -1875,7 +2376,13 @@ test('screen accounts: Add account wizard — Claude "Log in here" through a nod
     'x'.repeat(43) +
     '&state=' +
     'y'.repeat(43);
-  // The node side (claude setup-token in a container) is mocked: the seeded master has no live node.
+  // The node side (claude setup-token in a container) is mocked: the seeded master has no live node. Its node is
+  // reported ready, so Start is offered (VM-401 disables it without a ready node).
+  await page.route('**/api/v1/nodes?*', async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { status: string }[] };
+    await r.fulfill({ response: res, json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) } });
+  });
   let finished: unknown;
   let cancelled = 0;
   await page.route('**/api/v1/accounts/setup-token', (r) =>

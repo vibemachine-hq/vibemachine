@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Run } from '@vibem/shared';
 import {
   activeTestSessions,
   canSteer,
@@ -93,5 +94,36 @@ describe('failed-like runs (VM-400)', () => {
     for (const s of ['succeeded', 'stopped', 'yielded', 'limited', 'running', 'idle'])
       expect(isFailedLike(s)).toBe(false);
     expect(parseRunFilter(new URLSearchParams('status=failed'))).toMatchObject({ group: 'failed' });
+  });
+});
+
+describe('run page status texts (VM-391, VM-392, VM-393)', () => {
+  const created = '2026-12-03T10:00:00.000Z';
+  const started = '2026-12-03T10:01:00.000Z';
+  it('never reads "queued" once a run ended before it started', async () => {
+    const { startFact } = await import('./model.js');
+    const base = { created_at: created, started_at: null, ended_at: null };
+    expect(startFact({ ...base, status: 'queued' })).toEqual({ k: 'queued', at: created });
+    expect(startFact({ ...base, status: 'failed', ended_at: started })).toEqual({ k: 'created', at: created });
+    expect(startFact({ ...base, status: 'stopped' })).toEqual({ k: 'created', at: created });
+    expect(startFact({ ...base, status: 'running', started_at: started })).toEqual({ k: 'started', at: started });
+  });
+  it('a run that never started has no usage; one with tokens or a start has', async () => {
+    const { noUsage } = await import('./model.js');
+    const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 } as Run['usage'];
+    expect(noUsage({ started_at: null, usage: zero })).toBe(true);
+    expect(noUsage({ started_at: started, usage: zero })).toBe(false);
+    expect(noUsage({ started_at: null, usage: { ...zero, input: 5 } })).toBe(false);
+  });
+  it('minutes past the deadline and whether −30 still lowers the limit', async () => {
+    const { minutesOver, canShorten } = await import('./model.js');
+    const now = Date.parse(started) + 107 * 60_000;
+    expect(minutesOver(started, 60, now)).toBe(47);
+    expect(minutesOver(started, 120, now)).toBe(0);
+    expect(canShorten(60, 107)).toBe(false); // over the limit: −30 is disabled
+    expect(canShorten(110, 107)).toBe(false); // 112 (the minutes run + 5) is above 110
+    expect(canShorten(120, 107)).toBe(true); // lowers to the minutes run + 5
+    expect(canShorten(180, 107)).toBe(true);
+    expect(canShorten(null, 10)).toBe(true);
   });
 });

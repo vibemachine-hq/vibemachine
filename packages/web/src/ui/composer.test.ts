@@ -34,3 +34,14 @@ describe('composerKey (task 529)', () => {
     expect(sendHint('ctrl_enter')).toMatch(/^Ctrl\+Enter sends/);
   });
 });
+
+describe('send hint by pointer (VM-403)', () => {
+  it('says what Enter does: sends with a fine pointer, a new line on touch', () => {
+    expect(sendHint('enter', false)).toBe('Enter sends · Shift+Enter or Ctrl+Enter for a new line');
+    expect(sendHint('ctrl_enter', false)).toBe('Ctrl+Enter sends · Enter for a new line');
+    for (const mode of ['enter', 'ctrl_enter'] as const) {
+      expect(sendHint(mode, true)).toBe('Enter adds a new line · tap Send to send');
+      expect(sendHint(mode, true)).not.toMatch(/Enter sends/);
+    }
+  });
+});

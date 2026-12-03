@@ -83,7 +83,10 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
   const selected = rows.find((r) => r.run.id === chatId);
   return (
     <div className="grid min-w-0 grid-cols-[300px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
-      <Card className={`flex min-w-0 flex-col ${chatId ? 'max-md:hidden' : ''}`}>
+      {/* Desktop: the chat list stays in view beside a long chat (VM-399). */}
+      <Card
+        className={`flex min-w-0 flex-col md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
+      >
         <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
           <h2 className="text-[13px] font-semibold">Chats</h2>
           <span className="ml-auto" />
@@ -153,14 +156,28 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
 
 function ChatView({ project, chatId, title }: { project: Project; chatId: string; title: string | undefined }) {
   const qc = useQueryClient();
+  // The same query ControllerChat loads the session with: a stale or wrong id is a not-found state, never a live
+  // chat with a composer (VM-402).
+  const run = useQuery({
+    queryKey: ['runs', chatId],
+    queryFn: async () => (await api.ops.getRun({ params: { id: chatId } })) as Run,
+    retry: false,
+  });
+  if (run.error || (run.data && (run.data.mode !== 'chat' || run.data.project_id !== project.id))) {
+    return <ChatNotFound project={project} />;
+  }
+  if (!run.data) return <Note>Loading…</Note>;
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {title ? (
-        <h2 className="truncate text-[15px] font-semibold" title={title}>
-          {title}
-        </h2>
-      ) : null}
       <ControllerChat
+        // The title rides in the chat's sticky bar (VM-399): following a long transcript never scrolls it away.
+        title={
+          title ? (
+            <h2 className="min-w-0 truncate text-[15px] font-semibold" title={title}>
+              {title}
+            </h2>
+          ) : undefined
+        }
         draftKey={`chat:${project.id}:${chatId}`}
         queryKey={['runs', chatId]}
         load={async () => (await api.ops.getRun({ params: { id: chatId } })) as Run}
@@ -193,6 +210,20 @@ function ChatView({ project, chatId, title }: { project: Project; chatId: string
         intro={<p>This chat could not be found.</p>}
       />
     </div>
+  );
+}
+
+/** An unknown chat id (a stale link, a deleted chat, another kind of run): title, one line, the way back. */
+function ChatNotFound({ project }: { project: Project }) {
+  return (
+    <Card>
+      <EmptyState title="Chat not found">
+        This chat does not exist in {project.name} (an old link or a removed chat).{' '}
+        <Link to={`/projects/${encodeURIComponent(project.slug)}/chats`} className="text-blue hover:underline">
+          Back to Chats
+        </Link>
+      </EmptyState>
+    </Card>
   );
 }
 

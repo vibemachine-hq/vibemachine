@@ -592,7 +592,8 @@ for (const [minAgo, status, reason, text] of [
   r.memory.create({
     project_id: shop.id,
     kind: 'run_summary',
-    title: `controller run ${earlier.id.slice(-6)}: ${status === 'stopped' ? 'refreshed' : 'ended'} (${reason})`,
+    // As the master writes them (VM-378): the refresh's own reason ("by owner"), not the run's "refreshed (…)".
+    title: `controller run ${earlier.id.slice(-6)}: ${status === 'stopped' ? `refreshed (${reason.replace(/^refreshed \((.*)\)$/, '$1')})` : `ended (${reason})`}`,
     body: '### Open items\n- SH-12 [in_progress] Checkout with VAT per country',
     tags: [`run:${earlier.id.toLowerCase()}`, 'controller', status === 'stopped' ? 'refresh' : 'ended'],
     source: 'system',

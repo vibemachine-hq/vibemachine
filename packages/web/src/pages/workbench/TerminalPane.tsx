@@ -19,6 +19,7 @@ import { useEventListener } from '../../lib/events.js';
 import { shortRun } from '../runs/model.js';
 import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
 import { Button, Toggle } from '../controls.js';
+import { NoReadyNode } from '../NoReadyNode.js';
 import {
   attachUrl,
   EXTRA_KEYS,
@@ -261,14 +262,16 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
         target: { kind: 'workspace', project: project.id },
       },
     ];
-    for (const r of runs.data ?? []) {
+    // Only targets on a ready node (VM-401): a run or container of an unreachable node cannot open a terminal.
+    const ready = new Set((nodes.data ?? []).map((n) => n.id));
+    for (const r of (runs.data ?? []).filter((x) => nodes.data === undefined || ready.has(x.node_id ?? ''))) {
       out.push({
         value: `run:${r.id}`,
         label: `${shortRun(r.id).replace(/^run/, 'Run')} · ${r.mode}${r.takeover ? ' · taken over' : ' · read-only'}`,
         target: { kind: 'run', run: r.id },
       });
     }
-    for (const c of containers.data ?? []) {
+    for (const c of (containers.data ?? []).filter((x) => nodes.data === undefined || ready.has(x.node_id))) {
       out.push({
         value: `container:${c.node_id}:${c.name}`,
         label: `${shortContainer(c.name)} · ${c.node_name}`,
@@ -293,6 +296,7 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
   const value = choice ?? (wanted && options.some((o) => o.value === wanted) ? wanted : (options[0]?.value ?? ''));
   const selected = options.find((o) => o.value === value) ?? null;
   const workspace = selected?.target.kind === 'workspace';
+  const noNode = nodes.data !== undefined && nodes.data.length === 0;
   // Workspace terminals (task 497): an optional provider account (locked while open) and a root shell.
   const [account, setAccount] = useState('');
   const [root, setRoot] = useState(false);
@@ -370,10 +374,11 @@ function NewTerminal({ project, onOpened }: { project: Project; onOpened: (t: Te
         manual). Run terminals are read-only until you take the run over. A node shell runs on the node host. Opening
         and closing is recorded in Activity.
       </p>
+      {noNode ? <NoReadyNode>No node is ready: terminals open on a node.</NoReadyNode> : null}
       {open.error ? <Note tone="red">{errorMessage(open.error)}</Note> : null}
       <Button
         kind="primary"
-        disabled={!selected || open.isPending}
+        disabled={!selected || open.isPending || noNode}
         onClick={() => selected && open.mutate(selected.target)}
       >
         <Plus size={14} aria-hidden="true" />

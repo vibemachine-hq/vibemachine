@@ -15,7 +15,7 @@ import { Button } from '../controls.js';
 import { fileSize } from '../workbench/model.js';
 import { ImageCompare } from '../workbench/FileViewer.js';
 import { parseJunit, testTime, type JunitReport } from './junit.js';
-import { shortRun } from './model.js';
+import { LIVE_STATUSES, shortRun } from './model.js';
 
 export const runArtifactsKey = (runId: string) => ['artifacts', 'run', runId] as const;
 export const projectScreenshotsKey = (projectId: string) => ['artifacts', 'screenshots', projectId] as const;
@@ -84,7 +84,9 @@ export function RunArtifacts({ run, project }: { run: Run; project: Project }) {
   if (items.length === 0) {
     return (
       <EmptyState title="No artifacts">
-        This run uploaded no screenshots, test reports or logs. Runs add them with{' '}
+        {LIVE_STATUSES.has(run.status)
+          ? 'Screenshots, test reports and logs the run uploads appear here. Runs add them with '
+          : 'This run uploaded no screenshots, test reports or logs. Runs add them with '}
         <code className="font-mono text-[12px]">vibem artifact add</code>.
       </EmptyState>
     );
@@ -341,11 +343,16 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
       />
       <div className="flex flex-col gap-3 py-1">
         <ImageCompare
-          main={{ src: contentUrl(current.id), label: `${current.name} · ${shortRun(run.id)}` }}
+          main={{
+            src: contentUrl(current.id),
+            label: `${current.name} · ${shortRun(run.id)}`,
+            // ULIDs sort by time: the later run's screenshot is the newer pane (VM-393).
+            newer: !!twin && !!against && run.id > against,
+          }}
           other={
             against
               ? twin
-                ? { src: contentUrl(twin.id), label: `${twin.name} · ${shortRun(against)}` }
+                ? { src: contentUrl(twin.id), label: `${twin.name} · ${shortRun(against)}`, newer: against > run.id }
                 : {
                     src: null,
                     label: shortRun(against),

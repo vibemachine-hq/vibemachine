@@ -142,3 +142,45 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('>all<');
   });
 });
+
+describe('swimlane cells (VM-395)', () => {
+  it('shows blocked, waiting, verified and backlog tasks of a lane with their badges', async () => {
+    const { SwimlaneBoard } = await import('./Lanes.js');
+    const ts = [
+      task(11, { title: 'Blocked one', status: 'blocked' }),
+      task(12, { title: 'Waiting one', status: 'waiting' }),
+      task(13, { title: 'Verified one', status: 'verified' }),
+      task(14, { title: 'Backlog one', status: 'backlog' }),
+    ];
+    const html = renderToString(
+      <SwimlaneBoard lanes={[lane('A', 'Web', ts)]} tasks={ts} runs={[]} onOpen={() => undefined} />,
+    );
+    for (const t of ['Blocked one', 'Waiting one', 'Verified one', 'Backlog one']) expect(html).toContain(t);
+    for (const b of ['>blocked<', '>waiting<', '>verified<', '>backlog<']) expect(html).toContain(b);
+    // Columns: backlog in ready, blocked/waiting in progress, verified in review.
+    const cells = html.split('role="cell"').slice(1);
+    expect(cells[0]).toContain('Backlog one');
+    expect(cells[1]).toContain('Blocked one');
+    expect(cells[1]).toContain('Waiting one');
+    expect(cells[2]).toContain('Verified one');
+  });
+});
+
+describe('live runs of tasks (VM-397)', () => {
+  it('maps each task to its active run and node; ended runs do not count', async () => {
+    const { liveRunIndex } = await import('./Lanes.js');
+    const a = tasks[0]!.id;
+    const b = tasks[1]!.id;
+    const index = liveRunIndex(
+      [
+        run('01JRUN00000000000000000003', { status: 'running', task_ids: [a], node_id: 'N1' }),
+        run('01JRUN00000000000000000002', { status: 'succeeded', task_ids: [b], node_id: 'N1' }),
+        run('01JRUN00000000000000000001', { status: 'queued', task_ids: [a], node_id: null }),
+      ],
+      (id) => (id === 'N1' ? 'pi5-master' : '–'),
+    );
+    expect(index.get(a)?.run.id).toBe('01JRUN00000000000000000003');
+    expect(index.get(a)?.node).toBe('pi5-master');
+    expect(index.has(b)).toBe(false);
+  });
+});

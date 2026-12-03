@@ -109,7 +109,18 @@ export function useRunTranscript(runId: string, live: boolean, fetchPage?: Fetch
 }
 
 /** A run's transcript, loaded and live (task 66 embeds it in the run page). */
-export function RunTranscript({ runId, live, boxed = false }: { runId: string; live: boolean; boxed?: boolean }) {
+export function RunTranscript({
+  runId,
+  live,
+  boxed = false,
+  empty,
+}: {
+  runId: string;
+  live: boolean;
+  boxed?: boolean;
+  /** What an ended run without a transcript says instead of "This run has no transcript." (VM-371). */
+  empty?: ReactNode;
+}) {
   const snap = useRunTranscript(runId, live);
   // The owner's messages (takeover, task 552) between the provider's blocks.
   const inputs = useOwnerInputs(runId);
@@ -130,6 +141,7 @@ export function RunTranscript({ runId, live, boxed = false }: { runId: string; l
       boxed={boxed}
       loading={snap.loading}
       error={snap.error ? errorMessage(snap.error) : null}
+      empty={empty}
     />
   );
 }
@@ -317,9 +329,12 @@ export function TranscriptView({
   defaultExpanded = [],
   boxed = false,
   toolbarIn,
+  empty,
 }: {
   blocks: readonly Block[];
   live?: boolean;
+  /** The empty text of an ended run without a transcript (default "This run has no transcript."). */
+  empty?: ReactNode;
   /**
    * Chats (task VM-76): the filters and stats render compactly into this element (the chat's sticky status bar)
    * instead of above the transcript; `null` while that element is not mounted yet. Unset: inline, as on run pages.
@@ -420,7 +435,8 @@ export function TranscriptView({
 
   return (
     <section aria-label="Transcript" className="flex min-w-0 flex-col gap-3">
-      {toolbarIn === undefined ? (
+      {/* No events at all on an ended run (VM-393): only the empty state, no filters and no zero stats. */}
+      {blocks.length === 0 && !live && !loading ? null : toolbarIn === undefined ? (
         <TranscriptToolbar {...toolbar} />
       ) : toolbarIn ? (
         createPortal(<TranscriptToolbar {...toolbar} compact />, toolbarIn)
@@ -438,7 +454,7 @@ export function TranscriptView({
               ? 'Nothing of this kind in the transcript.'
               : live
                 ? 'The agent has not said anything yet. Its messages and tool calls appear here as they happen.'
-                : 'This run has no transcript.'}
+                : (empty ?? 'This run has no transcript.')}
         </p>
       ) : (
         <TranscriptBox boxed={boxed}>

@@ -382,7 +382,7 @@ export class RunSummaries {
       project,
       {
         kind: 'run_summary',
-        title: `controller run ${run.id.slice(-6)}: ${why === 'refresh' ? 'refreshed' : 'ended'} (${oneLine(reason, 120)})`,
+        title: controllerSummaryTitle(run.id, reason, why),
         body: lines.join('\n'),
         tags: [runTag(run.id), run.mode, ...(why === 'refresh' ? ['refresh'] : ['ended', 'generated'])],
         task_ids: run.task_ids,
@@ -734,4 +734,13 @@ function summaryTitle(run: Run, text: string): string {
   const first = text.split('\n').find((l) => l.trim()) ?? '';
   const short = first.replace(/^#+\s*/, '').trim();
   return `${run.mode} run ${run.id.slice(-6)}: ${short.length > 80 ? `${short.slice(0, 79)}…` : short || 'no summary'}`;
+}
+
+/**
+ * Title of a controller run summary: `controller run 164667: refreshed (by owner)`. A reason that already reads
+ * `refreshed (…)` (the run's own stop reason) is not wrapped twice (VM-378).
+ */
+export function controllerSummaryTitle(runId: string, reason: string, why: 'refresh' | 'ended'): string {
+  const inner = why === 'refresh' ? reason.replace(/^refreshed \((.*)\)$/s, '$1') : reason;
+  return `controller run ${runId.slice(-6)}: ${why === 'refresh' ? 'refreshed' : 'ended'} (${oneLine(inner, 120)})`;
 }

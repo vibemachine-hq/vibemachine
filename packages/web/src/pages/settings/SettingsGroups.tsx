@@ -7,7 +7,7 @@
  * there instead of repeating.
  */
 import { SETTING_GROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -135,6 +135,8 @@ export function SettingsGroups({
   replaced?: readonly string[];
 }) {
   const [params, setParams] = useSearchParams();
+  // The key whose provenance is open under its row (VM-405).
+  const [explained, setExplained] = useState<string | null>(null);
   const flag = params.get('advanced');
   // `?setting=<key>` (search results, "inherited from platform" links) jumps to the key, opening Advanced if needed.
   const target = params.get('setting');
@@ -257,8 +259,10 @@ export function SettingsGroups({
                   dangerHref={dangerHref}
                   inheritHref={inheritHref}
                   pending={editing.pending}
-                  selected={null}
-                  onSelect={() => undefined}
+                  // The label opens the key's provenance under its row (VM-405): no button that does nothing.
+                  selected={explained}
+                  onSelect={setExplained}
+                  explainInline
                   onEdit={editing.edit}
                   onUndo={editing.undo}
                   errors={editing.fieldErrors}

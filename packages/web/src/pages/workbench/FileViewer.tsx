@@ -320,6 +320,8 @@ export interface ImagePaneSource {
   src: string | null;
   label: string;
   error?: string | null;
+  /** The newer of two compared panes: orange border and a "newer" mark (DESIGN §4 `ImageCompare`, VM-393). */
+  newer?: boolean;
 }
 
 /**
@@ -338,11 +340,13 @@ export function ImageCompare({
   const [zoom, setZoom] = useState<Zoom>('fit');
   const pane = (p: ImagePaneSource) => (
     <figure className="flex min-w-0 flex-1 flex-col gap-1">
-      <figcaption className="truncate font-mono text-[11px] text-tx3" title={p.label}>
-        {p.label}
+      <figcaption className="flex min-w-0 items-baseline gap-1.5 font-mono text-[11px] text-tx3" title={p.label}>
+        <span className="min-w-0 truncate">{p.label}</span>
+        {other && p.newer ? <span className="shrink-0 font-sans font-semibold text-ac">newer</span> : null}
       </figcaption>
       <div
-        className="flex max-h-[calc(100vh-300px)] min-h-40 items-start justify-center-safe overflow-auto rounded-md border border-bd p-2 max-lg:max-h-[70vh]"
+        data-newer={other && p.newer ? '' : undefined}
+        className={`flex max-h-[calc(100vh-300px)] min-h-40 items-start justify-center-safe overflow-auto rounded-md border p-2 max-lg:max-h-[70vh] ${other && p.newer ? 'border-ac' : 'border-bd'}`}
         style={{
           backgroundImage:
             'repeating-conic-gradient(color-mix(in srgb, var(--tx3) 14%, transparent) 0% 25%, transparent 0% 50%)',

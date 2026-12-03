@@ -10,7 +10,7 @@ import type { MessageAttachment, Project, Run, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
-import { ChevronLeft, Lock, SquareTerminal } from 'lucide-react';
+import { ChevronLeft, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -29,7 +29,11 @@ import {
   runDuration,
   shortRun,
   isFailedLike,
+  minutesOver,
+  noUsage,
+  startFact,
 } from './model.js';
+import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { OomRetryPills } from './OomRetry.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
@@ -80,13 +84,17 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const failedLike = !!q.data && isFailedLike(q.data.status);
   const log = useRunLog(runId, failedLike);
   const fallback: RunTab = failedLike && (log.data?.items.length ?? 0) > 0 ? 'log' : 'transcript';
+  // `live` is a tab of active runs only: an ended run's `?tab=live` (an old link) shows the default tab (VM-374).
+  const liveTab = raw === 'live' && !!q.data && LIVE_STATUSES.has(q.data.status);
   const tab: RunTab =
-    raw === 'details' || raw === 'live' || raw === 'artifacts' || raw === 'log' || raw === 'transcript'
-      ? raw
+    raw === 'details' || raw === 'artifacts' || raw === 'log' || raw === 'transcript' || liveTab
+      ? (raw as RunTab)
       : fallback;
   const names = useRunNames();
   const artifacts = useRunArtifacts(runId);
   const retry = useOomRetry(q.data);
+  const laneId = q.data?.lane_id ?? null;
+  const lane = useLanesById(project.id, !!laneId).get(laneId ?? '');
   const back = `/projects/${encodeURIComponent(project.slug)}/runs`;
   if (q.error) {
     return (
@@ -103,6 +111,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const live = LIVE_STATUSES.has(run.status);
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
   const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
+  const session = sessionLink(run, project);
   const setTab = (t: RunTab) => {
     const next = new URLSearchParams(params);
     if (t === fallback) next.delete('tab');
@@ -124,6 +133,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             {shortRun(run.id)}
           </h2>
           <ModePill mode={run.mode} />
+          {lane ? <LaneBadge lane={lane} /> : null}
           <StatusPill status={run.status} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />
@@ -136,8 +146,18 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             </span>
           ) : null}
           {/* Take over stays in the header on every tab (VM-389); only Stop moves into the Live control bar. */}
-          {terminal || isTakenOver(run) || canTakeover(run) || (canStop(run) && tab !== 'live') ? (
+          {terminal || session || isTakenOver(run) || canTakeover(run) || (canStop(run) && tab !== 'live') ? (
             <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0">
+              {/* A chat or controller session continues in its own view (VM-393), not on the run page. */}
+              {session ? (
+                <Link
+                  to={session.to}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+                >
+                  <MessageSquare size={14} aria-hidden="true" />
+                  {session.label}
+                </Link>
+              ) : null}
               {terminal ? (
                 <Link
                   to={`/projects/${encodeURIComponent(project.slug)}/workbench/terminal?run=${run.id.toLowerCase()}`}
@@ -174,7 +194,14 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             transcript: 'Transcript',
             live: 'Live',
             log: 'Log',
-            artifacts: artifacts.data?.length ? `Artifacts · ${artifacts.data.length}` : 'Artifacts',
+            // The count as on the project tabs (VM-393): a mono number, no dot.
+            artifacts: artifacts.data?.length ? (
+              <>
+                Artifacts <span className="ml-1 font-mono text-[11px] text-tx3">{artifacts.data.length}</span>
+              </>
+            ) : (
+              'Artifacts'
+            ),
             details: 'Details',
           }}
           onChange={setTab}
@@ -192,7 +219,27 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <div className="flex min-w-0 flex-col gap-2">
             {live && !run.takeover ? <ReadOnlyBanner run={run} /> : null}
             <PromptRow run={run} />
-            <RunTranscript key={run.id} runId={run.id} live={live} />
+            <RunTranscript
+              key={run.id}
+              runId={run.id}
+              live={live}
+              // A live transcript follows its end inside its own box (VM-399): opening the run never scrolls the run
+              // header, its status and Stop / Take over out of view.
+              boxed={live}
+              empty={
+                isFailedLike(run.status) ? (
+                  <>
+                    {run.started_at
+                      ? 'The run failed before its agent wrote anything — see the '
+                      : 'The run failed before the agent started — see the '}
+                    <Link to="?tab=log" className="text-blue hover:underline">
+                      Log
+                    </Link>
+                    .
+                  </>
+                ) : undefined
+              }
+            />
             {isTakenOver(run) ? <TakeoverBox run={run} /> : canSteer(run) ? <SteerBox run={run} /> : null}
           </div>
           <RunSide run={run} project={project} />
@@ -294,10 +341,13 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
   }
   const gpus = runGpusText(run);
   if (gpus) items.push({ k: 'gpu', v: gpus, title: (run.stamps?.gpus ?? []).map((g) => g.path).join(', ') });
-  items.push({
-    k: 'tokens',
-    v: `in ${tokens(run.usage.input)} · out ${tokens(run.usage.output)} · cache ${tokens(run.usage.cache_read)}`,
-  });
+  // A run that ended before it started used nothing: no zero tokens line (VM-393).
+  if (!noUsage(run) || LIVE_STATUSES.has(run.status)) {
+    items.push({
+      k: 'tokens',
+      v: `in ${tokens(run.usage.input)} · out ${tokens(run.usage.output)} · cache ${tokens(run.usage.cache_read)}`,
+    });
+  }
   if (run.usage.cost_usd > 0) items.push({ k: 'cost', v: usd(run.usage.cost_usd) });
   // Peak memory against the limit (task VM-441), once the run ended.
   const peak = peakMemoryText(run);
@@ -308,11 +358,9 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
       title: run.resources_used?.oom ? 'Killed for using too much memory' : 'Peak memory of the run and its limit',
     });
   }
-  items.push({
-    k: run.started_at ? 'started' : 'queued',
-    v: `${ago(run.started_at ?? run.created_at)}${dur ? ` · ${dur}` : ''}`,
-    title: fullTime(run.started_at ?? run.created_at),
-  });
+  // Never "queued" for a run that ended before it started (VM-391): then it is its creation time.
+  const start = startFact(run);
+  items.push({ k: start.k, v: `${ago(start.at)}${dur ? ` · ${dur}` : ''}`, title: fullTime(start.at) });
   if (run.ended_at) items.push({ k: 'ended', v: ago(run.ended_at), title: fullTime(run.ended_at) });
   if (run.commits.length) items.push({ k: 'commits', v: String(run.commits.length) });
   return (
@@ -350,6 +398,7 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
   if (!LIVE_STATUSES.has(run.status) || !limit || !run.started_at) return null;
   const used = Math.max(0, Math.floor((Date.now() - Date.parse(run.started_at)) / 60_000));
   const pct = Math.min(100, (used / limit) * 100);
+  const over = minutesOver(run.started_at, limit);
   const tone = pct >= 90 ? 'var(--red)' : pct >= 75 ? 'var(--yellow)' : 'var(--teal)';
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-10 max-md:pl-0">
@@ -365,9 +414,22 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
       </span>
       <span className="font-mono text-[12px] text-tx2">{`${used} / ${limit} min`}</span>
       {/* Task VM-171: the deadline and where the limit comes from (a later config change applies to the next runs). */}
-      <span className="min-w-0 text-[12px] text-tx3" title={`limit ${limit} min (${source})`}>
-        ends <span className="font-mono text-tx2">{deadlineText(run.started_at, limit)}</span> · {source}
-      </span>
+      {over > 0 ? (
+        // Past the deadline (VM-392): say so instead of a past "ends" time.
+        <span className="min-w-0 text-[12px] text-red" data-testid="time-over" title={`limit ${limit} min (${source})`}>
+          {'over the limit by '}
+          <span className="font-mono">{`${over} min`}</span>
+          {' (limit '}
+          <span className="font-mono">{`${limit} min`}</span>
+          {', since '}
+          <span className="font-mono">{deadlineText(run.started_at, limit)}</span>
+          {`) · ${source}`}
+        </span>
+      ) : (
+        <span className="min-w-0 text-[12px] text-tx3" title={`limit ${limit} min (${source})`}>
+          ends <span className="font-mono text-tx2">{deadlineText(run.started_at, limit)}</span> · {source}
+        </span>
+      )}
     </div>
   );
 }
@@ -432,6 +494,36 @@ function PromptRow({ run }: { run: Run }) {
   );
 }
 
+/**
+ * Where a chat or controller session continues (VM-393): its chat in Chats, the project's Controller tab. Null for
+ * other modes.
+ */
+export function sessionLink(
+  run: Pick<Run, 'id' | 'mode'>,
+  project: Pick<Project, 'slug'>,
+): { to: string; label: string } | null {
+  const base = `/projects/${encodeURIComponent(project.slug)}`;
+  if (run.mode === 'chat') return { to: `${base}/chats/${run.id}`, label: 'Open in Chats' };
+  if (run.mode === 'controller') return { to: `${base}/controller`, label: 'Open controller' };
+  return null;
+}
+
+/** The Task card's text when the run links no task, by mode (VM-393): only dev-like runs pick their own work. */
+export function noTaskText(mode: Run['mode']): string {
+  switch (mode) {
+    case 'chat':
+      return 'A chat session: it works on what you ask, not on a task.';
+    case 'controller':
+      return 'The controller session: it manages the board, not one task.';
+    case 'test':
+      return 'No task verified yet (a test run checks the tasks in review).';
+    case 'merge':
+      return 'No merge task linked.';
+    default:
+      return 'No task linked (the agent picked its work).';
+  }
+}
+
 /** Right column of the transcript tab (task 382): linked tasks and the run's branches per repo. */
 function RunSide({ run, project }: { run: Run; project: Project }) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
@@ -442,7 +534,7 @@ function RunSide({ run, project }: { run: Run; project: Project }) {
       <Card>
         <CardHeader title={run.task_ids.length > 1 ? 'Tasks' : 'Task'} />
         {run.task_ids.length === 0 ? (
-          <p className="px-4 py-3 text-[12px] text-tx3">No task linked (the agent picked its work).</p>
+          <p className="px-4 py-3 text-[12px] text-tx3">{noTaskText(run.mode)}</p>
         ) : (
           <ul className="flex flex-col gap-0.5 px-3 py-2">
             {run.task_ids.map((id) => (
@@ -495,7 +587,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
       <Card>
         <CardHeader title="Tasks" right={<span className="font-mono">{run.task_ids.length || ''}</span>} />
         {run.task_ids.length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-tx3">No task linked (the agent picked its work).</p>
+          <p className="px-4 py-3 text-[13px] text-tx3">{noTaskText(run.mode)}</p>
         ) : (
           <ul className="flex flex-col gap-0.5 px-3 py-2">
             {run.task_ids.map((id) => (
@@ -538,23 +630,42 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
       <Card>
         <CardHeader title="Usage" />
         <dl className="py-2">
-          <Row label="Input">{tokens(run.usage.input)}</Row>
-          <Row label="Output">{tokens(run.usage.output)}</Row>
-          <Row label="Cache read / write">{`${tokens(run.usage.cache_read)} / ${tokens(run.usage.cache_write)}`}</Row>
-          {run.usage.reasoning ? <Row label="Reasoning">{tokens(run.usage.reasoning)}</Row> : null}
-          {run.usage.requests ? <Row label="Requests">{String(run.usage.requests)}</Row> : null}
-          <Row label="Cost">{run.usage.cost_usd > 0 ? usd(run.usage.cost_usd) : 'n/a'}</Row>
+          {/* Token counts and cost in mono, like the run meta (DESIGN §6, VM-393). */}
+          <Row label="Input">
+            <span className={mono}>{tokens(run.usage.input)}</span>
+          </Row>
+          <Row label="Output">
+            <span className={mono}>{tokens(run.usage.output)}</span>
+          </Row>
+          <Row label="Cache read / write">
+            <span className={mono}>{`${tokens(run.usage.cache_read)} / ${tokens(run.usage.cache_write)}`}</span>
+          </Row>
+          {run.usage.reasoning ? (
+            <Row label="Reasoning">
+              <span className={mono}>{tokens(run.usage.reasoning)}</span>
+            </Row>
+          ) : null}
+          {run.usage.requests ? (
+            <Row label="Requests">
+              <span className={mono}>{String(run.usage.requests)}</span>
+            </Row>
+          ) : null}
+          <Row label="Cost">
+            <span className={mono}>{run.usage.cost_usd > 0 ? usd(run.usage.cost_usd) : '–'}</span>
+          </Row>
         </dl>
       </Card>
       <Card>
         <CardHeader title="Versions" />
         <dl className="py-2">
           <Row label="VibeMachine">
-            {s?.vibem_version || s?.node_version ? `${s.vibem_version ?? '–'} (node ${s.node_version ?? '–'})` : '–'}
+            <span className={mono}>
+              {s?.vibem_version || s?.node_version ? `${s.vibem_version ?? '–'} (node ${s.node_version ?? '–'})` : '–'}
+            </span>
           </Row>
-          <Row
-            label={`${run.provider} CLI`}
-          >{`${s?.cli_version ?? '–'}${s?.cli_source ? ` · ${s.cli_source}` : ''}`}</Row>
+          <Row label={`${run.provider} CLI`}>
+            <span className={mono}>{`${s?.cli_version ?? '–'}${s?.cli_source ? ` · ${s.cli_source}` : ''}`}</span>
+          </Row>
           <Row label="Image">
             <span className={mono}>{s?.image ?? '–'}</span>
             {run.image_digest ? (
@@ -611,7 +722,9 @@ export function TaskChip({ id, board }: { id: string; board: string }) {
       className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
     >
       <span className="shrink-0 font-mono text-[12px] text-tx3">{t.key}</span>
-      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+      <span className="min-w-0 flex-1 truncate" title={t.title}>
+        {t.title}
+      </span>
       <StatusPill status={t.status} />
     </Link>
   );

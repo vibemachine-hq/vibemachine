@@ -163,10 +163,14 @@ describe('task board (task 63)', () => {
     expect(html).not.toContain('snap-x');
     expect(html).toContain('md:flex-[1_1_200px]');
     expect(html).toContain('md:min-w-[200px]');
-    // VM-73: one row filling the rest of the page (a strip that scrolls sideways only when the columns do not fit).
-    expect(html).not.toContain('md:flex-wrap');
+    // VM-73: one row filling the rest of the page; VM-396: rows wrap (measured in the browser) only when the columns
+    // do not fit — never a strip that scrolls sideways on the desktop.
+    expect(html).not.toMatch(/aria-label="Task board" class="[^"]*flex-wrap/);
+    expect(html).not.toContain('data-wrapped=""');
     expect(html).toContain('style="height:calc(100dvh - 14rem)"');
-    expect(html).toContain('aria-label="Task board" class="flex min-h-0 flex-1 items-stretch gap-3 overflow-x-auto');
+    expect(html).toContain(
+      'aria-label="Task board" class="flex min-h-0 flex-1 items-stretch gap-3 overscroll-x-contain max-md:overflow-x-auto',
+    );
     expect(html).toContain('overflow-y-auto');
     // Drop zones never shrink inside the scrolling column (the overlapping cards of VM-73).
     expect(html.match(/data-drop-zone="[^"]+" aria-label="[^"]+" class="flex min-h-12 shrink-0/g)?.length).toBe(5);

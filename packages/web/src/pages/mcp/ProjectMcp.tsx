@@ -12,6 +12,7 @@ import { Card, CardHeader, Note, Pill, toneVar } from '../../ui/kit.js';
 import { Button, Toggle } from '../controls.js';
 import { projectConfigKey } from '../settings/ProjectSettings.js';
 import { useMcpCatalog } from './McpSettings.js';
+import { ScrollX } from '../../ui/ScrollX.js';
 import { mcpKind, projectMcpKey, projectServers, toggled, tokensShort, tokenTone, MCP_MODES } from './model.js';
 
 export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocument | undefined }) {
@@ -58,11 +59,12 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
       {catalog.error || !doc ? (
         <Note tone={catalog.error ? 'red' : 'tx3'}>{catalog.error ? errorMessage(catalog.error) : 'Loading…'}</Note>
       ) : (
-        <div className="overflow-x-auto">
+        // Phones cannot fit every mode column: the matrix scrolls sideways with a cue (VM-404).
+        <ScrollX hint="Swipe the table for more modes">
           <table className="w-full text-[13px]" aria-label="MCP servers per mode">
             <thead>
               <tr className="border-b border-bd text-left text-[12px] text-tx3">
-                <th className="px-4 py-2 font-normal">Server</th>
+                <th className="sticky left-0 z-[1] bg-s1 px-4 py-2 font-normal">Server</th>
                 {MCP_MODES.map((m) => (
                   <th key={m} className="w-24 px-2 py-2 text-center font-normal max-md:w-14 max-md:px-0">
                     <span className="flex flex-col items-center gap-0.5">
@@ -89,7 +91,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
                 const kind = mcpKind(s);
                 return (
                   <tr key={s.name} className={s.enabled ? '' : 'text-tx3'}>
-                    <td className="px-4 py-1.5 max-md:pr-1">
+                    <td className="sticky left-0 z-[1] bg-s1 px-4 py-1.5 max-md:pr-1">
                       <span className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span className="font-mono">{s.name}</span>
                         <Pill tone={kind.tone}>{kind.label}</Pill>
@@ -117,7 +119,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
             </tbody>
             <tfoot>
               <tr className="border-t border-bd text-[12px]">
-                <td className="px-4 py-2 text-tx3">Context per session</td>
+                <td className="sticky left-0 z-[1] bg-s1 px-4 py-2 text-tx3">Context per session</td>
                 {MCP_MODES.map((m, i) => {
                   const v = views[i]?.data;
                   return (
@@ -158,7 +160,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
               </tr>
             </tfoot>
           </table>
-        </div>
+        </ScrollX>
       )}
       {missing.length ? <Note tone="red">{`Enabled but not in the catalog: ${missing.join(', ')}`}</Note> : null}
       {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}

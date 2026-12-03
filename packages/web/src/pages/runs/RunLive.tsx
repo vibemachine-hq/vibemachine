@@ -27,6 +27,7 @@ import {
   nextTimeLimit,
   processTree,
   runLimits,
+  canShorten,
   limitSource,
   timeLimit,
   type MonitorProcess,
@@ -95,7 +96,13 @@ export function RunLive({
 }) {
   if (!LIVE_STATUSES.has(run.status)) {
     return (
-      <Note>{`The run has ended (${run.status}). The Live view shows active runs only — see the transcript.`}</Note>
+      <Note>
+        {`The run has ended (${run.status}). The Live view shows active runs only — see the `}
+        <Link to="?tab=transcript" className="text-blue hover:underline">
+          transcript
+        </Link>
+        .
+      </Note>
     );
   }
   return <LiveBody key={run.id} run={run} project={project} steer={steer} stop={stop} />;
@@ -234,7 +241,7 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
           <span className="max-md:flex-1">Time limit</span>
           <Button
             label="Time limit minus 30 minutes"
-            disabled={!running || control.isPending}
+            disabled={!running || control.isPending || !canShorten(limit, ran)}
             onClick={() => setTime(-30)}
           >
             −30

@@ -87,6 +87,25 @@ export function runDuration(run: Pick<Run, 'started_at' | 'ended_at'>, now = Dat
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
+/**
+ * The run's start fact for the list and the run meta (VM-391): `started` once it started, `queued` while it waits,
+ * `created` for a run that ended before it started (it never reads "queued" once it is over).
+ */
+export function startFact(run: Pick<Run, 'started_at' | 'created_at' | 'ended_at' | 'status'>): {
+  k: 'started' | 'queued' | 'created';
+  at: string;
+} {
+  if (run.started_at) return { k: 'started', at: run.started_at };
+  const ended = !!run.ended_at || !LIVE_STATUSES.has(run.status);
+  return { k: ended ? 'created' : 'queued', at: run.created_at };
+}
+
+/** A run that ended before it started used no tokens: its list cells say "–", not "0 / 0" (VM-393). */
+export function noUsage(run: Pick<Run, 'started_at' | 'usage'>): boolean {
+  const u = run.usage;
+  return !run.started_at && u.input === 0 && u.output === 0 && u.cache_read === 0 && u.cost_usd === 0;
+}
+
 /** Stop applies to runs that have not ended (a queued run ends `stopped` at once). */
 export function canStop(run: Pick<Run, 'status'>): boolean {
   return LIVE_STATUSES.has(run.status);
@@ -168,6 +187,16 @@ export function deadlineText(startedAt: string, limitMinutes: number, now = Date
   return end.toDateString() === new Date(now).toDateString()
     ? time
     : `${end.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} ${time}`;
+}
+
+/** Whole minutes a run is past its deadline (started_at + limit); 0 while it is within it (VM-392). */
+export function minutesOver(startedAt: string, limitMinutes: number, now = Date.now()): number {
+  return Math.max(0, Math.floor((now - Date.parse(startedAt)) / 60_000) - limitMinutes);
+}
+
+/** "−30" would not lower the limit (it is already at or below the minutes run + 5): disabled (VM-392). */
+export function canShorten(limit: number | null, ranMinutes: number): boolean {
+  return limit === null || nextTimeLimit(limit, -30, ranMinutes) < limit;
 }
 
 /**

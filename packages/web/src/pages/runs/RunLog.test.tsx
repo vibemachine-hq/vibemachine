@@ -82,7 +82,9 @@ describe('run system log (VM-55)', () => {
     expect(html).toMatch(/<details open=""[^>]*>[\s\S]*remote transport file is not allowed on this node/);
     expect(html).toContain('Check the repo remotes and their credentials');
     expect(html).toContain('Download');
-    expect(render(<RunLogView run={{ id: R } as Run} />, [])).toContain('No system log for this run');
+    expect(render(<RunLogView run={{ id: R, status: 'succeeded' } as Run} />, [])).toContain(
+      'No system log was recorded for this run',
+    );
   });
 
   it('the runs list summary names the failed step with its output and hint', () => {
@@ -121,5 +123,18 @@ describe('run system log (VM-55)', () => {
     expect(late.items.map((x) => x.seq)).toEqual(items.slice(0, 4).map((x) => x.seq));
     expect(appendLogEntry(late, items[2]!)).toBe(late);
     expect(appendLogEntry(undefined, items[0]!)).toBeUndefined();
+  });
+});
+
+describe('empty log text by status (VM-371)', () => {
+  it('never says the run ran before the log existed', async () => {
+    const { emptyLogText } = await import('./RunLog.js');
+    expect(emptyLogText({ status: 'running' })).toBe("Log lines appear as the run's steps start.");
+    expect(emptyLogText({ status: 'queued' })).toMatch(/appear/);
+    expect(emptyLogText({ status: 'succeeded' })).toBe('No system log was recorded for this run.');
+    expect(emptyLogText({ status: 'idle' })).toBe('No system log for this session.');
+    for (const s of ['running', 'failed', 'succeeded', 'idle', 'stopped']) {
+      expect(emptyLogText({ status: s as Run['status'] })).not.toMatch(/before the log existed/);
+    }
   });
 });

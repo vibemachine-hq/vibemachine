@@ -84,7 +84,10 @@ export function ConfigTable({
   hints,
   dangerHref,
   inheritHref,
+  explainInline = false,
 }: {
+  /** The selected key's explain panel opens under its row (pages without a side panel, VM-405). */
+  explainInline?: boolean;
   dangerHref?: string | undefined;
   inheritHref?: ((path: string) => string) | undefined;
   rows: readonly ConfigRow[];
@@ -129,6 +132,7 @@ export function ConfigTable({
           hint={hints?.[r.path]}
           {...(dangerHref ? { dangerHref } : {})}
           inheritHref={inheritHref}
+          explain={explainInline ? <ExplainPanel row={r} compact /> : undefined}
         />
       ))}
     </ul>

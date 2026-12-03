@@ -40,6 +40,8 @@ export function StopButton({ run }: { run: Run }) {
           onClose={() => setOpen(false)}
           actions={
             <>
+              {/* A plain way back, like the sibling dialogs (VM-393). */}
+              <Button onClick={() => setOpen(false)}>Cancel</Button>
               {queued ? null : (
                 <Button
                   kind="danger"
