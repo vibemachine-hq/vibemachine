@@ -147,3 +147,21 @@ export const ALLOW_ALL_NEVER_OPS: ReadonlySet<string> = new Set([
 export function allowAllOpens(route: { operationId: string; tags: readonly string[] }): boolean {
   return !ALLOW_ALL_NEVER_OPS.has(route.operationId) && !route.tags.some((t) => ALLOW_ALL_NEVER_TAGS.has(t));
 }
+
+/*
+ * Danger mode (task VM-472, SPEC §10 "Danger switches"): the global controller's grant passes owner-only routes like
+ * the owner. Only what stays the owner's is never opened: sign-in, sessions and password (`auth`), API tokens
+ * (`tokens`), secret values (the vault stays write-only; `getInboxSecret` is the one route that shows a value) and the
+ * danger switches themselves.
+ */
+
+/** Route tags never opened by danger mode. */
+export const DANGER_MODE_NEVER_TAGS: ReadonlySet<string> = new Set(['auth', 'tokens']);
+
+/** Single operations never opened by danger mode. */
+export const DANGER_MODE_NEVER_OPS: ReadonlySet<string> = new Set(['setDangerSwitch', 'getInboxSecret']);
+
+/** Whether danger mode opens this owner-only route for the global controller. */
+export function dangerModeOpens(route: { operationId: string; tags: readonly string[] }): boolean {
+  return !DANGER_MODE_NEVER_OPS.has(route.operationId) && !route.tags.some((t) => DANGER_MODE_NEVER_TAGS.has(t));
+}

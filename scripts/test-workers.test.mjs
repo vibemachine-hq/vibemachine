@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import { cgroupCpus, memoryBytes, testWorkers } from './test-workers.mjs';
+
+const GiB = 1024 ** 3;
+const files = (map) => (path) => {
+  if (path in map) return map[path];
+  throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+};
+
+describe('testWorkers (VM-530)', () => {
+  it('defaults to the CPUs, capped by the CPU quota', () => {
+    expect(testWorkers({}, { available: 16, cpus: undefined, memory: 32 * GiB })).toEqual({
+      workers: 16,
+      source: 'CPUs',
+    });
+    expect(testWorkers({}, { available: 16, cpus: 8, memory: 14 * GiB })).toEqual({ workers: 8, source: 'CPU quota' });
+    expect(testWorkers({}, { available: 4, cpus: 8, memory: 14 * GiB }).workers).toBe(4);
+  });
+  it('keeps at most 3 on a small host (< 10 GiB)', () => {
+    const r = testWorkers({}, { available: 4, cpus: undefined, memory: 8 * GiB });
+    expect(r.workers).toBe(3);
+    expect(r.source).toMatch(/small host/);
+    expect(testWorkers({}, { available: 2, cpus: undefined, memory: 4 * GiB }).workers).toBe(2);
+  });
+  it('an explicit VIBEM_TEST_WORKERS overrides everything', () => {
+    expect(testWorkers({ VIBEM_TEST_WORKERS: '12' }, { available: 2, cpus: 1, memory: GiB })).toEqual({
+      workers: 12,
+      source: 'VIBEM_TEST_WORKERS',
+    });
+    expect(testWorkers({ VIBEM_TEST_WORKERS: ' ' }, { available: 2, cpus: undefined, memory: 32 * GiB }).workers).toBe(
+      2,
+    );
+  });
+  it('rejects a value that is not a positive integer', () => {
+    for (const v of ['0', '-1', '2.5', 'many'])
+      expect(() => testWorkers({ VIBEM_TEST_WORKERS: v })).toThrow(/positive integer/);
+  });
+});
+
+describe('cgroup probes', () => {
+  it('reads the v2 CPU quota, rounded up; max = none', () => {
+    expect(cgroupCpus(files({ '/sys/fs/cgroup/cpu.max': '800000 100000\n' }))).toBe(8);
+    expect(cgroupCpus(files({ '/sys/fs/cgroup/cpu.max': '150000 100000' }))).toBe(2);
+    expect(cgroupCpus(files({ '/sys/fs/cgroup/cpu.max': 'max 100000' }))).toBeUndefined();
+  });
+  it('falls back to the v1 quota', () => {
+    const v1 = { '/sys/fs/cgroup/cpu/cpu.cfs_quota_us': '400000', '/sys/fs/cgroup/cpu/cpu.cfs_period_us': '100000' };
+    expect(cgroupCpus(files(v1))).toBe(4);
+    expect(cgroupCpus(files({ ...v1, '/sys/fs/cgroup/cpu/cpu.cfs_quota_us': '-1' }))).toBeUndefined();
+    expect(cgroupCpus(files({}))).toBeUndefined();
+  });
+  it('memory: the cgroup limit when below the host RAM', () => {
+    expect(memoryBytes(files({ '/sys/fs/cgroup/memory.max': String(6 * GiB) }), 16 * GiB)).toBe(6 * GiB);
+    expect(memoryBytes(files({ '/sys/fs/cgroup/memory.max': 'max' }), 16 * GiB)).toBe(16 * GiB);
+    expect(memoryBytes(files({ '/sys/fs/cgroup/memory/memory.limit_in_bytes': '9223372036854771712' }), 8 * GiB)).toBe(
+      8 * GiB,
+    );
+  });
+});

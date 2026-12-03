@@ -2,18 +2,51 @@
  * UI e2e suite (task 73, ROADMAP M4 acceptance): every M4 screen at 1280 px and 390 px against a throwaway master
  * seeded with demo data (`scripts/seed-ui.mjs`: long Cyrillic names, every inbox kind, live and ended runs).
  * Run: `pnpm e2e` (needs `pnpm build`). Screenshots go to `$VIBEM_E2E_SHOTS` (default
- * /var/tmp/VibeMachine-shots/e2e), never into git. Headless Chromium on the Pi; one worker (shared host).
+ * /var/tmp/VibeMachine-shots/e2e), never into git. Headless Chromium.
+ * Parallel (task VM-530): `VIBEM_TEST_WORKERS` workers (default the run's CPUs, at most 3 on a small host; see
+ * scripts/test-workers.mjs), capped by the free test ports; each worker has its own seeded master (`e2e/fixtures.ts`).
+ * Tests run once; a failed test is retried once in a fresh worker (fresh master): passed then = flaky (reported),
+ * failed again = failure.
  * `VIBEM_E2E_SCHEME=dark` runs everything in the dark theme (design audits, task 372; pair it with another
  * `VIBEM_E2E_SHOTS` directory).
  */
+import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, defineConfig } from '@playwright/test';
+import { testWorkers } from '../scripts/test-workers.mjs';
 
-// The owner's login state of this run (task 554): one file per run, so two concurrent `pnpm e2e` runs (two agents on
-// the host) never delete each other's state. Set once in the main process; the workers inherit it.
-process.env.VIBEM_E2E_STATE ??= join(process.env.VIBEM_E2E_TMP ?? tmpdir(), `vibem-e2e-state-${process.pid}.json`);
+/** Test ports reserved for specs that start their own servers beside the worker masters (setup-git: master + Gitea). */
+export const RESERVED_PORTS = 2;
+
+/** Free test ports (3101–3119) right now; checked in a child process because the config is synchronous. */
+function freeTestPorts(): number {
+  const probe = `const net=require('node:net');let n=0;const ports=[];for(let p=3101;p<=3119;p++)ports.push(p);
+(async()=>{for(const p of ports){await new Promise(r=>{const s=net.createServer();s.once('error',()=>r());
+s.listen({port:p,host:'127.0.0.1',exclusive:true},()=>{n++;s.close(()=>r());});});}console.log(n);})();`;
+  const r = spawnSync(process.execPath, ['-e', probe], { encoding: 'utf8' });
+  return Number(r.stdout.trim()) || 0;
+}
+
+/**
+ * Workers of this run: `VIBEM_TEST_WORKERS` (default the CPUs), never more than the free test ports allow — one master
+ * per worker plus RESERVED_PORTS. No free port at all fails at once. Computed in the main process only (a worker loads
+ * the config too, while the masters already hold their ports).
+ */
+function e2eWorkers(): number {
+  if (process.env.TEST_WORKER_INDEX !== undefined) return 1;
+  const { workers, source } = testWorkers();
+  const free = freeTestPorts();
+  if (free < 1) {
+    throw new Error('e2e: no free test port in 3101–3119 for a seeded master; stop other test servers first');
+  }
+  const cap = Math.max(1, free - RESERVED_PORTS);
+  if (workers > cap) {
+    console.log(`e2e: ${cap} worker(s), not ${workers} (${source}): only ${free} free test port(s) in 3101–3119`);
+    return cap;
+  }
+  return workers;
+}
 
 /**
  * The Chromium to launch (task VM-92): `VIBEM_E2E_CHROMIUM`, else the pinned revision when it is installed, else the
@@ -65,17 +98,17 @@ const executablePath = chromiumPath();
 export default defineConfig({
   testDir: '.',
   testMatch: '*.spec.ts',
-  globalSetup: './global-setup.ts',
-  fullyParallel: false,
-  workers: 1,
-  retries: 0,
+  fullyParallel: true,
+  workers: e2eWorkers(),
+  // Rerun only what failed, once (owner 2026-12-02): pass on the retry = flaky, fail again = failure.
+  retries: Number(process.env.VIBEM_E2E_RETRIES ?? 1),
   timeout: 30_000,
   expect: { timeout: 8_000 },
-  reporter: [['list']],
+  // VIBEM_E2E_JSON: also a JSON report (scripts/e2e-select.mjs reads flaky tests from it for the gate summary).
+  reporter: process.env.VIBEM_E2E_JSON ? [['list'], ['json', { outputFile: process.env.VIBEM_E2E_JSON }]] : [['list']],
   outputDir: '/var/tmp/VibeMachine-shots/e2e-results',
   use: {
     headless: true,
-    storageState: process.env.VIBEM_E2E_STATE,
     trace: 'off',
     colorScheme: process.env.VIBEM_E2E_SCHEME === 'dark' ? 'dark' : 'light',
     // Another cached Chromium than the pinned one (e.g. inside a run container), see chromiumPath().

@@ -3,14 +3,12 @@
  * since setup succeeds only once): a wrong setup code returns to step 1, the right one plus a password and the
  * "Minimal" tools preset finish setup, sign in and store `tools.preinstall`. Screenshots of every step.
  */
-import { expect, test } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { expect, test, startMaster } from './fixtures.js';
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { freeTestPort } from '../packages/master/test/ports.js';
+import { join } from 'node:path';
 
-const root = resolve(import.meta.dirname, '..');
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const CODE = 'K7QM-2RXV-9TNA-H4PE';
 
@@ -19,36 +17,24 @@ let dir = '';
 let base = '';
 
 test.use({ storageState: { cookies: [], origins: [] } });
+// Starting a fresh master and hashing the new password take longer while other workers load the CPUs (VM-530).
+test.describe.configure({ timeout: 60_000 });
 
 test.beforeAll(async () => {
   dir = mkdtempSync(join(process.env.VIBEM_E2E_TMP ?? tmpdir(), 'vibem-e2e-setup-'));
-  const port = await freeTestPort();
-  base = `http://127.0.0.1:${port}`;
-  master = spawn(process.execPath, [join(root, 'packages/master/dist/main.js')], {
-    env: {
-      ...process.env,
-      VIBEM_DATA_DIR: dir,
-      VIBEM_ROLE: 'master',
-      VIBEM_SCHEDULER: '0',
-      VIBEM_LOG_LEVEL: 'warn',
-      VIBEM_SETUP_CODE: CODE,
-      VIBEM_HOST: '127.0.0.1',
-      VIBEM_PORT: String(port),
-      // No trusted network: the browser must sign in through setup like a remote owner.
-      VIBEM_TRUSTED_CIDRS: '',
-    },
-    stdio: 'ignore',
+  // Its own master on a free, claimed test port (fixtures.ts).
+  const started = await startMaster({
+    ...process.env,
+    VIBEM_DATA_DIR: dir,
+    VIBEM_ROLE: 'master',
+    VIBEM_SCHEDULER: '0',
+    VIBEM_LOG_LEVEL: 'warn',
+    VIBEM_SETUP_CODE: CODE,
+    // No trusted network: the browser must sign in through setup like a remote owner.
+    VIBEM_TRUSTED_CIDRS: '',
   });
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    const ok = await fetch(`${base}/api/v1/health`).then(
-      (r) => r.ok,
-      () => false,
-    );
-    if (ok) break;
-    if (Date.now() > deadline) throw new Error('fresh master did not start');
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  master = started.proc;
+  base = started.base;
 });
 
 test.afterAll(async () => {
@@ -100,7 +86,7 @@ test('setup wizard: code → password → tools → git provider', async ({ page
   await expect(page.getByRole('heading', { name: 'Git provider' })).toBeVisible();
   await cont.click();
   // Signed in: the app shell (its navigation) replaces the wizard.
-  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, { timeout: 20_000 });
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
   const me = await (await page.request.get(`${base}/api/v1/auth/me`)).json();
   expect(me).toMatchObject({ setup_required: false, authenticated: true, via: 'session' });

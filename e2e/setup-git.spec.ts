@@ -5,13 +5,12 @@
  * repo is created on it. The built-in choice and "Decide later" finish too. The Gitea is a small HTTP stand-in
  * (packages/master/test/fake-gitea.ts) since this suite runs without Docker. At 1280 px and 390 px.
  */
-import { expect, test, type Page, type TestInfo } from '@playwright/test';
-import { spawn, type ChildProcess } from 'node:child_process';
+import { expect, test, type Page, type TestInfo, reservePort, startMaster } from './fixtures.js';
+import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { startFakeGitea, type FakeGitea } from '../packages/master/test/fake-gitea.js';
-import { freeTestPort } from '../packages/master/test/ports.js';
 
 /** The fields of the API answers this spec reads. */
 interface GitProviderEntry {
@@ -26,7 +25,6 @@ interface Secret {
   used_by?: { label: string }[];
 }
 
-const root = resolve(import.meta.dirname, '..');
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const CODE = 'K7QM-2RXV-9TNA-H4PE';
 const PASSWORD = 'correct horse battery';
@@ -34,40 +32,32 @@ const TOKEN = 'gitea-admin-token-wizard-0123456789';
 
 let master: ChildProcess | null = null;
 let gitea: FakeGitea | null = null;
+let releaseGitea = () => {};
 let dir = '';
 let base = '';
 
 test.use({ storageState: { cookies: [], origins: [] } });
+// Starting a fresh master and hashing the new password take longer while other workers load the CPUs (VM-530).
+test.describe.configure({ timeout: 60_000 });
 
 test.beforeEach(async () => {
-  gitea = await startFakeGitea({ token: TOKEN });
+  // The fake Gitea's port is claimed like a master's, so no worker's master starts on it (VM-530).
+  const reserved = await reservePort();
+  releaseGitea = reserved.release;
+  gitea = await startFakeGitea({ token: TOKEN, port: reserved.port });
   dir = mkdtempSync(join(process.env.VIBEM_E2E_TMP ?? tmpdir(), 'vibem-e2e-setup-git-'));
-  const port = await freeTestPort();
-  base = `http://127.0.0.1:${port}`;
-  master = spawn(process.execPath, [join(root, 'packages/master/dist/main.js')], {
-    env: {
-      ...process.env,
-      VIBEM_DATA_DIR: dir,
-      VIBEM_ROLE: 'master',
-      VIBEM_SCHEDULER: '0',
-      VIBEM_LOG_LEVEL: 'warn',
-      VIBEM_SETUP_CODE: CODE,
-      VIBEM_HOST: '127.0.0.1',
-      VIBEM_PORT: String(port),
-      VIBEM_TRUSTED_CIDRS: '',
-    },
-    stdio: 'ignore',
+  // Its own master on a free, claimed test port (fixtures.ts).
+  const started = await startMaster({
+    ...process.env,
+    VIBEM_DATA_DIR: dir,
+    VIBEM_ROLE: 'master',
+    VIBEM_SCHEDULER: '0',
+    VIBEM_LOG_LEVEL: 'warn',
+    VIBEM_SETUP_CODE: CODE,
+    VIBEM_TRUSTED_CIDRS: '',
   });
-  const deadline = Date.now() + 30_000;
-  for (;;) {
-    const ok = await fetch(`${base}/api/v1/health`).then(
-      (r) => r.ok,
-      () => false,
-    );
-    if (ok) break;
-    if (Date.now() > deadline) throw new Error('fresh master did not start');
-    await new Promise((r) => setTimeout(r, 300));
-  }
+  master = started.proc;
+  base = started.base;
 });
 
 test.afterEach(async () => {
@@ -78,6 +68,7 @@ test.afterEach(async () => {
   master = null;
   await gitea?.close();
   gitea = null;
+  releaseGitea();
   rmSync(dir, { recursive: true, force: true });
 });
 

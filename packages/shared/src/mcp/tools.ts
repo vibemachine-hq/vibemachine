@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { routes, type OperationId } from '../api/routes.js';
 import type { RouteDef, RouteScope } from '../api/route.js';
 import { parseTokenScope } from '../schemas/token.js';
-import { allowAllOpens } from '../config/danger.js';
+import { allowAllOpens, dangerModeOpens } from '../config/danger.js';
 
 export interface McpTool {
   name: string;
@@ -129,12 +129,19 @@ export interface McpToolFilter {
    * opens (not the never-list). The API decides each call (a project controller only for its own project).
    */
   allowAll?: boolean;
+  /** The global controller while danger mode is on (task VM-472): every owner-only tool but danger mode's never-list. */
+  dangerMode?: boolean;
 }
 
 /** Whether `allow_all` opens this owner-only tool to a controller caller. */
 function openedByAllowAll(caller: McpCaller, tool: McpTool): boolean {
   if (caller !== 'controller' && caller !== 'global_controller') return false;
   return tool.scopes.includes('owner') && allowAllOpens(routes[tool.operationId]);
+}
+
+/** Whether danger mode opens this owner-only tool to the global controller (task VM-472). */
+function openedByDangerMode(caller: McpCaller, tool: McpTool): boolean {
+  return caller === 'global_controller' && tool.scopes.includes('owner') && dangerModeOpens(routes[tool.operationId]);
 }
 
 let cache: McpTool[] | undefined;
@@ -169,7 +176,10 @@ export function mcpTools(filter: McpToolFilter = {}): McpTool[] {
   const caller = filter.caller;
   const all = caller
     ? allMcpTools().filter(
-        (t) => mcpCallerAllowed(caller, t.scopes) || (filter.allowAll === true && openedByAllowAll(caller, t)),
+        (t) =>
+          mcpCallerAllowed(caller, t.scopes) ||
+          (filter.allowAll === true && openedByAllowAll(caller, t)) ||
+          (filter.dangerMode === true && openedByDangerMode(caller, t)),
       )
     : allMcpTools();
   if (groups.length === 0 && names.length === 0) return all;

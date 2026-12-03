@@ -236,6 +236,22 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  // A call of the global controller while danger mode is on (task VM-472): every write and owner-only call, audited.
+  .define(
+    v1(
+      'controller.danger',
+      loose({
+        danger: z.literal(true),
+        what: z.string(),
+        operation: z.string().optional(),
+        method: z.string().optional(),
+        path: z.string().optional(),
+        owner_only: z.boolean().optional(),
+        status: z.number().int().optional(),
+        target_project: Ulid.optional(),
+      }),
+    ),
+  )
   // Full machine access (decision 67, task VM-36): the project mode turned on/off, a node allowed it or not.
   .define(v1('project.full_access', loose({ on: z.boolean(), layer: z.enum(['global', 'project']) })))
   .define(v1('node.full_access', loose({ allowed: z.boolean() })))

@@ -1,0 +1,217 @@
+/**
+ * The e2e `test` (task VM-530): every Playwright worker gets its own seeded throwaway master (`scripts/seed-ui.mjs`,
+ * role `master`, scheduler off) on a free test port (3101–3119) and its own owner login state, so workers run in
+ * parallel without seeing each other's changes. The master starts with the first test that opens a page or a request
+ * context (specs with their own master, like the setup wizard, override `storageState` and never start one) and stops
+ * with the worker; a worker that restarts after a failure seeds a fresh one. Specs read the worker's master from
+ * `VIBEM_E2E_BASE` and its login state from `VIBEM_E2E_STATE`, both set here in the worker process.
+ */
+import { test as base } from '@playwright/test';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { freeTestPort } from '../packages/master/test/ports.js';
+
+export { expect } from '@playwright/test';
+export type { Page, Route, TestInfo, WebSocketRoute, WorkerInfo } from '@playwright/test';
+
+const root = resolve(import.meta.dirname, '..');
+const PASSWORD = 'e2e-owner-password';
+
+export interface SeededMaster {
+  base: string;
+  port: number;
+  /** Owner login state (Playwright storageState file) of this master. */
+  state: string;
+  stop(): Promise<void>;
+}
+
+async function waitHealthy(base: string, master: ChildProcess, stderr: () => string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    if (master.exitCode !== null) throw new Error(`master exited: ${stderr()}`);
+    const ok = await fetch(`${base}/api/v1/health`).then(
+      (r) => r.ok,
+      () => false,
+    );
+    if (ok) return;
+    if (Date.now() > deadline) throw new Error(`master did not start: ${stderr()}`);
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+
+/** Stops a master (SIGTERM) and waits for it to exit. */
+export async function stopProcess(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  proc.kill('SIGTERM');
+  await new Promise((r) => (proc.exitCode !== null || proc.signalCode !== null ? r(null) : proc.once('exit', r)));
+}
+
+/**
+ * Starts the built master with `env` (data dir, role, …) on a free test port and waits for its health check. Another
+ * worker may take the port between the check and the master's bind: then it tries the next free one.
+ */
+export async function startMaster(
+  env: NodeJS.ProcessEnv,
+): Promise<{ base: string; port: number; proc: ChildProcess; release(): void }> {
+  const main = join(root, 'packages/master/dist/main.js');
+  const tried = new Set<number>();
+  for (let attempt = 0; ; attempt++) {
+    const { port, release } = await reservePort(tried);
+    tried.add(port);
+    const base = `http://127.0.0.1:${port}`;
+    const proc = spawn(process.execPath, [main], {
+      env: { ...env, VIBEM_HOST: '127.0.0.1', VIBEM_PORT: String(port) },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    proc.once('exit', release);
+    let stderr = '';
+    proc.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-4000)));
+    try {
+      await waitHealthy(base, proc, () => stderr);
+      return { base, port, proc, release };
+    } catch (err) {
+      if (proc.exitCode === null) proc.kill('SIGKILL');
+      release();
+      if (!/EADDRINUSE/.test(stderr) || attempt >= 5) throw err;
+    }
+  }
+}
+
+const LOCKS = join(tmpdir(), 'vibem-e2e-ports');
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/**
+ * A free test port no other e2e worker holds (task VM-530). A free-port check alone is not enough: two workers can
+ * pick the same port, the second master fails to bind, and its health check is answered by the first one. So each
+ * master's port is also claimed by a lock file (`$TMPDIR/vibem-e2e-ports/<port>`, the worker's pid) until it exits;
+ * locks of dead processes are taken over.
+ */
+export async function reservePort(skip: Set<number> = new Set()): Promise<{ port: number; release(): void }> {
+  mkdirSync(LOCKS, { recursive: true });
+  const index = Number(process.env.TEST_PARALLEL_INDEX ?? 0);
+  const span = 19;
+  for (let i = 0; i < span; i++) {
+    const port = 3101 + ((index * 6 + i) % span);
+    if (skip.has(port)) continue;
+    const lock = join(LOCKS, String(port));
+    try {
+      writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    } catch {
+      const owner = Number(readFileSync(lock, 'utf8').trim() || 0);
+      if (owner && alive(owner)) continue;
+      rmSync(lock, { force: true });
+      try {
+        writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      } catch {
+        continue;
+      }
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      rmSync(lock, { force: true });
+    };
+    if (
+      await freeTestPort(port, port).then(
+        () => true,
+        () => false,
+      )
+    )
+      return { port, release };
+    release();
+  }
+  throw new Error(
+    'e2e: no free test port (3101–3119) for a master: all taken by other servers or e2e workers; lower VIBEM_TEST_WORKERS',
+  );
+}
+
+/** Seeds a data dir, sets the owner password, starts the built master on a free test port and logs in once. */
+export async function startSeededMaster(label: string): Promise<SeededMaster> {
+  const dir = mkdtempSync(join(process.env.VIBEM_E2E_TMP ?? tmpdir(), `vibem-e2e-${label}-`));
+  const state = `${dir}.state.json`;
+  const cleanup = () => {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(state, { force: true });
+  };
+  try {
+    const seed = spawnSync(process.execPath, [join(root, 'scripts/seed-ui.mjs'), dir], { encoding: 'utf8' });
+    if (seed.status !== 0) throw new Error(`seed failed: ${seed.stderr}`);
+    const main = join(root, 'packages/master/dist/main.js');
+    const env = {
+      ...process.env,
+      VIBEM_DATA_DIR: dir,
+      VIBEM_ROLE: 'master',
+      VIBEM_SCHEDULER: '0',
+      VIBEM_LOG_LEVEL: 'warn',
+    };
+    const reset = spawnSync(process.execPath, [main, 'reset-password'], {
+      env,
+      input: `${PASSWORD}\n`,
+      encoding: 'utf8',
+    });
+    if (reset.status !== 0) throw new Error(`reset-password failed: ${reset.stderr}`);
+    const { base, port, proc } = await startMaster(env);
+    const login = await fetch(`${base}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password: PASSWORD }),
+    });
+    if (!login.ok) throw new Error(`login failed: ${login.status} ${await login.text()}`);
+    const cookies = login.headers.getSetCookie().map((c) => {
+      const [pair] = c.split(';');
+      const i = pair!.indexOf('=');
+      return {
+        name: pair!.slice(0, i),
+        value: pair!.slice(i + 1),
+        domain: '127.0.0.1',
+        path: '/',
+        expires: -1,
+        httpOnly: true,
+        secure: false,
+        sameSite: 'Lax' as const,
+      };
+    });
+    writeFileSync(state, JSON.stringify({ cookies, origins: [] }), { mode: 0o600 });
+    return {
+      base,
+      port,
+      state,
+      async stop() {
+        await stopProcess(proc);
+        cleanup();
+      },
+    };
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+}
+
+export const test = base.extend<object, { seededMaster: SeededMaster }>({
+  seededMaster: [
+    // eslint-disable-next-line no-empty-pattern -- Playwright reads the fixture's dependencies from this pattern
+    async ({}, use, workerInfo) => {
+      const m = await startSeededMaster(`w${workerInfo.parallelIndex}`);
+      process.env.VIBEM_E2E_BASE = m.base;
+      process.env.VIBEM_E2E_STATE = m.state;
+      try {
+        await use(m);
+      } finally {
+        await m.stop();
+      }
+    },
+    { scope: 'worker', timeout: 90_000 },
+  ],
+  // The worker's owner login; specs that start their own master override it with an empty state.
+  storageState: async ({ seededMaster }, use) => use(seededMaster.state),
+});

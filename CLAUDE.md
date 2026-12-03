@@ -22,7 +22,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the
   commit). It runs every step and prints a summary; must be green before a change is merged.
 - UI e2e (task 73): `pnpm e2e` (after `pnpm build`) — Playwright (`e2e/`, pinned 1.64.1 = the host's cached headless
-  Chromium 1248, no download) over every M4 screen at 1280/390 px against a seeded throwaway master on a 3101–3119 port;
+  Chromium 1248, no download) over every M4 screen at 1280/390 px against seeded throwaway masters (one per worker) on 3101–3119 ports;
   screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate, but the gate runs only the tests the change affects (VM-212: `scripts/e2e-select.mjs`,
   map `e2e/affected.json`, diff vs the merge base + uncommitted; no web/shared change → none; shared UI/infra, shared
   types, an unmapped web file, no diff at all (a gate on `main` itself, e.g. before a deploy), an unknown merge base or a
@@ -30,7 +30,14 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `VIBEM_GATE_E2E=all` forces the full suite — test runs and merge runs use it — `VIBEM_GATE_E2E=0` skips. Without the
   pinned Chromium (run containers) it uses the newest cached one from the node's Playwright tools; `VIBEM_E2E_CHROMIUM`
   overrides (task VM-92).
-- Single steps: `pnpm build` · `pnpm test` (vitest, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
+- Test parallelism (task VM-530): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and the e2e/click-QA Playwright
+  workers. Default = the CPUs the run may use (cgroup CPU quota, else `os.availableParallelism()`), at most 3 with less
+  than 10 GiB of memory (the 8 GB board); an explicit value overrides it (`node scripts/test-workers.mjs` prints it).
+  Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
+  there), workers are capped by the free test ports. Suites run once and only failures rerun once (`pnpm test` reruns
+  failed files, Playwright `retries: 1`): passing on the rerun = **flaky**, shown in the output and the gate summary —
+  file or update a flaky-test task, never ignore it; failing again = a real failure.
+- Single steps: `pnpm build` · `pnpm test` (vitest via `scripts/test-rerun.mjs`, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
 - Image/compose smoke (M0 acceptance): `scripts/compose-smoke.sh` builds `vibemachine:dev`, starts the master
   profile as `vibem-test-compose` on port 3119, checks `/api/v1/health` and tears it down.
@@ -83,7 +90,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Every external dependency (Docker, git provider, provider CLIs, clock, node transport) sits behind an interface
   with a fake for unit tests. Tests never spend provider limits.
 - Servers in tests bind ports 3101–3119 only (`freeTestPort()` in `packages/master/test/ports.ts`).
-- Small-host limits (the reference dev host is an 8 GB arm64 board): builds with `-j2` / `--workspace-concurrency=2`, vitest at most 3 workers, memory limit on every
+- Small-host limits (the reference dev host is an 8 GB arm64 board): builds with `-j2` / `--workspace-concurrency=2`, test workers at most 3 there (the `VIBEM_TEST_WORKERS` default below 10 GiB; runs with more CPUs use them, see Commands), memory limit on every
   container, tear test stacks down, `df -h /` before big image builds.
 - New dependencies must be permissive (see `scripts/license-policy.json`, `CONTRIBUTING.md`).
 - `AGENTS.md` is a symlink to this file (for Codex).

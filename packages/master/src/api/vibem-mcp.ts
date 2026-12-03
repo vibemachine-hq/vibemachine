@@ -81,8 +81,10 @@ function registerIn(api: FastifyInstance, filter: ReturnType<typeof parseToolFil
     const ops = client.ops as unknown as Record<string, (input: unknown, o?: unknown) => Promise<unknown>>;
     // Under controllers.allow_all the owner-only tools it opens are listed too (task VM-290).
     const allowAll = request.server.allowAll?.active(request.principal.grant) ?? false;
+    // Under danger mode the global controller's list has every owner-only tool danger mode opens (task VM-472).
+    const dangerMode = request.server.allowAll?.dangerMode(request.principal.grant) ?? false;
     const handler = new McpHandler({
-      filter: { ...filter, caller, ...(allowAll ? { allowAll } : {}) },
+      filter: { ...filter, caller, ...(allowAll ? { allowAll } : {}), ...(dangerMode ? { dangerMode } : {}) },
       version: VERSION,
       execute: (operationId, input, extra) => {
         if (!(operationId in routes)) return Promise.reject(new Error(`unknown operation ${operationId}`));

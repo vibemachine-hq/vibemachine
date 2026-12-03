@@ -188,9 +188,35 @@ export function registerRoute<R extends RouteDef>(
                 request.headers[CONFIRM_HEADER],
                 t.kind === 'project' ? t.id : null,
               );
-        result = await handler(call);
+        // Danger mode (task VM-472): every write of the global controller and every owner-only call it makes is
+        // audited with `danger: true`, failed ones too.
+        const danger = grant && allowAll?.dangerMode(grant) && (route.method !== 'GET' || viaAllowAll) ? grant : null;
+        const dangerData = {
+          operation: route.operationId,
+          method: route.method,
+          path: request.url.split('?')[0],
+          owner_only: viaAllowAll,
+          ...(t.kind === 'project' ? { target_project: t.id } : {}),
+        };
+        try {
+          result = await handler(call);
+        } catch (err) {
+          if (danger) {
+            const status = err instanceof HttpError ? err.statusCode : 500;
+            allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path}) failed`, {
+              ...dangerData,
+              status,
+            });
+          }
+          throw err;
+        }
         confirmation?.commit();
-        if (viaAllowAll && grant) {
+        if (danger) {
+          allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path})`, {
+            ...dangerData,
+            status: route.status ?? 200,
+          });
+        } else if (viaAllowAll && grant) {
           allowAll?.audit(grant, `${route.operationId} (${route.method} ${route.path})`, {
             operation: route.operationId,
             ...(t.kind === 'project' ? { target_project: t.id } : {}),

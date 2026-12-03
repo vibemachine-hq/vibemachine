@@ -1,0 +1,71 @@
+// Test parallelism (task VM-530, DECISIONS 2026-12-02): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and
+// Playwright e2e / click-QA workers. Default = the CPUs this process may use (cgroup CPU quota of the run, else
+// os.availableParallelism()); on a small host (< 10 GiB memory for this process) at most 3, as before. An explicit
+// positive integer overrides both.
+// `node scripts/test-workers.mjs` prints the count and where it came from.
+import { readFileSync } from 'node:fs';
+import { availableParallelism, totalmem } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+/** Below this much memory a host counts as small: the old fixed vitest limit (3 workers) stays its default. */
+export const SMALL_HOST_BYTES = 10 * 1024 ** 3;
+export const SMALL_HOST_WORKERS = 3;
+
+const readOr = (read, path) => {
+  try {
+    return read(path, 'utf8').trim();
+  } catch {
+    return undefined;
+  }
+};
+
+/** CPUs of the cgroup quota (v2 `cpu.max`, v1 `cfs_quota_us/cfs_period_us`), rounded up; undefined = no quota. */
+export function cgroupCpus(read = readFileSync) {
+  const v2 = readOr(read, '/sys/fs/cgroup/cpu.max');
+  if (v2) {
+    const [quota, period] = v2.split(/\s+/);
+    if (quota !== 'max' && Number(quota) > 0 && Number(period) > 0) return Math.ceil(Number(quota) / Number(period));
+    return undefined;
+  }
+  const quota = Number(readOr(read, '/sys/fs/cgroup/cpu/cpu.cfs_quota_us'));
+  const period = Number(readOr(read, '/sys/fs/cgroup/cpu/cpu.cfs_period_us'));
+  if (quota > 0 && period > 0) return Math.ceil(quota / period);
+  return undefined;
+}
+
+/** Memory this process may use: the cgroup limit (v2 `memory.max`, v1 `limit_in_bytes`) when below the host's RAM. */
+export function memoryBytes(read = readFileSync, total = totalmem()) {
+  for (const path of ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']) {
+    const n = Number(readOr(read, path));
+    if (Number.isFinite(n) && n > 0 && n < total) return n;
+  }
+  return total;
+}
+
+/**
+ * @param {Record<string, string | undefined>} env
+ * @param {{ cpus?: number | undefined, available?: number, memory?: number }} [probe] (tests)
+ * @returns {{ workers: number, source: string }}
+ */
+export function testWorkers(env = process.env, probe = {}) {
+  const raw = env.VIBEM_TEST_WORKERS?.trim();
+  if (raw) {
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 1) throw new Error(`VIBEM_TEST_WORKERS must be a positive integer, got "${raw}"`);
+    return { workers: n, source: 'VIBEM_TEST_WORKERS' };
+  }
+  const available = probe.available ?? availableParallelism();
+  const quota = 'cpus' in probe ? probe.cpus : cgroupCpus();
+  const cpus = Math.max(1, Math.min(available, quota ?? available));
+  const source = quota !== undefined && quota < available ? 'CPU quota' : 'CPUs';
+  const memory = probe.memory ?? memoryBytes();
+  if (memory < SMALL_HOST_BYTES && cpus > SMALL_HOST_WORKERS) {
+    return { workers: SMALL_HOST_WORKERS, source: `${source} ${cpus}, small host (< 10 GiB): ${SMALL_HOST_WORKERS}` };
+  }
+  return { workers: cpus, source };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const { workers, source } = testWorkers();
+  console.log(`${workers} (${source})`);
+}

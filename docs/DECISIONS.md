@@ -2251,3 +2251,41 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   HTML-mockup path is the default for every provider; Claude artifacts and Codex image generation wait for the spike
   (VM-524). VM-217 was too big for one session and is split into VM-521 (core), VM-522 (UI/CLI), VM-523 (owner inbox
   item on finish, the asking task waits for its design) and VM-524 (spike).
+- **2026-12-02 — Tests run in parallel up to the run's CPUs: one knob, `VIBEM_TEST_WORKERS` (owner request, task
+  VM-530).** `scripts/test-workers.mjs` decides the worker count for vitest (`maxWorkers`), the UI e2e suite and
+  click-QA (Playwright `workers`): an explicit `VIBEM_TEST_WORKERS` wins; otherwise the CPUs this process may use (the
+  cgroup CPU quota of the run, else `os.availableParallelism()`), at most 3 when it has less than 10 GiB of memory — so
+  the 8 GB board keeps its old limit and the steamdeck-class runs (8 CPUs, ~14 GB) use 8. The e2e suite uses
+  per-worker masters instead of shards: a worker-scoped fixture (`e2e/fixtures.ts`) seeds and starts a throwaway
+  master on a free 3101–3119 port with its own login state when the worker's first test needs one, and the tests run
+  `fullyParallel` (Playwright gives each worker an ordered share; a worker restarted after a failure gets a fresh
+  master). Sharding was rejected: it needs several Playwright processes and a merge of their reports, and balances
+  worse than one queue. Workers are capped by the free test ports (minus 2 kept for specs with their own servers, e.g.
+  the setup wizard with a fake Gitea); none free fails at once with a message. Screenshot paths stay per test and
+  project (`$VIBEM_E2E_SHOTS/<project>/<name>.png`), not per worker: every test writes its own names, and a path that
+  depended on the scheduling would break reviews that look screenshots up by name. Click-QA runs one test per screen
+  and joins the per-screen parts into `<project>[-dark].json` after the run (`e2e/qa-merge.ts`). Reruns: suites run
+  once; only failures rerun once — vitest through `scripts/test-rerun.mjs` (`pnpm test`; failed files again), e2e via
+  Playwright `retries: 1` (failed tests only). Passing on the rerun is reported as flaky (output and the gate summary
+  line; the run files or updates a flaky-test task); failing again fails the step. `VIBEM_TEST_RERUN=0` and
+  `VIBEM_E2E_RETRIES=0` turn the reruns off. This relaxes the CLAUDE.md rule "vitest at most 3 workers" to "at most 3
+  on the small host by default".
+- **2026-12-03 — Danger mode's owner-equivalent grant: what it opens and what it audits (task VM-472).** The global
+  controller's grant stays a controller grant; under danger mode the route guard lets it through every owner-only
+  route except a short never-list (`auth`, `tokens`, `getInboxSecret`, `setDangerSwitch`; `controllers.*` stays
+  closed by the config service) — no new token scope, so ending the mode (off or expiry) revokes it at once without
+  touching tokens. Chosen narrowly on two points the task left open: destructive calls still ask for the owner's
+  confirmation (owner-equivalent access, but a controller never confirms its own destructive call; `allow_approvals`
+  lifts it as under `allow_all`), and approval items keep their rules (danger mode does not imply `allow_approvals`).
+  Audit: `controller.danger` for each write and each owner-only call that reached its handler (failed ones with the
+  error status), not for plain reads — auditing every GET would bury the trail in polling; refused calls (403) are
+  not calls made with the grant. Inline checks opened under the mode are audited as `controller.danger` too, not
+  twice as `controller.allow_all`.
+- **2026-12-03 — Danger mode's session: placement and revocation (task VM-473).** The global controller's session
+  is not upgraded in place: a session's runtime and rights are fixed at start, so when danger mode starts or ends the
+  session with the wrong rights is ended like a refresh (summary kept, history visible) and the next message starts the
+  right one. Ending the mode stops an elevated session at once, mid-turn too — "Stop now" must revoke the rights, not
+  wait for a turn. The node's own full-access allowance (`runtime.allow_full_access`, decision 67) still applies:
+  danger mode is the owner's switch for the controller, the node setting is the owner's switch for the machine, and
+  both must agree. Without a node of its own (role `master`) and none chosen, the start is refused rather than placed
+  on an arbitrary node.
