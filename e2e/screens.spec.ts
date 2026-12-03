@@ -2543,6 +2543,8 @@ test('node detail: GPU share in the device dialog; the run shows its GPUs (VM-27
 test('node detail: Settings — sections, search, staged edits with the save bar, a knob dialog, Reset section (VM-134, VM-363)', async ({
   page,
 }, info) => {
+  // Many steps with a screenshot each: about 20 s on a loaded 8-core host, so 30 s was too tight (VM-540).
+  test.setTimeout(60_000);
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
@@ -2825,7 +2827,10 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
     const modes = [...((node.effective_settings[key] as string[]) ?? []), 'warp'];
     node.settings[key] = modes;
     node.effective_settings[key] = modes;
-    return route.fulfill({ response, json: node });
+    // A background refetch the page dropped meanwhile (navigation, a newer query) is already handled (VM-540).
+    return route.fulfill({ response, json: node }).catch((err: Error) => {
+      if (!/already handled/.test(err.message)) throw err;
+    });
   });
   try {
     await page.goto(`${base()}/nodes/${id}/settings`);
@@ -2858,7 +2863,8 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
     expect(after.settings[key]).toEqual(saved.filter((m) => m !== 'warp'));
     expect(w.problems).toEqual([]);
   } finally {
-    await page.unroute(new RegExp(`/api/v1/nodes/${id}(\\?.*)?$`));
+    // In-flight GETs of the node must not fail the test once it is over (VM-540).
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.request.patch(`${base()}/api/v1/nodes/${id}`, { data: { settings: { [key]: null } } });
   }
 });
@@ -2866,6 +2872,8 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
 test('node detail: Settings → Mounts & env — empty, add dialogs with errors, filled, remove (VM-135)', async ({
   page,
 }, info) => {
+  // Many steps with a screenshot each: about 20 s on a loaded 8-core host, so 30 s was too tight (VM-540).
+  test.setTimeout(60_000);
   const w = watch(page);
   const nodes = await api<{ items: Item[] }>(page, '/nodes');
   const id = nodes.items[0]!.id;
