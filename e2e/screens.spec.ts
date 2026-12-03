@@ -66,7 +66,7 @@ async function check(page: Page, w: Watch, info: TestInfo, name: string): Promis
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
   // Back to the real layout: with the override left in, the window scrolls instead of #main and the phone's sticky
   // Save bars (offset onto the tab bar inside #main) end up under the tab bar for the clicks that follow (VM-518).
-  if (grow) await grow.evaluate((el) => el.remove());
+  if (grow) await grow.evaluate((el) => (el as Element).remove());
   expect(w.problems, `${name}: errors`).toEqual([]);
 }
 
