@@ -9905,6 +9905,9 @@ test('settings: notifications — each key is edited in one place; Other notific
 test('settings: All keys and Notifications agree on the per-channel approval overrides (null = Default (on)) (VM-406)', async ({
   page,
 }, info) => {
+  // Two themes × four page loads plus a full-page shot of the very tall All keys page each: 13–22 s alone, past the
+  // default 30 s under load. A budget of its own (stretched by load; VM-629, as VM-588).
+  test.setTimeout(60_000);
   const w = watch(page);
   for (const theme of ['light', 'dark'] as const) {
     await page.goto(`${base()}/settings?section=notifications`);
