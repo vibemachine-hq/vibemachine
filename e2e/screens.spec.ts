@@ -2345,6 +2345,54 @@ test('node detail: System card platforms — QEMU-emulated, none with why (task 
   expect(w.problems).toEqual([]);
 });
 
+test("node detail: the node agent's own memory — a problem near its limit and the System card row (VM-551)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const nodes = await api<{ items: Item[] }>(page, '/nodes');
+  const id = nodes.items[0]!.id;
+  const used = 221;
+  await page.route(`**/api/v1/nodes/${id}`, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const n = (await res.json()) as {
+      status: string;
+      problems?: { code: string }[];
+      last_heartbeat: { at: string; agent_memory?: unknown };
+    };
+    // A fresh heartbeat (the seeded one goes stale in a long suite) with the agent at 86 % of its 256 MB limit; the
+    // problem is what the master derives from it (nodes/problems.ts).
+    n.status = 'ready';
+    n.last_heartbeat.at = new Date().toISOString();
+    n.last_heartbeat.agent_memory = { rss_mb: 142, used_mb: used, peak_mb: 249, limit_mb: 256 };
+    n.problems = [
+      {
+        code: 'agent_memory_high',
+        severity: 'warning',
+        title: 'Node agent memory high — 86 %',
+        message:
+          `The node agent uses ${used} MB of its 256 MB memory limit: at the limit the kernel kills it and every run ` +
+          "on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the install script and " +
+          'compose file; see INSTALL-NODE.md) and restart the node when no runs are active.',
+        since: n.last_heartbeat.at,
+        fix: null,
+      } as never,
+    ];
+    await r.fulfill({ response: res, json: n });
+  });
+  await page.goto(`${base()}/nodes/${id}`);
+  await settle(page);
+  const card = page.getByRole('list', { name: 'Problems' });
+  await expect(card.getByRole('listitem').first()).toContainText('Node agent memory high — 86 %');
+  await check(page, w, info, 'node-agent-memory-problem');
+  await page.goto(`${base()}/nodes/${id}/system`);
+  await settle(page);
+  await expect(page.getByText('142 MB RSS · 221 of 256 MB limit (86 %) · peak 249 MB')).toBeVisible();
+  await page.getByText('Node agent', { exact: true }).scrollIntoViewIfNeeded();
+  await check(page, w, info, 'node-agent-memory-system');
+  expect(w.problems).toEqual([]);
+});
+
 test('node detail: Node image card — disabled reason, build dialog with the 409, a running build (task VM-278)', async ({
   page,
 }, info) => {

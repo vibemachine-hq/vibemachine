@@ -14,6 +14,7 @@ import {
   type NodeImageBuildMessage,
   type NodeRegistryTestMessage,
 } from '@vibem/shared';
+import type { NodeAgentMemoryMonitor } from './agent-memory.js';
 import type { NodeThermalMonitor } from './thermal.js';
 import type { NodeResourceHistory } from './resource-history.js';
 import type { NodeUpdateMonitor } from './updates.js';
@@ -364,6 +365,8 @@ export class NodeService {
   vram: NodeVramMonitor | undefined;
   /** Resource history (task VM-310): every heartbeat is folded into the node's 1m/15m buckets. */
   history: NodeResourceHistory | undefined;
+  /** The node agent's own memory against its limit (task VM-551; set by the app). */
+  agentMemory: NodeAgentMemoryMonitor | undefined;
   /** Thermal policy (task VM-3): set by the app once runs can be controlled. */
   thermal: NodeThermalMonitor | undefined;
   /** Node re-check (task VM-37): pending OS updates, reboot, agent version → one health item per node. */
@@ -2466,6 +2469,11 @@ export class NodeService {
       }
     }
     this.vram?.onHeartbeat(node, stamped);
+    try {
+      this.agentMemory?.onHeartbeat(node, stamped);
+    } catch {
+      // a health item problem must not break the heartbeat
+    }
     if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {
       const updated = this.repos.nodes.update(nodeId, { status: 'ready' });

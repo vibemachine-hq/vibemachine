@@ -2352,3 +2352,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Credentials stay node-only: each project's own machine account issues the tokens, so the internal project gets no
   standing access to other projects' repos. Masters whose internal project has no workspace repo get no checkouts
   (the node's scratch workspace holds no other repos) — a node change for later if needed.
+- **2026-12-03 — The node agent reports its own memory; the 256 MB default stays (task VM-551).** Measured in Docker
+  with a 256 MB limit: a joined node replaying runs uses about 50 MB (peak 91 MB with file cache), and git preparing a
+  127 MB / 2000-file workspace (mirror clone, session clone, status, gc) adds about 20 MB of anonymous memory. That
+  does not come near the limit, so the default is not raised blindly; the steamdeck restart (VM-528) may have had
+  another cause or a load the test does not reproduce. Instead the agent reports `agent_memory` in every heartbeat and
+  warns at 80 % of its limit (problem + health item), so a node near the limit is seen before it is killed.

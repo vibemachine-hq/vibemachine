@@ -1,4 +1,5 @@
 import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
+import { NodeAgentMemoryMonitor } from './nodes/agent-memory.js';
 import {
   TEST_NODE_LABEL,
   TEST_NODE_RUN_LABEL,
@@ -2069,6 +2070,8 @@ export async function buildApp({
       onError: (err) => app.log.warn({ err }, 'disk monitor'),
     });
     nodeService.history = nodeHistory;
+    // The node agent's own memory against its container limit (task VM-551).
+    nodeService.agentMemory = new NodeAgentMemoryMonitor({ repos: db.repos, ...(bus ? { events: bus } : {}), now });
     // GPU VRAM per run (task VM-191): a run above its GPU request's vram_mb is warned or stopped (gpu.enforce_vram).
     nodeService.vram = new NodeVramMonitor({
       repos: db.repos,

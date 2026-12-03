@@ -15,6 +15,17 @@ export interface NodeProblemsContext {
 }
 
 const ORDER: Record<NodeProblem['severity'], number> = { error: 0, warning: 1, info: 2 };
+
+/** Share of its memory limit at which the node agent is warned about (task VM-551). */
+export const AGENT_MEMORY_WARN = 0.8;
+
+/** The node agent's used memory against its limit; null without a limit (unlimited, old node, no cgroup v2). */
+export function agentMemoryShare(
+  m: { used_mb: number | null; limit_mb: number | null } | undefined,
+): { used: number; limit: number; share: number } | null {
+  if (!m || m.used_mb === null || m.limit_mb === null || m.limit_mb <= 0) return null;
+  return { used: m.used_mb, limit: m.limit_mb, share: m.used_mb / m.limit_mb };
+}
 const UNCORDON = { action: 'uncordon', label: 'Uncordon' } as const;
 
 export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
@@ -128,6 +139,19 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       severity: 'warning',
       title: `Too hot — ${Math.round(temp)} °C`,
       message: `${Math.round(temp)} °C reaches the node's limit of ${n.capacity.max_temp_c} °C: it takes no new runs until it cools down.`,
+      since: hb?.at ?? null,
+    });
+  }
+  const mem = agentMemoryShare(hb?.agent_memory);
+  if (mem !== null && mem.share >= AGENT_MEMORY_WARN) {
+    add({
+      code: 'agent_memory_high',
+      severity: 'warning',
+      title: `Node agent memory high — ${Math.round(mem.share * 100)} %`,
+      message:
+        `The node agent uses ${mem.used} MB of its ${mem.limit} MB memory limit: at the limit the kernel kills it ` +
+        "and every run on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the " +
+        'install script and compose file; see INSTALL-NODE.md) and restart the node when no runs are active.',
       since: hb?.at ?? null,
     });
   }

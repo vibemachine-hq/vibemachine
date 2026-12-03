@@ -276,6 +276,12 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   power loss). The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running.
+  **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, peak_mb, limit_mb}` — the agent's
+  RSS and its cgroup (cgroup v2: `memory.current` without inactive file cache, `memory.peak`, `memory.max`; null where
+  unknown or unlimited). At ≥ 80 % of the limit the node shows the problem `agent_memory_high` (warning) and the owner
+  gets one `health` item per episode (key `node-agent-memory:<node>`), resolved below 70 %. The node page's System card
+  shows the line "Node agent". The 256 MB default stays (measured: ~50 MB in use under replayed runs, git preparing a
+  127 MB workspace ~20 MB more; INSTALL-NODE.md).
 - **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
   minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
   (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and

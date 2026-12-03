@@ -37,7 +37,12 @@ export interface MetricsProbe {
   exec(cmd: string, args: string[], timeoutMs: number): Promise<string>;
   /** Docker Engine `/_ping` answered OK. */
   dockerPing(): Promise<boolean>;
+  /** The agent process's resident memory in bytes (default `process.memoryUsage().rss`). */
+  rss?(): number;
 }
+
+/** cgroup v2 files of the agent's own cgroup (the node container's, task VM-551). */
+const CGROUP = '/sys/fs/cgroup';
 
 export interface MetricsOptions {
   probe?: MetricsProbe;
@@ -195,7 +200,38 @@ export class MetricsCollector {
     if (devices) hb.devices = devices;
     this.refreshSystem(now);
     if (this.systemInfo) hb.system = this.systemInfo;
+    hb.agent_memory = await this.agentMemory();
     return hb;
+  }
+
+  /**
+   * The node agent's own memory (task VM-551): RSS of this process and its cgroup's use without inactive file cache
+   * (what the OOM killer weighs), peak and limit. A node killed for memory leaves no log: this tells beforehand.
+   */
+  private async agentMemory(): Promise<NonNullable<NodeHeartbeat['agent_memory']>> {
+    const rss = this.probe.rss ? this.probe.rss() : process.memoryUsage().rss;
+    const num = async (file: string): Promise<number | null> => {
+      try {
+        const raw = (await this.probe.readFile(`${CGROUP}/${file}`)).trim();
+        return /^\d+$/.test(raw) ? Number(raw) : null;
+      } catch {
+        return null;
+      }
+    };
+    const [current, peak, max, stat] = await Promise.all([
+      num('memory.current'),
+      num('memory.peak'),
+      num('memory.max'),
+      this.probe.readFile(`${CGROUP}/memory.stat`).catch(() => ''),
+    ]);
+    const inactive = Number(/^inactive_file (\d+)$/m.exec(stat)?.[1] ?? 0);
+    const mb = (b: number | null) => (b === null ? null : Math.round(b / MB));
+    return {
+      rss_mb: Math.round(rss / MB),
+      used_mb: current === null ? null : mb(Math.max(0, current - inactive)),
+      peak_mb: mb(peak),
+      limit_mb: mb(max),
+    };
   }
 
   /** Starts a background collection of the system facts when the last one is older than `systemEveryMs`. */

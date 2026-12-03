@@ -61,6 +61,21 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 const mono = (v: ReactNode) => <span className="break-words font-mono text-[12px]">{v}</span>;
 const or = (v: string | null | undefined, fallback = '—') => (v ? v : fallback);
 
+/**
+ * The node agent's own memory (task VM-551): `85 MB RSS · 160 of 256 MB limit (63 %) · peak 230 MB`; no limit known →
+ * `85 MB RSS · no limit`.
+ */
+export function agentMemoryText(m: NonNullable<NonNullable<Node['last_heartbeat']>['agent_memory']>): string {
+  const parts = [`${m.rss_mb} MB RSS`];
+  if (m.limit_mb !== null && m.used_mb !== null) {
+    parts.push(`${m.used_mb} of ${m.limit_mb} MB limit (${Math.round((m.used_mb / m.limit_mb) * 100)} %)`);
+  } else if (m.limit_mb === null) {
+    parts.push('no limit');
+  }
+  if (m.peak_mb !== null) parts.push(`peak ${m.peak_mb} MB`);
+  return parts.join(' · ');
+}
+
 export function NodeSystemCard({ node: n }: { node: Node }) {
   const hb = n.last_heartbeat;
   const sys = hb?.system as NodeSystemInfo | undefined;
@@ -100,6 +115,7 @@ export function NodeSystemCard({ node: n }: { node: Node }) {
                   `${typeof hb?.temperature === 'number' ? `${Math.round(hb.temperature)} °C` : '—'}${hb?.throttling && hb.throttling !== '0x0' ? ` · throttling ${hb.throttling}` : ''}`,
                 )}
               </Field>
+              {hb?.agent_memory ? <Field label="Node agent">{mono(agentMemoryText(hb.agent_memory))}</Field> : null}
             </Group>
             <Group title="Disks">
               {sys.mounts.length === 0 ? (
