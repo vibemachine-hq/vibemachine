@@ -4704,7 +4704,7 @@ test('nodes: the main problem in the list, every problem on the node page (VM-46
     severity: 'error',
     title: 'Offline — no heartbeat',
     message:
-      'No heartbeat since 2026-12-01T22:10:00.000Z: new runs go to other nodes; check the machine and the node service.',
+      'It stopped sending heartbeats: new runs go to other nodes; check the machine and the node service.',
     since: '2026-12-01T22:10:00.000Z',
     fix: null,
   };

@@ -94,7 +94,7 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       severity: 'error',
       title: Number.isFinite(beat) ? 'Offline — no heartbeat' : 'Never connected',
       message: Number.isFinite(beat)
-        ? `No heartbeat since ${hb!.at}: new runs go to other nodes; check the machine and the node service.`
+        ? 'It stopped sending heartbeats: new runs go to other nodes; check the machine and the node service.'
         : 'The node has not sent a heartbeat yet: start the node on the machine (vibem-node).',
       since: Number.isFinite(beat) ? hb!.at : null,
     });
