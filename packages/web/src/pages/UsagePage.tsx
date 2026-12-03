@@ -12,6 +12,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
 import { Card, CardHeader, Chip, Kpi, ModePill, Note, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
+import { AccountDot } from '../ui/accountColors.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
 export type UsageRange = (typeof USAGE_RANGES)[number];
@@ -458,7 +459,7 @@ function Breakdown({
   const groups = [...(stats.data?.groups ?? [])].sort((a, b) => b.cost_usd - a.cost_usd || b.runs - a.runs);
   const top = groups.slice(0, ROWS);
   const tasks = useTasks(breakdown === 'task' ? top.flatMap((g) => (g.key.task_id ? [g.key.task_id] : [])) : []);
-  const name = (g: RunGroup) => {
+  const name = (g: RunGroup): { text: string; sub: string | null; href: string | null; color?: number | undefined } => {
     const k = g.key;
     if (breakdown === 'model') return { text: k.model ?? 'unknown', sub: k.provider ?? null, href: null };
     if (breakdown === 'project') {
@@ -475,6 +476,7 @@ function Breakdown({
         text: k.account_id ? (a?.name ?? k.account_id.slice(-6)) : 'No account',
         sub: a?.provider ?? null,
         href: k.account_id ? '/accounts' : null,
+        color: a?.color,
       };
     }
     if (!k.task_id) return { text: 'No task', sub: 'runs without a task', href: null };
@@ -528,13 +530,14 @@ function Breakdown({
                 return (
                   <tr key={JSON.stringify(g.key)} className="border-b border-bd last:border-b-0">
                     <td className={`${TD} min-w-0`}>
-                      <div className="truncate" title={n.text}>
+                      <div className="flex min-w-0 items-center gap-1.5" title={n.text}>
+                        {n.color !== undefined ? <AccountDot color={n.color} /> : null}
                         {n.href ? (
-                          <Link to={n.href} className="hover:underline">
+                          <Link to={n.href} className="min-w-0 truncate hover:underline">
                             {n.text}
                           </Link>
                         ) : (
-                          n.text
+                          <span className="min-w-0 truncate">{n.text}</span>
                         )}
                       </div>
                       {n.sub ? <div className="truncate text-[12px] text-tx3">{n.sub}</div> : null}

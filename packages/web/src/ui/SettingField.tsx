@@ -36,6 +36,7 @@ import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLay
 import { DanglingRefs, useDangling } from './dangling.js';
 import { Pill } from './kit.js';
 import { useProjects } from './projects.js';
+import { AccountDot } from './accountColors.js';
 
 const FIELD =
   'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
@@ -808,16 +809,22 @@ function AccountPicker({
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
   });
   const names = (accounts.data ?? []).map((a) => a.name);
+  // The account's colour beside its name (task VM-348); a name no account has gets no dot (see the missing list).
+  const colorOf = (n: string) => accounts.data?.find((a) => a.name === n)?.color;
   if (!multiple) {
+    const one = typeof value === 'string' ? value : '';
     return (
-      <SelectBox
-        value={typeof value === 'string' ? value : ''}
-        options={['', ...names]}
-        labels={{ '': 'none' }}
-        onChange={(v) => onChange(v || null)}
-        label={label}
-        disabled={disabled}
-      />
+      <span className="flex min-w-0 items-center gap-1.5">
+        {colorOf(one) !== undefined ? <AccountDot color={colorOf(one)} size={10} /> : null}
+        <SelectBox
+          value={one}
+          options={['', ...names]}
+          labels={{ '': 'none' }}
+          onChange={(v) => onChange(v || null)}
+          label={label}
+          disabled={disabled}
+        />
+      </span>
     );
   }
   const list = Array.isArray(value) ? (value as string[]) : [];
@@ -835,6 +842,7 @@ function AccountPicker({
         {list.map((n, i) => (
           <li key={n} className="flex items-center gap-1.5">
             <span className="w-5 text-right font-mono text-[11px] text-tx3">{i + 1}</span>
+            {colorOf(n) !== undefined ? <AccountDot color={colorOf(n)} /> : null}
             <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx">{n}</span>
             <Button square label={`Move ${n} up`} disabled={disabled || i === 0} onClick={() => move(i, -1)}>
               <ArrowUp size={13} aria-hidden="true" />

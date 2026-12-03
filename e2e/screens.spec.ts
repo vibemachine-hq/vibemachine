@@ -3035,6 +3035,73 @@ test('settings registry: a plain-HTTP registry URL shows the insecure-registries
   }
 });
 
+test('accounts: each account has its colour beside its name on every screen; Edit picks another (VM-348)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const dir = join(SHOTS, info.project.name);
+  mkdirSync(dir, { recursive: true });
+  const accounts = await api<{ items: { id: string; name: string; color: number }[] }>(page, '/accounts');
+  const claude = accounts.items.find((a) => a.name === 'claude-max')!;
+  const codex = accounts.items.find((a) => a.name !== 'claude-max')!;
+  expect(claude.color).not.toBe(codex.color);
+  const config = await api<{ data: { limits?: { account_order?: string[] } } }>(page, '/config');
+  const order = config.data.limits?.account_order ?? null;
+  const setOrder = (v: string[] | null) =>
+    page.request.patch(`${base()}/api/v1/config`, { data: { limits: { account_order: v } } });
+  expect((await setOrder(['claude-max', codex.name])).ok()).toBe(true);
+  const dotOf = (scope: ReturnType<Page['locator']>, color: number) =>
+    scope.locator(`[data-account-color="${color}"]`).filter({ visible: true });
+  try {
+    // Accounts: the dot before each name; the Edit dialog's swatches.
+    await page.goto(`${base()}/accounts`);
+    await settle(page);
+    await expect(dotOf(page.locator('main'), claude.color).first()).toBeVisible();
+    await expect(dotOf(page.locator('main'), codex.color).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Edit claude-max' }).first().click();
+    const dialog = page.getByRole('dialog');
+    const swatches = dialog.getByRole('radiogroup', { name: 'Colour' });
+    await expect(swatches.getByRole('radio')).toHaveCount(64);
+    await expect(swatches.getByRole('radio', { checked: true })).toHaveAccessibleName(`Colour ${claude.color}`);
+    await expect(swatches.getByRole('radio', { name: `Colour ${codex.color}, used by ${codex.name}` })).toBeVisible();
+    await swatches.getByRole('radio', { name: 'Colour 20', exact: true }).click();
+    await page.keyboard.press('ArrowRight');
+    await expect(swatches.getByRole('radio', { checked: true })).toHaveAccessibleName('Colour 21');
+    await check(page, w, info, 'account-color-dialog');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect((await api<{ color: number }>(page, '/accounts/claude-max')).color).toBe(21);
+    await expect(dotOf(page.locator('main'), 21).first()).toBeVisible();
+    await page.screenshot({ path: join(dir, 'account-color-accounts.png') });
+    await check(page, w, info, 'account-color-accounts');
+    // Dashboard (accounts card and live run cards), runs list, run page, usage breakdown, the account order picker.
+    for (const [name, path] of [
+      ['dashboard', '/'],
+      ['runs', '/projects/shop/runs'],
+      ['usage', '/usage?by=account'],
+      ['settings', '/settings?setting=limits.accounts.design'],
+    ] as const) {
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      await expect(dotOf(page.locator('main'), 21).first(), name).toBeVisible();
+      await page.screenshot({ path: join(dir, `account-color-${name}.png`) });
+      await check(page, w, info, `account-color-${name}`);
+    }
+    const runs = await api<{ items: { id: string; account_id: string | null }[] }>(page, '/runs?project=shop&limit=50');
+    const run = runs.items.find((r) => r.account_id === claude.id)!;
+    await page.goto(`${base()}/projects/shop/runs/${run.id}`);
+    await settle(page);
+    const facts = page.getByRole('definition').filter({ hasText: 'claude-max' });
+    await expect(dotOf(facts, 21).first()).toBeVisible();
+    await page.screenshot({ path: join(dir, 'account-color-run.png') });
+    await check(page, w, info, 'account-color-run');
+  } finally {
+    await page.request.patch(`${base()}/api/v1/accounts/claude-max`, { data: { color: claude.color } });
+    await setOrder(order);
+  }
+});
+
 test('settings registry: an invalid typed value stays in its box and blocks Save, naming the field (VM-282)', async ({
   page,
 }, info) => {
@@ -7022,20 +7089,20 @@ test('rename an account and a git provider inline; the pool order and the old na
       },
       [path, body, method] as const,
     );
-  // Account: rename from the row's pencil, then back (other screens use the seeded name).
+  // Account: rename from the row's pencil (the Edit dialog, VM-348), then back (other screens use the seeded name).
   await page.goto(`${base()}/accounts`);
   await settle(page);
-  await page.getByRole('button', { name: 'Rename claude-max' }).first().click();
+  await page.getByRole('button', { name: 'Edit claude-max' }).first().click();
   const dialog = page.getByRole('dialog');
-  const input = dialog.getByRole('textbox', { name: 'New name' });
+  const input = dialog.getByRole('textbox', { name: 'Name' });
   await input.fill('codex-pi');
   await expect(dialog.getByText('Another account has this name.')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
   await input.fill(`claude-renamed-${tag}`);
   await check(page, w, info, 'account-rename');
-  await dialog.getByRole('button', { name: 'Rename' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('button', { name: `Rename claude-renamed-${tag}` }).first()).toBeVisible();
+  await expect(page.getByRole('button', { name: `Edit claude-renamed-${tag}` }).first()).toBeVisible();
   const order = await page.evaluate(async () => {
     const c = (await (await fetch('/api/v1/config')).json()) as { data: { limits?: { account_order?: string[] } } };
     return c.data.limits?.account_order ?? null;
@@ -7046,12 +7113,12 @@ test('rename an account and a git provider inline; the pool order and the old na
   );
   expect(old).toMatchObject({ name: `claude-renamed-${tag}` });
   await page
-    .getByRole('button', { name: `Rename claude-renamed-${tag}` })
+    .getByRole('button', { name: `Edit claude-renamed-${tag}` })
     .first()
     .click();
-  await page.getByRole('dialog').getByRole('textbox', { name: 'New name' }).fill('claude-max');
-  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
-  await expect(page.getByRole('button', { name: 'Rename claude-max' }).first()).toBeVisible();
+  await page.getByRole('dialog').getByRole('textbox', { name: 'Name' }).fill('claude-max');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
+  await expect(page.getByRole('button', { name: 'Edit claude-max' }).first()).toBeVisible();
 
   // Git provider: the Edit dialog renames; reserved and taken names are refused before saving.
   const added = await post('/git/providers', {

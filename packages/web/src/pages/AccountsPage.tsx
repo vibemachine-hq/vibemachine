@@ -14,6 +14,7 @@ import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-re
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
+import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
@@ -310,9 +311,9 @@ export function AccountsPage() {
       {view === 'logins' ? <LoginsMatrix accounts={pool} nodes={nodes.data ?? []} /> : limitsView()}
       {addDialog}
       {renaming ? (
-        <RenameAccountDialog
+        <EditAccountDialog
           account={renaming}
-          names={accounts.data.map((a) => a.name)}
+          others={accounts.data.filter((a) => a.id !== renaming.id)}
           onClose={() => setRenaming(null)}
         />
       ) : null}
@@ -415,16 +416,30 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
   );
 }
 
-function WindowBar({ w, p, label, now }: { w: Win; p: ReturnType<typeof providerWindow>; label: string; now: number }) {
+function WindowBar({
+  w,
+  p,
+  label,
+  now,
+  color,
+}: {
+  w: Win;
+  p: ReturnType<typeof providerWindow>;
+  label: string;
+  now: number;
+  /** The account's palette index (task VM-348): the bar's colour; a high share colours the percentage instead. */
+  color: number;
+}) {
   // Task 528: the bar is the provider-reported, account-wide share; VibeMachine's own tokens are secondary info.
   const pct = p?.pct ?? 0;
-  const tone = pct >= 90 ? 'red' : pct >= 70 ? 'yellow' : 'blue';
+  const fill = accountColor(color);
+  const level = pct >= 90 ? 'font-semibold text-red' : pct >= 70 ? 'font-semibold text-yellow' : 'text-tx';
   const reset = p ? (p.resetAt ? `resets ${resetLabel(p.resetAt, now)}` : p.stale ? 'reset since report' : '') : '';
   return (
     <div className="min-w-0">
       {/* The reset time wraps under the share instead of being cut off in a narrow column (task 410). */}
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-[12px]">
-        <span className={`font-mono ${p ? 'text-tx' : 'text-tx3'}`}>{p ? `${pct} %` : 'unknown'}</span>
+        <span className={`font-mono ${p ? level : 'text-tx3'}`}>{p ? `${pct} %` : 'unknown'}</span>
         <span className="whitespace-nowrap text-tx3">{reset}</span>
       </div>
       <span
@@ -435,9 +450,7 @@ function WindowBar({ w, p, label, now }: { w: Win; p: ReturnType<typeof provider
         aria-valuemin={0}
         aria-valuemax={100}
       >
-        {p ? (
-          <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: toneVar(tone) }} />
-        ) : null}
+        {p ? <span className="block h-full rounded-full" style={{ width: `${pct}%`, background: fill }} /> : null}
       </span>
       <div className="mt-0.5 text-[11px] break-words text-tx3">
         {p ? `from provider · ${ageLabel(p.updatedAt, now)}` : 'updates after the first use'}
@@ -509,14 +522,12 @@ function AccountName({ a, ctx }: { a: Account; ctx: RowCtx }) {
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1">
-        <span className="truncate font-[650]" title={a.name}>
-          {a.name}
-        </span>
+        <AccountLabel name={a.name} color={a.color} className="font-[650]" />
         <button
           type="button"
           className="grid size-6 shrink-0 place-items-center rounded text-tx3 hover:bg-s2 hover:text-tx max-md:size-9"
-          aria-label={`Rename ${a.name}`}
-          title="Rename"
+          aria-label={`Edit ${a.name}`}
+          title="Name and colour"
           onClick={() => ctx.rename(a)}
         >
           <Pencil size={13} aria-hidden="true" />
@@ -658,10 +669,22 @@ function AccountRow({ a, five, week, index, ctx }: RowProps) {
         <AccountState a={a} now={ctx.now} />
       </td>
       <td className="px-2 py-2.5">
-        <WindowBar w={five} p={providerWindow(a, 'five', ctx.now)} label={`${a.name} 5 h window`} now={ctx.now} />
+        <WindowBar
+          w={five}
+          p={providerWindow(a, 'five', ctx.now)}
+          label={`${a.name} 5 h window`}
+          now={ctx.now}
+          color={a.color}
+        />
       </td>
       <td className="px-2 py-2.5">
-        <WindowBar w={week} p={providerWindow(a, 'week', ctx.now)} label={`${a.name} weekly window`} now={ctx.now} />
+        <WindowBar
+          w={week}
+          p={providerWindow(a, 'week', ctx.now)}
+          label={`${a.name} weekly window`}
+          now={ctx.now}
+          color={a.color}
+        />
       </td>
       <td className="px-2 py-2.5">
         <NodeList a={a} ctx={ctx} />
@@ -699,11 +722,23 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       <div className="grid grid-cols-2 gap-3">
         <div>
           <div className="text-[11px] text-tx3">5 h</div>
-          <WindowBar w={five} p={providerWindow(a, 'five', ctx.now)} label={`${a.name} 5 h window`} now={ctx.now} />
+          <WindowBar
+            w={five}
+            p={providerWindow(a, 'five', ctx.now)}
+            label={`${a.name} 5 h window`}
+            now={ctx.now}
+            color={a.color}
+          />
         </div>
         <div>
           <div className="text-[11px] text-tx3">Weekly</div>
-          <WindowBar w={week} p={providerWindow(a, 'week', ctx.now)} label={`${a.name} weekly window`} now={ctx.now} />
+          <WindowBar
+            w={week}
+            p={providerWindow(a, 'week', ctx.now)}
+            label={`${a.name} weekly window`}
+            now={ctx.now}
+            color={a.color}
+          />
         </div>
       </div>
       <RefreshLimits a={a} now={ctx.now} />
@@ -853,16 +888,25 @@ const nameField =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11';
 
 /**
- * Renames an account (task VM-46): runs, projects and usage keep it (they use its id); the master moves the name in
- * `limits.account_order` of every config layer, audits `account.renamed`, and the CLI still accepts the old name.
+ * Edits an account's name and colour. A rename (task VM-46): runs, projects and usage keep it (they use its id); the
+ * master moves the name in `limits.account_order` of every config layer, audits `account.renamed`, and the CLI still
+ * accepts the old name. The colour (task VM-348): one of the 64 palette swatches; others' colours are marked.
  */
-function RenameAccountDialog({ account, names, onClose }: { account: Account; names: string[]; onClose: () => void }) {
+function EditAccountDialog({ account, others, onClose }: { account: Account; others: Account[]; onClose: () => void }) {
   const qc = useQueryClient();
   const [name, setName] = useState(account.name);
+  const [color, setColor] = useState(account.color);
+  const next = name.trim();
   const save = useMutation({
     mutationFn: () =>
       api.ops.updateAccount(
-        { params: { id: account.id }, body: { name: name.trim() } },
+        {
+          params: { id: account.id },
+          body: {
+            ...(next !== account.name ? { name: next } : {}),
+            ...(color !== account.color ? { color } : {}),
+          },
+        },
         { ifVersion: account.version },
       ),
     onSuccess: () => {
@@ -871,30 +915,31 @@ function RenameAccountDialog({ account, names, onClose }: { account: Account; na
       onClose();
     },
   });
-  const next = name.trim();
-  const taken = next !== account.name && names.includes(next);
+  const taken = next !== account.name && others.some((o) => o.name === next);
   const valid = next.length > 0; // like Add account: any non-empty name, unique
-  const ok = valid && !taken && next !== account.name;
+  const ok = valid && !taken && (next !== account.name || color !== account.color);
+  const usedBy = new Map<number, string[]>();
+  for (const o of others) usedBy.set(o.color, [...(usedBy.get(o.color) ?? []), o.name]);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
   };
   return (
     <Dialog
-      title={`Rename ${account.name}`}
+      title={`Edit ${account.name}`}
       onClose={onClose}
       actions={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button kind="primary" disabled={!ok || save.isPending} onClick={() => submit()}>
-            Rename
+            Save
           </Button>
         </>
       }
     >
       <form className="flex flex-col gap-3" onSubmit={submit}>
         <label className="flex flex-col gap-1 text-[12px] text-tx2">
-          New name
+          Name
           <input
             className={nameField}
             value={name}
@@ -905,10 +950,24 @@ function RenameAccountDialog({ account, names, onClose }: { account: Account; na
           />
           {taken ? <span className="text-red">Another account has this name.</span> : null}
         </label>
-        <p className="text-[12px] text-tx2">
-          Runs, projects and usage keep the account; the pool order follows the new name. The CLI accepts the old name
-          for a while, with a hint.
-        </p>
+        {next !== account.name ? (
+          <p className="text-[12px] text-tx2">
+            Runs, projects and usage keep the account; the pool order follows the new name. The CLI accepts the old name
+            for a while, with a hint.
+          </p>
+        ) : null}
+        <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
+          <span className="flex min-w-0 items-center gap-2">
+            Colour
+            <span className="min-w-0 text-tx">
+              <AccountLabel name={next || account.name} color={color} />
+            </span>
+          </span>
+          <AccountColorPicker value={color} onChange={setColor} usedBy={usedBy} />
+          <span className="text-tx3">
+            Shown beside the name on runs, limits and usage. A dot marks colours other accounts use.
+          </span>
+        </div>
         {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
         <button type="submit" hidden />
       </form>

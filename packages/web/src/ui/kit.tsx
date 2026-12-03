@@ -198,6 +198,7 @@ export function ResourceMeter({
   pct,
   value,
   tone = 'blue',
+  color,
   tick = null,
   tickTitle,
 }: {
@@ -205,6 +206,8 @@ export function ResourceMeter({
   pct: number | null;
   value: ReactNode;
   tone?: Tone;
+  /** A CSS colour for the bar instead of the tone (an account's colour, task VM-348). */
+  color?: string | undefined;
   /** A marker on the bar (e.g. a run's resource request between used and limit, task 394), in percent. */
   tick?: number | null;
   tickTitle?: string;
@@ -222,7 +225,7 @@ export function ResourceMeter({
         aria-valuemin={0}
         aria-valuemax={100}
       >
-        <span className="block h-full rounded-full" style={{ width: `${p}%`, background: VAR[tone] }} />
+        <span className="block h-full rounded-full" style={{ width: `${p}%`, background: color ?? VAR[tone] }} />
         {t !== null ? (
           <span
             className="absolute top-0 h-full w-0.5 bg-tx"
