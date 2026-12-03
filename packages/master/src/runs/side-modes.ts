@@ -103,6 +103,9 @@ project's dev and test runs.
   screenshot the page as it is today (stop it afterwards).
 - No Artifact or DesignSync tools in runs: claude.ai artifacts are not reachable from here. The reference is the
   repo export \`docs/design/mockups/\`; if the owner attached an artifact export to the task, use that too.
+- A design sent back with changes: its handoff starts with the reviewer's feedback (\`Changes requested by …\`).
+  Start from your previous proposal in \`docs/design/proposals/<KEY>/\` (on the merge branch), change what the
+  feedback asks for, keep the rest, and say in the README what changed for each point.
 
 ## Rules
 - Write only under ${writePaths.map((p) => `\`${p}\``).join(', ')}. A run that changes anything else is refused when it
@@ -120,7 +123,8 @@ project's dev and test runs.
    user and fix what is cut off, overlapping or unreadable.
 
 Commit, hand the task over (what you designed, where the files are, which questions are open), then
-\`vibem task review <KEY>\` — never mark a design done yourself; the owner reviews it.
+\`vibem task review <KEY>\` — never mark a design done yourself: the reviewer (the owner unless the project says
+otherwise) approves it, which lets its implementation start, or requests changes for the next design run.
 Then take the next one with \`vibem next\`: at most ${maxTasks === 1 ? '1 task' : `${maxTasks} tasks`} in this run; finish when it has nothing for you.
 `,
 };

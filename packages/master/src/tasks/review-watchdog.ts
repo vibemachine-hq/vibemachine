@@ -17,6 +17,7 @@ import { TERMINAL_RUN_STATUSES } from '../auth/tokens.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { durationText } from '../inbox/health.js';
+import { awaitingDesignReview } from './design-review.js';
 
 /** Test runs that ended while the task stayed in review. */
 export const STUCK_TEST_RUNS = 2;
@@ -109,8 +110,10 @@ export class ReviewWatchdog {
         if (r) resolved.push(r);
       }
       if (hours === null || project.status === 'archived' || project.status === 'deleted') continue;
+      // A design waiting for its review item (VM-218) already has the reviewer's item: no stuck-review item.
+      const designs = awaitingDesignReview(repos, project.id);
       for (const task of repos.tasks.list(project.id, { status: 'review' })) {
-        if (this.hasOpenSubtasks(task, completeParentOn)) continue;
+        if (this.hasOpenSubtasks(task, completeParentOn) || designs.has(task.id)) continue;
         const entry = reviewEntry(repos, task);
         const key = `${KEY}${task.id}:${entry.seq ?? 'legacy'}`;
         if (items.some((i) => i.dedup_key === key)) continue; // once per task and episode

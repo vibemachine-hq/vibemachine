@@ -1266,8 +1266,25 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   side slots that are not idle. **Finish (VM-523):** when a design run sends its design task to
   review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
   task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
-  handoff; VM-218 acts on the answer. A design task filed `--for <KEY>` makes `<KEY>` depend on it, so the
-  implementation waits for the design (the dev harness says so). **Design tools (VM-524 finding, VM-536):** headless
+  handoff. A design task filed `--for <KEY>` makes `<KEY>` depend on it, so the
+  implementation waits for the design (the dev harness says so). **Review (VM-218):** `modes.design.approval`
+  `owner` (default) | `controller` | `none` says who approves a design run's finished design. Every finished design
+  gets the item; while it is open the design is the reviewer's: no test run takes it (`tasks/next` reason
+  `<KEY> is a design waiting for its review item`), it does not count toward the review queue (mode choice,
+  `review_queue_full`) or the review watchdog, and a task depending on a design waits for `done` — not `review` as
+  for other dependencies. **Approve** → the design is done, the item resolved, its dependants become workable; their
+  dev runs get an "Approved design — match it" block (design key, `docs/design/proposals/<KEY>/`, screenshot artifact
+  ids, compare the e2e screenshots at 1280/390 px) in the run prompt's task section and in `vibem next`
+  (`tasks/next` `designs`). **Request changes** (or a text without an option) → the design goes back to `ready`
+  (attempts + 1, never blocked by `max_attempts`: the reviewer's rounds) with a handoff that starts with
+  `Changes requested by <who> (design review, round <n>):`, the feedback, how to continue from the previous proposal
+  on the merge branch and the previous handoff; the next design run gets it in its prompt and a new item when it sends
+  the design to review again. The owner moving the design out of review resolves the item. `controller`: the item is
+  sent to the project controller's session (review against `docs/DESIGN.md`, answer `approve` or
+  `changes -m "…"`, or leave it open for the owner with `vibem inbox say`); controllers may answer design items only
+  then; when no controller session can take it, the item's thread says it is the owner's. `none`: the design is done
+  at once and the item is created already resolved, as a record. Headless design runs cannot read claude.ai artifact
+  comments (no `ArtifactComments`, VM-536): the reviewer's feedback is the answer text and the item's thread. **Design tools (VM-524 finding, VM-536):** headless
   runs get no Claude Artifact tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `ArtifactCheck`: off by default
   for `-p`/SDK sessions, and they need a full claude.ai `/login` — the vault's `claude setup-token` token, injected as
   `CLAUDE_CODE_OAUTH_TOKEN`, carries only `user:inference` and cannot publish) and no working `DesignSync` (it needs

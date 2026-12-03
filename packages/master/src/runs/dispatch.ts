@@ -45,6 +45,9 @@ import { runNodeMounts } from '../nodes/mounts.js';
 import { MERGE_RULES_PROMPT, type MergeService, type TerminalPush } from './merge.js';
 import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } from './service.js';
 import { assembleContext, taskTerms, type AssembledContext } from './context.js';
+import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
+
+const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
 import { sizeLabel } from './attachments.js';
 import { runTag } from './summary.js';
@@ -1321,6 +1324,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     const others = run.mode === 'test' ? claimedByOtherTests(repos, project.id, run.id) : null;
     // Review tasks whose work is not merged yet (VM-529) are not in the queue either.
     const unmerged = run.mode === 'test' ? unmergedReview(repos, project.id, this.now(), run.id) : null;
+    // Designs waiting for their review item are the reviewer's (VM-218).
+    const designReview = run.mode === 'test' ? awaitingDesignReview(repos, project.id) : null;
     const queue =
       run.mode === 'test'
         ? repos.tasks
@@ -1331,7 +1336,8 @@ export class NodeRunDispatcher implements RunDispatcher {
                 (!scope || scope(t)) &&
                 !others?.has(t.id) &&
                 !unmerged?.has(t.id) &&
-                t.depends_on.every((id) => ['done', 'review'].includes(repos.tasks.get(id)?.status ?? '')),
+                !designReview?.has(t.id) &&
+                t.depends_on.every((id) => dependencySatisfied(repos.tasks.get(id), REVIEW_OR_DONE)),
             )
             .sort(
               (a, b) => a.created_at.localeCompare(b.created_at) || a.key.localeCompare(b.key, 'en', { numeric: true }),
@@ -1369,6 +1375,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       state: memory.find((m) => m.kind === 'state') ?? null,
       task,
       answers,
+      // The approved designs a dev task depends on (VM-218): its run matches them.
+      ...(task && run.mode === 'dev' ? { designs: approvedDesigns(repos, task) } : {}),
       ...(queue.length ? { queue, queueAnswers: answersByTask(repos, project.id, queue) } : {}),
       memory,
       lastSummary:

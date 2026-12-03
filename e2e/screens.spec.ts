@@ -3553,6 +3553,135 @@ test('inbox: Got it on health items — one, all like this, the archive pill and
   expect(w.problems).toEqual([]);
 });
 
+test('inbox: design review — screenshots, Approve / Request changes with the text it needs (VM-218)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // A finished design's review item (stubbed: no design run in the seed) with two screenshots of the design task.
+  const seeded = await api<{ items: Record<string, unknown>[] }>(page, '/inbox?status=open&limit=1');
+  const projects = await api<{ items: { id: string; slug: string }[] }>(page, '/projects');
+  const project = projects.items[0]!;
+  const tasks = await api<{ items: { id: string; key: string }[] }>(page, `/projects/${project.id}/tasks?limit=2`);
+  const [design, asking] = tasks.items;
+  const at = new Date().toISOString();
+  const id = '01KDESIGNREVIEW000000000001';
+  const shots = [
+    { id: '01KDESIGNSHOT0000000000001', name: 'usage-1280.png' },
+    { id: '01KDESIGNSHOT0000000000002', name: 'usage-390.png' },
+  ];
+  const item: Record<string, unknown> = {
+    ...seeded.items[0],
+    id,
+    type: 'approval',
+    gate: 'design',
+    status: 'open',
+    urgency: 'normal',
+    blocking: false,
+    project_id: project.id,
+    run_id: null,
+    node_id: null,
+    account_id: null,
+    dedup_key: null,
+    default_option: null,
+    auto_resolve_at: null,
+    answer: null,
+    thread: [],
+    task_ids: [design!.id, asking!.id],
+    title: `Review the design ${design!.key}: Design the registry usage page`,
+    context: [
+      `A design run finished **${design!.key} Design the registry usage page** and sent it to review.`,
+      `Proposal: \`docs/design/proposals/${design!.key}/\` on the run's branch (merged into the merge branch after the run).`,
+      '**Approve** to let the implementation start (its dev runs get this design to match); **Request changes** with what to change: the design task goes back to a design run with your text, starting from this proposal.',
+      `## Screenshots\n${shots.map((s) => `- [${s.name}](/api/v1/artifacts/${s.id}/content)`).join('\n')}`,
+      "## Summary (the run's handoff)\nTwo artboards: filled and empty; open question: show bytes or GB?",
+    ].join('\n\n'),
+    options: [
+      { key: 'approve', label: 'Approve', description: 'The design is done; its implementation may start.' },
+      {
+        key: 'changes',
+        label: 'Request changes',
+        description: 'Say what to change: the design goes back to a design run with your text.',
+      },
+    ],
+    created_by: 'run:01KDESIGNRUN00000000000001',
+    created_at: at,
+    updated_at: at,
+  };
+  // The screenshots: real PNGs of this page at the two widths.
+  await page.goto(`${base()}/`);
+  await settle(page);
+  const png = await page.screenshot();
+  await page.route('**/api/v1/inbox?**', async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const url = new URL(r.request().url());
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const type = url.searchParams.get('type');
+    const extra = (!type || type === 'approval') && url.searchParams.get('status') === item.status ? [item] : [];
+    return r.fulfill({ response: res, json: { ...body, items: [...extra, ...body.items] } });
+  });
+  await page.route(`**/api/v1/inbox/${id}`, (r) => r.fulfill({ json: item }));
+  await page.route(`**/api/v1/tasks/${design!.id}/attachments**`, (r) =>
+    r.fulfill({
+      json: {
+        items: shots.map((s) => ({
+          id: s.id,
+          project_id: project.id,
+          run_id: '01KDESIGNRUN00000000000001',
+          task_ids: [design!.id],
+          kind: 'screenshot',
+          name: s.name,
+          mime: 'image/png',
+          size: png.length,
+          sha256: 'x',
+          created_by: 'run:01KDESIGNRUN00000000000001',
+          created_at: at,
+          expires_at: '2027-01-01T00:00:00.000Z',
+        })),
+        next_cursor: null,
+      },
+    }),
+  );
+  for (const s of shots) {
+    await page.route(`**/api/v1/artifacts/${s.id}/content`, (r) => r.fulfill({ body: png, contentType: 'image/png' }));
+  }
+  const answers: unknown[] = [];
+  await page.route(`**/api/v1/inbox/${id}/answer`, async (r) => {
+    const body = r.request().postDataJSON() as { option?: string; text?: string };
+    answers.push(body);
+    Object.assign(item, {
+      status: 'resolved',
+      answer: { option: body.option ?? null, text: body.text ?? null, by: 'owner', at },
+    });
+    await r.fulfill({ json: item });
+  });
+
+  await page.goto(`${base()}/inbox?item=${id}`);
+  await settle(page);
+  const screens = page.locator('section:has(> h3:text-is("Screenshots"))');
+  await expect(screens.getByRole('button', { name: /^View usage-/ })).toHaveCount(2);
+  await expect(screens.locator('img').first()).toHaveJSProperty('complete', true);
+  await expect(page.getByText('Approve marks the design done and lets its implementation start')).toBeVisible();
+  await check(page, w, info, 'inbox-design-review');
+  await screens.getByRole('button', { name: 'View usage-390.png' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check(page, w, info, 'inbox-design-review-lightbox');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // Request changes needs a text: Answer stays off until there is one.
+  const options = page.locator('section:has(> h3:text-is("Options"))');
+  await options.getByRole('button', { name: /Request changes/ }).click();
+  await expect(page.getByText('What should change?')).toBeVisible();
+  const answer = page.getByRole('button', { name: 'Answer', exact: true });
+  await expect(answer).toBeDisabled();
+  await page.getByPlaceholder(/Describe the changes/).fill('Show bytes, not GB; add the error state.');
+  await check(page, w, info, 'inbox-design-review-changes');
+  await answer.click();
+  await expect.poll(() => answers).toEqual([{ option: 'changes', text: 'Show bytes, not GB; add the error state.' }]);
+  expect(w.problems).toEqual([]);
+});
+
 test('inbox: a Re-login account item offers Re-login with the credential dialog (task 555)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = await api<{ items: { id: string; name: string; secret: string | null }[] }>(page, '/accounts');

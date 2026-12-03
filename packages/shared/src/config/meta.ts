@@ -318,6 +318,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
       example: 'docs/proposals/**',
     },
+    'modes.design.approval': {
+      label: 'Design approval',
+      description:
+        'Who approves a finished design before its implementation starts. owner = you, from the inbox item with the ' +
+        'screenshots (Approve / Request changes); controller = the project controller reviews it against DESIGN.md ' +
+        'and may leave it to you; none = the design is done at once (the inbox item is only a record).',
+      control: sel(['owner', 'controller', 'none']),
+      related: ['modes.design.enabled'],
+    },
     'controller.provider': {
       label: 'Controller provider',
       description:

@@ -110,6 +110,7 @@ import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
 import { PausePointService, pauseState } from './projects/pause-points.js';
 import { ControllerRequests } from './inbox/controller-requests.js';
+import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
@@ -2463,6 +2464,25 @@ export async function buildApp({
             void live
               .onAnswered(event.data as unknown as InboxItem)
               .catch((err: unknown) => app.log.warn({ err }, 'live answers failed'));
+          });
+          app.addHook('onClose', async () => void off());
+        }
+        // Controller design review (VM-218): with `modes.design.approval: controller` a new design review item goes to
+        // the project controller.
+        if (bus && runService) {
+          const designReviews = new DesignReviewRouter({
+            repos: db.repos,
+            say: (project, text, actor) => runService.controllerSay(project, text, actor),
+            note: (item, text) => {
+              const current = db.repos.inbox.get(item.id);
+              if (current) inbox.message(current, text, 'system');
+            },
+          });
+          const off = bus.subscribe((event) => {
+            if (event.type !== 'inbox.created') return;
+            void designReviews
+              .onCreated(event.data as unknown as InboxItem)
+              .catch((err: unknown) => app.log.warn({ err }, 'design review routing failed'));
           });
           app.addHook('onClose', async () => void off());
         }

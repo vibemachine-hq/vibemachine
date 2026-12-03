@@ -34,6 +34,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
+import { DESIGN_APPROVE, isDesignReview } from '../tasks/design-review.js';
 import { durationText } from './health.js';
 
 export interface InboxServiceOptions {
@@ -457,11 +458,16 @@ export class InboxService {
     // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
     // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
     // A confirmation of a destructive controller call (task 147) is never answered by a controller, danger switch or not.
+    // A design review (VM-218) is the controller's too with `modes.design.approval: controller`.
     if (
       item.type === 'approval' &&
       who.kind !== 'owner' &&
       (item.gate === CONFIRM_GATE ||
-        !(who.kind === 'controller' && dangerActive(this.config(item.project_id), 'allow_approvals', this.now())))
+        !(
+          who.kind === 'controller' &&
+          (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||
+            (isDesignReview(item) && this.config(item.project_id).modes.design.approval === 'controller'))
+        ))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
     }
@@ -525,7 +531,19 @@ export class InboxService {
     const system: TaskActor = { kind: 'controller', actor: who.actor };
     const linked = item.task_ids.map((id) => this.repos.tasks.get(id)).filter((t) => t !== undefined);
 
-    if (item.type === 'approval' && item.gate === null) {
+    if (isDesignReview(item)) {
+      // A design's review (VM-218): Approve → done (dependants may start); Request changes, or a text without an
+      // option → back to a design run with the feedback. Only the design itself (the first linked task) moves.
+      const approve = answer.option === DESIGN_APPROVE;
+      const design = linked.find((t) => t.id === item.task_ids[0]);
+      if (design) this.opts.tasks.designReviewed(design, approve, text, system);
+      // Leaving review already resolved the item (the task service); otherwise (the design moved on) resolve it here.
+      const current = this.repos.inbox.get(item.id) ?? updated;
+      updated =
+        current.status === 'resolved'
+          ? current
+          : this.resolveSilently(current, who.actor, approve ? 'design approved' : 'design changes requested');
+    } else if (item.type === 'approval' && item.gate === null) {
       // Owner review of a verified task (task verify flow): approve → done, anything else → back to ready.
       for (const t of linked.filter((x) => x.status === 'verified')) {
         const approve = answer.option === 'approve' || (answer.option === null && item.default_option === 'approve');

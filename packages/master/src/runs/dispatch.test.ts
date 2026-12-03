@@ -631,6 +631,62 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.tasks.get(devTask.id)!.status).toBe('ready');
   });
 
+  it('a dev run on a task whose design was approved gets the design in its prompt (VM-218)', async () => {
+    const tasks = new TaskService({ db: mdb, events });
+    const owner = { kind: 'owner', actor: 'owner' } as const;
+    const page = tasks.create(project.id, { title: 'Registry usage page' } as never, owner);
+    const design = tasks.create(
+      project.id,
+      { title: 'Design the registry usage page', type: 'design', for_task_id: page.key } as never,
+      owner,
+    );
+    const designRun = mkRun({ mode: 'design' } as never);
+    const who = { kind: 'run', actor: `run:${designRun.id}`, runId: designRun.id, mode: 'design' } as const;
+    tasks.act(design, 'start', who);
+    for (const name of ['usage-1280.png', 'usage-390.png']) {
+      mdb.repos.artifacts.create({
+        project_id: project.id,
+        run_id: designRun.id,
+        task_ids: [design.id],
+        kind: 'screenshot',
+        name,
+        mime: 'image/png',
+        size: 10,
+        sha256: 'x',
+        store_ref: name,
+        created_by: who.actor,
+        expires_at: '2027-01-01T00:00:00.000Z',
+      });
+    }
+    tasks.act(mdb.repos.tasks.get(design.id)!, 'review', who);
+    tasks.act(mdb.repos.tasks.get(design.id)!, 'done', owner, 'Design approved');
+    let prompt = '';
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: (_n, r) => {
+          prompt = r.prompt;
+          return Promise.resolve();
+        },
+        stopRun: () => Promise.resolve(true),
+      },
+      runs,
+      tokens,
+      events,
+      nextTask: (projectId, mode, runId) => tasks.next(projectId, mode, { runId }),
+    });
+    await d.start(mkRun());
+    const section = prompt.slice(prompt.indexOf('## Your task:')).split('\n\n## ')[0]!;
+    // Artifact ids are random: the snapshot names them by file.
+    const masked = mdb.repos.artifacts
+      .list({ project_id: project.id })
+      .reduce((text, a) => text.replaceAll(a.id, `<id of ${a.name}>`), section);
+    expect(masked).toMatchSnapshot();
+    expect(section).toContain(
+      `- ${design.key} Design the registry usage page: \`docs/design/proposals/${design.key}/\``,
+    );
+  });
+
   it('one merge run claims every ready merge task and its prompt lists them with branches and shared files (VM-327)', async () => {
     const tasks = new TaskService({ db: mdb, events });
     const sys = { kind: 'controller', actor: 'system' } as const;

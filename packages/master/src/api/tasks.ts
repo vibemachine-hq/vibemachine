@@ -8,6 +8,7 @@ import { checkProjectPaused } from '../projects/pause-points.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkReviewGate } from '../tasks/review-gate.js';
+import { approvedDesigns } from '../tasks/design-review.js';
 import { actorOf } from './actor.js';
 import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
 
@@ -92,6 +93,11 @@ export function registerTaskRoutes(
     if (runId && next.task) {
       checkProjectPaused(p, deps.repos.runs.get(runId) ?? undefined, next.task.id);
       checkRunDeadline(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task.id, now());
+    }
+    // The approved designs the task depends on (VM-218): a dev run matches them.
+    if (mode === 'dev' && next.task) {
+      const designs = approvedDesigns(deps.repos, next.task);
+      if (designs.length) return { ...next, designs };
     }
     return next;
   });

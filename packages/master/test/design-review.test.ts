@@ -1,9 +1,14 @@
 // Design run finish (task VM-523): a design run that sends its design task to review raises one owner inbox item with
 // the screenshots, the proposal folder and its handoff; a design filed `--for` a task makes that task wait for it.
+// Design review (task VM-218): Approve / Request changes on that item, `modes.design.approval`.
 import type { Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
 import { EventBus } from '../src/events/bus.js';
+import { DesignReviewRouter } from '../src/inbox/design-review-router.js';
+import { InboxService } from '../src/inbox/service.js';
+import { assembleContext } from '../src/runs/context.js';
+import { approvedDesigns, reviewCount } from '../src/tasks/design-review.js';
 import { TaskService, type TaskActor } from '../src/tasks/service.js';
 import { memoryDb } from './db.js';
 
@@ -110,5 +115,179 @@ describe('design run finish (VM-523)', () => {
     );
     expect(tasks.load(asking.id).depends_on).toEqual([design.id]);
     expect(research.for_task_id).toBe(asking.id);
+  });
+});
+
+describe('design review answers (VM-218)', () => {
+  let inbox: InboxService;
+  beforeEach(() => {
+    inbox = new InboxService({ db: mdb, tasks });
+  });
+
+  /** A design filed for `asking`, finished by a design run (two screenshots), and its review item. */
+  function finishedDesign(overrides?: object) {
+    if (overrides) mdb.repos.projects.update(projectId, { config_overrides: overrides } as never);
+    const asking = tasks.create(projectId, { title: 'Registry usage page' }, owner);
+    const design = tasks.create(
+      projectId,
+      { title: 'Design the registry usage page', type: 'design', for_task_id: asking.key },
+      owner,
+    );
+    const run = runOf('design') as Extract<TaskActor, { kind: 'run' }>;
+    tasks.act(design, 'start', run);
+    const shots = [shot(design, run.runId, 'usage-1280.png'), shot(design, run.runId, 'usage-390.png')];
+    tasks.handoff(tasks.load(design.id), 'Two artboards: filled and empty.', run);
+    tasks.act(tasks.load(design.id), 'review', run);
+    return { asking, design, run, shots, item: items().find((i) => i.gate === 'design') };
+  }
+
+  it('while the review is open, the implementation waits and no test run takes the design', () => {
+    const { asking, design } = finishedDesign();
+    expect(tasks.load(design.id).status).toBe('review');
+    // A design in review is not approved: unlike other dependencies, review does not unblock dev work.
+    expect(tasks.next(projectId, 'dev').task?.id).not.toBe(asking.id);
+    expect(tasks.next(projectId, 'dev', { explain: true }).reason).toContain(`waits for ${design.key} (review)`);
+    expect(tasks.next(projectId, 'test').task).toBeNull();
+    expect(tasks.next(projectId, 'test', { explain: true }).reason).toContain(
+      `${design.key} is a design waiting for its review item`,
+    );
+  });
+
+  it('Approve: the design is done, the item resolved and the implementation becomes workable with the design', () => {
+    const { asking, design, item, shots } = finishedDesign();
+    inbox.answer(item!, { option: 'approve' }, owner);
+    expect(tasks.load(design.id).status).toBe('done');
+    expect(mdb.repos.inbox.get(item!.id)).toMatchObject({ status: 'resolved', answer: { option: 'approve' } });
+    expect(tasks.next(projectId, 'dev').task?.id).toBe(asking.id);
+    expect(approvedDesigns(mdb.repos, tasks.load(asking.id))).toEqual([
+      {
+        key: design.key,
+        title: 'Design the registry usage page',
+        folder: `docs/design/proposals/${design.key}/`,
+        screenshots: shots.map((a) => ({ id: a.id, name: a.name })),
+      },
+    ]);
+  });
+
+  it('Request changes: the design goes back to ready with the feedback heading its handoff, for the next design run', () => {
+    const { asking, design, item } = finishedDesign();
+    inbox.answer(item!, { option: 'changes', text: 'Show bytes, not GB; add the error state.' }, owner);
+    const reopened = tasks.load(design.id);
+    expect(reopened).toMatchObject({ status: 'ready', attempts: 1 });
+    expect(reopened.handoff).toMatch(/^Changes requested by owner \(design review, round 1\):\n/);
+    expect(reopened.handoff).toContain('Show bytes, not GB; add the error state.');
+    expect(reopened.handoff).toContain(`Start from the previous proposal in \`docs/design/proposals/${design.key}/\``);
+    expect(reopened.handoff).toContain('Previous handoff:\nTwo artboards: filled and empty.');
+    expect(mdb.repos.inbox.get(item!.id)?.status).toBe('resolved');
+    // The implementation keeps waiting; the next design run gets the design with the feedback in its prompt.
+    expect(tasks.next(projectId, 'dev').task?.id).not.toBe(asking.id);
+    const next = tasks.next(projectId, 'design');
+    expect(next.task?.id).toBe(design.id);
+    const prompt = assembleContext({
+      run: { id: 'R2', mode: 'design' },
+      project: { name: 'P', slug: 'p' },
+      harness: 'harness',
+      state: null,
+      task: next.task,
+      answers: next.answers,
+      memory: [],
+      lastSummary: null,
+      budgetTokens: 4000,
+    }).prompt;
+    expect(prompt).toContain('Handoff from the previous run:\nChanges requested by owner (design review, round 1):');
+    expect(prompt).toContain('Show bytes, not GB; add the error state.');
+
+    // Round two: the run sends it again, a new item; the owner's rounds never block the design.
+    const run2 = runOf('design') as Extract<TaskActor, { kind: 'run' }>;
+    tasks.act(tasks.load(design.id), 'start', run2);
+    tasks.act(tasks.load(design.id), 'review', run2);
+    const second = items().find((i) => i.gate === 'design' && i.status === 'open')!;
+    inbox.answer(second, { option: 'changes', text: 'Closer.' }, owner);
+    expect(tasks.load(design.id)).toMatchObject({ status: 'ready', attempts: 2 });
+  });
+
+  it('a text without an option requests changes too', () => {
+    const { design, item } = finishedDesign();
+    inbox.answer(item!, { text: 'Use the table component.' }, owner);
+    expect(tasks.load(design.id).status).toBe('ready');
+    expect(tasks.load(design.id).handoff).toContain('Use the table component.');
+  });
+
+  it('owner approval (default): a controller cannot answer; with approval controller it can', () => {
+    const controller: TaskActor = { kind: 'controller', actor: 'controller:p' };
+    const { item } = finishedDesign();
+    expect(() => inbox.answer(item!, { option: 'approve' }, controller)).toThrow(/only the owner/);
+
+    const other = finishedDesign({ modes: { design: { approval: 'controller' } } });
+    inbox.answer(other.item!, { option: 'approve' }, controller);
+    expect(tasks.load(other.design.id).status).toBe('done');
+  });
+
+  it('approval none: the design is done at once and the inbox keeps a resolved record', () => {
+    const { asking, design, item } = finishedDesign({ modes: { design: { approval: 'none' } } });
+    expect(tasks.load(design.id).status).toBe('done');
+    expect(item).toMatchObject({ status: 'resolved', gate: 'design' });
+    expect(item!.context).toContain('modes.design.approval: none');
+    expect(tasks.next(projectId, 'dev').task?.id).toBe(asking.id);
+  });
+
+  it('designs waiting for review do not fill the review queue', () => {
+    finishedDesign();
+    expect(reviewCount(mdb.repos, projectId)).toBe(0);
+    const dev = runOf('dev');
+    const feature = tasks.create(projectId, { title: 'Feature' }, owner);
+    tasks.act(feature, 'start', dev);
+    tasks.act(tasks.load(feature.id), 'review', dev);
+    expect(reviewCount(mdb.repos, projectId)).toBe(1);
+  });
+
+  it('the owner moving the design out of review resolves its item', () => {
+    const { design, item } = finishedDesign();
+    tasks.act(tasks.load(design.id), 'done', owner);
+    expect(mdb.repos.inbox.get(item!.id)?.status).toBe('resolved');
+  });
+});
+
+describe('controller design review routing (VM-218)', () => {
+  it('with approval controller a new design review item goes to the controller; otherwise nothing', async () => {
+    const said: string[] = [];
+    const notes: string[] = [];
+    const router = new DesignReviewRouter({
+      repos: mdb.repos,
+      say: async (_p, text) => {
+        said.push(text);
+        return { id: 'R' };
+      },
+      note: (_i, text) => notes.push(text),
+    });
+    const design = tasks.create(projectId, { title: 'Design X', type: 'design' }, owner);
+    const run = runOf('design') as Extract<TaskActor, { kind: 'run' }>;
+    tasks.act(design, 'start', run);
+    tasks.act(tasks.load(design.id), 'review', run);
+    const item = items()[0]!;
+    await router.onCreated(item);
+    expect(said).toEqual([]);
+
+    mdb.repos.projects.update(projectId, {
+      config_overrides: { modes: { design: { approval: 'controller' } } },
+    } as never);
+    await router.onCreated(item);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(`Design review (inbox item ${item.id}): ${design.key} Design X`);
+    expect(said[0]).toContain('docs/DESIGN.md');
+    expect(said[0]).toContain(`vibem inbox answer ${item.id} approve`);
+    expect(said[0]).toContain(`vibem inbox answer ${item.id} changes -m`);
+
+    const failing = new DesignReviewRouter({
+      repos: mdb.repos,
+      say: async () => {
+        throw new Error('no controller account');
+      },
+      note: (_i, text) => notes.push(text),
+    });
+    await failing.onCreated(item);
+    expect(notes).toEqual([
+      'The project controller could not take this design review (no controller account); it is yours.',
+    ]);
   });
 });

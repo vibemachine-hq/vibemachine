@@ -6,6 +6,7 @@
  */
 import { resolveConfig, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { reviewCount } from './design-review.js';
 import { HttpError } from '../errors.js';
 
 export interface ReviewQueue {
@@ -18,7 +19,7 @@ export interface ReviewQueue {
  * VM-305), else null.
  */
 export function fullReviewQueue(
-  repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config'>>,
+  repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox'>>,
   project: Project,
 ): ReviewQueue | null {
   let threshold: number;
@@ -32,7 +33,8 @@ export function fullReviewQueue(
   } catch {
     return null; // an invalid config never blocks work
   }
-  const review = repos.tasks.list(project.id, { status: 'review' }).length;
+  // Designs waiting for their review item (VM-218) are no test run's work: they do not fill the queue.
+  const review = reviewCount(repos, project.id);
   return review >= threshold ? { review, threshold } : null;
 }
 
@@ -41,7 +43,7 @@ export function fullReviewQueue(
  * wants; null = `task next` found none of its own). Its own tasks stay allowed, so the one in progress is finished.
  */
 export function checkReviewGate(
-  repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config'>>,
+  repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox'>>,
   project: Project,
   run: Pick<Run, 'mode' | 'task_ids'> | undefined,
   taskId: string | null,

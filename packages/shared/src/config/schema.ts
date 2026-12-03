@@ -53,6 +53,9 @@ export const RUN_AS = ['user', 'root'] as const;
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
 export const GPU_ENFORCE_VRAM = ['warn', 'stop'] as const;
+/** Who approves a design run's finished design (VM-218): `modes.design.approval`. */
+export const DESIGN_APPROVALS = ['owner', 'controller', 'none'] as const;
+export type DesignApproval = (typeof DESIGN_APPROVALS)[number];
 export type GpuEnforceVram = (typeof GPU_ENFORCE_VRAM)[number];
 export type RunRuntime = (typeof RUN_RUNTIMES)[number];
 export type NetworkPolicy = (typeof NETWORK_POLICIES)[number];
@@ -175,7 +178,15 @@ function build() {
   });
 
   return obj({
-    modes: byMode(runProfile).extend({ research: sideProfile, design: sideProfile }),
+    modes: byMode(runProfile).extend({
+      research: sideProfile,
+      /**
+       * Design review (VM-218, SPEC §6.2.1): who approves a design run's finished design before its implementation
+       * starts — `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it
+       * against DESIGN.md and may leave it to the owner) or `none` (done at once; the item is only a record).
+       */
+      design: sideProfile.extend({ approval: z.enum(DESIGN_APPROVALS) }),
+    }),
     controller: obj({
       provider,
       model: z.string().min(1),
@@ -946,6 +957,7 @@ export const DEFAULT_CONFIG: Config = {
       max_tasks: 3,
       task_types: ['design'],
       write_paths: ['docs/design/**'],
+      approval: 'owner',
     },
   },
   controller: {

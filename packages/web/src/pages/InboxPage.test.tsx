@@ -230,6 +230,22 @@ describe('inbox helpers (task 67)', () => {
     );
     expect(answerDestination({ ...question, blocking: false })).toContain('Revisit assumption');
     expect(answerDestination(proposal)).toBe('Your answer goes to the global controller.');
+    // A design review (VM-218) runs no gate action: Approve lets the implementation start.
+    expect(answerDestination({ ...approval, gate: 'design' })).toMatch(/^Approve marks the design done/);
+    expect(answerDestination({ ...approval, gate: 'design' })).toContain('Request changes sends it back');
+  });
+
+  it('design screenshots: only viewable screenshots, desktop before phone (VM-218)', async () => {
+    const { designShots } = await import('./DesignScreens.js');
+    const a = (id: string, name: string, kind = 'screenshot', mime = 'image/png') =>
+      ({ id, name, kind, mime }) as never;
+    expect(
+      designShots([
+        a('3', 'usage-390.png'),
+        a('1', 'usage-1280.png'),
+        a('2', 'README.md', 'file', 'text/markdown'),
+      ]).map((x: { id: string }) => x.id),
+    ).toEqual(['1', '3']);
   });
 });
 
@@ -445,9 +461,13 @@ describe('agent decisions (VM-97)', () => {
       'low@30T11',
       'low@30T10',
     ]);
-    expect(needsText({ type: 'assumption' }, 'change')).toBe(true);
-    expect(needsText({ type: 'assumption' }, 'ok')).toBe(false);
-    expect(needsText({ type: 'question' }, 'change')).toBe(false);
+    expect(needsText({ type: 'assumption', gate: null }, 'change')).toBe(true);
+    expect(needsText({ type: 'assumption', gate: null }, 'ok')).toBe(false);
+    // A design's Request changes says what to change (VM-218); Approve needs no text.
+    expect(needsText({ type: 'approval', gate: 'design' }, 'changes')).toBe(true);
+    expect(needsText({ type: 'approval', gate: 'design' }, 'approve')).toBe(false);
+    expect(needsText({ type: 'approval', gate: 'deploy' }, 'changes')).toBe(false);
+    expect(needsText({ type: 'question', gate: null }, 'change')).toBe(false);
     expect(answerDestination({ ...question, type: 'assumption', blocking: false })).toMatch(/^An agent decided this/);
   });
 
