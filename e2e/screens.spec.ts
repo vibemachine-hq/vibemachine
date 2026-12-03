@@ -11,6 +11,9 @@ import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-met
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
+// Tests that need the seeded running shop run name it, so a lost seed fails here and not on a later locator (VM-491;
+// the node-lost grace that ended it mid-suite is lifted in fixtures.ts, VM-518).
+const LIVE_SHOP_RUN = 'the seeded running shop run is still running (not lost)';
 
 interface Watch {
   problems: string[];
@@ -701,7 +704,9 @@ test('chat messages show HH:mm:ss and a day separator (VM-72)', async ({ page },
   await page.goto(`${base()}/projects/shop/controller`);
   await settle(page);
   const transcript = page.getByRole('region', { name: 'Transcript' }).last();
-  await expect(transcript.getByRole('separator', { name: 'Today' }).first()).toBeVisible();
+  // The messages are seeded when the worker's master starts: a suite that crosses midnight sees them as Yesterday
+  // (VM-539). The labels themselves are unit-tested (chatDayLabel).
+  await expect(transcript.getByRole('separator', { name: /^(Today|Yesterday)$/ }).first()).toBeVisible();
   const time = transcript.locator('time').first();
   await expect(time).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
   await expect(time).toHaveAttribute('title', /^\w{3}, \d{1,2} \w+ \d{4}, \d{2}:\d{2}:\d{2}$/);
@@ -1347,6 +1352,8 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
 test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
   page,
 }, info) => {
+  // 12 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
+  test.setTimeout(60_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
   /** The active item lies inside its row (2 px tolerance for the underline). */
@@ -1656,6 +1663,7 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
   expect(download.suggestedFilename()).toMatch(/^run-.+-log\.txt$/);
 
   const running = (await runsOf('shop')).find((r) => r.status === 'running')!;
+  expect(running, LIVE_SHOP_RUN).toBeTruthy();
   await page.goto(`${base()}/projects/shop/runs/${running.id}?tab=log`);
   await expect(page.locator('[data-step="container"][data-state="ok"]')).toBeVisible();
   await expect(page.locator('[data-step="session"]')).toBeVisible();
@@ -1689,6 +1697,9 @@ test('screen run log: failed run opens on it, running and finished timelines, ru
 test('failed and lost runs explain themselves: reason without a log, red lost pill, Log tab and Diagnose (VM-390, VM-400)', async ({
   page,
 }, info) => {
+  // Lists, run pages and the Diagnose dialog in two themes: a budget of its own for the page loads (stretched by
+  // load; VM-626).
+  test.setTimeout(60_000);
   const w = watch(page);
   type R = Item & { mode: string; status: string; reason: string | null };
   const runsOf = async (slug: string) => {
@@ -2278,6 +2289,8 @@ test('MCP matrix: research can be changed; on phones the matrix shows a scroll c
 });
 
 test('setting labels open the explain panel under their row (VM-405)', async ({ page }, info) => {
+  // Several settings pages in two themes: a budget of its own for the page loads (stretched by load; VM-588).
+  test.setTimeout(60_000);
   const w = watch(page);
   for (const theme of ['light', 'dark'] as const) {
     for (const [name, path] of [
@@ -2984,6 +2997,8 @@ test('phone touch targets are at least 44 px: Settings, Notifications, Prompt bu
   page,
 }, info) => {
   test.skip(info.project.name !== 'phone', 'touch targets are a phone check; desktop keeps its density');
+  // Six screens loaded one after another: a budget of its own for the page loads (stretched by load; VM-588).
+  test.setTimeout(60_000);
   const w = watch(page);
   const found: string[] = [];
   for (const [path, shot] of TOUCH_SCREENS) {
@@ -3919,6 +3934,7 @@ test('node detail: GPU share in the device dialog; the run shows its GPUs (VM-27
   const shop = await api<Item>(page, '/projects/shop');
   const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
   const live = runs.find((r) => r.status === 'running')!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
   await page.goto(`${base()}/projects/shop/runs/${live.id}`);
   await settle(page);
   const facts = page.getByRole('definition').filter({ hasText: 'gpu0 (nvidia #0)' }).first();
@@ -4149,6 +4165,7 @@ test('runs list: parallel test sessions read as a group with a filter link (VM-3
     await api<{ items: (Item & { mode: string; status: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
   ).items;
   const live = listed.find((r) => r.status === 'running')!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
   // Two running test sessions beside the seeded runs (the seed has one test run per project at most).
   const sessions = ['A', 'B'].map((x) => ({
     ...live,

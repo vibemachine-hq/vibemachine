@@ -5,7 +5,8 @@
     "e2e/setup-git.spec.ts",
     "e2e/inline-secrets.spec.ts",
     "e2e/switchers.spec.ts",
-    "e2e/pwa.spec.ts"
+    "e2e/pwa.spec.ts",
+    "e2e/fixtures.spec.ts"
   ],
   "rules": [
     {

@@ -1,0 +1,53 @@
+/**
+ * The e2e fixtures themselves (VM-626): a route handler's `route.fetch()` and `page.request` reads survive a reset
+ * connection.
+ */
+import { createServer, type Server } from 'node:http';
+import { freeTestPort } from '../packages/master/test/ports.js';
+import { expect, test } from './fixtures.js';
+
+test('fixtures: route.fetch in a page.route handler and page.request reads retry a reset connection (VM-626)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+  // A server that resets the first connection of every path, the way a keep-alive socket closed under load does.
+  const seen = new Set<string>();
+  const server: Server = createServer((req, res) => {
+    if (!seen.has(req.url!)) {
+      seen.add(req.url!);
+      req.socket.destroy();
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' }).end(`real ${req.url}`);
+  });
+  const port = await freeTestPort();
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  try {
+    const origin = `http://127.0.0.1:${port}`;
+    await page.route(`${origin}/**`, async (r) => {
+      const res = await r.fetch();
+      await r.fulfill({ response: res, body: `${await res.text()} (changed)` });
+    });
+    await page.goto(`${origin}/a`);
+    await expect(page.locator('body')).toHaveText('real /a (changed)');
+    // A spec's own options still apply: without retries the reset reaches the handler.
+    await page.unroute(`${origin}/**`);
+    let failed = '';
+    await page.route(`${origin}/**`, async (r) => {
+      try {
+        await r.fetch({ maxRetries: 0 });
+      } catch (err) {
+        failed = String(err);
+      }
+      await r.fulfill({ body: 'fallback' });
+    });
+    await page.goto(`${origin}/b`);
+    await expect(page.locator('body')).toHaveText('fallback');
+    expect(failed).toMatch(/ECONNRESET|socket hang up/);
+    // Reads through page.request (the specs' api() helper) retry too.
+    const read = await page.request.get(`${origin}/c`);
+    expect(await read.text()).toBe('real /c');
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+});

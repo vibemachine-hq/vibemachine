@@ -262,6 +262,35 @@ export async function quiet(page: Page, timeout = 8_000 * LOAD): Promise<void> {
   }
 }
 
+/** How often a fetch retries a reset connection (`ECONNRESET`, the only error Playwright's `maxRetries` retries). */
+export const FETCH_RETRIES = 3;
+
+/**
+ * Fetches outside the browser retry a reset connection (VM-626): under load the master closes an idle keep-alive
+ * socket just as Playwright reuses it, and the call failed with `ECONNRESET` (a route handler's fetch-through left the
+ * page on `Loading…`; an `api()` read failed the test). Every handler of `page.route` gets a route whose `fetch`
+ * defaults to `maxRetries`, and so do `page.request.get`/`head` (reads; writes are not retried). A spec's own options
+ * win. Unrouting by URL works as before (the wrapper keeps the URL).
+ */
+export function resilientFetches(page: Page): void {
+  const route = page.route.bind(page);
+  page.route = ((url, handler, options) =>
+    route(
+      url,
+      (r, request) => {
+        const fetch = r.fetch.bind(r);
+        r.fetch = (opts) => fetch({ maxRetries: FETCH_RETRIES, ...opts });
+        return handler(r, request);
+      },
+      options,
+    )) as Page['route'];
+  const api = page.request;
+  const get = api.get.bind(api);
+  const head = api.head.bind(api);
+  api.get = (url, opts) => get(url, { maxRetries: FETCH_RETRIES, ...opts });
+  api.head = (url, opts) => head(url, { maxRetries: FETCH_RETRIES, ...opts });
+}
+
 export const test = base.extend<{ loadScaledTimeouts: void }, { seededMaster: SeededMaster }>({
   // Every page of the test's context tracks its requests for quiet() (VM-560).
   context: async ({ context }, use) => {
@@ -271,6 +300,7 @@ export const test = base.extend<{ loadScaledTimeouts: void }, { seededMaster: Se
   // Route handlers of a test end with it: a handler still waiting for route.fetch() when the page closes would fail
   // outside any test ("Response has been disposed") and fail the whole run (VM-560).
   page: async ({ page }, use) => {
+    resilientFetches(page);
     await use(page);
     await page.unrouteAll({ behavior: 'ignoreErrors' });
   },
