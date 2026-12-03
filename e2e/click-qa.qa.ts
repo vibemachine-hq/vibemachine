@@ -122,9 +122,16 @@ async function settle(page: Page) {
   await page.waitForTimeout(400);
 }
 
-for (const [n, [screen, where]] of SCREENS.entries()) {
-  test(`click every control: ${screen}`, async ({ page }, info) => {
-    test.setTimeout(15 * 60_000);
+/** Screens with many controls, split into this many tests (every part clicks every n-th distinct control). */
+const PARTS_OF: Record<string, number> = { 'settings-advanced': 8 };
+
+const TESTS = SCREENS.flatMap(([screen, where], n) =>
+  Array.from({ length: PARTS_OF[screen] ?? 1 }, (_, part) => ({ n, screen, where, part, of: PARTS_OF[screen] ?? 1 })),
+);
+
+for (const { n, screen, where, part, of } of TESTS) {
+  test(`click every control: ${screen}${of > 1 ? ` (part ${part + 1}/${of})` : ''}`, async ({ page }, info) => {
+    test.setTimeout(20 * 60_000);
     const results: Result[] = [];
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
@@ -144,6 +151,7 @@ for (const [n, [screen, where]] of SCREENS.entries()) {
         const key = `${c.role}|${c.label}`;
         if (seen.has(key)) continue; // repeated rows (one per list item) — the first one stands for all
         seen.add(key);
+        if ((seen.size - 1) % of !== part) continue; // another part of this screen clicks it
         if (SKIP.test(c.label)) {
           results.push({ screen, control: c.label, role: c.role, effect: 'skipped (acts at once)', errors: [] });
           continue;
@@ -222,6 +230,9 @@ for (const [n, [screen, where]] of SCREENS.entries()) {
     // One part per screen; qa-merge.ts joins them into <project>[-dark].json after the run.
     const parts = join(OUT, PARTS, `${info.project.name}${process.env.VIBEM_E2E_SCHEME === 'dark' ? '-dark' : ''}`);
     mkdirSync(parts, { recursive: true });
-    writeFileSync(join(parts, `${String(n).padStart(2, '0')}-${screen}.json`), JSON.stringify(results, null, 2));
+    writeFileSync(
+      join(parts, `${String(n).padStart(2, '0')}-${screen}-${part}.json`),
+      JSON.stringify(results, null, 2),
+    );
   });
 }
