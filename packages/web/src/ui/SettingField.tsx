@@ -36,6 +36,7 @@ import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLay
 import { DanglingRefs, useDangling } from './dangling.js';
 import { Pill } from './kit.js';
 import { useProjects } from './projects.js';
+import { AccountDot } from './accountColors.js';
 
 const FIELD =
   'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
@@ -808,16 +809,22 @@ function AccountPicker({
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
   });
   const names = (accounts.data ?? []).map((a) => a.name);
+  // The account's colour beside its name (task VM-348); a name no account has gets no dot (see the missing list).
+  const colorOf = (n: string) => accounts.data?.find((a) => a.name === n)?.color;
   if (!multiple) {
+    const one = typeof value === 'string' ? value : '';
     return (
-      <SelectBox
-        value={typeof value === 'string' ? value : ''}
-        options={['', ...names]}
-        labels={{ '': 'none' }}
-        onChange={(v) => onChange(v || null)}
-        label={label}
-        disabled={disabled}
-      />
+      <span className="flex min-w-0 items-center gap-1.5">
+        {colorOf(one) !== undefined ? <AccountDot color={colorOf(one)} size={10} /> : null}
+        <SelectBox
+          value={one}
+          options={['', ...names]}
+          labels={{ '': 'none' }}
+          onChange={(v) => onChange(v || null)}
+          label={label}
+          disabled={disabled}
+        />
+      </span>
     );
   }
   const list = Array.isArray(value) ? (value as string[]) : [];
@@ -835,6 +842,7 @@ function AccountPicker({
         {list.map((n, i) => (
           <li key={n} className="flex items-center gap-1.5">
             <span className="w-5 text-right font-mono text-[11px] text-tx3">{i + 1}</span>
+            {colorOf(n) !== undefined ? <AccountDot color={colorOf(n)} /> : null}
             <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx">{n}</span>
             <Button square label={`Move ${n} up`} disabled={disabled || i === 0} onClick={() => move(i, -1)}>
               <ArrowUp size={13} aria-hidden="true" />
@@ -1329,11 +1337,12 @@ export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
   );
 }
 
-export type SettingEdit = { kind: 'set'; value: unknown } | { kind: 'reset' };
+export type SettingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
 
 /**
  * One setting: label, key, help, provenance, the control and Reset. Changes go to `onEdit` (staged by the page's
- * Save bar); a value the schema refuses stays local with the schema's message.
+ * Save bar); a value the schema refuses is staged as `invalid` with the schema's message: the control keeps the typed
+ * text and the Save bar refuses to save until it is fixed or undone (task VM-282).
  */
 export function SettingField({
   row,
@@ -1371,7 +1380,6 @@ export function SettingField({
 }) {
   const meta = resolveSetting(row.path, row.value);
   const [help, setHelp] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const own = row.source === layer;
   const lower = row.overridden.at(-1);
   const value = edit ? (edit.kind === 'set' ? edit.value : lower?.value) : row.value;
@@ -1379,15 +1387,14 @@ export function SettingField({
   const dflt = valueAtPath(DEFAULT_CONFIG, row.path);
   const change = (v: unknown) => {
     const err = validateSetting(row.path, v);
-    setError(err);
-    if (err) return;
-    if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
+    if (err) onEdit({ kind: 'set', value: v, invalid: err });
+    else if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
     else onEdit({ kind: 'set', value: v });
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
   const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
-  const shownError = error ?? serverError;
+  const shownError = (edit?.kind === 'set' ? edit.invalid : undefined) ?? serverError;
   // Names no account, secret, MCP server or skill answers to (task VM-235).
   const dangling = useDangling(row.path);
   return (

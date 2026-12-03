@@ -15,6 +15,7 @@ import { copyText } from '../ui/clipboard.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
+import { AccountLabel } from '../ui/accountColors.js';
 
 export type LoginCell =
   | { kind: 'vault'; tone: Tone; label: string; meta: string }
@@ -120,7 +121,7 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
                 {accounts.map((a) => (
                   <tr key={a.id} className="align-top">
                     <td className="px-4 py-2.5">
-                      <div className="truncate font-[650]">{a.name}</div>
+                      <AccountLabel name={a.name} color={a.color} className="max-w-full font-[650]" />
                       <div className="font-mono text-[11px] text-tx3">{a.provider}</div>
                     </td>
                     <td className="px-2 py-2.5 text-[12px] break-words text-tx2">{authLabel(a)}</td>
@@ -147,7 +148,7 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
             {accounts.map((a) => (
               <li key={a.id} className="flex flex-col gap-2 px-4 py-3">
                 <div className="min-w-0">
-                  <div className="truncate font-[650]">{a.name}</div>
+                  <AccountLabel name={a.name} color={a.color} className="max-w-full font-[650]" />
                   <div className="font-mono text-[11px] text-tx3">{`${a.provider} · ${authLabel(a)}`}</div>
                 </div>
                 {a.secret ? (

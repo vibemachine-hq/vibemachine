@@ -41,7 +41,7 @@ import { RunLogView, useRunLog } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
-import { useRunNames } from './RunsPage.js';
+import { RunAccount, useRunNames } from './RunsPage.js';
 import { BackgroundList, isOpen, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 
 export { runKey, StopButton } from './RunStop.js';
@@ -332,7 +332,7 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
   const image = run.stamps?.image ?? null;
   const items: { k: string; v: ReactNode; title?: string | undefined }[] = [
     { k: 'node', v: names.node(run.node_id) },
-    { k: 'account', v: names.account(run.account_id) },
+    { k: 'account', v: <RunAccount run={run} names={names} /> },
     { k: 'model', v: `${run.model} · effort ${run.effort}`, title: run.provider },
   ];
   if (image || run.image_digest) {

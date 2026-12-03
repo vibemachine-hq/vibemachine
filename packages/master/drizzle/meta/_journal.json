@@ -582,6 +582,13 @@
       "when": 1796258250129,
       "tag": "0082_test_machine_bindings",
       "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "6",
+      "when": 1796289786246,
+      "tag": "0083_account_color",
+      "breakpoints": true
     }
   ]
 }

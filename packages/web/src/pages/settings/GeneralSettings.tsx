@@ -17,6 +17,7 @@ import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { ACCOUNTS_KEYS, moveName, poolOrder, stateTone } from '../AccountsPage.js';
 import { Button } from '../controls.js';
+import { AccountLabel } from '../../ui/accountColors.js';
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -165,9 +166,7 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
             {accounts.map((a, i) => (
               <li key={a.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
                 <span className="w-5 shrink-0 font-mono text-[12px] text-tx3">{i + 1}</span>
-                <span className="min-w-[80px] flex-1 truncate text-[13px] font-semibold" title={a.name}>
-                  {a.name}
-                </span>
+                <AccountLabel name={a.name} color={a.color} className="min-w-[80px] flex-1 text-[13px] font-semibold" />
                 <span className="max-md:hidden">
                   <Pill tone="tx3" mono>
                     {`${a.provider} · ${a.kind}`}

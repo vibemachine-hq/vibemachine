@@ -4,6 +4,8 @@ import {
   configFieldErrors,
   displayValue,
   editText,
+  invalidEdits,
+  invalidEditsMessage,
   isReadOnly,
   keyLabel,
   keyUnit,
@@ -132,5 +134,30 @@ describe('config editing model (task 70)', () => {
     expect(displayValue('inbox.pause_in_quiet_hours', false)).toBe('off');
     expect(displayValue('schedule.quiet_hours', '23:00-08:00')).toBe('23:00-08:00');
     expect(displayValue('x', { a: 1 })).toBe('{"a":1}');
+  });
+});
+
+describe('invalid staged edits (task VM-282)', () => {
+  const pending = new Map<string, PendingEdit>([
+    ['registry.username', { kind: 'set', value: 'robot' }],
+    ['registry.url', { kind: 'set', value: 'registry.example.com', invalid: 'Invalid URL' }],
+    ['registry.namespace', { kind: 'set', value: 'очень-длинное', invalid: 'a lower-case registry namespace' }],
+    ['registry.provider', { kind: 'reset' }],
+  ]);
+  it('lists the edits the schema refused', () => {
+    expect(invalidEdits(pending)).toEqual([
+      ['registry.url', 'Invalid URL'],
+      ['registry.namespace', 'a lower-case registry namespace'],
+    ]);
+    expect(invalidEdits(new Map([['registry.username', { kind: 'set', value: 'robot' }]]))).toEqual([]);
+  });
+  it('names the first invalid field by its label and counts the rest', () => {
+    expect(invalidEditsMessage(invalidEdits(pending))).toBe(
+      'Registry URL (registry.url) is not valid: Invalid URL (+1 more). Fix it or undo it to save.',
+    );
+    expect(invalidEditsMessage([['registry.namespace', 'a lower-case registry namespace']])).toBe(
+      'Registry namespace (registry.namespace) is not valid: a lower-case registry namespace. Fix it or undo it to save.',
+    );
+    expect(invalidEditsMessage([])).toBeNull();
   });
 });

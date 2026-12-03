@@ -407,6 +407,21 @@ project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px r
 ## Palette rule (owner 2026-11-24)
 Orange is the brand/accent family; **no purple or violet anywhere** (tokens, charts, illustrations). Orange = "needs you / primary"; status colours stay distinguishable by hue and lightness (blue, yellow, teal, green, red, gray).
 
+
+## Account colours (task VM-348)
+Each account has a colour from a fixed palette of 64 (`Account.color` = the index; tokens in
+`packages/web/src/ui/accountColors.tsx`, generated once by `scripts/account-palette.mjs`). OKLCH: 16 hues outside
+260°–350° (no indigo, violet, purple or magenta, per the palette rule) × 4 lightness/chroma steps. Index `i` takes step
+`⌊i / 16⌋` and hue `(i × 7) mod 16`, so consecutive indices are far apart in hue. One colour serves both themes: its
+luminance sits in 0.145–0.245, which keeps ≥ 3:1 against `--bg`, `--s1` and `--s2` of the light and the dark theme
+(dot, bar) and ≥ 4.5:1 for black or white text on it (`accountTextOn`, chips). A unit test checks every colour.
+- Shown **beside the name, never alone**: `AccountLabel` = an 8 px dot + the name. Uses: Accounts (row and card, logins
+  matrix), the 5 h / weekly bars (always the account colour; the percentage turns yellow from 70 %, red from 90 %, so a bar's
+  colour never means two things), Dashboard accounts card (bars) and
+  live run cards, runs list and run page (account), Usage › Breakdown › Accounts, the account pickers in settings.
+- A new account takes the first index no other account uses (all taken: the least used); the owner picks another in
+  the account's Edit dialog (8 × 8 swatch radio group, arrow keys move; a dot marks colours other accounts use) or
+  with `vibem account set <a> --color <n>`.
 ## Containers tab (SPEC §17.28, added 2026-11-25, drawn: `Containers`)
 Drawn as a project tab (`ProjectTabs` gains **Containers** after Workbench): summary line (counts, image/volume
 disk), node filter chips, **Prune…** (primary); `ContainerTable` grouped by kind with group header rows; the orphaned

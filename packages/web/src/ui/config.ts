@@ -268,7 +268,26 @@ export function parseValue(text: string, current: unknown): Parsed {
 }
 
 /** A pending edit of one path: a new value of this layer, or removing the layer's override. */
-export type PendingEdit = { kind: 'set'; value: unknown } | { kind: 'reset' };
+/**
+ * A staged edit. `invalid` (task VM-282): the schema refused the value; it stays staged so the control keeps showing
+ * the typed text with the message, and the Save bar refuses to save until it is fixed or undone.
+ */
+export type PendingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
+
+/** The staged edits the schema refused, as [path, message]. */
+export function invalidEdits(pending: ReadonlyMap<string, PendingEdit>): [string, string][] {
+  return [...pending].flatMap(([path, e]) =>
+    e.kind === 'set' && e.invalid ? [[path, e.invalid] as [string, string]] : [],
+  );
+}
+
+/** The Save bar's line while staged edits are invalid: the first key by name, its message and how many more. */
+export function invalidEditsMessage(invalid: readonly [string, string][]): string | null {
+  if (invalid.length === 0) return null;
+  const [path, message] = invalid[0]!;
+  const more = invalid.length > 1 ? ` (+${invalid.length - 1} more)` : '';
+  return `${settingMeta(path)?.label ?? keyLabel(path)} (${path}) is not valid: ${message}${more}. Fix it or undo it to save.`;
+}
 
 /**
  * JSON Merge Patch of the pending edits (`reset` → `null`, a set `null` → the explicit-null marker `{"$null": true}`,

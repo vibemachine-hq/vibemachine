@@ -1006,7 +1006,10 @@ or partition it. The host runtime gets no devices.
 ### 4.9 Account
 `id, provider (claude|codex), name, kind (subscription|api_key), nodes[] (where it is logged in), priority,
 state (ok|limited|exhausted|invalid), limited_until, usage windows (5 h / weekly counters from run usage),
-allowed_projects[] (empty = all), secret (vault secret name or null), state_reason`.
+allowed_projects[] (empty = all), secret (vault secret name or null), state_reason, color (palette index 0–63)`.
+`color` (task VM-348): the account's colour, shown beside its name wherever an account appears (DESIGN "Account
+colours"); a new account takes the first index no other account uses (all taken: the least used), existing accounts
+were numbered in creation order; the owner changes it in the account's edit dialog or with `vibem account set --color`.
 Credentials: either a **vault secret** (Claude `setup-token` or an API key; delivered per session as env over the node
 channel, usable on every node and in parallel) or a **node-local login** in `<node data>/accounts/<id>/` (Codex device
 login; the account is usable only on the nodes in `nodes[]`). Implemented in task 41 (`packages/master/src/accounts`).

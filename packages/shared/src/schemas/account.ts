@@ -80,6 +80,13 @@ export const AccountNodeState = named(
 );
 export type AccountNodeState = z.infer<typeof AccountNodeState>;
 
+/** Number of account colours (task VM-348). */
+export const ACCOUNT_COLORS = 64;
+export const AccountColor = z
+  .int()
+  .min(0)
+  .max(ACCOUNT_COLORS - 1);
+
 export const Account = named(
   'Account',
   z.object({
@@ -91,6 +98,11 @@ export const Account = named(
     /** Node ids where the account is logged in. */
     nodes: z.array(Ulid),
     priority: z.int(),
+    /**
+     * Palette index of the account's colour (task VM-348, DESIGN "Account colours"): shown beside its name wherever an
+     * account appears. A new account takes the first index no other account uses.
+     */
+    color: AccountColor,
     state: AccountState,
     limited_until: Timestamp.nullable(),
     usage_windows: z.object({ five_hour: UsageWindow, weekly: UsageWindow }),
@@ -120,6 +132,8 @@ export const AccountCreate = named(
     name: NonEmptyString,
     kind: AccountKind,
     priority: z.int().optional(),
+    /** Palette index (task VM-348); omitted = the first one no other account uses. */
+    color: AccountColor.optional(),
     /** Project ULIDs or slugs (stored as ULIDs); empty = all. */
     allowed_projects: z.array(NonEmptyString).optional(),
     secret: SecretName.optional(),
@@ -138,6 +152,8 @@ export const AccountPatch = named(
     .object({
       name: NonEmptyString,
       priority: z.int(),
+      /** Palette index 0–63 (task VM-348). */
+      color: AccountColor,
       allowed_projects: z.array(NonEmptyString),
       secret: SecretName.nullable(),
       /**

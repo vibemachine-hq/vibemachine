@@ -235,6 +235,7 @@ const account = {
   kind: 'subscription',
   nodes: [ID2],
   priority: 1,
+  color: 5,
   state: 'limited',
   limited_until: TS,
   usage_windows: { five_hour: window, weekly: window },
@@ -338,6 +339,7 @@ describe('entity schemas reject invalid samples', () => {
     ['bad device protect', Device, { ...device, protect: 'wipe' }],
     ['bad node status', Node, { ...node, status: 'down' }],
     ['bad account state', Account, { ...account, state: 'blocked' }],
+    ['account colour out of the palette', Account, { ...account, color: 64 }],
     ['bad memory kind', Memory, { ...memory, kind: 'todo' }],
     ['bad token scope', ApiTokenCreate, { scope: 'admin' }],
   ] as const)('%s', (_name, schema, sample) => {

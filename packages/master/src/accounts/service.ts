@@ -266,6 +266,7 @@ export class AccountService {
         allowed_projects: allowed,
         secret,
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.color !== undefined ? { color: input.color } : {}),
       });
       // The first account of an empty pool goes into the global order (task VM-120); later ones follow by priority and
       // name until the owner orders them.
@@ -305,6 +306,7 @@ export class AccountService {
     const values: Parameters<Repositories['accounts']['update']>[1] = {
       ...(patch.name !== undefined ? { name: patch.name } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+      ...(patch.color !== undefined ? { color: patch.color } : {}),
       ...(patch.allowed_projects !== undefined ? { allowed_projects: this.projectIds(patch.allowed_projects) } : {}),
       ...(patch.secret !== undefined ? { secret: patch.secret } : {}),
       ...(patch.state === 'ok'

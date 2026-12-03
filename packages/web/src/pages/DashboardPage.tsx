@@ -44,6 +44,7 @@ import {
 import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { nodeRunsText, nodeState } from './NodesPage.js';
 import { providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
+import { AccountLabel, accountColor } from '../ui/accountColors.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
 
@@ -357,9 +358,14 @@ function RunCard({
             <Cpu size={12} aria-hidden="true" />
             {node?.name ?? 'unplaced'}
           </span>
-          <span className="truncate">
-            {account ? `${account.name} · ` : ''}
-            {run.model}
+          <span className="inline-flex min-w-0 items-center gap-1">
+            {account ? (
+              <>
+                <AccountLabel name={account.name} color={account.color} />
+                <span aria-hidden="true">·</span>
+              </>
+            ) : null}
+            <span className="truncate">{run.model}</span>
           </span>
           <span className="font-mono">{tokens(tok)} tok</span>
           <span className="inline-flex items-center gap-1 font-mono">
@@ -607,7 +613,7 @@ function AccountsCard({
               .map(({ a, state }) => (
                 <li key={a.id} className="min-w-0">
                   <div className="mb-1 flex min-w-0 items-center gap-2 text-[13px]">
-                    <span className="truncate">{a.name}</span>
+                    <AccountLabel name={a.name} color={a.color} />
                     <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
                     {state !== 'ok' && <StatusPill status={state} />}
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">
@@ -617,7 +623,7 @@ function AccountsCard({
                   {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens as the label. */}
                   <ResourceMeter
                     label={`${tokens(used(a))} tok`}
-                    tone={state === 'ok' ? 'blue' : 'ac'}
+                    color={accountColor(a.color)}
                     pct={providerWindow(a, 'five')?.pct ?? 0}
                     value={
                       state === 'limited' && a.limited_until

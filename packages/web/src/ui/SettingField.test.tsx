@@ -111,6 +111,23 @@ describe('SettingField', () => {
       </ul>,
     );
 
+  it('an invalid staged value stays in its box with the message and Undo (VM-282)', () => {
+    const html = wrap(
+      <ul>
+        <SettingField
+          row={row({ path: 'registry.url', value: null })}
+          layer="global"
+          edit={{ kind: 'set', value: 'registry.example.com', invalid: 'Invalid URL' }}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />
+      </ul>,
+    );
+    expect(html).toMatch(/<input[^>]*aria-label="Registry URL"[^>]*value="registry.example.com"/);
+    expect(html).toContain('Invalid URL');
+    expect(html).toContain('>Undo<');
+  });
+
   it('human label, mono key, help button, provenance; Reset only for this layer’s override', () => {
     const html = field(row({ path: 'modes.dev.effort', value: 'medium' }));
     expect(html).toContain('Effort (dev runs)');

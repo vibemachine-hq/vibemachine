@@ -36,6 +36,7 @@ import {
   startFact,
 } from './model.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
+import { AccountDot, AccountLabel } from '../../ui/accountColors.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
 export type RunsPages = InfiniteData<RunsPageData, string | undefined>;
@@ -62,6 +63,8 @@ export function useAccountList() {
 export interface RunNames {
   node: (id: string | null) => string;
   account: (id: string | null) => string;
+  /** The account's palette index (task VM-348); null while unknown (no account, loading, deleted). */
+  accountColor: (id: string | null) => number | null;
 }
 
 export function useRunNames(): RunNames {
@@ -71,12 +74,14 @@ export function useRunNames(): RunNames {
     new Map((list ?? []).map((x) => [x.id, x.name]));
   const n = byId<Node>(nodes.data);
   const a = byId<Account>(accounts.data);
+  const colors = new Map((accounts.data ?? []).map((x) => [x.id, x.color]));
   // While a list loads the name is "…"; an id missing from a loaded list (deleted) shows its tail.
   const name = (map: Map<string, string>, loading: boolean, id: string | null) =>
     id ? (map.get(id) ?? (loading ? '…' : id.slice(-6).toLowerCase())) : '–';
   return {
     node: (id) => name(n, nodes.isPending, id),
     account: (id) => name(a, accounts.isPending, id),
+    accountColor: (id) => (id ? (colors.get(id) ?? null) : null),
   };
 }
 
@@ -267,7 +272,15 @@ function RunRow({
             ) : null}
           </span>
         </td>
-        <td className="max-w-[220px] truncate px-2 py-2 text-tx2">{`${names.node(run.node_id)} · ${names.account(run.account_id)}`}</td>
+        <td className="max-w-[220px] truncate px-2 py-2 text-tx2">
+          {`${names.node(run.node_id)} · `}
+          {names.accountColor(run.account_id) !== null ? (
+            <span className="mr-1 inline-block align-middle">
+              <AccountDot color={names.accountColor(run.account_id)} />
+            </span>
+          ) : null}
+          {names.account(run.account_id)}
+        </td>
         <td className="max-w-[200px] truncate px-2 py-2 font-mono text-[12px] text-tx2">{`${run.model} · ${run.effort}`}</td>
         <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
           {startText(run)}
@@ -343,8 +356,9 @@ function RunCard({
           <RunWaiting run={run} />
           <span className="ml-auto text-[12px] text-tx3">{startText(run)}</span>
         </span>
-        <span className="truncate font-mono text-[11px] text-tx3">
-          {`${run.model} · ${names.node(run.node_id)} · ${names.account(run.account_id)}`}
+        <span className="flex min-w-0 items-center gap-1 font-mono text-[11px] text-tx3">
+          <span className="min-w-0 shrink truncate">{`${run.model} · ${names.node(run.node_id)} ·`}</span>
+          <RunAccount run={run} names={names} />
         </span>
         <span className="flex gap-3 font-mono text-[11px] text-tx3">
           {dur ? <span>{dur}</span> : null}
@@ -365,4 +379,11 @@ function RunCard({
       ) : null}
     </li>
   );
+}
+
+/** The run's account with its colour dot (task VM-348); "–" without one. */
+export function RunAccount({ run, names }: { run: Pick<Run, 'account_id'>; names: RunNames }) {
+  const color = names.accountColor(run.account_id);
+  if (color === null) return <span className="min-w-0 truncate">{names.account(run.account_id)}</span>;
+  return <AccountLabel name={names.account(run.account_id)} color={color} />;
 }
