@@ -1280,6 +1280,8 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
 test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
   page,
 }, info) => {
+  // 12 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
+  test.setTimeout(60_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
   /** The active item lies inside its row (2 px tolerance for the underline). */
@@ -2212,6 +2214,8 @@ test('MCP matrix: research can be changed; on phones the matrix shows a scroll c
 });
 
 test('setting labels open the explain panel under their row (VM-405)', async ({ page }, info) => {
+  // Several settings pages in two themes: a budget of its own for the page loads (stretched by load; VM-588).
+  test.setTimeout(60_000);
   const w = watch(page);
   for (const theme of ['light', 'dark'] as const) {
     for (const [name, path] of [
@@ -2918,6 +2922,8 @@ test('phone touch targets are at least 44 px: Settings, Notifications, Prompt bu
   page,
 }, info) => {
   test.skip(info.project.name !== 'phone', 'touch targets are a phone check; desktop keeps its density');
+  // Six screens loaded one after another: a budget of its own for the page loads (stretched by load; VM-588).
+  test.setTimeout(60_000);
   const w = watch(page);
   const found: string[] = [];
   for (const [path, shot] of TOUCH_SCREENS) {
