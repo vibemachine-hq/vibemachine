@@ -190,6 +190,8 @@ export class ProvisionSessionService {
       type: `provision.${type}`,
       actor,
       summary,
+      // A run's own test machine session (task VM-535) shows in the run's activity instead of the owner's inbox.
+      ...(r.test_machine_id && r.run_id ? { run_id: r.run_id } : {}),
       data: { provision_id: r.id, probe_id: r.probe_id, status: r.status, ...data },
     });
   }

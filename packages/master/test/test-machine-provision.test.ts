@@ -292,6 +292,11 @@ describe('a run provisions its own test machine (task VM-535)', () => {
     );
     expect(ex.status, JSON.stringify(ex.body)).toBe(200);
     expect(ran).toContain('ufw allow 3100/tcp');
+    // The session's events are in the run's activity.
+    const activity = (await api('GET', `/activity?run=${run.id}`)).body as { items: { type: string }[] };
+    expect(activity.items.map((e) => e.type)).toEqual(
+      expect.arrayContaining(['provision.created', 'provision.approved']),
+    );
 
     const jt = await api('POST', `/provisions/${session.id}/join-token`, {}, run.secret);
     expect(jt.status, JSON.stringify(jt.body)).toBe(201);
