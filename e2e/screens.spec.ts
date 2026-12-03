@@ -7,6 +7,7 @@
 import { expect, test, type Page, type Route, type TestInfo, type WebSocketRoute } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
@@ -2625,7 +2626,10 @@ test('node detail: Settings — sections, search, staged edits with the save bar
   await check(page, w, info, 'node-settings-dialog-error');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await card.locator('[data-key="runtime.allowed_modes"]').getByRole('button', { name: 'Edit Allowed modes' }).click();
-  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(8);
+  // One checkbox per mode the shared list knows (VM-540: a new mode no longer breaks the count).
+  await expect(dialog.getByRole('group', { name: 'Allowed modes' }).getByRole('checkbox')).toHaveCount(
+    NODE_RUN_MODES.length,
+  );
   await check(page, w, info, 'node-settings-dialog-modes');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   // Reset section: names what returns to its default, then everything of the section is back to default.
@@ -2839,7 +2843,8 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
     await card.locator(`[data-key="${key}"]`).getByRole('button', { name: 'Edit Allowed modes' }).click();
     const dialog = page.getByRole('dialog');
     const group = dialog.getByRole('group', { name: 'Allowed modes' });
-    await expect(group.getByRole('checkbox')).toHaveCount(9);
+    // Every known mode plus 'warp'.
+    await expect(group.getByRole('checkbox')).toHaveCount(NODE_RUN_MODES.length + 1);
     const warp = group.locator('[data-unknown-option]');
     await expect(warp).toContainText('warp');
     await expect(warp).toContainText('unknown to this page');
