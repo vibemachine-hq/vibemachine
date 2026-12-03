@@ -7322,6 +7322,37 @@ test('prompt builder: merge runs take every pending branch — Merge tasks per r
   await check(page, w, info, 'prompts-merge-batch');
 });
 
+test('prompt builder: Reset to global deletes the project prompt, the preview follows the global one (VM-151)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const put = await page.request.put(`${base()}/api/v1/projects/shop/prompts/research`, {
+    data: { body: '# Shop research harness\nОсобливі правила для дослідження магазину.\n' },
+  });
+  expect(put.ok(), 'create the project research prompt').toBe(true);
+  await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+  await settle(page);
+  await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'research' }).click();
+  await expect(page.getByText('Base: the edited project research prompt v1')).toBeVisible();
+  const reset = page.getByRole('button', { name: 'Reset to global' });
+  await expect(reset).toBeVisible();
+  await check(page, w, info, 'prompts-project-override');
+  await reset.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Reset the research prompt to global?');
+  await check(page, w, info, 'prompts-reset-dialog');
+  await dialog.getByRole('button', { name: 'Reset to global' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText('Base: the edited project research prompt v1')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Reset to global' })).toBeHidden();
+  const prompt = await api<{ scope: string }>(page, '/projects/shop/prompts/research');
+  expect(prompt.scope).toBe('global');
+  await check(page, w, info, 'prompts-reset-done');
+  // Modes running with the global prompt have no reset.
+  await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'dev' }).click();
+  await expect(page.getByRole('button', { name: 'Reset to global' })).toBeHidden();
+});
+
 test('run details: a research run that raised its task limit shows "Task limit raised 10 → 36" (VM-445)', async ({
   page,
 }, info) => {
