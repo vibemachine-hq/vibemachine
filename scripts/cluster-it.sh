@@ -143,6 +143,12 @@ cp images/vibemachine/healthcheck.sh "$work/root/usr/local/bin/vibem-healthcheck
 # The recorded provider transcript the nodes' runs replay (VIBEM_TEST_FAKE_RUNTIME, task VM-266).
 mkdir -p "$work/root/app/test-fixtures"
 cp packages/agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl "$work/root/app/test-fixtures/codex.jsonl"
+# A poison variant (VM-630): the vault secret `nVm630PoisonValue` (synthetic) in the tool output and, in the agent's
+# message, `Vm630PoisonValue` right after a `\n` escape — the serialized JSON then reads `\nVm630PoisonValue`, which
+# the old master redacted into broken JSON and the channel died on.
+sed -e 's/the secret word is mango/the secret word is nVm630PoisonValue/' \
+  -e 's/"text":"mango"/"text":"word:\\nVm630PoisonValue"/' \
+  packages/agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl >"$work/root/app/test-fixtures/codex-poison.jsonl"
 # A binfmt_misc fixture with QEMU entries (VIBEM_BINFMT_DIR of node 1: the platforms report, task VM-509).
 mkdir -p "$work/root/app/test-fixtures/binfmt"
 printf 'enabled\n' >"$work/root/app/test-fixtures/binfmt/status"
