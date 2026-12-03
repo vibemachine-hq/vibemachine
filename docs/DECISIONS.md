@@ -2414,3 +2414,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   git hosting, and an install that adds the profile later keeps its default provider (the default is set once on a
   fresh database). The task's note that the bundled Gitea is the built-in registry is superseded by VM-292: Packages
   is on so the registry setting can point at it, but the default registry stays the master's own.
+- **2026-12-03 — The native bundle is cut from the native image and carries its own Node.js (task VM-582).** The
+  image build already produces the production master (pnpm deploy, native modules for its arch), CLI, web UI and
+  probes, so `scripts/native-bundle.sh` copies them out of the image instead of a second build path that could
+  drift. Shipping the image's Node.js binary (MIT) instead of installing Node 22 from a package source makes the
+  install offline, identical across distributions and immune to a host Node upgrade; the cost is ~45 MB. Releases
+  live side by side under `/opt/vibemachine/releases` with `current`/`previous` links, so an upgrade is a link swap and
+  a rollback (VM-583) the reverse. Settings files are written once and never rewritten (the owner edits them); every
+  path in them goes through `current`, so upgrades need no edits. Default service user is root (SPEC §3.4: the host
+  runtime needs root); `--user` creates a system user. Full systemd start is verified on a systemd machine, not in
+  the plain-container test (the run's Docker cannot boot systemd).

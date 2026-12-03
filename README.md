@@ -89,7 +89,8 @@ docker compose --profile master start master
 - [`docs/DESIGN.md`](docs/DESIGN.md) — UI design system and screens ([`docs/design/`](docs/design/) mockups)
 - [`docs/SECURITY.md`](docs/SECURITY.md) — threat model, controls and security testing
 - [`docs/EXTENDING.md`](docs/EXTENDING.md) — adapters, skills, MCP servers and tools
-- [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md), [`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md),
+- [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md), [`docs/INSTALL-NATIVE.md`](docs/INSTALL-NATIVE.md) (without Docker),
+  [`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md),
   [`docs/TOOLS-CATALOG.md`](docs/TOOLS-CATALOG.md)
 
 ## Development

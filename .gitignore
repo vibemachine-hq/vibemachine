@@ -41,3 +41,5 @@ test-results/
 .claude/
 .playwright-mcp/
 /.vibem-build/
+# Native release bundles (scripts/native-bundle.sh, task VM-582)
+dist-native/

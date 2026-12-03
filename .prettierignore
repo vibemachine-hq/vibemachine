@@ -6,3 +6,5 @@ docs
 .claude
 packages/master/drizzle/meta
 packages/shared/src/api/manifest.ts
+# Native release bundles (scripts/native-bundle.sh, task VM-582)
+dist-native/

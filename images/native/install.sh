@@ -1,0 +1,329 @@
+#!/bin/sh
+# VibeMachine native install (SPEC §3.4, task VM-582): installs the release bundle this script ships in, without
+# Docker. Run it as root from the unpacked bundle:
+#
+#   tar -xzf vibemachine-<version>-linux-<arch>.tar.gz && sudo ./vibemachine-<version>-linux-<arch>/install.sh
+#
+#   install.sh [--role master+node|master|node] [--port 3100] [--user root|<user>]
+#              [--master <url> --token <join token> [--ca-sha256 <fp>] [--name <node name>]]   (role node: join)
+#              [--no-start] [--prefix /opt/vibemachine] [--data /var/lib/vibemachine] [--etc /etc/vibemachine]
+#              [--bin /usr/local/bin] [--systemd-dir /etc/systemd/system]
+#   install.sh --uninstall [--purge]     remove the app, units and commands; data and config stay unless --purge
+#
+# Layout: the app in <prefix>/releases/<version> with <prefix>/current pointing at it (the previous release is kept
+# for a rollback), data in <data>/master and <data>/node, settings in <etc>/vibemachine.env (master) and
+# <etc>/vibemachine-node.env (node) — written once, kept on upgrades — the commands vibem, vibem-master and vibem-node
+# in <bin>, and the units vibemachine-master.service / vibemachine-node.service. Running a newer bundle's install.sh
+# upgrades in place (same options as the first install; the role is read from the existing settings) and restarts
+# the units. The bundle carries its own Node.js 22, so nothing else is installed.
+set -eu
+
+here="$(cd "$(dirname "$0")" && pwd)"
+role=""
+port=3100
+user=""
+master_url=""
+join_token=""
+ca_sha=""
+node_name=""
+start=1
+uninstall=0
+purge=0
+prefix=/opt/vibemachine
+data=/var/lib/vibemachine
+etc=/etc/vibemachine
+bin=/usr/local/bin
+unitdir=/etc/systemd/system
+
+die() {
+  echo "install.sh: $*" >&2
+  exit 1
+}
+need() { [ $# -ge 2 ] || die "$1 needs a value"; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --role) need "$@"; role="$2"; shift 2 ;;
+    --port) need "$@"; port="$2"; shift 2 ;;
+    --user) need "$@"; user="$2"; shift 2 ;;
+    --master) need "$@"; master_url="$2"; shift 2 ;;
+    --token) need "$@"; join_token="$2"; shift 2 ;;
+    --ca-sha256) need "$@"; ca_sha="$2"; shift 2 ;;
+    --name) need "$@"; node_name="$2"; shift 2 ;;
+    --no-start) start=0; shift ;;
+    --prefix) need "$@"; prefix="$2"; shift 2 ;;
+    --data) need "$@"; data="$2"; shift 2 ;;
+    --etc) need "$@"; etc="$2"; shift 2 ;;
+    --bin) need "$@"; bin="$2"; shift 2 ;;
+    --systemd-dir) need "$@"; unitdir="$2"; shift 2 ;;
+    --uninstall) uninstall=1; shift ;;
+    --purge) purge=1; shift ;;
+    --keep-data) shift ;;
+    -h | --help)
+      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) die "unknown option $1 (--help lists them)" ;;
+  esac
+done
+
+systemd_up() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
+units="vibemachine-master vibemachine-node"
+
+if [ "$uninstall" = 1 ]; then
+  for u in $units; do
+    if systemd_up && [ -f "$unitdir/$u.service" ]; then
+      systemctl disable --now "$u.service" >/dev/null 2>&1 || true
+    fi
+    rm -f "$unitdir/$u.service"
+  done
+  if systemd_up; then systemctl daemon-reload || true; fi
+  for c in vibem vibem-master vibem-node; do
+    # Only our own wrappers.
+    if [ -f "$bin/$c" ] && grep -q 'VibeMachine native install' "$bin/$c" 2>/dev/null; then rm -f "$bin/$c"; fi
+  done
+  rm -rf "$prefix"
+  if [ "$purge" = 1 ]; then
+    rm -rf "$data" "$etc"
+    echo "VibeMachine removed with its data and settings."
+  else
+    echo "VibeMachine removed; data in $data and settings in $etc were kept (--purge removes them)."
+  fi
+  exit 0
+fi
+
+# ── Checks ──────────────────────────────────────────────────────────────────
+[ -f "$here/VERSION" ] && [ -d "$here/app/master" ] && [ -x "$here/node/bin/node" ] ||
+  die "run me from an unpacked VibeMachine bundle (VERSION, app/, node/bin/node next to install.sh)"
+version="$(cat "$here/VERSION")"
+case "$version" in *[!A-Za-z0-9.+_-]*) die "bad VERSION '$version'" ;; esac
+bundle_arch="$(cat "$here/ARCH" 2>/dev/null || echo unknown)"
+case "$(uname -m)" in
+  x86_64 | amd64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) arch="$(uname -m)" ;;
+esac
+[ "$bundle_arch" = "$arch" ] || die "this bundle is for linux/$bundle_arch, this machine is linux/$arch"
+"$here/node/bin/node" --version >/dev/null 2>&1 || die "the bundled Node.js does not run here (glibc too old?)"
+case "$port" in *[!0-9]* | '') die "--port must be a number" ;; esac
+if [ "$(id -u)" != 0 ]; then
+  for d in "$prefix" "$data" "$etc" "$bin"; do
+    p="$d"
+    while [ ! -e "$p" ]; do p="$(dirname "$p")"; done
+    [ -w "$p" ] || die "run as root (sudo), or give writable --prefix/--data/--etc/--bin"
+  done
+fi
+
+# The role of an existing install wins on upgrades (its settings are kept).
+existing_role=""
+if [ -f "$etc/vibemachine.env" ]; then
+  existing_role="$(sed -n 's/^VIBEM_ROLE=//p' "$etc/vibemachine.env" | head -n1)"
+elif [ -f "$etc/vibemachine-node.env" ]; then
+  existing_role=node
+fi
+if [ -z "$role" ]; then role="${existing_role:-master+node}"; fi
+case "$role" in master | node | master+node) ;; *) die "--role must be master, node or master+node" ;; esac
+if [ -n "$existing_role" ] && [ "$existing_role" != "$role" ]; then
+  die "this machine is installed as role $existing_role; uninstall first to change it"
+fi
+if [ "$role" = node ] && [ ! -f "$data/node/node.json" ] && { [ -z "$master_url" ] || [ -z "$join_token" ]; }; then
+  die "role node needs --master <url> --token <join token> for the first install"
+fi
+
+# ── Service user ────────────────────────────────────────────────────────────
+# An upgrade keeps the user of the installed units unless --user says otherwise.
+if [ -z "$user" ]; then
+  for u in $units; do
+    if [ -f "$unitdir/$u.service" ]; then user="$(sed -n 's/^User=//p' "$unitdir/$u.service" | head -n1)"; fi
+    if [ -n "$user" ]; then break; fi
+  done
+  user="${user:-root}"
+fi
+if [ "$user" != root ] && ! id "$user" >/dev/null 2>&1; then
+  command -v useradd >/dev/null 2>&1 || die "no useradd to create the user $user; create it first"
+  useradd --system --home-dir "$data" --no-create-home --shell /usr/sbin/nologin "$user"
+  echo "created system user $user"
+fi
+group="$(id -gn "$user")"
+
+# ── App ─────────────────────────────────────────────────────────────────────
+mkdir -p "$prefix/releases"
+release="$prefix/releases/$version"
+previous="$(readlink "$prefix/current" 2>/dev/null || true)"
+staging="$prefix/releases/.$version.new"
+rm -rf "$staging"
+mkdir -p "$staging"
+cp -a "$here/app/." "$staging/"
+cp -a "$here/node" "$staging/node"
+cp "$here/VERSION" "$here/ARCH" "$staging/"
+cp "$here/install.sh" "$staging/install.sh"
+if [ -d "$release" ] && [ "$previous" != "$release" ]; then rm -rf "$release"; fi
+if [ "$previous" = "$release" ]; then
+  # Re-installing the running version: swap the directory under the link.
+  rm -rf "$release.old"
+  mv "$release" "$release.old"
+  mv "$staging" "$release"
+  rm -rf "$release.old"
+else
+  mv "$staging" "$release"
+fi
+ln -sfn "releases/$version" "$prefix/.current.new"
+mv -T "$prefix/.current.new" "$prefix/current"
+if [ -n "$previous" ] && [ "$previous" != "$release" ] && [ "$previous" != "releases/$version" ]; then
+  ln -sfn "$previous" "$prefix/.previous.new"
+  mv -T "$prefix/.previous.new" "$prefix/previous"
+fi
+# Keep the current and the previous release only.
+keep_prev="$(basename "$(readlink "$prefix/previous" 2>/dev/null || echo none)")"
+for r in "$prefix"/releases/*; do
+  [ -d "$r" ] || continue
+  n="$(basename "$r")"
+  if [ "$n" != "$version" ] && [ "$n" != "$keep_prev" ]; then rm -rf "$r"; fi
+done
+app="$prefix/current"
+node_bin="$app/node/bin/node"
+
+# ── Data and settings ───────────────────────────────────────────────────────
+mkdir -p "$data" "$etc"
+chmod 0755 "$data"
+master_role=0
+node_role=0
+case "$role" in master) master_role=1 ;; node) node_role=1 ;; master+node) master_role=1 ;; esac
+if [ "$master_role" = 1 ]; then
+  mkdir -p "$data/master" "$data/node"
+  chmod 0700 "$data/master"
+  chown "$user:$group" "$data/master" "$data/node"
+  if [ ! -f "$etc/vibemachine.env" ]; then
+    umask 077
+    cat >"$etc/vibemachine.env" <<EOF
+# VibeMachine master settings (native install). Kept on upgrades; restart after a change:
+#   systemctl restart vibemachine-master
+VIBEM_ROLE=$role
+VIBEM_PORT=$port
+VIBEM_HOST=0.0.0.0
+VIBEM_DATA_DIR=$data/master
+# The in-process node of master+node (accounts, tools, workspaces).
+VIBEM_NODE_DATA=$data/node
+VIBEM_WEB_DIR=$app/web
+VIBEM_PROBE_DIR=$app/probe
+VIBEM_CLI_BUNDLE=$app/cli/dist/bundle
+VIBEM_LOG_LEVEL=info
+EOF
+    umask 022
+    chown "root:$group" "$etc/vibemachine.env" 2>/dev/null || true
+    chmod 0640 "$etc/vibemachine.env"
+  fi
+fi
+if [ "$node_role" = 1 ]; then
+  mkdir -p "$data/node"
+  chmod 0700 "$data/node"
+  chown "$user:$group" "$data/node"
+  if [ ! -f "$etc/vibemachine-node.env" ]; then
+    umask 077
+    cat >"$etc/vibemachine-node.env" <<EOF
+# VibeMachine node settings (native install). Kept on upgrades; restart after a change:
+#   systemctl restart vibemachine-node
+VIBEM_NODE_CONFIG=$data/node/node.json
+VIBEM_NODE_DATA=$data/node/data
+VIBEM_NODE_SPOOL_DIR=$data/node/spool
+VIBEM_CLI_BUNDLE=$app/cli/dist/bundle
+HOME=$data/node
+EOF
+    umask 022
+    chown "root:$group" "$etc/vibemachine-node.env" 2>/dev/null || true
+    chmod 0640 "$etc/vibemachine-node.env"
+  fi
+fi
+
+# ── Commands ────────────────────────────────────────────────────────────────
+mkdir -p "$bin"
+wrapper() {
+  # wrapper <name> <env file or -> <script>
+  {
+    echo '#!/bin/sh'
+    echo "# VibeMachine native install ($2): $1"
+    if [ "$2" != - ]; then echo "if [ -r '$2' ]; then set -a; . '$2'; set +a; fi"; fi
+    echo "exec '$node_bin' '$3' \"\$@\""
+  } >"$bin/$1"
+  chmod 0755 "$bin/$1"
+}
+wrapper vibem - "$app/cli/dist/bundle/vibem.mjs"
+if [ "$master_role" = 1 ]; then wrapper vibem-master "$etc/vibemachine.env" "$app/master/dist/main.js"; fi
+node_entry="$app/master/node_modules/@vibem/node/dist/bin.js"
+if [ "$node_role" = 1 ]; then wrapper vibem-node "$etc/vibemachine-node.env" "$node_entry"; fi
+
+# ── Join (role node) ────────────────────────────────────────────────────────
+if [ "$node_role" = 1 ] && [ ! -f "$data/node/node.json" ]; then
+  set -- join --master "$master_url"
+  if [ -n "$ca_sha" ]; then set -- "$@" --ca-sha256 "$ca_sha"; fi
+  if [ -n "$node_name" ]; then set -- "$@" --name "$node_name"; fi
+  if [ "$user" = root ]; then
+    VIBEM_JOIN_TOKEN="$join_token" "$bin/vibem-node" "$@"
+  else
+    command -v runuser >/dev/null 2>&1 || die "no runuser to join as $user"
+    VIBEM_JOIN_TOKEN="$join_token" runuser -u "$user" -- "$bin/vibem-node" "$@"
+  fi
+fi
+
+# ── systemd units ───────────────────────────────────────────────────────────
+unit() {
+  # unit <name> <description> <env file> <entry>
+  mkdir -p "$unitdir"
+  cat >"$unitdir/$1.service" <<EOF
+# VibeMachine native install (task VM-582); regenerated by install.sh.
+[Unit]
+Description=$2
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=$3
+ExecStart=$node_bin $4
+User=$user
+Group=$group
+Restart=on-failure
+RestartSec=5
+# Room to close workspace terminals (commit + push) on stop (task 498).
+TimeoutStopSec=45
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+installed=""
+if [ "$master_role" = 1 ]; then
+  unit vibemachine-master "VibeMachine master ($role)" "$etc/vibemachine.env" "$app/master/dist/main.js"
+  installed="vibemachine-master"
+fi
+if [ "$node_role" = 1 ]; then
+  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run"
+  installed="$installed vibemachine-node"
+fi
+
+if [ "$start" = 1 ] && systemd_up; then
+  systemctl daemon-reload
+  for u in $installed; do
+    systemctl enable "$u.service" >/dev/null 2>&1
+    # restart: starts a new install, restarts an upgraded one on the new release.
+    systemctl restart "$u.service"
+  done
+  if [ "$master_role" = 1 ]; then
+    ok=0
+    for _ in $(seq 60); do
+      if "$node_bin" -e "fetch('http://127.0.0.1:$port/api/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"; then
+        ok=1
+        break
+      fi
+      sleep 1
+    done
+    [ "$ok" = 1 ] || die "the master did not become healthy (journalctl -u vibemachine-master)"
+  fi
+  echo "VibeMachine $version ($role) installed and running."
+else
+  echo "VibeMachine $version ($role) installed. systemd is not running here (or --no-start):"
+  for u in $installed; do echo "  start it with: systemctl enable --now $u   (unit in $unitdir/$u.service)"; done
+fi
+if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
+  echo "Open http://<this machine>:$port — the one-time setup code is in the master log (journalctl -u vibemachine-master)."
+fi

@@ -7,3 +7,5 @@
 coverage
 logs
 *.log
+# Native release bundles (scripts/native-bundle.sh, task VM-582)
+dist-native/

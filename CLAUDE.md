@@ -64,6 +64,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   master role only; `vibemachine:dev` with this build copied into the master container) and checks gitea-init's
   provisioning, the token import, gitea as the fresh install's default provider, a project repo in Gitea and Packages'
   `/v2/`; `down -v` afterwards. Runs inside runs too. `VIBEM_IT_BUNDLE_NO_BUILD=1` skips `pnpm build`.
+- Native install (task VM-582): `scripts/native-bundle.sh [--image vibemachine:dev]` cuts the release bundle;
+  `scripts/native-install-it.sh` installs it in plain Debian containers (`vibem-test-native-a/b`, 768 MB): master
+  healthy, node joins as its own user, upgrade keeps data, uninstall/purge. Runs inside runs too; systemd start itself
+  needs a systemd machine.
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
   tree's build copied in (no image build, no bind mounts), joins them with the CA pin and removes everything on exit;

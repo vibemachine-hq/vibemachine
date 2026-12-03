@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Native release bundle (SPEC §3.4, task VM-582): `vibemachine-<version>-linux-<arch>.tar.gz` (+ `.sha256`) from a
+# built vibemachine image of that architecture — its /app (master with production node_modules, CLI, web UI, probes)
+# and its Node.js 22 binary — plus images/native/install.sh. The image is built natively per arch (CLAUDE.md rule 4),
+# so the native modules in the bundle match; the bundle needs glibc ≥ the image's (Debian bookworm).
+#
+#   scripts/native-bundle.sh [--image vibemachine:dev] [--out dist-native] [--version <v>]
+#
+# --version defaults to the image's version label, else `node scripts/build-info.mjs --ident` (`<version>+<sha>`).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+image=vibemachine:dev
+out=dist-native
+version=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --image) image="$2"; shift 2 ;;
+    --out) out="$2"; shift 2 ;;
+    --version) version="$2"; shift 2 ;;
+    *) echo "usage: $0 [--image <image>] [--out <dir>] [--version <v>]" >&2; exit 2 ;;
+  esac
+done
+command -v docker >/dev/null || { echo "no docker CLI on PATH" >&2; exit 2; }
+docker image inspect "$image" >/dev/null 2>&1 || { echo "image $image not found" >&2; exit 2; }
+arch="$(docker image inspect -f '{{.Architecture}}' "$image")"
+# The image's own build identity (label set by deploy builds, task VM-533), else this checkout's.
+if [ -z "$version" ]; then
+  version="$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image" 2>/dev/null || true)"
+fi
+if [ "$version" = "<no value>" ]; then version=""; fi
+if [ -z "$version" ]; then version="$(node scripts/build-info.mjs --ident 2>/dev/null || true)"; fi
+if [ -z "$version" ]; then version="$(node -p 'require("./package.json").version')"; fi
+version="${version//[^A-Za-z0-9.+_-]/-}"
+name="vibemachine-${version}-linux-${arch}"
+
+work="$(mktemp -d)"
+cid=""
+cleanup() {
+  if [ -n "$cid" ]; then docker rm -f "$cid" >/dev/null 2>&1 || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+cid="$(docker create --memory 64m "$image")"
+root="$work/$name"
+mkdir -p "$root/app" "$root/node/bin"
+for d in master cli web probe; do docker cp "$cid:/app/$d" - | tar -C "$root/app" -xf -; done
+docker cp -L "$cid:/usr/local/bin/node" - | tar -C "$root/node/bin" -xf -
+chmod 755 "$root/node/bin/node" "$root/app/master/dist/main.js"
+cp images/native/install.sh "$root/install.sh"
+chmod 755 "$root/install.sh"
+printf '%s\n' "$version" >"$root/VERSION"
+printf '%s\n' "$arch" >"$root/ARCH"
+mkdir -p "$out"
+tar -C "$work" --owner=0 --group=0 --numeric-owner -czf "$out/$name.tar.gz" "$name"
+(cd "$out" && sha256sum "$name.tar.gz" >"$name.tar.gz.sha256")
+echo "$out/$name.tar.gz"

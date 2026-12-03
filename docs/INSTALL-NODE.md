@@ -2,7 +2,7 @@
 
 A node is a machine that runs agent sessions for the master: another Pi, an x86 PC, a server on the LAN or behind a
 VPN. It runs the same `vibemachine` image in the `node` role and keeps one outgoing connection to the master (no ports
-to open on the node). This page covers the Docker install; the native install bundle without Docker is task 141.
+to open on the node). This page covers the Docker install; without Docker see [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md).
 
 ## One line
 

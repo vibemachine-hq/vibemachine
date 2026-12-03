@@ -121,6 +121,17 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   CLI to `/usr/local/bin`, and systemd units `vibemachine-master.service` / `vibemachine-node.service` (roles as in
   §3.1). `install.sh --role node --master URL --token T` joins a node. Uninstall and upgrade (`vibem self-update`)
   keep data. Docker is optional: if present, the node offers the `docker` runtime too.
+  Implemented (task VM-582, part A of VM-20): `scripts/native-bundle.sh` builds the bundle from the native image of
+  an arch (its `/app` master/cli/web/probe and its Node.js 22 binary, plus `images/native/install.sh`, `VERSION`,
+  `ARCH`; `.sha256` beside it). `install.sh` installs into `/opt/vibemachine/releases/<version>` with `current` and
+  `previous` links (two releases kept), writes the settings files once (`vibemachine.env` with `VIBEM_DATA_DIR=
+  /var/lib/vibemachine/master`, `VIBEM_NODE_DATA`, `VIBEM_WEB_DIR`, `VIBEM_PROBE_DIR`, `VIBEM_CLI_BUNDLE`;
+  `vibemachine-node.env` with `VIBEM_NODE_CONFIG`, `VIBEM_NODE_DATA`, `VIBEM_NODE_SPOOL_DIR`), wrappers `vibem`,
+  `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` root or `--user`, created as a
+  system user; `Restart=on-failure`). Role `node` joins on the first install (as the service user). Re-running a
+  newer bundle's `install.sh` upgrades (role and user from the installed settings/units) and restarts the units;
+  `--uninstall` keeps data and settings, `--purge` removes them. Without a running systemd it installs and prints
+  how to start. Guide: `docs/INSTALL-NATIVE.md`; test: `scripts/native-install-it.sh`. `vibem self-update`: VM-583.
 - **Runtimes** (per node, per project/mode selectable with `runtime: docker|host`):
   - `docker` (default when available): §6.1.
   - `host`: runs execute directly on the node inside a **systemd transient unit** (`systemd-run --scope` /
