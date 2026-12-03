@@ -1637,6 +1637,14 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   Post-run git is unchanged (it pushes the rest and merges).
   They can read every session repo with it (fetch/pull/ls-remote: the session credential helper answers for all of
   them; task 300).
+  **Push guard (task VM-675):** before every push of a run branch (post-run git and push on demand) the node checks
+  the commits that are not on the remote yet (not reachable from an `origin` ref of its mirror): a commit that adds or
+  changes a file over 50 MB (`PUSH_FILE_LIMIT_BYTES`) or a file named like a core dump (`core`, `core.<digits>`,
+  `*.core`) stops the push of that repo — nothing is pushed or merged, the branch stays in the node's mirror and the
+  session for a fix. The error (`push refused: commit <sha> adds <path> (<size>) …`) is in the node log, the run's
+  `git_errors` / reason and the push-on-demand result; the master raises one `health` item per run
+  (`push-refused:<run>`, linked to the run's tasks) and appends the same lines to each of the run's task handoffs.
+  The gate's `files` step (VM-678) catches the same earlier; this guard covers runs that commit without the gate.
 - Push to remotes not in `push_allow` is impossible from runs; publishing is a gated action: the agent files an
   approval, the owner approves, then a privileged master job performs it. Task 53: `vibem approve-request <gate>` (gate from
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself

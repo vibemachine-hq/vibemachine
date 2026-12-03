@@ -429,6 +429,59 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(1);
   });
 
+  it('a push the node refused for a huge file or core dump raises one inbox item and notes the handoff (VM-675)', async () => {
+    const created = mdb.repos.tasks.create({ project_id: project.id, title: 'work' } as never);
+    const task = mdb.repos.tasks.update(created.id, { handoff: 'done: x' })!;
+    const run = mkRun({ status: 'running', task_ids: [task.id] } as never);
+    const refusal =
+      'workspace: push refused: commit 0123456789ab adds core.38601 (core dump name, 2300.0 MB) — files over 50 MB and ' +
+      'core dumps are never pushed.';
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      exit_code: 0,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+      outcome: 'succeeded',
+      reason: 'agent finished',
+      git_errors: [refusal],
+    });
+    const items = mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === `push-refused:${run.id}`);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ project_id: project.id, run_id: run.id, task_ids: [task.id], status: 'open' });
+    expect(items[0]!.context).toContain('core.38601');
+    expect(items[0]!.context).toContain('0123456789ab');
+    expect(mdb.repos.tasks.get(task.id)?.handoff).toMatch(
+      /^done: x\n\nPush refused by the node \(VM-675\):\n- workspace: push refused: commit 0123456789ab adds core\.38601/,
+    );
+    expect(mdb.repos.runs.get(run.id)?.reason).toContain('push refused');
+
+    // Push on demand reports it per repo: same item (one per run), other git errors raise nothing.
+    const other = mkRun({ status: 'running' } as never);
+    const d = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: () => Promise.resolve(),
+        stopRun: () => Promise.resolve(true),
+        runPush: () =>
+          Promise.resolve([
+            { repo: 'workspace', branch: 'b', status: 'error', sha: null, commits: 1, error: refusal.slice(11) },
+            { repo: 'lib', branch: 'b', status: 'error', sha: null, commits: 1, error: 'remote: rejected' },
+          ]),
+      },
+      runs,
+      tokens,
+      events,
+    });
+    await d.push(other);
+    await d.push(other);
+    const second = mdb.repos.inbox.list({ type: 'health' }).filter((i) => i.dedup_key === `push-refused:${other.id}`);
+    expect(second).toHaveLength(1);
+    expect(second[0]!.context).toContain('- workspace: push refused');
+    expect(second[0]!.context).not.toContain('remote: rejected');
+  });
+
   it('path guard (VM-112): a research run that changed paths outside write_paths is refused, never merged', () => {
     const merged: Run[] = [];
     const d = new NodeRunDispatcher({
