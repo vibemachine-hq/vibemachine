@@ -68,6 +68,8 @@ describe('loadEnv', () => {
       giteaUrl: undefined,
       giteaOwner: undefined,
       giteaTokenSecret: 'GITEA_ADMIN_TOKEN',
+      nativeBundleDir: join(resolve('.data'), 'bundles'),
+      setupCode: undefined,
     });
   });
 
