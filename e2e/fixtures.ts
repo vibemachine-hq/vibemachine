@@ -8,7 +8,7 @@
  */
 import { test as base } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { freeTestPort } from '../packages/master/test/ports.js';
@@ -41,6 +41,100 @@ async function waitHealthy(base: string, master: ChildProcess, stderr: () => str
   }
 }
 
+/** Stops a master (SIGTERM) and waits for it to exit. */
+export async function stopProcess(proc: ChildProcess): Promise<void> {
+  if (proc.exitCode !== null || proc.signalCode !== null) return;
+  proc.kill('SIGTERM');
+  await new Promise((r) => (proc.exitCode !== null || proc.signalCode !== null ? r(null) : proc.once('exit', r)));
+}
+
+/**
+ * Starts the built master with `env` (data dir, role, …) on a free test port and waits for its health check. Another
+ * worker may take the port between the check and the master's bind: then it tries the next free one.
+ */
+export async function startMaster(
+  env: NodeJS.ProcessEnv,
+): Promise<{ base: string; port: number; proc: ChildProcess; release(): void }> {
+  const main = join(root, 'packages/master/dist/main.js');
+  const tried = new Set<number>();
+  for (let attempt = 0; ; attempt++) {
+    const { port, release } = await reservePort(tried);
+    tried.add(port);
+    const base = `http://127.0.0.1:${port}`;
+    const proc = spawn(process.execPath, [main], {
+      env: { ...env, VIBEM_HOST: '127.0.0.1', VIBEM_PORT: String(port) },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    proc.once('exit', release);
+    let stderr = '';
+    proc.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-4000)));
+    try {
+      await waitHealthy(base, proc, () => stderr);
+      return { base, port, proc, release };
+    } catch (err) {
+      if (proc.exitCode === null) proc.kill('SIGKILL');
+      release();
+      if (!/EADDRINUSE/.test(stderr) || attempt >= 5) throw err;
+    }
+  }
+}
+
+const LOCKS = join(tmpdir(), 'vibem-e2e-ports');
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/**
+ * A free test port no other e2e worker holds (task VM-530). A free-port check alone is not enough: two workers can
+ * pick the same port, the second master fails to bind, and its health check is answered by the first one. So each
+ * master's port is also claimed by a lock file (`$TMPDIR/vibem-e2e-ports/<port>`, the worker's pid) until it exits;
+ * locks of dead processes are taken over.
+ */
+export async function reservePort(skip: Set<number> = new Set()): Promise<{ port: number; release(): void }> {
+  mkdirSync(LOCKS, { recursive: true });
+  const index = Number(process.env.TEST_PARALLEL_INDEX ?? 0);
+  const span = 19;
+  for (let i = 0; i < span; i++) {
+    const port = 3101 + ((index * 6 + i) % span);
+    if (skip.has(port)) continue;
+    const lock = join(LOCKS, String(port));
+    try {
+      writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    } catch {
+      const owner = Number(readFileSync(lock, 'utf8').trim() || 0);
+      if (owner && alive(owner)) continue;
+      rmSync(lock, { force: true });
+      try {
+        writeFileSync(lock, String(process.pid), { flag: 'wx' });
+      } catch {
+        continue;
+      }
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      rmSync(lock, { force: true });
+    };
+    if (
+      await freeTestPort(port, port).then(
+        () => true,
+        () => false,
+      )
+    )
+      return { port, release };
+    release();
+  }
+  throw new Error(
+    'e2e: no free test port (3101–3119) for a master: all taken by other servers or e2e workers; lower VIBEM_TEST_WORKERS',
+  );
+}
+
 /** Seeds a data dir, sets the owner password, starts the built master on a free test port and logs in once. */
 export async function startSeededMaster(label: string): Promise<SeededMaster> {
   const dir = mkdtempSync(join(process.env.VIBEM_E2E_TMP ?? tmpdir(), `vibem-e2e-${label}-`));
@@ -66,32 +160,7 @@ export async function startSeededMaster(label: string): Promise<SeededMaster> {
       encoding: 'utf8',
     });
     if (reset.status !== 0) throw new Error(`reset-password failed: ${reset.stderr}`);
-    // Another worker (or a setup spec) may take the port between the check and the master's bind: try the next one.
-    let master: ChildProcess | undefined;
-    let base = '';
-    let port = 0;
-    for (let attempt = 0; ; attempt++) {
-      port = await freeTestPort(port ? (port >= 3119 ? 3101 : port + 1) : undefined).catch((e: Error) => {
-        throw new Error(
-          `e2e: no free test port (3101–3119) for this worker's master (${e.message}); lower VIBEM_TEST_WORKERS`,
-        );
-      });
-      base = `http://127.0.0.1:${port}`;
-      const child = spawn(process.execPath, [main], {
-        env: { ...env, VIBEM_HOST: '127.0.0.1', VIBEM_PORT: String(port) },
-        stdio: ['ignore', 'ignore', 'pipe'],
-      });
-      let stderr = '';
-      child.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-4000)));
-      try {
-        await waitHealthy(base, child, () => stderr);
-        master = child;
-        break;
-      } catch (err) {
-        if (child.exitCode === null) child.kill('SIGKILL');
-        if (!/EADDRINUSE/.test(stderr) || attempt >= 5) throw err;
-      }
-    }
+    const { base, port, proc } = await startMaster(env);
     const login = await fetch(`${base}/api/v1/auth/login`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -113,16 +182,12 @@ export async function startSeededMaster(label: string): Promise<SeededMaster> {
       };
     });
     writeFileSync(state, JSON.stringify({ cookies, origins: [] }), { mode: 0o600 });
-    const proc = master;
     return {
       base,
       port,
       state,
       async stop() {
-        if (proc.exitCode === null) {
-          proc.kill('SIGTERM');
-          await new Promise((r) => (proc.exitCode !== null ? r(null) : proc.once('exit', r)));
-        }
+        await stopProcess(proc);
         cleanup();
       },
     };
