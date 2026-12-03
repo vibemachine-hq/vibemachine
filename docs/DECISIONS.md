@@ -2308,3 +2308,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `vibem.test-machine:NoSchedule` and refused by placement even when a run requires its label, the run may remove only
   that node, and the node, its probe and sessions go with the machine. Bindings are columns on `provision_tokens`,
   `probes` and `provision_sessions` (migration 0082). SPEC §17.36, §17.43.
+- **2026-12-03 — Steer between turns is queued and resumes the session (task VM-527).** A work run's stdin closes after
+  a result once nothing holds it (VM-338 caps a background-job hold at `runs.background_hold_minutes`), but the Claude
+  CLI can live on (its job's notification starts a new turn) and a closed pipe cannot be reopened. Instead of refusing
+  ("the run is ending") the node queues the steer and, when the CLI exits with a succeeded outcome and no stop, starts
+  a continuation process with `--resume <session id>` and the queued messages as stdin before post-run. Steer is
+  refused only once post-run began (409 `post_run`); steers left queued at a stop/failure are reported as owner events
+  `steer_not_delivered`. The hold cap itself is unchanged. SPEC §17.29.

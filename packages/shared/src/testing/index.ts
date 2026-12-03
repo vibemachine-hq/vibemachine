@@ -78,6 +78,11 @@ export interface FakeRunScript {
    * also exits (code `exitCode`) when its stdin is closed, like a stream-json CLI.
    */
   echo?: (data: string) => readonly string[];
+  /**
+   * With `echo`: the process outlives a closed stdin (a CLI still working on a background job's notification, task
+   * VM-527) — it prints what `emit` gives until `exit` or `stop`.
+   */
+  liveAfterEof?: boolean;
   /** Answers `exec` calls (task 439); without it `exec` prints nothing. Calls are recorded in `FakeRuntime.execs`. */
   exec?: (argv: readonly string[]) => string;
 }
@@ -99,6 +104,7 @@ export class FakeRuntime implements Runtime {
   private readonly scripts: FakeRunScript[] = [];
   private readonly instances = new Map<string, RuntimeInstance>();
   private readonly emitters = new Map<string, (lines: readonly string[]) => void>();
+  private readonly finishers = new Map<string, (exit: RuntimeExit) => Promise<RuntimeExit>>();
   private counter = 0;
   constructor(readonly name = 'fake') {}
 
@@ -110,6 +116,13 @@ export class FakeRuntime implements Runtime {
     const emit = this.emitters.get(id);
     if (!emit) throw new Error(`fake instance ${id} takes no emitted output`);
     emit(lines);
+  }
+
+  /** Ends a running instance by itself with `exitCode` (task VM-527). Default: the latest instance. */
+  exit(exitCode = 0, id = `fake-${this.counter}`): void {
+    const finish = this.finishers.get(id);
+    if (!finish) throw new Error(`fake instance ${id} is unknown`);
+    void finish({ exitCode, killed: false });
   }
 
   /** Queues the behaviour of the next `start`. */
@@ -129,8 +142,10 @@ export class FakeRuntime implements Runtime {
     const finish = (exit: RuntimeExit) => {
       instance.state = 'exited';
       settle(exit);
+      notify();
       return done;
     };
+    this.finishers.set(id, finish);
     if (!script.hang) void Promise.resolve().then(() => finish({ exitCode: script.exitCode ?? 0, killed: false }));
     const lines = script.output ?? [];
     const input = { data: [] as string[], closed: false };
@@ -162,7 +177,7 @@ export class FakeRuntime implements Runtime {
             },
             endInput: () => {
               input.closed = true;
-              if (script.echo) {
+              if (script.echo && !script.liveAfterEof) {
                 notify();
                 void finish({ exitCode: script.exitCode ?? 0, killed: false });
               }
@@ -174,7 +189,7 @@ export class FakeRuntime implements Runtime {
         if (!script.echo) return;
         for (;;) {
           while (echoed.length) yield echoed.shift()!;
-          if (input.closed || instance.state === 'exited') return;
+          if ((input.closed && !script.liveAfterEof) || instance.state === 'exited') return;
           await new Promise<void>((r) => (wake = r));
         }
       },

@@ -2713,8 +2713,18 @@ The owner can see **everything a run has started right now** and control it by h
   `session` info step "holding for background job <task id> (<command>)…" (and "stopped waiting…" when the cap ends
   it), so the run page shows why it waits. A graceful stop of a waiting session first writes a wrap-up message
   ("commit your work, write the handoffs and the run summary now") and waits up to 3 min for its result before the
-  interrupt. A session whose stdin is closed answers 409 "the session finished its last turn and the run is ending
-  (post-run: commit, push, merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
+  interrupt. **VM-527:** a work run whose stdin is closed is not over yet — the CLI may still work (the background-job
+  hold ran out while the job ran on and its notification started a new turn) or its process exited and post-run has
+  not begun: a steer then is **queued** on the node (node result `{delivered: false, queued: true}`; the transcript's
+  owner event adds "(queued: … delivered as its next input when it resumes)"). When the CLI exits with steers queued,
+  no stop pending and a succeeded outcome, the node resumes the session instead of going to post-run: a new process
+  in the same workspace and container spec with the provider's resume (Claude `--resume <session id>`) and the queued
+  messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
+  at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
+  started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
+  reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. An interactive session
+  that went idle answers 409 "the session finished its last turn and the run is ending (post-run: commit, push,
+  merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
   action are **owner events** in the run's transcript (`{kind: owner, action, text, by?}`, written by the node in seq
   order) and audit events `run.steer {text}` / `run.control`. CLI `vibem run steer <id> <text|->`. Not yet: close a
   browser session / attached terminal (M4/M5).
