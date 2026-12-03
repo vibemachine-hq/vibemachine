@@ -162,3 +162,22 @@ describe("the run's node platforms in the run context (task VM-509)", () => {
     expect(assembleContext({ ...base, task: null, budgetTokens: 4000 }).prompt).not.toContain('Node: ');
   });
 });
+
+describe('controller: open tasks without a milestone (VM-340)', () => {
+  it('names the count and the newest keys in the run context; nothing without any', () => {
+    const keys = Array.from({ length: 18 }, (_, i) => `SH-${30 - i}`);
+    const ctx = assembleContext({
+      ...base,
+      run: { id: 'R2', mode: 'controller' },
+      task: null,
+      noMilestone: keys,
+      budgetTokens: 10_000,
+    });
+    expect(ctx.prompt).toContain('Open tasks without a milestone: 18 (SH-30, SH-29,');
+    expect(ctx.prompt).toContain('SH-16, … 3 more)');
+    expect(ctx.prompt).toContain('vibem task set <key> --milestone');
+    expect(assembleContext({ ...base, task: null, noMilestone: [], budgetTokens: 10_000 }).prompt).not.toContain(
+      'without a milestone',
+    );
+  });
+});

@@ -580,7 +580,12 @@ export class TaskService {
       const depends_on = this.resolveDeps(projectId, input.depends_on ?? [], undefined, aliases);
       const parent_id = this.resolveParent(projectId, input.parent_id ?? null, undefined, aliases);
       const for_task_id = this.resolveFor(projectId, input.for_task_id ?? null, undefined, aliases);
-      const milestone_id = this.checkMilestone(projectId, input.milestone_id ?? null);
+      // No milestone given (VM-340): the parent's, else the milestone of the task the creating run works on. An explicit
+      // `milestone_id: null` keeps none.
+      const milestone_id =
+        input.milestone_id !== undefined
+          ? this.checkMilestone(projectId, input.milestone_id)
+          : this.inheritedMilestone(projectId, [parent_id, for_task_id], who);
       return this.repos.tasks.create({
         project_id: projectId,
         title: input.title,
@@ -610,6 +615,25 @@ export class TaskService {
     // A design filed for a task (VM-523): the asking task waits for it, so its implementation follows the design.
     if (task.type === 'design' && task.for_task_id) this.waitForDesign(task, who);
     return task;
+  }
+
+  /**
+   * The milestone a task created without one inherits (VM-340): its parent's, else the asking task's (`--for`); else,
+   * for a task a run files, the one of the task the run is on (its newest `in_progress` task, else its first task) —
+   * same project only. Null when none.
+   */
+  private inheritedMilestone(projectId: string, related: (string | null)[], who: TaskActor): string | null {
+    for (const id of related) {
+      const t = id ? this.repos.tasks.get(id) : undefined;
+      if (t?.milestone_id && t.project_id === projectId) return t.milestone_id;
+    }
+    if (who.kind !== 'run') return null;
+    const run = this.repos.runs.get(who.runId);
+    const held = (run?.task_ids ?? [])
+      .map((id) => this.repos.tasks.get(id))
+      .filter((t): t is Task => !!t && t.project_id === projectId);
+    const current = held.filter((t) => t.status === 'in_progress').at(-1) ?? held[0];
+    return current?.milestone_id ?? null;
   }
 
   /** The asking task of a design task gets a dependency on it (VM-523), once. */

@@ -470,6 +470,11 @@ ids, may be cross-project), labels[], mode (dev|test|any), requirements (placeme
 model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
+**Milestone of a new task (VM-340):** a task created without `milestone_id` inherits one — its parent's, else the
+asking task's (`for_task_id`), else, for a task a run files, the milestone of the task the run is on (its newest
+`in_progress` task, else its first task); same project only. An explicit `milestone_id: null` keeps none. `vibem task
+add` prints a hint when the task ends up without one, and a project controller's run context names the open tasks
+without a milestone (count + newest keys).
 **Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
 inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `cancelled`.

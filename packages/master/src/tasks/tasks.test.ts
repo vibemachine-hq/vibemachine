@@ -658,3 +658,35 @@ describe('owner and controllers edit tasks freely (task VM-344)', () => {
     expect((await call('DELETE', `/tasks/${t.key}`, undefined, ctl())).status).toBe(200);
   });
 });
+
+describe('new tasks inherit a milestone (VM-340)', () => {
+  it("parent's, else the asking task's, else the creating run's current task's; explicit null keeps none", async () => {
+    const m1 = mdb.repos.milestones.create({ project_id: project.id, key: 'M1', title: 'One' });
+    const m2 = mdb.repos.milestones.create({ project_id: project.id, key: 'M2', title: 'Two' });
+    const m3 = mdb.repos.milestones.create({ project_id: project.id, key: 'M3', title: 'Three' });
+    const parent = await add({ title: 'Parent', milestone_id: m1.id });
+    const asking = await add({ title: 'Asking', milestone_id: m2.id });
+    // The parent wins over everything; an explicit milestone over the parent; null keeps none.
+    expect((await add({ title: 'Sub', parent_id: parent.key })).milestone_id).toBe(m1.id);
+    expect((await add({ title: 'Sub 2', parent_id: parent.key, milestone_id: m3.id })).milestone_id).toBe(m3.id);
+    expect((await add({ title: 'Sub 3', parent_id: parent.key, milestone_id: null })).milestone_id).toBeNull();
+    expect((await add({ title: 'Research', type: 'research', for_task_id: asking.key })).milestone_id).toBe(m2.id);
+    // Created by a run: the milestone of the task it is on (newest in_progress), else its first task.
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    const bearer = tokens.create({ scope: `run:${run.id}` }).secret;
+    const done = await add({ title: 'Earlier', milestone_id: m3.id });
+    mdb.repos.runs.update(run.id, { task_ids: [done.id, asking.id] });
+    expect((await add({ title: 'Found on the way' }, bearer)).milestone_id).toBe(m3.id); // none in progress: first
+    mdb.repos.tasks.update(asking.id, { status: 'in_progress' });
+    expect((await add({ title: 'Found later' }, bearer)).milestone_id).toBe(m2.id);
+    expect((await add({ title: 'Kept bare', milestone_id: null }, bearer)).milestone_id).toBeNull();
+    // Neither a parent nor a run: none.
+    expect((await add({ title: 'Owner idea' })).milestone_id).toBeNull();
+  });
+});
