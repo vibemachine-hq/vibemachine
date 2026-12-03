@@ -1,6 +1,7 @@
 import { Account, Device, InboxItem, Memory, Node, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../../test/db.js';
+import { freeAccountColor } from './accounts.js';
 import type { MasterDatabase, ProjectRecord } from '../index.js';
 
 let mdb: MasterDatabase;
@@ -183,6 +184,20 @@ describe('nodes and devices', () => {
 });
 
 describe('accounts', () => {
+  it('a new account takes the first unused colour; all taken = the least used (task VM-348)', () => {
+    const { accounts } = mdb.repos;
+    const a = accounts.create({ provider: 'claude', name: 'a', kind: 'subscription' });
+    const b = accounts.create({ provider: 'claude', name: 'b', kind: 'subscription' });
+    expect([a.color, b.color]).toEqual([0, 1]);
+    accounts.delete(a.id);
+    expect(accounts.create({ provider: 'claude', name: 'c', kind: 'subscription' }).color).toBe(0);
+    expect(accounts.create({ provider: 'claude', name: 'd', kind: 'subscription', color: 40 }).color).toBe(40);
+    expect(accounts.create({ provider: 'claude', name: 'e', kind: 'subscription' }).color).toBe(2);
+    expect(accounts.update(b.id, { color: 7 })?.color).toBe(7);
+    expect(freeAccountColor(Array.from({ length: 64 }, (_, i) => i))).toBe(0);
+    expect(freeAccountColor([...Array.from({ length: 64 }, (_, i) => i), 0, 1, 2])).toBe(3);
+  });
+
   it('CRUD with usage windows and JSON arrays', () => {
     const { accounts } = mdb.repos;
     const a = accounts.create({ provider: 'claude', name: 'claude-main', kind: 'subscription', priority: 1 });

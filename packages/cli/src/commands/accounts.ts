@@ -117,6 +117,7 @@ export const accountCommands: Command[] = [
           ['provider', `${a.provider} ${a.kind}`],
           ['credential', credential(a)],
           ['priority', a.priority],
+          ['colour', a.color],
           ['state', stateLabel(a)],
           ['reason', a.state_reason ? oneLine(a.state_reason, 200) : undefined],
           // Nodes holding a credential dir; a refused login is marked (its state is in "node logins").
@@ -304,12 +305,13 @@ export const accountCommands: Command[] = [
   {
     path: ['account', 'set'],
     summary:
-      'change an account: --name, --priority, --projects (all = no restriction), --secret / --no-secret, --state ok',
+      'change an account: --name, --priority, --color, --projects (all = no restriction), --secret / --no-secret, --state ok',
     args: [{ name: 'account', required: true }],
     write: true,
     options: {
       name: { type: 'string', value: '<name>', description: 'rename' },
       priority: { type: 'string', value: '<n>', description: 'pool order, lower first' },
+      color: { type: 'string', value: '<0-63>', description: 'palette index of the account colour' },
       projects: { type: 'string', multiple: true, value: '<slug,…|all>', description: 'allowed projects' },
       secret: { type: 'string', value: '<NAME>', description: 'vault secret holding the token/key' },
       'no-secret': { type: 'boolean', description: 'switch to a node-local login' },
@@ -324,10 +326,12 @@ export const accountCommands: Command[] = [
         throw new UsageError('--secret and --no-secret exclude each other', ctx.command);
       }
       const priority = ctx.int('priority');
+      const color = ctx.int('color', { min: 0, max: 63 });
       const projects = projectList(ctx);
       const body = {
         ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
         ...(priority !== undefined ? { priority } : {}),
+        ...(color !== undefined ? { color } : {}),
         ...(projects ? { allowed_projects: projects } : {}),
         ...(ctx.str('secret') ? { secret: ctx.str('secret') } : {}),
         ...(ctx.flag('no-secret') ? { secret: null } : {}),

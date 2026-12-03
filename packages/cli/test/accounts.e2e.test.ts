@@ -46,6 +46,11 @@ describe('vibem account', () => {
     expect((await run(['account', 'set', 'claude-main'])).code).toBe(2);
     expect((await run(['account', 'set', 'claude-main', '--no-secret', '--state', 'ok'])).out).toMatch(/v3, ok/);
     expect((await run(['account', 'show', 'claude-main'])).out).toMatch(/credential: node login/);
+    // Colour (VM-348): a palette index 0–63.
+    expect((await run(['account', 'show', 'codex-pi'])).out).toMatch(/colour: 1/);
+    expect((await run(['account', 'set', 'claude-main', '--color', '17'])).out).toMatch(/v4, ok/);
+    expect((await run(['account', 'show', 'claude-main'])).out).toMatch(/colour: 17/);
+    expect((await run(['account', 'set', 'claude-main', '--color', '64'])).code).toBe(2);
 
     expect((await run(['account', 'rm', 'codex-pi'])).out).toBe('deleted account codex-pi');
     expect((await run(['account', 'ls', '--json'])).out).toContain('"claude-main"');

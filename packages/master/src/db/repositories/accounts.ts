@@ -1,4 +1,11 @@
-import type { Account, AccountKind, AccountState, Provider, UsageWindow } from '@vibem/shared';
+import {
+  ACCOUNT_COLORS,
+  type Account,
+  type AccountKind,
+  type AccountState,
+  type Provider,
+  type UsageWindow,
+} from '@vibem/shared';
 import { asc, eq } from 'drizzle-orm';
 import { accounts } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -19,9 +26,22 @@ export interface AccountInput {
   kind: AccountKind;
   nodes?: string[];
   priority?: number;
+  /** Palette index (task VM-348); omitted = {@link freeAccountColor} of the existing accounts. */
+  color?: number;
   state?: AccountState;
   allowed_projects?: string[];
   secret?: string | null;
+}
+
+/**
+ * The colour of a new account (task VM-348): the first palette index no account uses; with every index taken, the
+ * least used one (the first of those). The palette orders far-apart hues first, so low indices stay distinct.
+ */
+export function freeAccountColor(used: readonly number[]): number {
+  const count = new Array<number>(ACCOUNT_COLORS).fill(0);
+  for (const c of used) if (c >= 0 && c < ACCOUNT_COLORS) count[c]! += 1;
+  const fewest = Math.min(...count);
+  return count.indexOf(fewest);
 }
 
 export type AccountUpdate = Partial<Omit<Account, 'id' | 'provider'>>;
@@ -38,6 +58,15 @@ export function accountRepository({ db, newId }: RepoContext) {
           kind: input.kind,
           nodes: input.nodes ?? [],
           priority: input.priority ?? 0,
+          color:
+            input.color ??
+            freeAccountColor(
+              db
+                .select({ color: accounts.color })
+                .from(accounts)
+                .all()
+                .map((r) => r.color),
+            ),
           state: input.state ?? 'ok',
           limited_until: null,
           usage_windows: { five_hour: EMPTY_USAGE_WINDOW, weekly: EMPTY_USAGE_WINDOW },

@@ -220,6 +220,39 @@ describe('openDatabase', () => {
     }
   });
 
+  it('migration 0083 gives existing accounts distinct colours in creation order (task VM-348)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0083_account_color');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = createMasterDatabase({ path, migrationsDir: migrations });
+    // Inserted out of creation order: the ULID decides, not the row order.
+    for (const [id, name] of [
+      ['01ACCT00000000000000000003', 'third'],
+      ['01ACCT00000000000000000001', 'first'],
+      ['01ACCT00000000000000000002', 'second'],
+    ]) {
+      old.sqlite
+        .prepare(
+          `INSERT INTO accounts (id, version, provider, name, kind, nodes, priority, state, usage_windows, allowed_projects)
+           VALUES (?, 1, 'claude', ?, 'subscription', '[]', 0, 'ok', '{}', '[]')`,
+        )
+        .run(id, name);
+    }
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      expect(['first', 'second', 'third'].map((n) => fresh.repos.accounts.getByName(n)?.color)).toEqual([0, 1, 2]);
+    } finally {
+      fresh.close();
+    }
+  });
+
   it('backs the database up before pending migrations (on a copy of real data), keeps the newest 5 (task 179)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });

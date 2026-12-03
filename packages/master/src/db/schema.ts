@@ -317,6 +317,8 @@ export const accounts = sqliteTable(
     kind: text('kind').$type<AccountKind>().notNull(),
     nodes: json<string[]>('nodes').notNull(),
     priority: integer('priority').notNull().default(0),
+    /** Palette index of the account's colour (task VM-348). */
+    color: integer('color').notNull().default(0),
     state: text('state').$type<AccountState>().notNull().default('ok'),
     limited_until: text('limited_until'),
     usage_windows: json<{ five_hour: UsageWindow; weekly: UsageWindow }>('usage_windows').notNull(),

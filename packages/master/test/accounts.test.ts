@@ -118,6 +118,22 @@ describe('/accounts', () => {
     ]);
   });
 
+  it('colours: new accounts get unused palette indices; PATCH changes one; out of range is refused (task VM-348)', async () => {
+    const add = (name: string, extra: object = {}) =>
+      call('POST', '/accounts', { provider: 'codex', name, kind: 'subscription', ...extra });
+    const a = await add('codex-a');
+    const b = await add('codex-b');
+    expect([a.status, a.body.color, b.body.color]).toEqual([201, 0, 1]);
+    expect((await add('codex-c', { color: 63 })).body.color).toBe(63);
+    expect((await add('codex-d', { color: 64 })).status).toBe(400);
+    const patched = await call('PATCH', '/accounts/codex-a', { color: 12 });
+    expect([patched.status, patched.body.color]).toEqual([200, 12]);
+    expect((await call('GET', '/accounts/codex-a')).body.color).toBe(12);
+    expect((await call('PATCH', '/accounts/codex-a', { color: -1 })).status).toBe(400);
+    expect((await call('PATCH', '/accounts/codex-a', { color: 1.5 })).status).toBe(400);
+    expect((await add('codex-e')).body.color).toBe(0);
+  });
+
   it('is owner only, except that the global controller reads accounts and edits their metadata (tasks 427, VM-346)', async () => {
     const run = mdb.repos.runs.create({
       project_id: project.id,
@@ -139,9 +155,14 @@ describe('/accounts', () => {
     expect(JSON.stringify(listed.body)).toContain('main');
     expect((await call('GET', `/accounts/${acc.id}`, undefined, global)).status).toBe(200);
     // Metadata yes (VM-346), the credential never.
-    const meta = await call('PATCH', `/accounts/${acc.id}`, { priority: 5, allowed_projects: [project.slug] }, global);
+    const meta = await call(
+      'PATCH',
+      `/accounts/${acc.id}`,
+      { priority: 5, color: 9, allowed_projects: [project.slug] },
+      global,
+    );
     expect(meta.status, JSON.stringify(meta.body)).toBe(200);
-    expect(meta.body).toMatchObject({ priority: 5 });
+    expect(meta.body).toMatchObject({ priority: 5, color: 9 });
     expect(mdb.repos.events.list({ type: 'account.updated' }).at(-1)?.actor).toBe('controller:global');
     for (const body of [{ credential: 'sk-x' }, { secret: 'OTHER' }]) {
       expect((await call('PATCH', `/accounts/${acc.id}`, body, global)).status, JSON.stringify(body)).toBe(403);
