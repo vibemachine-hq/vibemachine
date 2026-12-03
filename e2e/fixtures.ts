@@ -153,6 +153,10 @@ export async function startSeededMaster(label: string): Promise<SeededMaster> {
       VIBEM_ROLE: 'master',
       VIBEM_SCHEDULER: '0',
       VIBEM_LOG_LEVEL: 'warn',
+      // The seeded node never connects: it turns unreachable after a minute (tests rely on that), and after the
+      // node-lost grace (default 10 min) its live runs and controller sessions would end `lost` while the suite still
+      // runs, so later tests (the phone pass) would find them gone (VM-518). A day keeps the seed as it is.
+      VIBEM_NODE_LOST_AFTER_S: '86400',
     };
     const reset = spawnSync(process.execPath, [main, 'reset-password'], {
       env,
