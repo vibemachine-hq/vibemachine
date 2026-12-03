@@ -7533,7 +7533,7 @@ test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin 
       id: 'tls.server',
       title: 'TLS certificate: server',
       status: 'warn',
-      detail: 'expires in 12 days (2026-12-11T00:00:00.000Z)',
+      detail: `expires in 12 d (${new Date(Date.now() + 12 * 86_400_000).toISOString()})`,
       fix: 'Restart the master: it re-issues its server certificate from the internal CA when it expires soon.',
     }),
     mk({
@@ -7617,6 +7617,11 @@ test('diagnostics: empty, Run now, failing checks with long fixes and non-Latin 
   await page.goto(`${base()}/nodes/${node.id}`);
   await expect(page.getByRole('heading', { name: 'Self-test' })).toBeVisible();
   await expect(page.getByText(`${node.name} is offline`, { exact: false })).toBeVisible();
+  // The last heartbeat is relative with the local time on hover, never a raw ISO timestamp (VM-547).
+  const beat = page.locator('main time[datetime="2026-11-29T08:00:00.000Z"]');
+  await expect(beat).toHaveText(/\d+ d ago/);
+  await expect(beat).toHaveAttribute('title', /2026/);
+  expect(await page.locator('main').innerText()).not.toMatch(/\d{4}-\d\d-\d\dT\d\d:/);
   await expect(page.getByRole('button', { name: 'Diagnose with controller' })).toBeVisible();
   await check(page, w, info, 'node-detail-self-test');
 });

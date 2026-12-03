@@ -3,6 +3,7 @@
  * JetBrains Mono for commands). Everything else stays plain text; an unpaired backtick stays as it is.
  */
 import type { ReactNode } from 'react';
+import { ago, fullTime } from './format.js';
 
 /** Splits `text` into plain parts (strings) and code spans (`{ code }`). */
 export function splitInlineCode(text: string): (string | { code: string })[] {
@@ -18,10 +19,48 @@ export function splitInlineCode(text: string): (string | { code: string })[] {
   return out;
 }
 
-export function CodeText({ text }: { text: string }): ReactNode {
-  return splitInlineCode(text).map((p, i) =>
+/** ISO timestamps (`2026-12-03T01:41:10.419Z`) in server texts, e.g. a self-test's last heartbeat (VM-547). */
+const ISO_TIME = /\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)/g;
+
+/** Splits plain text into strings and timestamps (`{ time }`); an unparsable match stays text. */
+export function splitTimes(text: string): (string | { time: string })[] {
+  const out: (string | { time: string })[] = [];
+  let last = 0;
+  for (const m of text.matchAll(ISO_TIME)) {
+    if (Number.isNaN(Date.parse(m[0]))) continue;
+    if (m.index > last) out.push(text.slice(last, m.index));
+    out.push({ time: m[0] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/**
+ * Plain text, with `times` its past ISO timestamps as relative time ("11 min ago", the local time on hover) and its
+ * future ones (a certificate's expiry, whose text already says "expires in 12 d") as the local date and time.
+ */
+function Plain({ text, times, now }: { text: string; times: boolean; now?: number }): ReactNode {
+  if (!times) return text;
+  return splitTimes(text).map((p, i) =>
     typeof p === 'string' ? (
       p
+    ) : (
+      <time key={i} dateTime={p.time} title={fullTime(p.time)}>
+        {Date.parse(p.time) > (now ?? Date.now()) + 60_000 ? fullTime(p.time) : ago(p.time, now)}
+      </time>
+    ),
+  );
+}
+
+/**
+ * `times` (VM-547): server texts (self-test details) show ISO timestamps relative, never raw (task 347). Off by
+ * default: run logs keep their text as it is. Timestamps inside code spans stay as they are.
+ */
+export function CodeText({ text, times = false, now }: { text: string; times?: boolean; now?: number }): ReactNode {
+  return splitInlineCode(text).map((p, i) =>
+    typeof p === 'string' ? (
+      <Plain key={i} text={p} times={times} now={now} />
     ) : (
       <code key={i} className="rounded-sm bg-s2 px-1 font-mono text-[0.92em] [overflow-wrap:anywhere]">
         {p.code}

@@ -81,12 +81,12 @@ export function CheckList({ checks }: { checks: readonly DoctorCheck[] }) {
           <div className="min-w-0 flex-1">
             <p className="font-[600] [overflow-wrap:anywhere]">{c.title}</p>
             <p className="text-tx2 [overflow-wrap:anywhere]">
-              <CodeText text={c.detail} />
+              <CodeText text={c.detail} times />
             </p>
             {c.status !== 'ok' && c.fix ? (
               <p className="mt-1 text-tx [overflow-wrap:anywhere]">
                 <span className="text-tx3">Fix: </span>
-                <CodeText text={c.fix} />
+                <CodeText text={c.fix} times />
               </p>
             ) : null}
             {c.status === 'fail' ? (
