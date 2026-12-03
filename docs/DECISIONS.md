@@ -2308,3 +2308,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `vibem.test-machine:NoSchedule` and refused by placement even when a run requires its label, the run may remove only
   that node, and the node, its probe and sessions go with the machine. Bindings are columns on `provision_tokens`,
   `probes` and `provision_sessions` (migration 0082). SPEC §17.36, §17.43.
+- **2026-12-03 — Builds are named by their commit; images are tagged by it (owner request, task VM-533).** Every
+  build reported the package version (`0.4.0`) and node images were tagged `<version>-<arch>`, so two builds looked
+  the same: a stale image was listed as "current" and `node update` could not tell images apart (VM-531). One build
+  identity everywhere — `<version>+<short sha>` (8 hex, `-dirty` for a dirty tree, `+unknown` without a commit) in
+  `/version` (`build`), Settings › About, `vibem --version`, `Node.build`, run stamps and the OCI labels — and node
+  images tagged `<version>-<short sha>-<arch>` (Docker tags cannot hold `+`). The package version stays the field
+  that is compared for protocol/auto-update purposes; the ident is additive. Moving aliases (`<version>-<arch>`,
+  `latest-<arch>`, multi-arch `<version>`, `latest`) are written by the master through the distribution API after a
+  push (same manifest bytes, same digest), so older nodes that only know the `version` field still produce commit
+  tags. "Current" means an image of the master's own commit; an alias of another build is "older build (<sha>)", and a
+  master without a commit has nothing current. Joins, `node update` and auto-update pull the commit tag only, never an
+  alias. Cleanup keeps the master's commit and the newest other build per architecture plus whatever an alias names.
+  The run image keeps its `<instance>-<sha>` tag from the deploy scripts. SPEC §17.40 "Build identity".

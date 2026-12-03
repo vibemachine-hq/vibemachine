@@ -3317,7 +3317,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   that ended is started again with a first message that fits the session's state (continue executing, wait, revise).
   A failure to reach it is the session's `error`. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
-  pulls `vibemachine:<version>-<arch>` from the registry (`GET /bootstrap/node-registry/<arch>`, task VM-268, §17.40),
+  pulls `vibemachine:<version>-<short sha>-<arch>` — the master's own commit, never a moving alias (VM-533) — from the registry (`GET /bootstrap/node-registry/<arch>`, task VM-268, §17.40),
   else loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon
   over the pinned TLS, bearer = the join token, not used up; only the daemon's own architecture — else `docker pull`;
   task 514). A machine never builds the node image itself (owner decision 2026-11-30, task VM-181): when none of these
@@ -3601,7 +3601,7 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   optionally sets the address nodes reach it by (`https://<host>:<port>`, a name in the master's certificate), else
   the host of `VIBEM_RUN_MASTER_URL` with its port (else the master port), else the first `VIBEM_PUBLIC_HOSTS` entry;
   a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`, so the node
-  image is `<master host:port>/vibemachine/vibemachine:<version>-<arch>`. Available on a master with internal TLS
+  image is `<master host:port>/vibemachine/vibemachine:<version>-<short sha>-<arch>` (build identity below). Available on a master with internal TLS
   (every image); without it (in-memory test masters) kind `builtin` behaves like `none` (`not_configured`). The
   master's own clients (node images status, usage, cleanup) reach it in process. Switching kinds does not migrate
   images: build/push the node image again (`vibem node image build`).
@@ -3625,7 +3625,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   (`/bootstrap/build-node-image/<token>/source.tar.gz`, audited `registry.build_source_served`), unpacks it to a temp
   dir, builds `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1` (label `vibem.node-image=<version>`), checks the
   image's architecture, logs in with a throwaway Docker config (`--password-stdin`) and pushes
-  `<host:port>/<ns>/vibemachine:<version>-<arch>`, then removes the temp dir and config. The token is a master-signed
+  `<host:port>/<ns>/vibemachine:<version>-<short sha>-<arch>` (build arg `VIBEM_BUILD_VERSION` = the master's build
+  identity) plus the moving aliases `<version>-<arch>` and `latest-<arch>` (VM-533), then removes the temp dir and config. The token is a master-signed
   registry token (push and pull of the node image repository plus the build context, valid 2 h, never stored);
   refused with 409 `not_builtin` (another registry kind: build on a node or push by hand), `no_tls`, `no_source`.
 - **Setting** `registry` (global, project override like every key; group "Resources and parallelism"):
@@ -3656,7 +3657,7 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
 - **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
   script of a provisioned machine first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used
-  up; pinned TLS) for six lines: image `<registry>/<namespace>/vibemachine:<version>-<arch>`, registry host, username
+  up; pinned TLS) for six lines: image `<registry>/<namespace>/vibemachine:<version>-<short sha>-<arch>` (the master's commit, VM-533; `<version>-<arch>` only when the master has no commit), registry host, username
   and password — those two empty for an anonymous pull (no pull token) — the registry URL's scheme `http`/`https`
   (VM-291: an `http://` registry failing with any TLS error prints the `insecure-registries` hint) and `ca` for the
   built-in registry (VM-292: the script copies the CA it already pinned to `/etc/docker/certs.d/<host:port>/ca.crt`
@@ -3680,7 +3681,9 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   `source` stage of the node image packs exactly what `images/vibemachine/Dockerfile` and
   `images/vibemachine-run/Dockerfile` copy, VM-298), unpacks
   it to a temp dir (not a tarball on stdin, VM-181), reads its Docker's architecture, builds
-  `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1 --progress plain` tagged `<image>:<version>-<arch>`
+  `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1 --progress plain` tagged `<image>:<version>-<arch>` — where the
+  master sends `version` = `<version>-<short sha>` of its own build (VM-533; the bare version without a commit) and
+  `build_version`/`dirty` for the build args `VIBEM_BUILD_VERSION`/`VIBEM_BUILD_DIRTY` (additive, older nodes ignore them)
   (label `vibem.node-image=<version>`), checks the built image's architecture, then logs in with a throwaway config
   (`--password-stdin`) and pushes. With `manifest` (default true when pushing) and every architecture of `arches`
   (default `amd64`, `arm64`) present in the registry (`docker manifest inspect`), it creates and pushes the
@@ -3707,12 +3710,15 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   a Docker before 18.09 (no BuildKit), or a build of it is running. Other refusals are the route's 409, shown in the
   dialog.
 - **Node images status** (task VM-279, part 3 of VM-269): `GET /registry/node-images` — the master looks up
-  `<registry>/<ns>/vibemachine:<version>-<arch>` for amd64, arm64 and the architectures of joined nodes (aarch64 → arm64,
-  x86_64 → amd64) and the multi-arch `<version>` itself, over the registry's distribution API (`GET
+  `<registry>/<ns>/vibemachine:<version>-<short sha>-<arch>` (its own commit, VM-533) for amd64, arm64 and the
+  architectures of joined nodes (aarch64 → arm64, x86_64 → amd64) and the multi-arch `<version>-<short sha>` itself,
+  and where that is missing the moving alias `<version>-<arch>` / `<version>`, over the registry's distribution API (`GET
   /v2/<ns>/vibemachine/manifests/<tag>`, bearer-token or Basic auth with `registry.pull_secret`, else the write token,
   else anonymous; credentials stay on the master and are masked in errors). Per architecture: `building` (a
-  `node.image_build` of a node of that architecture is queued or running) › `current` (digest, compressed size, the
-  node that built it) › `failed` (missing and the latest build failed; job link) › `missing` (with the nodes of that
+  `node.image_build` of a node of that architecture is queued or running) › `current` (the master's commit: digest,
+  compressed size, the node that built it, `commit`) › `older` (only the alias is there, from another build: `commit`
+  = the build job that pushed that digest, else null; shown as "older build (<sha>)", never current; a master without
+  a commit — `+unknown` — has nothing current) › `failed` (missing and the latest build failed; job link) › `missing` (with the nodes of that
   architecture as build candidates); `unknown` with the error when the lookup failed. Settings › Registry shows it as
   the **Node images** card (Build on <node> starts the VM-277 job); `vibem node image ls` prints it.
 - **Project images** (task VM-208): a project's images are `<registry>/<namespace>/<project slug>-<image>:<tag>` (lower
@@ -3729,7 +3735,12 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   `vibemachine-run` and `vibem-registry-test` are the platform's and never touched). Tags are grouped into versions by
   digest and sorted newest first by `created`. The policy keeps current + previous per image: job `registry.cleanup`
   (daily at 03:30 owner time zone while a registry is configured; `POST /registry/cleanup`, `vibem registry cleanup`)
-  deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. Keeping fewer (keep < 2)
+  deletes the rest by digest; a registry that cannot delete (GHCR) reports `unsupported`. A global cleanup also prunes
+  the platform node image `<ns>/vibemachine` of the platform registry (VM-533): per architecture the build tags
+  (`<version>-<sha>-<arch>`) newest first, the master's commit and the newest other build stay, and so does every
+  version carrying a tag that is not a build tag (the moving aliases, anything pushed by hand); multi-arch manifests stay
+  while their commit is kept and go before their images; without the master's commit nothing goes. `vibemachine-run`
+  and `vibem-registry-test` are not touched. Keeping fewer (keep < 2)
   removes the version a rollback would use, so the master answers 409 `confirmation_required` with the preview until
   the request carries `confirm_prune` (owner; controllers need the destructive-call approval). `GET /registry/usage`
   sums images, versions and bytes per project (cached 5 min); with the built-in registry also `builtin {bytes, blobs}`,
@@ -3737,6 +3748,19 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   any more (older than 1 h, so a running push is safe) and abandoned uploads go; the result's `gc_bytes` says what it
   freed. UI (Settings › Registry › Usage and cleanup, the Prune
   dialog): VM-318.
+- **Build identity** (task VM-533, owner 2026-12-02): a build is `<version>+<short sha>` (8 hex; `-dirty` when built
+  from a dirty tree; `<version>+unknown` without a commit — from sources, or an image built without the build args).
+  `GET /version` has it as `build` (beside `version`, `commit`, `dirty`), Settings › About shows it (and "build unknown"
+  rather than "current" for a node or master without a commit), `vibem --version` prints the CLI bundle's (stamped at
+  `build.mjs` from `scripts/build-info.mjs`), `Node.build` is the connected node's (`vibem_version` + its hello's
+  `build_commit`; `vibem node ls`, the Nodes page), run stamps `vibem_version`/`node_version` carry the idents, and
+  both images label `org.opencontainers.image.revision` (commit) and `org.opencontainers.image.version` (ident) from
+  the build args `VIBEM_BUILD_COMMIT`/`VIBEM_BUILD_VERSION` (`node scripts/build-info.mjs --ident`; compose-smoke,
+  the companion deploy scripts and node image builds pass them). Node image tags: `<version>-<short sha>-<arch>` (the
+  build's own, immutable; Docker tags cannot hold `+`), and the moving aliases `<version>-<arch>` and `latest-<arch>`,
+  which the master points at a build after its push by copying the manifest (`PUT` of the same bytes, same digest);
+  the multi-arch manifest is `<version>-<short sha>` with the aliases `<version>` and `latest`. Joins, `node update`
+  and auto-update use the commit tag only. The run image keeps `<instance>-<sha>-<arch>` (deploy scripts).
 - The node image per architecture (VM-207) builds on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
 
 ### 17.41 Commands on nodes (task VM-347, owner 2026-12-02)
