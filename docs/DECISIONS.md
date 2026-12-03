@@ -2494,3 +2494,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   update offer reaches it — by design. Kept as built: root on a node needs the node's owner-only opt-in
   (`runtime.allow_host_exec`, not opened by danger mode) and the owner's approval per call (VM-472: danger mode keeps
   confirmations). Whether danger mode should drop that per-call approval on opted-in nodes is asked of the owner.
+- **2026-12-03 — A history revert of config follows PATCH /config and never turns a danger switch on (task VM-603).**
+  Reverts wrote stored config versions as they were, so reverting to a version written while a switch was on turned it
+  back on without the password and with an `_until` in the past or far away, and a controller could revert owner-only
+  keys. Now the revert runs the owner-only check of `PATCH /config` with the reverting actor and refuses any switch that
+  would go from off to on, for the owner too: the password and the auto-revert of `POST /config/danger` are the only way
+  on. The web history page shows the refusal inline; no web change was needed.

@@ -169,7 +169,7 @@ const GLOBAL_CONTROLLER_KEPT = [
   'notifications.ui_url',
 ] as const;
 
-type Layers = { global: ConfigOverrides; project?: ConfigOverrides };
+export type Layers = { global: ConfigOverrides; project?: ConfigOverrides };
 
 /**
  * Runtime-mapped forbid values (`prompt_builder.<mode>.forbid`: network, sudo, system_packages) that the effective
@@ -254,7 +254,7 @@ const underSwitch = (sw: DangerSwitch | null) => (sw ? ` (controller under ${sw}
  * A plain config patch may only turn danger switches off (or clear them): turning one on or setting its auto-revert
  * goes through `POST /config/danger` with the owner password (decision 51).
  */
-function checkDangerPatch(before: JsonObject, next: JsonObject): void {
+function checkDangerPatch(before: JsonObject, next: JsonObject, what = 'a config patch'): void {
   const was = (before[DANGER_PATH] ?? {}) as Record<string, unknown>;
   const now = (next[DANGER_PATH] ?? {}) as Record<string, unknown>;
   const raised: string[] = [];
@@ -276,10 +276,27 @@ function checkDangerPatch(before: JsonObject, next: JsonObject): void {
       403,
       'forbidden',
       `${raised.join(', ')}: danger switches are turned on only with the owner password (vibem config danger on …, ` +
-        'POST /config/danger); a config patch may only turn them off',
+        `POST /config/danger); ${what} may only turn them off`,
       { paths: raised },
     );
   }
+}
+
+/**
+ * The rules of a config write applied to a whole new layer that does not go through a patch — a history revert (task
+ * VM-603): owner-only keys stay the owner's (and the switches' rules for controllers apply as for a patch), and a danger
+ * switch is never turned on (nor its auto-revert or host set) this way, not even by the owner: that needs the password
+ * (`POST /config/danger`).
+ */
+export function checkConfigLayerWrite(
+  before: JsonObject,
+  next: JsonObject,
+  writer: ConfigWriter,
+  layers: () => [Layers, Layers],
+  nowMs: number,
+): void {
+  checkOwnerOnly(changedConfigPaths(before, next), writer, layers, nowMs);
+  checkDangerPatch(before, next, 'a revert');
 }
 
 export class ConfigService {

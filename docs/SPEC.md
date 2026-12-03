@@ -2722,6 +2722,10 @@ state actions with their side effects — reopen/block/cancel/done when legal, o
 `If-Match` applies) and **undo by actor/time range** (e.g. "undo everything controller X
 changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
 for tasks).
+A revert of a config layer or of a project's `config_overrides` follows the rules of `PATCH /config` (VM-603): owner-only
+keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
+and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
+`POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
 
 ### 17.19 Runaway guards and rate limits
 Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max

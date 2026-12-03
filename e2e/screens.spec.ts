@@ -5591,6 +5591,38 @@ test('history: revert a global config change and preview an undo (task 381)', as
   }
 });
 
+test('history: a revert that would turn a danger switch back on is refused with the reason inline (VM-603)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const danger = (on: boolean) =>
+    page.request.post(`${base()}/api/v1/config/danger`, {
+      data: on
+        ? { switch: 'allow_approvals', on: true, password: 'e2e-owner-password', revert_after_minutes: 30 }
+        : { switch: 'allow_approvals', on: false },
+    });
+  expect((await danger(true)).ok(), 'switch on').toBe(true);
+  try {
+    expect((await danger(false)).ok(), 'switch off').toBe(true);
+    await page.goto(`${base()}/history?entity=config`);
+    await settle(page);
+    // The newest version turned the switch off; reverting to the one before would turn it on.
+    await expect(page.getByLabel('Changes')).toContainText('controllers.allow_approvals');
+    await page.getByRole('button', { name: /^Revert to v\d+$/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
+    await expect(page.getByText(/danger switches are turned on only with the owner password/)).toBeVisible();
+    await expect(page.getByText(/a revert may only turn them off/)).toBeVisible();
+    const state = (await (await page.request.get(`${base()}/api/v1/config/danger`)).json()) as {
+      active: { switch: string }[];
+    };
+    expect(state.active.map((a) => a.switch)).not.toContain('allow_approvals');
+    await check(page, w, info, 'history-revert-danger-refused');
+  } finally {
+    await danger(false);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('accounts: Today column, 14-day token bars and the + Account dialog (task 393)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/accounts`);

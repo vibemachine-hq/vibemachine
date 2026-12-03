@@ -2941,7 +2941,7 @@ export async function buildApp({
         registerAutomationRoutes(api, { repos: db.repos }, automations);
         if (skillService) registerSkillRoutes(api, { repos: db.repos }, skillService);
         outbox?.register(automations.consumer());
-        const history = new HistoryService({ db, tasks: taskService, ...(bus ? { events: bus } : {}) });
+        const history = new HistoryService({ db, tasks: taskService, now, ...(bus ? { events: bus } : {}) });
         registerHistoryRoutes(api, { repos: db.repos }, history, taskService);
         if (doctor) registerDoctorRoutes(api, { repos: db.repos }, doctor);
       }
