@@ -6,6 +6,7 @@ import { TokenService } from '../auth/tokens.js';
 import { EventBus } from '../events/index.js';
 import type { MasterDatabase } from '../db/index.js';
 import { memoryDb } from '../../test/db.js';
+import { HealthEvents, nodeOfflineKey } from '../inbox/health-events.js';
 import { NodeService, type NodeSocket } from './service.js';
 
 class FakeSocket implements NodeSocket {
@@ -104,7 +105,8 @@ describe('cordon reasons (task VM-450)', () => {
   it('uncordon lifts a protocol cordon by hand; cordon over it makes it the owner’s; others stay untouched', async () => {
     const node = mdb.repos.nodes.create({ name: 'deck', arch: 'amd64' });
     await hello(node.id, OLD);
-    expect(svc.uncordon(node.id)).toMatchObject({ status: 'ready', cordon_reason: null });
+    // The refused node is disconnected and never sent a heartbeat: uncordoned, it is offline, not ready (VM-557).
+    expect(svc.uncordon(node.id)).toMatchObject({ status: 'unreachable', cordon_reason: null });
     await hello(node.id, OLD);
     expect(svc.cordon(node.id)).toMatchObject({ status: 'cordoned', cordon_reason: 'owner' });
     await hello(node.id, PROTOCOL_VERSION);
@@ -129,5 +131,95 @@ describe('cordon reasons (task VM-450)', () => {
     mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' });
     // A patch without a status keeps it.
     expect(mdb.repos.nodes.update(node.id, { labels: { a: 'b' } })).toMatchObject({ cordon_reason: 'owner' });
+  });
+});
+
+describe('cordon of an offline node (task VM-557)', () => {
+  let clock: number;
+  let events: EventBus;
+  let offline: MasterDatabase;
+  let nodes: NodeService;
+  const T0 = Date.parse('2026-12-03T12:00:00.000Z');
+  const beat = (id: string) =>
+    (nodes as unknown as { onHeartbeat(id: string, hb: object): void }).onHeartbeat(id, {
+      at: new Date(clock).toISOString(),
+      cpu: 5,
+      load: [0.1, 0.1, 0.1],
+      ram: { total_mb: 8000, free_mb: 6000 },
+      disk: { total_mb: 100_000, free_mb: 60_000 },
+    });
+  const item = (id: string) => offline.repos.inbox.list({}).filter((i) => i.dedup_key === nodeOfflineKey(id));
+  const resolvedSummaries = () =>
+    offline.repos.events.list({ types: ['inbox.resolved'], limit: 20 }).map((e) => e.summary);
+
+  beforeEach(() => {
+    clock = T0;
+    offline = memoryDb();
+    events = new EventBus({ repos: offline.repos, now: () => clock });
+    const health = new HealthEvents({ repos: offline.repos, events, now: () => clock });
+    events.subscribe((e) => void health.onEvent(e));
+    nodes = new NodeService({
+      db: offline,
+      tokens: new TokenService({ repos: offline.repos }),
+      events,
+      helloTimeoutMs: 60_000,
+      now: () => clock,
+    });
+  });
+  afterEach(() => {
+    nodes.stop();
+    offline.close();
+  });
+
+  /** A node that sent one heartbeat and then went quiet: the sweep marks it offline and raises its item. */
+  const goneQuiet = () => {
+    const node = offline.repos.nodes.create({ name: 'deck', arch: 'amd64' });
+    offline.repos.nodes.update(node.id, { status: 'ready' });
+    beat(node.id);
+    clock += 5 * 60_000;
+    expect(nodes.sweep().map((n) => n.name)).toEqual(['deck']);
+    expect(item(node.id).map((i) => i.status)).toEqual(['open']);
+    return node;
+  };
+
+  it('cordoning an offline node keeps it offline and its item open; it comes back cordoned', () => {
+    const node = goneQuiet();
+    expect(nodes.cordon('deck', 'owner')).toMatchObject({ status: 'unreachable', cordon_reason: 'owner' });
+    expect(item(node.id).map((i) => i.status)).toEqual(['open']);
+    expect(resolvedSummaries()).toEqual([]);
+    // Cordoning again changes nothing.
+    expect(nodes.cordon('deck', 'owner')).toMatchObject({ status: 'unreachable', cordon_reason: 'owner' });
+    // The sweep leaves it alone; the next heartbeat brings it back cordoned and resolves the item truthfully.
+    nodes.sweep();
+    beat(node.id);
+    expect(offline.repos.nodes.get(node.id)).toMatchObject({ status: 'cordoned', cordon_reason: 'owner' });
+    expect(item(node.id).map((i) => i.status)).toEqual(['resolved']);
+    expect(resolvedSummaries().join('\n')).toMatch(/Node deck is offline \(recovered/);
+  });
+
+  it('uncordoning an offline node keeps it offline: no ready, no new item, no recovered event', () => {
+    const node = goneQuiet();
+    nodes.cordon('deck', 'owner');
+    expect(nodes.uncordon('deck', 'owner')).toMatchObject({ status: 'unreachable', cordon_reason: null });
+    expect(item(node.id).map((i) => i.status)).toEqual(['open']);
+    expect(resolvedSummaries()).toEqual([]);
+    beat(node.id);
+    expect(offline.repos.nodes.get(node.id)).toMatchObject({ status: 'ready' });
+  });
+
+  it('uncordoning a node cordoned while online whose heartbeat went stale marks it offline, not ready', () => {
+    const node = offline.repos.nodes.create({ name: 'pi', arch: 'arm64' });
+    offline.repos.nodes.update(node.id, { status: 'ready' });
+    beat(node.id);
+    nodes.cordon('pi', 'owner');
+    clock += 5 * 60_000;
+    // A cordoned node is not swept.
+    expect(nodes.sweep()).toEqual([]);
+    expect(nodes.uncordon('pi', 'owner')).toMatchObject({ status: 'unreachable' });
+    expect(item(node.id).map((i) => i.status)).toEqual(['open']);
+    // With a fresh heartbeat it is ready at once.
+    beat(node.id);
+    nodes.cordon('pi', 'owner');
+    expect(nodes.uncordon('pi', 'owner')).toMatchObject({ status: 'ready' });
   });
 });

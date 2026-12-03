@@ -130,6 +130,7 @@ const MOUNTS_WATCH_PROTOCOL = 32;
 import { HealthItems } from '../inbox/health.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import type { EventBus } from '../events/index.js';
+import { resolveNodeItems } from '../inbox/health.js';
 
 /** The part of a WebSocket the hub uses (the `ws` socket in production, a fake in unit tests). */
 export interface NodeSocket {
@@ -692,6 +693,19 @@ export class NodeService {
   cordon(ref: string, actor = 'owner'): Node {
     const node = this.load(ref);
     if (node.status === 'cordoned' && node.cordon_reason === 'owner') return node;
+    // An offline node stays `unreachable` (task VM-557): its offline item must not read "recovered". The cordon is kept
+    // as the reason and applies when it comes back ({@link backStatus}).
+    if (node.status === 'unreachable') {
+      if (node.cordon_reason === 'owner') return node;
+      const held = this.repos.nodes.update(node.id, { cordon_reason: 'owner' }) ?? node;
+      this.publish(
+        'node.status',
+        held,
+        `node ${node.name} cordoned by ${actor} (offline: applies when it is back)`,
+        actor,
+      );
+      return held;
+    }
     const updated = this.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' }) ?? node;
     this.publish('node.status', updated, `node ${node.name} cordoned by ${actor}`, actor);
     return updated;
@@ -704,12 +718,38 @@ export class NodeService {
    */
   uncordon(ref: string, actor = 'owner'): Node {
     const node = this.load(ref);
+    // An offline node with a held cordon (task VM-557): the cordon goes, the node stays offline.
+    if (node.status === 'unreachable') {
+      if (!node.cordon_reason) return node;
+      const cleared = this.repos.nodes.update(node.id, { cordon_reason: null }) ?? node;
+      this.publish('node.status', cleared, `node ${node.name} uncordoned by ${actor} (still offline)`, actor);
+      return cleared;
+    }
     if (node.status !== 'cordoned' && node.status !== 'draining') return node;
-    const updated = this.repos.nodes.update(node.id, { status: 'ready' }) ?? node;
+    // Without a fresh heartbeat it is not ready (task VM-557): it is offline, which the sweep would find within a minute.
+    const offline = this.stale(node);
+    const updated = this.repos.nodes.update(node.id, { status: offline ? 'unreachable' : 'ready' }) ?? node;
     const was =
       node.status === 'draining' ? 'draining' : `cordoned${node.cordon_reason ? `: ${node.cordon_reason}` : ''}`;
-    this.publish('node.status', updated, `node ${node.name} uncordoned by ${actor} (was ${was})`, actor);
+    this.publish(
+      'node.status',
+      updated,
+      `node ${node.name} uncordoned by ${actor} (was ${was})${offline ? '; it is offline (no recent heartbeat)' : ''}`,
+      actor,
+    );
     return updated;
+  }
+
+  /** Whether a node's heartbeat is too old (or it never sent one and is not connected) — the sweep's rule. */
+  private stale(node: Node): boolean {
+    const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;
+    const at = node.last_heartbeat?.at ? Date.parse(node.last_heartbeat.at) : undefined;
+    return at === undefined ? !this.connected(node.id) : this.now() - at > limit;
+  }
+
+  /** The status an `unreachable` node comes back to: `cordoned` when the owner cordoned it while offline (VM-557). */
+  private backStatus(node: Node): NodeStatus {
+    return node.cordon_reason ? 'cordoned' : 'ready';
   }
 
   /**
@@ -2155,6 +2195,9 @@ export class NodeService {
       this.connections.delete(node.id);
       conn.socket.close(NODE_WS_CLOSE.replaced, 'node removed');
     }
+    // Its health and node items end with it (task VM-326).
+    const inbox = this.repos.inbox;
+    if (inbox) resolveNodeItems({ repos: { inbox }, events: this.opts.events }, node);
     this.opts.events?.publish({
       type: 'node.removed',
       actor,
@@ -2511,7 +2554,7 @@ export class NodeService {
     if (hello.vibem_version !== node.vibem_version) patch.vibem_version = hello.vibem_version;
     // Nodes report Node's `os.arch()` (`x64`); the master keeps the Docker/release name (`amd64`, VM-198).
     if (normalArch(hello.arch) !== node.arch) patch.arch = normalArch(hello.arch);
-    if (node.status === 'unreachable') patch.status = 'ready';
+    if (node.status === 'unreachable') patch.status = this.backStatus(node);
     // The master's own protocol cordon lifts once the node speaks a compatible protocol (task VM-450); others stay.
     const protocolFixed = node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch';
     if (protocolFixed) patch.status = 'ready';
@@ -2601,8 +2644,14 @@ export class NodeService {
     }
     if (this.thermal) void this.thermal.onHeartbeat(node, stamped).catch(() => undefined);
     if (node.status === 'unreachable') {
-      const updated = this.repos.nodes.update(nodeId, { status: 'ready' });
-      if (updated) this.publish('node.status', updated, `node ${node.name} is back`);
+      const updated = this.repos.nodes.update(nodeId, { status: this.backStatus(node) });
+      if (updated) {
+        this.publish(
+          'node.status',
+          updated,
+          `node ${node.name} is back${updated.status === 'cordoned' ? ' (cordoned while it was offline)' : ''}`,
+        );
+      }
     }
     this.opts.events?.publish({
       type: 'node.heartbeat',

@@ -49,6 +49,8 @@ export async function startTestMaster(
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
     db,
     tokens,
+    // Database maintenance copies (task VM-461) into the throwaway data dir.
+    dbMaintenanceDir: join(dataDir, 'backups'),
     ...(opts.providers
       ? {
           extensions: new ExtensionRegistry().registerBuiltin(

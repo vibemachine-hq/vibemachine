@@ -37,6 +37,7 @@ import {
 } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
+import { scrubDatabaseCopy } from '../db/scrub.js';
 
 export const BACKUP_FORMAT = 1;
 export const BACKUP_PREFIX = 'vibem-backup-';
@@ -154,6 +155,8 @@ export async function createBackup(opts: CreateBackupOptions): Promise<CreateBac
         src.close();
       }
     } else await opts.db.backup(dbFile);
+    // Stored idempotent responses stay out of backups (task VM-325).
+    scrubDatabaseCopy(dbFile);
     await chmod(dbFile, 0o600);
     const dbBytes = (await stat(dbFile)).size;
     const dbSha = await sha256(dbFile);

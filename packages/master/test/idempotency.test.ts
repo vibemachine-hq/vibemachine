@@ -106,12 +106,13 @@ describe('Idempotency-Key', () => {
     expect(mdb.repos.idempotency.purgeExpired()).toBe(2);
   });
 
-  it('malformed keys → 400; GET and token creation ignore the header', async () => {
+  it('malformed keys → 400; a token create stores no secret and does not replay it (VM-325)', async () => {
     expect((await post('/projects/sync-music/tasks', { title: 't' }, 'has space')).status).toBe(400);
     expect((await post('/projects/sync-music/tasks', { title: 't' }, 'x'.repeat(256))).status).toBe(400);
     const t1 = await post<{ secret: string }>('/tokens', { scope: 'owner' }, 'tok');
-    const t2 = await post<{ secret: string }>('/tokens', { scope: 'owner' }, 'tok');
-    expect(t2.body.secret).not.toBe(t1.body.secret);
+    const t2 = await post<{ error: { code: string } }>('/tokens', { scope: 'owner' }, 'tok');
+    expect(t2.status).toBe(409);
+    expect(t2.body.error.code).toBe('idempotent_secret');
     const stored = JSON.stringify(mdb.sqlite.prepare('SELECT * FROM idempotency_keys').all());
     expect(stored).not.toContain(t1.body.secret);
   });

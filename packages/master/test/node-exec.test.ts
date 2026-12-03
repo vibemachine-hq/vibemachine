@@ -270,6 +270,32 @@ describe('POST /nodes/:id/exec (task VM-347)', () => {
     expect((await api('POST', '/nodes/pi/exec', { command: 'id', as: 'host' })).status).toBe(403);
   });
 
+  it('danger mode (VM-462): the global controller runs commands on nodes; root still needs the node opt-in, set by the owner only, and an approval per call', async () => {
+    const asked: NodeExecInput[] = [];
+    await connectNode('pi', (input) => {
+      asked.push(input);
+      return Promise.resolve(done({ user: input.as === 'host' ? 'root (host namespaces)' : 'vibem' }));
+    });
+    mdb.repos.config.put({
+      controllers: { danger_mode: true, danger_mode_until: new Date(Date.now() + 3_600_000).toISOString() },
+    } as never);
+    const plain = await api<JobAccepted>('POST', '/nodes/pi/exec', { command: 'docker ps', wait: true }, ctl);
+    expect(plain.status, JSON.stringify(plain.body)).toBe(202);
+    expect(plain.body.job.status).toBe('succeeded');
+    // The machine's opt-in stays the owner's even in danger mode.
+    const optIn = await api('PATCH', '/nodes/pi', { settings: { 'runtime.allow_host_exec': true } }, ctl);
+    expect(optIn.status).toBe(403);
+    expect((await api('POST', '/nodes/pi/exec', { command: 'id', as: 'host' }, ctl)).body.error?.details?.reason).toBe(
+      'host_exec_not_allowed',
+    );
+    expect((await api('PATCH', '/nodes/pi', { settings: { 'runtime.allow_host_exec': true } })).status).toBe(200);
+    const ask = await api('POST', '/nodes/pi/exec', { command: 'id', as: 'host' }, ctl);
+    expect(ask.body.error?.code).toBe('confirmation_required');
+    expect(asked.map((a) => a.as ?? 'node')).toEqual(['node']);
+    const audit = mdb.repos.events.list({ types: ['node.exec'], limit: 5 });
+    expect(audit.map((e) => e.actor)).toEqual(['controller:global']);
+  });
+
   it('a node that refuses root (VIBEM_HOST_EXEC=off) answers 409 host_exec_refused; cancel stops a running command', async () => {
     let cancelled = false;
     await connectNode('pi', (input, _out, signal) => {

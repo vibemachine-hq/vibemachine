@@ -4,7 +4,7 @@
  * owner-only exceptions with the decision that keeps them so, and the owner confirmation of destructive calls
  * (409 `confirmation_required` → approval inbox item → the same call with `X-Vibem-Confirm`), audited in Activity.
  */
-import { mcpTools, routeList, type ActivityEvent, type InboxItem, type Project } from '@vibem/shared';
+import { dangerModeOpens, mcpTools, routeList, type ActivityEvent, type InboxItem, type Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -132,11 +132,13 @@ describe('controller settings coverage (task 147)', () => {
         'pruneNode',
         'pruneProject',
         'removeVolume',
+        // Danger mode only (task VM-461): a SQL write of the global controller.
+        'runDbSql',
         'updateNode',
       ].sort(),
     );
     for (const r of destructive) {
-      expect(r.scopes.some((s) => s === 'controller' || s === 'global_controller')).toBe(true);
+      expect(r.scopes.some((s) => s === 'controller' || s === 'global_controller') || dangerModeOpens(r)).toBe(true);
       const tool = mcpTools().find((t) => t.operationId === r.operationId)!;
       expect((tool.inputSchema.properties as Record<string, unknown>).confirm).toBeDefined();
       expect(tool.description.length).toBeLessThanOrEqual(160);

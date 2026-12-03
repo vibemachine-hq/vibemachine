@@ -14,6 +14,11 @@ export const ERROR_CODES = [
   'invalid_transition',
   /** `Idempotency-Key` reused with a different request (422, SPEC §17.2). */
   'idempotency_mismatch',
+  /**
+   * A replay of an `Idempotency-Key` whose first response carried a secret (409, task VM-325): such responses are not
+   * stored. The first request succeeded; create a new token (and revoke the extra one if the first answer shows up).
+   */
+  'idempotent_secret',
   'rate_limited',
   /** A run exceeded a runaway guard (429, SPEC §17.19); the run is stopped. */
   'guard_exceeded',

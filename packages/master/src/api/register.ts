@@ -1,10 +1,11 @@
-import { API_PREFIX, CONFIRM_HEADER, type RouteDef } from '@vibem/shared';
+import { API_PREFIX, CONFIRM_HEADER, sentToInbox, type RouteDef } from '@vibem/shared';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
 import type { Principal } from '../auth/routes.js';
 import type { Repositories } from '../db/index.js';
+import { isSecretMarker, SECRET_NOT_STORED } from '../db/repositories/idempotency.js';
 import { checkVersion, HttpError } from '../errors.js';
 import { annotate } from '../observability/context.js';
 import { actorOf } from './actor.js';
@@ -43,12 +44,13 @@ export interface RegisterDeps {
     Partial<Pick<Repositories, 'idempotency' | 'jobs' | 'artifacts'>>;
 }
 
+/** POST routes where `Idempotency-Key` is ignored. `uploadArtifact`: the body is a stream (not fingerprinted). */
+const NOT_IDEMPOTENT = new Set<string>(['uploadArtifact']);
 /**
- * POST routes where `Idempotency-Key` is ignored: the response carries a one-time secret that must never be stored
- * (a retried token create may mint a second token; revoke the extra one).
+ * A VibeMachine token in a response (task VM-325): the backstop for a route not marked `returnsSecret` — such a
+ * response is not stored either (`redact.ts` uses the same shape).
  */
-// `uploadArtifact`: the body is a stream (not fingerprinted, not replayable).
-const NOT_IDEMPOTENT = new Set<string>(['createToken', 'createNodeJoinToken', 'joinNode', 'uploadArtifact']);
+const OWN_TOKEN = /vbm_[A-Za-z0-9_-]{16,}/;
 /** Operations allowed on a trashed project (task 452). */
 const TRASH_OPS = new Set<string>(['restoreProject', 'purgeProject', 'deleteProject']);
 const IDEMPOTENCY_KEY = /^[\x21-\x7e]{1,255}$/;
@@ -301,6 +303,14 @@ function idempotencyContext(
     if (stored.fingerprint !== fingerprint) {
       throw new HttpError(422, 'idempotency_mismatch', 'Idempotency-Key was already used for a different request');
     }
+    if (isSecretMarker(stored.response)) {
+      throw new HttpError(
+        409,
+        'idempotent_secret',
+        'the request with this Idempotency-Key succeeded, but its answer carried a secret and is not stored; ' +
+          'create a new one (and revoke the extra one if the first answer arrives after all)',
+      );
+    }
     return { replay: { status: stored.status, response: stored.response }, store() {}, release() {} };
   }
   let running = inflight.get(repo);
@@ -311,9 +321,22 @@ function idempotencyContext(
   }
   running.add(slot);
   return {
-    store: (status, response) => repo.put(principal, key, { fingerprint, status, response }),
+    // A secret is never stored (task VM-325): only that the key was used. A token answer sent to the owner's inbox
+    // instead (VM-437) carries none and replays as usual.
+    store: (status, response) =>
+      repo.put(principal, key, {
+        fingerprint,
+        status,
+        response: carriesSecret(route, response) ? SECRET_NOT_STORED : response,
+      }),
     release: () => running.delete(slot),
   };
+}
+
+/** Whether a response must not be stored for replays: the route returns a secret, or it holds a token anyway. */
+export function carriesSecret(route: RouteDef, response: unknown): boolean {
+  if (route.returnsSecret && !(response && typeof response === 'object' && sentToInbox(response))) return true;
+  return OWN_TOKEN.test(JSON.stringify(response) ?? '');
 }
 
 /** Full URL path of a registry route (for logs and tests). */

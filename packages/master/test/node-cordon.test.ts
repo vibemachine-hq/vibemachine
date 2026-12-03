@@ -66,7 +66,8 @@ describe('POST /nodes/:id/cordon|uncordon (task VM-450)', () => {
     const ctl = tokens.create({ scope: 'controller:global' }).secret;
     const u = await post(`/nodes/${node.id}/uncordon`, ctl);
     expect(u.status).toBe(200);
-    expect(u.body).toMatchObject({ status: 'ready', cordon_reason: null });
+    // It never connected: uncordoned, it is offline rather than ready (VM-557).
+    expect(u.body).toMatchObject({ status: 'unreachable', cordon_reason: null });
     expect(
       db.repos.events
         .list({ types: ['node.status'], limit: 5 })

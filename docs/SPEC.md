@@ -665,6 +665,11 @@ cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_pl
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
+*Offline nodes (task VM-557):* cordoning an `unreachable` node keeps it `unreachable` with `cordon_reason: owner` (the
+cordon is held), so its "Node is offline" item stays open and no "recovered" is logged; when it is back (hello or
+heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;
+uncordoning a cordoned node whose heartbeat is stale (older than the sweep's limit, or none and not connected) makes it
+`unreachable`, not `ready`.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
 disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix
@@ -678,7 +683,9 @@ its data dir's contents (workspaces, accounts, caches, tools), its config and sp
 its `vibem-*` named volumes (a short-lived helper of the node image, Docker socket only, waits for the container to go
 and deletes them; other volumes stay). A native install stops and exits (its service unit stays to disable). An offline,
 older or built-in node is removed keeping its data, and the answer's `notes` say what stays (also a compose project and
-Docker images); the dialog shows them before it closes.
+Docker images); the dialog shows them before it closes. Removing a node resolves its open `health` and `node` inbox
+items (offline, tool failures, memory, provisioning and smoke reports; the provisioning report carries the node's id)
+with "Resolved: node removed"; its questions and approvals stay (task VM-326).
 
 #### 4.7.0 Node settings (task VM-134, owner 2026-11-29)
 Every resource, runtime, scheduling and maintenance knob of a node is one entry of the shared catalog
@@ -1809,6 +1816,30 @@ event's `data.placement`.
   network, SSH or firewall; bootloader, kernel or disks; publishing or sending anything off the machine); `df -h /`
   and the temperature after heavy work; never print secrets. Only the danger session gets the block — not a normal
   global session, not project controllers.
+  **Danger mode: node admin** (task VM-462): no separate shell — the global controller's way onto a node is node exec
+  (`vibem node exec <node> [--as host] -- <script>`, VM-347: as the node's user, or root on the machine where the
+  owner set the node's `runtime.allow_host_exec` — that opt-in stays the owner's in danger mode too — with the owner's
+  approval for each root call; audited `node.exec` with the node), plus the first-class ops that already exist: the
+  registry CA in Docker's `certs.d` (written by the node at every connect and before registry work, VM-292/451), node
+  images built natively and pushed (`vibem node image build`, VM-277), recreating `vibem-node` on the master's image
+  (`vibem node update`, also for a protocol-mismatch node through the update offer, VM-448/466), disk GC and prunes,
+  node logs (`vibem node logs`, VM-470). Tests: `packages/master/test/node-exec.test.ts` (danger mode case), the
+  cluster IT's node exec scenario.
+  **Danger mode: owner checks** (task VM-460): while the mode is on, an open owner check (`owner_task`) can be handed
+  to the global controller — **Take this check** on the item (owner; the danger session may take one itself through
+  its owner-equivalent grant), `POST /inbox/:id/take`, `vibem inbox take <id>`; refused with 409 when the mode is off,
+  400 for other item types, 409 for a closed item. The session gets a message with the item's steps, what the run
+  already verified and "How to get this build", the linked task, the asking run and its branches, and how to answer;
+  the thread notes "Taken by the global controller (danger mode)…" once it got it (a failure is noted as such). The
+  built-in skill `owner-checks` is its procedure: a scratch worktree of the run branch (`/var/tmp/vibem-checks/<KEY>`),
+  `pnpm install`/`build` with concurrency 2, the steps as written — host-only IT scripts, throwaway privileged
+  `vibem-test-machine-<n>` containers (memory-capped, provisioned through the real bootstrap line), provisioning
+  without an agent, a dev deploy with the companion's script only when the steps say so — then Done/Failed with
+  evidence (commands, key output lines, what was not checked and why), a bug task for each failure (root cause when it
+  can), "needs the owner: …" in the thread for steps only the owner can do (the item stays open), cleanup (worktrees,
+  `vibem-test-*` containers and volumes, tokens, probes, test nodes, dev back to main), the change log, and one
+  summary per batch in the chat. The master enforces the evidence: a controller's answer to an owner check needs a
+  text of at least 40 characters (400 otherwise) — for project controllers too.
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags
@@ -2198,6 +2229,8 @@ event's `data.placement`.
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
+  `owner-checks` (global controller, task VM-460) is how the danger session runs "Owner check needed" items and
+  answers them with evidence (§10 "Danger mode: owner checks").
 - **Custom skills**: global or per project, created/edited in UI or by controllers (Claude Code `SKILL.md` format with
   frontmatter + optional files), versioned; built-ins can be overridden per project (override shown as such).
 - **Renames** (task VM-104): a custom skill is renamed through its frontmatter name (UI editor, `vibem skill rename`)
@@ -2214,7 +2247,8 @@ event's `data.placement`.
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`; chat none. The global controller additionally gets `project-setup` and `node-and-accounts`
+  `troubleshoot-runs`; chat none. The global controller additionally gets `project-setup`, `node-and-accounts` and
+  `owner-checks`
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
@@ -2372,7 +2406,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `transcripts/` (config `backups.transcripts`, default on; the transcript search index is in the database),
   `registry/` (config `backups.registry`, default off: large, rebuildable), `doctor.json` and the in-process node's
   identity and settings (`node/*.json`, `accounts/`, `config/`, `skills/`, `mcp/`). Disposable parts stay out:
-  `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces, lock files and the backups themselves. A
+  `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces, lock files and the backups themselves; the
+  copied database leaves `idempotency_keys` empty (short-lived replay state, task VM-325; the database maintenance
+  copies too). A
   backup is written to `<name>.partial` and renamed when complete; afterwards all but the newest `backups.keep`
   (default 7) are deleted (and partial ones older than a day). A `backup` job takes it: `POST /backup` /
   `vibem backup`, and scheduled every `backups.interval_hours` (default 24, null = off) — checked hourly against the
@@ -2384,6 +2420,23 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
   `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
   configured directory.
+- **Database maintenance** (task VM-461, part of the danger mode epic VM-457): repairs of the master's database
+  through the running master instead of raw SQLite edits. `/admin/db/*` (API.md, next to `/backups`; `vibem admin
+  db …`): a copy now (`POST /admin/db/backup`: `VACUUM INTO <backups dir>/<db file>.bak-<UTC stamp>`, consistent next
+  to running writers; the newest 10 kept; `GET /admin/db/backups`); the integrity check (`integrity_check` +
+  `foreign_key_check`); the migrations of this build with their state — applied, pending, out of order (pending although
+  a newer one is applied, VM-455) — and applied rows no entry matches, and applying the pending ones; a node's stored
+  status with a reason (a stuck cordon, a node left `draining`); the secret scan (every text column of every table
+  against the redactor's patterns and the vault's values: table, column and row counts, never a value; credential
+  tables — `inbox_secrets`, `secrets`, `api_tokens`, `provision_tokens`, `sessions`, `owner` — marked expected); and
+  one SQL statement (`POST /admin/db/sql`, several statements refused): reads by default (rows redacted, 200 rows,
+  at most 1000), writes only with `read_only: false`, `dry_run: true` runs one in a transaction that is rolled back and
+  reports the rows it would change. Every repair (migrations, node status, a SQL write) takes a copy first and refuses
+  without one (an in-memory database); every action is audited as event `db.maintenance` (action, what, the copy;
+  statements redacted, never values). Who: the owner; the global controller only in danger mode (routes tagged
+  `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
+  (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
+  statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,
@@ -2448,7 +2501,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    but agents/controllers are instructed to send it for read-modify-write.
 2. **Idempotency.** All POST creates and actions accept `Idempotency-Key` (CLI/MCP send one automatically per
    invocation); the master stores key → response for 24 h per token; a replay returns the stored response, a key
-   reused with a different body → `422 idempotency_mismatch`.
+   reused with a different body → `422 idempotency_mismatch`. A response carrying a secret (a token, a join or
+   bootstrap line) is never stored: only the used key, and its replay → `409 idempotent_secret` (task VM-325).
 3. **Durable outbox.** Every state change writes its event row in the **same SQLite transaction** (`events` table =
    outbox, monotonically increasing `seq`). WebSocket fan-out, notifications, webhooks, automations (§17.11) and audit
    consume the outbox with persisted cursors, so nothing is lost on restart; replay from any `seq`.
@@ -2707,6 +2761,10 @@ state actions with their side effects — reopen/block/cancel/done when legal, o
 `If-Match` applies) and **undo by actor/time range** (e.g. "undo everything controller X
 changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
 for tasks).
+A revert of a config layer or of a project's `config_overrides` follows the rules of `PATCH /config` (VM-603): owner-only
+keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
+and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
+`POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
 
 ### 17.19 Runaway guards and rate limits
 Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max
@@ -3696,7 +3754,10 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   credential, a device login or `--state ok`); tool items — update available (`tool-update:<tool>@<version>@<node>`,
   low urgency), update failed (`tool-update-failed:…`), format drift (`tool-drift:…`), preinstall failed
   (`tool-preinstall:<tool>@<node>`) and install on first use failed (`tool-install:<tool>@<node>`), the last two
-  resolved by a preinstall pass that installs the tool; MCP check failures (`mcp:<name>@<node>`, resolved by a passing
+  resolved by a preinstall pass that installs the tool; a preinstall pass whose failures have a node-level cause — no
+  run image, no Docker, no disk, the node gone, or the same error for several tools — raises one item for the node
+  instead of one per tool (`tool-preinstall-node:<node>`, naming the cause and listing the tools; resolved by a pass
+  without such a failure, task VM-326); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
   check); Nix package install failures (`package:<attr>@<node>@<project id|shared>`, resolved when a sync installs or
   removes it); automation and schedule failures (`failure:<actor>`, still counting repeats, resolved by the next
   success); failed deployments (`deploy:<environment id>`, resolved by the next good deployment there). Items that

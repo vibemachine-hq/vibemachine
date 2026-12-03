@@ -95,6 +95,8 @@ export const ALLOW_ALL_NEVER_TAGS: ReadonlySet<string> = new Set([
   // The owner's devices and notification channels (approvals are answerable from them, decision 66).
   'push',
   'preferences',
+  // Database maintenance (task VM-461): the owner's, and the global controller's in danger mode only.
+  'database',
 ]);
 
 /** Single operations never opened by `allow_all` (tags of their own are opened otherwise). */
