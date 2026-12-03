@@ -43,6 +43,38 @@ export function memoryBytes(read = readFileSync, total = totalmem()) {
 }
 
 /**
+ * CPUs this process may use: the cgroup quota when below the host's, else `os.availableParallelism()`.
+ * @param {{ cpus?: number | undefined, available?: number }} [probe] (tests)
+ * @returns {{ cpus: number, source: string }}
+ */
+export function testCpus(probe = {}) {
+  const available = probe.available ?? availableParallelism();
+  const quota = 'cpus' in probe ? probe.cpus : cgroupCpus();
+  const cpus = Math.max(1, Math.min(available, quota ?? available));
+  return { cpus, source: quota !== undefined && quota < available ? 'CPU quota' : 'CPUs' };
+}
+
+/**
+ * Busy processes per e2e worker: its Playwright worker, its seeded master and its Chromium (browser + renderer).
+ * Measured on an 8-CPU node (VM-560): tests taking 5–11 s alone took > 30 s with 8 workers, i.e. ~3x slower.
+ */
+export const E2E_PROCS_PER_WORKER = 3;
+/** Never stretch timeouts more than this: a hang still fails in reasonable time. */
+export const E2E_MAX_LOAD = 4;
+
+/**
+ * How much slower an e2e test runs with `workers` parallel workers on `cpus` CPUs than alone (task VM-560):
+ * `workers × E2E_PROCS_PER_WORKER / cpus`, at least 1 (fewer busy processes than CPUs), at most E2E_MAX_LOAD,
+ * rounded to a tenth. The e2e config multiplies the test and expect timeouts with it.
+ * @param {number} workers
+ * @param {number} cpus
+ */
+export function e2eLoad(workers, cpus) {
+  const raw = (Math.max(1, workers) * E2E_PROCS_PER_WORKER) / Math.max(1, cpus);
+  return Math.round(Math.min(E2E_MAX_LOAD, Math.max(1, raw)) * 10) / 10;
+}
+
+/**
  * @param {Record<string, string | undefined>} env
  * @param {{ cpus?: number | undefined, available?: number, memory?: number }} [probe] (tests)
  * @returns {{ workers: number, source: string }}
@@ -54,10 +86,7 @@ export function testWorkers(env = process.env, probe = {}) {
     if (!Number.isInteger(n) || n < 1) throw new Error(`VIBEM_TEST_WORKERS must be a positive integer, got "${raw}"`);
     return { workers: n, source: 'VIBEM_TEST_WORKERS' };
   }
-  const available = probe.available ?? availableParallelism();
-  const quota = 'cpus' in probe ? probe.cpus : cgroupCpus();
-  const cpus = Math.max(1, Math.min(available, quota ?? available));
-  const source = quota !== undefined && quota < available ? 'CPU quota' : 'CPUs';
+  const { cpus, source } = testCpus(probe);
   const memory = probe.memory ?? memoryBytes();
   if (memory < SMALL_HOST_BYTES && cpus > SMALL_HOST_WORKERS) {
     return { workers: SMALL_HOST_WORKERS, source: `${source} ${cpus}, small host (< 10 GiB): ${SMALL_HOST_WORKERS}` };
