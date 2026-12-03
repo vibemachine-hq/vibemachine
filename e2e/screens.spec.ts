@@ -9750,7 +9750,7 @@ test('board: compact Lanes panel — 5 lanes fit in a strip, details on click, c
     }
     // The paused lane names its merge task as a link.
     const laneB = items.filter({ hasText: 'paused' }).first();
-    await expect(laneB.getByRole('link', { name: 'SM-12' })).toHaveAttribute('href', /board\?task=SM-12$/);
+    await expect(laneB.getByRole('link', { name: /^SM-\d+$/ })).toHaveAttribute('href', /board\?task=SM-\d+$/);
     await check(page, w, info, `vm481-lanes-strip-${theme}`);
     // Details of one lane on click: owned paths, why, its tasks link, Close lane…; a second click hides them.
     await items.filter({ hasText: 'Registry' }).getByRole('button').click();
@@ -9790,6 +9790,41 @@ test('board: compact Lanes panel — 5 lanes fit in a strip, details on click, c
   await check(page, w, info, 'vm481-lanes-view-one-lane');
   await page.getByRole('link', { name: 'Show all lanes' }).click();
   await expect(board.getByText('Docs: supported players matrix')).toBeVisible();
+});
+
+test('board: a lane paused on a merge task whose run was lost shows as stuck in the strip, details and Lanes view (VM-632)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  // The API: seeded lane B waits for a merge task in review whose merge run was lost.
+  const lane = await api<{ paused: { reason: string } | null; stuck?: string }>(page, '/projects/sync-music/lanes/B');
+  const key = /SM-\d+/.exec(lane.paused?.reason ?? '')?.[0];
+  expect(key, JSON.stringify(lane)).toBeTruthy();
+  expect(lane.stuck).toBe(`its run was lost (${key} in review)`);
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+  await page.reload();
+  await settle(page);
+  const panel = page.getByRole('region', { name: 'Lanes' });
+  if (phone) {
+    // Collapsed on phones: lane B's dot says paused, stuck.
+    await expect(panel.getByTestId('lanes-collapsed').getByLabel('paused, stuck')).toHaveCount(1);
+    await panel.getByRole('button', { name: 'Lanes', exact: true }).click();
+  }
+  const item = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem').filter({ hasText: 'paused' });
+  await expect(item).toContainText('paused (stuck): merge conflict:');
+  await expect(item.getByRole('link', { name: key! })).toHaveAttribute('href', new RegExp(`board\\?task=${key}$`));
+  await check(page, w, info, 'vm632-lane-stuck-strip');
+  await item.getByRole('button').first().click();
+  const details = panel.getByRole('article', { name: 'Lane B details' });
+  await expect(details.getByTestId('lane-stuck')).toHaveText(`(stuck: its run was lost (${key} in review))`);
+  await check(page, w, info, 'vm632-lane-stuck-details');
+  // The Lanes view: lane B's row header says paused · stuck.
+  await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+  await settle(page);
+  await expect(page.getByRole('table', { name: 'Lanes board' }).getByText('paused · stuck')).toBeVisible();
+  await check(page, w, info, 'vm632-lanes-view-stuck');
 });
 
 test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({
