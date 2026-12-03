@@ -9090,12 +9090,16 @@ test('screen accounts: accounts per role — per-mode lists in Settings, role ch
     await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
     await check(page, w, info, 'settings-limits-accounts-per-role');
     // A close-up of the per-mode lists for the review.
-    const box = await page.getByText('Accounts (design runs)').filter({ visible: true }).first().boundingBox();
+    // Within the viewport: check() no longer leaves the page grown to full height (VM-581).
+    const lists = page.getByText('Accounts (design runs)').filter({ visible: true }).first();
+    await lists.scrollIntoViewIfNeeded();
+    const box = await lists.boundingBox();
+    const view = page.viewportSize()!;
     if (box) {
+      const y = Math.max(0, Math.min(box.y - 300, view.height - 200));
       await page.screenshot({
         path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png'),
-        clip: { x: 0, y: Math.max(0, box.y - 300), width: page.viewportSize()!.width, height: 900 },
-        fullPage: true,
+        clip: { x: 0, y, width: view.width, height: Math.min(900, view.height - y) },
       });
     }
   } finally {
