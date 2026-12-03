@@ -1,0 +1,123 @@
+[
+  {
+    "id": "lead-inbox-cap",
+    "kind": "bug",
+    "existing": null,
+    "screen": "Inbox `/inbox` (Open, Answered, Archive views) and the Dashboard 'Needs you' card",
+    "path": "/inbox",
+    "variants": ["light-d", "dark-d", "light-p", "dark-p"],
+    "title": "Inbox lists at most 200 items per status with no paging: '200 open' while 271 are open, older items unreachable",
+    "wrong": "Bulk-seeded master with 271 open inbox items (API, paged through next_cursor): the Inbox header says '200 open · 51 urgent · 29 blocking', the list ends after 200 rows with no Load more, and items 201+ (the oldest, incl. urgent ones) cannot be reached from the Inbox at all. The shell counter shows '99+' (fine), but the Dashboard says 'Needs you 200 · 51 urgent' (69 urgent are open) and its 'most pressing first' card sorts only the newest 200, so an old urgent item never shows there.",
+    "expected": "The Inbox shows every open item (Load more / infinite scroll following next_cursor, like Runs and Memory) and the counts are the real totals (a count endpoint or the paged total), DESIGN.md §3 (Inbox: one place for everything that needs the owner).",
+    "cause": "packages/web/src/pages/InboxPage.tsx:300-313 (`fetchList`: one page of `limit: 200` per status, next_cursor ignored; the header count is the list length); packages/web/src/shell/Shell.tsx:57-63 (open-count = length of one 200 page); packages/web/src/pages/DashboardPage.tsx:86,132 (lists-reviewer finding)",
+    "priority": 2,
+    "acc": [
+      "with more than 200 open items the Inbox reaches every item (paging) and its header count equals the API total",
+      "the Dashboard 'Needs you' count and urgent count are the real totals and its card picks the most pressing items over all open items",
+      "a unit test covers a list longer than one page"
+    ],
+    "screenshots": ["/tmp/audit/ev/inbox-200-open.png", "/tmp/audit/lists/dash-runs0.png", "/tmp/audit/ev/inbox-nav-99plus.png"]
+  },
+  {
+    "id": "lead-live-reorder",
+    "kind": "bug",
+    "existing": null,
+    "screen": "Inbox `/inbox`, project Runs `/projects/shop/runs`, Activity `/activity` while new items arrive over WS",
+    "path": "/inbox",
+    "variants": ["light-d", "dark-d", "light-p", "dark-p"],
+    "title": "Live updates push the list down under the pointer with no fade-in (Inbox, Runs, Activity)",
+    "wrong": "With the pointer on the 5th Inbox row, three items created through the API appear at the top within a second: every row moves down by three, the row under the pointer is now a different item (a click meant for 'Container runtime (audit-live): failing' would open another item), and nothing animates (document.getAnimations() is empty 250 ms after the event at 1280 px). Same on the project Runs table when a run starts (the running row moves down) and on Activity when an event arrives.",
+    "expected": "DESIGN.md §3 line 69: 'Live data via WS /events; new items fade in, never reorder under the cursor' — e.g. hold new rows in a '3 new' pill / insert them above the fold only when the list is scrolled to the top and the pointer is not over it, and fade them in.",
+    "cause": "packages/web/src/pages/InboxPage.tsx:313 (whole list re-sorted on every invalidation), project Runs and Activity lists re-render the refetched page as is; no fade-in keyframes exist in packages/web/src/styles.css (only vm-scroll-fade and vm-flash)",
+    "priority": 3,
+    "acc": [
+      "a new Inbox / Runs / Activity item arriving while the pointer is over the list does not move the row under the pointer (held behind an 'n new' control or inserted out of the pointer's way)",
+      "new rows fade in (respecting prefers-reduced-motion)",
+      "a test covers the hold-while-hovered behaviour"
+    ],
+    "screenshots": ["/tmp/audit/ev/inbox-live-before-after.png", "/tmp/audit/ev/runs-live-before-after.png"]
+  },
+  {
+    "id": "lead-files-download",
+    "kind": "bug",
+    "existing": null,
+    "screen": "Workbench › Files viewer `/projects/shop/workbench/files?repo=storefront&path=assets/big-video.bin` (too large) and `…path=assets/fonts/inter.woff2` (binary)",
+    "path": "/projects/shop/workbench/files",
+    "variants": ["light-d", "dark-d", "light-p", "dark-p"],
+    "title": "Workbench Files: too-large and binary files say 'download it' but these are exactly the files without a Download button",
+    "wrong": "A 2.9 MB file reads 'Too large to show here. 2.9 MB is more than the 2.0 MB the viewer shows: download it instead'; a 2 KB font reads 'Binary file — no preview. binary file (2.0 KB): download it to open'. The header has only 'Path' (copy) — no Download button. Text, image and Markdown files, which display fine, do have one.",
+    "expected": "DESIGN.md §4 CodeViewer header includes Download; a file the viewer cannot show must be downloadable (a raw download endpoint streamed from the node, or the bytes for binaries under the limit), or the hint must not promise it.",
+    "cause": "packages/web/src/pages/workbench/FileViewer.tsx:134 (`download={kind === 'too_large' || kind === 'binary' ? null : file}`) — the Download button builds a Blob from `file.content`, which the node omits for these kinds (packages/node/src/files.ts:297,314 write the 'download it' hints)",
+    "priority": 3,
+    "acc": [
+      "too-large and binary files offer a working Download in the viewer header (or a link to a raw download of the file from the node)",
+      "the hint text matches what the UI offers"
+    ],
+    "screenshots": ["/tmp/audit/ev/files-too-large-1280.png", "/tmp/audit/ev/files-binary-390-dark.png"]
+  },
+  {
+    "id": "lead-files-diff-images",
+    "kind": "bug",
+    "existing": null,
+    "screen": "Workbench › Files › Diff vs main `/projects/shop/workbench/files?repo=storefront&ref=vibem/run-…&diff=1`",
+    "path": "/projects/shop/workbench/files",
+    "variants": ["light-d", "dark-d", "light-p", "dark-p"],
+    "title": "Workbench Files diff: changed images say 'No line changes recorded', an added PNG is labelled M, no image compare",
+    "wrong": "A run branch that changes docs/screenshots/cart-desktop.png and adds cart-new.png: the chip row says 'A cart-new.png' but its diff block says 'M docs/screenshots/cart-new.png +0 -0'; both image blocks read 'No line changes recorded.' — no before/after image, no link to compare. The same happens for any binary file.",
+    "expected": "DESIGN.md §5 Workbench · Files (lines 313-315): below the viewer 'ImageCompare of two screenshots side by side (before/after)'; a binary change says 'Binary file changed' with its status (A/M/D) and, for images, opens ImageCompare of base vs head.",
+    "cause": "packages/web/src/transcript/diff.ts:171-205 (`parseUnified` sets A/D only from '--- /dev/null' / '+++ /dev/null'; git's 'new file mode' + 'Binary files … differ' records have neither, so status stays M and there are no lines); packages/web/src/transcript/Transcript.tsx:1204-1205 ('No line changes recorded.'); the node already sends the right status in `files[]` (packages/node/src/files.ts:385)",
+    "priority": 3,
+    "acc": [
+      "added/deleted binary files show A/D in their diff block (status from the API's files[] or from 'new file mode'/'deleted file mode')",
+      "a changed or added image in Diff vs main shows the before/after images (ImageCompare) instead of 'No line changes recorded'",
+      "other binaries say 'Binary file changed'; unit test for parseUnified with a binary record"
+    ],
+    "screenshots": ["/tmp/audit/ev/files-diff-images-1280.png"]
+  },
+  {
+    "id": "lead-files-default-repo",
+    "kind": "bug",
+    "existing": null,
+    "screen": "Workbench › Files `/projects/shop/workbench/files` (no ?repo=) in a project whose only repo has the role code",
+    "path": "/projects/shop/workbench/files",
+    "variants": ["light-d", "dark-d", "light-p", "dark-p"],
+    "title": "Workbench Files opened from the tab says 'The project has no repos' although the repo select shows its code repo",
+    "wrong": "Project shop with one repo `storefront` (role code, header '1 repo'): the Files sub-tab shows the select 'storefront (code)' and next to it the red error 'The project has no repos.' plus 'Files come from a node's copy…'; GET /files/tree without repo answers 404. Picking the same repo again in the select (which adds ?repo=storefront) shows the tree.",
+    "expected": "The pane shows the repo the select shows: web and master pick the same default repo.",
+    "cause": "packages/web/src/pages/workbench/FilesPane.tsx:60-65 (shown repo falls back to the first repo of any role, but the query sends `repo: state.repo` = null) vs packages/master/src/api/files.ts:96-99 (without repo the master only takes the role `workspace` repo, else 404 'the project has no repos')",
+    "priority": 2,
+    "acc": [
+      "a project without a workspace repo opens Workbench › Files on its first repo with no error",
+      "the request names the repo the select shows (or the master falls back the same way); unit test"
+    ],
+    "screenshots": ["/tmp/audit/ev/files-no-repos-1280.png", "/tmp/audit/ev/files-no-repos-390-dark.png"]
+  },
+  {
+    "id": "lead-files-path",
+    "kind": "cosmetic",
+    "existing": "VM-425",
+    "screen": "Workbench › Files viewer header",
+    "path": "/projects/shop/workbench/files",
+    "variants": ["light-d", "dark-d", "light-p", "dark-p"],
+    "title": "Files viewer header truncates long paths at the end, hiding the file name",
+    "wrong": "A 20-level path shows as 'src/a/very/deeply/nested/directory/structure/that/go…' at 1280 px and 'src/a/very/deeply/nested/direc…' at 390 px: the file name, the part that identifies the file, is never visible (only in the native title).",
+    "expected": "Keep the file name visible: truncate the directories in the middle or at the start (direction: rtl trick / split dir + name), as the tree shows the name.",
+    "cause": "packages/web/src/pages/workbench/FileViewer.tsx:183 (`truncate` on the whole path)",
+    "priority": 3,
+    "screenshots": ["/tmp/audit/ev/files-path-truncated-1280.png", "/tmp/audit/ev/files-path-truncated-390-dark.png"]
+  },
+  {
+    "id": "lead-push",
+    "kind": "cosmetic",
+    "existing": "VM-430",
+    "screen": "Settings › Notifications › Web push",
+    "path": "/settings/notifications",
+    "variants": ["light-d", "dark-p"],
+    "title": "Web push card: denied permission still offers the primary 'Enable on this device'; a failed subscribe shows the raw browser error",
+    "wrong": "With the site's notification permission 'denied' the card still shows the orange primary 'Enable on this device'; only a click reveals 'Notifications are blocked for this site — allow them in the browser's site settings.' With permission granted but no push service (headless Chromium) the click ends in the raw DOMException text 'Registration failed - permission denied.' under the still-primary button.",
+    "expected": "Denied: no primary action; show the 'blocked — allow them in the site settings' line up front. Subscribe errors: a sentence that says what failed (the browser's push service refused the subscription) and what to try.",
+    "cause": "packages/web/src/pages/settings/NotificationsSettings.tsx:89-92 (permission only checked on click), :160-164 (button shown whenever pushSupport() is ok), :170 (errorMessage of the raw exception)",
+    "priority": 3,
+    "screenshots": ["/tmp/audit/ev/push-states-1280.png"]
+  }
+]
