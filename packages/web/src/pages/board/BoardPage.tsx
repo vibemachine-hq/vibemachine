@@ -33,6 +33,7 @@ import {
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -663,6 +664,14 @@ function Kanban({
   const refocus = useRef<{ id: string; until: number } | null>(null);
   const board = useRef<HTMLDivElement>(null);
   const fill = useFillHeight<HTMLDivElement>();
+  // Columns wrap to a second row only when they do not fit side by side (VM-396): one row keeps the full height and
+  // each column its own scroll (task VM-73).
+  const width = useWidth(board);
+  const expanded = views.filter((v) => !prefs.collapsed.includes(v.column.id)).length;
+  const wrap =
+    !isPhone &&
+    width > 0 &&
+    expanded * COLUMN_MIN + (views.length - expanded) * COLLAPSED_W + (views.length - 1) * GAP > width;
   useEffect(() => {
     const r = refocus.current;
     if (!r) return;
@@ -690,8 +699,9 @@ function Kanban({
   return (
     <div
       ref={fill.ref}
-      // The board fills the rest of the page (task VM-73): the page does not scroll, each column does.
-      style={{ height: fill.height ?? 'calc(100dvh - 14rem)' }}
+      // The board fills the rest of the page (task VM-73): the page does not scroll, each column does. Wrapped into
+      // rows (VM-396) it grows instead, so the page scrolls down to the second row.
+      style={wrap ? undefined : { height: fill.height ?? 'calc(100dvh - 14rem)' }}
       className="flex min-h-60 flex-col gap-2"
     >
       <div
@@ -724,7 +734,10 @@ function Kanban({
       <div
         ref={board}
         aria-label="Task board"
-        className="flex min-h-0 flex-1 items-stretch gap-3 overflow-x-auto overscroll-x-contain"
+        // Desktop: columns share the width and wrap to a second row instead of scrolling sideways (DESIGN §5 Board
+        // "Fit the screen", VM-396); wrapped rows keep a usable height and the board then scrolls down.
+        data-wrapped={wrap ? '' : undefined}
+        className={`flex min-h-0 flex-1 items-stretch gap-3 overscroll-x-contain max-md:overflow-x-auto ${wrap ? 'flex-wrap' : ''}`}
       >
         {views.map((v) => (
           <Column
@@ -778,6 +791,25 @@ function Kanban({
       ) : null}
     </div>
   );
+}
+
+/** Column geometry of the desktop board (px): `md:min-w-[200px]`, the collapsed `w-11`, `gap-3`. */
+const COLUMN_MIN = 200;
+const COLLAPSED_W = 44;
+const GAP = 12;
+
+/** The element's content width, kept current (0 before it is measured). */
+function useWidth(ref: RefObject<HTMLElement | null>): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setWidth(el.clientWidth));
+    ro.observe(el);
+    setWidth(el.clientWidth);
+    return () => ro.disconnect();
+  }, [ref]);
+  return width;
 }
 
 const ARROW_DIR: Record<string, 'left' | 'right' | 'up' | 'down'> = {
@@ -847,7 +879,7 @@ function Column({
     <section
       aria-label={`${column.label} (${count})`}
       data-column={column.id}
-      className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 md:min-w-[200px] md:flex-[1_1_200px] ${
+      className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 md:min-w-[200px] [[data-wrapped]>&]:h-[min(560px,70vh)] md:flex-[1_1_200px] ${
         phoneHidden ? 'max-md:hidden' : ''
       } ${over ? 'border-ac' : 'border-bd'}`}
     >

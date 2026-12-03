@@ -1914,6 +1914,51 @@ test('lanes view keeps blocked, waiting, verified and backlog tasks in their lan
   }
 });
 
+test('board columns wrap instead of scrolling sideways: Cancelled and the Classic set (VM-396)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const board = page.getByLabel('Task board');
+  for (const theme of ['light', 'dark'] as const) {
+    for (const [name, setup, path] of [
+      ['cancelled', null, '/projects/shop/board?cancelled=1'],
+      ['classic', JSON.stringify({ columns: 'classic' }), '/projects/shop/board'],
+    ] as const) {
+      await page.goto(`${base()}/`);
+      await page.evaluate(
+        ([t, prefs]) => {
+          localStorage.setItem('vm-theme', t);
+          if (prefs) localStorage.setItem('vm-board', prefs);
+          else localStorage.removeItem('vm-board');
+        },
+        [theme, setup] as const,
+      );
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      if (!phone) {
+        const sideways = await board.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        expect(sideways, `${name}: board scrolls sideways`).toBe(false);
+        const box = (await board.boundingBox())!;
+        const columns = board.locator('section[data-column]');
+        expect(await columns.count()).toBeGreaterThanOrEqual(name === 'classic' ? 7 : 5);
+        for (const col of await columns.all()) {
+          const toggle = col.getByRole('button', { name: /^(Collapse|Expand) / });
+          await expect(toggle).toBeVisible();
+          const b = (await toggle.boundingBox())!;
+          expect(b.x + b.width, `${name}: collapse button inside the board`).toBeLessThanOrEqual(box.x + box.width + 1);
+          const head = (await col.boundingBox())!;
+          expect(head.x + head.width).toBeLessThanOrEqual(box.x + box.width + 1);
+        }
+      } else {
+        await expect(page.getByRole('tablist', { name: 'Board columns' })).toBeVisible();
+      }
+      await check(page, w, info, `board396-${name}-${theme}`);
+    }
+  }
+  await page.evaluate(() => localStorage.removeItem('vm-board'));
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;
