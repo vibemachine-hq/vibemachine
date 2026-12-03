@@ -200,3 +200,62 @@ describe('NodeAgent update offer (task VM-448)', () => {
     agent.stop();
   });
 });
+
+describe('transcript send window (task VM-592)', () => {
+  it('a master that does not acknowledge gets at most the window; spool memory stays bounded; acks send the rest', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { TranscriptSpool } = await import('./spool.js');
+    const { RUN_EVENT_WINDOW_BYTES } = await import('./agent.js');
+    const dir = await mkdtemp(join(tmpdir(), 'vibem-window-'));
+    try {
+      const spool = new TranscriptSpool(dir, undefined, { memoryBytes: 2 * 1024 * 1024 });
+      const sent: { type: string; run_id?: string; entries?: { seq: number }[] }[] = [];
+      let bytes = 0;
+      const socket = new FakeSocket();
+      socket.send = ((data: string) => {
+        bytes += data.length;
+        sent.push(JSON.parse(data));
+      }) as unknown as FakeSocket['send'];
+      const agent = new NodeAgent({
+        master: 'http://127.0.0.1:3117',
+        token: 'vbm_x',
+        hello: () => ({}) as never,
+        heartbeat: () => ({}) as never,
+        connect: () => socket,
+        spool,
+      });
+      agent.start();
+      socket.readyState = 1;
+      socket.onopen?.({});
+      const deliver = (msg: object) => socket.onmessage?.({ data: JSON.stringify(msg) });
+      deliver({
+        type: 'welcome',
+        node_id: '01JQ0000000000000000000001',
+        name: 'pi',
+        proto: 40,
+        heartbeat_interval_ms: 60_000,
+        at: new Date().toISOString(),
+      });
+      const RUN = '01JQ0000000000000000000R01';
+      // 20 MB of output (200 lines of 100 KB), never acknowledged.
+      for (let i = 1; i <= 200; i++) await agent.runEvent(RUN, `{"n":${i},"out":"${'o'.repeat(100_000)}"}`, []);
+      await new Promise((r) => setTimeout(r, 50));
+      const events = () => sent.filter((m) => m.type === 'run.event');
+      const seqs = () => events().flatMap((m) => m.entries!.map((e) => e.seq));
+      expect(bytes).toBeLessThanOrEqual(RUN_EVENT_WINDOW_BYTES + 1024 * 1024);
+      expect(seqs().at(-1)).toBeLessThan(60);
+      expect(spool.memoryBytes).toBeLessThanOrEqual(2 * 1024 * 1024);
+      // Each ack sends the next part, in order, until everything went out.
+      for (let i = 0; i < 100 && seqs().at(-1) !== 200; i++) {
+        deliver({ type: 'run.ack', run_id: RUN, seq: seqs().at(-1) });
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      expect(seqs()).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
+      agent.stop();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -2459,3 +2459,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   path. Without systemd the restart and rollback cannot be checked, so self-update refuses unless `--no-restart`.
   The plain-container test drives units through a test-only `systemctl` stand-in because the run's Docker cannot boot
   systemd; real systemd is checked on a systemd machine.
+
+- **2026-12-03 — Node agent: 512 MB default, heap from the container limit, bounded transcript spool (task VM-592).**
+  The steamdeck node agent died of a V8 heap OOM ("Reached heap limit", ~245 MB live of ~259 MB) after ~11 h; Node 22
+  picks a 259 MB heap for any cgroup limit ≤ 512 MB, so in the 256 MB container the heap was effectively bounded by
+  swap. Measured in the run: 10–12 dev runs with multi-MB transcripts (Claude and Codex mock CLIs) leave the node's
+  heap flat, and heartbeat/inventory/disk collection shows no growth, so nothing grows on its own; the only unbounded
+  holders were buffers that depend on the master acknowledging transcripts (the spool kept every unacknowledged entry
+  in memory, cut lines pinned their multi-MB originals, event payloads were uncut, a reconnect queued the whole backlog)
+  and Docker attach output without backpressure. Fixed: spool memory budget (16 MB) with read-back from the file, send
+  window (4 MB/run), event strings cut at 32 KB, attach backpressure while read; `--max-old-space-size` derived from the
+  cgroup limit; heap in the heartbeat and its problem/health item. Owner request (via controller): the default node
+  limit is 512 MB everywhere (compose, the provisioned `docker run`, docs; join commands use the compose file). This
+  supersedes VM-551's "256 MB stays". Existing nodes keep their limit until their container is recreated.
+

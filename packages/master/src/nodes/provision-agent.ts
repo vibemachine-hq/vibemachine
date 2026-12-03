@@ -261,7 +261,7 @@ export function nodeServiceScript(input: {
     'VU=$(id -u vibem); VG=$(id -g vibem)',
     `docker volume create ${NODE_VOLUME} >/dev/null`,
     `docker run --rm --memory 64m --user 0 --entrypoint chown -v ${NODE_VOLUME}:/data:nocopy ${q(input.image)} -R "$VU:$VG" /data`,
-    'docker run -d --name vibem-node --restart unless-stopped --memory 256m --cpus 1 --stop-timeout 40 \\',
+    'docker run -d --name vibem-node --restart unless-stopped --memory 512m --cpus 1 --stop-timeout 40 \\',
     '  --user "$VU:$VG" --group-add "$(stat -c %g /var/run/docker.sock)" \\',
     `  -e VIBEM_ROLE=node -e VIBEM_MASTER_URL="$VIBEM_MASTER" -e VIBEM_NODE_NAME=${q(input.name)} \\`,
     '  -e VIBEM_JOIN_TOKEN="$VIBEM_JOIN" \\',

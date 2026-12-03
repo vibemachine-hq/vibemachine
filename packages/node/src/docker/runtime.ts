@@ -44,6 +44,8 @@ function detectSelfContainer(): string | null {
 
 /** Internal network of a run with restricted egress (SPEC §17.26). */
 export const runNetworkName = (runId: string) => `vibem-net-${runId.toLowerCase()}`;
+/** Session output buffered between the container's stream and its reader before the stream pauses (task VM-592). */
+const OUTPUT_HIGH_WATER = 1024 * 1024;
 /** Where the egress proxy script is placed in the sidecar. */
 const EGRESS_SCRIPT_PATH = '/opt/vibem-egress/proxy.mjs';
 /** Label marking the egress sidecar of a run. */
@@ -578,13 +580,18 @@ export class DockerRuntime implements Runtime {
       const secrets = hasSecrets(spec);
       const withStdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
       const stream = await this.engine.attach(id, withStdin);
-      const lines = new PassThrough();
+      const lines = new PassThrough({ highWaterMark: OUTPUT_HIGH_WATER });
       // The run image's entrypoint reports OOM kills itself (task 368); keep a short stderr tail to spot its marker.
       let stderrTail = '';
+      // Backpressure (task VM-592): output nobody has read yet piled up in the agent's memory. While a reader consumes
+      // it (handle.output()), the container's stream pauses when the buffer is full; unread output keeps flowing.
       const decoder = new FrameDecoder((s, payload) => {
         if (s === 'stderr') stderrTail = (stderrTail + payload.toString('latin1')).slice(-512);
-        lines.write(payload);
+        if (!lines.write(payload) && lines.listenerCount('data') + lines.listenerCount('readable') > 0) {
+          stream.pause();
+        }
       });
+      lines.on('drain', () => stream.resume());
       const oomReported = () => stderrTail.includes(OOM_MARKER);
       stream.on('data', (c: Buffer) => decoder.push(c));
       stream.on('end', () => lines.end());

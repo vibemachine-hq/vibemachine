@@ -257,7 +257,7 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   node, `/data/spool` in a node container) before it is sent as `run.event {run_id, entries[≤200]}`; the master stores only the next expected seqs
   (duplicates skipped, a gap stops the batch), redacts them, appends them to `<data>/transcripts/<run>.jsonl`
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
-  replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. A node that misses heartbeats for 60 s → `unreachable`; its runs →
+  replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. Bounded (task VM-592): at most 16 MB of unacknowledged entries stay in the node's memory over all runs, older ones are read back from the spool file by byte offset; event strings are cut at 32 KB; the node sends at most 4 MB per run not yet acknowledged (messages ≤ 1 MB) and each `run.ack` sends the next, so a slow or stuck master costs disk, not the agent's heap. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
   Implemented (task VM-4): the node sweep (every 10 s) hands nodes whose last heartbeat is older than
   `NODE_LOST_AFTER_MS` (10 min; the master env `VIBEM_NODE_LOST_AFTER_S` changes it, at least 30 s — task VM-267,
@@ -310,8 +310,12 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   RSS and its cgroup (cgroup v2: `memory.current` without inactive file cache, `memory.peak`, `memory.max`; null where
   unknown or unlimited). At ≥ 80 % of the limit the node shows the problem `agent_memory_high` (warning) and the owner
   gets one `health` item per episode (key `node-agent-memory:<node>`), resolved below 70 %. The node page's System card
-  shows the line "Node agent". The 256 MB default stays (measured: ~50 MB in use under replayed runs, git preparing a
-  127 MB workspace ~20 MB more; INSTALL-NODE.md).
+  shows the line "Node agent". **Heap (VM-592):** `agent_memory` also carries `heap_used_mb`/`heap_limit_mb` (V8);
+  the problem and health item fire on the worse of container and heap share. The image's entrypoint derives
+  `--max-old-space-size` from the cgroup limit (limit minus max(¼, 96 MB), at least 64 MB; `VIBEM_HEAP_MB` overrides,
+  a value in `NODE_OPTIONS` wins, no limit keeps Node's default) — Node 22 alone never goes below ~259 MB of heap. The
+  node container's default limit is 512 MB (`VIBEM_NODE_MEM_LIMIT`, the provisioned `docker run`; was 256 MB);
+  existing node containers keep theirs until recreated.
 - **System facts** (task VM-133): heartbeat `system` (`NodeSystemInfo`), collected in the background at most once a
   minute: host name, OS (`PRETTY_NAME`), kernel, arch, uptime, CPU model and cores, swap, real mounts with free space
   (ext4/xfs/btrfs/zfs/vfat/…, one per device), Docker (`/info`: version, storage driver, root dir, cgroup version and
