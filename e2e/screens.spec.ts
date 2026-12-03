@@ -1632,6 +1632,39 @@ test('screen controller history: earlier sessions load above with why-it-ended d
   expect(w.problems, 'controller-history: errors').toEqual([]);
 });
 
+test('screen global controller history: earlier sessions without a current one (VM-613)', async ({ page }, info) => {
+  const w = watch(page);
+  // The seeded global session was lost with its node: GET /controller answers 404 (no current session) and the runs
+  // of the internal project list it as ended.
+  const global = await api<Item & { project_id: string }>(page, '/controller');
+  await page.route('**/api/v1/controller', (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({
+          status: 404,
+          json: { error: { code: 'not_found', message: 'the global controller has no session' } },
+        })
+      : r.fallback(),
+  );
+  await page.route(`**/api/v1/runs?project=${global.project_id}&mode=controller**`, (r) =>
+    r.fulfill({
+      json: {
+        items: [{ ...global, status: 'lost', reason: 'node went away', ended_at: new Date().toISOString() }],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  await expect(page.getByText('Your next message starts a new session.').first()).toBeVisible();
+  await expect(page.getByText('Your first message starts the session.')).toHaveCount(0);
+  const more = page.getByRole('button', { name: /^Show earlier session/ });
+  await expect(more).toHaveText('Show earlier session (1 more)');
+  await more.click();
+  await expect(more).toHaveCount(0);
+  await expect(page.getByRole('separator', { name: 'Session ended: Lost: node went away' })).toBeVisible();
+  await check(page, w, info, 'controller-global-history');
+});
+
 test('screen run log: failed run opens on it, running and finished timelines, runs list expander (VM-55)', async ({
   page,
 }, info) => {
