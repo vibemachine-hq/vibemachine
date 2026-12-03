@@ -43,3 +43,7 @@ test-results/
 /.vibem-build/
 # Native release bundles (scripts/native-bundle.sh, task VM-582)
 dist-native/
+
+# process core dumps (VM-666 committed one)
+core
+core.[0-9]*
