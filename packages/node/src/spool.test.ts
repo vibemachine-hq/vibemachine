@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { TRANSCRIPT_LINE_MAX } from '@vibem/shared';
-import { TranscriptSpool } from './spool.js';
+import { EVENT_STRING_MAX, TranscriptSpool, capStrings } from './spool.js';
 
 let dir: string;
 const RUN = '01JABCDEFGHJKMNPQRSTVWXYZ0';
@@ -38,11 +38,11 @@ describe('TranscriptSpool', () => {
   it('assigns consecutive seqs, keeps unacknowledged entries and trims on ack', async () => {
     const spool = new TranscriptSpool(dir, () => new Date('2026-11-25T10:00:00Z'));
     for (let i = 1; i <= 3; i++) await spool.append(RUN, `l${i}`, [{ kind: 'text', text: `t${i}` }]);
-    expect(spool.pendingRuns()).toEqual([
+    expect(await spool.pendingRuns()).toEqual([
       { runId: RUN, entries: [1, 2, 3].map((seq) => expect.objectContaining({ seq, line: `l${seq}` })) },
     ]);
     await spool.ack(RUN, 2);
-    expect(spool.pendingRuns()[0]!.entries.map((e) => e.seq)).toEqual([3]);
+    expect((await spool.pendingRuns())[0]!.entries.map((e) => e.seq)).toEqual([3]);
     expect((await readFile(join(dir, `${RUN}.ack`), 'utf8')).trim()).toBe('2');
   });
 
@@ -53,7 +53,7 @@ describe('TranscriptSpool', () => {
     await appendFile(join(dir, `${RUN}.jsonl`), '{"seq":5,"at":"2026'); // crash mid-write
     const b = new TranscriptSpool(dir);
     await b.load();
-    expect(b.pendingRuns()[0]!.entries.map((e) => e.seq)).toEqual([2, 3, 4]);
+    expect((await b.pendingRuns())[0]!.entries.map((e) => e.seq)).toEqual([2, 3, 4]);
     expect((await b.append(RUN, 'l5', [])).seq).toBe(5);
   });
 
@@ -67,7 +67,7 @@ describe('TranscriptSpool', () => {
     await b.load();
     await b.ack(RUN, 2);
     expect(await readdir(dir)).toEqual([]);
-    expect(b.pendingRuns()).toEqual([]);
+    expect(await b.pendingRuns()).toEqual([]);
     await expect(b.append('../x', 'l', [])).rejects.toThrow(/invalid run id/);
   });
 
@@ -82,7 +82,7 @@ describe('TranscriptSpool', () => {
     const b = new TranscriptSpool(dir);
     await b.load();
     expect((await readdir(dir)).sort()).toEqual([`${other}.ack`, `${other}.closed`, `${other}.jsonl`]);
-    expect(b.pendingRuns().map((r) => r.runId)).toEqual([other]);
+    expect((await b.pendingRuns()).map((r) => r.runId)).toEqual([other]);
     await b.ack(other, 2);
     expect(await readdir(dir)).toEqual([]);
   });
@@ -102,7 +102,7 @@ describe('TranscriptSpool', () => {
     await loading;
     expect(seqs).toEqual([1, 2, 3, 4, 5]);
     expect(spool.lastSeq(RUN)).toBe(5);
-    expect(spool.pendingRuns()[0]!.entries.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+    expect((await spool.pendingRuns())[0]!.entries.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
     const onDisk = (await readFile(join(dir, `${RUN}.jsonl`), 'utf8'))
       .trim()
       .split('\n')
@@ -142,10 +142,63 @@ describe('session secrets in the spool (task 214)', () => {
     await spool.continueFrom(RUN, 7);
     const entry = await spool.append(RUN, 'resumed', []);
     expect(entry.seq).toBe(8);
-    expect(spool.pendingRuns()).toEqual([{ runId: RUN, entries: [entry] }]);
+    expect(await spool.pendingRuns()).toEqual([{ runId: RUN, entries: [entry] }]);
     // After a node restart the spool reads the continued numbering back.
     const again = new TranscriptSpool(dir);
     await again.load();
     expect(again.lastSeq(RUN)).toBe(8);
+  });
+});
+
+describe('bounded memory (task VM-592)', () => {
+  const big = (i: number) => `{"type":"user","n":${i},"out":"${'z'.repeat(100_000)}"}`;
+
+  it('keeps unacknowledged entries in memory only up to its budget; the rest is read back from the file', async () => {
+    const spool = new TranscriptSpool(dir, undefined, { memoryBytes: 1024 * 1024 });
+    for (let i = 1; i <= 40; i++) await spool.append(RUN, big(i), [{ kind: 'text', text: `t${i}` }]);
+    // ~4 MB of entries, never acknowledged: at most the budget stays in memory.
+    expect(spool.memoryBytes).toBeLessThanOrEqual(1024 * 1024);
+    expect(spool.memoryBytes).toBeGreaterThan(0);
+    const all = (await spool.pendingRuns())[0]!.entries;
+    expect(all.map((e) => e.seq)).toEqual(Array.from({ length: 40 }, (_, i) => i + 1));
+    expect(all[0]).toMatchObject({ line: big(1), events: [{ kind: 'text', text: 't1' }] });
+    // Batches by count and bytes (at least one entry), from disk and from memory alike.
+    expect((await spool.pendingAfter(RUN, 0, { maxEntries: 3 })).map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect((await spool.pendingAfter(RUN, 4, { maxBytes: 250_000 })).map((e) => e.seq)).toEqual([5, 6]);
+    expect((await spool.pendingAfter(RUN, 38, { maxBytes: 1 })).map((e) => e.seq)).toEqual([39]);
+    const size = spool.unackedBytes(RUN, 40);
+    expect(size).toBeGreaterThan(40 * 100_000);
+    expect(spool.unackedBytes(RUN, 10)).toBeLessThan(size / 3);
+    await spool.ack(RUN, 30);
+    expect((await spool.pendingRuns())[0]!.entries.map((e) => e.seq)).toEqual([31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+    expect(spool.unackedBytes(RUN, 30)).toBe(0);
+    await spool.close(RUN);
+    await spool.ack(RUN, 40);
+    expect(spool.memoryBytes).toBe(0);
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('cuts long strings in events; entries in memory are copies, not slices of the raw line', async () => {
+    const spool = new TranscriptSpool(dir);
+    const content = 'c'.repeat(EVENT_STRING_MAX + 10);
+    const e = await spool.append(RUN, 'w', [{ kind: 'tool', name: 'Write', input: { file_path: 'a', content } }]);
+    expect((e.events[0] as { input: { content: string } }).input.content).toBe(`${'c'.repeat(EVENT_STRING_MAX)}…`);
+    expect(capStrings({ a: ['xyz', 1, null] }, 2)).toEqual({ a: ['xy…', 1, null] });
+  });
+
+  it('a restart reads offsets only, replays from the file and truncates a torn line before appending', async () => {
+    const a = new TranscriptSpool(dir);
+    for (let i = 1; i <= 5; i++) await a.append(RUN, `l${i}`, []);
+    await a.ack(RUN, 2);
+    await appendFile(join(dir, `${RUN}.jsonl`), '{"seq":6,"at":"2026'); // crash mid-write
+    const b = new TranscriptSpool(dir);
+    await b.load();
+    expect(b.memoryBytes).toBe(0);
+    expect((await b.pendingAfter(RUN, 0)).map((e) => e.line)).toEqual(['l3', 'l4', 'l5']);
+    expect((await b.append(RUN, 'l6', [])).seq).toBe(6);
+    // The torn line is gone: a later restart reads every entry.
+    const c = new TranscriptSpool(dir);
+    await c.load();
+    expect((await c.pendingAfter(RUN, 0)).map((e) => e.seq)).toEqual([3, 4, 5, 6]);
   });
 });

@@ -390,6 +390,10 @@ export function secureMasterUrl(master: string): boolean {
 }
 
 const OPEN = 1;
+/** Transcript bytes of a run sent but not yet acknowledged (task VM-592); the rest waits in the spool. */
+export const RUN_EVENT_WINDOW_BYTES = 4 * 1024 * 1024;
+/** Largest `run.event` message (at least one entry). */
+export const RUN_EVENT_BATCH_BYTES = 1024 * 1024;
 
 export class NodeAgent {
   private ws: WebSocketLike | undefined;
@@ -407,6 +411,8 @@ export class NodeAgent {
   connections = 0;
   /** Highest transcript seq sent per run on the current connection. */
   private readonly sent = new Map<string, number>();
+  /** Runs whose transcript is being sent (`true`: flush again when done, more came meanwhile). */
+  private readonly flushing = new Map<string, boolean>();
   /** `secrets.request`s waiting for their `secrets.result`. */
   private readonly secretWaits = new Map<
     string,
@@ -557,7 +563,11 @@ export class NodeAgent {
       return;
     }
     if (msg.type === 'run.ack') {
-      void this.opts.spool?.ack(msg.run_id, msg.seq).catch((err: Error) => this.opts.log?.(`spool: ${err.message}`));
+      // The window has room again: the run's next entries go out (VM-592).
+      void this.opts.spool
+        ?.ack(msg.run_id, msg.seq)
+        .then(() => this.flush(msg.run_id))
+        .catch((err: Error) => this.opts.log?.(`spool: ${err.message}`));
       return;
     }
     if (msg.type === 'docker.action') {
@@ -1190,24 +1200,47 @@ export class NodeAgent {
     if (!spool) return;
     try {
       await spool.load();
-      for (const { runId } of spool.pendingRuns()) this.flush(runId);
+      for (const runId of spool.pendingRunIds()) this.flush(runId);
     } catch (err) {
       this.opts.log?.(`transcript replay failed: ${(err as Error).message}`);
     }
   }
 
-  /** Sends the spooled entries of a run that this connection has not sent yet, in order and in batches. */
+  /**
+   * Sends the spooled entries of a run that this connection has not sent yet, in order and in batches — at most
+   * {@link RUN_EVENT_WINDOW_BYTES} not yet acknowledged (task VM-592): a slow or stuck master holds the rest in the
+   * spool's files instead of the agent's memory, and each `run.ack` sends the next. One loop per run at a time.
+   */
   private flush(runId: string): void {
+    if (this.flushing.has(runId)) {
+      this.flushing.set(runId, true);
+      return;
+    }
+    this.flushing.set(runId, false);
+    void this.flushLoop(runId)
+      .catch((err: Error) => this.opts.log?.(`transcript send failed: ${err.message}`))
+      .finally(() => {
+        const again = this.flushing.get(runId);
+        this.flushing.delete(runId);
+        if (again) this.flush(runId);
+      });
+  }
+
+  private async flushLoop(runId: string): Promise<void> {
     const spool = this.opts.spool;
-    if (!spool || this._state !== 'connected' || this.ws?.readyState !== OPEN) return;
-    const sent = this.sent.get(runId) ?? 0;
-    const entries =
-      spool
-        .pendingRuns()
-        .find((r) => r.runId === runId)
-        ?.entries.filter((e) => e.seq > sent) ?? [];
-    for (let i = 0; i < entries.length; i += RUN_EVENT_BATCH) {
-      const batch = entries.slice(i, i + RUN_EVENT_BATCH);
+    for (;;) {
+      const ws = this.ws;
+      if (!spool || this._state !== 'connected' || ws?.readyState !== OPEN) return;
+      const sent = this.sent.get(runId) ?? 0;
+      const room = RUN_EVENT_WINDOW_BYTES - spool.unackedBytes(runId, sent);
+      if (room <= 0) return; // the next ack sends more
+      const batch = await spool.pendingAfter(runId, sent, {
+        maxEntries: RUN_EVENT_BATCH,
+        maxBytes: Math.min(RUN_EVENT_BATCH_BYTES, room),
+      });
+      if (batch.length === 0) return;
+      // The connection changed while the entries were read: the new one replays from its own start.
+      if (this.ws !== ws || ws.readyState !== OPEN || (this.sent.get(runId) ?? 0) !== sent) return;
       this.send({ type: 'run.event', run_id: runId, entries: batch });
       this.sent.set(runId, batch.at(-1)!.seq);
     }
