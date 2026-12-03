@@ -631,6 +631,11 @@ cordon`; survives reconnects and mismatches), `drain`, `auto_update`, `update_pl
 null when not cordoned (any other status clears it). `POST /nodes/:id/uncordon` (`vibem node uncordon`, the node page's
 Uncordon button; owner and global controller) lifts any cordon or drain; an incompatible node is cordoned again on its
 next hello. Cordons from before the reason existed count as `protocol_mismatch` (migration 0077).
+*Offline nodes (task VM-557):* cordoning an `unreachable` node keeps it `unreachable` with `cordon_reason: owner` (the
+cordon is held), so its "Node is offline" item stays open and no "recovered" is logged; when it is back (hello or
+heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;
+uncordoning a cordoned node whose heartbeat is stale (older than the sweep's limit, or none and not connected) makes it
+`unreachable`, not `ready`.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
 disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix
