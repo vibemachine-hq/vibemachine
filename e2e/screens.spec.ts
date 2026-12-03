@@ -632,7 +632,9 @@ test('chat messages show HH:mm:ss and a day separator (VM-72)', async ({ page },
   await page.goto(`${base()}/projects/shop/controller`);
   await settle(page);
   const transcript = page.getByRole('region', { name: 'Transcript' }).last();
-  await expect(transcript.getByRole('separator', { name: 'Today' }).first()).toBeVisible();
+  // The messages are seeded when the worker's master starts: a suite that crosses midnight sees them as Yesterday
+  // (VM-539). The labels themselves are unit-tested (chatDayLabel).
+  await expect(transcript.getByRole('separator', { name: /^(Today|Yesterday)$/ }).first()).toBeVisible();
   const time = transcript.locator('time').first();
   await expect(time).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
   await expect(time).toHaveAttribute('title', /^\w{3}, \d{1,2} \w+ \d{4}, \d{2}:\d{2}:\d{2}$/);
