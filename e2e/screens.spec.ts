@@ -2785,13 +2785,17 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
   await expect(summary).toHaveText(/^\s*\d+\/\d+ run slots in use/);
   const m = /^(\d+)\/(\S+) run slots in use/.exec((await summary.innerText()).trim());
   expect(m, 'summary reads "<running>/<slots> run slots in use"').not.toBeNull();
-  expect(Number(m![1])).toBe(running);
+  // Never more used than total (VM-609): runs beyond the slots are named apart.
+  const slots = Number(m![2]);
+  expect(Number(m![1])).toBe(Math.min(running, slots));
+  if (running > slots) await expect(summary).toContainText(` · ${running - slots} over the limit`);
   const pair = `${m![1]}/${m![2]}`;
   await check(page, w, info, 'nodes-run-summary');
 
   await page.goto(`${base()}/`);
   if (info.project.name === 'phone') {
-    await expect(page.getByLabel('Today at a glance')).toContainText(`${pair} slots · ${sessions} sess.`);
+    const away = running > slots ? ` · ${running - slots} away` : '';
+    await expect(page.getByLabel('Today at a glance')).toContainText(`${pair} slots${away} · ${sessions} sess.`);
   } else {
     const kpi = page
       .locator('section')
@@ -2801,6 +2805,70 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
     await expect(kpi).toContainText(note);
   }
   await check(page, w, info, 'dashboard-run-kpi');
+});
+
+test('nodes: runs on an unreachable node are named apart, never more used than total (VM-609)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // One ready node with one slot and an unreachable node still holding the other running work runs.
+  const runs = await api<{ items: { mode: string; status: string }[] }>(page, '/runs?limit=50');
+  const work = new Set(['dev', 'test', 'merge']);
+  const running = runs.items.filter((r) => work.has(r.mode) && r.status === 'running').length;
+  expect(running).toBeGreaterThan(1);
+  const away = running - 1;
+  const OFF = '01M8OFF0000000000000000000';
+  let readyId = '';
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const ready: Record<string, unknown> = {
+      ...freshNode(body.items[0]!),
+      capacity: { ...(body.items[0]!.capacity as object), max_runs: 1 },
+    };
+    readyId = ready.id as string;
+    const hb = ready.last_heartbeat as Record<string, unknown>;
+    const off = {
+      ...ready,
+      id: OFF,
+      name: 'old-deck',
+      status: 'unreachable',
+      last_heartbeat: { ...hb, at: new Date(Date.now() - 3_600_000).toISOString() },
+      problems: [],
+    };
+    await r.fulfill({ response: res, json: { ...body, items: [ready, off] } });
+  });
+  await page.route(/\/api\/v1\/runs\?limit=50$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: { mode: string; status: string; node_id: string | null }[] };
+    let first = true;
+    const items = body.items.map((x) => {
+      if (!(work.has(x.mode) && x.status === 'running')) return x;
+      const node_id = first ? readyId || x.node_id : OFF;
+      first = false;
+      return { ...x, node_id };
+    });
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  await page.goto(`${base()}/nodes`);
+  const summary = page.getByTestId('nodes-run-summary');
+  await expect(summary).toContainText(`1/1 run slots in use · ${away} on unreachable node${away === 1 ? '' : 's'}`);
+  await check(page, w, info, 'nodes-run-summary-unreachable');
+
+  await page.goto(`${base()}/`);
+  if (info.project.name === 'phone') {
+    await expect(page.getByLabel('Today at a glance')).toContainText(`1/1 slots · ${away} away`);
+  } else {
+    const kpi = page
+      .locator('section')
+      .filter({ has: page.locator('div', { hasText: /^Runs$/ }) })
+      .first();
+    await expect(kpi).toContainText('1/1');
+    await expect(kpi).toContainText(`${away} on unreachable node`);
+  }
+  await check(page, w, info, 'dashboard-run-kpi-unreachable');
 });
 
 test("nodes: a run's test machine node is hidden by default, shown on request with a test machine pill in the list and the detail (VM-535, VM-667)", async ({

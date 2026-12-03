@@ -372,7 +372,13 @@ function NodeList() {
     ? runSlots(nodes, (n) => nodeState(n) === 'ready', config.data.cluster?.max_parallel_runs)
     : null;
   // Work runs against work slots, sessions apart: the Dashboard's Runs KPI from the same query (VM-358).
-  const runLine = runs.data ? nodesRunSummary(runKpi(runs.data), ready === 0 ? 0 : slots) : null;
+  const states = new Map(nodes.map((n) => [n.id, nodeState(n)]));
+  const runLine = runs.data
+    ? nodesRunSummary(
+        runKpi(runs.data, (id) => states.get(id)),
+        ready === 0 ? 0 : slots,
+      )
+    : null;
   const versions = [...new Set(nodes.map((n) => n.build ?? n.vibem_version))];
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">

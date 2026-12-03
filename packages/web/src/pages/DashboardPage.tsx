@@ -37,6 +37,7 @@ import {
   runKpi,
   runSlots,
   sessionsNote,
+  slotUse,
   useGlobalEffectiveConfig,
   useRunsOverview,
   type EffectiveConfig,
@@ -118,7 +119,10 @@ export function DashboardPage() {
   const d = useDashboard();
   const projects = useProjectMap();
   const active = (d.runs.data ?? []).filter((r) => ACTIVE_RUN.has(r.status));
-  const { running, waiting, sessions } = runKpi(active);
+  // Runs on unreachable or cordoned nodes are named apart: their slots are not in the total (VM-609).
+  const states = new Map((d.nodes.data ?? []).map((n) => [n.id, nodeState(n)]));
+  const kpi = runKpi(active, (id) => states.get(id));
+  const { running, waiting, sessions } = kpi;
   // Same slots as the Nodes summary; before nodes and config load: '–' (task 398).
   const slots =
     d.nodes.data && d.config.data
@@ -126,6 +130,7 @@ export function DashboardPage() {
       : undefined;
   // No ready node = no capacity: "2/0" read like a bug, say it instead (as the Nodes summary, task 416).
   const noSlots = slots === 0;
+  const { used, note: away } = slotUse(kpi, noSlots ? null : slots);
   const openItems = d.inbox.data ?? [];
   // Every open inbox item counts — the same number as the Needs you card's "N open" (task 398).
   const questions = openItems.length;
@@ -148,11 +153,15 @@ export function DashboardPage() {
           {noSlots ? (
             <>
               <b className="font-mono text-[14px] text-tx">{running}</b> running · no node ready
+              {kpi.unreachable + kpi.cordoned ? ` · ${kpi.unreachable + kpi.cordoned} away` : ''}
               {sessions ? ` · ${sessions} sess.` : ''}
             </>
           ) : (
             <>
-              <b className="font-mono text-[14px] text-tx">{`${running}/${slots ?? '–'}`}</b> slots
+              <b className="font-mono text-[14px] text-tx">{`${used}/${slots ?? '–'}`}</b> slots
+              {running - used + kpi.unreachable + kpi.cordoned
+                ? ` · ${running - used + kpi.unreachable + kpi.cordoned} away`
+                : ''}
               {sessions ? ` · ${sessions} sess.` : ''}
             </>
           )}
@@ -173,20 +182,31 @@ export function DashboardPage() {
           label="Runs"
           value={
             <>
-              {running}
+              {noSlots ? running : used}
               {noSlots ? null : <span className="text-[16px] text-tx3">/{slots ?? '–'}</span>}
             </>
           }
           sub={
             <span
               title={
-                sessions
-                  ? `${sessions} chat/controller session${sessions === 1 ? '' : 's'} running (they take no run slot)`
-                  : undefined
+                [
+                  away ? `Work runs outside the counted slots: ${away.slice(3).replaceAll(' · ', ', ')}` : '',
+                  sessions
+                    ? `${sessions} chat/controller session${sessions === 1 ? '' : 's'} running (they take no run slot)`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join('. ') || undefined
               }
             >
-              {(noSlots ? 'running · no node ready' : waiting ? `${waiting} starting or queued` : 'running / slots') +
-                sessionsNote(sessions)}
+              {/* Runs outside the slots replace "running / slots", so the line fits at 1280 px (VM-609). */}
+              {(noSlots
+                ? `running · no node ready${away}`
+                : waiting
+                  ? `${waiting} starting or queued${away}`
+                  : away
+                    ? away.slice(3)
+                    : 'running / slots') + sessionsNote(sessions)}
             </span>
           }
         />
