@@ -62,6 +62,7 @@ import { registerBuildScriptRoutes } from './api/build-script.js';
 import { LimitDrift } from './runs/limit-drift.js';
 import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
@@ -90,6 +91,7 @@ import {
   tlsCerts,
 } from './doctor/index.js';
 import { registerJobRoutes } from './api/jobs.js';
+import { BackupService } from './backups/service.js';
 import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
 import { registerTestMachineRoutes } from './api/test-machines.js';
@@ -342,6 +344,8 @@ const WORKSHOP_SWEEP_MS = 3600_000;
 /** The daily gc job (task VM-7): first an hour after the start, then every 24 h. */
 const GC_FIRST_MS = 3600_000;
 const GC_INTERVAL_MS = 24 * 3600_000;
+const BACKUP_FIRST_MS = 10 * 60_000;
+const BACKUP_CHECK_MS = 3600_000;
 /** How often a closing server ends connections that went idle after closing started (VM-331). */
 const CLOSE_REAP_MS = 50;
 
@@ -807,6 +811,23 @@ export async function buildApp({
   const artifactService = db
     ? new ArtifactService({ repos: db.repos, store: artifactStore, ...(bus ? { events: bus } : {}), now })
     : undefined;
+  // Backups (SPEC §15, task VM-6): only for a master with a database file in its data dir.
+  const backups =
+    db && env.dbPath !== ':memory:'
+      ? new BackupService({
+          dataDir: env.dataDir,
+          sqlite: db.sqlite,
+          globalConfig: () => db.repos.config.get()?.data as ConfigOverrides | undefined,
+          vaultKey:
+            env.masterKey || env.masterKeyFile
+              ? 'external'
+              : existsSync(join(env.dataDir, 'master.key'))
+                ? 'data_dir'
+                : 'none',
+          version: VERSION,
+          now,
+        })
+      : undefined;
   const jobs = db
     ? new JobService({
         db,
@@ -845,6 +866,41 @@ export async function buildApp({
       gcTimer.unref();
     });
     app.addHook('onClose', async () => clearTimeout(gcTimer));
+    if (backups) {
+      jobs.register('backup', backups.runner());
+      // Scheduled backups (task VM-6): checked hourly (first 10 min after the start) against the newest backup's age,
+      // so restarts neither skip nor repeat one.
+      if (schedulerEnabled) {
+        let backupTimer: NodeJS.Timeout | undefined;
+        const backupTick = async () => {
+          try {
+            if (!(await backups.due())) return;
+            jobs.enqueue(
+              {
+                kind: 'backup',
+                scope: 'global',
+                key: null,
+                params: { trigger: 'scheduled' },
+                max_attempts: 2,
+                created_by: 'system',
+              },
+              { reuseActive: true },
+            );
+          } catch (err) {
+            app.log.warn({ err }, 'scheduled backup not queued');
+          }
+        };
+        app.addHook('onReady', async () => {
+          backupTimer = setTimeout(() => {
+            void backupTick();
+            backupTimer = setInterval(() => void backupTick(), BACKUP_CHECK_MS);
+            backupTimer.unref();
+          }, BACKUP_FIRST_MS);
+          backupTimer.unref();
+        });
+        app.addHook('onClose', async () => clearTimeout(backupTimer));
+      }
+    }
     app.addHook('onReady', async () => jobs.start());
     app.addHook('onClose', async () => jobs.stop());
   }
@@ -1803,6 +1859,7 @@ export async function buildApp({
           now,
           version: VERSION,
           dataDir: env.dataDir,
+          ...(backups ? { backupsDir: () => backups.dir() } : {}),
           dbPath: env.dbPath === ':memory:' ? null : env.dbPath,
           fs: nodeFs,
           uid: process.getuid?.() ?? null,
@@ -3468,7 +3525,7 @@ export async function buildApp({
         });
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
-      if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs);
+      if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups);
       if (db && artifactService) {
         await registerArtifactRoutes(api, { repos: db.repos }, artifactService, {
           // Task attachments (task VM-147) are validated like message attachments: the project's config.

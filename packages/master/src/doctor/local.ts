@@ -42,7 +42,8 @@ function databaseUnusable(dbPath: string, error: string): DoctorCheckDef {
         status: 'fail',
         detail: `${dbPath}: ${error}`,
         fix: existsSync(dbPath)
-          ? 'Restore the newest copy from <data dir>/backups (stop the master first), or salvage it with `sqlite3 vibemachine.db ".recover"`.'
+          ? 'Stop the master and restore the newest backup (`vibem-master restore <data dir>/backups/vibem-backup-… --force`), ' +
+            'or salvage it with `sqlite3 vibemachine.db ".recover"`.'
           : 'Check VIBEM_DATA_DIR / VIBEM_DB_PATH point at the master data dir; restore the database from a backup if it was lost.',
       },
     ],

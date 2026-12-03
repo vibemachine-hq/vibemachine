@@ -21,7 +21,8 @@ Highlights:
 
 Pre-1.0 and under active development (version `0.4.x`). The core (projects, tasks, runs, controllers, inbox, web UI,
 cluster) works and VibeMachine develops itself with it. APIs, the database schema and the configuration can still
-change between versions; migrations are shipped, but back up `/data` before upgrading. See
+change between versions; migrations are shipped, but take a backup before upgrading (`vibem backup`; restore with
+`vibem-master restore`, see `docs/SPEC.md` §15). See
 [`docs/ROADMAP.md`](docs/ROADMAP.md) for milestones.
 
 ## Quick start

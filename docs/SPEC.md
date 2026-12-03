@@ -2277,7 +2277,27 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - **Master storage**: data dir `VIBEM_DATA_DIR` (default `.data`, `/data` in the image); SQLite database
   `VIBEM_DB_PATH` (default `<data dir>/vibemachine.db`; `:memory:` for throwaway runs). Pending migrations are applied
   at startup; re-running is a no-op.
-- **Backups**: scheduled SQLite online backup + config + transcripts index to a configured path; retention.
+- **Backups** (task VM-6): a backup is a directory `<backups.path or <data>/backups>/vibem-backup-<UTC stamp>/` with a
+  `manifest.json` (format, time, trigger, version, applied migrations, the database's size and sha256, parts with file
+  counts and bytes) and copies of: the database (a SQLite online backup, consistent while the master writes;
+  always `vibemachine.db`), the vault key `master.key` when it lives in the data dir (a key from `VIBEM_MASTER_KEY` /
+  `VIBEM_MASTER_KEY_FILE` is not copied: `vault_key: external`, the owner keeps it), `tls/` (the internal CA nodes
+  pin), `git/` (built-in git hosting; refs are copied before objects, so every ref finds its objects), `artifacts/`,
+  `transcripts/` (config `backups.transcripts`, default on; the transcript search index is in the database),
+  `registry/` (config `backups.registry`, default off: large, rebuildable), `doctor.json` and the in-process node's
+  identity and settings (`node/*.json`, `accounts/`, `config/`, `skills/`, `mcp/`). Disposable parts stay out:
+  `mirror-cache/`, `nixpkgs/`, `spool/`, node tools/caches/workspaces, lock files and the backups themselves. A
+  backup is written to `<name>.partial` and renamed when complete; afterwards all but the newest `backups.keep`
+  (default 7) are deleted (and partial ones older than a day). A `backup` job takes it: `POST /backup` /
+  `vibem backup`, and scheduled every `backups.interval_hours` (default 24, null = off) — checked hourly against the
+  newest backup's age, so restarts neither skip nor repeat one; `GET /backups` / `vibem backup ls` list them. Locally,
+  `vibem-master backup [--to DIR]` writes one next to a running master. **Restore** = `vibem-master restore <backup
+  dir> [--force]` on the stopped master (it takes the master locks, so a running master refuses it): it checks the
+  manifest, the database's sha256 and `integrity_check` before changing anything, refuses a data dir that already
+  holds state unless `--force` (then that state moves to `<data>/pre-restore-<stamp>/`), copies everything back
+  (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
+  `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
+  configured directory.
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,
@@ -2702,7 +2722,8 @@ over a lock only when it is provably dead — same host and the pid is gone (or 
 the same container), or no heartbeat for 30 s (another host/container) — and otherwise waits up to 35 s
 (`VIBEM_MASTER_LOCK_WAIT_MS`), then exits with code 2 naming the holder. Before pending migrations run on a database
 with data, a consistent `VACUUM INTO` copy is written to `<data>/backups/<db>-<UTC timestamp>-m<applied>.db` (0600,
-newest 5 kept). Restore = stop the master, replace the database file with a backup (and the matching older image).
+newest 5 kept). Restore = stop the master, replace the database file with a backup (and the matching older image);
+full backups and `vibem-master restore` are in §15.
 
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.

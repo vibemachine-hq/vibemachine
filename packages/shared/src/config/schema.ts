@@ -795,6 +795,26 @@ function build() {
     transcripts: obj({
       keep_per_mode: z.number().int().min(1).max(10000).nullable(),
     }),
+    /**
+     * Backups of the master's state (SPEC §15, task VM-6): the database (online backup), the vault key when it lives in
+     * the data dir, internal TLS, built-in git repos, artifacts, transcripts and the in-process node's settings.
+     */
+    backups: obj({
+      /** Hours between scheduled backups; null = none (`POST /backup` still works). */
+      interval_hours: z.number().int().min(1).max(720).nullable(),
+      /** Newest backups kept; older ones are removed after each successful backup. */
+      keep: z.number().int().min(1).max(365),
+      /** Absolute directory (as the master sees it) for backups; null = `<data dir>/backups`. */
+      path: z
+        .string()
+        .max(500)
+        .refine((p) => p.startsWith('/'), 'must be an absolute path')
+        .nullable(),
+      /** Include run transcripts. */
+      transcripts: z.boolean(),
+      /** Include the built-in container registry's images (large; they can be rebuilt). */
+      registry: z.boolean(),
+    }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     doctor: obj({
       interval_hours: z.number().int().min(1).max(168),
@@ -1277,6 +1297,7 @@ export const DEFAULT_CONFIG: Config = {
   runs: { background_hold_minutes: 10 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
+  backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
   parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },

@@ -2,6 +2,7 @@ import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
+import type { BackupService } from '../backups/service.js';
 import type { JobService } from '../jobs/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -11,7 +12,12 @@ import { registerRoute, type RegisterDeps } from './register.js';
  * `/jobs` (SPEC §17.20, API.md "Jobs"): list/show/logs/cancel/retry. Project controllers see their project's jobs
  * only (global and other projects' jobs → 403 via the guard on `/jobs/:id`, filtered out of lists).
  */
-export function registerJobRoutes(api: FastifyInstance, deps: RegisterDeps, jobs: JobService): void {
+export function registerJobRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  jobs: JobService,
+  backups?: BackupService,
+): void {
   registerRoute(api, routes.listJobs, deps, ({ query, principal }) => {
     let projectId: string | undefined;
     if (query.project) {
@@ -53,4 +59,23 @@ export function registerJobRoutes(api: FastifyInstance, deps: RegisterDeps, jobs
     );
     return { job_id: job.id, job };
   });
+  // Backups (SPEC §15, task VM-6): owner only; a master without a database file has nothing to back up.
+  registerRoute(api, routes.runBackup, deps, ({ body, principal }) => {
+    if (!backups) throw HttpError.conflict('this master has no database file to back up (in-memory database)');
+    const { job } = jobs.enqueue(
+      {
+        kind: 'backup',
+        scope: 'global',
+        key: body.key ?? null,
+        params: { trigger: 'manual' },
+        max_attempts: 2,
+        created_by: actorOf(principal),
+      },
+      { reuseActive: true },
+    );
+    return { job_id: job.id, job };
+  });
+  registerRoute(api, routes.getBackups, deps, async () =>
+    backups ? backups.list() : { dir: null, interval_hours: null, keep: 0, items: [] },
+  );
 }

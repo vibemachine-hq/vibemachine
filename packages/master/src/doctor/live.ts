@@ -27,7 +27,7 @@ export const nodeFs: DoctorFs = {
   list(dir) {
     try {
       return readdirSync(dir, { withFileTypes: true })
-        .filter((e) => e.isFile())
+        .filter((e) => e.isFile() || e.isDirectory())
         .map((e) => ({ name: e.name, mtime_ms: statSync(join(dir, e.name)).mtimeMs }));
     } catch {
       return [];

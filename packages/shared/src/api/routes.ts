@@ -146,6 +146,8 @@ import {
 } from '../schemas/config-doc.js';
 import {
   GcRequest,
+  BackupRequest,
+  BackupList,
   Job,
   JobAccepted,
   JobListQuery,
@@ -386,7 +388,7 @@ const PUBLIC = 'public';
 /**
  * The REST endpoint registry. Keys are operation ids. The master registers its Fastify routes from it, the OpenAPI
  * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices,
- * global config, MCP writes/check, schedules, import, backup, push.
+ * global config, MCP writes/check, schedules, import, push.
  */
 export const routes = defineRoutes({
   // ── System ────────────────────────────────────────────────────────────────
@@ -2894,6 +2896,26 @@ export const routes = defineRoutes({
     body: GcRequest,
     response: JobAccepted,
     status: 202,
+  },
+
+  runBackup: {
+    method: 'POST',
+    path: '/backup',
+    summary:
+      'Back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts; SPEC §15)',
+    tags: ['jobs'],
+    scopes: [O],
+    body: BackupRequest,
+    response: JobAccepted,
+    status: 202,
+  },
+  getBackups: {
+    method: 'GET',
+    path: '/backups',
+    summary: 'Complete backups in the backup directory, newest first, with the backup settings',
+    tags: ['jobs'],
+    scopes: [O],
+    response: BackupList,
   },
 
   // ── Nodes and accounts (read) ─────────────────────────────────────────────

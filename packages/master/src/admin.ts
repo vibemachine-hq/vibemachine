@@ -1,6 +1,7 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '@vibem/shared';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, VERSION, type ConfigOverrides } from '@vibem/shared';
 import { argon2idHasher, type PasswordHasher } from './auth/password.js';
 import { TokenService } from './auth/tokens.js';
 import { createMasterDatabase, type MasterDatabase } from './db/index.js';
@@ -8,11 +9,14 @@ import { migrationState } from './db/database.js';
 import { loadEnv } from './env.js';
 import { runLocalDoctor } from './doctor/local.js';
 import { HttpError } from './errors.js';
+import { BackupService } from './backups/service.js';
+import { restoreBackup } from './backups/snapshot.js';
+import { MasterLock } from './lock.js';
 
 /** Actor recorded in the activity log for local admin commands (`docker exec … vibem-master …`). */
 export const ADMIN_ACTOR = 'admin:local';
 
-export const ADMIN_COMMANDS = ['reset-password', 'token', 'doctor'] as const;
+export const ADMIN_COMMANDS = ['reset-password', 'token', 'doctor', 'backup', 'restore'] as const;
 
 export interface AdminIo {
   /** Whole stdin (the new password is its first line). */
@@ -37,7 +41,15 @@ const USAGE = `usage (local admin, run inside the master container: docker exec 
   vibem-master doctor [--fix] [--json]
       Self-test of the data dir without a running master: disk, backups, permissions, the database (read-only:
       integrity, migrations, stored nodes and accounts) and TLS certificates. Exit 1 when a check fails.
-      --fix applies the safe local fixes (data dir permissions), lists the rest with their hints and checks again.`;
+      --fix applies the safe local fixes (data dir permissions), lists the rest with their hints and checks again.
+  vibem-master backup [--to DIR]
+      Writes a backup now (database online backup, vault key when in the data dir, internal TLS, built-in git repos,
+      artifacts, transcripts, the in-process node's settings) to DIR, default the configured backups.path or
+      <data dir>/backups; safe next to a running master. Prints the backup's path.
+  vibem-master restore <backup dir> [--force]
+      Restores a backup into the data dir (VIBEM_DATA_DIR / VIBEM_DB_PATH). The master must be stopped. Refuses a
+      data dir that already holds state unless --force, which moves that state to <data dir>/pre-restore-<time>/.
+      Start the master afterwards: pending migrations apply as usual.`;
 
 export function isAdminCommand(arg: string | undefined): boolean {
   return arg === '--help' || arg === 'help' || (ADMIN_COMMANDS as readonly string[]).includes(arg ?? '');
@@ -79,6 +91,77 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
         return 64;
       }
       return (await runLocalDoctor(rest, { out: io.out, env: io.env })).code;
+    }
+    if (command === 'backup') {
+      const { values } = parseArgs({ args: rest, options: { to: { type: 'string' } }, strict: true });
+      db = (deps.openDb ?? openAdminDb)(io.env);
+      const env = loadEnv(io.env);
+      const database = db;
+      const service = new BackupService({
+        dataDir: env.dataDir,
+        sqlite: database.sqlite,
+        globalConfig: () => database.repos.config.get()?.data as ConfigOverrides | undefined,
+        vaultKey:
+          env.masterKey || env.masterKeyFile
+            ? 'external'
+            : existsSync(join(env.dataDir, 'master.key'))
+              ? 'data_dir'
+              : 'none',
+        version: VERSION,
+      });
+      const result = await service.runner(values.to ? { dir: values.to } : {})({
+        job: undefined as never,
+        params: { trigger: 'admin' },
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: (line) => io.err(line),
+      });
+      io.out(String((result as { path: string }).path));
+      return 0;
+    }
+    if (command === 'restore') {
+      const { values, positionals } = parseArgs({
+        args: rest,
+        options: { force: { type: 'boolean' } },
+        allowPositionals: true,
+        strict: true,
+      });
+      if (positionals.length !== 1) {
+        io.err(`error: restore needs exactly one backup directory\n${USAGE}`);
+        return 64;
+      }
+      const env = loadEnv(io.env);
+      if (env.dbPath === ':memory:') throw new Error('VIBEM_DB_PATH is :memory:; there is nothing to restore into');
+      // The master must be stopped: take its locks (no waiting) for the whole restore.
+      mkdirSync(env.dataDir, { recursive: true, mode: 0o700 });
+      mkdirSync(dirname(env.dbPath), { recursive: true, mode: 0o700 });
+      const locks: MasterLock[] = [];
+      try {
+        for (const file of [
+          join(env.dataDir, 'master.lock'),
+          join(realpathSync(dirname(env.dbPath)), `${basename(env.dbPath)}.lock`),
+        ]) {
+          const lock = new MasterLock({ file, waitMs: 0 });
+          await lock.acquire();
+          locks.push(lock);
+        }
+        const result = await restoreBackup({
+          from: positionals[0] as string,
+          dataDir: env.dataDir,
+          dbPath: env.dbPath,
+          force: values.force === true,
+          log: (line) => io.err(line),
+        });
+        if (result.manifest.vault_key === 'external' && !env.masterKey && !env.masterKeyFile)
+          io.err('warning: VIBEM_MASTER_KEY / VIBEM_MASTER_KEY_FILE is not set here; secrets need the original key');
+        io.out(
+          `restored ${result.manifest.name} (${result.restored.join(', ')}) into ${env.dataDir}; start the master now`,
+        );
+        return 0;
+      } finally {
+        for (const lock of locks) lock.release();
+      }
     }
     if (command === 'reset-password') {
       const { values } = parseArgs({ args: rest, options: { 'keep-sessions': { type: 'boolean' } }, strict: true });

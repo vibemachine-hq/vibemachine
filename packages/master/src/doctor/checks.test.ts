@@ -252,6 +252,26 @@ describe('runChecks', () => {
     expect(old.get('backups')).toMatchObject({ status: 'warn', detail: expect.stringContaining('9 days') });
   });
 
+  it('backups: full backups count, in the configured directory (task VM-6)', async () => {
+    const seen: string[] = [];
+    const fs = fakeFs({
+      list: (dir) => {
+        seen.push(dir);
+        return [
+          { name: 'vibem-backup-20261203T100000000Z', mtime_ms: NOW - DAY },
+          { name: 'vibem-backup-20261203T110000000Z.partial', mtime_ms: NOW },
+          { name: 'notes.txt', mtime_ms: NOW },
+        ];
+      },
+    });
+    const r = await byId(deps({ fs, backupsDir: () => '/mnt/backups' }));
+    expect(seen).toContain('/mnt/backups');
+    expect(r.get('backups')).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('vibem-backup-20261203T100000000Z, 24 h old (1 in total)'),
+    });
+  });
+
   it('permissions: world-readable or foreign owner → fail; group-readable file → warn', async () => {
     const world = await byId(
       deps({ fs: fakeFs({ stat: (p) => ({ mode: p === '/data' ? 0o40755 : 0o100600, uid: 1000 }) }) }),

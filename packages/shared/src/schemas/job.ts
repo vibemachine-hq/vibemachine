@@ -193,3 +193,48 @@ export const PruneRequest = named(
   }),
 );
 export type PruneRequest = z.infer<typeof PruneRequest>;
+
+/** `POST /backup` (SPEC §15, task VM-6). */
+export const BackupRequest = named(
+  'BackupRequest',
+  z.object({
+    /** Dedupe key: a second request with the same key returns the same job (default: one backup at a time). */
+    key: z.string().min(1).max(100).optional(),
+  }),
+);
+export type BackupRequest = z.input<typeof BackupRequest>;
+
+/** One complete backup in the backup directory (`GET /backups`). */
+export const Backup = named(
+  'Backup',
+  z.object({
+    name: z.string(),
+    /** Directory as the master sees it (`vibem-master restore <path>`). */
+    path: z.string(),
+    created_at: z.string(),
+    bytes: z.number().int(),
+    /** Migrations applied to the backed-up database. */
+    migrations: z.number().int(),
+    vibem_version: z.string(),
+    /** `manual` (API/CLI), `scheduled` or `admin` (local `vibem-master backup`). */
+    trigger: z.string(),
+    /** `included`: the vault key is in the backup; `external`: it comes from the environment (keep it yourself). */
+    vault_key: z.enum(['included', 'external', 'none']),
+    /** Data dir parts besides the database (`tls`, `git`, …). */
+    parts: z.array(z.string()),
+  }),
+);
+export type Backup = z.infer<typeof Backup>;
+
+/** `GET /backups`: backups newest first and the backup settings in effect. */
+export const BackupList = named(
+  'BackupList',
+  z.object({
+    /** The backup directory; null when the master has no data dir (in-memory database). */
+    dir: z.string().nullable(),
+    interval_hours: z.number().int().nullable(),
+    keep: z.number().int(),
+    items: z.array(Backup),
+  }),
+);
+export type BackupList = z.infer<typeof BackupList>;

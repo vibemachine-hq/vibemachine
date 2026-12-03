@@ -11,7 +11,7 @@ export interface DoctorFs {
   statfs(path: string): { total_bytes: number; free_bytes: number };
   /** Mode bits and owner of a path, or null when it does not exist. */
   stat(path: string): { mode: number; uid: number } | null;
-  /** Files of a directory with their modification times (empty when it does not exist). */
+  /** Files and subdirectories of a directory with their modification times (empty when it does not exist). */
   list(dir: string): { name: string; mtime_ms: number }[];
 }
 
@@ -21,6 +21,8 @@ export interface DoctorDeps {
   version: string;
   /** The master data dir (`VIBEM_DATA_DIR`); null skips the file checks. */
   dataDir: string | null;
+  /** The backup directory (config `backups.path`, task VM-6); default `<data dir>/backups`. */
+  backupsDir?: () => string;
   /** The database file (`VIBEM_DB_PATH`, default `<data dir>/vibemachine.db`; null for an in-memory database). */
   dbPath?: string | null;
   fs?: DoctorFs;
@@ -132,7 +134,8 @@ const db: DoctorCheckDef = {
           'db',
           DB_TITLE,
           `SQLite integrity check: ${integrity.slice(0, 300)}`,
-          'Stop the master, move vibemachine.db aside and restore the newest copy from <data dir>/backups (or salvage it with `sqlite3 vibemachine.db ".recover"`).',
+          'Stop the master and restore the newest backup (`vibem-master restore <data dir>/backups/vibem-backup-… --force`; ' +
+            'database copies taken before migrations are there too), or salvage it with `sqlite3 vibemachine.db ".recover"`.',
         ),
       ];
     }
@@ -186,14 +189,15 @@ const disk: DoctorCheckDef = {
 const backups: DoctorCheckDef = {
   id: 'backups',
   title: 'Backups',
-  run: ({ dataDir, fs, now }) => {
+  run: ({ dataDir, backupsDir, fs, now }) => {
     if (!dataDir || !fs) return [];
-    const files = fs.list(`${dataDir}/backups`).filter((f) => /\.(db|sqlite3?)$/.test(f.name));
+    const dir = backupsDir?.() ?? `${dataDir}/backups`;
+    // Full backups (task VM-6) and the database copies taken before migrations.
+    const files = fs.list(dir).filter((f) => /\.(db|sqlite3?)$/.test(f.name) || /^vibem-backup-[0-9TZ]+$/.test(f.name));
     const fix =
-      'Copy <data dir>/vibemachine.db somewhere safe (with the master stopped, or `sqlite3 vibemachine.db ".backup out.db"`); ' +
-      'the master itself writes a copy before each migration.';
-    if (!files.length)
-      return [bad('warn', 'backups', backups.title, 'no database backup in <data dir>/backups yet', fix)];
+      'Take one now with `vibem backup` (or `vibem-master backup` in the master container); scheduled backups follow ' +
+      'config `backups.interval_hours`. Keep a copy off the data disk (`backups.path`).';
+    if (!files.length) return [bad('warn', 'backups', backups.title, `no backup in ${dir} yet`, fix)];
     const newest = files.reduce((a, b) => (b.mtime_ms > a.mtime_ms ? b : a));
     const age = now() - newest.mtime_ms;
     const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total)`;

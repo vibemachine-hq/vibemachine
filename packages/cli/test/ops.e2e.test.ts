@@ -101,6 +101,26 @@ describe('vibem gc', () => {
   });
 });
 
+describe('vibem backup (task VM-6)', () => {
+  it('queues a backup job; --wait prints the backup; backup ls lists it with the settings', async () => {
+    const empty = await vibem(['backup', 'ls']);
+    expect(empty.code).toBe(0);
+    expect(empty.out[0]).toMatch(/backups \(every 24 h, newest 7 kept\)$/);
+    expect(empty.out).toContain('no backups yet (vibem backup)');
+
+    const waited = await vibem(['backup', '--wait']);
+    expect(waited.code, waited.err.join('\n')).toBe(0);
+    expect(waited.out.at(-1)).toMatch(/^backup \/.*\/backups\/vibem-backup-\d{8}T\d{9}Z \(\d+ (B|KB|MB)\)$/);
+
+    const list = await vibem(['backup', 'ls', '--json']);
+    const parsed = JSON.parse(list.out.join('\n')) as { items: { name: string; trigger: string }[] };
+    expect(parsed.items).toHaveLength(1);
+    expect(parsed.items[0]).toMatchObject({ trigger: 'manual' });
+    const lines = await vibem(['backup', 'ls']);
+    expect(lines.out[1]).toMatch(/^vibem-backup-\S+ {2}\S+ {2}\d+ (B|KB|MB) {2}manual {2}\d+ migrations$/);
+  });
+});
+
 describe('vibem job', () => {
   it('ls with filters and --json, show of a failed job, retry --wait exits 1', async () => {
     const failed = enqueue('boom');

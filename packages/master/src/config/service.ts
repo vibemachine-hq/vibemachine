@@ -128,7 +128,15 @@ const DANGER_PATH = 'controllers';
  * root on the nodes, so no agent may change it); `full_access` (decision 67, task VM-36 — sudo/root for every run);
  * `test_machines` (task VM-534 — privileged machines for runs).
  */
-const STRICT_OWNER_PATHS = [DANGER_PATH, 'parallel', 'host_root_setup', 'full_access', 'test_machines'] as const;
+const STRICT_OWNER_PATHS = [
+  DANGER_PATH,
+  'parallel',
+  'host_root_setup',
+  'full_access',
+  'test_machines',
+  // Where backups go and how many stay (task VM-6): a controller must not redirect or thin out the owner's backups.
+  'backups',
+] as const;
 
 /** A danger-switch change applied through a config patch (audit summary + event data). */
 interface DangerChange {

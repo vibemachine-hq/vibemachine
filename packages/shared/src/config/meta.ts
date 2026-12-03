@@ -1639,6 +1639,47 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'keep all',
       risk: 'careful',
     },
+    'backups.interval_hours': {
+      label: 'Back up every',
+      description:
+        'Hours between scheduled backups of the master (database, vault key, internal TLS, built-in git repos, ' +
+        'artifacts, transcripts). Empty = no scheduled backups; `vibem backup` still takes one.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+      nullLabel: 'never',
+      risk: 'careful',
+    },
+    'backups.keep': {
+      label: 'Backups kept',
+      description: 'The newest backups that are kept; older ones are deleted after each successful backup.',
+      control: num(1, 365),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'backups.path': {
+      label: 'Backup directory',
+      description:
+        'Absolute directory, as the master sees it, where backups are written — mount another disk there for a ' +
+        'copy that survives the data volume. Empty = <data dir>/backups.',
+      control: text,
+      effect: 'immediate',
+      nullLabel: '<data dir>/backups',
+      risk: 'careful',
+    },
+    'backups.transcripts': {
+      label: 'Back up transcripts',
+      description: 'Include run transcripts in backups (they can be large on busy masters).',
+      control: sw,
+      effect: 'immediate',
+    },
+    'backups.registry': {
+      label: 'Back up registry images',
+      description:
+        "Include the built-in container registry's images. They are large and can be rebuilt, so this is off.",
+      control: sw,
+      effect: 'immediate',
+    },
     'workshop.sleep_after_days': {
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',

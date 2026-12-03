@@ -2392,3 +2392,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   block is appended to the global controller's effective harness at dispatch, so an owner-edited global controller
   prompt cannot drop it, and only the danger session (internal project, `controller` mode, full access, mode on)
   gets it. The master does not yet enforce a denylist on host commands; the block tells the session to ask first.
+- **2026-12-03 — Backups are plain directories with a manifest; restore is a local admin command (task VM-6).** A
+  backup is a directory (not a tarball): no archive dependency, any part can be copied out by hand, and `rsync` of the
+  backup directory to another disk is incremental. The database goes through SQLite's online backup API (consistent
+  next to a running master, like the pre-migration `VACUUM INTO` copy of task 179). Restore is not an API call: the
+  master cannot replace its own open database, so `vibem-master restore` runs on the stopped master and takes the
+  same locks a master takes, which also makes "restore while running" impossible. It refuses a data dir with state
+  unless `--force`, which moves the old state aside instead of deleting it. The vault key is copied only when it lives
+  in the data dir — a key the owner supplied as a docker secret or variable is theirs to keep, and copying it into the
+  same volume would undo that separation (task 18). Registry images are off by default (large and
+  rebuildable); transcripts are on. Scheduled backups are checked hourly against the newest backup's age instead of a
+  fixed timer, so a master that restarts often still backs up once per interval. `backups.*` is owner-only: a
+  controller must not redirect or thin out the owner's backups.

@@ -1,9 +1,10 @@
 // Job, gc, activity and shell completion commands (task 197, API.md "Jobs", "Inbox, activity", "Global").
 // Type-only imports from @vibem/shared: this module adds nothing to the CLI's startup time.
-import type { ActivityEvent, Job, JobLogLine } from '@vibem/shared';
+import type { ActivityEvent, BackupList, Job, JobLogLine } from '@vibem/shared';
 import { optionsOf, UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
+import { bytes } from './containers.js';
 
 /** Poll interval of `--wait` (the master publishes progress at most once a second). */
 export const WAIT_POLL_MS = 500;
@@ -97,6 +98,25 @@ export async function follow(
   if (job.status === 'failed') ctx.io.err(`vibem: job ${job.kind} ${job.id} failed: ${oneLine(job.error ?? '', 500)}`);
   if (job.status === 'cancelled') ctx.io.err(`vibem: job ${job.kind} ${job.id} was cancelled`);
   return job.status === 'succeeded' ? 0 : 1;
+}
+
+function backupLines(list: BackupList): string[] {
+  if (!list.dir) return ['this master has no data dir to back up (in-memory database)'];
+  const every = list.interval_hours === null ? 'no scheduled backups' : `every ${list.interval_hours} h`;
+  return [
+    `${list.dir} (${every}, newest ${list.keep} kept)`,
+    ...list.items.map((b) =>
+      line(
+        b.name,
+        b.created_at,
+        bytes(b.bytes),
+        b.trigger,
+        `${b.migrations} migrations`,
+        b.vault_key === 'external' && 'key not included',
+      ),
+    ),
+    ...(list.items.length === 0 ? ['no backups yet (vibem backup)'] : []),
+  ];
 }
 
 function jobId(ctx: Context): string {
@@ -319,6 +339,39 @@ export const opsCommands: Command[] = [
       const accepted = await ctx.call('runGc', { body: key ? { key } : {} });
       if (ctx.flag('wait')) return follow(ctx, accepted.job);
       ctx.print(accepted, () => [jobLine(accepted.job)]);
+    },
+  },
+  {
+    path: ['backup'],
+    summary:
+      'back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, ' +
+      'transcripts); restore with `vibem-master restore <dir>` on the stopped master',
+    options: {
+      ...waitOptions,
+      key: { type: 'string', value: '<key>', description: 'dedupe key: the same key returns the same job' },
+    },
+    async run(ctx) {
+      const timeout = ctx.int('timeout', { min: 1 });
+      if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
+      const key = ctx.str('key');
+      const accepted = await ctx.call('runBackup', { body: key ? { key } : {} });
+      if (!ctx.flag('wait')) return ctx.print(accepted, () => [jobLine(accepted.job)]);
+      const code = await follow(ctx, accepted.job);
+      if (ctx.json || code !== 0) return code;
+      const job = await ctx.call('getJob', { params: { id: accepted.job.id } });
+      const r = (job.result ?? {}) as { path?: string; bytes?: number; vault_key?: string };
+      if (r.path) ctx.out(`backup ${r.path} (${bytes(r.bytes ?? 0)})`);
+      if (r.vault_key === 'external')
+        ctx.out('the vault key comes from VIBEM_MASTER_KEY(_FILE) and is not in the backup: keep it safe');
+      return 0;
+    },
+  },
+  {
+    path: ['backup', 'ls'],
+    summary: 'backups in the backup directory, newest first, and the backup settings',
+    async run(ctx) {
+      const list = await ctx.call('getBackups', {});
+      ctx.print(list, () => backupLines(list));
     },
   },
   {
