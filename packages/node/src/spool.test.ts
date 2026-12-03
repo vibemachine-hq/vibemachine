@@ -182,7 +182,9 @@ describe('bounded memory (task VM-592)', () => {
     const spool = new TranscriptSpool(dir);
     const content = 'c'.repeat(EVENT_STRING_MAX + 10);
     const e = await spool.append(RUN, 'w', [{ kind: 'tool', name: 'Write', input: { file_path: 'a', content } }]);
-    expect((e.events[0] as { input: { content: string } }).input.content).toBe(`${'c'.repeat(EVENT_STRING_MAX)}…`);
+    expect((e.events[0] as unknown as { input: { content: string } }).input.content).toBe(
+      `${'c'.repeat(EVENT_STRING_MAX)}…`,
+    );
     expect(capStrings({ a: ['xyz', 1, null] }, 2)).toEqual({ a: ['xy…', 1, null] });
   });
 
