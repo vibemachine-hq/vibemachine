@@ -19,13 +19,40 @@ const ORDER: Record<NodeProblem['severity'], number> = { error: 0, warning: 1, i
 /** Share of its memory limit at which the node agent is warned about (task VM-551). */
 export const AGENT_MEMORY_WARN = 0.8;
 
-/** The node agent's used memory against its limit; null without a limit (unlimited, old node, no cgroup v2). */
+/**
+ * The node agent's memory against its limit; null without a limit (unlimited, old node, no cgroup v2). The worse of
+ * its container (`used_mb` of `limit_mb`: the kernel kills it at the limit) and its V8 heap (`heap_used_mb` of
+ * `heap_limit_mb`, task VM-592: the agent aborts with "JavaScript heap out of memory" at the heap limit).
+ */
 export function agentMemoryShare(
-  m: { used_mb: number | null; limit_mb: number | null } | undefined,
-): { used: number; limit: number; share: number } | null {
-  if (!m || m.used_mb === null || m.limit_mb === null || m.limit_mb <= 0) return null;
-  return { used: m.used_mb, limit: m.limit_mb, share: m.used_mb / m.limit_mb };
+  m: { used_mb: number | null; limit_mb: number | null; heap_used_mb?: number; heap_limit_mb?: number } | undefined,
+): { used: number; limit: number; share: number; kind: 'container' | 'heap' } | null {
+  if (!m) return null;
+  const container =
+    m.used_mb !== null && m.limit_mb !== null && m.limit_mb > 0
+      ? { used: m.used_mb, limit: m.limit_mb, share: m.used_mb / m.limit_mb, kind: 'container' as const }
+      : null;
+  const heap =
+    m.heap_used_mb !== undefined && m.heap_limit_mb !== undefined && m.heap_limit_mb > 0
+      ? { used: m.heap_used_mb, limit: m.heap_limit_mb, share: m.heap_used_mb / m.heap_limit_mb, kind: 'heap' as const }
+      : null;
+  if (!container || !heap) return container ?? heap;
+  return heap.share > container.share ? heap : container;
 }
+
+/** What the node agent's memory problem says (container limit or V8 heap, task VM-592). */
+export function agentMemoryMessage(mem: { used: number; limit: number; kind: 'container' | 'heap' }): string {
+  return mem.kind === 'heap'
+    ? `The node agent's JavaScript heap holds ${mem.used} MB of its ${mem.limit} MB heap limit: at the limit the ` +
+        'agent aborts ("JavaScript heap out of memory") and every run on the node is lost. The heap limit follows ' +
+        "the node container's memory limit: raise that (VIBEM_NODE_MEM_LIMIT, the install script and compose file; " +
+        'see INSTALL-NODE.md) and restart the node when no runs are active. A heap that keeps growing over hours is ' +
+        'a leak: file a bug with the node log.'
+    : `The node agent uses ${mem.used} MB of its ${mem.limit} MB memory limit: at the limit the kernel kills it ` +
+        "and every run on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the " +
+        'install script and compose file; see INSTALL-NODE.md) and restart the node when no runs are active.';
+}
+
 const UNCORDON = { action: 'uncordon', label: 'Uncordon' } as const;
 
 export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
@@ -147,11 +174,8 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
     add({
       code: 'agent_memory_high',
       severity: 'warning',
-      title: `Node agent memory high — ${Math.round(mem.share * 100)} %`,
-      message:
-        `The node agent uses ${mem.used} MB of its ${mem.limit} MB memory limit: at the limit the kernel kills it ` +
-        "and every run on the node is lost. Raise the node container's memory limit (VIBEM_NODE_MEM_LIMIT, the " +
-        'install script and compose file; see INSTALL-NODE.md) and restart the node when no runs are active.',
+      title: `Node agent ${mem.kind === 'heap' ? 'heap' : 'memory'} high — ${Math.round(mem.share * 100)} %`,
+      message: agentMemoryMessage(mem),
       since: hb?.at ?? null,
     });
   }

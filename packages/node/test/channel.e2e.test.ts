@@ -441,9 +441,15 @@ describe('node join and channel (task 30)', () => {
     expect(old.agent.state).toBe('connected');
   });
 
-  it('run.salvaged (VM-155): a lost run gets git-only secrets, the report raises an inbox item and notes the task', async () => {
+  it('run.salvaged (VM-155, VM-528, VM-592): a lost run gets git-only secrets; the report raises an inbox item, notes the task and files a merge task', async () => {
     const t = await setup();
     const project = t.db.repos.projects.create({ slug: 'salv', name: 'Salvage' });
+    t.db.repos.repos.create({
+      project_id: project.id,
+      name: 'workspace',
+      role: 'workspace',
+      remote: 'http://git.example.com/salv.git',
+    } as never);
     const jt = (await t.call<{ secret: string }>('POST', '/nodes/tokens', {})).body.secret;
     const joined = await joinMaster({ master: t.url, joinToken: jt, name: 'salv', hello: nodeHello() });
     const agent = new NodeAgent({
@@ -497,6 +503,18 @@ describe('node join and channel (task 30)', () => {
     expect((t.db.repos.tasks.get(task.id) as { handoff: string }).handoff).toContain(
       `Salvaged from lost run ${lost.id}`,
     );
+    // The salvaged branch is in no merge branch yet: the app's wiring files a merge task for it (VM-528; VM-592 found
+    // prod without it).
+    const merges = (t.db.repos.tasks.list(project.id) as { type: string; title: string; labels: string[] }[]).filter(
+      (m) => m.type === 'merge',
+    );
+    expect(merges).toHaveLength(1);
+    expect(merges[0]).toMatchObject({ title: `Merge ${branch} into main (workspace)` });
+    expect(merges[0]!.labels).toEqual(expect.arrayContaining(['merge', 'salvage']));
+    const item = (t.db.repos.inbox.list({} as never) as { title: string; context: string }[]).find((i) =>
+      i.title.includes(branch),
+    )!;
+    expect(item.context).toMatch(/Merge task \S+ merges the salvaged branch/);
     // A master that agreed on protocol 27 never gets the report (it would reject the unknown type).
     (agent as unknown as { proto: number }).proto = 27;
     agent.reportRun({ type: 'run.salvaged', run_id: lost.id, at: new Date().toISOString(), pushed: [], errors: [] });
