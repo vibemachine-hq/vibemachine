@@ -1,12 +1,25 @@
 /**
  * Node images in the platform registry (task VM-279, part 3 of VM-269; SPEC §17.40): `GET /registry/node-images`
- * looks up `<registry>/<ns>/vibemachine:<version>-<arch>` for amd64, arm64 and the architectures of joined nodes,
- * plus the multi-arch tag `<version>`, and combines it with the latest `node.image_build` job of each architecture:
- * building (a job is queued or running) › current (the tag exists) › failed (missing, the latest build failed) ›
- * missing; unknown when the lookup itself failed. The lookup reads with `registry.pull_secret`, else the write token,
- * else anonymously; credentials never leave the master.
+ * looks up `<registry>/<ns>/vibemachine:<version>-<short sha>-<arch>` (the master's own build, VM-533) for amd64,
+ * arm64 and the architectures of joined nodes, plus the multi-arch tag `<version>-<short sha>`, and combines it with
+ * the latest `node.image_build` job of each architecture: building (a job is queued or running) › current (the
+ * master's build is there) › older (only the moving alias `<version>-<arch>` is there, from another build — never
+ * current) › failed (missing, the latest build failed) › missing; unknown when the lookup itself failed. A master
+ * without a commit (from sources) has no build tag: nothing is current. The lookup reads with `registry.pull_secret`,
+ * else the write token, else anonymously; credentials never leave the master.
  */
-import type { Job, Node, NodeImageBuildResult, NodeImageJobRef, NodeImagesStatus } from '@vibem/shared';
+import {
+  buildIdent,
+  buildTag,
+  parseBuildTag,
+  shortCommit,
+  type BuildStamp,
+  type Job,
+  type Node,
+  type NodeImageBuildResult,
+  type NodeImageJobRef,
+  type NodeImagesStatus,
+} from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { SecretVault } from '../secrets/index.js';
 import { normalArch } from '../nodes/node-image.js';
@@ -20,8 +33,8 @@ export interface NodeImageStatusDeps {
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
   nodes: { list(): Node[] };
   jobs: { list(filter: { kind: string }): Job[] };
-  /** The master's version (the tags it builds). */
-  version: () => string;
+  /** The master's build (version + commit: the tags it builds, VM-533). */
+  build: () => BuildStamp;
   /** The master's run image tag (`VIBEM_RUN_IMAGE` → `prod-<sha>`, VM-314), null when it has none. */
   runTag?: () => string | null;
 }
@@ -76,7 +89,11 @@ export class NodeImageStatus {
         reason: 'no_run_image',
       });
     }
-    const version = runTag ?? this.deps.version();
+    const build = this.deps.build();
+    // The tag stem of the master's own build (VM-533); null = no commit: only the moving aliases can be found.
+    const stem = run ? runTag! : buildTag(build);
+    const version = stem ?? build.version;
+    const ident = run ? undefined : buildIdent(build);
     const nodes = this.deps.nodes.list();
     const arches = [...new Set([...NODE_IMAGE_ARCHES, ...nodes.map((n) => normalArch(n.arch))])].sort();
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -119,6 +136,7 @@ export class NodeImageStatus {
         reason: details.reason,
         message: err instanceof Error ? err.message : String(err),
         version,
+        ...(ident ? { build: ident } : {}),
         repository: null,
         manifest: { image: null, state: 'unknown', error: null },
         arches: arches.map((arch) => {
@@ -127,6 +145,7 @@ export class NodeImageStatus {
             arch,
             image: null,
             state: latest && ACTIVE.has(latest.status) ? 'building' : 'unknown',
+            commit: null,
             digest: null,
             size_bytes: null,
             error: null,
@@ -142,10 +161,32 @@ export class NodeImageStatus {
     const repo = run ? 'vibemachine-run' : 'vibemachine';
     const repository = `${where.registry}/${where.namespace}/${repo}`.toLowerCase();
     const lookup = (tag: string) => this.lookupIn(where, repo, tag);
+    const none: Lookup = { info: null, error: null };
+    // The master's own build first; the moving alias `<version>[-<arch>]` only where that is missing (node image).
     const [manifest, ...found] = await Promise.all([
-      lookup(version),
-      ...arches.map((arch) => lookup(`${version}-${arch}`)),
+      stem ? lookup(stem) : Promise.resolve(none),
+      ...arches.map((arch) => (stem ? lookup(`${stem}-${arch}`) : Promise.resolve(none))),
     ]);
+    const alias = async (l: Lookup, tag: string): Promise<Lookup | null> =>
+      run || l.info || l.error ? null : lookup(tag);
+    const [manifestAlias, ...aliases] = await Promise.all([
+      alias(manifest!, build.version),
+      ...arches.map((arch, i) => alias(found[i]!, `${build.version}-${arch}`)),
+    ]);
+    // The build an alias points at: the build job that pushed the same digest (its commit or its build tag).
+    const commitOf = (digest: string | null | undefined): string | null => {
+      if (!digest) return null;
+      for (const j of jobs) {
+        const r = j.result as (Partial<NodeImageBuildResult> & { commit?: unknown }) | null;
+        if (j.status !== 'succeeded' || r?.digest !== digest) continue;
+        if (typeof r.commit === 'string' && shortCommit(r.commit)) return shortCommit(r.commit);
+        const tag = typeof r.image === 'string' ? r.image.slice(r.image.lastIndexOf(':') + 1) : '';
+        const parsed = parseBuildTag(tag, build.version);
+        if (parsed) return parsed.commit.slice(0, 8);
+      }
+      return null;
+    };
+    const masterCommit = run ? null : shortCommit(build.commit);
 
     return {
       configured: true,
@@ -153,37 +194,57 @@ export class NodeImageStatus {
       reason: null,
       message: null,
       version,
+      ...(ident ? { build: ident } : {}),
       repository,
-      manifest: {
-        image: `${repository}:${version}`,
-        state: manifest!.error ? 'unknown' : manifest!.info ? 'current' : 'missing',
-        error: manifest!.error,
-      },
+      manifest: (() => {
+        if (manifest!.error)
+          return { image: `${repository}:${version}`, state: 'unknown' as const, error: manifest!.error };
+        if (manifest!.info) return { image: `${repository}:${version}`, state: 'current' as const, error: null };
+        if (manifestAlias?.info) {
+          return { image: `${repository}:${build.version}`, state: 'older' as const, error: null };
+        }
+        return {
+          image: `${repository}:${version}`,
+          state: manifestAlias?.error ? ('unknown' as const) : ('missing' as const),
+          error: manifestAlias?.error ?? null,
+        };
+      })(),
       arches: arches.map((arch, i) => {
-        const image = `${repository}:${version}-${arch}`;
+        const own = `${repository}:${version}-${arch}`;
         const l = found[i]!;
+        const a = aliases[i];
+        const older = !l.info && !l.error && !!a?.info;
+        const image = older ? `${repository}:${build.version}-${arch}` : own;
+        const info = l.info ?? (older ? a!.info : null);
+        const error = l.error ?? (l.info ? null : (a?.error ?? null));
         const ofArch = jobs.filter((j) => archOf(j) === arch);
         const latest = ofArch[0];
-        const built = ofArch.find(
-          (j) => j.status === 'succeeded' && (j.result as { image?: unknown } | null)?.image === image,
-        );
+        const built = ofArch.find((j) => {
+          const r = j.result as { image?: unknown; digest?: unknown } | null;
+          return (
+            j.status === 'succeeded' && (r?.image === own || (older && !!info?.digest && r?.digest === info.digest))
+          );
+        });
         const state =
           latest && ACTIVE.has(latest.status)
             ? 'building'
-            : l.error
+            : error
               ? 'unknown'
               : l.info
                 ? 'current'
-                : latest?.status === 'failed'
-                  ? 'failed'
-                  : 'missing';
+                : older
+                  ? 'older'
+                  : latest?.status === 'failed'
+                    ? 'failed'
+                    : 'missing';
         return {
           arch,
           image,
           state,
-          digest: l.info?.digest ?? null,
-          size_bytes: l.info?.size_bytes ?? null,
-          error: l.error,
+          commit: l.info ? masterCommit : older ? commitOf(info?.digest) : null,
+          digest: info?.digest ?? null,
+          size_bytes: info?.size_bytes ?? null,
+          error,
           built_on: built ? nodeName(built) : null,
           built_at: built?.ended_at ?? null,
           job: latest ? ref(latest) : null,

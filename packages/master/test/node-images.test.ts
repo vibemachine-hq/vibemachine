@@ -4,6 +4,7 @@ import { VERSION } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import type { BuildInfo } from '../src/build-info.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
@@ -18,6 +19,10 @@ import { memoryDb } from './db.js';
 const WRITE = 'ghp_registryWriteToken-0123456789';
 const PULL = 'ghp_registryPullToken-0123456789';
 const REPO = 'registry.example.com/vibemachine-hq/vibemachine';
+// The master's build (VM-533): its images are tagged `<version>-<short sha>`.
+const SHA = '3ecb144f0123456789abcdef0123456789abcdef';
+const TAG = `${VERSION}-3ecb144f`;
+const BUILD: BuildInfo = { version: VERSION, commit: SHA, dirty: false, built_at: null, image: null };
 
 describe('GET /registry/node-images (task VM-279)', () => {
   let db: MasterDatabase;
@@ -26,7 +31,7 @@ describe('GET /registry/node-images (task VM-279)', () => {
   let tags: Map<string, { digest: string; size_bytes: number }>;
   let calls: TagLookupInput[];
   let fail: Error | null;
-  let start: (env?: Record<string, string>) => Promise<void>;
+  let start: (env?: Record<string, string>, build?: BuildInfo) => Promise<void>;
 
   beforeEach(async () => {
     db = memoryDb();
@@ -43,8 +48,9 @@ describe('GET /registry/node-images (task VM-279)', () => {
         return Promise.resolve(tags.get(input.tag) ?? null);
       },
     };
-    start = async (env = {}) => {
+    start = async (env = {}, build = BUILD) => {
       app = await buildApp({
+        buildInfo: build,
         env: loadEnv({ VIBEM_ROLE: 'master', ...env }),
         logger: createLogger({ level: 'silent', redactor }),
         redactor,
@@ -112,7 +118,7 @@ describe('GET /registry/node-images (task VM-279)', () => {
     expect(res.json()).toMatchObject({
       configured: false,
       reason: 'not_configured',
-      version: VERSION,
+      version: TAG,
       repository: null,
       arches: [
         { arch: 'amd64', state: 'unknown', image: null, job: null, nodes: [] },
@@ -127,8 +133,8 @@ describe('GET /registry/node-images (task VM-279)', () => {
     const pi = db.repos.nodes.create({ name: 'pi', arch: 'aarch64', vibem_version: VERSION });
     const deck = db.repos.nodes.create({ name: 'deck', arch: 'x86_64', vibem_version: VERSION });
     const rv = db.repos.nodes.create({ name: 'board', arch: 'riscv64', vibem_version: VERSION });
-    tags.set(`${VERSION}-arm64`, { digest: `sha256:${'b'.repeat(64)}`, size_bytes: 431_000_000 });
-    job(pi.id, 'succeeded', { image: `${REPO}:${VERSION}-arm64`, arch: 'arm64', node_name: 'pi' });
+    tags.set(`${TAG}-arm64`, { digest: `sha256:${'b'.repeat(64)}`, size_bytes: 431_000_000 });
+    job(pi.id, 'succeeded', { image: `${REPO}:${TAG}-arm64`, arch: 'arm64', node_name: 'pi' });
     const failed = job(deck.id, 'failed', null, 'build_failed: RUN pnpm build exited 1');
     const building = job(rv.id, 'running');
 
@@ -136,13 +142,16 @@ describe('GET /registry/node-images (task VM-279)', () => {
     expect(body).toMatchObject({
       configured: true,
       repository: REPO,
-      manifest: { image: `${REPO}:${VERSION}`, state: 'missing', error: null },
+      version: TAG,
+      build: `${VERSION}+3ecb144f`,
+      manifest: { image: `${REPO}:${TAG}`, state: 'missing', error: null },
     });
     expect(body.arches.map((a: { arch: string }) => a.arch)).toEqual(['amd64', 'arm64', 'riscv64']);
     const [amd, arm, risc] = body.arches;
     expect(arm).toMatchObject({
       state: 'current',
-      image: `${REPO}:${VERSION}-arm64`,
+      image: `${REPO}:${TAG}-arm64`,
+      commit: '3ecb144f',
       digest: `sha256:${'b'.repeat(64)}`,
       size_bytes: 431_000_000,
       built_on: 'pi',
@@ -160,7 +169,7 @@ describe('GET /registry/node-images (task VM-279)', () => {
     expect(calls[0]).toMatchObject({
       origin: 'https://registry.example.com',
       name: 'vibemachine-hq/vibemachine',
-      tag: VERSION,
+      tag: TAG,
       username: 'vibem-bot',
       password: WRITE,
     });
@@ -169,11 +178,47 @@ describe('GET /registry/node-images (task VM-279)', () => {
     await api('GET', '/registry/node-images');
     expect(calls.every((c) => c.password === PULL)).toBe(true);
     // Once amd64 is there too, and the manifest: all current.
-    tags.set(`${VERSION}-amd64`, { digest: `sha256:${'c'.repeat(64)}`, size_bytes: 1 });
-    tags.set(VERSION, { digest: `sha256:${'d'.repeat(64)}`, size_bytes: 0 });
+    tags.set(`${TAG}-amd64`, { digest: `sha256:${'c'.repeat(64)}`, size_bytes: 1 });
+    tags.set(TAG, { digest: `sha256:${'d'.repeat(64)}`, size_bytes: 0 });
     const after = (await api('GET', '/registry/node-images')).json();
     expect(after.manifest.state).toBe('current');
     expect(after.arches[0]).toMatchObject({ arch: 'amd64', state: 'current', built_on: null });
+  });
+
+  it('older (VM-533): only the moving alias of another build is there — never current, with its commit', async () => {
+    await configure();
+    const deck = db.repos.nodes.create({ name: 'deck', arch: 'x86_64', vibem_version: VERSION });
+    const stale = `sha256:${'f'.repeat(64)}`;
+    // A b21eccb8 build pushed earlier: its own tag and the alias `<version>-amd64` (same digest).
+    tags.set(`${VERSION}-b21eccb8-amd64`, { digest: stale, size_bytes: 5 });
+    tags.set(`${VERSION}-amd64`, { digest: stale, size_bytes: 5 });
+    tags.set(VERSION, { digest: `sha256:${'a'.repeat(64)}`, size_bytes: 0 });
+    job(deck.id, 'succeeded', {
+      image: `${REPO}:${VERSION}-b21eccb8-amd64`,
+      arch: 'amd64',
+      node_name: 'deck',
+      digest: stale,
+      commit: 'b21eccb8aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    });
+    const body = (await api('GET', '/registry/node-images')).json();
+    expect(body.manifest).toMatchObject({ image: `${REPO}:${VERSION}`, state: 'older' });
+    expect(body.arches[0]).toMatchObject({
+      arch: 'amd64',
+      state: 'older',
+      image: `${REPO}:${VERSION}-amd64`,
+      commit: 'b21eccb8',
+      digest: stale,
+      built_on: 'deck',
+    });
+    expect(body.arches[1]).toMatchObject({ arch: 'arm64', state: 'missing', commit: null });
+
+    // A master without a commit (from sources, `+unknown`): no build tag, so nothing is ever current.
+    await app.close();
+    await start({}, { ...BUILD, commit: null });
+    const unknown = (await api('GET', '/registry/node-images')).json();
+    expect(unknown).toMatchObject({ version: VERSION, build: `${VERSION}+unknown` });
+    expect(unknown.arches[0]).toMatchObject({ arch: 'amd64', state: 'older', commit: 'b21eccb8' });
+    expect(unknown.manifest.state).toBe('older');
   });
 
   it('target=run (VM-314): the run image tag of VIBEM_RUN_IMAGE with run image builds only; 409 without one', async () => {

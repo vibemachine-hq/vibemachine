@@ -1,12 +1,23 @@
 /**
  * Node image build job (task VM-277, part 1 of VM-269; SPEC §17.40): a master job `node.image_build` asks a chosen
  * node to build `images/vibemachine` natively from the master's own build context (`GET /api/v1/nodes/source.tar.gz`
- * with its node token) and push `<registry>/<ns>/vibemachine:<version>-<arch>` to the platform registry; optionally
- * the multi-arch manifest `<version>` once every architecture's image is there. The write token comes from the vault
+ * with its node token) and push `<registry>/<ns>/vibemachine:<version>-<short sha>-<arch>` (the master's commit,
+ * VM-533; `<version>-<arch>` without one) to the platform registry; the master then points the moving aliases
+ * `<version>-<arch>` and `latest-<arch>` at it and writes the multi-arch manifest `<version>-<short sha>` (aliases
+ * `<version>`, `latest`) once every architecture's image of that commit is there. The write token comes from the vault
  * when the job runs and travels only to the node over TLS or loopback. Node progress lines become job log lines.
  */
 import type { NodeImageBuildResult } from '@vibem/shared';
-import { IMAGE_BUILD_PROTOCOL, type JsonObject, type Node, type NodeImageBuildRequest, VERSION } from '@vibem/shared';
+import {
+  IMAGE_BUILD_PROTOCOL,
+  buildIdent,
+  buildTag,
+  nodeImageTags,
+  type JsonObject,
+  type Node,
+  type NodeImageBuildRequest,
+  VERSION,
+} from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
 import type { ImageBuildInput } from '../nodes/service.js';
@@ -52,7 +63,7 @@ export interface NodeImageBuildDeps {
   /** The master's build context on disk, or null (`VIBEM_NODE_SOURCE_TARBALL`, `/app/node-source.tar.gz`). */
   sourceTarball: () => string | null;
   /** Version and commit of the image (the master's own). */
-  build: { version?: string; commit: string | null };
+  build: { version?: string; commit: string | null; dirty?: boolean | null };
   /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `target: 'run'` builds and pushes its tag. */
   runImage?: string;
   /**
@@ -69,6 +80,16 @@ export class NodeImageBuilds {
 
   private get version(): string {
     return this.deps.build.version ?? VERSION;
+  }
+
+  /** The master's build with its version (VM-533). */
+  private get stamp() {
+    return { version: this.version, commit: this.deps.build.commit, dirty: this.deps.build.dirty ?? null };
+  }
+
+  /** The tag stem of node images of the master's build: `<version>-<short sha>`, the bare version without a commit. */
+  nodeTag(): string {
+    return buildTag(this.stamp) ?? this.version;
   }
 
   /**
@@ -151,6 +172,7 @@ export class NodeImageBuilds {
         if (ctx.signal.aborted) throw err;
         throw new Error(err instanceof Error ? err.message : String(err));
       };
+      const run = p.target === 'run';
       let input: ImageBuildInput;
       let node: Node;
       try {
@@ -173,7 +195,6 @@ export class NodeImageBuilds {
             password = this.deps.vault.reveal(target.secret);
           }
         }
-        const run = p.target === 'run';
         if (run && !this.deps.runImage) throw new Error('this master has no run image to build (VIBEM_RUN_IMAGE)');
         node = this.deps.registry.nodeFor(p.node_id, {
           minProto: run ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL,
@@ -182,8 +203,11 @@ export class NodeImageBuilds {
         });
         input = {
           image: this.repository(p.target),
-          // The run image is tagged like the master's own (`prod-<sha>`), so nodes find exactly that one (VM-298).
-          version: run ? runImageTag(this.deps.runImage!) : this.version,
+          // The run image is tagged like the master's own (`prod-<sha>`), so nodes find exactly that one (VM-298);
+          // the node image by the master's commit (`<version>-<short sha>`, VM-533).
+          version: run ? runImageTag(this.deps.runImage!) : this.nodeTag(),
+          build_version: buildIdent(this.stamp),
+          dirty: this.stamp.dirty === true,
           ...(run ? { target: 'run' as const } : {}),
           commit:
             this.deps.build.commit && /^[A-Za-z0-9._/-]{1,100}$/.test(this.deps.build.commit)
@@ -216,6 +240,24 @@ export class NodeImageBuilds {
         return fail(err);
       }
       const lists = this.masterManifests();
+      // Moving aliases of the node image (VM-533): `<version>-<arch>` and `latest-<arch>` now name this build.
+      const aliases: string[] = [];
+      if (lists?.manifests.retag && result.pushed && !run) {
+        const where = lists.locate();
+        const name = input.image.slice(input.image.indexOf('/') + 1);
+        const from = `${input.version}-${result.arch}`;
+        const to = nodeImageTags(this.stamp, result.arch).aliases.filter((t) => t !== from);
+        const r = await lists.manifests.retag({
+          origin: where.origin,
+          name,
+          from,
+          to,
+          username: input.username,
+          password: input.password,
+        });
+        if (r.status === 'pushed') aliases.push(...to.map((t) => `${input.image}:${t}`));
+        ctx.log(r.status === 'pushed' ? `aliases ${to.join(', ')} → ${from}` : `aliases ${to.join(', ')}: ${r.reason}`);
+      }
       if (lists && p.push && p.manifest) {
         if (!result.pushed) {
           result.manifest = { status: 'skipped', image: null, reason: 'the image was not pushed' };
@@ -239,6 +281,20 @@ export class NodeImageBuilds {
               ? `pushed manifest ${list} (${arches.sort().join(', ')}; ${r.digest})`
               : `manifest ${list} ${r.status}: ${r.reason}`,
           );
+          // The multi-arch aliases (VM-533): `<version>` and `latest` follow the newest complete build.
+          if (r.status === 'pushed' && !run && lists.manifests.retag) {
+            const to = [this.version, 'latest'].filter((t) => t !== input.version);
+            const a = await lists.manifests.retag({
+              origin: where.origin,
+              name,
+              from: input.version,
+              to,
+              username: input.username,
+              password: input.password,
+            });
+            if (a.status === 'pushed') aliases.push(...to.map((t) => `${input.image}:${t}`));
+            else ctx.log(`manifest aliases ${to.join(', ')}: ${a.reason}`);
+          }
         }
       }
       ctx.log(
@@ -254,6 +310,8 @@ export class NodeImageBuilds {
         node_name: node.name,
         registry: input.registry,
         commit: input.commit || null,
+        // The moving aliases now naming this build (VM-533).
+        aliases,
       } as unknown as JsonObject;
     };
   }

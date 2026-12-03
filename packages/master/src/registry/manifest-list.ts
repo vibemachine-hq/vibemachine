@@ -27,9 +27,23 @@ export interface ManifestListInput {
 export type ManifestListResult =
   { status: 'pushed'; digest: string; reason: null } | { status: 'skipped' | 'failed'; digest: null; reason: string };
 
+/** Moving aliases (task VM-533): `<name>:<from>` copied as each tag of `to` (the same manifest bytes, same digest). */
+export interface RetagInput {
+  origin: string;
+  name: string;
+  from: string;
+  to: string[];
+  username: string | null;
+  password: string | null;
+}
+
+export type RetagResult = { status: 'pushed'; reason: null } | { status: 'skipped' | 'failed'; reason: string };
+
 export interface RegistryManifestLists {
   /** Writes `<name>:<version>` when every architecture is there; never throws for registry answers. */
   push(input: ManifestListInput): Promise<ManifestListResult>;
+  /** Points the tags of `to` at the manifest of `from`; never throws for registry answers. Optional for fakes. */
+  retag?(input: RetagInput): Promise<RetagResult>;
 }
 
 const DOCKER_IMAGE = 'application/vnd.docker.distribution.manifest.v2+json';
@@ -48,6 +62,7 @@ interface Fetched {
   mediaType: string;
   digest: string;
   size: number;
+  bytes: Uint8Array;
   body: { mediaType?: string; manifests?: Partial<Descriptor & { annotations: Record<string, string> }>[] };
 }
 
@@ -55,7 +70,10 @@ export function httpManifestLists(opts: { fetch?: Fetch; timeoutMs?: number } = 
   const request = registryClient(opts);
   const scrub = (text: string, password: string | null) => (password ? text.split(password).join('***') : text);
 
-  const get = async (input: ManifestListInput, tag: string): Promise<Fetched | null> => {
+  const get = async (
+    input: Pick<ManifestListInput, 'origin' | 'name' | 'username' | 'password'>,
+    tag: string,
+  ): Promise<Fetched | null> => {
     const res = await request({
       url: `${input.origin}/v2/${input.name}/manifests/${encodeURIComponent(tag)}`,
       headers: { accept: MANIFEST_ACCEPT },
@@ -86,7 +104,7 @@ export function httpManifestLists(opts: { fetch?: Fetch; timeoutMs?: number } = 
     const mediaType = body.mediaType ?? header ?? DOCKER_IMAGE;
     const digest =
       res.headers.get('docker-content-digest') ?? `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
-    return { mediaType, digest, size: bytes.length, body };
+    return { mediaType, digest, size: bytes.length, bytes, body };
   };
 
   /** The platform entries one architecture contributes. */
@@ -118,7 +136,40 @@ export function httpManifestLists(opts: { fetch?: Fetch; timeoutMs?: number } = 
       }));
   };
 
+  const put = async (input: RetagInput, tag: string, mediaType: string, body: Uint8Array): Promise<string | null> => {
+    const res = await request({
+      url: `${input.origin}/v2/${input.name}/manifests/${encodeURIComponent(tag)}`,
+      method: 'PUT',
+      headers: { 'content-type': mediaType },
+      body,
+      name: input.name,
+      actions: 'pull,push',
+      username: input.username,
+      password: input.password,
+    });
+    if (res.ok) {
+      await res.body?.cancel();
+      return null;
+    }
+    const text = (await res.text().catch(() => '')).slice(0, 500);
+    return `the registry refused ${tag} (${res.status})${text ? `: ${text}` : ''}`;
+  };
+
   return {
+    async retag(input) {
+      try {
+        const m = await get(input, input.from);
+        if (!m) return { status: 'skipped', reason: `${input.from} is not in the registry` };
+        for (const tag of input.to) {
+          const refused = await put(input, tag, m.mediaType, m.bytes);
+          if (refused) return { status: 'failed', reason: scrub(refused, input.password) };
+        }
+        return { status: 'pushed', reason: null };
+      } catch (err) {
+        const message = err instanceof TagLookupError ? err.message : `lookup failed: ${(err as Error).message}`;
+        return { status: 'failed', reason: scrub(message, input.password) };
+      }
+    },
     async push(input) {
       const arches = [...new Set(input.arches)].sort();
       try {

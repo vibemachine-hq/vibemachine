@@ -128,7 +128,7 @@ export const NodeImageBuildResult = z.object({
 export type NodeImageBuildResult = z.infer<typeof NodeImageBuildResult>;
 
 /** State of one node image tag in the registry (task VM-279). */
-export const NODE_IMAGE_STATES = ['current', 'missing', 'building', 'failed', 'unknown'] as const;
+export const NODE_IMAGE_STATES = ['current', 'older', 'missing', 'building', 'failed', 'unknown'] as const;
 export type NodeImageState = (typeof NODE_IMAGE_STATES)[number];
 
 /** The latest `node.image_build` job of an architecture (task VM-279). */
@@ -157,10 +157,19 @@ export const NodeImagesStatus = named(
     /** Why the setting is not usable (`not_configured`, `incomplete`, `no_gitea_provider`), null when configured. */
     reason: z.string().nullable(),
     message: z.string().nullable(),
+    /**
+     * The tag stem looked up (task VM-533): `<version>-<short sha>` of the master's build, the bare version when the
+     * master has no commit (built from sources: then nothing is `current`), `<instance>-<sha>` for the run image.
+     */
     version: z.string(),
+    /** The master's build identity `<version>+<short sha>` (VM-533); absent from older masters. */
+    build: z.string().optional(),
     /** `<registry>/<ns>/vibemachine`, null when not configured. */
     repository: z.string().nullable(),
-    /** The multi-arch tag `<version>`: current, missing or unknown (lookup failed). */
+    /**
+     * The multi-arch tag `<version>-<short sha>`: current, older (only the moving `<version>` alias is there, from
+     * another build), missing or unknown (lookup failed).
+     */
     manifest: z.object({
       image: z.string().nullable(),
       state: z.enum(NODE_IMAGE_STATES),
@@ -169,13 +178,23 @@ export const NodeImagesStatus = named(
     arches: z.array(
       z.object({
         arch: z.string(),
-        /** `<repository>:<version>-<arch>`, null when not configured. */
+        /**
+         * `<repository>:<version>-<short sha>-<arch>` (the master's build, VM-533); for `older` the moving alias
+         * `<repository>:<version>-<arch>` that was found; null when not configured.
+         */
         image: z.string().nullable(),
         /**
-         * current (the tag is in the registry) · building (a build job of a node of this arch is queued or running) ·
-         * failed (missing and the latest build failed) · missing · unknown (the lookup failed: `error`).
+         * current (the image of the master's own commit is in the registry) · older (only the moving alias
+         * `<version>-<arch>` is there, from another build: `commit`; never current, VM-533) · building (a build job of
+         * a node of this arch is queued or running) · failed (missing and the latest build failed) · missing · unknown
+         * (the lookup failed: `error`).
          */
         state: z.enum(NODE_IMAGE_STATES),
+        /**
+         * The commit (short) the found image was built from: the master's for `current`; for `older` from the build job
+         * that pushed the same digest, null when unknown. Absent from older masters.
+         */
+        commit: z.string().nullable().optional(),
         digest: z.string().nullable(),
         /** Compressed size (config + layers) from the manifest; null when unknown. */
         size_bytes: z.number().nullable(),

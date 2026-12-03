@@ -234,6 +234,29 @@ describe('nodeImageLines (task VM-279)', () => {
       'arm64  current  sha256:bbbbbbbbbbbb…  431 MB  built on pi',
       'riscv64  missing  no node of this arch',
     ]);
+    // VM-533: the master's build; an alias of another build is an older build, never current.
+    expect(
+      nodeImageLines({
+        ...base,
+        version: '0.5.0-3ecb144f',
+        build: '0.5.0+3ecb144f',
+        manifest: { ...base.manifest, state: 'older' },
+        arches: [
+          {
+            ...arch,
+            arch: 'amd64',
+            image: 'x',
+            state: 'older',
+            commit: 'b21eccb8',
+            nodes: [{ id: 'N2', name: 'deck' }],
+          },
+        ],
+      }),
+    ).toEqual([
+      'r.example.com/ns/vibemachine:0.5.0-3ecb144f  manifest older build',
+      'master build 0.5.0+3ecb144f',
+      'amd64  older build (b21eccb8)  build: vibem node image build deck',
+    ]);
     expect(
       nodeImageLines({
         ...base,

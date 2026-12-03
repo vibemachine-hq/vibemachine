@@ -62,7 +62,7 @@ import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
 import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
 import { join } from 'node:path';
 import websocket from '@fastify/websocket';
-import { loadBuildInfo } from './build-info.js';
+import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import Fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -373,6 +373,8 @@ export interface AppDeps {
   previewResolver?: DnsResolver;
   /** Tag lookups in the container registry (tests: a fake; task VM-279); HTTP when omitted. */
   registryTags?: RegistryTagLookup;
+  /** The master's build stamp (tests: a build of a known commit, VM-533); `dist/build-info.json` when omitted. */
+  buildInfo?: BuildInfo;
   /** Multi-arch manifest writer of node image builds (VM-456); tests pass a fake. */
   registryManifestLists?: RegistryManifestLists;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
@@ -461,6 +463,7 @@ export async function buildApp({
   nodeImageSource,
   previewResolver,
   registryTags,
+  buildInfo,
   registryManifestLists,
   registryCatalog,
   scheduler: schedulerEnabled = false,
@@ -473,6 +476,8 @@ export async function buildApp({
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
 }: AppDeps): Promise<FastifyInstance> {
+  // The master's build stamp, read once (VM-533: tags and "current" follow its commit).
+  const masterBuildInfo = buildInfo ?? loadBuildInfo();
   const startedAt = now();
   const tlsMaterial = nodeTls?.ensure();
   let polyglot: PolyglotServer | undefined;
@@ -1477,7 +1482,7 @@ export async function buildApp({
         buildStamps: (node: Node) => {
           const live = nodeService?.liveBuild(node.id);
           return {
-            vibem_version: buildIdent(loadBuildInfo()),
+            vibem_version: buildIdent(masterBuildInfo),
             node_version: node.vibem_version
               ? live
                 ? buildIdent({ version: node.vibem_version, commit: live.commit })
@@ -2831,7 +2836,7 @@ export async function buildApp({
           ...(secretVault ? { vault: secretVault } : {}),
           nodes: { list: () => db.repos.nodes.list() },
           jobs: db.repos.jobs ?? { list: () => [] },
-          version: () => loadBuildInfo().version ?? VERSION,
+          build: () => masterBuildInfo,
           runTag: () => (env.runImage ? runImageTag(env.runImage) : null),
         });
         nodeImagesRef = nodeImages;
@@ -2856,7 +2861,7 @@ export async function buildApp({
             tokens: builtinRegistry.tokens,
             ca: () => (tlsMaterial ? nodeTls.ca() : null),
             sourceTarball: () => nodeSourceTarball(process.env),
-            build: { version: loadBuildInfo().version ?? VERSION, commit: loadBuildInfo().commit },
+            build: masterBuildInfo,
             address: {
               runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
               publicHosts: env.publicHosts,
@@ -2916,7 +2921,7 @@ export async function buildApp({
             nodes: nodeService,
             ...(secretVault ? { vault: secretVault } : {}),
             sourceTarball,
-            build: loadBuildInfo(),
+            build: masterBuildInfo,
             ...(env.runImage ? { runImage: env.runImage } : {}),
             manifestLists: registryManifestLists ?? httpManifestLists({ fetch: registryPushFetch }),
           });
@@ -2930,7 +2935,7 @@ export async function buildApp({
         }
       }
       if (db && nodeService) {
-        const masterBuild = loadBuildInfo();
+        const masterBuild = masterBuildInfo;
         // Node auto-update (task VM-440): idle nodes in their window move to the channel's target build.
         const autoUpdater = new NodeAutoUpdater({
           repos: db.repos,
@@ -3422,7 +3427,7 @@ export async function buildApp({
           web_build: webBuild(),
         };
       });
-      const build = loadBuildInfo();
+      const build = masterBuildInfo;
       api.get('/version', async (): Promise<VersionInfo> => ({
         version: build.version,
         build: buildIdent(build),

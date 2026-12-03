@@ -214,6 +214,9 @@ export async function runImageBuild(
           join(contextDir, input.target === 'run' ? RUN_IMAGE_DOCKERFILE : NODE_IMAGE_DOCKERFILE),
           '--build-arg',
           `VIBEM_BUILD_COMMIT=${input.commit}`,
+          // The build identity (VM-533): `/version`, `vibem --version` and the OCI labels of the image.
+          ...(input.build_version ? ['--build-arg', `VIBEM_BUILD_VERSION=${input.build_version}`] : []),
+          ...(input.dirty !== undefined ? ['--build-arg', `VIBEM_BUILD_DIRTY=${input.dirty ? '1' : '0'}`] : []),
           '--label',
           `${input.target === 'run' ? RUN_IMAGE_LABEL : NODE_IMAGE_LABEL}=${input.version}`,
           '-t',

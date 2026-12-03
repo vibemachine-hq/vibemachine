@@ -342,6 +342,17 @@ export const NodeImageBuildMessage = z.object({
   version: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
   /** `VIBEM_BUILD_COMMIT` of the image (the master's commit), empty when unknown. */
   commit: z.string().regex(/^[A-Za-z0-9._/-]{0,100}$/),
+  /**
+   * The build identity `<version>+<short sha>` (task VM-533; additive, older nodes ignore it): build arg
+   * `VIBEM_BUILD_VERSION` and label `org.opencontainers.image.version`; `version` is then the tag stem
+   * `<version>-<short sha>`.
+   */
+  build_version: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/)
+    .optional(),
+  /** The master's build had uncommitted changes (VM-533): build arg `VIBEM_BUILD_DIRTY`. */
+  dirty: z.boolean().optional(),
   push: z.boolean(),
   registry: z.string().min(1).max(300),
   username: z.string().min(1).max(200).nullable(),

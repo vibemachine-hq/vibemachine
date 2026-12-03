@@ -154,4 +154,20 @@ describe('multi-arch manifest on the master (VM-456)', () => {
       reason: 'the registry refused the manifest (403): denied for ***',
     });
   });
+
+  it('retag (VM-533): the moving aliases name the same manifest (same digest); a missing source is skipped', async () => {
+    const lists = httpManifestLists({ fetch: f });
+    const built = await image('arm64', DOCKER_IMAGE, '4.0.0-3ecb144f-arm64');
+    const r = await lists.retag!({ ...input, from: '4.0.0-3ecb144f-arm64', to: ['4.0.0-arm64', 'latest-arm64'] });
+    expect(r).toEqual({ status: 'pushed', reason: null });
+    for (const tag of ['4.0.0-arm64', 'latest-arm64']) {
+      const res = await f(url(`/manifests/${tag}`), { method: 'GET', headers: { accept: DOCKER_IMAGE } });
+      expect(res.status, tag).toBe(200);
+      expect(sha(Buffer.from(await res.arrayBuffer()))).toBe(built.digest);
+    }
+    expect(await lists.retag!({ ...input, from: '4.0.0-ffffffff-arm64', to: ['4.0.0-arm64'] })).toEqual({
+      status: 'skipped',
+      reason: '4.0.0-ffffffff-arm64 is not in the registry',
+    });
+  });
 });

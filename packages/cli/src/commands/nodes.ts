@@ -273,15 +273,19 @@ export function nodeImageLines(res: NodeImagesStatus): string[] {
   const mb = (b: number | null) => (b === null ? '' : `${Math.round(b / 1_000_000)} MB`);
   const out = res.configured
     ? [
-        `${res.repository}:${res.version}  manifest ${res.manifest.state}${res.manifest.error ? `: ${oneLine(res.manifest.error, 160)}` : ''}`,
+        `${res.repository}:${res.version}  manifest ${res.manifest.state === 'older' ? 'older build' : res.manifest.state}${res.manifest.error ? `: ${oneLine(res.manifest.error, 160)}` : ''}`,
       ]
     : [`no usable registry (${res.reason}): ${oneLine(res.message ?? '', 200)} — vibemachine ${res.version}`];
+  // The master's build (VM-533): "current" means an image of exactly this commit.
+  if (res.build)
+    out.push(`master build ${res.build}${res.build.endsWith('+unknown') ? ': no commit, nothing is current' : ''}`);
   for (const a of res.arches) {
     const job = a.job;
     out.push(
       line(
         a.arch,
-        a.state,
+        // Only a moving alias of another build is there (VM-533): never "current".
+        a.state === 'older' ? `older build (${a.commit ?? 'unknown'})` : a.state,
         a.digest ? `${a.digest.slice(0, 19)}…` : '',
         mb(a.size_bytes),
         a.built_on ? `built on ${a.built_on}` : '',
@@ -289,7 +293,7 @@ export function nodeImageLines(res: NodeImagesStatus): string[] {
         job && (a.state === 'building' || a.state === 'failed')
           ? `job ${job.id}${job.node_name ? ` on ${job.node_name}` : ''}`
           : '',
-        a.state === 'missing' || a.state === 'failed'
+        a.state === 'missing' || a.state === 'failed' || a.state === 'older'
           ? a.nodes.length
             ? `build: vibem node image build ${a.nodes[0]!.name}`
             : 'no node of this arch'

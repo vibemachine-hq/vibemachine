@@ -57,6 +57,32 @@ const job = (over: Record<string, unknown>) => ({
 });
 
 describe('NodeImagesCard (task VM-279)', () => {
+  it('older build (VM-533): an alias of another commit, never current; a build of the master commit is offered', () => {
+    const html = render(
+      {
+        ...status([
+          {
+            ...base,
+            arch: 'amd64',
+            image: `${REPO}:0.5.0-amd64`,
+            state: 'older',
+            commit: 'b21eccb8',
+            digest: `sha256:aaaa${'0'.repeat(56)}bbbb`,
+            nodes: [{ id: 'N2', name: 'deck' }],
+          },
+        ]),
+        version: '0.5.0-3ecb144f',
+        build: '0.5.0+3ecb144f',
+        manifest: { image: `${REPO}:0.5.0`, state: 'older', error: null },
+      },
+      [node('N2', 'deck', 'x86_64')],
+    );
+    expect(html).toContain('older build (b21eccb8)');
+    expect(html).not.toContain('>current<');
+    expect(html).toContain('Build on <!-- -->deck');
+    expect(html).toContain('the master runs 0.5.0+3ecb144f');
+  });
+
   it('current, missing with a build candidate, building, failed, unknown', () => {
     const html = render(
       status([

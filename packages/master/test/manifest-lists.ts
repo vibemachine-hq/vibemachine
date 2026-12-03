@@ -1,11 +1,25 @@
 // A fake multi-arch manifest writer (VM-456) over a set of image refs `<host>/<name>:<tag>`, shared by the node image
-// build tests: the manifest is pushed when every architecture's `<version>-<arch>` is in the set.
-import type { ManifestListInput, RegistryManifestLists } from '../src/registry/manifest-list.js';
+// build tests: the manifest is pushed when every architecture's `<version>-<arch>` is in the set; retags copy a tag.
+import type { ManifestListInput, RegistryManifestLists, RetagInput } from '../src/registry/manifest-list.js';
 
-export function fakeManifestLists(registry: Set<string>): RegistryManifestLists & { calls: ManifestListInput[] } {
+export function fakeManifestLists(
+  registry: Set<string>,
+): Required<RegistryManifestLists> & { calls: ManifestListInput[]; retags: RetagInput[] } {
   const calls: ManifestListInput[] = [];
+  const retags: RetagInput[] = [];
   return {
     calls,
+    retags,
+    // Moving aliases (VM-533): every `to` tag now names what `from` names.
+    retag: (input) => {
+      retags.push(input);
+      const repo = `${new URL(input.origin).host}/${input.name}`;
+      if (!registry.has(`${repo}:${input.from}`)) {
+        return Promise.resolve({ status: 'skipped', reason: `${input.from} is not in the registry` });
+      }
+      for (const t of input.to) registry.add(`${repo}:${t}`);
+      return Promise.resolve({ status: 'pushed', reason: null });
+    },
     push: (input) => {
       calls.push(input);
       const repo = `${new URL(input.origin).host}/${input.name}`;

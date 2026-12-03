@@ -26,6 +26,8 @@ type Arch = NodeImagesStatus['arches'][number];
 
 const STATE: Record<Arch['state'], { tone: Tone; label: string }> = {
   current: { tone: 'green', label: 'current' },
+  // Only the moving alias of another build is in the registry (VM-533): never current.
+  older: { tone: 'yellow', label: 'older build' },
   missing: { tone: 'yellow', label: 'missing' },
   building: { tone: 'blue', label: 'building' },
   failed: { tone: 'red', label: 'failed' },
@@ -185,8 +187,10 @@ function ArchAction({
   );
 }
 
-function StatePill({ state }: { state: Arch['state'] }) {
-  return <Pill tone={STATE[state].tone}>{STATE[state].label}</Pill>;
+/** `older build (b21eccb8)` names the build the alias points at (VM-533). */
+function StatePill({ state, commit }: { state: Arch['state']; commit?: string | null }) {
+  const label = state === 'older' ? `older build (${commit ?? 'unknown'})` : STATE[state].label;
+  return <Pill tone={STATE[state].tone}>{label}</Pill>;
 }
 
 export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
@@ -235,7 +239,7 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
           <table className="w-full table-fixed text-[13px] max-md:hidden">
             <colgroup>
               <col className="w-[120px]" />
-              <col className="w-[110px]" />
+              <col className="w-[170px]" />
               <col />
               <col className="w-[120px]" />
               <col className="w-[80px]" />
@@ -258,7 +262,7 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
                     <Tag>{a.arch}</Tag>
                   </td>
                   <td className="px-2 py-2.5">
-                    <StatePill state={a.state} />
+                    <StatePill state={a.state} commit={a.commit ?? null} />
                   </td>
                   <td className="truncate px-2 py-2.5 font-mono text-[12px] text-tx2" title={a.digest ?? undefined}>
                     {a.state === 'missing' || a.state === 'failed' ? (
@@ -281,9 +285,9 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
               <li key={a.arch} className="flex flex-col gap-1.5 px-4 py-3 text-[13px]">
                 <div className="flex items-center gap-2">
                   <Tag>{a.arch}</Tag>
-                  <StatePill state={a.state} />
+                  <StatePill state={a.state} commit={a.commit ?? null} />
                 </div>
-                {a.state === 'current' ? (
+                {a.state === 'current' || a.state === 'older' ? (
                   <div className="flex flex-wrap gap-x-3 font-mono text-[12px] text-tx2">
                     <span>{shortDigest(a.digest)}</span>
                     {a.built_on ? <span>{a.built_on}</span> : null}
@@ -299,9 +303,11 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
             <StatePill state={d.manifest.state} />
             {d.manifest.state === 'missing'
               ? ' — pushed by the build of the last missing architecture.'
-              : d.manifest.error
-                ? ` — ${d.manifest.error}`
-                : ''}
+              : d.manifest.state === 'older'
+                ? ` — only the moving alias of another build; the master runs ${d.build ?? d.version}.`
+                : d.manifest.error
+                  ? ` — ${d.manifest.error}`
+                  : ''}
           </p>
         </>
       )}

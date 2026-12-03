@@ -9,6 +9,7 @@ import { Writable } from 'node:stream';
 import { VERSION, type Job, type JobLogLine } from '@vibem/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../master/src/app.js';
+import type { BuildInfo } from '../../master/src/build-info.js';
 import { TokenService } from '../../master/src/auth/tokens.js';
 import { loadEnv } from '../../master/src/env.js';
 import { FakeGitProvider } from '../../master/src/git/index.js';
@@ -72,7 +73,14 @@ function fakeDocker(arch: string, registry: Set<string>, opts: { hold?: boolean 
 }
 
 async function setup(
-  opts: { proto?: number; source?: boolean; hold?: boolean; registry?: Set<string>; runImage?: string } = {},
+  opts: {
+    proto?: number;
+    source?: boolean;
+    hold?: boolean;
+    registry?: Set<string>;
+    runImage?: string;
+    build?: BuildInfo;
+  } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'vibem-image-build-e2e-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -107,6 +115,7 @@ async function setup(
     tokens,
     git: new FakeGitProvider(),
     registryManifestLists,
+    ...(opts.build ? { buildInfo: opts.build } : {}),
   });
   let port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
   for (;;) {
@@ -185,6 +194,7 @@ async function setup(
     extracted,
     registry,
     lists: registryManifestLists.calls,
+    retags: registryManifestLists.retags,
     nodeToken: joined.token,
     logs: () => logs,
   };
@@ -225,6 +235,39 @@ describe('node image build job (task VM-277)', () => {
     const again = await t.call('POST', '/nodes/pi/image-build', { push: false });
     expect(again.status).toBe(202);
     expect(again.body.job_id).not.toBe(id);
+  });
+
+  it('a master built from a commit (VM-533): <version>-<sha>-<arch>, the moving aliases, the build identity', async () => {
+    const SHA = '3ecb144f0123456789abcdef0123456789abcdef';
+    const TAG = `${VERSION}-3ecb144f`;
+    const registry = new Set([`${REPO}:${TAG}-amd64`]);
+    const t = await setup({
+      registry,
+      build: { version: VERSION, commit: SHA, dirty: false, built_at: null, image: null },
+    });
+    const id = (await t.call('POST', '/nodes/pi/image-build', {})).body.job_id as string;
+    await until(async () => ['succeeded', 'failed'].includes((await t.job(id)).status), 15_000);
+    const job = await t.job(id);
+    expect(job.status, job.error ?? '').toBe('succeeded');
+    expect(job.result).toMatchObject({
+      image: `${REPO}:${TAG}-arm64`,
+      commit: SHA,
+      manifest: { status: 'pushed', image: `${REPO}:${TAG}` },
+      aliases: [`${REPO}:${VERSION}-arm64`, `${REPO}:latest-arm64`, `${REPO}:${VERSION}`, `${REPO}:latest`],
+    });
+    for (const tag of [`${TAG}-arm64`, `${VERSION}-arm64`, 'latest-arm64', TAG, VERSION, 'latest']) {
+      expect(registry.has(`${REPO}:${tag}`), tag).toBe(true);
+    }
+    expect(t.retags.map((r) => [r.from, r.to])).toEqual([
+      [`${TAG}-arm64`, [`${VERSION}-arm64`, 'latest-arm64']],
+      [TAG, [VERSION, 'latest']],
+    ]);
+    // The node builds with the build identity: /version, `vibem --version` and the OCI labels of the image.
+    const build = t.fake.calls.find((c) => c[0] === 'build')!;
+    expect(build).toContain(`VIBEM_BUILD_COMMIT=${SHA}`);
+    expect(build).toContain(`VIBEM_BUILD_VERSION=${VERSION}+3ecb144f`);
+    expect(build).toContain('VIBEM_BUILD_DIRTY=0');
+    expect(build).toContain(`${REPO}:${TAG}-arm64`);
   });
 
   it('pushes the multi-arch manifest once the other architecture is in the registry', async () => {
