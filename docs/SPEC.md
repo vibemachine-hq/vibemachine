@@ -343,13 +343,22 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
   inactive file cache, which counted a master's SQLite pages and logs) —, `memory.peak`, `memory.max`; null where
   unknown or unlimited). At ≥ 80 % of the limit the node shows the problem `agent_memory_high` (warning) and the owner
-  gets one `health` item per episode (key `node-agent-memory:<node>`), resolved below 70 %. The node page's System card
+  gets one `health` item per episode (key `node-agent-memory:<node>`) once the share stayed at or above 80 % for 3 min
+  without a break, resolved after it stayed below 70 % for 15 min (VM-686: the heap share swings with every GC, and
+  raising/resolving on single heartbeats made the items flap). The node page's System card
   shows the line "Node agent". **Heap (VM-592):** `agent_memory` also carries `heap_used_mb`/`heap_limit_mb` (V8);
   the problem and health item fire on the worse of container and heap share. The image's entrypoint derives
   `--max-old-space-size` from the cgroup limit (limit minus max(¼, 96 MB), at least 64 MB; `VIBEM_HEAP_MB` overrides,
   a value in `NODE_OPTIONS` wins, no limit keeps Node's default) — Node 22 alone never goes below ~259 MB of heap. The
   node container's default limit is 512 MB (`VIBEM_NODE_MEM_LIMIT`, the provisioned `docker run`; was 256 MB);
-  existing node containers keep theirs until recreated. **master+node (VM-600):** the in-process node reports
+  existing node containers keep theirs until recreated. **Heap limit vs container (VM-686):** V8 keeps the heap limit
+  it started with, so a container resized live (`docker update --memory`) keeps the old heap (steamdeck: 384 MB, sized
+  for its 512 MB start, under a 1 GiB limit). The entrypoint exports `VIBEM_HEAP_SIZED_FOR_MB` (the container MB it
+  sized the heap for; not set when the heap was set by hand) and the heartbeat carries it as
+  `agent_memory.heap_sized_for_mb`. When the live `limit_mb` differs from it by more than max(32 MB, 10 %), or the heap
+  limit is above the container limit, the node shows the problem `agent_heap_mismatch` (warning) and the owner gets one
+  `health` item (key `node-agent-heap-limit:<node>`) saying to restart the container; it resolves once a heartbeat fits.
+  **master+node (VM-600):** the in-process node reports
   `agent_memory.with_master: true` — its process, heap and cgroup are the master's (master + node agent + children);
   the problem ("Master + node memory/heap high") and the health item then name the master container and its knob
   `VIBEM_MEM_LIMIT`, a node container names the node agent and `VIBEM_NODE_MEM_LIMIT`; both show the process's own RSS

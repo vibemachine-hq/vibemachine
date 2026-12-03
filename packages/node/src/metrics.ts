@@ -42,6 +42,17 @@ export interface MetricsProbe {
   rss?(): number;
   /** The agent's V8 heap in bytes (default `v8.getHeapStatistics()`; task VM-592). */
   heap?(): { used: number; limit: number };
+  /**
+   * The container size in MB the entrypoint sized the heap for (task VM-686; default `VIBEM_HEAP_SIZED_FOR_MB`),
+   * undefined when the heap was not sized from the container limit.
+   */
+  heapSizedForMb?(): number | undefined;
+}
+
+/** `VIBEM_HEAP_SIZED_FOR_MB` the entrypoint exported (task VM-686), when it is a positive number. */
+function heapSizedForMb(): number | undefined {
+  const v = Number(process.env.VIBEM_HEAP_SIZED_FOR_MB);
+  return Number.isFinite(v) && v > 0 ? v : undefined;
 }
 
 /** cgroup v2 files of the agent's own cgroup (the node container's, task VM-551). */
@@ -235,10 +246,12 @@ export class MetricsCollector {
       this.probe.readFile(`${CGROUP}/memory.stat`).catch(() => ''),
     ]);
     const mb = (b: number | null) => (b === null ? null : Math.round(b / MB));
+    const sizedFor = this.probe.heapSizedForMb ? this.probe.heapSizedForMb() : heapSizedForMb();
     return {
       rss_mb: Math.round(rss / MB),
       heap_used_mb: Math.round(heap.used / MB),
       heap_limit_mb: Math.round(heap.limit / MB),
+      ...(sizedFor !== undefined ? { heap_sized_for_mb: sizedFor } : {}),
       used_mb: mb(unreclaimableBytes(current, stat)),
       peak_mb: mb(peak),
       limit_mb: mb(max),

@@ -90,6 +90,43 @@ export function agentMemoryMessage(
         'no runs are active.';
 }
 
+/**
+ * A V8 heap limit that no longer fits the container (task VM-686), or null. `resized`: the entrypoint sized the heap
+ * for a container of `sized_for` MB at start, the container has another limit now (resized live, e.g. `docker update
+ * --memory`, without a restart: V8 keeps the limit it started with). `above_limit`: the heap may outgrow the container,
+ * so the kernel kills the agent before V8 collects. A heap set by hand (`VIBEM_HEAP_MB`) only counts for the second.
+ */
+export function agentHeapMismatch(
+  m: Pick<AgentMemory, 'limit_mb' | 'heap_limit_mb' | 'heap_sized_for_mb'> | undefined,
+): { kind: 'resized' | 'above_limit'; heap: number; limit: number; sizedFor: number | null } | null {
+  if (!m || m.limit_mb === null || m.heap_limit_mb === undefined) return null;
+  const sizedFor = m.heap_sized_for_mb ?? null;
+  const base = { heap: m.heap_limit_mb, limit: m.limit_mb, sizedFor };
+  if (sizedFor !== null && Math.abs(m.limit_mb - sizedFor) > Math.max(32, sizedFor * 0.1)) {
+    return { kind: 'resized', ...base };
+  }
+  return m.heap_limit_mb > m.limit_mb ? { kind: 'above_limit', ...base } : null;
+}
+
+/** What a heap limit mismatch means and what to do (task VM-686). */
+export function agentHeapMismatchMessage(
+  x: NonNullable<ReturnType<typeof agentHeapMismatch>>,
+  withMaster: boolean | undefined,
+): string {
+  const who = withMaster ? 'The VibeMachine process (master + node agent)' : 'The node agent';
+  const box = withMaster ? 'master container' : 'node container';
+  const restart = withMaster
+    ? 'Recreate or restart the master container when no runs are active'
+    : 'Restart the node container when no runs are active (docker restart vibem-node, or Update on the node page)';
+  return x.kind === 'resized'
+    ? `${who} started with a ${x.heap} MB JavaScript heap limit, sized for a ${x.sizedFor} MB ${box}; the ${box} ` +
+        `has ${x.limit} MB now (changed without a restart, e.g. docker update --memory). The heap limit is fixed when ` +
+        `the process starts, so the agent ${x.limit > (x.sizedFor ?? 0) ? 'cannot use the added memory and aborts with "JavaScript heap out of memory" early' : 'may outgrow the smaller container'}. ${restart}: the entrypoint then sizes the heap for the new limit.`
+    : `${who} has a ${x.heap} MB JavaScript heap limit, above its ${box}'s ${x.limit} MB memory limit: the kernel ` +
+        `kills it at the container limit before V8 collects, and every run on the node is lost. Remove VIBEM_HEAP_MB ` +
+        `or set it below the limit, then ${restart.charAt(0).toLowerCase()}${restart.slice(1)}.`;
+}
+
 const UNCORDON = { action: 'uncordon', label: 'Uncordon' } as const;
 
 export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
@@ -216,6 +253,16 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       severity: 'warning',
       title: `${hb?.agent_memory?.with_master ? 'Master + node' : 'Node agent'} ${mem.kind === 'heap' ? 'heap' : 'memory'} high — ${Math.round(mem.share * 100)} %`,
       message: agentMemoryMessage(mem, hb?.agent_memory),
+      since: hb?.at ?? null,
+    });
+  }
+  const heapMismatch = agentHeapMismatch(hb?.agent_memory);
+  if (heapMismatch) {
+    add({
+      code: 'agent_heap_mismatch',
+      severity: 'warning',
+      title: heapMismatch.kind === 'resized' ? 'Heap limit from before a resize' : 'Heap limit above container limit',
+      message: agentHeapMismatchMessage(heapMismatch, hb?.agent_memory?.with_master),
       since: hb?.at ?? null,
     });
   }
