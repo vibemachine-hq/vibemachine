@@ -22,7 +22,7 @@ def body(t, key):
         f"**{head}**\n{t['wrong']}",
         f"**Expected:** {t['expected']}",
         f"**Likely cause:** {t['cause']}",
-        '**Acceptance:** ' + '; '.join(t['acc']) + ' (e2e at 1280 and 390 px).',
+        '**Acceptance:** ' + '; '.join(t['acc']) + '.',
     ]
     return '\n\n'.join(parts) + FOOT + f"\n\nScreenshots: `vibem artifact ls --task {key}`"
 
