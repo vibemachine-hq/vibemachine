@@ -25,7 +25,8 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-async function until(cond: () => boolean, ms = 8000): Promise<void> {
+// 12 s: with every CPU running a test worker (VIBEM_TEST_WORKERS, task VM-530) the local node took > 8 s to connect.
+async function until(cond: () => boolean, ms = 12_000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('timed out');
