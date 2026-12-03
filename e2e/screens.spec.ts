@@ -9709,6 +9709,11 @@ test('inbox: open node info items are gray — their options and Resolve in the 
   // The detail reads as a note with one line per node.
   await updated.getByRole('button').first().click();
   await expect(page.getByText('claude 2.1.330 → 2.1.331, codex 0.176.0 → 0.177.0').first()).toBeVisible();
+  // Its auto-resolve in 3 days names the day, not a bare clock that reads as already past (VM-612).
+  const day = await page.evaluate(() =>
+    new Date(Date.now() + 3 * 86_400_000).toLocaleString('en-GB', { day: 'numeric', month: 'short' }),
+  );
+  await expect(page.getByText(new RegExp(`^default applies ${day}, \\d\\d:\\d\\d$`)).first()).toBeVisible();
   await check(page, w, info, 'inbox-tool-updates-detail');
   await page.goto(`${base()}/inbox?type=node`);
   await settle(page);
@@ -10366,4 +10371,93 @@ test('settings › updates & backups: real Back up now, then empty, filled (long
   await page.reload();
   await expect(page.getByRole('alert').filter({ hasText: 'Only the owner sees and takes backups.' })).toBeVisible();
   await check(page, w, info, 'settings-backups-forbidden');
+});
+
+test('dashboard shows node problems: live runs on an unreachable node warn, a node row shows its main problem (VM-608)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // Phase 1: pi5-master is unreachable, last seen 7 min ago; the seeded running shop run is still on it.
+  let mode: 'down' | 'docker' = 'down';
+  const docker = {
+    code: 'docker_unavailable',
+    severity: 'error',
+    title: 'Docker unavailable',
+    message: 'The node cannot reach Docker, so container runs cannot start: start Docker on the machine.',
+    since: null,
+    fix: null,
+  };
+  await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const items = body.items.map((n) => {
+      const fresh = freshNode(n);
+      const hb = fresh.last_heartbeat as Record<string, unknown> | null;
+      if (mode === 'down') {
+        return {
+          ...fresh,
+          status: 'unreachable',
+          last_heartbeat: hb ? { ...hb, at: new Date(Date.now() - 7 * 60_000).toISOString() } : hb,
+          problems: [
+            {
+              code: 'unreachable',
+              severity: 'error',
+              title: 'Offline — no heartbeat',
+              message: 'It stopped sending heartbeats.',
+              since: null,
+              fix: null,
+            },
+          ],
+        };
+      }
+      return { ...fresh, status: 'ready', problems: [docker], last_heartbeat: hb ? { ...hb, docker_ok: false } : hb };
+    });
+    await r.fulfill({ response: res, json: { ...body, items } });
+  });
+  const runs = await api<{ items: { mode: string; status: string; node_id: string | null }[] }>(page, '/runs?limit=50');
+  expect(
+    runs.items.some((r) => r.status === 'running' && r.node_id),
+    LIVE_SHOP_RUN,
+  ).toBe(true);
+  for (const theme of ['light', 'dark'] as const) {
+    mode = 'down';
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const live = page.locator('section', { has: page.getByRole('heading', { name: 'Live runs', exact: true }) });
+    const note = live.getByRole('note', { name: 'node unreachable' }).first();
+    await expect(note).toBeVisible();
+    await expect(note).toContainText('Node pi5-master unreachable · last seen 7 min ago');
+    const bar = live.getByRole('progressbar').first();
+    if (await bar.count()) {
+      await expect(bar.locator('span')).toHaveAttribute('style', /var\(--tx3\)/);
+    }
+    const nodesCard = page.locator('section', { has: page.getByRole('heading', { name: 'Nodes', exact: true }) });
+    await expect(nodesCard.getByText('Offline — no heartbeat')).toBeVisible();
+    await check(page, w, info, `dashboard-node-down-${theme}`);
+
+    // Phase 2: the node is back but Docker is unavailable: the row says so in red, the runs no longer warn.
+    mode = 'docker';
+    await page.reload();
+    await settle(page);
+    const problem = nodesCard.getByText('Docker unavailable', { exact: true });
+    await expect(problem).toBeVisible();
+    await expect(problem).toHaveCSS(
+      'color',
+      await page.evaluate(() => {
+        const el = document.createElement('span');
+        el.style.color = 'var(--red)';
+        document.body.append(el);
+        const c = getComputedStyle(el).color;
+        el.remove();
+        return c;
+      }),
+    );
+    await expect(live.getByRole('note', { name: 'node unreachable' })).toHaveCount(0);
+    await check(page, w, info, `dashboard-node-docker-${theme}`);
+  }
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
+  expect(w.problems).toEqual([]);
 });

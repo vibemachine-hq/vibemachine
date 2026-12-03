@@ -42,7 +42,7 @@ import {
   type EffectiveConfig,
 } from '../ui/slots.js';
 import { NodeDockerLine } from './containers/ContainersPanel.js';
-import { nodeRunsText, nodeState } from './NodesPage.js';
+import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
 import { providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
 
@@ -70,6 +70,11 @@ export function startOfToday(now = Date.now()): string {
 export function nodeReports(node: Node | undefined, now = Date.now()): boolean {
   const at = node?.last_heartbeat?.at;
   return !!node && node.status !== 'unreachable' && !!at && now - Date.parse(at) <= 120_000;
+}
+
+/** An active run whose node stopped reporting (VM-608); unplaced runs and ended runs never count. */
+export function runNodeDown(run: Pick<Run, 'status'>, node: Node | undefined, now = Date.now()): boolean {
+  return !!node && ACTIVE_RUN.has(run.status) && !nodeReports(node, now);
 }
 
 export function runProgress(run: Pick<Run, 'started_at' | 'created_at'>, limitMin: number | null, now = Date.now()) {
@@ -319,6 +324,8 @@ function RunCard({
     retry: false,
   });
   const prog = runProgress(run, limitMin);
+  // A run on a node that stopped reporting (VM-608): a red note and a grey bar instead of a healthy-looking card.
+  const nodeDown = runNodeDown(run, node);
   const tok = run.usage.input + run.usage.output;
   const lastTool = monitor.data?.agent?.last_tool;
   const href = runHref(project, run.id) ?? '/activity';
@@ -384,10 +391,18 @@ function RunCard({
           >
             <span
               className="block h-full rounded-full"
-              style={{ width: `${prog.pct}%`, background: prog.pct >= 90 ? 'var(--ac)' : 'var(--blue)' }}
+              style={{
+                width: `${prog.pct}%`,
+                background: nodeDown ? 'var(--tx3)' : prog.pct >= 90 ? 'var(--ac)' : 'var(--blue)',
+              }}
             />
           </div>
         )}
+        {nodeDown ? (
+          <div role="note" aria-label="node unreachable" className="mt-1.5 text-[12px] break-words text-red">
+            {`Node ${node!.name} unreachable · last seen ${ago(node!.last_heartbeat?.at)} — the run is lost if it does not come back.`}
+          </div>
+        ) : null}
         {lastTool && (
           <div className="mt-1.5 flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-tx3">
             <Wrench size={11} aria-hidden="true" className="shrink-0" />
@@ -534,6 +549,8 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
                     <NodeStatePill state={stale && n.status === 'ready' ? 'unreachable' : n.status} />
                     <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3">{nodeRunsText(n, true)}</span>
                   </div>
+                  {/* Its main problem as on the Nodes list (VM-608, VM-469): Docker unavailable, disk full, … */}
+                  <MainProblem node={n} className="-mt-1 mb-2 max-w-full" />
                   <StaleMeters stale={stale} lastSeen={hb?.at}>
                     <ResourceMeter
                       label="CPU"
@@ -557,7 +574,12 @@ function NodesCard({ nodes, loading, error }: { nodes: Node[] | undefined; loadi
                       }
                     />
                   </StaleMeters>
-                  {stale ? null : <NodeDockerLine nodeId={n.id} />}
+                  {stale ? null : (
+                    <NodeDockerLine
+                      nodeId={n.id}
+                      showError={!n.problems?.some((p) => p.code === 'docker_unavailable')}
+                    />
+                  )}
                 </li>
               );
             })}

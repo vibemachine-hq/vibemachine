@@ -28,6 +28,7 @@ import {
   typeLabel,
   typeTone,
   untilText,
+  autoResolveLead,
 } from './InboxPage.js';
 
 const P1 = '01JPROJ0000000000000000001';
@@ -170,6 +171,21 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('unblocks the 1 linked task');
     expect(html).toContain('Thinking about it');
     expect(html).toContain('Back to inbox');
+  });
+
+  it('an auto-resolve time on another day shows its date, today only the clock (VM-612)', () => {
+    const t0 = Date.parse('2026-12-03T12:15:00Z');
+    expect(autoResolveLead('question', '2026-12-04T11:57:00Z', t0)).toBe('default applies ');
+    expect(autoResolveLead('question', '2026-12-03T15:00:00Z', t0)).toBe('default applies at ');
+    expect(autoResolveLead('assumption', '2026-12-05T10:57:00Z', t0)).toBe('confirms itself ');
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    const digest = { ...question, auto_resolve_after: 1440, auto_resolve_at: tomorrow.toISOString() };
+    const html = render(`/inbox?item=${question.id}`, [digest], (c) =>
+      c.setQueryData(inboxItemKey(question.id), digest),
+    );
+    const day = tomorrow.toLocaleString('en-GB', { day: 'numeric', month: 'short' });
+    expect(html).toContain(`default applies <span class="font-mono text-tx2">${day}, `);
+    expect(html).not.toContain('default applies at');
   });
 });
 

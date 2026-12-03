@@ -796,8 +796,11 @@ function Warnings({ node: n }: { node: Node }) {
 /** Overview (VM-220): the glance — health, load, runs, updates — then live meters, runs, pending updates, self-test. */
 const PROBLEM_TONE = { error: 'red', warning: 'yellow', info: 'blue' } as const;
 
-/** The node's most serious problem as one short line (Nodes list, task VM-469); its message as the tooltip. */
-function MainProblem({ node: n, className = '' }: { node: Node; className?: string }) {
+/**
+ * The node's most serious problem as one short line (Nodes list, task VM-469; Dashboard Nodes card, VM-608); its message
+ * as the tooltip.
+ */
+export function MainProblem({ node: n, className = '' }: { node: Node; className?: string }) {
   const p = n.problems?.[0];
   if (!p) return null;
   return (
