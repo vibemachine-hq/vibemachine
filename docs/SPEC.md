@@ -1259,7 +1259,12 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   local HTML mockups in the repo are the default design path for every provider; the reference is the repo export
   `docs/design/mockups/` (plus an artifact export the owner attaches to a task), and the harness says so. A per-node
   claude.ai login for artifacts and Codex image generation wait for the owner's decision
-  (`docs/proposals/VM-524-design-tools-headless.md`, steps 2–5).
+  (`docs/proposals/VM-524-design-tools-headless.md`, steps 2–5). The owner chose to verify first (VM-537):
+  `node scripts/design-tools-check.mjs [--artifact <url>] [--codex-home <account dir>]`, run by the owner by hand on a
+  node (never in the gate or a run), signs in once in a fresh private `CLAUDE_CONFIG_DIR` and spends at most 3 small
+  Claude sessions (haiku, low effort, ≤ 4 turns: login + `CLAUDE_CODE_ARTIFACT=1` tool list and a tiny publish, a read
+  of the given artifact, an injected `CLAUDE_CODE_OAUTH_TOKEN` + `CLAUDE_CODE_ARTIFACT=1`) and 1 Codex `image_gen`
+  call; it writes a redacted `report.md`/`report.json` (private transcripts beside them) and deletes the login.
 - **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
