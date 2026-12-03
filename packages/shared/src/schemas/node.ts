@@ -295,7 +295,8 @@ export const NodeHeartbeat = named(
      * The node agent's own memory (task VM-551): its process RSS and its cgroup (the node container, or the master's
      * for the in-process node) — `used_mb` = `memory.current` without inactive file cache (what an OOM kill counts),
      * `peak_mb` = `memory.peak` (cache included), `limit_mb` = `memory.max` (null = unlimited or no cgroup v2).
-     * Absent from older nodes.
+     * `heap_used_mb` / `heap_limit_mb` (task VM-592): the V8 heap in use and its limit — the agent aborts with
+     * "JavaScript heap out of memory" at the heap limit even far below the container limit. Absent from older nodes.
      */
     agent_memory: z
       .object({
@@ -303,6 +304,8 @@ export const NodeHeartbeat = named(
         used_mb: z.number().nullable(),
         peak_mb: z.number().nullable(),
         limit_mb: z.number().nullable(),
+        heap_used_mb: z.number().optional(),
+        heap_limit_mb: z.number().optional(),
       })
       .optional(),
     disk: z.object({ total_mb: z.number(), free_mb: z.number() }).optional(),

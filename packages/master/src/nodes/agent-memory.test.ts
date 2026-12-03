@@ -61,4 +61,37 @@ describe('node agent memory (VM-551)', () => {
       nodeProblems({ ...n, last_heartbeat: { at: n.last_heartbeat!.at, ...hb(100) } } as Node, { now: Date.now() }),
     ).toEqual([]);
   });
+
+  it('the V8 heap near its own limit warns too, though the container is far from its limit (VM-592)', () => {
+    const heap = (used: number) => ({
+      agent_memory: { rss_mb: 200, used_mb: 120, peak_mb: 200, limit_mb: 512, heap_used_mb: used, heap_limit_mb: 259 },
+    });
+    expect(agentMemoryShare(heap(245).agent_memory)).toMatchObject({ kind: 'heap', used: 245, limit: 259 });
+    // Below its share the container's share counts.
+    expect(agentMemoryShare(heap(50).agent_memory)).toMatchObject({ kind: 'container', used: 120, limit: 512 });
+    // An unlimited container (native install): the heap alone.
+    expect(agentMemoryShare({ used_mb: 300, limit_mb: null, heap_used_mb: 100, heap_limit_mb: 2096 })).toMatchObject({
+      kind: 'heap',
+      share: 100 / 2096,
+    });
+    monitor.onHeartbeat(node, heap(245));
+    const [item] = open();
+    expect(item!.title).toBe('Node deck: the node agent is near its heap limit');
+    expect(item!.context).toContain('holds 245 MB of its 259 MB heap limit');
+    expect(item!.context).toContain('JavaScript heap out of memory');
+    monitor.onHeartbeat(node, heap(100));
+    expect(open()).toEqual([]);
+    const n = {
+      ...node,
+      status: 'ready',
+      cordon_reason: null,
+      capacity: { max_temp_c: 80 },
+      effective_resources: { disk: null },
+      last_heartbeat: { at: new Date().toISOString(), ...heap(240) },
+    } as unknown as Node;
+    expect(nodeProblems(n, { now: Date.now() })[0]).toMatchObject({
+      code: 'agent_memory_high',
+      title: 'Node agent heap high — 93 %',
+    });
+  });
 });

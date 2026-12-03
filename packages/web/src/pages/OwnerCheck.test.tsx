@@ -1,7 +1,7 @@
 // Owner checks in the inbox (task VM-139): steps as a checklist, what the run verified, Done / Failed with a note.
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, stepsOf } from './OwnerCheck.js';
+import { BuildText, OwnerCheckAnswer, OwnerChecklist, ownerCheckParts, stepsOf } from './OwnerCheck.js';
 
 // As `TaskService.waitOwner` writes it (packages/master/src/tasks/service.ts).
 const CONTEXT = [
@@ -85,5 +85,15 @@ describe('owner checks (task VM-139)', () => {
       ),
     );
     expect(merged.build).toEqual({ text: 'Now in `main` at `fedcba987654`.', commands: null });
+    // Inline code renders as code, without the backticks (VM-315).
+    const mergedHtml = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'open' }} parts={merged} />);
+    expect(mergedHtml).toContain('<code');
+    expect(mergedHtml).toContain('>main</code>');
+    expect(mergedHtml).not.toContain('`');
+    const failed = renderToString(
+      <BuildText text="Until it is, the run was asked to commit and push (`vibem run push`)." />,
+    );
+    expect(failed).toContain('>vibem run push</code>');
+    expect(failed).not.toContain('`');
   });
 });

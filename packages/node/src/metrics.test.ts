@@ -75,7 +75,11 @@ describe('MetricsCollector (task 31)', () => {
       docker: true,
     });
     const c = new MetricsCollector({
-      probe: { ...probe, rss: () => 90 * 1024 * 1024 },
+      probe: {
+        ...probe,
+        rss: () => 90 * 1024 * 1024,
+        heap: () => ({ used: 60 * 1024 * 1024, limit: 163 * 1024 * 1024 }),
+      },
       home: '/home/n',
       dataAccountsDir: '/data/accounts',
       now: () => Date.parse('2026-11-25T10:00:00Z'),
@@ -95,20 +99,30 @@ describe('MetricsCollector (task 31)', () => {
       clis: { claude: '2.1.325 (Claude Code)', codex: 'codex-cli 0.163.0', git: 'git version 2.39.5' },
       // The node user's own ~/.claude is not an account (never mounted, SPEC §17.30).
       accounts: ['claude/01M86FZHSRF01VPGYT0000000A', 'codex/codex-pi', 'claude/work', 'codex/main'],
-      agent_memory: { rss_mb: 90, used_mb: 160, peak_mb: 230, limit_mb: 256 },
+      agent_memory: {
+        rss_mb: 90,
+        used_mb: 160,
+        peak_mb: 230,
+        limit_mb: 256,
+        // The V8 heap against its own limit (VM-592).
+        heap_used_mb: 60,
+        heap_limit_mb: 163,
+      },
     });
   });
 
   it("the agent's memory without cgroup v2 files, or unlimited: only RSS is known (VM-551)", async () => {
     const none = await new MetricsCollector({ probe: { ...fakeProbe({}), rss: () => 50 * 1024 * 1024 } }).collect();
-    expect(none.agent_memory).toEqual({ rss_mb: 50, used_mb: null, peak_mb: null, limit_mb: null });
+    expect(none.agent_memory).toMatchObject({ rss_mb: 50, used_mb: null, peak_mb: null, limit_mb: null });
+    // The heap is this process's own (VM-592).
+    expect(none.agent_memory!.heap_limit_mb).toBeGreaterThan(none.agent_memory!.heap_used_mb!);
     const unlimited = await new MetricsCollector({
       probe: {
         ...fakeProbe({ files: { '/sys/fs/cgroup/memory.max': 'max\n', '/sys/fs/cgroup/memory.current': '1048576\n' } }),
         rss: () => 0,
       },
     }).collect();
-    expect(unlimited.agent_memory).toEqual({ rss_mb: 0, used_mb: 1, peak_mb: null, limit_mb: null });
+    expect(unlimited.agent_memory).toMatchObject({ rss_mb: 0, used_mb: 1, peak_mb: null, limit_mb: null });
   });
 
   it('without vcgencmd access the rpi_volt under-voltage alarm gives the throttling bit', async () => {

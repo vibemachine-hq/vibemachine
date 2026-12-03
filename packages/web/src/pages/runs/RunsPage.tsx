@@ -272,16 +272,23 @@ function RunRow({
             ) : null}
           </span>
         </td>
-        <td className="max-w-[220px] truncate px-2 py-2 text-tx2">
-          {`${names.node(run.node_id)} · `}
-          {names.accountColor(run.account_id) !== null ? (
-            <span className="mr-1 inline-block align-middle">
+        {/* Node over account and model over effort, each cut with a tooltip: every column fits 1280 px (VM-330). */}
+        <td
+          className="max-w-[150px] px-2 py-2 text-tx2"
+          title={`${names.node(run.node_id)} · ${names.account(run.account_id)}`}
+        >
+          <span className="block truncate">{names.node(run.node_id)}</span>
+          <span className="flex min-w-0 items-center gap-1 text-[12px] text-tx3">
+            {names.accountColor(run.account_id) !== null ? (
               <AccountDot color={names.accountColor(run.account_id)} />
-            </span>
-          ) : null}
-          {names.account(run.account_id)}
+            ) : null}
+            <span className="min-w-0 truncate">{names.account(run.account_id)}</span>
+          </span>
         </td>
-        <td className="max-w-[200px] truncate px-2 py-2 font-mono text-[12px] text-tx2">{`${run.model} · ${run.effort}`}</td>
+        <td className="max-w-[170px] px-2 py-2 font-mono text-[12px] text-tx2" title={`${run.model} · ${run.effort}`}>
+          <span className="block truncate">{run.model}</span>
+          <span className="block truncate text-[11px] text-tx3">{run.effort}</span>
+        </td>
         <td className="px-2 py-2 whitespace-nowrap text-tx2" title={fullTime(run.started_at ?? run.created_at)}>
           {startText(run)}
         </td>

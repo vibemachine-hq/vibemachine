@@ -113,6 +113,8 @@ export interface World {
   provider: BareGitProvider;
   bare: string;
   scheduler: Scheduler;
+  /** The master app (soak tests drop ended runs' transcripts from its in-memory store, VM-592). */
+  app: Awaited<ReturnType<typeof buildApp>>;
   /** Scenario (built-in name or inline YAML/JSON) for the next started session; falls back to `byMode`. */
   queue: string[];
   byMode: Record<string, string>;
@@ -356,6 +358,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       runtime,
       provider,
       bare,
+      app,
       scheduler: app.scheduler as Scheduler,
       api,
       async addTask(title: string, extra: Record<string, unknown> = {}) {

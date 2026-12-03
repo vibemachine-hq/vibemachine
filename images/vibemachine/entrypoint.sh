@@ -2,6 +2,48 @@
 # Starts VibeMachine in the role given by VIBEM_ROLE (master | node | master+node).
 # Any arguments replace the default command (e.g. `docker run … vibemachine vibem --version`).
 set -eu
+
+# V8 heap limit from the container's memory limit (task VM-592). Node 22 sizes its heap from the cgroup limit but never
+# below ~259 MB, so in a 256 MB node container the heap could outgrow the container (the steamdeck node swapped until V8
+# aborted with "JavaScript heap out of memory"), and a 1 GB container still got only a quarter of it as heap. The old
+# space gets the limit minus headroom for the young generation and native memory (code, buffers, sockets, pipes; a
+# fresh agent has ~50 MB outside its heap): a quarter of the limit, at least 96 MB; at least 64 MB old space.
+# `VIBEM_HEAP_MB` overrides it, a `--max-old-space-size` already in NODE_OPTIONS wins, and without a limit Node keeps
+# its default.
+vibem_heap_mb() {
+  if [ -n "${VIBEM_HEAP_MB:-}" ]; then
+    echo "$VIBEM_HEAP_MB"
+    return 0
+  fi
+  root="${VIBEM_CGROUP_ROOT:-/sys/fs/cgroup}"
+  limit=""
+  if [ -r "$root/memory.max" ]; then
+    limit="$(cat "$root/memory.max")"
+  elif [ -r "$root/memory/memory.limit_in_bytes" ]; then
+    limit="$(cat "$root/memory/memory.limit_in_bytes")"
+  fi
+  case "$limit" in '' | *[!0-9]*) return 0 ;; esac
+  # cgroup v1 says "unlimited" with a huge number; nothing above 1 TiB is a real container limit.
+  [ "${#limit}" -le 13 ] || return 0
+  mb=$((limit / 1048576))
+  [ "$mb" -le 1048576 ] || return 0
+  headroom=$((mb / 4))
+  [ "$headroom" -ge 96 ] || headroom=96
+  heap=$((mb - headroom))
+  [ "$heap" -ge 64 ] || heap=64
+  echo "$heap"
+}
+case " ${NODE_OPTIONS:-} " in
+  *--max-old-space-size* | *--max_old_space_size*) ;;
+  *)
+    heap="$(vibem_heap_mb)"
+    if [ -n "$heap" ]; then
+      NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap"
+      export NODE_OPTIONS
+    fi
+    ;;
+esac
+
 if [ "$#" -gt 0 ]; then
   exec "$@"
 fi

@@ -345,7 +345,7 @@ for (const [name, hostname, gpu] of [
           `s${gpu ? 5 : 4}`,
           'Node service',
           'Joins the master.',
-          'vibem-node container (256 MB) with a single-use join token',
+          'vibem-node container (512 MB) with a single-use join token',
         ),
       ],
       proposed_at: iso(2),

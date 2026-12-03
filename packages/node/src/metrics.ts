@@ -9,6 +9,7 @@ import { readdir, readFile, statfs } from 'node:fs/promises';
 import { request } from 'node:http';
 import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
+import { getHeapStatistics } from 'node:v8';
 import type { DiscoveredDevice, NodeHeartbeat, NodeSystemInfo } from '@vibem/shared';
 import type { DiskReport } from './disk.js';
 import type { GpuUsageReport } from './gpu-usage.js';
@@ -39,6 +40,8 @@ export interface MetricsProbe {
   dockerPing(): Promise<boolean>;
   /** The agent process's resident memory in bytes (default `process.memoryUsage().rss`). */
   rss?(): number;
+  /** The agent's V8 heap in bytes (default `v8.getHeapStatistics()`; task VM-592). */
+  heap?(): { used: number; limit: number };
 }
 
 /** cgroup v2 files of the agent's own cgroup (the node container's, task VM-551). */
@@ -210,6 +213,8 @@ export class MetricsCollector {
    */
   private async agentMemory(): Promise<NonNullable<NodeHeartbeat['agent_memory']>> {
     const rss = this.probe.rss ? this.probe.rss() : process.memoryUsage().rss;
+    // The V8 heap has a limit of its own (VM-592: the agent died of a heap OOM far below its container limit).
+    const heap = this.probe.heap ? this.probe.heap() : v8Heap();
     const num = async (file: string): Promise<number | null> => {
       try {
         const raw = (await this.probe.readFile(`${CGROUP}/${file}`)).trim();
@@ -228,6 +233,8 @@ export class MetricsCollector {
     const mb = (b: number | null) => (b === null ? null : Math.round(b / MB));
     return {
       rss_mb: Math.round(rss / MB),
+      heap_used_mb: Math.round(heap.used / MB),
+      heap_limit_mb: Math.round(heap.limit / MB),
       used_mb: current === null ? null : mb(Math.max(0, current - inactive)),
       peak_mb: mb(peak),
       limit_mb: mb(max),
@@ -470,4 +477,10 @@ export class MetricsCollector {
 /** One heartbeat with a fresh collector (CPU from the load average): the `join` hello and simple callers. */
 export async function basicHeartbeat(root = '/'): Promise<NodeHeartbeat> {
   return new MetricsCollector({ root }).collect();
+}
+
+/** Used heap and the heap limit of this process (task VM-592). */
+function v8Heap(): { used: number; limit: number } {
+  const h = getHeapStatistics();
+  return { used: h.used_heap_size, limit: h.heap_size_limit };
 }

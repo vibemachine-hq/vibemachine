@@ -120,6 +120,10 @@ describe('NodeSystemCard (task VM-133)', () => {
     expect(html).toContain('85 MB RSS · 160 of 256 MB limit (63 %) · peak 230 MB');
     expect(renderToString(<NodeSystemCard node={node({ system })} />)).not.toContain('Node agent');
     expect(agentMemoryText({ rss_mb: 40, used_mb: 50, peak_mb: null, limit_mb: null })).toBe('40 MB RSS · no limit');
+    // The V8 heap against its own limit (VM-592).
+    expect(
+      agentMemoryText({ rss_mb: 90, used_mb: 100, peak_mb: 120, limit_mb: 256, heap_used_mb: 60, heap_limit_mb: 163 }),
+    ).toBe('90 MB RSS · 100 of 256 MB limit (39 %) · peak 120 MB · heap 60 of 163 MB (37 %)');
   });
 
   it('older nodes and nodes without a heartbeat get a note', () => {
