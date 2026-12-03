@@ -15,6 +15,8 @@ import {
   displayValue,
   keyLabel,
   configFieldErrors,
+  invalidEdits,
+  invalidEditsMessage,
   showValue,
   type ConfigRow,
   type PendingEdit,
@@ -190,7 +192,10 @@ export function SaveBar({
   onDiscard,
   onSave,
   onForce,
+  blocked = false,
 }: {
+  /** Staged edits are invalid (task VM-282): Save stays disabled, `error` names them. */
+  blocked?: boolean;
   count: number;
   saving: boolean;
   error: string | null;
@@ -217,11 +222,11 @@ export function SaveBar({
         Discard
       </Button>
       {onForce ? (
-        <Button kind="danger" onClick={onForce} disabled={saving || count === 0}>
+        <Button kind="danger" onClick={onForce} disabled={saving || blocked || count === 0}>
           Save anyway
         </Button>
       ) : null}
-      <Button kind="primary" onClick={onSave} disabled={saving || count === 0}>
+      <Button kind="primary" onClick={onSave} disabled={saving || blocked || count === 0}>
         {saving ? 'Saving…' : 'Save'}
       </Button>
     </div>
@@ -242,6 +247,8 @@ export interface ConfigEditing {
   submitForce?: (() => void) | undefined;
   saving: boolean;
   error: string | null;
+  /** Staged edits the schema refused (task VM-282): saving is blocked while any is left. */
+  invalid: boolean;
   /** Server-side errors of the last save by config path (shown on the rows). */
   fieldErrors: ReadonlyMap<string, string>;
 }
@@ -276,6 +283,8 @@ export function useConfigEditing(
       void qc.invalidateQueries({ queryKey: ['secrets'] });
     },
   });
+  const invalid = invalidEdits(pending);
+  const blocked = invalid.length > 0;
   return {
     pending,
     selected,
@@ -294,13 +303,16 @@ export function useConfigEditing(
       save.reset();
       setPending(new Map());
     },
-    submit: () => doc && save.mutate({ body: buildPatch(pending), version: doc.version }),
+    submit: () => {
+      if (doc && !blocked) save.mutate({ body: buildPatch(pending), version: doc.version });
+    },
     submitForce:
-      save.error instanceof ApiError && save.error.code === 'no_node_fits' && doc
+      save.error instanceof ApiError && save.error.code === 'no_node_fits' && doc && !blocked
         ? () => save.mutate({ body: buildPatch(pending), version: doc.version, force: true })
         : undefined,
     saving: save.isPending,
-    error: save.error ? saveError(save.error) : null,
+    error: invalidEditsMessage(invalid) ?? (save.error ? saveError(save.error) : null),
+    invalid: blocked,
     fieldErrors: save.error instanceof ApiError ? configFieldErrors(save.error.details) : NO_FIELD_ERRORS,
   };
 }
@@ -358,6 +370,7 @@ export function ConfigSaveBar({ editing }: { editing: ConfigEditing }) {
       onDiscard={editing.discard}
       onSave={editing.submit}
       onForce={editing.submitForce}
+      blocked={editing.invalid}
     />
   );
 }

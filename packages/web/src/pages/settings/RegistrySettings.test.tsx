@@ -32,6 +32,7 @@ function editing(pending: [string, PendingEdit][] = []): ConfigEditing {
     submit: () => undefined,
     saving: false,
     error: null,
+    invalid: false,
     fieldErrors: new Map(),
   };
 }

@@ -1307,11 +1307,12 @@ export function ProvenanceBadge({ source }: { source: ConfigLayer }) {
   );
 }
 
-export type SettingEdit = { kind: 'set'; value: unknown } | { kind: 'reset' };
+export type SettingEdit = { kind: 'set'; value: unknown; invalid?: string } | { kind: 'reset' };
 
 /**
  * One setting: label, key, help, provenance, the control and Reset. Changes go to `onEdit` (staged by the page's
- * Save bar); a value the schema refuses stays local with the schema's message.
+ * Save bar); a value the schema refuses is staged as `invalid` with the schema's message: the control keeps the typed
+ * text and the Save bar refuses to save until it is fixed or undone (task VM-282).
  */
 export function SettingField({
   row,
@@ -1349,7 +1350,6 @@ export function SettingField({
 }) {
   const meta = resolveSetting(row.path, row.value);
   const [help, setHelp] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const own = row.source === layer;
   const lower = row.overridden.at(-1);
   const value = edit ? (edit.kind === 'set' ? edit.value : lower?.value) : row.value;
@@ -1357,15 +1357,14 @@ export function SettingField({
   const dflt = valueAtPath(DEFAULT_CONFIG, row.path);
   const change = (v: unknown) => {
     const err = validateSetting(row.path, v);
-    setError(err);
-    if (err) return;
-    if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
+    if (err) onEdit({ kind: 'set', value: v, invalid: err });
+    else if (JSON.stringify(v) === JSON.stringify(row.value)) onUndo();
     else onEdit({ kind: 'set', value: v });
   };
   const source: ConfigLayer = edit ? (edit.kind === 'set' ? layer : (lower?.source ?? 'default')) : row.source;
   const danger = meta.risk === 'dangerous';
   const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
-  const shownError = error ?? serverError;
+  const shownError = (edit?.kind === 'set' ? edit.invalid : undefined) ?? serverError;
   // Names no account, secret, MCP server or skill answers to (task VM-235).
   const dangling = useDangling(row.path);
   return (
