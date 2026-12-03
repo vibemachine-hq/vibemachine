@@ -164,6 +164,22 @@ describe('DeployDockerProxy (VM-230)', () => {
     expect(reply).toMatch(/^HTTP\/1.1 403/);
   });
 
+  it('X-Registry-Auth is padded URL-safe base64, as the daemon decodes it, for every length (VM-532)', () => {
+    // Go's base64.URLEncoding (moby's decoder) needs whole 4-character groups; a pull silently drops a header it
+    // cannot decode. Every remainder of the JSON length mod 3 must decode to the full login.
+    for (const password of ['a', 'ab', 'abc', 'tok/+?ÿ']) {
+      const auth = registryAuthHeader({ registry: '10.0.1.5:3200', username: 'vibem', password });
+      expect(auth.length % 4).toBe(0);
+      expect(auth).toMatch(/^[A-Za-z0-9_-]+={0,2}$/);
+      const std = auth.replace(/-/g, '+').replace(/_/g, '/');
+      expect(JSON.parse(Buffer.from(std, 'base64').toString())).toEqual({
+        username: 'vibem',
+        password,
+        serveraddress: '10.0.1.5:3200',
+      });
+    }
+  });
+
   it('registry images (VM-208): pushes only into the project prefix, the node adds the login to pushes and pulls', async () => {
     const access = {
       registry: 'registry.example.com',

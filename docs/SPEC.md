@@ -653,7 +653,10 @@ of the node's next connect (its restart policy brings it back within a minute). 
 JSON, so it works across protocols; later versions only add fields. Then the job waits (10 min) for a hello on the
 master's protocol and build and runs the smoke — connected, build, Docker (a fresh inventory), the master's run image
 present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images, built,
-result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure), the node back to ready. A node of a
+result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure; one open per node — a later attempt
+resolves the earlier one, VM-532), the node back to ready. The node pulls with the login in `X-Registry-Auth` as
+padded URL-safe base64: the daemon decodes it with Go's padded decoder and pulls anonymously when it cannot (the
+built-in registry then answers "no basic auth credentials", VM-532). A node of a
 protocol without the offer (before VM-448) is updated by hand once. *Old container (VM-465):* the update asks the
 helper to keep the old container (`keep_old`: stopped, renamed `<name>-old`) instead of removing it; after a passed
 smoke the job sends `node.update_finish {ok: true}` and the node removes it; after a failed smoke `{ok: false}`: the
