@@ -2335,3 +2335,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   task in review/done that the task depends on, and a merge conflict makes the run's review tasks depend on the merge
   task. The 24 h grace keeps old lost runs (work merged by hand, or none) from blocking verification forever; the
   dependency on the merge task is the durable signal. SPEC §6.5.
+- **2026-12-02 — Design runs: no Claude artifacts or DesignSync headless; local HTML mockups stay the default (VM-524
+  finding, recorded by task VM-536).** The VM-524 spike found that a headless design run gets none of the Artifact
+  tools (off by default for `-p`/SDK entrypoints; publishing needs a full claude.ai login, and the vault setup token
+  is inference-only and injected by the host) and that `DesignSync` is listed but refused without an interactive
+  `/design-login`; standalone claude.ai/design closes 2026-12-14. The design harness therefore says runs have no
+  Artifact/DesignSync tools and uses the repo export `docs/design/mockups/` as the reference. A per-node claude.ai
+  login (option B) and Codex image generation (option D) are open owner questions, not built. SPEC §6.2.1.

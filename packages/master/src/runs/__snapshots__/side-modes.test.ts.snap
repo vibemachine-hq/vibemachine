@@ -11,6 +11,8 @@ project's dev and test runs.
   (\`for: <KEY>\`) and its attachments and artifacts (\`vibem artifact ls --task <KEY>\`): screenshots, links, mockups.
 - The current screen as reference, when the task changes one: build the app, start it on a free port 3101–3119 and
   screenshot the page as it is today (stop it afterwards).
+- No Artifact or DesignSync tools in runs: claude.ai artifacts are not reachable from here. The reference is the
+  repo export \`docs/design/mockups/\`; if the owner attached an artifact export to the task, use that too.
 
 ## Rules
 - Write only under \`docs/design/**\`. A run that changes anything else is refused when it

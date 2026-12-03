@@ -1251,8 +1251,15 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
   task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
   handoff; VM-218 acts on the answer. A design task filed `--for <KEY>` makes `<KEY>` depend on it, so the
-  implementation waits for the design (the dev harness says so). Still open: Claude artifacts and Codex image
-  generation (VM-524).
+  implementation waits for the design (the dev harness says so). **Design tools (VM-524 finding, VM-536):** headless
+  runs get no Claude Artifact tools (`Artifact`, `ArtifactData`, `ArtifactComments`, `ArtifactCheck`: off by default
+  for `-p`/SDK sessions, and they need a full claude.ai `/login` — the vault's `claude setup-token` token, injected as
+  `CLAUDE_CODE_OAUTH_TOKEN`, carries only `user:inference` and cannot publish) and no working `DesignSync` (it needs
+  the design scopes of an interactive `/design-login`; its target, standalone claude.ai/design, closes 2026-12-14). So
+  local HTML mockups in the repo are the default design path for every provider; the reference is the repo export
+  `docs/design/mockups/` (plus an artifact export the owner attaches to a task), and the harness says so. A per-node
+  claude.ai login for artifacts and Codex image generation wait for the owner's decision
+  (`docs/proposals/VM-524-design-tools-headless.md`, steps 2–5).
 - **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
