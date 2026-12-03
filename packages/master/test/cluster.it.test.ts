@@ -539,6 +539,106 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
     },
   );
 
+  it(
+    'poison transcript: a vault secret right after a JSON escape neither kills the node channel nor loses the run (VM-630)',
+    { timeout: 300_000 },
+    async () => {
+      // Synthetic secret (never a real value): the replayed agent message reads `word:\nVm630PoisonValue`, so its
+      // serialized JSON holds `\nVm630PoisonValue` — redacting that text broke the JSON and closed the channel (4400).
+      const value = 'nVm630PoisonValue';
+      const secret = await api('POST', '/secrets', { name: 'VM630_POISON', value });
+      expect(secret.status, JSON.stringify(secret.body)).toBeLessThan(300);
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-node-poison' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const container = startNode(
+        'poison',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex-poison.jsonl', 'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=0'],
+      );
+      const node = await until(
+        async () => {
+          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+          const n = r.body.items.find((i) => i.name === 'it-poison');
+          return n?.status === 'ready' ? n : undefined;
+        },
+        () => logs(container),
+      );
+      // The test node reports the host's temperature: a hot host must not refuse the run (it is a replay).
+      const hot = await api('PATCH', `/nodes/${node.id}`, { capacity: { max_temp_c: 120 } });
+      expect(hot.status, JSON.stringify(hot.body)).toBe(200);
+      // Ready in the list right after the join; the channel is up once the node's healthcheck says so.
+      await until(
+        () => (inspectHealth(container)?.Status === 'healthy' ? true : undefined),
+        () => `${JSON.stringify(inspectHealth(container))}\n${logs(container)}`,
+      );
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Poison', key_prefix: 'PSN' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/poison.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const accounts = await api<{ items: { name: string }[] }>('GET', '/accounts');
+      if (!accounts.body.items?.some((a) => a.name === 'codex-replay')) {
+        const account = await api('POST', '/accounts', {
+          provider: 'codex',
+          name: 'codex-replay',
+          kind: 'api_key',
+          credential: 'replay-not-a-real-key',
+        });
+        expect(account.status, JSON.stringify(account.body)).toBe(201);
+      }
+      const run = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        node: 'it-poison',
+      });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      expect(run.body.node_id).toBe(node.id);
+      const ended = await until(
+        async () => {
+          const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${run.body.id}`)).body;
+          return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+        },
+        () => logs(container),
+        180_000,
+      );
+      expect(ended.status, ended.reason ?? '').toBe('succeeded');
+      // The whole transcript is stored and acknowledged: the poison entry with its text intact (the string holds no
+      // secret: `\n` then `Vm630…`).
+      const transcript = await api<{ items: { events?: { kind: string; text?: string; output?: string }[] }[] }>(
+        'GET',
+        `/runs/${run.body.id}/transcript`,
+      );
+      const events = transcript.body.items.flatMap((i) => i.events ?? []);
+      expect(events.some((e) => e.kind === 'text' && e.text === 'word:\nVm630PoisonValue')).toBe(true);
+      expect(events.some((e) => e.kind === 'error')).toBe(false);
+      for (const e of events)
+        for (const v of Object.values(e)) if (typeof v === 'string') expect(v).not.toContain(value);
+      // The raw lines (the provider's JSON text, redacted as one string each): the tool output's value is gone.
+      const raw = await api<{ items: { line?: string }[] }>('GET', `/runs/${run.body.id}/transcript?format=raw`);
+      const lines = raw.body.items.map((i) => i.line ?? '');
+      expect(lines.some((l) => l.includes('the secret word is [REDACTED]'))).toBe(true);
+      for (const l of lines) expect(l).not.toContain(value);
+      // The channel never dropped: no 4400 on the node, no channel error on the master.
+      expect(execFileSync('sh', ['-c', `docker logs ${container} 2>&1`], { encoding: 'utf8' })).not.toMatch(
+        /disconnected \(4400/,
+      );
+      const masterLog = execFileSync('sh', ['-c', `docker logs ${env.VIBEM_IT_CLUSTER_MASTER} 2>&1`], {
+        encoding: 'utf8',
+      });
+      expect(masterLog).not.toContain('node channel error');
+      expect(masterLog).not.toContain(value);
+      execFileSync('docker', ['rm', '-f', '-v', container], { stdio: 'ignore' });
+    },
+  );
+
   it.skipIf(!FOREIGN)(
     `foreign arch: a ${FOREIGN || 'foreign'} node joins with the CA pin, shows its arch and finishes a replayed run (VM-198)`,
     { timeout: 900_000 },

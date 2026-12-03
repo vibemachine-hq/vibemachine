@@ -537,14 +537,20 @@ export const taskCommands: Command[] = [
       const files = ctx.strs('attach');
       const attachments = files.length ? await readAttachments(ctx.io, files) : [];
       const t = await ctx.call('createTask', { params: { id: project }, body: body as never });
+      // Neither given nor inherited (VM-340: parent, asking task, the run's task): say so, unless `--milestone none`.
+      const hint =
+        t.milestone_id === null && !('milestone_id' in body)
+          ? ['hint: no milestone — pass --milestone <key> (see vibem milestone ls) or set one with vibem task set']
+          : [];
       if (attachments.length === 0) {
-        ctx.print(t, () => [`created ${taskLine(t)}`]);
+        ctx.print(t, () => [`created ${taskLine(t)}`, ...hint]);
         return;
       }
       const added = await ctx.call('addTaskAttachments', { params: { id: t.id }, body: { attachments } });
       ctx.print({ ...t, attachments: added.items }, () => [
         `created ${taskLine(t)}`,
         ...added.items.map((a) => attachmentLine(a)),
+        ...hint,
       ]);
     },
   },

@@ -188,6 +188,13 @@ export interface NodeAgentOptions {
   livenessTimeoutMs?: number;
   /** 0..1, for the ±20 % jitter (default Math.random). */
   random?: () => number;
+  /**
+   * A connection closed sooner than this after `welcome` does not reset the reconnect backoff (default 30 s, VM-630):
+   * a master that drops the channel right after the replay must not be hammered every second.
+   */
+  stableAfterMs?: number;
+  /** Clock (default Date.now). */
+  now?: () => number;
   log?: (msg: string) => void;
   onState?: (state: AgentState) => void;
   /** Transcript spool (task 39): run output is spooled on disk and replayed after every reconnect. */
@@ -420,6 +427,10 @@ export class NodeAgent {
   /** Ends the current socket without waiting for its close handshake (set per connection). */
   private abandonSocket: ((reason: string) => void) | undefined;
   private attempt = 0;
+  /** When the current connection got its `welcome` (0 = not welcomed). */
+  private welcomedAt = 0;
+  /** Connections in a row the master closed before they were stable (VM-630). */
+  private shortLived = 0;
   private _state: AgentState = 'idle';
   /** Node id from the last `welcome`. */
   nodeId: string | undefined;
@@ -477,6 +488,10 @@ export class NodeAgent {
     ws?.close(1000, 'node stopping');
   }
 
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
   /** Delay before reconnect attempt `n` (0-based): 1 s, 2 s, 4 s, … ≤ 30 s, ±20 % jitter. */
   backoffMs(n: number): number {
     const base = Math.min(this.opts.maxBackoffMs ?? 30_000, (this.opts.initialBackoffMs ?? 1000) * 2 ** n);
@@ -511,7 +526,23 @@ export class NodeAgent {
         this.setState('incompatible');
         return;
       }
+      const welcomed = this.welcomedAt;
+      this.welcomedAt = 0;
+      if (welcomed > 0) {
+        if (this.now() - welcomed >= (this.opts.stableAfterMs ?? 30_000)) {
+          this.attempt = 0;
+          this.shortLived = 0;
+        } else this.shortLived++;
+      }
       this.opts.log?.(`disconnected (${code}${reason ? ` ${reason}` : ''})`);
+      // Logged once per streak: a master that keeps closing right after the welcome (VM-630: an entry it cannot store,
+      // 4400 internal error) is a master problem the reconnects cannot fix — back off instead of hammering it.
+      if (this.shortLived === 3)
+        this.opts.log?.(
+          `the master closed the channel ${this.shortLived} times in a row right after connecting (last: ${code}` +
+            `${reason ? ` ${reason}` : ''}); backing off up to ${Math.round((this.opts.maxBackoffMs ?? 30_000) / 1000)} s ` +
+            'between attempts — check the master log',
+        );
       this.scheduleReconnect();
     };
     const abandon = (reason: string) => {
@@ -995,7 +1026,8 @@ export class NodeAgent {
     }
     this.nodeId = msg.node_id;
     this.proto = msg.proto;
-    this.attempt = 0;
+    // The backoff resets only once the connection proved stable (see `ended`): a welcome alone does not.
+    this.welcomedAt = this.now();
     this.connections++;
     this.setState('connected');
     for (const report of this.runReports.splice(0)) if (this.reportable(report)) this.send(report);
@@ -1286,9 +1318,21 @@ export class NodeAgent {
     );
   }
 
+  /**
+   * Runs that ended while the channel was down still count as active in `hello` until their queued `run.exit` is sent
+   * after `welcome` (VM-630): the master ends every running run missing from `active_runs` as lost ("the node
+   * restarted"), so a channel that flapped while a run finished turned its real outcome into a lost run.
+   */
+  private withQueuedExits<T extends { active_runs?: string[] | undefined }>(hello: T): T {
+    if (!hello.active_runs) return hello;
+    const queued = this.runReports.filter((r) => r.type === 'run.exit').map((r) => r.run_id);
+    if (queued.length === 0) return hello;
+    return { ...hello, active_runs: [...new Set([...hello.active_runs, ...queued])] };
+  }
+
   /** `hello` with the node's log buffer and the `node_log` capability (task VM-470). */
   private helloMessage(): NodeToMasterMessage {
-    const hello = this.opts.hello();
+    const hello = this.withQueuedExits(this.opts.hello());
     if (!this.opts.nodeLog) return { type: 'hello', ...hello };
     const log = this.opts.nodeLog.batch();
     this.logSent = log.lines.at(-1)?.seq ?? this.opts.nodeLog.lastSeq;

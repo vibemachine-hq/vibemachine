@@ -263,7 +263,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `{seq, at, line, events}` (seq from 1 per run, no gaps; `events` = the adapter's normalised events), appended to the
   node spool (`$VIBEM_NODE_SPOOL_DIR`, default `~/.local/state/vibemachine/spool`; `<data>/spool` for the in-process
   node, `/data/spool` in a node container) before it is sent as `run.event {run_id, entries[≤200]}`; the master stores only the next expected seqs
-  (duplicates skipped, a gap stops the batch), redacts them, appends them to `<data>/transcripts/<run>.jsonl`
+  (duplicates skipped, a gap stops the batch), redacts them (string by string — the raw line and every string of the
+  events, never their serialized JSON, VM-630; an entry that still cannot be stored is kept as one `error` event
+  "transcript entry dropped: <reason>", reported once per run as a `health` item and acknowledged like any other, and a
+  batch the master cannot store at all is acknowledged and dropped, so one poison entry never closes the channel), appends them to `<data>/transcripts/<run>.jsonl`
   (gzip on finalise), sets the run's `session_ref`/`transcript_ref` and answers `run.ack {run_id, seq}`; the node
   replays everything unacknowledged after each `welcome` and drops a closed run once it is fully acknowledged. Bounded (task VM-592): at most 16 MB of unacknowledged entries stay in the node's memory over all runs, older ones are read back from the spool file by byte offset; event strings are cut at 32 KB; the node sends at most 4 MB per run not yet acknowledged (messages ≤ 1 MB) and each `run.ack` sends the next, so a slow or stuck master costs disk, not the agent's heap. A node that misses heartbeats for 60 s → `unreachable`; its runs →
   `lost` after a grace period (default 10 min) and their tasks return to `ready` with the last handoff.
@@ -284,7 +287,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   with the master's clock, `at`) without bumping the node's concurrency `version`, and are published as the
   ephemeral `node.heartbeat` event. A sweep every 10 s marks `ready`/`draining` nodes `unreachable` (no heartbeat
   for 60 s, or never connected); the next `hello`/heartbeat makes them `ready` again. The node reconnects with
-  exponential backoff (1 s doubling to 30 s, ±20 % jitter); a newer connection of the same node replaces the older.
+  exponential backoff (1 s doubling to 30 s, ±20 % jitter), reset only by a connection that stayed up 30 s (VM-630: a
+  master that closes the channel right after the welcome is not hammered every second; the node logs the streak once).
+  A node message the master fails on closes the channel (4400 "internal error") and raises one `health` item per node
+  (`node-channel-error:<node>`); a newer connection of the same node replaces the older.
   Liveness (VM-601): the master answers every heartbeat with `heartbeat.ack`; a node that got one on its connection
   and then hears nothing from the master for 3 heartbeat intervals (at least 30 s) drops the socket and reconnects
   (a half-open connection otherwise stays open for hours while heartbeats and transcripts queue in it).
@@ -316,7 +322,9 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   `killed` (no clean stop: an OOM kill of the node agent — its cgroup memory limit is named —, a Docker/host restart, a
   power loss). The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
-  process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running.
+  process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running — plus the runs
+  whose `run.exit` is still queued from while the channel was down (VM-630), so the master ends them with their real
+  outcome when the queued report follows the `welcome` instead of as lost.
   **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, peak_mb, limit_mb}` — the agent's
   RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
@@ -471,6 +479,11 @@ ids, may be cross-project), labels[], mode (dev|test|any), requirements (placeme
 model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
+**Milestone of a new task (VM-340):** a task created without `milestone_id` inherits one — its parent's, else the
+asking task's (`for_task_id`), else, for a task a run files, the milestone of the task the run is on (its newest
+`in_progress` task, else its first task); same project only. An explicit `milestone_id: null` keeps none. `vibem task
+add` prints a hint when the task ends up without one, and a project controller's run context names the open tasks
+without a milestone (count + newest keys).
 **Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
 inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `cancelled`.

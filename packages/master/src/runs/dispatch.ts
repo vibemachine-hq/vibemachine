@@ -1393,6 +1393,16 @@ export class NodeRunDispatcher implements RunDispatcher {
       // The approved designs a dev task depends on (VM-218): its run matches them.
       ...(task && run.mode === 'dev' ? { designs: approvedDesigns(repos, task) } : {}),
       ...(queue.length ? { queue, queueAnswers: answersByTask(repos, project.id, queue) } : {}),
+      // Project controllers see the open tasks nobody gave a milestone (VM-340).
+      ...(run.mode === 'controller' && !project.internal
+        ? {
+            noMilestone: repos.tasks
+              .list(project.id, { status: [...OPEN_FOR_MILESTONE] })
+              .filter((t) => t.milestone_id === null)
+              .reverse()
+              .map((t) => t.key),
+          }
+        : {}),
       memory,
       lastSummary:
         memory.find((m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id))) ??
@@ -1410,6 +1420,9 @@ export class NodeRunDispatcher implements RunDispatcher {
     return { ...assembled, task };
   }
 }
+
+/** Task statuses that still need a milestone (VM-340): not settled. */
+const OPEN_FOR_MILESTONE = ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'] as const;
 
 /** Answered inbox items of the project linked to each of `tasks` (task VM-140: the test run's whole queue). */
 function answersByTask(

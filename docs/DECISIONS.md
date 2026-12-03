@@ -2513,3 +2513,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   unknown message, and a node arms the timeout only after the first ack on a connection, so it never times out on an
   older master that sends none. The master side (closing a connection whose node stopped heartbeating, so the node
   can be declared lost) is a separate task.
+- **2026-12-03 — A poison transcript entry must never take the node channel down (task VM-630).** The master redacted
+  the *serialized JSON* of an entry's events and parsed it back; a secret value next to an escape (`\n` + value, a
+  value splitting `\uXXXX`) broke the JSON, the throw closed the channel (4400), the node replayed the same entry on
+  every reconnect (each second, because a `welcome` reset its backoff) and each reconnect's `hello` ended runs that
+  had finished meanwhile as lost (their queued `run.exit` came after the `hello`). Fixed: redaction walks the strings
+  (raw line + every event string), an entry that still fails is stored as one `error` event and acknowledged, a batch
+  that cannot be stored is acknowledged and dropped (losing a transcript entry beats losing the node), a message
+  failing in the master raises one `health` item per node, the node's backoff resets only after 30 s of stable
+  connection, and `hello`'s `active_runs` include runs whose `run.exit` is still queued. No protocol change.
+- **2026-12-03 — Owner: root commands on nodes keep the per-call approval, also in danger mode (VM-631, for VM-462).**
+  The node opt-in `runtime.allow_host_exec` allows root commands (`POST /nodes/:id/exec` as host) in principle; each
+  such command from a controller still needs the owner's approval, and danger mode does not drop it (as VM-472: danger
+  mode keeps confirmations). This settles the question VM-462 left open; the behaviour was already implemented
+  (VM-347) and is covered by `packages/master/test/node-exec.test.ts`.

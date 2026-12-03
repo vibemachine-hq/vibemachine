@@ -79,6 +79,82 @@ describe('TranscriptService.ingest', () => {
     expect(db.repos.runs.get(run.id)).toMatchObject({ session_ref: 'sess-1', transcript_ref: `memory:${run.id}` });
   });
 
+  it('redacts string by string: secrets next to escapes, with quotes, backslashes or unicode never break the entry (VM-630)', () => {
+    const { node, run } = fixture();
+    const redactor = new Redactor();
+    // Each would have split an escape sequence of the serialized JSON (`\n`, `\t`, `\u0001`, `\"`, `\\`), or names
+    // a key of the events' JSON text.
+    const secrets = ['nhunter22', 'tabsecret9', '01abcdef12', 'quo"te-secret', 'back\\slash-secret', '"kind":"text"'];
+    for (const v of secrets) redactor.addSecret(v);
+    const store = new MemoryTranscriptStore();
+    const svc = new TranscriptService({ repos: db.repos, store, redact: (t) => redactor.redactString(t) });
+    const texts = [
+      'line\nhunter22',
+      'col\ttabsecret9',
+      '\u0001abcdef12',
+      'say quo"te-secret now',
+      'path back\\slash-secret',
+      'json {"kind":"text"}',
+    ];
+    const events = [
+      { kind: 'text', text: texts[0] },
+      { kind: 'tool_use', name: 'Bash', input: { command: texts[1], args: [texts[2], 3, null, true] } },
+      { kind: 'tool_result', output: texts[3] },
+      { kind: 'text', text: texts[4] },
+      { kind: 'text', text: texts[5] },
+    ];
+    expect(svc.ingest(node.id, run.id, [entry(1, events, JSON.stringify(events))])).toBe(1);
+    const [stored] = store.read(run.id, 0, 10);
+    // No string holds a secret any more; structure, keys and non-string values survive.
+    expect(stored!.events).toEqual([
+      { kind: 'text', text: 'line\nhunter22' }, // the serialized `\n` + `hunter22` is no secret
+      {
+        kind: 'tool_use',
+        name: 'Bash',
+        input: { command: 'col\t[REDACTED]', args: ['\u0001abcdef12', 3, null, true] },
+      },
+      { kind: 'tool_result', output: 'say [REDACTED] now' },
+      { kind: 'text', text: 'path [REDACTED]' },
+      { kind: 'text', text: 'json {[REDACTED]}' },
+    ]);
+    // The raw line is one string and redacted as such (it is never parsed back).
+    expect(stored!.line).not.toContain('tabsecret9');
+  });
+
+  it('stores an entry that cannot be redacted as one error event, acks it and reports it once (VM-630)', () => {
+    const { node, run } = fixture();
+    const store = new MemoryTranscriptStore();
+    const raised: string[] = [];
+    const logged: string[] = [];
+    const svc = new TranscriptService({
+      repos: db.repos,
+      store,
+      redact: (t) => {
+        if (t.includes('poison')) throw new SyntaxError('bad value');
+        return t;
+      },
+      health: { raise: (i) => (raised.push(i.key), { item: {} as never, created: true }) },
+      log: (msg) => logged.push(msg),
+    });
+    const batch = [
+      entry(1, [{ kind: 'text', text: 'ok' }]),
+      entry(2, [{ kind: 'text', text: 'poison' }]),
+      entry(3, [{ kind: 'text', text: 'poison again' }]),
+      entry(4, [{ kind: 'text', text: 'fine' }]),
+    ];
+    expect(svc.ingest(node.id, run.id, batch)).toBe(4);
+    expect(svc.ingest(node.id, run.id, batch)).toBe(4); // a replay changes nothing
+    const stored = store.read(run.id, 0, 10);
+    expect(stored.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+    expect(stored[1]).toMatchObject({
+      line: '',
+      events: [{ kind: 'error', message: 'transcript entry dropped: bad value' }],
+    });
+    expect(stored[3]!.events).toEqual([{ kind: 'text', text: 'fine' }]);
+    expect(raised).toEqual([`transcript-entry-dropped:${run.id}`]);
+    expect(logged.filter((m) => m === 'transcript entry dropped')).toHaveLength(1);
+  });
+
   it('redacts node join tokens in every shape a provisioning transcript carries them (task VM-181)', () => {
     const { node, run } = fixture();
     const secret = new TokenService({ repos: db.repos }).create({ scope: 'join', name: 'deck' }).secret;
