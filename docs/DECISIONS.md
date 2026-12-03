@@ -2496,3 +2496,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   that cannot be stored is acknowledged and dropped (losing a transcript entry beats losing the node), a message
   failing in the master raises one `health` item per node, the node's backoff resets only after 30 s of stable
   connection, and `hello`'s `active_runs` include runs whose `run.exit` is still queued. No protocol change.
+- **2026-12-03 — Owner: root commands on nodes keep the per-call approval, also in danger mode (VM-631, for VM-462).**
+  The node opt-in `runtime.allow_host_exec` allows root commands (`POST /nodes/:id/exec` as host) in principle; each
+  such command from a controller still needs the owner's approval, and danger mode does not drop it (as VM-472: danger
+  mode keeps confirmations). This settles the question VM-462 left open; the behaviour was already implemented
+  (VM-347) and is covered by `packages/master/test/node-exec.test.ts`.
