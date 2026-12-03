@@ -9208,3 +9208,30 @@ test('settings: notifications — each key is edited in one place; Other notific
   await expect(page.getByText('Telegram chat id', { exact: true })).toHaveCount(0);
   await check(page, w, info, 'settings-notifications-keys-once');
 });
+
+test('settings: All keys and Notifications agree on the per-channel approval overrides (null = Default (on)) (VM-406)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/settings?section=notifications`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    for (const ch of ['Web push', 'Telegram', 'ntfy']) {
+      await expect(
+        page.getByRole('radiogroup', { name: `Approvals from ${ch}` }).getByRole('radio', { checked: true }),
+      ).toHaveText('Default (on)');
+    }
+    for (const ch of ['webpush', 'telegram', 'ntfy']) {
+      const path = `notifications.allow_approvals_channels.${ch}`;
+      await page.goto(`${base()}/settings?section=advanced&setting=${path}`);
+      await settle(page);
+      const row = page.locator(`[data-setting="${path}"]`).locator('visible=true').first();
+      await expect(row.getByRole('radio', { checked: true })).toHaveText('Default (on)');
+      await expect(row.getByRole('switch')).toHaveCount(0);
+      await row.screenshot({ path: join(SHOTS, info.project.name, `settings-nullable-switch-${ch}-${theme}.png`) });
+    }
+    await check(page, w, info, `settings-all-keys-nullable-switch-${theme}`);
+  }
+});

@@ -7,7 +7,15 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow } from './config.js';
-import { describeCron, firstValue, resolveSetting, SettingField, SettingInput, splitDuration } from './SettingField.js';
+import {
+  describeCron,
+  firstValue,
+  resolveSetting,
+  SettingField,
+  SettingInput,
+  splitDuration,
+  triStateValue,
+} from './SettingField.js';
 
 const wrap = (node: ReactNode) =>
   renderToString(
@@ -184,5 +192,36 @@ describe('nullable settings switched on (task 558)', () => {
     const html = wrap(<SettingInput path="budget.daily_usd" meta={daily} value={10} onChange={() => undefined} />);
     expect(html).toMatch(/<input[^>]*type="number"[^>]*value="10"/);
     expect(html).toContain('USD');
+  });
+});
+
+describe('nullable switches (VM-406)', () => {
+  const path = 'notifications.allow_approvals_channels.webpush';
+  const meta = resolveSetting(path, null);
+  const render = (value: unknown, general: boolean, onChange: (v: unknown) => void = () => undefined) =>
+    wrap(
+      <SettingInput
+        path={path}
+        meta={meta}
+        value={value}
+        onChange={onChange}
+        ctx={{ valueOf: (p) => (p === 'notifications.allow_approvals' ? general : undefined) }}
+      />,
+    );
+  const checked = (html: string) => /role="radio" aria-checked="true"[^>]*>([^<]*)</.exec(html)?.[1];
+
+  it('null shows the state it follows, not off', () => {
+    expect(meta.inherits).toBe('notifications.allow_approvals');
+    expect(checked(render(null, true))).toBe('Default (on)');
+    expect(checked(render(null, false))).toBe('Default (off)');
+    expect(render(null, true)).not.toContain('role="switch"');
+    expect(checked(render(true, false))).toBe('On');
+    expect(checked(render(false, true))).toBe('Off');
+  });
+
+  it('Default stores null again (the way back from an explicit on/off)', () => {
+    expect(triStateValue('')).toBeNull();
+    expect(triStateValue('on')).toBe(true);
+    expect(triStateValue('off')).toBe(false);
   });
 });
