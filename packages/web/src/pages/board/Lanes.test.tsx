@@ -142,3 +142,26 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('>all<');
   });
 });
+
+describe('swimlane cells (VM-395)', () => {
+  it('shows blocked, waiting, verified and backlog tasks of a lane with their badges', async () => {
+    const { SwimlaneBoard } = await import('./Lanes.js');
+    const ts = [
+      task(11, { title: 'Blocked one', status: 'blocked' }),
+      task(12, { title: 'Waiting one', status: 'waiting' }),
+      task(13, { title: 'Verified one', status: 'verified' }),
+      task(14, { title: 'Backlog one', status: 'backlog' }),
+    ];
+    const html = renderToString(
+      <SwimlaneBoard lanes={[lane('A', 'Web', ts)]} tasks={ts} runs={[]} onOpen={() => undefined} />,
+    );
+    for (const t of ['Blocked one', 'Waiting one', 'Verified one', 'Backlog one']) expect(html).toContain(t);
+    for (const b of ['>blocked<', '>waiting<', '>verified<', '>backlog<']) expect(html).toContain(b);
+    // Columns: backlog in ready, blocked/waiting in progress, verified in review.
+    const cells = html.split('role="cell"').slice(1);
+    expect(cells[0]).toContain('Backlog one');
+    expect(cells[1]).toContain('Blocked one');
+    expect(cells[1]).toContain('Waiting one');
+    expect(cells[2]).toContain('Verified one');
+  });
+});

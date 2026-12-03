@@ -1872,6 +1872,48 @@ test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393
   }
 });
 
+test('lanes view keeps blocked, waiting, verified and backlog tasks in their lane row with badges (VM-395)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const music = await api<Item>(page, '/projects/sync-music');
+  // Statuses rewritten in the board's task list only (the seeded master is shared by the worker's tests).
+  const as: Record<string, string> = {
+    'Playlist sync: resume after network loss': 'blocked',
+    'Playlist sync: conflict dialog': 'waiting',
+    'Playlist sync: dedupe by ISRC': 'verified',
+    'Перекодування FLAC → AAC на пристрої з обмеженою пам’яттю': 'backlog',
+  };
+  await page.route(`**/api/v1/projects/${music.id}/tasks?*`, async (route) => {
+    const res = await route.fetch();
+    const body = (await res.json()) as { items: { title: string; status: string }[] };
+    await route.fulfill({
+      response: res,
+      json: { ...body, items: body.items.map((t) => (as[t.title] ? { ...t, status: as[t.title] } : t)) },
+    });
+  });
+  const board = page.getByRole('table', { name: 'Lanes board' });
+  const card = (title: string) => board.getByRole('button', { name: new RegExp(title.slice(0, 20)) });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    for (const [title, status] of Object.entries(as)) {
+      await expect(card(title)).toBeVisible();
+      await expect(card(title).getByText(status, { exact: true })).toBeVisible();
+    }
+    await check(page, w, info, `lanes395-all-${theme}`);
+    // The Blocked / waiting chip narrows the rows to those tasks, it does not empty them.
+    await page.goto(`${base()}/projects/sync-music/board?view=lanes&stuck=1`);
+    await settle(page);
+    await expect(card('Playlist sync: resume after network loss')).toBeVisible();
+    await expect(card('Playlist sync: conflict dialog')).toBeVisible();
+    await expect(card('Playlist sync: dedupe by ISRC')).toHaveCount(0);
+    await check(page, w, info, `lanes395-stuck-${theme}`);
+  }
+});
+
 test('screen accounts: logins per node and the device-login dialog (task 380)', async ({ page }, info) => {
   const w = watch(page);
   const accounts = (await api<{ items: (Item & { name: string })[] }>(page, '/accounts')).items;

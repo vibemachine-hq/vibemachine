@@ -5,14 +5,14 @@
  * with test sessions on their own "all" row.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { LaneView, MilestoneView, Project, Run, Task } from '@vibem/shared';
+import type { LaneView, MilestoneView, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { createContext, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Card, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
-import { boardKey, priorityTone } from './model.js';
+import { boardKey, priorityTone, taskFlags, type Flag } from './model.js';
 
 /** Lane colours from the status-neutral set; the main stream is gray (DESIGN §5). */
 const LANE_COLORS = ['var(--blue)', 'var(--teal)', 'var(--tx2)'] as const;
@@ -446,12 +446,26 @@ function CloseLaneDialog({ project, lane, onClose }: { project: Project; lane: L
   );
 }
 
-const SWIM_COLUMNS = [
-  { status: 'ready', label: 'ready', color: 'var(--tx2)' },
-  { status: 'in_progress', label: 'in progress', color: 'var(--blue)' },
-  { status: 'review', label: 'review', color: 'var(--yellow)' },
-  { status: 'done', label: 'done', color: 'var(--green)' },
-] as const;
+/**
+ * Swimlane columns and the statuses each shows (VM-395), as on the Kanban: backlog cards sit in ready, blocked and
+ * waiting ones stay in progress and verified ones in review, each with its badge — every open task of a lane is seen.
+ */
+export const SWIM_COLUMNS = [
+  { status: 'ready', label: 'ready', color: 'var(--tx2)', statuses: ['ready', 'backlog'] },
+  {
+    status: 'in_progress',
+    label: 'in progress',
+    color: 'var(--blue)',
+    statuses: ['in_progress', 'blocked', 'waiting'],
+  },
+  { status: 'review', label: 'review', color: 'var(--yellow)', statuses: ['review', 'verified'] },
+  { status: 'done', label: 'done', color: 'var(--green)', statuses: ['done'] },
+] as const satisfies readonly { status: string; label: string; color: string; statuses: readonly TaskStatus[] }[];
+
+/** The badges of a swimlane card: the Kanban flags, plus "backlog" for a backlog task in the ready column. */
+function swimFlags(t: Task): Flag[] {
+  return t.status === 'backlog' ? [{ label: 'backlog', tone: 'tx2' }, ...taskFlags(t)] : taskFlags(t);
+}
 const CELL_MAX = 6;
 
 /** Rows = open lanes + main stream; live tasks (a running run's task) get an accent border. */
@@ -522,8 +536,13 @@ function SwimRow({
       </div>
       {SWIM_COLUMNS.map((c) => {
         const cell = tasks
-          .filter((t) => t.status === c.status)
-          .sort((a, b) => (c.status === 'done' ? b.updated_at.localeCompare(a.updated_at) : a.priority - b.priority));
+          .filter((t) => (c.statuses as readonly string[]).includes(t.status))
+          // Ready before backlog in the first column; then by priority (done: newest first).
+          .sort((a, b) =>
+            c.status === 'done'
+              ? b.updated_at.localeCompare(a.updated_at)
+              : Number(a.status === 'backlog') - Number(b.status === 'backlog') || a.priority - b.priority,
+          );
         return (
           <div key={c.status} role="cell" className="flex min-w-0 flex-col gap-1.5 border-b border-s3 p-2">
             {cell.slice(0, CELL_MAX).map((t) => (
@@ -538,8 +557,15 @@ function SwimRow({
                   <span className="mr-1.5 font-mono text-[11px] font-normal text-tx3">{t.key}</span>
                   {t.title}
                 </span>
-                <span className="font-mono text-[11px] text-tx3">
-                  {live.has(t.id) ? 'live' : c.status === 'done' ? 'done' : `P${t.priority}`}
+                <span className="flex flex-wrap items-center gap-1">
+                  <span className="font-mono text-[11px] text-tx3">
+                    {live.has(t.id) ? 'live' : c.status === 'done' ? 'done' : `P${t.priority}`}
+                  </span>
+                  {swimFlags(t).map((f) => (
+                    <Pill key={f.label} tone={f.tone}>
+                      {f.label}
+                    </Pill>
+                  ))}
                 </span>
               </button>
             ))}
