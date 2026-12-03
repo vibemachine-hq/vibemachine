@@ -11,6 +11,7 @@ import {
   NodeImageBuildResult,
   NodeRegistryTestResult,
   REGISTRY_TEST_PROTOCOL,
+  TEST_NODE_LABEL,
   type NodeImageBuildMessage,
   type NodeRegistryTestMessage,
 } from '@vibem/shared';
@@ -124,6 +125,9 @@ import { DISK_GC_PROTOCOL, gcTargetMb, type NodeDiskMonitor } from './disk.js';
 import type { NodeVramMonitor } from './vram.js';
 import type { NodeUpdate } from '../db/repositories/nodes.js';
 import { withEnv, withMount, withoutEnv, withoutMount } from './mounts.js';
+
+/** Labels only the master sets (task VM-556): `vibem.test-machine`, `vibem.test-run` of a run's test node. */
+const RESERVED_LABEL_PREFIX = 'vibem.test-';
 
 /** Nodes that report their mount sources (`mounts.watch`, task VM-226). */
 const MOUNTS_WATCH_PROTOCOL = 32;
@@ -1907,7 +1911,20 @@ export class NodeService {
       if (this.repos.nodes.getByName(input.name)) throw HttpError.conflict(`node name ${input.name} is taken`);
       patch.name = input.name;
     }
-    if (input.labels !== undefined) patch.labels = input.labels;
+    if (input.labels !== undefined) {
+      // Test-node labels (task VM-556) are set only at join from a run's test-machine session: a run may remove the
+      // node they name, so nobody adds, changes or drops them by hand.
+      const reserved = [...new Set([...Object.keys(node.labels), ...Object.keys(input.labels)])].filter(
+        (k) => k.startsWith(RESERVED_LABEL_PREFIX) && node.labels[k] !== input.labels![k],
+      );
+      if (reserved.length > 0) {
+        throw HttpError.badRequest(
+          `${reserved.join(', ')} ${reserved.length > 1 ? 'are' : 'is'} reserved: set only when a run's test machine joins`,
+          { reason: 'reserved_label', paths: reserved.map((k) => `labels.${k}`) },
+        );
+      }
+      patch.labels = input.labels;
+    }
     if (input.taints !== undefined) patch.taints = input.taints;
     if (input.work_windows !== undefined) patch.work_windows = input.work_windows;
     if (input.capacity !== undefined) patch.capacity = { ...node.capacity, ...input.capacity };
@@ -2113,6 +2130,18 @@ export class NodeService {
       const decor = this.joinDecorator?.(granted.token.id) ?? null;
       const existing = this.repos.nodes.getByName(name) ?? this.byFormerName(name);
       let node: Node;
+      // A test machine's join token (task VM-556) joins only as a new node or as its own test node again: re-registering
+      // another node by name would label it as the run's test node, which the run may then remove.
+      if (existing && decor && existing.labels[TEST_NODE_LABEL] !== decor.labels[TEST_NODE_LABEL]) {
+        throw new HttpError(
+          409,
+          'conflict',
+          `a node named ${name} exists already: a test machine joins as a new node`,
+          {
+            reason: 'name_taken',
+          },
+        );
+      }
       if (existing) {
         for (const t of this.repos.apiTokens.list({ scope: `node:${existing.id}` })) this.repos.apiTokens.delete(t.id);
         node =

@@ -4198,7 +4198,9 @@ only privileged containers a run can obtain.
 - **Joining as a node (task VM-535)**: the run may provision its own machine (§17.36) — bootstrap line, probe,
   session, self-approval, join token. The node that joins from it gets the labels `vibem.test-machine=<id>` and
   `vibem.test-run=<run id>` and the taint `vibem.test-machine:NoSchedule`; placement refuses it for every run, even one
-  that requires the label. The run may remove that node (`DELETE /nodes/:id[?wipe=true]`, `vibem node rm --wipe`) and
+  that requires the label. Those labels are reserved: `PATCH /nodes/:id` refuses to add, change or drop them (400
+  `reserved_label`), and a test machine's join token joins only as a new node or its own test node again, never by
+  the name of another node (409, task VM-556). The run may remove that node (`DELETE /nodes/:id[?wipe=true]`, `vibem node rm --wipe`) and
   no other (403). Removing the machine (request, run end, expiry, reaping seen by the master) also removes its probe,
   its provisioning sessions and the node joined from it. Those records of a run that is no longer queued or active are
   also swept by the master itself at run end, at its start and every 5 min (task VM-555), so they go even when the

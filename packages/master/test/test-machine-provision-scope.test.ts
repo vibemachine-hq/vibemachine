@@ -266,6 +266,37 @@ describe('a run provisioning its test machine: scope edges (task VM-535)', () =>
     );
     expect((await api('DELETE', `/nodes/${deck.id}?wipe=1`, undefined, run.secret)).status).toBe(403);
     expect(mdb.repos.nodes.get(deck.id)).toBeTruthy();
+    // Nor the owner (or a controller talked into it): the test-node labels are reserved (VM-556).
+    for (const labels of [{ 'vibem.test-run': run.id }, { 'vibem.test-machine': tm.id, 'vibem.test-run': run.id }]) {
+      const res = await api('PATCH', `/nodes/${deck.id}`, { labels });
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(JSON.stringify(res.body)).toContain('reserved');
+    }
+    expect(
+      (await api('PATCH', `/nodes/${deck.id}`, { settings: { labels: { 'vibem.test-run': run.id } } })).status,
+    ).toBe(400);
+    expect(mdb.repos.nodes.get(deck.id)?.labels).toEqual({});
+    expect((await api('DELETE', `/nodes/${deck.id}?wipe=1`, undefined, run.secret)).status).toBe(403);
+    // The test node's own labels can neither be changed nor dropped; other labels next to them can.
+    const own = mdb.repos.nodes.get(testNode.id)!.labels;
+    expect((await api('PATCH', `/nodes/${testNode.id}`, { labels: { gpu: 'none' } })).status).toBe(400);
+    expect(
+      (await api('PATCH', `/nodes/${testNode.id}`, { labels: { ...own, 'vibem.test-run': 'other' } })).status,
+    ).toBe(400);
+    const kept = await api('PATCH', `/nodes/${testNode.id}`, { labels: { ...own, gpu: 'none' } });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    // A second join token of the session cannot re-register an ordinary node under its name (VM-556).
+    const jt2 = await api('POST', `/provisions/${session.id}/join-token`, { name: 'tm-second' }, run.secret);
+    expect(jt2.status, JSON.stringify(jt2.body)).toBe(201);
+    const secret2 = /VIBEM_JOIN='([^']+)'/.exec((jt2.body as ProvisionJoinToken).script)![1]!;
+    const hijack = await fetch(`${base()}/api/v1/nodes/join`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', connection: 'close' },
+      body: JSON.stringify({ token: secret2, name: 'deck', hello: nodeHello() }),
+    });
+    expect(hijack.status).toBe(409);
+    expect(mdb.repos.nodes.get(deck.id)?.labels).toEqual({});
+    expect(mdb.repos.apiTokens.list({ scope: `node:${deck.id}` })).not.toHaveLength(0);
     probe.stop();
   });
 });
