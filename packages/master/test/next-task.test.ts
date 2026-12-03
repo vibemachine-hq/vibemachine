@@ -373,6 +373,21 @@ describe('test runs get only merged review work (VM-529)', () => {
     expect(mdb.repos.tasks.get(lostTask.id)?.depends_on).toEqual([merge.id]);
   });
 
+  it('a task the test run rejected is not its own any more: next gives the next review task (VM-655)', async () => {
+    const first = await review('rejected by the test run');
+    const second = await review('next in the review queue');
+    // The run took it (its own task, as after `vibem next` + acting on it).
+    const { run, token } = testRun([first.id]);
+    expect(await nextKey('', token)).toBe(first.key);
+    const rejected = await call<Task>('POST', `/tasks/${first.key}/reject`, { note: 'acceptance 2 fails' }, token);
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(200);
+    expect(rejected.body.status).toBe('ready');
+    expect(mdb.repos.runs.get(run.id)?.task_ids).toContain(first.id);
+    expect(await nextKey('', token)).toBe(second.key);
+    mdb.repos.tasks.update(second.id, { status: 'done' });
+    expect(await nextKey('', token)).toBeNull();
+  });
+
   it('a lost run long ago no longer blocks; a still-running work run does until it ends', async () => {
     const old = await review('lost two days ago');
     workRun('lost', [old.id], 25 * 3600_000);

@@ -346,8 +346,9 @@ export class TaskService {
     const seen = new Set<string>();
     // A run's own unfinished task comes first (task 301): a `--task` run, or the task it already started.
     const run = context.runId ? repos.runs.get(context.runId) : undefined;
-    const ownStatuses: readonly string[] =
-      mode === 'test' ? ['review', 'ready', 'in_progress'] : ['ready', 'in_progress'];
+    // A test run's own task is one still in `review` (VM-655): one it rejected is `ready` dev work again, never its own
+    // (VM-467: test runs take no ready work), or every `next` after a reject would hand it back.
+    const ownStatuses: readonly string[] = mode === 'test' ? ['review'] : ['ready', 'in_progress'];
     // Side modes (VM-112): a side run takes only its types; dev/test skip them while their side mode is on.
     const routes = this.sideModesOf(projectId);
     const side = routes.find((r) => r.mode === mode);
