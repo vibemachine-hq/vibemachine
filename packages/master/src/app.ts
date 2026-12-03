@@ -2855,6 +2855,8 @@ export async function buildApp({
           catalog: registryCatalog ?? httpRegistryCatalog({ fetch: registryFetch }),
           now,
           ...(builtinRegistry ? { builtinStore: builtinRegistry.store } : {}),
+          // The node image of the master's commit and the previous build per arch are kept (VM-533).
+          build: () => masterBuildInfo,
         });
         registerRoute(api, routes.getRegistryUsage, { repos: db.repos }, ({ query }) =>
           registryCleanup.usage(query.refresh === true),

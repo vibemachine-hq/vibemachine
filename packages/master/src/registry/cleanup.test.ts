@@ -9,7 +9,7 @@ import { Redactor } from '../redact.js';
 import { SecretVault } from '../secrets/index.js';
 import { memoryDb } from '../../test/db.js';
 import { CatalogError, type CatalogTarget, type ManifestInfo, type RegistryCatalog } from './catalog.js';
-import { cleanupDue, RegistryCleanup, REGISTRY_CLEANUP_JOB, sortVersions } from './cleanup.js';
+import { cleanupDue, nodeImagePlan, RegistryCleanup, REGISTRY_CLEANUP_JOB, sortVersions } from './cleanup.js';
 import { RegistryService } from './service.js';
 
 /** repository → tag → manifest; deletes remove every tag of a digest. */
@@ -279,6 +279,62 @@ describe('registry cleanup (task VM-317)', () => {
     const u = await service().usage(true);
     expect(u.error).toBe('registry.example.com: registry.example.com is not reachable');
     expect(u.projects).toEqual([]);
+  });
+
+  it('node images (VM-533): per arch the master commit and the previous build stay, plus what an alias names', async () => {
+    const add = (tag: string, digest: string, d: number) =>
+      fake.add('team/vibemachine', tag, `sha256:${digest}`, day(d));
+    // amd64: four builds; the master runs cccccccc (not the newest pushed: dddddddd came from another master).
+    add('0.4.0-aaaaaaaa-amd64', 'a-amd', 1);
+    add('0.4.0-bbbbbbbb-amd64', 'b-amd', 2);
+    add('0.4.0-cccccccc-amd64', 'c-amd', 3);
+    add('0.4.0-dddddddd-amd64', 'd-amd', 4);
+    add('0.4.0-amd64', 'd-amd', 4);
+    add('latest-amd64', 'd-amd', 4);
+    // arm64: two old builds and the master's.
+    add('0.4.0-aaaaaaaa-arm64', 'a-arm', 1);
+    add('0.4.0-bbbbbbbb-arm64', 'b-arm', 2);
+    add('0.4.0-cccccccc-arm64', 'c-arm', 5);
+    // Multi-arch manifests of a and c; a legacy version alias pushed by hand.
+    fake.add('team/vibemachine', '0.4.0-aaaaaaaa', 'sha256:a-list', null);
+    fake.add('team/vibemachine', '0.4.0-cccccccc', 'sha256:c-list', null);
+    add('0.3.9-amd64', 'legacy', 1);
+    const svc = new RegistryCleanup({
+      repos: db.repos,
+      registry: new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault }),
+      vault,
+      catalog: fake,
+      now: () => Date.parse('2026-12-01T12:00:00Z'),
+      build: () => ({ version: '0.4.0', commit: 'cccccccc'.padEnd(40, '1') }),
+    });
+    const { ctx, logs } = ctxFor({ keep: 2, dry_run: false, project_id: null });
+    await svc.runner()(ctx);
+    const removed = fake.removed.filter((r) => r.startsWith('team/vibemachine@'));
+    // The list of a goes before its images; amd64 keeps c (master) + d (newest other, also the aliases' target).
+    expect(removed[0]).toBe('team/vibemachine@sha256:a-list');
+    expect(removed.slice(1).sort()).toEqual([
+      'team/vibemachine@sha256:a-amd',
+      'team/vibemachine@sha256:a-arm',
+      'team/vibemachine@sha256:b-amd',
+    ]);
+    expect([...fake.repos.get('team/vibemachine')!.keys()].sort()).toEqual([
+      '0.3.9-amd64',
+      '0.4.0-amd64',
+      '0.4.0-bbbbbbbb-arm64',
+      '0.4.0-cccccccc',
+      '0.4.0-cccccccc-amd64',
+      '0.4.0-cccccccc-arm64',
+      '0.4.0-dddddddd-amd64',
+      'latest-amd64',
+    ]);
+    expect(logs.some((l) => l.startsWith('node image: 4 older build(s) to delete'))).toBe(true);
+    // Project cleanups and masters without a commit never touch the node image.
+    expect(
+      nodeImagePlan(
+        [{ repository: 'r', digest: 'x', tags: ['0.4.0-aaaaaaaa-amd64'], size_bytes: 1, created: null }],
+        null,
+      ).remove,
+    ).toEqual([]);
   });
 
   it('sortVersions: newest created first, unknown last; cleanupDue once a day after 03:30 owner time', () => {

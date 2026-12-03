@@ -5,10 +5,14 @@
  * config's `created`. The policy keeps current + previous (`keep` 2) per image; the job `registry.cleanup` deletes the
  * rest (daily at 03:30 in the owner's time zone, or on request). Keeping fewer than the policy needs the owner's
  * confirmation: the request answers 409 `confirmation_required` with the preview first. Platform images
- * (`vibemachine`, `vibemachine-run`, `vibem-registry-test`) belong to no project and are never touched.
+ * (`vibemachine`, `vibemachine-run`, `vibem-registry-test`) belong to no project; of them only the node image
+ * `vibemachine` is cleaned (task VM-533, global cleanups on the platform registry): per architecture it keeps the
+ * master's own commit and the newest build before it, plus whatever a moving alias names ({@link nodeImagePlan}).
  */
 import {
   REGISTRY_KEEP_DEFAULT,
+  shortCommit,
+  type BuildStamp,
   type JsonObject,
   type Project,
   type RegistryCleanupRequest,
@@ -58,6 +62,56 @@ export interface RegistryCleanupDeps {
     usage(): Promise<{ bytes: number; blobs: number }>;
     collect(opts?: { graceMs?: number }): Promise<{ blobs: number; bytes: number }>;
   };
+  /** The master's build (VM-533): the node image of its commit is always kept. Without it no node image goes. */
+  build?: () => BuildStamp;
+}
+
+/** `0.4.0-3ecb144f[-dirty][-amd64]`: a build tag of a node image (VM-533); null for aliases and anything else. */
+function nodeBuildTag(tag: string): { commit: string; arch: string | null } | null {
+  const m = /^\d[\w.]*-([0-9a-f]{7,40})(?:-dirty)?(?:-([a-z0-9]+))?$/.exec(tag);
+  if (!m || m[2] === 'dirty') return null;
+  return { commit: m[1]!.slice(0, 8), arch: m[2] ?? null };
+}
+
+/**
+ * Which node image versions (by digest) a cleanup removes (task VM-533, pure). Per architecture the builds (commits)
+ * newest first by `created`: the master's commit and the newest other one stay (`keep_commits`); a version stays when
+ * a kept build names it or when it carries a tag that is not a build tag (a moving alias such as `0.4.0-amd64`,
+ * `latest-amd64`, or anything pushed by hand). A multi-arch manifest (`<version>-<sha>`) stays while its commit is
+ * kept for any architecture. Without the master's commit nothing is removed.
+ */
+export function nodeImagePlan(
+  versions: readonly RegistryImageVersion[],
+  masterCommit: string | null,
+): { keep: RegistryImageVersion[]; remove: RegistryImageVersion[] } {
+  const master = shortCommit(masterCommit);
+  if (!master) return { keep: [...versions], remove: [] };
+  const sorted = sortVersions([...versions]);
+  const kept = new Map<string, Set<string>>();
+  for (const v of sorted) {
+    for (const t of v.tags) {
+      const b = nodeBuildTag(t);
+      if (!b?.arch) continue;
+      const set = kept.get(b.arch) ?? new Set([master]);
+      // The master's build plus the newest other build of this architecture.
+      if (set.size < 2 || set.has(b.commit)) set.add(b.commit);
+      kept.set(b.arch, set);
+    }
+  }
+  const anyKept = new Set([master, ...[...kept.values()].flatMap((s) => [...s])]);
+  const keep: RegistryImageVersion[] = [];
+  const remove: RegistryImageVersion[] = [];
+  for (const v of sorted) {
+    const tags = v.tags.map((t) => ({ t, b: nodeBuildTag(t) }));
+    const stays =
+      tags.some(({ b }) => b === null) ||
+      tags.some(({ b }) => (b!.arch ? (kept.get(b!.arch)?.has(b!.commit) ?? true) : anyKept.has(b!.commit)));
+    (stays ? keep : remove).push(v);
+  }
+  // Multi-arch manifests first: they reference the per-architecture images.
+  const isList = (v: RegistryImageVersion) => v.tags.every((t) => nodeBuildTag(t)?.arch === null);
+  remove.sort((a, b) => Number(isList(b)) - Number(isList(a)));
+  return { keep, remove };
 }
 
 /** Versions newest first: by `created` (unknown last), then by the highest tag. */
@@ -133,22 +187,7 @@ export class RegistryCleanup {
         const images: ProjectImages['images'] = [];
         try {
           for (const repository of (owned.get(project.id) ?? []).sort()) {
-            const byDigest = new Map<string, RegistryImageVersion>();
-            for (const tag of await this.deps.catalog.tags(g.target, repository)) {
-              const m = await this.deps.catalog.manifest(g.target, repository, tag);
-              if (!m) continue;
-              const v = byDigest.get(m.digest);
-              if (v) v.tags.push(tag);
-              else
-                byDigest.set(m.digest, {
-                  repository,
-                  digest: m.digest,
-                  tags: [tag],
-                  size_bytes: m.size_bytes,
-                  created: m.created,
-                });
-            }
-            images.push({ repository, versions: sortVersions([...byDigest.values()]) });
+            images.push({ repository, versions: await this.versions(g.target, repository) });
           }
         } catch (err) {
           onError?.(`${project.slug}: ${(err as Error).message}`);
@@ -158,6 +197,55 @@ export class RegistryCleanup {
       }
     }
     return out;
+  }
+
+  /** A repository's tags grouped into versions by digest, newest first. */
+  private async versions(target: CatalogTarget, repository: string): Promise<RegistryImageVersion[]> {
+    const byDigest = new Map<string, RegistryImageVersion>();
+    for (const tag of await this.deps.catalog.tags(target, repository)) {
+      const m = await this.deps.catalog.manifest(target, repository, tag);
+      if (!m) continue;
+      const v = byDigest.get(m.digest);
+      if (v) v.tags.push(tag);
+      else
+        byDigest.set(m.digest, {
+          repository,
+          digest: m.digest,
+          tags: [tag],
+          size_bytes: m.size_bytes,
+          created: m.created,
+        });
+    }
+    return sortVersions([...byDigest.values()]);
+  }
+
+  /**
+   * The node image versions of the platform registry a global cleanup removes (VM-533, {@link nodeImagePlan}); none
+   * without the master's commit or a usable platform setting.
+   */
+  private async nodeImagePlan(onError: (msg: string) => void) {
+    const commit = this.deps.build?.().commit ?? null;
+    if (!shortCommit(commit)) return null;
+    let where: ReturnType<RegistryService['locate']>;
+    try {
+      where = this.deps.registry.locate();
+    } catch {
+      return null;
+    }
+    const secret = where.secret && this.deps.vault?.get(where.secret) ? where.secret : null;
+    const target: CatalogTarget = {
+      origin: where.origin,
+      username: secret ? where.username : null,
+      password: secret ? this.deps.vault!.reveal(secret) : null,
+    };
+    const repository = `${where.namespace}/vibemachine`.toLowerCase();
+    try {
+      const plan = nodeImagePlan(await this.versions(target, repository), commit);
+      return { ...plan, target };
+    } catch (err) {
+      onError(`${repository}: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   /** `GET /registry/usage`: per project, cached for 5 minutes (`refresh` measures again). */
@@ -324,6 +412,17 @@ export class RegistryCleanup {
       const plan = inv.flatMap((x) => beyondPolicy(x.images, p.keep).map((v) => ({ v, target: x.target })));
       const kept = inv.reduce((s, x) => s + x.images.reduce((n, i) => n + Math.min(i.versions.length, p.keep), 0), 0);
       ctx.log(`${plan.length} version(s) beyond ${p.keep} per image; ${kept} kept${p.dry_run ? ' (dry run)' : ''}`);
+      // The node image (VM-533): the master's commit and the previous build per architecture stay.
+      if (!project) {
+        const nodes = await this.nodeImagePlan((m) => ctx.log(`could not list: ${m}`));
+        if (nodes) {
+          ctx.log(
+            `node image: ${nodes.remove.length} older build(s) to delete; ${nodes.keep.length} kept (the master's ` +
+              'commit, the previous build per architecture and what the moving aliases name)',
+          );
+          plan.push(...nodes.remove.map((v) => ({ v, target: nodes.target })));
+        }
+      }
       let done = 0;
       for (const { v, target } of plan) {
         ctx.signal.throwIfAborted();
