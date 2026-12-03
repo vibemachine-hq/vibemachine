@@ -514,11 +514,16 @@ export class TestMachines {
 
   /**
    * A run ended (any status): every connected node removes its machines, then the master sweeps what an offline
-   * node could not report (task VM-555).
+   * node could not report (task VM-555). Never rejects (task VM-689): it runs detached from the `run.ended` event, so a
+   * failure (the database closed under it at shutdown, a node error) is logged — unhandled, it would end the process.
    */
   async onRunEnded(run: Pick<Run, 'id' | 'project_id' | 'status'>): Promise<void> {
-    await this.removeOnNodes(run);
-    await this.sweep();
+    try {
+      await this.removeOnNodes(run);
+      await this.sweep();
+    } catch (err) {
+      this.deps.log?.(`test machines after run ${run.id}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
 
   private async removeOnNodes(run: Pick<Run, 'id' | 'project_id' | 'status'>): Promise<void> {
