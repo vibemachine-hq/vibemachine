@@ -130,6 +130,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getProjectPrompt: { operationId: 'getProjectPrompt', method: 'GET', path: '/projects/:id/prompts/:name', body: false },
   putPrompt: { operationId: 'putPrompt', method: 'PUT', path: '/projects/:id/prompts/:name', body: true },
   revertPrompt: { operationId: 'revertPrompt', method: 'POST', path: '/projects/:id/prompts/:name/revert', body: true },
+  deletePrompt: { operationId: 'deletePrompt', method: 'DELETE', path: '/projects/:id/prompts/:name', body: false },
   getProjectHarness: { operationId: 'getProjectHarness', method: 'GET', path: '/projects/:id/harness', body: false },
   previewProjectHarness: { operationId: 'previewProjectHarness', method: 'POST', path: '/projects/:id/harness/preview', body: true },
   getFilesTree: { operationId: 'getFilesTree', method: 'GET', path: '/projects/:id/files/tree', body: false },

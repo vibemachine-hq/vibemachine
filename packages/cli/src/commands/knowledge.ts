@@ -327,6 +327,21 @@ export const knowledgeCommands: Command[] = [
       ctx.print(p, () => [`reverted ${promptLine(p)}`]);
     },
   },
+  {
+    path: ['prompt', 'rm'],
+    summary: 'delete a project prompt so the project follows the global prompt of that name again',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const name = ctx.arg('name') as string;
+      const r = await ctx.call('deletePrompt', { params: { id: ctx.project(), name } });
+      ctx.print(r, () => [
+        `deleted ${r.deleted.name} (project, was v${r.deleted.version}; history archived in the activity log)`,
+        r.effective ? `now follows ${promptLine(r.effective)}` : `no global prompt ${r.deleted.name}: none in effect`,
+      ]);
+    },
+  },
 
   // ── Search ──────────────────────────────────────────────────────────────
   {

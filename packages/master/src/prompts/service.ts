@@ -2,7 +2,7 @@
  * Prompts (SPEC §4.11, §6.3): global and per-project, versioned with diff and author, revert as a new version, an
  * `agent_editable` flag that lets runs edit a project prompt. Every change is a `prompt.changed` event.
  */
-import { HARNESS_PROMPTS, type Prompt, type PromptGetQuery, type PromptPut } from '@vibem/shared';
+import { HARNESS_PROMPTS, type Prompt, type PromptDeleted, type PromptGetQuery, type PromptPut } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -147,6 +147,29 @@ export class PromptService {
     });
   }
 
+  /**
+   * Deletes a project prompt (task VM-151) so the project follows the global prompt of that name again. Its version
+   * history is archived in the `prompt.changed` event (`deleted: true`, `prompt.versions`). Global prompts are not
+   * deleted (the harness prompts are seeded again on start); runs never delete.
+   */
+  remove(projectId: string, name: string, who: TaskActor): PromptDeleted {
+    if (who.kind === 'run') throw new HttpError(403, 'forbidden', 'a run cannot delete a prompt', { name });
+    const current = this.find(projectId, name);
+    if (!current) throw HttpError.notFound(`project prompt ${name} not found`);
+    const archived: Prompt = { ...current, versions: this.repo.versions(current.id) };
+    return this.atomic(() => {
+      this.repo.delete(current.id);
+      const effective = this.find(null, name) ?? null;
+      this.publish(
+        archived,
+        who,
+        `prompt ${name} deleted (was v${current.version}); ${effective ? `follows the global prompt v${effective.version}` : 'no global prompt of that name'}`,
+        { deleted: true },
+      );
+      return { deleted: archived, effective };
+    });
+  }
+
   private find(projectId: string | null, name: string): Prompt | undefined {
     return this.repo.getByName(projectId, name);
   }
@@ -163,7 +186,12 @@ export class PromptService {
     return out;
   }
 
-  private publish(prompt: Prompt, who: TaskActor, summary: string, extra: { reverted_from?: number }): void {
+  private publish(
+    prompt: Prompt,
+    who: TaskActor,
+    summary: string,
+    extra: { reverted_from?: number; deleted?: boolean },
+  ): void {
     this.opts.events?.publish({
       type: 'prompt.changed',
       ...(prompt.project_id ? { project_id: prompt.project_id } : {}),

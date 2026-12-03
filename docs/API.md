@@ -188,6 +188,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 | POST | /projects/:id/harness/preview · /harness/preview `HarnessDraft {mode, prompt_builder (object\|null)}` → `PromptPreview` — the harness as it would be with a draft `prompt_builder` replacing the edited layer's (project, or global); nothing is saved; an invalid draft → 400 with the field (task 143, the prompt builder UI's live preview) | O C | — (UI: Settings › Prompts) |
 | PUT | /projects/:id/prompts/:name `{body, agent_editable?}` | O C, R if agent_editable | `vibem prompt edit` |
 | POST | /projects/:id/prompts/:name/revert `{version}` | O C | `vibem prompt revert` |
+| DELETE | /projects/:id/prompts/:name → `PromptDeleted {deleted (with versions), effective (global prompt or null)}` — the project follows the global prompt again (task VM-151) | O C | `vibem prompt rm <name> [-p p]` |
 
 - Prompts (SPEC §4.11): names are `[a-z0-9][a-z0-9._-]{0,63}`; `PUT` creates the prompt or appends a version when
   the body changes (same body → unchanged; a flag-only change adds no version) with a unified diff against the
@@ -195,8 +196,11 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   prompt of that name (`scope: global`); `?version=N` returns that version's body with `version: N` and `updated_at` of that version, `?history=1` adds `versions` (newest
   first). Runs may only `PUT` an existing project prompt with `agent_editable: true` and never change the flag (403);
   global prompts are never agent-editable (400). `revert` appends a version with the old body (no-op when equal; 404
-  unknown version). Every change is a `prompt.changed` event `{prompt, version, author, reverted_from?}` and counts
-  against the run guard `prompt_edits`. The harness prompts `dev`, `test`, `merge`, `research` (VM-262), `design` (VM-521), `controller` are
+  unknown version). `DELETE` removes a project prompt (If-Match supported; 404 when the project has none of that
+  name — global prompts are not deleted) so the project runs with the global prompt of that name again; its version
+  history is not kept on the row but archived in the event (`deleted: true`, `prompt.versions`); re-creating it starts
+  at v1 (task VM-151; UI: Project › Settings › Prompts "Reset to global"). Every change is a `prompt.changed` event
+  `{prompt, version, author, reverted_from?, deleted?}` and counts against the run guard `prompt_edits`. The harness prompts `dev`, `test`, `merge`, `research` (VM-262), `design` (VM-521), `controller` are
   seeded as global prompts (author `system`) when missing.
 - `POST /projects`: 201 with the project; 400 for an unknown `template` or invalid `repos` (names, paths — no `.git`
   segment, not under `.vibemachine/`, no path equal to/inside another repo path, case-insensitive —, two

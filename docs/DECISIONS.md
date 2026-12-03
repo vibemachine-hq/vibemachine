@@ -2379,3 +2379,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   does not come near the limit, so the default is not raised blindly; the steamdeck restart (VM-528) may have had
   another cause or a load the test does not reproduce. Instead the agent reports `agent_memory` in every heartbeat and
   warns at 80 % of its limit (problem + health item), so a node near the limit is seen before it is killed.
+- **2026-12-03 — Deleting a project prompt archives its history in the event (task VM-151).** `DELETE
+  /projects/:id/prompts/:name` removes the row and its versions (the unique project+name index stays simple, and a
+  re-created override starts at v1); the deleted prompt with every version goes into its `prompt.changed` event
+  (`deleted: true`), so the activity log keeps it. Only project prompts are deletable: the global harness prompts would
+  be seeded again on start anyway, and runs never delete (they only edit agent-editable prompts).

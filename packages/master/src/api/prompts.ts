@@ -74,6 +74,12 @@ export function registerPromptRoutes(
     expectVersion(prompts.get(p.id, params.name));
     return prompts.revert(p.id, params.name, body.version, who(principal));
   });
+  registerRoute(api, routes.deletePrompt, deps, ({ params, principal, expectVersion }) => {
+    const p = project(params.id);
+    const current = prompts.list(p.id).find((x) => x.name === params.name);
+    if (current) expectVersion(current);
+    return prompts.remove(p.id, params.name, who(principal));
+  });
 
   registerRoute(api, routes.listGlobalPrompts, deps, ({ query, principal }) =>
     pageList(prompts.list(null), query, principal, byName),

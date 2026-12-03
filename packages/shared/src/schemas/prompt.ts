@@ -72,6 +72,19 @@ export type PromptGetQuery = z.input<typeof PromptGetQuery>;
 export const PromptRevert = named('PromptRevert', z.object({ version: z.int().min(1) }));
 export type PromptRevert = z.input<typeof PromptRevert>;
 
+/**
+ * `DELETE /projects/:id/prompts/:name` (task VM-151): the removed project prompt with its version history (archived in
+ * the `prompt.changed` event too) and the prompt the project now runs with — the global one of that name, or null.
+ */
+export const PromptDeleted = named(
+  'PromptDeleted',
+  z.object({
+    deleted: Prompt,
+    effective: Prompt.nullable(),
+  }),
+);
+export type PromptDeleted = z.infer<typeof PromptDeleted>;
+
 /** `GET /projects/:id/prompts`, `GET /prompts` — by name. */
 export const PromptListQuery = listQuery({ name: 'string', agent_editable: 'boolean', updated_at: 'time' });
 export type PromptListQuery = z.input<typeof PromptListQuery>;

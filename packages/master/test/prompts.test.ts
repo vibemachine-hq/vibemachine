@@ -55,7 +55,7 @@ function runToken(mode: 'dev' | 'merge' = 'dev'): string {
 }
 type ErrorBody = { error: { code: string; message: string } };
 async function call<T = Prompt>(
-  method: 'GET' | 'POST' | 'PUT',
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   url: string,
   payload?: object,
   bearer = owner,
@@ -190,6 +190,57 @@ describe('project prompts', () => {
     // Global revert too.
     await call('PUT', '/prompts/test', { body: 'changed' });
     expect((await call('POST', '/prompts/test/revert', { version: 1 })).body.body).toContain('Test run');
+  });
+
+  it('DELETE removes a project override: the project follows the global prompt again, history archived (VM-151)', async () => {
+    await call('PUT', '/projects/sync-music/prompts/dev', { body: 'own dev one\n' }, ctl);
+    await call('PUT', '/projects/sync-music/prompts/dev', { body: 'own dev two\n' });
+    const harness = () =>
+      call<{ base: { scope: string } | null; text: string }>('GET', '/projects/sync-music/harness?mode=dev');
+    expect((await harness()).body.base?.scope).toBe('project');
+    // Runs never delete; a stale If-Match is refused.
+    expect((await call('DELETE', '/projects/sync-music/prompts/dev', undefined, runToken())).status).toBe(403);
+    expect(
+      (await call('DELETE', '/projects/sync-music/prompts/dev', undefined, owner, { 'if-match': '"1"' })).status,
+    ).toBe(409);
+    const del = await call<{ deleted: Prompt; effective: Prompt | null }>(
+      'DELETE',
+      '/projects/sync-music/prompts/dev',
+      undefined,
+      ctl,
+    );
+    expect(del.status).toBe(200);
+    expect(del.body.deleted).toMatchObject({ scope: 'project', name: 'dev', version: 2 });
+    expect(del.body.deleted.versions?.map((v) => v.version)).toEqual([2, 1]);
+    expect(del.body.effective).toMatchObject({ scope: 'global', name: 'dev' });
+    expect((await call('GET', '/projects/sync-music/prompts/dev')).body.scope).toBe('global');
+    const listed = (await call<{ items: Prompt[] }>('GET', '/projects/sync-music/prompts')).body.items;
+    expect(listed.find((p) => p.name === 'dev')?.scope).toBe('global');
+    // Runs of the project get the global harness again (no edited project base).
+    expect((await harness()).body.base?.scope ?? null).not.toBe('project');
+    expect((await harness()).body.text).not.toContain('own dev two');
+    // The event archives the deleted prompt with its history.
+    const [ev] = mdb.repos.events.list({ type: 'prompt.changed' } as never) as unknown as {
+      project_id?: string;
+      summary: string;
+      data: { deleted?: boolean; prompt: Prompt };
+    }[];
+    expect(ev?.data.deleted).toBe(true);
+    expect(ev?.project_id).toBe(project.id);
+    expect(ev?.data.prompt.versions).toHaveLength(2);
+    expect(ev?.summary).toMatch(/^prompt dev deleted \(was v2\); follows the global prompt v1/);
+    // Gone now; a project-only prompt leaves none in effect; re-creating starts at v1.
+    expect((await call('DELETE', '/projects/sync-music/prompts/dev')).status).toBe(404);
+    await call('PUT', '/projects/sync-music/prompts/rules', { body: 'r' });
+    const rules = await call<{ effective: Prompt | null }>('DELETE', '/projects/sync-music/prompts/rules');
+    expect(rules.body.effective).toBeNull();
+    expect((await call('GET', '/projects/sync-music/prompts/rules')).status).toBe(404);
+    expect((await call('PUT', '/projects/sync-music/prompts/rules', { body: 'again' })).body.version).toBe(1);
+    // Another project's controller cannot delete it.
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const otherCtl = tokens.create({ scope: `controller:${other.id}` }).secret;
+    expect((await call('DELETE', '/projects/sync-music/prompts/rules', undefined, otherCtl)).status).toBe(403);
+    expect((await call('DELETE', '/projects/sync-music/prompts/rules', undefined, globalCtl)).status).toBe(200);
   });
 
   it('prompt edits count against the run guard', async () => {

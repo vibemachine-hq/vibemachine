@@ -1317,7 +1317,9 @@ Order (stable → dynamic, so prompt caching hits):
    capped), last run summary of this mode. Total dynamic budget configurable (default ~6k tokens).
 The agent fetches more with `vibem` on demand (`vibem task show`, `vibem memory search`, `vibem inbox mine`).
 Implementation (task 46, `packages/master/src/runs/context.ts`): the dispatcher assembles the prompt at run start —
-harness = the effective prompt named after the run's mode (project, else global; built-in one-line fallback), merge
+harness = the effective prompt named after the run's mode (project, else global; built-in one-line fallback; deleting
+a project prompt — `vibem prompt rm`, "Reset to global", task VM-151 — makes the project follow the global one again
+from the next run or controller turn), merge
 runs add the project's `merge-rules`; state = the current `state` memory entry cut to ~2,000 tokens; dynamic =
 `## Run context`, the run's task as `vibem next` would answer this run (title, description, acceptance, handoff, open
 assumptions — an assumption recorded for a non-blocking question becomes `Answered: …` once the owner answers and is

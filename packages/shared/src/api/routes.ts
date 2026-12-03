@@ -332,6 +332,7 @@ import {
   Prompt,
   PromptGetQuery,
   PromptListQuery,
+  PromptDeleted,
   PromptName,
   PromptPreview,
   PromptPut,
@@ -1596,6 +1597,16 @@ export const routes = defineRoutes({
     params: ProjectPromptParams,
     body: PromptRevert,
     response: Prompt,
+  },
+  deletePrompt: {
+    method: 'DELETE',
+    path: '/projects/:id/prompts/:name',
+    summary:
+      'Delete a project prompt so the project follows the global prompt of that name again (history archived in the event)',
+    tags: ['prompts'],
+    scopes: [O, C],
+    params: ProjectPromptParams,
+    response: PromptDeleted,
   },
   getProjectHarness: {
     method: 'GET',

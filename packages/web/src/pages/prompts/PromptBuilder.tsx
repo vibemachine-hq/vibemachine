@@ -5,6 +5,8 @@
  * right the live preview of the draft (`POST …/harness/preview`) as blocks with tokens, changed blocks marked, the
  * context providers, and the version list (history of the layer) with Diff and Revert (confirmed). Discard / Save new
  * version. Version numbers are the layer's config versions, so other settings changes leave gaps (task 347).
+ * A project whose mode prompt is its own edited override gets "Reset to global" (confirmed, task VM-151): the override
+ * is deleted (`DELETE /projects/:id/prompts/:name`) and the project follows the global prompt again.
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
@@ -107,6 +109,20 @@ export function PromptBuilder({
       void qc.invalidateQueries({ queryKey: ['harness'] });
     },
   });
+
+  const [resetting, setResetting] = useState(false);
+  const reset = useMutation({
+    mutationFn: () => api.ops.deletePrompt({ params: { id: project!.id, name: mode } }),
+    onSuccess: () => setResetting(false),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['harness'] });
+      void qc.invalidateQueries({ queryKey: ['prompts'] });
+    },
+  });
+  // A failed reset of one mode is not shown on another.
+  useEffect(() => reset.reset(), [mode]);
+  /** The project runs this mode with its own edited prompt (not the global one). */
+  const ownPrompt = project && base.data?.base?.scope === 'project' ? base.data.base : null;
 
   const set = (m: BuilderMode | null, key: string, value: unknown) => {
     save.reset();
@@ -211,10 +227,18 @@ export function PromptBuilder({
                 aria-label="Harness blocks"
               >
                 {preview.data.base ? (
-                  <p className="text-[12px] text-tx3">
-                    {`Base: the edited ${preview.data.base.scope} ${mode} prompt v${preview.data.base.version}`}
-                  </p>
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    <p className="min-w-0 flex-1 text-[12px] text-tx3">
+                      {`Base: the edited ${preview.data.base.scope} ${mode} prompt v${preview.data.base.version}`}
+                    </p>
+                    {ownPrompt ? (
+                      <Button onClick={() => setResetting(true)} disabled={reset.isPending}>
+                        Reset to global
+                      </Button>
+                    ) : null}
+                  </div>
                 ) : null}
+                {reset.error ? <p className="text-[12px] text-red">{errorMessage(reset.error)}</p> : null}
                 {preview.data.blocks.map((b) => {
                   const changed = savedBlocks.size > 0 && savedBlocks.get(b.id) !== b.text;
                   const src = [...new Set(b.sources.map((s) => s.source))].filter((s) => s !== 'default');
@@ -283,6 +307,23 @@ export function PromptBuilder({
             {save.isPending ? 'Saving…' : 'Save new version'}
           </Button>
         </div>
+      ) : null}
+      {resetting && ownPrompt ? (
+        <Dialog
+          title={`Reset the ${mode} prompt to global?`}
+          onClose={() => setResetting(false)}
+          actions={
+            <>
+              <Button onClick={() => setResetting(false)}>Cancel</Button>
+              <Button kind="primary" disabled={reset.isPending} onClick={() => reset.mutate()}>
+                {reset.isPending ? 'Resetting…' : 'Reset to global'}
+              </Button>
+            </>
+          }
+        >
+          {`The project's own ${mode} prompt (v${ownPrompt.version}) is deleted and its runs use the global ${mode} prompt again. Its versions stay in the activity log. The builder options are not changed.`}
+          {reset.error ? <p className="mt-2 text-red">{errorMessage(reset.error)}</p> : null}
+        </Dialog>
       ) : null}
     </div>
   );

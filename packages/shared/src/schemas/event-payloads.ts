@@ -139,7 +139,14 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(
     v1(
       'prompt.changed',
-      loose({ prompt: Prompt, version: z.number(), author: z.string(), reverted_from: z.number().optional() }),
+      loose({
+        prompt: Prompt,
+        version: z.number(),
+        author: z.string(),
+        reverted_from: z.number().optional(),
+        /** The project prompt was deleted (task VM-151); `prompt.versions` archives its history. */
+        deleted: z.boolean().optional(),
+      }),
     ),
   )
   .define(

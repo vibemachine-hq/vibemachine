@@ -237,6 +237,32 @@ describe('vibem prompt', () => {
     expect((await vibem(['prompt', 'show'], P)).code).toBe(2);
     expect((await vibem(['prompt', 'show', 'nope'], P)).code).toBe(1);
   });
+
+  it('rm deletes a project override; ls then shows the global prompt with scope global (task VM-151)', async () => {
+    await vibem(['project', 'new', 'Rm Proj']);
+    const R = { env: { VIBEM_PROJECT: 'rm-proj' } };
+    await vibem(['prompt', 'edit', 'controller', '-f', '-'], { ...R, stdin: 'Own controller.\n' });
+    expect((await vibem(['prompt', 'ls'], R)).out).toContainEqual(
+      expect.stringMatching(/^controller {2}v1 {2}project/),
+    );
+    const rm = await vibem(['prompt', 'rm', 'controller'], R);
+    expect(rm.code).toBe(0);
+    expect(rm.out[0]).toMatch(/^deleted controller \(project, was v1;/);
+    expect(rm.out[1]).toMatch(/^now follows controller {2}v\d+ {2}global/);
+    expect((await vibem(['prompt', 'ls'], R)).out).toContainEqual(
+      expect.stringMatching(/^controller {2}v\d+ {2}global/),
+    );
+    expect((await vibem(['prompt', 'show', 'controller'], R)).out[1]).not.toBe('Own controller.');
+    // Nothing left to delete; a project-only prompt leaves none in effect.
+    expect((await vibem(['prompt', 'rm', 'controller'], R)).code).toBe(1);
+    await vibem(['prompt', 'edit', 'notes', '-f', '-'], { ...R, stdin: 'Notes.\n' });
+    const json = parse<{ deleted: { name: string; versions: unknown[] }; effective: null }>(
+      (await vibem(['prompt', 'rm', 'notes', '--json'], R)).out,
+    );
+    expect(json).toMatchObject({ deleted: { name: 'notes' }, effective: null });
+    expect(json.deleted.versions).toHaveLength(1);
+    expect((await vibem(['prompt', 'rm'], R)).code).toBe(2);
+  });
 });
 
 describe('vibem search', () => {
