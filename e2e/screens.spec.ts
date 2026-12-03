@@ -2037,6 +2037,8 @@ test('opening a live run or a long chat keeps its header in view; the transcript
 });
 
 test('node actions say "no ready node" up front and stay disabled without one (VM-401)', async ({ page }, info) => {
+  // 18 page loads with screenshots: the default 30 s is too close on small nodes.
+  test.setTimeout(120_000);
   const w = watch(page);
   let mode: 'none' | 'offline' | 'ready' = 'none';
   await page.route('**/api/v1/nodes?*', async (r) => {
