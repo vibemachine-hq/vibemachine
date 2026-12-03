@@ -466,13 +466,22 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
           // The failed result of a resume that found no conversation adds nothing to its note (task VM-252).
           const prev = out[out.length - 1];
           if (ev.ok === false && prev?.type === 'error' && prev.resumeLost) return;
+          // A turn refused on a usage limit answered nothing: its limit notice says it all (task VM-645).
+          if (ev.ok === false && limitSinceResult(out)) return;
           const summary = typeof ev.summary === 'string' && ev.summary.trim() ? ev.summary : null;
           // Claude repeats the last message as the result; show it once.
           const dup = summary !== null && lastText === summary.trim();
           out.push({ type: 'result', ...base, ok: ev.ok !== false, summary: dup ? null : summary });
           return;
         }
-        case 'limit':
+        case 'limit': {
+          // One refused turn reports its limit up to three times (rate-limit event, the CLI's error message, the
+          // result): one notice, with the reset time any of them knew (task VM-645).
+          const prev = out[out.length - 1];
+          if (prev?.type === 'limit') {
+            if (!prev.resetAt && typeof ev.resetAt === 'string') prev.resetAt = ev.resetAt;
+            return;
+          }
           out.push({
             type: 'limit',
             ...base,
@@ -481,6 +490,7 @@ export function buildBlocks(items: readonly TranscriptItem[], facts: RawFacts = 
             reason: str(ev.reason) || 'usage',
           });
           return;
+        }
         case 'error':
           out.push({
             type: 'error',
@@ -819,4 +829,14 @@ export function withDays(items: readonly ViewItem[]): ViewItem[] {
     out.push(it);
   }
   return out;
+}
+
+/** Whether a usage-limit block came after the last turn result (the current turn hit a limit; task VM-645). */
+function limitSinceResult(out: readonly Block[]): boolean {
+  for (let i = out.length - 1; i >= 0; i--) {
+    const b = out[i]!;
+    if (b.type === 'result') return false;
+    if (b.type === 'limit') return true;
+  }
+  return false;
 }

@@ -670,7 +670,9 @@ export const runCommands: Command[] = [
       ctx.print(r, () => [
         r.routed_to === 'controller'
           ? `request ${r.item.id} sent to the project controller (session ${r.controller_run_id}); it answers the item`
-          : `request ${r.item.id} left for the owner: ${r.reason ?? 'the controller cannot take it'}`,
+          : r.routed_to === 'controller_queued'
+            ? `request ${r.item.id} queued for the project controller: ${r.reason ?? 'it is at its usage limit'}`
+            : `request ${r.item.id} left for the owner: ${r.reason ?? 'the controller cannot take it'}`,
       ]);
     },
   },

@@ -2490,6 +2490,24 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   the project's rules and its permissions allow and answers the item, else leaves it open for the owner with the reason
   in its thread. When no controller session can take it (no node, refused start) the item stays with the owner and
   says why. The run prompt names the command; the post-run check above counts these items as filed.
+- **Controllers at their usage limit** (task VM-645): a message to a project or the global controller is never lost to
+  a usage limit. When the controller's account is known to be limited before delivery (its session's account is
+  `limited`/`exhausted`, or a fresh session cannot start because every usable account is limited) the message is kept
+  as **pending** (table `controller_pending`, persisted: a master restart keeps it); when the controller's turn fails on
+  the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
+  "again"). An idle session on a limited account first moves to another free account of the provider (the runs'
+  account choice; a fresh session with the refresh summary), and the message goes in now. Otherwise the master looks
+  again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at most) and
+  sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
+  fresh one); a new message after the reset carries the pending ones in front of it. This covers controller requests,
+  routed inbox items (design reviews, Discuss) and owner chat messages (their files are not kept while they wait, only
+  their names). A controller request answers `routed_to: controller_queued` with the note as `reason` and
+  `queued_until`; its item gets the note ("Controller is at its usage limit until 17:00 Z; queued."), a later
+  "Delivered to the controller after its usage limit", and, when the wait is longer than 2 h or the reset is unknown, a
+  note for the owner to decide it (once). The chats show the limit as one notice per refused turn (not a failed turn
+  with the limit text as the answer) and a status line above the composer ("Limited until 17:00 · 2 messages queued",
+  `GET /projects/:id/controller/pending`, `GET /controller/pending`, activity event `controller.pending`); a
+  controller's refresh summary does not list a limit error under "Your last answers".
 
 ## 17. Architecture foundations (owner 2026-11-25)
 Cross-cutting rules every package follows. They are cheap now and expensive to retrofit; new code must comply and

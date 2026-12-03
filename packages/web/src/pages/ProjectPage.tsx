@@ -4,7 +4,7 @@
  * task (Board: task 63, Milestones: task 64); until then the tab says what will be there.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project, Repo, Run } from '@vibem/shared';
+import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, NavLink, useNavigate, useParams } from 'react-router';
@@ -663,6 +663,9 @@ function ProjectControllerChat({ project }: { project: Project }) {
           params: { id: project.id },
           body: { text, ...(attachments.length ? { attachments } : {}) },
         })) as Run
+      }
+      loadPending={async () =>
+        (await api.ops.getProjectControllerPending({ params: { id: project.id } })) as ControllerPendingList
       }
       refresh={async () => (await api.ops.refreshProjectController({ params: { id: project.id } })) as Run}
       compact={async (instructions) =>

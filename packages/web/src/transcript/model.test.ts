@@ -57,6 +57,14 @@ describe('transcript blocks from recorded fixtures (task 65)', () => {
     expect((limit as Extract<Block, { type: 'limit' }>).resetAt).toMatch(/^20\d\d-/);
   });
 
+  it('a turn refused on the limit: one notice, no failed result as the answer (task VM-645)', () => {
+    const { items, facts } = claudeFixture(FIXTURES.claudeLimit);
+    const blocks = buildBlocks(items, facts);
+    expect(blocks.filter((b) => b.type === 'limit')).toHaveLength(1);
+    expect(blocks.some((b) => b.type === 'result' && !b.ok)).toBe(false);
+    expect(blocks.some((b) => b.type === 'message' && /hit your .*limit/i.test(b.text))).toBe(false);
+  });
+
   it('Codex: shell with output and exit code, MCP call, file change, todo list, answer, usage, result', () => {
     const { items, facts } = codexFixture();
     const blocks = buildBlocks(items, facts);
