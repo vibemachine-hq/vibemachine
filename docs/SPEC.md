@@ -3019,8 +3019,12 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   browsers keep `http://<host>:3100` and nodes use `https://<host>:3100`. Join tokens carry the CA fingerprint;
   `vibem-node join --ca-sha256` fetches `GET /nodes/ca`, checks the fingerprint (no trust on first sight) and from
   then on trusts only that CA (host names are not checked — the CA is the master's own). A node channel over that TLS
-  is secure, so secrets need no opt-in. Run sessions keep reaching the master's API over plain HTTP on the same port
-  (their CLI does not know the private CA). Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
+  is secure, so secrets need no opt-in. Run sessions reach the master's API over that TLS too (task
+  VM-34): `VIBEM_API` is the node's https master URL, the CA goes into the session as a file
+  (`/tmp/vibem-master-ca.pem`, `VIBEM_CA_FILE`, `NODE_EXTRA_CA_CERTS`) and the vibem CLI (also as MCP server) pins it
+  without checking the host name, like the node — so an address outside the certificate (the egress sidecar's TCP
+  forward on restricted networks) works. The git read proxy stays on the plain port (git cannot pin a CA without the
+  host-name check); `VIBEM_RUN_MASTER_URL` (often plain http) still overrides the session URL, without a CA. Client certificates for nodes (mTLS) are not issued yet; `VIBEM_NODE_TLS=0`
   turns the internal TLS off. The node keeps the values in memory and redacts them from the run's
   spool before anything is written. Into the container they never go as Docker `Env` (kept in the container config on
   the node disk until removal; task 252): the docker runtime sets only `VIBEM_SECRETS_STDIN=1` and writes them as the

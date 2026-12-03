@@ -525,12 +525,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
 }
 
 /**
- * The master URL run sessions use (`VIBEM_API`): with the internal CA (task 260) the same port over plain HTTP — the
- * CLI in a session does not know the private CA and may reach the master by a name outside its certificate; session
- * secrets travel over the node channel, which is TLS. `VIBEM_RUN_MASTER_URL` still overrides it.
+ * The master URL run sessions use (`VIBEM_API`): the node's own (task VM-34). With the internal CA (task 260) that is
+ * https, and sessions get the CA (`VIBEM_CA_FILE`, pinned by the vibem CLI without a host-name check, so a name outside
+ * the certificate works) — run tokens no longer cross the LAN in clear. `VIBEM_RUN_MASTER_URL` still overrides it.
  */
 export function runMasterUrl(cfg: { master: string; ca?: string }): string {
-  return cfg.ca ? cfg.master.replace(/^https:/i, 'http:') : cfg.master;
+  return cfg.master;
 }
 
 /** Why the transcript spool cannot be written (task VM-297), or null. Fails the node loudly instead of losing events. */

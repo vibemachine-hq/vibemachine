@@ -2398,3 +2398,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   are now compared segment by segment: `**` still overlaps everything below, a literal segment against a wildcard one
   only when it matches, two wildcards when their literal prefixes are compatible; braces/classes count as overlapping.
   One consequence: `*.md` no longer overlaps `src/**` (it names root files only).
+- **2026-12-03 — Run sessions use the internal TLS with the CA pinned, not the host name (task VM-34).** Sessions
+  reached the master over plain HTTP, so run tokens crossed the LAN in clear. Adding every address a session may use to
+  the certificate does not work: restricted runs reach the master through the egress sidecar's TCP forward, whose name
+  differs per run, and a master in Docker does not know the host's addresses. The vibem CLI in the session therefore
+  trusts the CA it gets as `VIBEM_CA_FILE` and skips the host-name check — the same model as the node channel (the
+  private CA issues only the master's certificate). Clients that cannot do that (git over libcurl) keep the plain port
+  for the read proxy; a follow-up covers it.
