@@ -61,6 +61,7 @@ import type { ProjectGit } from '../git/providers.js';
 import { parseCredential, REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
+import { hostAdminBlock } from './host-admin.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
@@ -1101,6 +1102,17 @@ export class NodeRunDispatcher implements RunDispatcher {
       config.context.dynamic_budget_tokens,
       run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.prompt_builder.test.max_tasks,
       INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode],
+      // The danger session's "Host admin" rules (task VM-474).
+      danger
+        ? hostAdminBlock({
+            controllers: resolved.controllers,
+            companion: danger.companion !== null,
+            node: resolved.controllers.danger_mode_node
+              ? ((run.node_id ? repos.nodes?.get(run.node_id)?.name : undefined) ??
+                resolved.controllers.danger_mode_node)
+              : null,
+          })
+        : null,
     );
     // Worktree context providers on the node (task 164): repo map + code search for the task's terms.
     const { repo_map_tokens, code_search_tokens } = config.context;
@@ -1277,6 +1289,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     /** Most tasks of a test run's review queue (task 532) or of a merge run's batch (VM-327). */
     queueMaxTasks = 10,
     limits: { max_run_minutes: number; min_minutes_for_new_task: number } | null = null,
+    /** Appended to the harness: the danger session's "Host admin" block (task VM-474). */
+    hostAdmin: string | null = null,
   ): AssembledContext & { task: Task | null } {
     const { repos } = this.opts;
     const work =
@@ -1298,6 +1312,7 @@ export class NodeRunDispatcher implements RunDispatcher {
             ? undefined
             : repos.prompts?.list(null).find((p) => p.name === run.mode))
         )?.body ?? (project.internal && run.mode === 'controller' ? GLOBAL_CONTROLLER_HARNESS : null));
+    const harnessText = hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness;
     // Merge runs follow the project's agent-editable merge rules (task 52).
     const mergeRules =
       run.mode === 'merge' ? repos.prompts?.list(project.id).find((p) => p.name === MERGE_RULES_PROMPT)?.body : null;
@@ -1370,7 +1385,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       repos: repos.repos
         .list(project.id)
         .map((r) => ({ name: r.name, path: r.path, role: r.role, merge_to: r.merge_to, readonly: r.readonly })),
-      harness,
+      harness: harnessText,
       mergeRules: mergeRules ?? null,
       state: memory.find((m) => m.kind === 'state') ?? null,
       task,

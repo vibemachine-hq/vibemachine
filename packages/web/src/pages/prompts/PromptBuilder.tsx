@@ -8,6 +8,7 @@
  * A project whose mode prompt is its own edited override gets "Reset to global" (confirmed, task VM-151): the override
  * is deleted (`DELETE /projects/:id/prompts/:name`) and the project follows the global prompt again.
  */
+import { STICKY_SAVE_BAR } from '../../ui/phoneBars.js';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
@@ -285,7 +286,10 @@ export function PromptBuilder({
         </div>
       </div>
       {dirty || save.error ? (
-        <div className="sticky bottom-0 z-10 flex items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2.5 shadow-lg max-md:bottom-14">
+        <div
+          data-testid="save-bar"
+          className={`${STICKY_SAVE_BAR} flex items-center gap-2 rounded-lg border border-bd bg-s1 px-4 py-2.5 shadow-lg`}
+        >
           <span className="min-w-0 flex-1 text-[13px]">
             {save.error ? (
               <span className="text-red">{errorMessage(save.error)}</span>

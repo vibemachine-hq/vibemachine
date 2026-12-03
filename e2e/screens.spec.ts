@@ -9103,3 +9103,301 @@ test('screen accounts: accounts per role — per-mode lists in Settings, role ch
   }
   expect(w.problems).toEqual([]);
 });
+
+test('settings on phones: Save bar on the tab bar, long token/secret names keep their actions on the card, danger time off the key (VM-407)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const box = async (sel: string) =>
+    page.evaluate((s) => {
+      // The last match: the phone tab bar comes after the (hidden) sidebar nav.
+      const all = document.querySelectorAll(s);
+      const r = all[all.length - 1]!.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+    }, sel);
+  /** The Save bar touches the tab bar while scrolling and hides nothing at the end of the scroll. */
+  const saveBar = async (name: string) => {
+    const bar = page.getByTestId('save-bar');
+    await expect(bar).toBeVisible();
+    await page.evaluate(() => document.getElementById('main')!.scrollTo(0, 0));
+    await page.waitForTimeout(100);
+    const b = await box('[data-testid="save-bar"]');
+    const main = await box('#main');
+    if (phone) {
+      const tabs = await box('nav[aria-label="Main"]');
+      expect(
+        Math.abs(b.bottom - tabs.top),
+        `${name}: bar ends at ${b.bottom}, tab bar at ${tabs.top}`,
+      ).toBeLessThanOrEqual(1);
+    } else {
+      expect(b.bottom).toBeLessThanOrEqual(main.bottom);
+      expect(main.bottom - b.bottom).toBeLessThanOrEqual(24);
+    }
+    await page.evaluate(() => {
+      const m = document.getElementById('main')!;
+      m.scrollTo(0, m.scrollHeight);
+    });
+    await page.waitForTimeout(100);
+    const end = await page.evaluate(() => {
+      const bar = document.querySelector('[data-testid="save-bar"]')!;
+      const prev = bar.previousElementSibling!.getBoundingClientRect();
+      return {
+        prevBottom: prev.bottom,
+        barTop: bar.getBoundingClientRect().top,
+        barBottom: bar.getBoundingClientRect().bottom,
+      };
+    });
+    expect(end.prevBottom, `${name}: the last card ends under the bar`).toBeLessThanOrEqual(end.barTop + 1);
+    if (phone) expect(end.barBottom).toBeLessThanOrEqual((await box('nav[aria-label="Main"]')).top + 1);
+  };
+  /** Every button of the row stays inside its card (no sideways scroll inside the table either). */
+  const onCard = async (row: ReturnType<Page['getByRole']>, name: string) => {
+    const r = await row.evaluate((tr) => {
+      const scroller = tr.closest('.overflow-x-auto') as HTMLElement;
+      const card = scroller.parentElement!.getBoundingClientRect();
+      return {
+        scrolls: scroller.scrollWidth > scroller.clientWidth + 1,
+        card: { left: card.left, right: card.right },
+        buttons: [...tr.querySelectorAll('button')].map((b) => {
+          const x = b.getBoundingClientRect();
+          return { label: b.textContent || b.getAttribute('aria-label'), left: x.left, right: x.right };
+        }),
+      };
+    });
+    expect(r.scrolls, `${name}: the table scrolls sideways`).toBe(false);
+    expect(r.buttons.length).toBeGreaterThan(0);
+    for (const b of r.buttons) {
+      expect(b.right, `${name}: ${b.label} past the card`).toBeLessThanOrEqual(r.card.right + 0.5);
+      expect(b.left).toBeGreaterThanOrEqual(r.card.left - 0.5);
+    }
+  };
+  const suffix = info.project.name.toUpperCase();
+  const tokenName = `ci-deploy-token-for-the-kvartyrna-bukhhalteriia-nightly-builds-${suffix}`
+    .slice(0, 70)
+    .padEnd(70, 'x');
+  const secretName = `KVARTYRNA_BUKHHALTERIIA_NIGHTLY_DEPLOY_TOKEN_FOR_THE_CI_${suffix}`.padEnd(70, 'X');
+  const tok = await page.request.post(`${base()}/api/v1/tokens`, { data: { scope: 'owner', name: tokenName } });
+  expect(tok.ok(), 'create token').toBe(true);
+  const tokenId = ((await tok.json()) as { token: { id: string } }).token.id;
+  const sec = await page.request.post(`${base()}/api/v1/secrets`, {
+    data: { name: secretName, value: 'long-name-0123456789' },
+  });
+  expect(sec.ok(), 'create secret').toBe(true);
+  const on = await page.request.post(`${base()}/api/v1/config/danger`, {
+    data: { switch: 'allow_approvals', on: true, password: 'e2e-owner-password' },
+  });
+  expect(on.ok(), 'danger switch on').toBe(true);
+  try {
+    for (const theme of ['light', 'dark'] as const) {
+      // General: one staged preset.
+      await page.goto(`${base()}/settings`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
+      await saveBar(`general-${theme}`);
+      await page.screenshot({ path: join(SHOTS, info.project.name, `vm407-savebar-general-end-${theme}.png`) });
+      await page.getByRole('button', { name: 'Discard' }).click();
+      // Prompt builder: one unsaved instruction.
+      await page.goto(`${base()}/settings?section=prompts`);
+      await settle(page);
+      await page
+        .getByRole('textbox', { name: /^Additional instructions/ })
+        .first()
+        .fill('VM-407 unsaved line');
+      await saveBar(`prompts-${theme}`);
+      await page.screenshot({ path: join(SHOTS, info.project.name, `vm407-savebar-prompts-end-${theme}.png`) });
+      await page.getByRole('button', { name: 'Discard' }).click();
+      // Tokens and secrets with 70-character names.
+      await page.goto(`${base()}/settings?section=tokens`);
+      await settle(page);
+      await onCard(page.getByRole('row').filter({ hasText: tokenName }), `token-${theme}`);
+      await check(page, w, info, `vm407-tokens-long-name-${theme}`);
+      await page.goto(`${base()}/settings?section=secrets`);
+      await settle(page);
+      await onCard(page.getByRole('row').filter({ hasText: secretName }), `secret-${theme}`);
+      await check(page, w, info, `vm407-secrets-long-name-${theme}`);
+      // Danger zone: the remaining time never overlaps the key.
+      await page.goto(`${base()}/settings?section=security`);
+      await settle(page);
+      const row = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+      const time = row.getByTestId('danger-time').filter({ visible: true });
+      await expect(time).toHaveCount(1);
+      await expect(time).toHaveText(/on · (1 h 0|59|58) min left/);
+      const key = row.getByText('controllers.allow_approvals', { exact: true });
+      const [k, t] = [(await key.boundingBox())!, (await time.boundingBox())!];
+      const overlap = k.x < t.x + t.width && t.x < k.x + k.width && k.y < t.y + t.height && t.y < k.y + k.height;
+      expect(overlap, `danger-${theme}: time over the key`).toBe(false);
+      if (phone) expect(t.y).toBeGreaterThanOrEqual(k.y + k.height - 0.5);
+      await row.scrollIntoViewIfNeeded();
+      await row.screenshot({ path: join(SHOTS, info.project.name, `vm407-danger-row-${theme}.png`) });
+      await check(page, w, info, `vm407-danger-on-${theme}`);
+    }
+  } finally {
+    await page.request.post(`${base()}/api/v1/config/danger`, { data: { switch: 'allow_approvals', on: false } });
+    await page.request.delete(`${base()}/api/v1/tokens/${tokenId}`);
+    await page.request.delete(`${base()}/api/v1/secrets/${encodeURIComponent(secretName)}`);
+  }
+});
+
+// VM-411: the master refuses to remove the workspace repo, so its card offers no Remove; other repos keep theirs.
+test('repos: the workspace repo card has no Remove button, a code repo keeps it (VM-411)', async ({ page }, info) => {
+  const w = watch(page);
+  // A workspace and a code repo (mocked: the seeded Shop has none and cannot reach a real remote).
+  const repo = (id: string, name: string, role: 'workspace' | 'code', path: string) => ({
+    id,
+    version: 1,
+    project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+    name,
+    role,
+    remote: `https://git.example/agent/${name}.git`,
+    path,
+    default_branch: 'main',
+    readonly: false,
+    push_allow: ['origin'],
+    push_deny: [],
+    agent_branch_pattern: 'vibem/run-{run}',
+    merge_to: 'main',
+    credential: null,
+    mirrors: [],
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/repos(\?.*)?$/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const json = (await res.json()) as { items: unknown[] } | unknown[];
+    const items = [
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZW', 'workspace', 'workspace', '.'),
+      repo('01JZZZZZZZZZZZZZZZZZZZZZZX', 'api', 'code', 'repos/api'),
+    ];
+    await r.fulfill({ response: res, json: Array.isArray(json) ? items : { ...json, items } });
+  });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/repos`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    await expect(page.getByRole('button', { name: 'Edit workspace' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove workspace' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Remove api' })).toBeVisible();
+    await check(page, w, info, `vm411-repos-workspace-no-remove-${theme}`);
+  }
+});
+
+// VM-481: the compact Lanes panel — one item per lane, details on click, collapsible (remembered), collapsed on phones.
+test('board: compact Lanes panel — 5 lanes fit in a strip, details on click, collapse remembered, phone collapsed (VM-481)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  // Five open lanes: the three seeded ones plus two with many owned paths and a long justification (mocked).
+  await page.route(/\/api\/v1\/projects\/[^/]+\/lanes\?/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const body = (await res.json()) as { items: Record<string, unknown>[] };
+    const base0 = body.items[0]!;
+    const extra = (key: string, name: string) => ({
+      ...base0,
+      id: `01JZZZZZZZZZZZZZZZZZZZLAN${key}`,
+      key,
+      name,
+      tasks: [],
+      paused: null,
+      idle_reason: 'no actionable dev task in the lane',
+      progress: { total: 7, done: 2, open: 5 },
+      owned_paths: Array.from({ length: 10 }, (_, i) => `packages/master/src/${name.toLowerCase()}-${i}/**`),
+      justification: `${name}: `.concat(
+        'disjoint from the other lanes; its dependency chain stays inside the lane. '.repeat(5),
+      ),
+    });
+    await r.fulfill({
+      response: res,
+      json: { ...body, items: [...body.items, extra('D', 'Registry'), extra('E', 'Deployments')] },
+    });
+  });
+  await page.route(/\/api\/v1\/projects\/[^/]+\/config\?/, async (r) => {
+    if (r.request().method() !== 'GET') return r.fallback();
+    const res = await r.fetch();
+    const json = (await res.json()) as { effective?: { parallel?: Record<string, unknown> } };
+    if (json.effective?.parallel) json.effective.parallel.max_lanes = 5;
+    await r.fulfill({ response: res, json });
+  });
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+  for (const theme of ['light', 'dark'] as const) {
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+    await page.reload();
+    await settle(page);
+    const panel = page.getByRole('region', { name: 'Lanes' });
+    const toggle = panel.getByRole('button', { name: 'Lanes', exact: true });
+    await expect(panel).toContainText('5 of 5');
+    const viewport = page.viewportSize()!;
+    if (phone) {
+      // Phones: collapsed to the header line by default; the first Kanban card is on the first screen.
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(panel.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
+      await expect(panel.getByTestId('lanes-collapsed').getByRole('button')).toHaveCount(5);
+      const card = page.locator('article [data-task-key]').first();
+      await expect(card).toBeVisible();
+      expect((await card.boundingBox())!.y, 'first card on the first screen').toBeLessThan(viewport.height - 60);
+      await check(page, w, info, `vm481-lanes-phone-collapsed-${theme}`);
+      await toggle.click();
+    }
+    // Open: one compact item per lane, the strip at most ~120 px with the header; the toolbar on the first screen.
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const items = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem');
+    await expect(items).toHaveCount(5);
+    if (!phone) {
+      expect((await panel.boundingBox())!.height, 'panel height').toBeLessThanOrEqual(120);
+      const kanban = page
+        .getByRole('radio', { name: 'Kanban' })
+        .or(page.getByRole('button', { name: 'Kanban' }))
+        .first();
+      expect((await kanban.boundingBox())!.y, 'toolbar on the first screen').toBeLessThan(viewport.height - 40);
+    }
+    // The paused lane names its merge task as a link.
+    const laneB = items.filter({ hasText: 'paused' }).first();
+    await expect(laneB.getByRole('link', { name: 'SM-12' })).toHaveAttribute('href', /board\?task=SM-12$/);
+    await check(page, w, info, `vm481-lanes-strip-${theme}`);
+    // Details of one lane on click: owned paths, why, its tasks link, Close lane…; a second click hides them.
+    await items.filter({ hasText: 'Registry' }).getByRole('button').click();
+    const details = panel.getByRole('article', { name: 'Lane D details' });
+    await expect(details).toBeVisible();
+    await expect(details).toContainText('packages/master/src/registry-9/**');
+    await expect(details).toContainText('its dependency chain stays inside the lane');
+    await expect(details.getByRole('button', { name: 'Close lane…' })).toBeVisible();
+    await expect(details.getByRole('link', { name: 'Its 7 tasks in the Lanes view' })).toHaveAttribute(
+      'href',
+      '/projects/sync-music/board?view=lanes&lane=D',
+    );
+    await check(page, w, info, `vm481-lanes-details-${theme}`);
+    await details.getByRole('button', { name: 'Close lane…' }).click();
+    await expect(page.getByRole('dialog', { name: 'Close lane D?' })).toBeVisible();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+    await items.filter({ hasText: 'Registry' }).getByRole('button').click();
+    await expect(details).toHaveCount(0);
+    // Collapse: the header line only, remembered across a reload.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.reload();
+    await settle(page);
+    await expect(
+      page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: 'Lanes', exact: true }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
+    await check(page, w, info, `vm481-lanes-collapsed-${theme}`);
+  }
+  // A lane's tasks: the Lanes view filtered to it, Show all lanes back.
+  await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+  await page.goto(`${base()}/projects/sync-music/board?view=lanes&lane=A`);
+  await settle(page);
+  const board = page.getByRole('table', { name: 'Lanes board' });
+  await expect(board.getByText('Playlist sync: conflict dialog')).toBeVisible();
+  await expect(board.getByText('Docs: supported players matrix')).toHaveCount(0);
+  await check(page, w, info, 'vm481-lanes-view-one-lane');
+  await page.getByRole('link', { name: 'Show all lanes' }).click();
+  await expect(board.getByText('Docs: supported players matrix')).toBeVisible();
+});

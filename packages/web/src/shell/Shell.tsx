@@ -152,7 +152,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {pathname === '/' || pathname.startsWith('/projects/') ? <SchedulerBanner /> : null}
         <main
           id="main"
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[76px]"
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
         >
           <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
         </main>

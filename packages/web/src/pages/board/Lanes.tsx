@@ -1,15 +1,18 @@
 /**
  * Parallel lanes on the Board (SPEC §17.35, task 476; DESIGN §5 `Lanes`): the owner-set limit (`LaneLimit`), one
- * `LaneCard` per open lane (colour, badge, live run, owned paths, justification, Close lane), the open-lane dialog,
+ * compact item per open lane with its details on click (VM-481: owned paths, justification, its tasks, Close lane;
+ * the panel collapses to its header line), the open-lane dialog,
  * the swimlane board (rows = lanes + main stream; ready / in progress / review / done) and the runs grouped by lane
  * with test sessions on their own "all" row.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LaneView, MilestoneView, Project, Run, Task, TaskStatus } from '@vibem/shared';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { createContext, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { boardKey, priorityTone, taskFlags, type Flag } from './model.js';
@@ -148,7 +151,51 @@ function runLabel(run: Run): string {
   return `${run.mode} · ${run.status === 'running' ? `running ${ago(run.started_at).replace(' ago', '')}` : run.status}`;
 }
 
-/** Limit chip, lane cards, + Lane and the dialogs; nothing while lanes are off and none is open. */
+/** Whether the Lanes panel shows its lanes (VM-481), remembered per browser (localStorage `vm-lanes-panel`). */
+export const LANES_PANEL_KEY = 'vm-lanes-panel';
+
+/** Stored choice wins; without one the panel is open on desktop and collapsed to its header line on phones. */
+export function lanesPanelOpen(stored: string | null | undefined, phone: boolean): boolean {
+  if (stored === 'open') return true;
+  if (stored === 'closed') return false;
+  return !phone;
+}
+
+function useLanesPanelOpen(): [boolean, (open: boolean) => void] {
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [stored, setStored] = useState<string | null>(() => {
+    try {
+      return globalThis.localStorage?.getItem(LANES_PANEL_KEY) ?? null;
+    } catch {
+      return null;
+    }
+  });
+  const set = (open: boolean) => {
+    const v = open ? 'open' : 'closed';
+    setStored(v);
+    try {
+      globalThis.localStorage?.setItem(LANES_PANEL_KEY, v);
+    } catch {
+      // Storage full or disabled: the choice lasts for this visit.
+    }
+  };
+  return [lanesPanelOpen(stored, phone), set];
+}
+
+/** A task key named in a pause reason ("merge conflict: VM-476"), for its link when the pause has no task id. */
+const TASK_KEY = /\b[A-Z][A-Z0-9]*-\d+\b/;
+
+/** The task a paused lane waits for (its merge task): by id, else the first key in the reason. */
+export function pausedTaskKey(lane: Pick<LaneView, 'paused'>, tasks: readonly Pick<Task, 'id' | 'key'>[]) {
+  if (!lane.paused) return null;
+  const byId = lane.paused.task_id ? tasks.find((t) => t.id === lane.paused!.task_id)?.key : undefined;
+  return byId ?? lane.paused.reason.match(TASK_KEY)?.[0] ?? null;
+}
+
+/**
+ * Limit chip, one compact item per open lane (details of one lane on click), + Lane and the dialogs; nothing while
+ * lanes are off and none is open. The panel collapses to its header line (VM-481).
+ */
 export function LanesPanel({
   project,
   lanes,
@@ -166,13 +213,30 @@ export function LanesPanel({
 }) {
   const [opening, setOpening] = useState(false);
   const [closing, setClosing] = useState<LaneView | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [open, setOpen] = useLanesPanelOpen();
   if (maxLanes <= 1 && lanes.length === 0) return null;
   const full = lanes.length >= maxLanes;
   const live = (lane: LaneView) => runs.find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
+  const selected = lanes.find((l) => l.key === selectedKey) ?? null;
+  const pick = (key: string) => {
+    setOpen(true);
+    setSelectedKey((k) => (k === key ? null : key));
+  };
   return (
-    <section aria-label="Lanes" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Lanes</span>
+    <section aria-label="Lanes" className="flex flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="lanes-panel-body"
+          onClick={() => setOpen(!open)}
+          title={open ? 'Collapse the lanes' : 'Show the lanes'}
+          className="-ml-1 inline-flex h-8 items-center gap-1 rounded-md px-1 text-[11px] font-semibold tracking-wide text-tx3 uppercase hover:bg-s2 hover:text-tx max-md:h-11"
+        >
+          {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+          Lanes
+        </button>
         <span
           className="inline-flex items-center gap-1.5 rounded-full border border-ac px-2.5 py-0.5 font-mono text-[12px]"
           style={{ background: 'color-mix(in srgb, var(--ac) 10%, transparent)' }}
@@ -180,7 +244,29 @@ export function LanesPanel({
           <b className="text-ac">{`${lanes.length} of ${maxLanes}`}</b> parallel lanes{' '}
           <span className="text-tx3">(owner-set)</span>
         </span>
-        <span className="text-[12px] text-tx3">merges are serialized · test sessions run exclusively</span>
+        {/* Collapsed: the lanes as badges in the header line; a click opens the panel on that lane. */}
+        {!open && lanes.length > 0 ? (
+          <span className="flex flex-wrap items-center gap-1" data-testid="lanes-collapsed">
+            {lanes.map((l) => (
+              <button
+                key={l.id}
+                type="button"
+                onClick={() => pick(l.key)}
+                aria-label={`Show lane ${l.key}: ${l.name}`}
+                title={`${l.name}${l.paused ? ` · paused: ${l.paused.reason}` : ''}`}
+                className="inline-flex items-center gap-1 rounded hover:opacity-80 max-md:min-h-11"
+              >
+                <LaneBadge lane={l} />
+                {l.paused ? <span className="size-1.5 rounded-full bg-yellow" aria-label="paused" /> : null}
+                {live(l) ? <span className="size-1.5 rounded-full bg-blue" aria-label="running" /> : null}
+              </button>
+            ))}
+          </span>
+        ) : (
+          <span className="text-[12px] text-tx3 max-md:hidden">
+            merges are serialized · test sessions run exclusively
+          </span>
+        )}
         <span className="grow" />
         <Link
           to={`/projects/${project.slug}/settings?section=models`}
@@ -196,18 +282,40 @@ export function LanesPanel({
           {full ? '+ Lane (limit reached)' : '+ Lane'}
         </Button>
       </div>
-      {lanes.length === 0 ? (
-        <Note>
-          No lanes open: the project works in one stream. Its controller (or you) may open up to {maxLanes} lanes for
-          independent work.
-        </Note>
-      ) : (
-        <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-          {lanes.map((lane) => (
-            <LaneCard key={lane.id} lane={lane} run={live(lane)} onClose={() => setClosing(lane)} />
-          ))}
+      {open ? (
+        <div id="lanes-panel-body" className="flex flex-col gap-2">
+          {lanes.length === 0 ? (
+            <Note>
+              No lanes open: the project works in one stream. Its controller (or you) may open up to {maxLanes} lanes
+              for independent work.
+            </Note>
+          ) : (
+            <ul className="flex flex-wrap gap-1.5" aria-label="Open lanes">
+              {lanes.map((lane) => (
+                <LaneItem
+                  key={lane.id}
+                  project={project}
+                  lane={lane}
+                  run={live(lane)}
+                  pausedKey={pausedTaskKey(lane, tasks)}
+                  selected={lane.key === selectedKey}
+                  onSelect={() => pick(lane.key)}
+                />
+              ))}
+            </ul>
+          )}
+          {selected ? (
+            <LaneDetails
+              project={project}
+              lane={selected}
+              run={live(selected)}
+              pausedKey={pausedTaskKey(selected, tasks)}
+              onHide={() => setSelectedKey(null)}
+              onClose={() => setClosing(selected)}
+            />
+          ) : null}
         </div>
-      )}
+      ) : null}
       {opening ? (
         <OpenLaneDialog
           project={project}
@@ -217,45 +325,154 @@ export function LanesPanel({
           onClose={() => setOpening(false)}
         />
       ) : null}
-      {closing ? <CloseLaneDialog project={project} lane={closing} onClose={() => setClosing(null)} /> : null}
+      {closing ? (
+        // A closed lane leaves the list, and its details with it; Cancel keeps them open.
+        <CloseLaneDialog project={project} lane={closing} onClose={() => setClosing(null)} />
+      ) : null}
     </section>
   );
 }
 
-function LaneCard({ lane, run, onClose }: { lane: LaneView; run: Run | undefined; onClose: () => void }) {
+/** The paused reason, its task key as a link to the task (the merge task that unpauses the lane). */
+function PausedReason({ project, reason, taskKey }: { project: Project; reason: string; taskKey: string | null }) {
+  const at = taskKey ? reason.indexOf(taskKey) : -1;
+  const link = taskKey ? (
+    <Link className="text-yellow underline hover:no-underline" to={`/projects/${project.slug}/board?task=${taskKey}`}>
+      {taskKey}
+    </Link>
+  ) : null;
+  if (!taskKey) return <>{reason}</>;
+  if (at < 0)
+    return (
+      <>
+        {reason} · {link}
+      </>
+    );
+  return (
+    <>
+      {reason.slice(0, at)}
+      {link}
+      {reason.slice(at + taskKey.length)}
+    </>
+  );
+}
+
+/** One compact lane: badge and name (a click shows its details), its state and progress (VM-481). */
+function LaneItem({
+  project,
+  lane,
+  run,
+  pausedKey,
+  selected,
+  onSelect,
+}: {
+  project: Project;
+  lane: LaneView;
+  run: Run | undefined;
+  pausedKey: string | null;
+  selected: boolean;
+  onSelect: () => void;
+}) {
   const color = laneColor(lane);
   return (
-    <article
+    <li
       aria-label={`Lane ${lane.key}: ${lane.name}`}
-      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-bd bg-s1 px-3 py-2.5"
-      style={{ borderTop: `3px solid ${color}` }}
+      className={`flex max-w-full min-w-0 items-center gap-2 rounded-md border bg-s1 py-1 pr-2.5 pl-1 text-[12px] ${selected ? 'border-tx3' : 'border-bd'}`}
+      style={{ borderLeft: `3px solid ${color}` }}
     >
-      {/* Name and Close lane on the first line, the lane's state on the second (task 479). */}
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-expanded={selected}
+        aria-controls={selected ? `lane-details-${lane.key}` : undefined}
+        className="flex min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-s2 max-md:min-h-11"
+      >
+        <LaneBadge lane={lane} />
+        <b className="max-w-[220px] min-w-0 truncate font-semibold max-md:max-w-[160px]" title={lane.name}>
+          {lane.name}
+        </b>
+      </button>
+      {lane.paused ? (
+        <span className="min-w-0 truncate text-yellow" title={lane.paused.reason}>
+          <span className="font-semibold">paused</span>
+          {': '}
+          <PausedReason project={project} reason={lane.paused.reason} taskKey={pausedKey} />
+        </span>
+      ) : run ? (
+        <Link to={`/runs/${run.id}`} className="shrink-0 text-blue hover:underline">
+          {runLabel(run)}
+        </Link>
+      ) : lane.idle_reason ? (
+        <span className="shrink-0 text-tx3" title={lane.idle_reason}>
+          idle
+        </span>
+      ) : (
+        <span className="shrink-0 text-tx3">open</span>
+      )}
+      <span
+        className="shrink-0 font-mono text-[11px] text-tx3"
+        title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
+      >{`${lane.progress.done}/${lane.progress.total}`}</span>
+    </li>
+  );
+}
+
+/** The details of one lane, in place below the strip: owned paths, why, its tasks, Close lane (VM-481). */
+export function LaneDetails({
+  project,
+  lane,
+  run,
+  pausedKey,
+  onHide,
+  onClose,
+}: {
+  project: Project;
+  lane: LaneView;
+  run: Run | undefined;
+  pausedKey: string | null;
+  onHide: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <article
+      id={`lane-details-${lane.key}`}
+      aria-label={`Lane ${lane.key} details`}
+      className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-bd bg-s1 px-3 py-2.5"
+      style={{ borderTop: `3px solid ${laneColor(lane)}` }}
+    >
       <div className="flex min-w-0 items-center gap-2">
         <LaneBadge lane={lane} />
         <b className="min-w-0 grow truncate font-semibold" title={lane.name}>
           {lane.name}
         </b>
-        <Button onClick={onClose}>Close lane</Button>
+        <span className="shrink-0 font-mono text-[11px] text-tx3">{`${lane.progress.done}/${lane.progress.total} done`}</span>
+        <button
+          type="button"
+          onClick={onHide}
+          aria-label={`Hide lane ${lane.key} details`}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded text-tx3 hover:bg-s3 hover:text-tx max-md:size-11"
+        >
+          <X size={14} aria-hidden="true" />
+        </button>
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {lane.paused ? (
-          <Pill tone="yellow" title={lane.paused.reason}>
-            paused
-          </Pill>
-        ) : null}
-        {run ? (
-          <Link to={`/runs/${run.id}`}>
-            <Pill tone="blue">{runLabel(run)}</Pill>
+      {lane.paused ? (
+        <span className="text-[12px] break-words text-yellow">
+          <span className="font-semibold">paused: </span>
+          <PausedReason project={project} reason={lane.paused.reason} taskKey={pausedKey} />
+        </span>
+      ) : null}
+      {run ? (
+        <span className="text-[12px]">
+          <Link to={`/runs/${run.id}`} className="text-blue hover:underline">
+            {runLabel(run)}
           </Link>
-        ) : null}
-        {!run && lane.idle_reason ? (
-          <Pill tone="gray" title={lane.idle_reason}>
-            idle
-          </Pill>
-        ) : null}
-        <Pill tone="gray">{`${lane.progress.done}/${lane.progress.total} done`}</Pill>
-      </div>
+        </span>
+      ) : null}
+      {!run && lane.idle_reason ? (
+        <span className="text-[12px] break-words text-tx2" data-testid="lane-idle-reason">
+          {lane.idle_reason}
+        </span>
+      ) : null}
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">owns</span>
         {lane.owned_paths.map((p) => (
@@ -268,13 +485,23 @@ function LaneCard({ lane, run, onClose }: { lane: LaneView; run: Run | undefined
           </span>
         ))}
       </div>
-      {lane.paused ? <span className="text-[12px] text-yellow">{lane.paused.reason}</span> : null}
-      {!run && lane.idle_reason ? (
-        <span className="text-[12px] break-words text-tx2" data-testid="lane-idle-reason">
-          {lane.idle_reason}
-        </span>
-      ) : null}
-      <span className="text-[12px] break-words text-tx3">{lane.justification}</span>
+      <p className="text-[12px] break-words text-tx3">{lane.justification}</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5">
+        <Link
+          to={`/projects/${project.slug}/board?view=lanes&lane=${lane.key}`}
+          className="inline-flex items-center text-[12px] text-blue hover:underline max-md:min-h-11"
+        >
+          {`Its ${lane.progress.total} task${lane.progress.total === 1 ? '' : 's'} in the Lanes view`}
+        </Link>
+        <span className="grow" />
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex h-7 items-center rounded-md px-2 text-[12px] text-red hover:bg-s2 max-md:h-11"
+        >
+          Close lane…
+        </button>
+      </div>
     </article>
   );
 }
@@ -493,20 +720,44 @@ export function SwimlaneBoard({
   tasks,
   runs,
   onOpen,
+  only = null,
+  allHref,
 }: {
   lanes: readonly LaneView[];
   tasks: readonly Task[];
   runs: readonly Run[];
   onOpen: (t: Task) => void;
+  /** Show only this lane's row (`?lane=<key>`, VM-481: a lane's "its tasks" link); unknown keys show every row. */
+  only?: string | null;
+  /** The view without the lane filter. */
+  allHref?: string;
 }) {
   const index = laneIndex(lanes);
   const live = new Set(runs.filter((r) => ACTIVE.has(r.status)).flatMap((r) => r.task_ids));
-  const rows: { lane: LaneView | null; tasks: Task[] }[] = [
-    ...lanes.map((l) => ({ lane: l, tasks: tasks.filter((t) => index.get(t.id)?.id === l.id) })),
-    { lane: null, tasks: tasks.filter((t) => !index.has(t.id)) },
-  ];
+  const focus = only ? (lanes.find((l) => l.key === only) ?? null) : null;
+  const rows: { lane: LaneView | null; tasks: Task[] }[] = focus
+    ? [{ lane: focus, tasks: tasks.filter((t) => index.get(t.id)?.id === focus.id) }]
+    : [
+        ...lanes.map((l) => ({ lane: l, tasks: tasks.filter((t) => index.get(t.id)?.id === l.id) })),
+        { lane: null, tasks: tasks.filter((t) => !index.has(t.id)) },
+      ];
   return (
     <Card className="overflow-x-auto">
+      {focus ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-bd px-3 py-2 text-[12px]" role="status">
+          <span className="text-tx2">Only</span>
+          <LaneBadge lane={focus} />
+          <span className="min-w-0 truncate text-tx2">{focus.name}</span>
+          {allHref ? (
+            <Link
+              to={allHref}
+              className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+            >
+              Show all lanes
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
       <div
         role="table"
         aria-label="Lanes board"

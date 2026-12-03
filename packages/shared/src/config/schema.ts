@@ -754,6 +754,13 @@ function build() {
         .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
         .nullable(),
       danger_companion_branch: z.string().min(1).max(255),
+      /**
+       * The "Host admin" prompt block of the danger session (task VM-474): the host rules file it reads first — a path
+       * on the host or relative to the session workspace; null = `danger/companion/HOST-RULES.md` when the companion
+       * repo is configured, else none — and the change log every system change is appended to.
+       */
+      danger_host_rules: z.string().min(1).max(1024).nullable(),
+      danger_changelog_path: z.string().min(1).max(1024),
     }),
     /** Git remotes (SPEC §17.33). */
     git: obj({
@@ -1262,6 +1269,8 @@ export const DEFAULT_CONFIG: Config = {
     danger_companion_remote: null,
     danger_companion_credential: null,
     danger_companion_branch: 'main',
+    danger_host_rules: null,
+    danger_changelog_path: '~/CHANGELOG.md',
   },
   git: { poll_minutes: 5 },
   workshop: { sleep_after_days: 14, archive_after_days: null },
