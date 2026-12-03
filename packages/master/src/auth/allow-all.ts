@@ -10,10 +10,16 @@
  * and notification channels, provisioning (root on new machines, join tokens) and the owner's own conversation with
  * sessions (taking over a run, talking to a controller as the owner). Runs, nodes and join tokens never get it.
  * Destructive calls keep the confirmation flow unless `allow_approvals` is on too.
+ *
+ * Danger mode (task VM-472): while `controllers.danger_mode` is on, the global controller passes owner-only routes like
+ * the owner, with a much shorter never-list (`dangerModeOpens`: sign-in/sessions, API tokens, secret values, the danger
+ * switches). Every call it makes in that window — each write, and each owner-only read — is audited as
+ * `controller.danger` with `danger: true`.
  */
 import {
   allowAllOpens,
   dangerActive,
+  dangerModeOpens,
   resolveConfig,
   type Config,
   type ConfigOverrides,
@@ -24,10 +30,19 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/bus.js';
 import type { Grant } from './tokens.js';
 
-export { ALLOW_ALL_NEVER_OPS, ALLOW_ALL_NEVER_TAGS, allowAllOpens } from '@vibem/shared';
+export {
+  ALLOW_ALL_NEVER_OPS,
+  ALLOW_ALL_NEVER_TAGS,
+  allowAllOpens,
+  DANGER_MODE_NEVER_OPS,
+  DANGER_MODE_NEVER_TAGS,
+  dangerModeOpens,
+} from '@vibem/shared';
 
 /** Audit event of an owner-only call a controller made under `allow_all`. */
 export const ALLOW_ALL_EVENT = 'controller.allow_all';
+/** Audit event of a call the global controller made while danger mode is on (task VM-472). */
+export const DANGER_CALL_EVENT = 'controller.danger';
 
 export interface AllowAllOptions {
   repos: Pick<Repositories, 'config' | 'projects'>;
@@ -52,30 +67,57 @@ export class AllowAll {
     return sw === 'allow_all' && grant.project === null && dangerActive(config, 'danger_mode', this.now());
   }
 
+  /** Whether danger mode is on and this is the global controller (task VM-472): its grant acts like the owner's. */
+  dangerMode(grant: Grant | null | undefined): boolean {
+    if (grant?.kind !== 'controller' || grant.project !== null) return false;
+    const config = this.config(null);
+    return config !== null && dangerActive(config, 'danger_mode', this.now());
+  }
+
   /**
    * Whether a controller may make this owner-only call under `allow_all`: the switch is on, the route is not on the
-   * never-list and — for a project controller — the call targets its own project.
+   * never-list and — for a project controller — the call targets its own project. Under danger mode the global
+   * controller passes every owner-only route but danger mode's own never-list.
    */
   opens(
     grant: Grant | null | undefined,
     route: Pick<RouteDef, 'operationId' | 'tags'>,
     target: () => { kind: string; id?: string },
   ): boolean {
+    if (this.dangerMode(grant)) return dangerModeOpens(route);
     if (grant?.kind !== 'controller' || !allowAllOpens(route) || !this.active(grant)) return false;
     if (grant.project === null) return true;
     const t = target();
     return t.kind === 'project' && t.id === grant.project;
   }
 
-  /** Audits an owner-only call a controller made under `allow_all` (the summary names the switch). */
+  /**
+   * Audits an owner-only call a controller made under `allow_all` (the summary names the switch). Under danger mode
+   * the call is audited by `auditDanger` instead (register.ts), and inline checks as `controller.danger`.
+   */
   audit(grant: Grant, what: string, data: Record<string, unknown> = {}): void {
     if (grant.kind !== 'controller') return;
+    if (this.dangerMode(grant)) {
+      this.auditDanger(grant, what, data);
+      return;
+    }
     this.opts.events?.publish({
       type: ALLOW_ALL_EVENT,
       actor: `controller:${grant.project ?? 'global'}`,
       ...(grant.project ? { project_id: grant.project } : {}),
       summary: `${what} (controller under allow_all)`,
       data: { switch: 'allow_all', what, ...data },
+    });
+  }
+
+  /** Audits a call of the global controller under danger mode: `controller.danger` with `danger: true` (VM-472). */
+  auditDanger(grant: Grant, what: string, data: Record<string, unknown> = {}): void {
+    if (grant.kind !== 'controller') return;
+    this.opts.events?.publish({
+      type: DANGER_CALL_EVENT,
+      actor: 'controller:global',
+      summary: `${what} (global controller under danger mode)`,
+      data: { danger: true, what, ...data },
     });
   }
 

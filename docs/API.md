@@ -113,6 +113,13 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
   provisioning and join tokens; the owner's session conversation (take over/release, controller/chat say, refresh,
   compact, run input). Run/node/join tokens never. Each such call emits event `controller.allow_all` (`data {switch,
   what, operation?, target_project?}`).
+- Danger mode (`controllers.danger_mode`, SPEC §10, task VM-472): while it is on, `controller:global` passes every
+  owner-only route like the owner except routes tagged auth and tokens, `GET /inbox/:id/secret` and
+  `POST /config/danger` (sign-in/sessions, API tokens, secret values, the switches). Project controllers get nothing
+  from it. Destructive calls keep the confirmation flow (unless `allow_approvals` is on). Every call of the global
+  controller in that window that reaches its handler — each write, and each owner-only call — emits
+  `controller.danger` (`data {danger: true, what, operation, method, path, owner_only, status, target_project?}`;
+  failed calls with their error status); the vibem MCP `tools/list` of the global controller lists the opened tools.
 - Guards (SPEC §17.19): every authenticated request takes a token from its credential's bucket
   (`guards.rate.{run,controller,owner}`: `per_minute` refill, `burst` size) → **429 `rate_limited`** with
   `Retry-After`. Run tokens also count per run: every request (`api_calls`), task creates (incl. bulk create ops),

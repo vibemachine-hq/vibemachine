@@ -1593,8 +1593,14 @@ event's `data.placement`.
   host); a plain config patch never turns it on or picks the node. While on it implies `allow_all` for the global
   controller (not for project controllers), for the same window. The shell's red banner names the host and the time
   left with **Stop now**, and the global controller chat shows the same strip. Events `danger.started {until, node}` and
-  `danger.ended {reason: off|expired}` (the 30 s sweep) beside `config.changed`. Still to come: the owner-equivalent
-  token with every call audited `danger: true` (VM-472), the session on the host runtime with full machine access
+  `danger.ended {reason: off|expired}` (the 30 s sweep) beside `config.changed`. Owner-equivalent grant (task VM-472):
+  while on, the global controller passes owner-only routes like the owner — only sign-in/sessions (`auth`), API tokens
+  (`tokens`), secret values (`getInboxSecret`; the vault stays write-only) and the danger switches (`setDangerSwitch`,
+  `controllers.*`) stay the owner's (shared `DANGER_MODE_NEVER_TAGS`/`_OPS`); destructive calls keep the confirmation
+  flow unless `allow_approvals` is on, and approval items keep their rules. Every call it makes in the window that
+  reaches a handler — each write and each owner-only call, failed ones with their status — is audited as event
+  `controller.danger` (`data.danger: true`, operation, method, path, owner_only, status); plain reads are not. Tests:
+  `packages/master/test/danger-mode-routes.test.ts`. Still to come: the session on the host runtime with full machine access
   and the rights revoked when the mode ends (VM-473), the "Host admin" prompt block (VM-474).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`

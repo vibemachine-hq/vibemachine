@@ -2270,3 +2270,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   line; the run files or updates a flaky-test task); failing again fails the step. `VIBEM_TEST_RERUN=0` and
   `VIBEM_E2E_RETRIES=0` turn the reruns off. This relaxes the CLAUDE.md rule "vitest at most 3 workers" to "at most 3
   on the small host by default".
+- **2026-12-03 — Danger mode's owner-equivalent grant: what it opens and what it audits (task VM-472).** The global
+  controller's grant stays a controller grant; under danger mode the route guard lets it through every owner-only
+  route except a short never-list (`auth`, `tokens`, `getInboxSecret`, `setDangerSwitch`; `controllers.*` stays
+  closed by the config service) — no new token scope, so ending the mode (off or expiry) revokes it at once without
+  touching tokens. Chosen narrowly on two points the task left open: destructive calls still ask for the owner's
+  confirmation (owner-equivalent access, but a controller never confirms its own destructive call; `allow_approvals`
+  lifts it as under `allow_all`), and approval items keep their rules (danger mode does not imply `allow_approvals`).
+  Audit: `controller.danger` for each write and each owner-only call that reached its handler (failed ones with the
+  error status), not for plain reads — auditing every GET would bury the trail in polling; refused calls (403) are
+  not calls made with the grant. Inline checks opened under the mode are audited as `controller.danger` too, not
+  twice as `controller.allow_all`.
