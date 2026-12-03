@@ -5,7 +5,7 @@ import type { ActivityEvent, Project } from '@vibem/shared';
 import { mcpTools } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { DANGER_CALL_EVENT } from '../src/auth/allow-all.js';
 import { AuthService, type PasswordHasher } from '../src/auth/index.js';
@@ -153,6 +153,21 @@ describe('danger mode: owner-equivalent global controller (VM-472)', () => {
     expect(events[2]?.summary).toMatch(/failed/);
     // Under danger mode the allow_all trail is not written twice.
     expect(mdb.repos.events.list({ type: 'controller.allow_all' } as never)).toEqual([]);
+  });
+});
+
+describe("danger mode start/end reach the global controller's session (VM-473)", () => {
+  it('danger.started and danger.ended (off and expiry) ask the run service to end a session with the wrong rights', async () => {
+    const internal = mdb.repos.projects.create({
+      slug: 'global-controller',
+      name: 'Global controller',
+      internal: true,
+    } as never);
+    const runs = app.runs!;
+    const spy = vi.spyOn(runs, 'dangerChanged').mockResolvedValue(null);
+    await dangerOn();
+    await call('POST', '/config/danger', { switch: 'danger_mode', on: false });
+    expect(spy.mock.calls.map(([p]) => p.id)).toEqual([internal.id, internal.id]);
   });
 });
 

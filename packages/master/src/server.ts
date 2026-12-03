@@ -148,6 +148,8 @@ export async function startMaster(
         onState: (state) => logger.info({ state }, 'local node state'),
       });
       logger.info({ node: localNode.node.name, nodeId: localNode.node.id, url: nodeUrl }, 'local node started');
+      // Danger mode's default host (task VM-473): the master's own node.
+      app.runs?.setMasterNode(localNode.node.id);
     }
   }
   let closing: Promise<void> | undefined;

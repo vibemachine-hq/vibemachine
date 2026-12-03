@@ -1600,8 +1600,15 @@ event's `data.placement`.
   flow unless `allow_approvals` is on, and approval items keep their rules. Every call it makes in the window that
   reaches a handler — each write and each owner-only call, failed ones with their status — is audited as event
   `controller.danger` (`data.danger: true`, operation, method, path, owner_only, status); plain reads are not. Tests:
-  `packages/master/test/danger-mode-routes.test.ts`. Still to come: the session on the host runtime with full machine access
-  and the rights revoked when the mode ends (VM-473), the "Host admin" prompt block (VM-474).
+  `packages/master/test/danger-mode-routes.test.ts`. Session (task VM-473): while on, the global controller's
+  sessions start on the host runtime of `danger_mode_node` (null = the master's own in-process node; a master without
+  one refuses with `danger_mode_no_node` until a node is chosen) with full machine access; the node must still allow
+  full access and the host runtime (`runtime.allow_full_access`, placement says which setting refuses). When the mode
+  starts or ends (`danger.started`/`danger.ended`, off or expiry), a session whose rights no longer match ends at once
+  like a refresh — an elevated one mid-turn too, its unit and sudoers drop-in go with it — and the next message starts
+  one with the right rights; a missed event is caught by the next message. The chat keeps its history (earlier
+  sessions, refresh summary). Project controllers are never affected. Still to come: the workspace with the
+  VibeMachine and companion repo checkouts, the "Host admin" prompt block (VM-474).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags

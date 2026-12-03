@@ -2164,6 +2164,20 @@ export async function buildApp({
           log: (msg) => app.log.warn(msg),
         })
       : undefined;
+  // Danger mode started or ended (task VM-473): the global controller's session with the wrong rights ends at once
+  // (an elevated one mid-turn too); the next message starts one on the right runtime.
+  if (bus && globalController && runService) {
+    const off = bus.subscribe((event) => {
+      const row = event.type === 'activity' ? (event.data as ActivityEvent) : null;
+      if (row?.type !== 'danger.started' && row?.type !== 'danger.ended') return;
+      const project = globalController.project();
+      if (!project) return;
+      runService.dangerChanged(project).catch((err: unknown) => {
+        app.log.warn({ err }, 'ending the global controller session after a danger mode change failed');
+      });
+    });
+    app.addHook('onClose', async () => void off());
+  }
   // Branch protection of hosted project repos (task 287): reconciled once per start, in the background.
   if (db) {
     app.addHook('onReady', async () => {

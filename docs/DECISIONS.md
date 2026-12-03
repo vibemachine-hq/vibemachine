@@ -2281,3 +2281,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   error status), not for plain reads — auditing every GET would bury the trail in polling; refused calls (403) are
   not calls made with the grant. Inline checks opened under the mode are audited as `controller.danger` too, not
   twice as `controller.allow_all`.
+- **2026-12-03 — Danger mode's session: placement and revocation (task VM-473).** The global controller's session
+  is not upgraded in place: a session's runtime and rights are fixed at start, so when danger mode starts or ends the
+  session with the wrong rights is ended like a refresh (summary kept, history visible) and the next message starts the
+  right one. Ending the mode stops an elevated session at once, mid-turn too — "Stop now" must revoke the rights, not
+  wait for a turn. The node's own full-access allowance (`runtime.allow_full_access`, decision 67) still applies:
+  danger mode is the owner's switch for the controller, the node setting is the owner's switch for the machine, and
+  both must agree. Without a node of its own (role `master`) and none chosen, the start is refused rather than placed
+  on an arbitrary node.

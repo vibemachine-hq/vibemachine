@@ -37,6 +37,7 @@ import {
   type ScheduledMode,
   refreshThreshold,
   ownerTimeZone,
+  dangerActive,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -230,6 +231,8 @@ const RESUMABLE_REFUSAL = /take no live input|went idle/;
 export class RunService {
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
+  /** The master's own node (its in-process node, server.ts): where danger mode runs by default (task VM-473). */
+  private masterNodeId: string | null = null;
   /**
    * Messages held on the master (tasks 450, VM-172): sent while the session was busy (a turn or compaction running,
    * letting go, resuming) or to a session without live input (Codex answers one message per process). They go
@@ -392,12 +395,17 @@ export class RunService {
     const attached = interactive?.attachments?.length ? this.validate(project, interactive.attachments) : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
+    const resolved = resolveConfig({
+      global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: project.config_overrides as ConfigOverrides,
+    }).config;
+    // Danger mode (task VM-473): the global controller's session runs on the host runtime of the mode's node with full
+    // machine access; the node must still allow full access and the host runtime (placement says which it refuses).
+    const danger = interactive?.mode === 'controller' ? this.dangerSession(project, resolved) : null;
+    if (danger) body = { ...body, node: danger.node };
     // Full machine access (task VM-36): network full and every prompt-builder action allowed for this project's runs.
     const config = withFullAccess(
-      resolveConfig({
-        global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
-        project: project.config_overrides as ConfigOverrides,
-      }).config,
+      danger ? { ...resolved, full_access: true, runtime: { ...resolved.runtime, dev: 'host' } } : resolved,
     );
     const fullAccess = config.full_access;
     const taskIds: string[] = [];
@@ -1238,6 +1246,52 @@ export class RunService {
     return runs.sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
   }
 
+  /** The master's own node id (server.ts, once its in-process node started; task VM-473). */
+  setMasterNode(id: string | null): void {
+    this.masterNodeId = id;
+  }
+
+  /**
+   * Danger mode (task VM-473): while `controllers.danger_mode` is on, the global controller's (internal project's)
+   * sessions run on the host runtime of `controllers.danger_mode_node` — null = the master's own node — with full
+   * machine access. Null when the mode is off or this is not the global controller's project.
+   */
+  dangerSession(project: Project, config: Config = this.config(project)): { node: string } | null {
+    if (!project.internal || !dangerActive(config, 'danger_mode', this.now())) return null;
+    const node = config.controllers.danger_mode_node ?? this.masterNodeId;
+    if (!node) {
+      throw HttpError.conflict(
+        "danger mode runs on the master's host, but this master has no node of its own; turn it on with a node " +
+          '(vibem danger on --node <node>)',
+        { reason: 'danger_mode_no_node' },
+      );
+    }
+    return { node };
+  }
+
+  /** Whether a controller session's rights differ from what danger mode wants now (elevated ⇔ the mode is on). */
+  private dangerMismatch(project: Project, run: Run): boolean {
+    if (!project.internal || run.mode !== 'controller') return false;
+    const config = this.config(project);
+    const on = dangerActive(config, 'danger_mode', this.now());
+    const elevated = run.full_access === true && run.runtime === 'host';
+    if (!on) return elevated && !(config.full_access && config.runtime.dev === 'host');
+    const node = config.controllers.danger_mode_node ?? this.masterNodeId;
+    return !elevated || (node !== null && run.node_id !== null && run.node_id !== node);
+  }
+
+  /**
+   * Danger mode started or ended (task VM-473): the global controller's session with the wrong rights ends now — an
+   * elevated one at once, mid-turn too (the host runtime removes its sudoers drop-in with the unit). The next message
+   * starts a session with the right rights; the chat keeps its history (earlier sessions, refresh summary).
+   */
+  async dangerChanged(project: Project): Promise<Run | null> {
+    const current = this.controllerOf(project);
+    if (!current || !this.dangerMismatch(project, current)) return null;
+    const on = dangerActive(this.config(project), 'danger_mode', this.now());
+    return this.refreshSession(current, 'system', on ? 'danger mode started' : 'danger mode ended');
+  }
+
   /**
    * `POST /projects/:id/controller` (SPEC §10, task 76): a message to the project's pinned controller — delivered to
    * its running session, resuming an idle one, or starting a new interactive controller session with it.
@@ -1253,6 +1307,12 @@ export class RunService {
     // messages (task VM-99): an idle one ends now, and the message starts the fresh session.
     if (current && refreshPending(current)) {
       if (current.status === 'idle') await this.stop(current, actor, current.reason!);
+      current = null;
+    }
+    // Danger mode changed since the session started (task VM-473; the event handler missed it, e.g. a restart): that
+    // session ends and the message starts one with the right rights.
+    if (current && this.dangerMismatch(project, current)) {
+      await this.dangerChanged(project);
       current = null;
     }
     // Automatic refresh (task 78): an idle session past `controller.refresh_after_tokens` is ended with a summary and
