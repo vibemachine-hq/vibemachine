@@ -2321,3 +2321,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   master without a commit has nothing current. Joins, `node update` and auto-update pull the commit tag only, never an
   alias. Cleanup keeps the master's commit and the newest other build per architecture plus whatever an alias names.
   The run image keeps its `<instance>-<sha>` tag from the deploy scripts. SPEC §17.40 "Build identity".
+- **2026-12-03 — A node refused for its protocol builds its own update image over a build-only connection (task
+  VM-531).** After a protocol bump the only node of a foreign architecture is cordoned for the mismatch and was the only
+  machine that could build its new image natively (rule 4), so `node update` failed with "no amd64 builder". Instead of
+  a new message the master holds the refused node's next connection open for `image.build` alone: the build existed
+  since protocol 30 and nodes handle it before `welcome`, so nodes of older protocols (back to 30) take part without an
+  update of their own. Nothing else of the channel opens — no greeting, placement, heartbeats or uncordon — and the
+  master closes it with 4426 once the images are pushed, so the node's restart brings it to the update offer. Building
+  foreign-arch images right after a deploy (part 3 of the bug) is a separate follow-up.

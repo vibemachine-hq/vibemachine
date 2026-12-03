@@ -20,6 +20,7 @@
  * The master's in-process node runs the master's own image: a no-op.
  */
 import {
+  IMAGE_BUILD_PROTOCOL,
   JOB_TERMINAL,
   NODE_UPDATE_LOG_TAIL,
   NODE_UPDATE_OFFER_VERSION,
@@ -39,7 +40,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
-import { runImageTag } from '../registry/node-image-build.js';
+import { RUN_IMAGE_BUILD_PROTOCOL, runImageTag } from '../registry/node-image-build.js';
 import type { MasterBuild } from './auto-update.js';
 import { normalArch } from './node-image.js';
 import type { NodeService, ProtocolMismatch } from './service.js';
@@ -183,6 +184,9 @@ export interface NodeUpdatesDeps {
     | 'updateFinish'
     | 'canSmokeRun'
     | 'smokeRun'
+    | 'holdForBuild'
+    | 'buildChannel'
+    | 'endBuildChannel'
   >;
   build: () => MasterBuild;
   /** The master's `VIBEM_RUN_IMAGE`. */
@@ -191,8 +195,16 @@ export interface NodeUpdatesDeps {
   refs: (arch: string) => UpdateRefs | null;
   /** Does the registry have `<repo>:<tag>`? null = the lookup failed (with why). */
   exists: (repo: 'vibemachine' | 'vibemachine-run', tag: string) => Promise<{ found: boolean | null; error?: string }>;
-  /** Builds and pushes the node or run image on `nodeId` (the `node.image_build` runner, inline); returns the ref. */
-  buildImage: (target: 'node' | 'run', nodeId: string, ctx: JobContext) => Promise<string>;
+  /**
+   * Builds and pushes the node or run image on `nodeId` (the `node.image_build` runner, inline); returns the ref.
+   * `buildOnly`: over the node's build-only connection (task VM-531).
+   */
+  buildImage: (
+    target: 'node' | 'run',
+    nodeId: string,
+    ctx: JobContext,
+    opts?: { buildOnly?: boolean },
+  ) => Promise<string>;
   /** Connected nodes that can build images of `target` (protocol, secure channel). */
   builders: (arch: string, target: 'node' | 'run') => Node[];
   events?: Pick<EventBus, 'publish'>;
@@ -302,6 +314,7 @@ export class NodeUpdates {
         return (await this.run(ctx, p.node_id, p.force === true)) as unknown as JsonObject;
       } finally {
         this.deps.nodes.withdrawOffer(p.node_id, 'the update job ended');
+        this.deps.nodes.endBuildChannel(p.node_id, 'the update job ended');
       }
     };
   }
@@ -350,6 +363,11 @@ export class NodeUpdates {
       ctx.progress(5, 'checking the images in the registry');
       await this.ensureImage(ctx, 'node', arch, refs.image, node, result);
       if (refs.run_image) await this.ensureImage(ctx, 'run', arch, refs.run_image, node, result);
+      // A build-only connection (VM-531) ends now: the node restarts and takes the update offer below.
+      if (nodes.buildChannel(node.id)) {
+        nodes.endBuildChannel(node.id, 'the images are built');
+        ctx.log(`${node.name} built its images; it reconnects for the update offer`);
+      }
 
       const connected = nodes.liveBuild(node.id) !== null;
       if (connected) await this.drain(ctx, node, force);
@@ -559,6 +577,30 @@ export class NodeUpdates {
     }
     const builders = this.deps.builders(arch, target);
     const builder = builders.find((b) => b.id === node.id) ?? builders[0];
+    // No connected builder, but the node itself was refused for its protocol (task VM-531): it builds its own image
+    // over a build-only connection on its next hello (its restart policy brings it back within a minute).
+    const mismatch = builder ? null : this.deps.nodes.mismatchOf(node.id);
+    const minProto = target === 'node' ? IMAGE_BUILD_PROTOCOL : RUN_IMAGE_BUILD_PROTOCOL;
+    if (!builder && mismatch && normalArch(mismatch.arch) === arch && mismatch.proto >= minProto) {
+      if (!this.deps.nodes.buildChannel(node.id)) {
+        ctx.log(
+          `${what} ${image} is not in the registry and no connected ${arch} node can build it: ${node.name} ` +
+            `(refused for protocol ${mismatch.proto}) builds it itself when it connects again`,
+        );
+        await this.within(
+          ctx,
+          this.deps.nodes.holdForBuild(node.id),
+          NODE_UPDATE_OFFER_WAIT_MS,
+          `${node.name} did not connect within ${NODE_UPDATE_OFFER_WAIT_MS / 60_000} min to build its ${what} ` +
+            '(is its container running? docker ps -a on the machine)',
+        );
+      }
+      ctx.log(`building ${what} ${image} on ${node.name} over its build-only connection`);
+      const built = await this.deps.buildImage(target, node.id, ctx, { buildOnly: true });
+      if (built !== image) ctx.log(`note: the build pushed ${built}`);
+      result.built.push({ target, image: built, on: node.name });
+      return;
+    }
     if (!builder) {
       throw new UpdateFailure(
         `the ${what} ${image} is not in the registry and no connected ${arch} node can build it ("no ${arch} ` +

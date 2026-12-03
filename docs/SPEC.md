@@ -650,10 +650,16 @@ carries `in_progress {version, commit, since}` meanwhile; the node header shows 
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a
 protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, from its inventory); `force` updates
 anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images: the
-node image of the master's build for the node's arch counts as present when a build job of that commit pushed it (a
-version tag is shared by many commits), the run image `<tag>-<arch>` when the registry has it; a missing one is built
-inline on a connected node of that arch (the node itself first), else the job fails with "no <arch> builder" and the
-manual push hint. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
+node image `<version>-<short sha>-<arch>` of the master's commit (VM-533: the tag names the build, so the registry
+lookup decides; moving aliases are never used) and the run image `<tag>-<arch>` count as present when the registry has
+them; a missing one is built inline on a connected node of that arch (the node itself first). *Build-only connection
+(VM-531):* when no connected node of the arch can build but the node itself was refused for its protocol (protocol 30+
+for the node image, 31+ for the run image — typically the only node of a foreign arch after a protocol bump), the job
+holds the node's next connect: the master sends the `protocol_mismatch` error but keeps the socket open for
+`image.build` only (every node handles it whatever came before `welcome`), accepts nothing but `command.progress` /
+`command.result` on it (heartbeats are ignored; the node is never greeted, placed or uncordoned), builds both images
+there and then closes it with 4426 — the node restarts and takes the update offer below. An update offer pending at the
+same time wins over a build hold. Otherwise the job fails with "no <arch> builder" and the manual push hint. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
 gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
 protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
 puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error

@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import { VERSION, type Job, type JobLogLine } from '@vibem/shared';
+import { PROTOCOL_VERSION, VERSION, type Job, type JobLogLine, type NodeUpdateOffer } from '@vibem/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../../master/src/app.js';
 import type { BuildInfo } from '../../master/src/build-info.js';
@@ -80,6 +80,8 @@ async function setup(
     registry?: Set<string>;
     runImage?: string;
     build?: BuildInfo;
+    /** The node speaks an older protocol (VM-531): it is refused, nothing waits for it to connect. */
+    mismatched?: boolean;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'vibem-image-build-e2e-'));
@@ -116,6 +118,15 @@ async function setup(
     git: new FakeGitProvider(),
     registryManifestLists,
     ...(opts.build ? { buildInfo: opts.build } : {}),
+    // Registry lookups (node update, VM-531) answer from the same set of refs.
+    registryTags: {
+      manifest: ({ origin, name, tag }) =>
+        Promise.resolve(
+          registry.has(`${new URL(origin).host}/${name}:${tag}`)
+            ? { digest: `sha256:${'c'.repeat(64)}`, size_bytes: 9 }
+            : null,
+        ),
+    },
   });
   let port = await freeTestPort(lastPort >= 3119 ? 3101 : lastPort + 1);
   for (;;) {
@@ -165,22 +176,33 @@ async function setup(
   const fake = fakeDocker('aarch64', registry, opts.hold ? { hold: true } : {});
   const extracted: string[] = [];
   const jt = app.nodes!.createJoinToken({ name: 'pi' });
-  const joined = await joinMaster({ master: url, joinToken: jt.secret, name: 'pi', hello: nodeHello() });
-  const agent = new NodeAgent({
+  const joined = await joinMaster({
     master: url,
-    token: joined.token,
-    hello: () => nodeHello(opts.proto !== undefined ? { proto: opts.proto } : {}),
-    heartbeat: () => ({}),
-    imageBuild: (input, ctx) =>
-      runImageBuild(input, ctx, fake.docker, async (file) => {
-        const { readFileSync } = await import('node:fs');
-        extracted.push(readFileSync(file, 'utf8'));
-      }),
-    initialBackoffMs: 20,
+    joinToken: jt.secret,
+    name: 'pi',
+    hello: nodeHello({ arch: 'arm64' }),
   });
-  cleanups.push(() => agent.stop());
-  agent.start();
-  await until(() => app.nodes!.connected(joined.node.id));
+  /** A node process (a container start): the same token; `offers` collects update offers (VM-531). */
+  const startAgent = (proto?: number, offers?: NodeUpdateOffer[]) => {
+    const a = new NodeAgent({
+      master: url,
+      token: joined.token,
+      hello: () => nodeHello({ arch: 'arm64', ...(proto !== undefined ? { proto } : {}) }),
+      heartbeat: () => ({}),
+      imageBuild: (input, ctx) =>
+        runImageBuild(input, ctx, fake.docker, async (file) => {
+          const { readFileSync } = await import('node:fs');
+          extracted.push(readFileSync(file, 'utf8'));
+        }),
+      ...(offers ? { onUpdateOffer: (o: NodeUpdateOffer) => void offers.push(o) } : {}),
+      initialBackoffMs: 20,
+    });
+    cleanups.push(() => a.stop());
+    a.start();
+    return a;
+  };
+  const agent = startAgent(opts.proto);
+  if (!opts.mismatched) await until(() => app.nodes!.connected(joined.node.id));
   const job = async (id: string) => (await call('GET', `/jobs/${id}`)).body as unknown as Job;
   const jobLog = async (id: string) =>
     ((await call('GET', `/jobs/${id}/logs?limit=500`)).body.items as JobLogLine[]).map((l) => l.line);
@@ -196,9 +218,46 @@ async function setup(
     lists: registryManifestLists.calls,
     retags: registryManifestLists.retags,
     nodeToken: joined.token,
+    nodeId: joined.node.id,
+    agent,
+    startAgent,
     logs: () => logs,
   };
 }
+
+describe('a node refused for its protocol builds its own update image (VM-531)', () => {
+  it('the update job holds its next connection open for image.build, then the offer goes out', async () => {
+    const OLD = PROTOCOL_VERSION - 2;
+    const t = await setup({ proto: OLD, mismatched: true });
+    // Refused: cordoned for the protocol, its process ends (a container restarts it).
+    await until(() => t.agent.state === 'incompatible');
+    expect(t.db.repos.nodes.get(t.nodeId)).toMatchObject({ status: 'cordoned', cordon_reason: 'protocol_mismatch' });
+
+    const res = await t.call('POST', '/nodes/pi/image-update', {});
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    const id = res.body.job_id as string;
+    await until(async () => (await t.jobLog(id)).some((l) => l.includes('builds it itself when it connects again')));
+
+    // The restarted node is refused again but kept on a build-only connection: it builds and pushes.
+    const restarted = t.startAgent(OLD);
+    await until(() => t.registry.has(`${REPO}:${VERSION}-arm64`), 15_000);
+    await until(() => restarted.state === 'incompatible');
+    expect(t.fake.calls.some((c) => c[0] === 'build')).toBe(true);
+    expect(t.db.repos.nodes.get(t.nodeId)?.status).toBe('cordoned');
+    expect(t.app.nodes!.connected(t.nodeId)).toBe(false);
+
+    // Its next start gets the update offer of the image it just built.
+    const offers: NodeUpdateOffer[] = [];
+    t.startAgent(OLD, offers);
+    await until(() => offers.length > 0, 15_000);
+    expect(offers[0]).toMatchObject({ image: `${REPO}:${VERSION}-arm64` });
+    const log = await t.jobLog(id);
+    expect(log).toContain(`building node image ${REPO}:${VERSION}-arm64 on pi over its build-only connection`);
+    expect(log).toContain('pi built its images; it reconnects for the update offer');
+    expect(log.join('\n')).not.toContain(TOKEN);
+    await t.call('POST', `/jobs/${id}/cancel`, {});
+  });
+});
 
 describe('node image build job (task VM-277)', () => {
   it('builds on the node from the master build context and pushes <version>-<arch>; progress in the job log', async () => {

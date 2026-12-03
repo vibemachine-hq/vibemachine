@@ -2929,6 +2929,31 @@ export async function buildApp({
             sourceTarball,
             build: masterBuildInfo,
             ...(env.runImage ? { runImage: env.runImage } : {}),
+            // A node refused for its protocol builds its own update image over a build-only connection (VM-531).
+            buildOnlyNode: (id, want) => {
+              const node = nodeService.load(id);
+              const channel = nodeService.buildChannel(node.id);
+              if (!channel) {
+                throw HttpError.conflict(`node ${node.name} has no build-only connection`, {
+                  reason: 'node_unavailable',
+                });
+              }
+              if (channel.proto < want.minProto) {
+                throw HttpError.conflict(
+                  `node ${node.name} speaks protocol ${channel.proto}; update it to ${want.what}`,
+                  {
+                    reason: 'node_outdated',
+                  },
+                );
+              }
+              if (want.credentials && env.nodeSecretsInsecure !== true && !nodeService.channelSecure(node.id)) {
+                throw HttpError.conflict(
+                  `node ${node.name} is connected over plain ws://; registry credentials only travel over TLS or loopback`,
+                  { reason: 'insecure' },
+                );
+              }
+              return node;
+            },
             manifestLists: registryManifestLists ?? httpManifestLists({ fetch: registryPushFetch }),
           });
           imageBuildsRef = imageBuilds;
@@ -2983,7 +3008,7 @@ export async function buildApp({
             const l = await nodeImagesRef.exists(repo, tag);
             return l.error ? { found: null, error: l.error } : { found: l.info !== null };
           },
-          buildImage: async (target, nodeId, ctx) => {
+          buildImage: async (target, nodeId, ctx, opts) => {
             if (!imageBuildsRef) throw new Error('node image builds are not available on this master');
             const node = nodeService.load(nodeId);
             const r = (await imageBuildsRef.runner()({
@@ -2992,8 +3017,9 @@ export async function buildApp({
                 node_id: nodeId,
                 push: true,
                 manifest: false,
-                arches: [normalArch(node.arch)],
+                arches: [normalArch(nodeService.mismatchOf(nodeId)?.arch ?? node.arch)],
                 ...(target === 'run' ? { target: 'run' } : {}),
+                ...(opts?.buildOnly ? { build_only: true } : {}),
               },
             })) as { image?: unknown } | undefined;
             if (typeof r?.image !== 'string') throw new Error('the image build returned no image');

@@ -37,6 +37,8 @@ export interface NodeImageBuildParams {
   arches: string[];
   /** `run` (task VM-298): the master's run image instead of the node image; absent = node. */
   target?: 'run';
+  /** Over the node's build-only connection (task VM-531: refused for its protocol, building its own update). */
+  build_only?: boolean;
 }
 
 /** First protocol whose `image.build` knows `target: 'run'` (task VM-298). */
@@ -64,6 +66,11 @@ export interface NodeImageBuildDeps {
   sourceTarball: () => string | null;
   /** Version and commit of the image (the master's own). */
   build: { version?: string; commit: string | null; dirty?: boolean | null };
+  /**
+   * The node of an open build-only connection (task VM-531), checked like `registry.nodeFor` (protocol, a secure
+   * channel when credentials travel); 409 otherwise.
+   */
+  buildOnlyNode?: (nodeId: string, opts: { minProto: number; what: string; credentials: boolean }) => Node;
   /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `target: 'run'` builds and pushes its tag. */
   runImage?: string;
   /**
@@ -196,11 +203,13 @@ export class NodeImageBuilds {
           }
         }
         if (run && !this.deps.runImage) throw new Error('this master has no run image to build (VIBEM_RUN_IMAGE)');
-        node = this.deps.registry.nodeFor(p.node_id, {
+        const want = {
           minProto: run ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL,
           what: run ? 'build run images' : 'build node images',
           credentials: password !== null,
-        });
+        };
+        if (p.build_only && !this.deps.buildOnlyNode) throw new Error('build-only connections are not available');
+        node = p.build_only ? this.deps.buildOnlyNode!(p.node_id, want) : this.deps.registry.nodeFor(p.node_id, want);
         input = {
           image: this.repository(p.target),
           // The run image is tagged like the master's own (`prod-<sha>`), so nodes find exactly that one (VM-298);

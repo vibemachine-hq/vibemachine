@@ -124,6 +124,8 @@ describe('NodeUpdates job', () => {
   let smokeRuns: (string | null)[];
   let canSmoke: boolean;
   let smokeResult: () => NodeSmokeRunResult;
+  /** The build-only connection (VM-531): held, open, ended. */
+  let channel: { held: number; open: boolean; ended: number; buildsOnIt: string[] };
   const hello = (over: Partial<NodeSmokeRunResult> = {}): NodeSmokeRunResult => ({
     ok: true,
     runtime: 'docker',
@@ -159,6 +161,16 @@ describe('NodeUpdates job', () => {
         inventoryImages.push({ tags: [RUN_LOCAL], labels: { 'vibem.run-image': 'prod-bbbb' } });
       },
       withdrawOffer: () => undefined,
+      // The node connects again and the master holds the refused connection for its builds (VM-531).
+      holdForBuild: async () => {
+        channel.held++;
+        channel.open = true;
+      },
+      buildChannel: () => (channel.open ? { proto: mismatch?.proto ?? 30 } : null),
+      endBuildChannel: () => {
+        if (channel.open) channel.ended++;
+        channel.open = false;
+      },
       canFinishUpdate: () => conn !== null,
       updateFinish: async (_id, ok) => {
         finishes.push(ok);
@@ -197,8 +209,12 @@ describe('NodeUpdates job', () => {
       password: 'pw',
     }),
     exists: async (repo, tag) => ({ found: registry.get(`${repo}:${tag}`) ?? false }),
-    buildImage: async (target, nodeId) => {
+    buildImage: async (target, nodeId, _ctx, opts) => {
       builds.push({ target, nodeId });
+      if (opts?.buildOnly) {
+        expect(channel.open).toBe(true);
+        channel.buildsOnIt.push(target);
+      }
       return target === 'node' ? IMAGE : RUN;
     },
     builders: () => builders,
@@ -256,6 +272,7 @@ describe('NodeUpdates job', () => {
     smokeRuns = [];
     canSmoke = true;
     smokeResult = () => hello();
+    channel = { held: 0, open: false, ended: 0, buildsOnIt: [] };
     // The node comes back on the new build shortly after the helper started.
     onSelfUpdate = () => {
       clock += 5;
@@ -385,6 +402,28 @@ describe('NodeUpdates job', () => {
     expect(result).toMatchObject({ result: 'updated', from: { version: '0.3.9', proto: 30 } });
     expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
     expect(mdb.repos.inbox.list({})[0]?.title).toBe(`deck updated 30 → ${PROTOCOL_VERSION}, smoke ok`);
+  });
+
+  it('the only node of its arch, refused for its protocol, builds its own images over a build-only connection (VM-531)', async () => {
+    conn = null;
+    mismatch = { proto: PROTOCOL_VERSION - 2, vibem_version: '0.4.0', commit: C_OLD, arch: 'amd64', at: 'x' };
+    mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'protocol_mismatch' });
+    registry.delete('vibemachine-run:prod-bbbb-amd64');
+    builders = [];
+    const updates = new NodeUpdates(deps());
+    const c = ctx({ node_id: node.id });
+    const result = (await updates.runner()(c)) as { result: string; built: unknown[] };
+    // One hold for both images, then the channel ends and the offer goes out on the next hello.
+    expect(channel).toEqual({ held: 1, open: false, ended: 1, buildsOnIt: ['node', 'run'] });
+    expect(result.built).toEqual([
+      { target: 'node', image: IMAGE, on: 'deck' },
+      { target: 'run', image: RUN, on: 'deck' },
+    ]);
+    expect(offers).toEqual([expect.objectContaining({ image: IMAGE })]);
+    expect(result.result).toBe('updated');
+    expect(c.lines.some((l) => l.includes(`(refused for protocol ${PROTOCOL_VERSION - 2}) builds it itself`))).toBe(
+      true,
+    );
   });
 
   it("keeps the owner's cordon: the update lifts only its own (VM-450)", async () => {
