@@ -2109,6 +2109,17 @@ test('settings registry: Node images card — not configured, every state, Build
             built_at: new Date(Date.now() - 2 * 86_400_000).toISOString(),
           },
           {
+            // Only the moving alias of another build (VM-533): never current.
+            ...none,
+            arch: 'arm',
+            image: `${repo}:0.5.0-arm`,
+            state: 'older',
+            commit: 'b21eccb8',
+            digest: `sha256:b21e${'0'.repeat(56)}ccb8`,
+            size_bytes: 398_000_000,
+            built_on: 'old-board',
+          },
+          {
             ...none,
             arch: 's390x',
             image: null,
@@ -2123,6 +2134,7 @@ test('settings registry: Node images card — not configured, every state, Build
   await settle(page);
   await expect(card.getByText('failed', { exact: true }).filter({ visible: true })).toBeVisible();
   await expect(card.getByText('No amd64 node has joined.').filter({ visible: true }).first()).toBeVisible();
+  await expect(card.getByText('older build (b21eccb8)').filter({ visible: true })).toBeVisible();
   const build = card.getByRole('button', { name: `Build on ${pi.name}` }).filter({ visible: true });
   await expect(build).toBeEnabled();
   await card.scrollIntoViewIfNeeded();
