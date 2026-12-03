@@ -26,6 +26,7 @@ export const CONFIG_REFS: readonly ConfigRefSpec[] = [
   { path: 'gate_hooks.*.secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'registry.secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'registry.pull_secret', kind: 'secret', onUnknown: 'warn' },
+  { path: 'controllers.danger_companion_credential', kind: 'secret', onUnknown: 'warn' },
   { path: 'mcp.*', kind: 'mcp', onUnknown: 'reject' },
   { path: 'skills.*', kind: 'skill', onUnknown: 'reject' },
 ];

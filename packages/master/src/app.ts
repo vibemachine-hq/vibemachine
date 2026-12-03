@@ -1575,6 +1575,8 @@ export async function buildApp({
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
           repos: db.repos,
+          // The danger session's repo credentials (task VM-548).
+          ...(secretVault ? { vault: secretVault } : {}),
           ...(deviceService ? { devices: deviceService } : {}),
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
           nextTask: (projectId, mode, runId) => new TaskService({ db, laneScope }).next(projectId, mode, { runId }),

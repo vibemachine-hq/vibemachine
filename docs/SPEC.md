@@ -1047,7 +1047,7 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -1667,8 +1667,20 @@ event's `data.placement`.
   starts or ends (`danger.started`/`danger.ended`, off or expiry), a session whose rights no longer match ends at once
   like a refresh — an elevated one mid-turn too, its unit and sudoers drop-in go with it — and the next message starts
   one with the right rights; a missed event is caught by the next message. The chat keeps its history (earlier
-  sessions, refresh summary). Project controllers are never affected. Still to come: the workspace with the
-  VibeMachine and companion repo checkouts, the "Host admin" prompt block (VM-474).
+  sessions, refresh summary). Project controllers are never affected. Workspace (task VM-548): the danger session also
+  gets read-write checkouts of the repos of the projects in `controllers.danger_repos` (slugs) under
+  `danger/<slug>/` of its workspace (repo names `<slug>.<name>`; the project's workspace repo at `danger/<slug>`, its
+  other repos at their paths inside it, as a code repo since the session has one workspace repo) and, when
+  `controllers.danger_companion_remote` is set (an http(s) remote without credentials), the companion repo under
+  `danger/companion/` on `controllers.danger_companion_branch` (default `main`). Credentials are node-only
+  (`VIBEM_GIT_REMOTE_CREDS`): scoped tokens of each project's own machine account (the push token where a repo may be
+  changed; revoked when the session ends), a repo's own vault credential, and `controllers.danger_companion_credential`
+  (a vault secret) for the companion. They follow the normal run rules: the node pushes the session branch of a repo
+  with commits where it allows pushing, nothing is merged by itself (the merge service merges only the internal
+  project's own repos). SSH remotes are left out (deploy keys are per project), and so is everything when the internal
+  project has no workspace repo (its scratch workspace holds no other repos); the run log lists the repos and what was
+  left out. The keys are owner-only like every `controllers.*` key (a plain owner patch or `vibem config set` sets
+  them; read-only in Settings). Still to come: the "Host admin" prompt block (VM-474).
 - **Refresh**: state is in the DB, so a controller can be restarted with a generated summary (button, or automatic
   past `refresh_after_tokens`). Implemented (task 78): `POST /projects/:id/controller/refresh` · `/controller/refresh`
   (Refresh button in the chat header, `vibem controller refresh [--global]`) writes the session's `run_summary` (tags

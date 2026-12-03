@@ -2342,3 +2342,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `/design-login`; standalone claude.ai/design closes 2026-12-14. The design harness therefore says runs have no
   Artifact/DesignSync tools and uses the repo export `docs/design/mockups/` as the reference. A per-node claude.ai
   login (option B) and Codex image generation (option D) are open owner questions, not built. SPEC §6.2.1.
+- **2026-12-03 — Danger session workspace: extra repos as run-spec checkouts under `danger/` (task VM-548).** The
+  danger session's VibeMachine and companion checkouts are ordinary entries of its run spec, cloned by the node like
+  any repo, instead of bind mounts of existing host paths: the node already isolates, fetches and pushes them, the
+  session ends with the mode (VM-473) so nothing needs cleaning up, and no host path of the installation enters the
+  public tree. Which projects is a config list of slugs (`controllers.danger_repos`), the companion a remote plus a
+  vault secret; all owner-only under `controllers.*`. Pushing follows the run rules (session branch, never merged by
+  itself) — the owner or the controller merges through the normal paths; direct pushes to a base branch stay out.
+  Credentials stay node-only: each project's own machine account issues the tokens, so the internal project gets no
+  standing access to other projects' repos. Masters whose internal project has no workspace repo get no checkouts
+  (the node's scratch workspace holds no other repos) — a node change for later if needed.

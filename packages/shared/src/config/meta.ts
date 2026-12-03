@@ -899,6 +899,41 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: "the master's host",
     },
+    'controllers.danger_repos': {
+      label: 'Danger mode repos',
+      description:
+        'Projects whose repos the danger-mode session gets as read-write checkouts (under danger/<project>/ in its ' +
+        'workspace). Their run branch is pushed like any run branch, never merged by itself.',
+      control: { kind: 'chips' },
+      risk: 'careful',
+      effect: 'next_run',
+    },
+    'controllers.danger_companion_remote': {
+      label: 'Danger mode companion repo',
+      description:
+        'A private companion repo the danger-mode session gets as a read-write checkout (under danger/companion/), ' +
+        'e.g. the host rules of this installation. An http(s) remote without credentials.',
+      control: text,
+      risk: 'careful',
+      effect: 'next_run',
+      nullLabel: 'none',
+    },
+    'controllers.danger_companion_credential': {
+      label: 'Companion repo credential',
+      description:
+        "Vault secret with the companion remote's credential (user:password or a token). Only the node uses it, " +
+        'never the session itself.',
+      control: { kind: 'secret' },
+      risk: 'careful',
+      effect: 'next_run',
+      nullLabel: 'anonymous',
+    },
+    'controllers.danger_companion_branch': {
+      label: 'Companion repo branch',
+      description: 'The companion repo branch the session starts from and its run branch is based on.',
+      control: text,
+      effect: 'next_run',
+    },
     ...guardEntries(),
     'guards.run.*.self_raise_max': {
       label: 'Own task-limit raise ({1} runs)',

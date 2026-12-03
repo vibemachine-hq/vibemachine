@@ -108,6 +108,17 @@ describe('danger mode: owner-equivalent global controller (VM-472)', () => {
     // Nor through a config patch.
     expect((await call('PATCH', '/config', { controllers: { allow_approvals: false } }, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/config', { controllers: { danger_mode: false } }, globalCtl)).status).toBe(403);
+    // The danger session's own workspace (VM-548): the owner sets it with a plain patch, the controller never.
+    const workspace = { danger_repos: ['vibe-machine'], danger_companion_remote: 'https://git.example.com/o/c.git' };
+    expect((await call('PATCH', '/config', { controllers: workspace }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { controllers: workspace })).status).toBe(200);
+    expect(
+      (
+        await call('PATCH', '/config', {
+          controllers: { danger_companion_remote: 'https://u:p@git.example.com/c.git' },
+        })
+      ).status,
+    ).toBe(400);
     // Secrets stay write-only: the list has names only, never values.
     expect((await call('POST', '/secrets', { name: 'DEPLOY_KEY', value: 'v-123' })).status).toBe(201);
     const list = await call('GET', '/secrets', undefined, globalCtl);

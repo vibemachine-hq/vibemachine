@@ -4,6 +4,7 @@ import {
   isSideMode,
   pathInGlobs,
   MCP_COMMAND_TOOLS,
+  dangerActive,
   resolveConfig,
   withFullAccess,
   FULL_ACCESS_NOTE,
@@ -54,7 +55,9 @@ import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, usableWithGit } from '../mcp/service.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
-import { REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
+import { parseCredential, REMOTE_CREDS_ENV, type RemoteCredential } from '../git/remote-creds.js';
+import type { SecretVault } from '../secrets/vault.js';
+import { dangerRepoPlan, type DangerRepoPlan } from './danger-repos.js';
 import type { RunLogService } from './run-log.js';
 import { limitLine } from './limit-drift.js';
 import type { DeviceService } from '../nodes/devices.js';
@@ -116,6 +119,8 @@ export interface NodeRunDispatcherOptions {
   log?: (msg: string, data?: Record<string, unknown>) => void;
   /** The master's own run image (`VIBEM_RUN_IMAGE`, task VM-298): `run.start.master_image` of Docker runs. */
   masterRunImage?: string;
+  /** Vault for the danger session's repo credentials (task VM-548); without it they are cloned anonymously. */
+  vault?: Pick<SecretVault, 'reveal'>;
   now?: () => number;
 }
 
@@ -158,6 +163,10 @@ export class NodeRunDispatcher implements RunDispatcher {
   private readonly gitEnv = new Map<string, Record<string, string>>();
   /** Machine-account principal (project slug) per run that got git tokens, for revocation at the run's end. */
   private readonly gitPrincipal = new Map<string, string>();
+  /** The danger session's extra repos per run (task VM-548), from its payload until its credentials are issued. */
+  private readonly dangerPlans = new Map<string, DangerRepoPlan>();
+  /** Projects whose machine accounts issued tokens for a danger session's extra repos: revoked when it ends. */
+  private readonly dangerPrincipals = new Map<string, { projectId: string; slug: string }[]>();
   /** Git provider token calls per principal, in order: a run's revocation never races the next run's issue. */
   private readonly gitQueue = new Map<string, Promise<unknown>>();
 
@@ -727,6 +736,85 @@ export class NodeRunDispatcher implements RunDispatcher {
       });
     }
     this.dropGiteaMcp(run, payload);
+    await this.dangerCredentials(run);
+  }
+
+  /**
+   * Node-only credentials of a danger session's extra repos (task VM-548), added to the session's git env under
+   * {@link REMOTE_CREDS_ENV}: scoped tokens of each project's own machine account (the push token where a repo may be
+   * changed), a repo's own vault credential, the companion's vault secret. Best effort: a repo without one is cloned
+   * anonymously; the run log says what was left out.
+   */
+  private async dangerCredentials(run: Run): Promise<void> {
+    const plan = this.dangerPlans.get(run.id);
+    this.dangerPlans.delete(run.id);
+    if (!plan) return;
+    const creds: RemoteCredential[] = [];
+    const notes = [...plan.notes];
+    const reveal = (name: string): { username: string; password: string } | null => {
+      try {
+        const cred = this.opts.vault ? parseCredential(this.opts.vault.reveal(name)) : null;
+        if (cred) this.opts.redactor?.addSecret(cred.password);
+        return cred;
+      } catch (err) {
+        notes.push(`vault secret ${name} unavailable: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      }
+    };
+    const principals: { projectId: string; slug: string }[] = [];
+    for (const { project, repos } of plan.projects) {
+      for (const { repo, spec } of repos.filter((x) => x.repo.credential)) {
+        const cred = reveal(repo.credential!);
+        if (cred) creds.push({ repo: spec.name, remote: spec.remote, ...cred });
+      }
+      const provider = repos.filter((x) => !x.repo.credential && x.repo.provider_access);
+      if (provider.length === 0) continue;
+      try {
+        const issued = await this.issueRepoTokens(
+          project.id,
+          project.slug,
+          provider.map((x) => runStartRepo(x.repo)),
+          runGitTokenNames(run.id),
+        );
+        if (!issued) continue;
+        principals.push({ projectId: project.id, slug: project.slug });
+        const byName = new Map(provider.map((x) => [x.repo.name, x.spec]));
+        if (issued.VIBEM_GIT_TOKEN && issued.VIBEM_GIT_ORIGIN) {
+          for (const { spec } of provider) {
+            if (!spec.remote.startsWith(`${issued.VIBEM_GIT_ORIGIN}/`)) continue;
+            const password = issued.VIBEM_GIT_PUSH_TOKEN ?? issued.VIBEM_GIT_TOKEN;
+            creds.push({ repo: spec.name, remote: spec.remote, username: issued.VIBEM_GIT_USER ?? 'git', password });
+          }
+        }
+        // A provider without per-run tokens hands out node-only credentials per repo (task VM-178): renamed here.
+        for (const c of JSON.parse(issued[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[]) {
+          const spec = byName.get(c.repo);
+          if (spec) creds.push({ ...c, repo: spec.name });
+        }
+      } catch (err) {
+        notes.push(`git tokens for ${project.slug} not issued: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (plan.companion?.credential) {
+      const cred = reveal(plan.companion.credential);
+      if (cred) creds.push({ repo: plan.companion.spec.name, remote: plan.companion.spec.remote, ...cred });
+    }
+    if (principals.length) this.dangerPrincipals.set(run.id, principals);
+    if (creds.length) {
+      const env = { ...this.gitEnv.get(run.id) };
+      const earlier = JSON.parse(env[REMOTE_CREDS_ENV] ?? '[]') as RemoteCredential[];
+      env[REMOTE_CREDS_ENV] = JSON.stringify([...earlier, ...creds]);
+      this.gitEnv.set(run.id, env);
+    }
+    const names = plan.specs.map((r) => r.name);
+    this.opts.runLog?.record(run.id, {
+      step: 'dispatch',
+      state: notes.length ? 'warn' : 'info',
+      detail: [
+        names.length ? `danger mode repos: ${names.join(', ')} (under danger/)` : 'danger mode repos: none',
+        ...notes,
+      ].join('; '),
+    });
   }
 
   /**
@@ -927,6 +1015,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     const principal =
       this.gitPrincipal.get(runId) ?? (run ? this.opts.repos.projects.get(run.project_id)?.slug : undefined);
     this.gitPrincipal.delete(runId);
+    // A danger session's tokens of other projects' machine accounts (task VM-548).
+    for (const extra of this.dangerPrincipals.get(runId) ?? []) {
+      const own = this.git(extra.projectId);
+      if (!own?.capabilities.scopedTokens) continue;
+      const n = runGitTokenNames(runId);
+      void this.gitCall(extra.slug, () => own.revokeScopedTokens(extra.slug, [n.read, n.push])).catch(() => undefined);
+    }
+    this.dangerPrincipals.delete(runId);
+    this.dangerPlans.delete(runId);
     if (!principal || !git?.capabilities.scopedTokens) return;
     const names = runGitTokenNames(runId);
     void this.gitCall(principal, () => git.revokeScopedTokens(principal, [names.read, names.push])).catch(
@@ -968,6 +1065,20 @@ export class NodeRunDispatcher implements RunDispatcher {
     const mode = run.mode === 'test' || run.mode === 'merge' ? run.mode : 'dev';
     const projectRepos = repos.repos.list(project.id);
     const workspace = projectRepos.find((r) => r.role === 'workspace');
+    // Danger mode (task VM-548): the global controller's host session also gets the configured projects' repos and
+    // the companion repo.
+    const danger =
+      project.internal &&
+      run.mode === 'controller' &&
+      run.full_access &&
+      dangerActive(resolved, 'danger_mode', this.now())
+        ? dangerRepoPlan(resolved, projectRepos, {
+            project: (slug) => repos.projects.getBySlug(slug) ?? undefined,
+            repos: (id) => repos.repos.list(id),
+          })
+        : null;
+    if (danger && (danger.specs.length > 0 || danger.notes.length > 0)) this.dangerPlans.set(run.id, danger);
+    else this.dangerPlans.delete(run.id);
     // A manual chat works on its own branch (task 80), so it never mixes with a run's work.
     const branch =
       run.mode === 'chat'
@@ -1083,7 +1194,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       ),
       // Skills of the mode (task 145): project > global > built-in; unknown names are skipped.
       ...((skills) => (skills.length ? { skills } : {}))(this.runSkills(project, run.mode)),
-      repos: projectRepos.map(runStartRepo),
+      repos: [...projectRepos.map(runStartRepo), ...(danger?.specs ?? [])],
     };
     return { payload, context, task };
   }
