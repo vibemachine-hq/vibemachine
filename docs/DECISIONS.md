@@ -2605,3 +2605,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the transcript whether a succeeded gate session really ran the gate (VM-170's gate state could feed it later).
   The interim `prompt_builder.test.extra` paragraph "One full gate per test pass" is to be removed once this ships
   (controller request filed).
+- 2026-12-03 (task VM-632): a `dev`/`merge` run that ends `lost` or `failed` puts its tasks in `review` back to
+  `ready` (no attempt counted), since its branch is never merged; it used to leave them in review, where a lost merge
+  run's merge task kept lanes paused with no merge run to pick it up. A later salvage returns such dev tasks to review
+  behind the salvage merge task, and folds a lost merge run's salvaged branch into its own merge task instead of filing
+  a second one. A paused lane whose merge task no run holds is reported as `stuck` (API, CLI, Board, merge run's
+  `next` reason); it does not resume on its own, since resuming without the merge could hide real conflicts.

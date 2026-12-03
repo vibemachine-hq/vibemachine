@@ -316,7 +316,11 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   **merge task** (`Merge <branch> into <merge_to> (<repo>)`, type `merge`, priority 0, labels `merge`, `salvage`; one
   open task per branch, the same title as a conflict's merge task so the conflict-branch cleanup settles it), and the
   run's tasks already in `review` get a dependency on it — a test run verifies them only once the merge task reached
-  `review`/`done`; the inbox item names the merge task. **Restart cause (VM-528):** the node keeps a marker
+  `review`/`done`; the inbox item names the merge task. **VM-632:** the lost run already put its tasks in `review`
+  back to `ready` (Released tasks below); those that are still `ready` and held by no run go back to `review` behind
+  the salvage merge task (a note on top of the handoff). A lost **merge** run's salvaged branch holds its conflict
+  resolution: it creates no second merge task — the run's own open merge task gets the branch in its description, so
+  the next merge run merges that branch instead of resolving the conflicts again. **Restart cause (VM-528):** the node keeps a marker
   (`<data>/process/running.json`) while it runs and records an uncaught exception / unhandled rejection
   (`crash.json`) before the process dies; at the next start a crash record means `crash`, a marker without one means
   `killed` (no clean stop: an OOM kill of the node agent — its cgroup memory limit is named —, a Docker/host restart, a
@@ -546,7 +550,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   handoff and assumptions stay, a first line names the run that released it, `attempts + 1` only when the run failed
   (`task.updated` with `data.action: released`). An `idle` interactive session keeps its task (it resumes). With the
   scheduler on, the master also releases `in_progress` tasks no active run holds at startup and every 10 minutes
-  (30-minute grace for tasks moved by hand).
+  (30-minute grace for tasks moved by hand). **Unmerged review work (VM-632):** a branch is merged only after a
+  succeeded, stopped or limited run, so when a `dev` or `merge` run ends `lost` or `failed`, its tasks in `review`
+  (held by no other active run) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
+  why it ended and the branch it pushed, if any (`task.updated`, `data.action: released`, `from: review`). A merge task
+  is then picked by the next merge run, whose merged branch unpauses the lanes as usual.
 
 ### 4.4 Milestone
 `id, project_id, key (M0…), title, acceptance, order, status (open|done), checked ({at, by, note} | null)`. Done when
@@ -3523,7 +3531,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   worked on the merge task lands in its merge branch — every repo merged, no conflict or error — (`lane.resumed`
   "<KEY> merged into main", VM-480; the merge task keeps its review and test verification), or, as a fallback (branch
   merged by hand, task cancelled), until the merge task is done or cancelled. A merge run whose own merge conflicts
-  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). When dev is the chosen mode but its work only waits in streams that cannot start
+  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). A paused
+  lane whose merge task no active run holds while it is in `review`, `blocked`, `waiting` or `backlog` is **stuck**
+  (VM-632: no merge run picks such a task up): the lane view's `stuck` says why ("its run was lost (VM-628 in
+  review)", "its run failed …"), shown by `vibem lane ls/show` and on the Board (red dot, "paused (stuck)", the reason
+  in the details, "paused · stuck" in the Lanes view). A merge run whose `tasks/next` finds no merge task while lanes
+  are paused gets them in the reason, to report in its summary instead of "no merge requests". When dev is the chosen mode but its work only waits in streams that cannot start
   (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node serialize their git operations on the shared repo mirror (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths

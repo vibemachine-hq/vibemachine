@@ -319,7 +319,7 @@ next cursor is printed on stderr. Exit codes: 0 ok, 1 error from the master or n
 ## Lanes (SPEC §17.35, task 474)
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /projects/:id/lanes (open first; `filter[status]`) → `LaneView` (lane + `tasks` (the lane's tasks and their subtasks, recursively, VM-505) + `progress` + `idle_reason?`: an open, unpaused lane whose run would find no task now says why, the `tasks/next` reason) | O C R | `vibem lane ls` |
+| GET | /projects/:id/lanes (open first; `filter[status]`) → `LaneView` (lane + `tasks` (the lane's tasks and their subtasks, recursively, VM-505) + `progress` + `idle_reason?`: an open, unpaused lane whose run would find no task now says why, the `tasks/next` reason; `stuck?`: a paused lane whose merge task no active run holds and that is in review/blocked/waiting/backlog says why, e.g. "its run was lost (VM-628 in review)", VM-632) | O C R | `vibem lane ls` (state `paused (stuck)`), `vibem lane show` (`paused: <reason> (stuck: …)`) |
 | POST | /projects/:id/lanes `{name, tasks?, filter?: {milestone?, labels?}, owned_paths, model?, node?, justification}` | O C | `vibem lane open "<name>" --task K … \| --milestone M1 \| --label L --path 'glob' … --why "…"` |
 | GET | /projects/:id/lanes/:lane (`:lane` = key `A` or ULID) | O C R | `vibem lane show <lane>` |
 | PATCH | /projects/:id/lanes/:lane `{name?, tasks?, filter?\|null, owned_paths?, model?\|null, node?\|null}` (open lanes; same checks; `tasks` may repeat done/cancelled tasks the lane already holds, a finished task new to the lane → 400, VM-505) | O C | `vibem lane set <lane> …` |
