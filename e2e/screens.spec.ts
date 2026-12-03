@@ -3761,6 +3761,35 @@ test('interaction: inbox item with a long Cyrillic question', async ({ page }, i
   await check(page, w, info, 'inbox-detail');
 });
 
+test('inbox: "Tap an option" only on items with option buttons — not health or approvals (VM-376)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const items = (await api<{ items: { id: string; type: string; title: string }[] }>(page, '/inbox?status=open')).items;
+  const health = items.find((i) => i.title.startsWith('The master was unreachable'))!;
+  const approval = items.find((i) => i.title === 'Deploy v1.4 of Shop to production')!;
+  const question = items.find((i) => i.title.startsWith('Як округлювати'))!;
+  const hint = page.getByText('Tap an option to answer right away.');
+  for (const theme of ['light', 'dark'] as const) {
+    for (const [name, item, shown] of [
+      ['health', health, false],
+      ['approval', approval, false],
+      ['question', question, true],
+    ] as const) {
+      await page.goto(`${base()}/inbox?item=${item.id}`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      await page.reload();
+      await settle(page);
+      await expect(page.getByText(item.title).filter({ visible: true }).first()).toBeVisible();
+      // Phone only (md:hidden): desktop picks, then Answer, and never shows the sentence.
+      if (shown && phone) await expect(hint).toBeVisible();
+      else await expect(hint).toBeHidden();
+      await check(page, w, info, `inbox-tap-option-${name}-${theme}`);
+    }
+  }
+});
+
 test('inbox: system health — shell badge, recovered and muted in the archive, mute from the item (VM-145)', async ({
   page,
 }, info) => {

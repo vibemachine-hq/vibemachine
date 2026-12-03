@@ -1325,7 +1325,10 @@ function DetailCard({
           {actionError ? <ActionError error={actionError} /> : null}
           <p className="text-[12px] text-tx3">
             {answerDestination(item, controllersMayApprove(danger.data, item.project_id))}{' '}
-            <span className="md:hidden">Tap an option to answer right away.</span>
+            {/* Only where option buttons are shown (VM-376); approvals have Approve / Reject, health items none. */}
+            {item.options.length && item.type !== 'approval' ? (
+              <span className="md:hidden">Tap an option to answer right away.</span>
+            ) : null}
           </p>
         </Section>
       ) : item.status === 'answered' ? (
