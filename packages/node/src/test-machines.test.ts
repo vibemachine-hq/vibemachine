@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import type {
+  testMachineBody} from './test-machines.js';
 import {
   isOwnTestMachine,
   TEST_MACHINE_DOCKERFILE,
   TEST_MACHINE_EXEC_WRAPPER,
   TEST_MACHINE_IMAGE,
-  testMachineBody,
   TestMachines,
   type TestMachineDocker,
 } from './test-machines.js';
