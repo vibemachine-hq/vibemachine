@@ -1493,6 +1493,7 @@ export async function buildApp({
     : undefined;
   const laneScope = (projectId: string, lane: string | null): ReturnType<LaneService['scope']> =>
     laneService?.scope(projectId, lane);
+  const pausedLanes = (projectId: string): string | null => laneService?.pausedSummary(projectId) ?? null;
   // Run summaries and handoffs after every run (task 54).
   let runbooksRef: RunbookService | undefined;
   const runSummaries = db
@@ -1681,7 +1682,8 @@ export async function buildApp({
           ...(secretVault ? { vault: secretVault } : {}),
           ...(deviceService ? { devices: deviceService } : {}),
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
-          nextTask: (projectId, mode, runId) => new TaskService({ db, laneScope }).next(projectId, mode, { runId }),
+          nextTask: (projectId, mode, runId) =>
+            new TaskService({ db, laneScope, pausedLanes }).next(projectId, mode, { runId }),
           // A merge run's task is started when the run is dispatched (VM-195), held by the run.
           startTask: (task, run) =>
             new TaskService({ db, laneScope, ...(bus ? { events: bus } : {}) }).act(
@@ -2465,6 +2467,7 @@ export async function buildApp({
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
           taskSettled: (projectId, actor) => lanes.refresh(projectId, actor),
           laneScope,
+          pausedLanes,
           // A status set by the owner or a controller steers the running run holding the task (task VM-344); after
           // the transaction, never failing the change.
           ...(runService

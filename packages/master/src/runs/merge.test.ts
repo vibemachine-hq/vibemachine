@@ -8,6 +8,7 @@ import { EventBus } from '../events/bus.js';
 import { LaneService } from '../lanes/index.js';
 import { FakeGitProvider } from '../git/fake.js';
 import { PromptService } from '../prompts/service.js';
+import { reopenUnmergedReview } from '../tasks/release.js';
 import { TaskService } from '../tasks/service.js';
 import { MERGE_RULES_PROMPT, MergeService } from './merge.js';
 
@@ -502,5 +503,98 @@ describe('paused lanes resume when the merge run lands (VM-480)', () => {
     mdb.repos.tasks.update(merge.id, { status: 'cancelled' } as never);
     lanes.refresh(projectId, 'system');
     expect(state()).toBeNull();
+  });
+});
+
+describe('a lost merge run does not leave its lane paused (VM-632)', () => {
+  function setup() {
+    const lanes = new LaneService({
+      db: mdb,
+      events,
+      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, concurrent_test: false, max_test_sessions: 1 } }),
+    });
+    const project = mdb.repos.projects.get(projectId)!;
+    const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);
+    const owner = { actor: 'owner', kind: 'owner' } as const;
+    const a = lanes.open(
+      project,
+      { name: 'Web', tasks: [t('w').key], owned_paths: ['web/**'], justification: 'disjoint' },
+      owner,
+    );
+    const service = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      onConflict: (run, task, files) => void lanes.pauseForConflict(run, task, files),
+      onMerged: (run, bases) => void lanes.resumeMerged(run, bases),
+    });
+    const state = () => lanes.openLanes(projectId).find((l) => l.id === a.id)!.paused?.task_id ?? null;
+    const view = () => lanes.list(project).find((l) => l.id === a.id)!;
+    return { lanes, a, service, state, view };
+  }
+  async function conflictTask(service: MergeService, laneId: string) {
+    const run = endedRun('succeeded', ['workspace']);
+    mdb.repos.runs.update(run.id, { lane_id: laneId });
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['web/a.ts'] });
+    const [m] = await service.afterRun(mdb.repos.runs.get(run.id)!);
+    return mdb.repos.tasks.getByKey(m!.task!)!;
+  }
+  /** A merge run that moved the merge task to review and was then lost (node restart), as in VM-628. */
+  function lostAfterReview(mergeId: string): Run {
+    mdb.repos.tasks.update(mergeId, { status: 'review', handoff: 'resolved web/a.ts: kept both sides' } as never);
+    const run = endedRun('lost', [], 'merge', [mergeId]);
+    reopenUnmergedReview({ repos: mdb.repos, events }, run, 'the node restarted; the session is gone');
+    return run;
+  }
+
+  it('the merge task goes back to ready with a note; the next merge run merges it and the lane resumes', async () => {
+    const { a, service, state, view } = setup();
+    const merge = await conflictTask(service, a.id);
+    const lost = lostAfterReview(merge.id);
+    const back = mdb.repos.tasks.get(merge.id)!;
+    expect(back.status).toBe('ready');
+    expect(back.handoff).toMatch(new RegExp(`^Back from review: run ${lost.id} ended lost \\(the node restarted`));
+    expect(back.handoff).toContain('resolved web/a.ts: kept both sides');
+    expect(back.attempts).toBe(merge.attempts);
+    // Still paused, but not stuck: the next merge run picks the ready task.
+    expect(state()).toBe(merge.id);
+    expect(view().stuck).toBeUndefined();
+    const next = new TaskService({ db: mdb, events }).next(projectId, 'merge', {});
+    expect(next.task?.id).toBe(merge.id);
+    // That run resolves it and its branch lands: the lane resumes.
+    mdb.repos.tasks.update(merge.id, { status: 'review' } as never);
+    const [m] = await service.afterRun(endedRun('succeeded', ['workspace'], 'merge', [merge.id]));
+    expect(['fast_forward', 'merged']).toContain(m!.result.status);
+    expect(state()).toBeNull();
+  });
+
+  it('a lane paused on a merge task no run works on is stuck; a merge run without work reports it', async () => {
+    const { a, lanes, service, view } = setup();
+    const merge = await conflictTask(service, a.id);
+    // In review, its merge run lost without the reopen (as before VM-632): stuck.
+    mdb.repos.tasks.update(merge.id, { status: 'review' } as never);
+    const lost = endedRun('lost', [], 'merge', [merge.id]);
+    expect(view().stuck).toBe(`its run was lost (${merge.key} in review)`);
+    // An active run holding it: not stuck.
+    const active = endedRun('running', [], 'merge', [merge.id]);
+    expect(view().stuck).toBeUndefined();
+    mdb.repos.runs.update(active.id, { status: 'failed' } as never);
+    // Runs are newest first: the failed one is the last that held it.
+    expect(view().stuck).toBe(`its run failed (${merge.key} in review)`);
+    expect(lost.status).toBe('lost');
+    expect(lanes.pausedSummary(projectId)).toBe(
+      `lane A paused on ${merge.key} (review; stuck: its run failed (${merge.key} in review))`,
+    );
+    const tasks = new TaskService({ db: mdb, events, pausedLanes: (id) => lanes.pausedSummary(id) });
+    const next = tasks.next(projectId, 'merge', { explain: true });
+    expect(next.task).toBeNull();
+    expect(next.reason).toContain(`lane A paused on ${merge.key} (review; stuck: its run failed`);
+    // Dev runs are not told.
+    expect(tasks.next(projectId, 'dev', { explain: true }).reason ?? '').not.toContain('paused on');
+    // Ready: the next merge run picks it up, not stuck.
+    mdb.repos.tasks.update(merge.id, { status: 'ready' } as never);
+    expect(view().stuck).toBeUndefined();
   });
 });

@@ -48,7 +48,7 @@ import type { AccountMode, AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
-import { releaseRunTasks, type ReleaseDeps } from '../tasks/release.js';
+import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
@@ -2132,6 +2132,13 @@ export class RunService {
         actor,
         // The limit, not the work, failed it: a retried run costs its tasks no attempt (task VM-322).
         oomPlan?.retry ? { countAttempts: false } : {},
+      );
+      // Its tasks in review whose work never reached the merge branch (lost/failed dev or merge run) too (VM-632).
+      reopenUnmergedReview(
+        { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
+        ended,
+        reason,
+        actor,
       );
       this.opts.events?.publish({
         type: 'run.ended',

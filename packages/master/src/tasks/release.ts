@@ -84,6 +84,67 @@ export function releaseRunTasks(
   return out;
 }
 
+/** Run outcomes whose branch is never merged (SPEC §6.5: only succeeded, stopped and limited runs are). */
+const UNMERGED_OUTCOMES: ReadonlySet<RunStatus> = new Set(['lost', 'failed']);
+/** Modes whose tasks reach `review` with work on the run branch (a test run verifies, it holds no branch work). */
+const BRANCH_MODES: ReadonlySet<Run['mode']> = new Set(['dev', 'merge']);
+
+/** First words of the handoff line {@link reopenUnmergedReview} writes for `runId` (salvage looks for it). */
+export const reopenedNote = (runId: string) => `Back from review: run ${runId} ended`;
+
+/**
+ * A dev or merge run that ended `lost` or `failed` (VM-632): VibeMachine merges a run's branch only when it ends
+ * succeeded/stopped/limited, so the tasks it moved to `review` hold work that never reached the merge branch — a test
+ * run cannot verify them, and a merge task in review keeps its lanes paused while no merge run picks it up. They go
+ * back to `ready` with a note on top of the handoff (the run, why it ended, the branch it pushed if any; a later salvage
+ * adds its branch). No attempt is counted: the work was done, the merge did not happen. Tasks another active run holds
+ * are left alone.
+ */
+export function reopenUnmergedReview(deps: ReleaseDeps, run: Run, reason: string, actor = 'system'): Task[] {
+  if (!UNMERGED_OUTCOMES.has(run.status) || !BRANCH_MODES.has(run.mode)) return [];
+  const pushed = Object.entries(run.branches ?? {}).filter(([repo]) =>
+    (run.commits ?? []).some((c) => c.repo === repo),
+  );
+  const at = new Date((deps.now ?? Date.now)()).toISOString();
+  const where = pushed.length
+    ? ` Its pushed branch ${pushed.map(([repo, b]) => `\`${b}\` (${repo})`).join(', ')} holds the work: fetch it and ` +
+      'merge it into your run branch instead of redoing the work (for a merge task it already holds the resolution).'
+    : ' The node may still salvage its work to a branch (a later note names it); otherwise redo what the handoff ' +
+      'below describes.';
+  const out: Task[] = [];
+  for (const id of run.task_ids) {
+    const task = deps.repos.tasks.get(id);
+    if (!task || task.status !== 'review') continue;
+    if (heldElsewhere(deps, task, run.id)) continue;
+    const line =
+      `${reopenedNote(run.id)} ${run.status} (${reason}) at ${at} before its branch was merged, so this task's ` +
+      `work is not in the merge branch.${where}`;
+    const handoff = [line, task.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, HANDOFF_MAX);
+    const updated = deps.repos.tasks.update(task.id, { status: 'ready', handoff }) ?? task;
+    const event = deps.events?.publish({
+      type: 'task.updated',
+      project_id: task.project_id,
+      actor,
+      summary: `${task.key}: review → ready (run ${run.status} before its branch was merged)`,
+      task_id: task.id,
+      run_id: run.id,
+      data: {
+        task: updated,
+        action: 'released',
+        from: 'review',
+        to: 'ready',
+        reason,
+        run: run.id,
+        run_status: run.status,
+        attempt_counted: false,
+      } as unknown as JsonObject,
+    });
+    if (event) deps.repos.history?.linkEvent('task', task.id, event.seq);
+    out.push(updated);
+  }
+  return out;
+}
+
 function heldElsewhere(deps: ReleaseDeps, task: Task, exceptRun: string | null): boolean {
   return HOLDING.some((status) =>
     deps.repos.runs
