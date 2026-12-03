@@ -14,7 +14,7 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, Pill, StatusPill } from '../../ui/kit.js';
 import { bytes } from '../containers/model.js';
 import { Button } from '../controls.js';
 
@@ -253,7 +253,9 @@ docker compose --profile master start master`}</Cmd>
         <Cmd>{`sudo systemctl stop vibemachine-master
 sudo vibem-master restore ${target} --force
 sudo systemctl start vibemachine-master`}</Cmd>
-        <Note>Run the restore as the user the master service runs as (root by default).</Note>
+        <p className="text-[12px] text-tx3">
+          Run the restore as the user the master service runs as (root by default).
+        </p>
       </div>
     </Card>
   );

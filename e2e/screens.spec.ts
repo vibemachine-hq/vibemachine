@@ -9663,3 +9663,82 @@ test('settings: All keys and Notifications agree on the per-channel approval ove
     await check(page, w, info, `settings-all-keys-nullable-switch-${theme}`);
   }
 });
+
+test('settings › updates & backups: real Back up now, then empty, filled (long names, key not included), error (VM-579)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The real thing first: the seeded master has a data dir, so Back up now takes a backup through the job.
+  await page.goto(`${base()}/settings/updates`);
+  await settle(page);
+  await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible();
+  await expect(page.getByText('coming soon', { exact: false })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Back up now' }).click();
+  await expect(page.getByTestId('backup-job')).toContainText('Backup taken.', { timeout: 60_000 });
+  await expect(page.getByTestId('backup-row').first()).toBeVisible();
+  const real = await api<{ items: { name: string; trigger: string }[] }>(page, '/backups');
+  expect(real.items[0]?.trigger).toBe('manual');
+  await expect(page.getByText(real.items[0]!.name, { exact: true })).toBeVisible();
+  await expect(page.getByText('backups.interval_hours', { exact: true }).first()).toBeVisible();
+  await check(page, w, info, 'settings-backups-taken');
+
+  // Deterministic states over the API.
+  const at = new Date(Date.now() - 3 * 3600_000).toISOString();
+  const long = 'vibem-backup-20261203T120000Z-з-дуже-довгою-назвою-каталогу-резервних-копій-бухгалтерії';
+  const item = (o: Record<string, unknown>) => ({
+    name: 'vibem-backup-20261202T030000Z',
+    path: '/data/backups/vibem-backup-20261202T030000Z',
+    created_at: at,
+    bytes: 1.4 * 1024 ** 3,
+    migrations: 71,
+    vibem_version: '0.9.0',
+    trigger: 'scheduled',
+    vault_key: 'included',
+    parts: ['tls', 'git', 'artifacts', 'transcripts'],
+    ...o,
+  });
+  let list: unknown = { dir: '/data/backups', interval_hours: null, keep: 7, items: [] };
+  let status = 200;
+  await page.route('**/api/v1/backups', (r) =>
+    status === 200
+      ? r.fulfill({ json: list })
+      : r.fulfill({ status, json: { error: { code: 'forbidden', message: 'owner scope required' } } }),
+  );
+  await page.reload();
+  await expect(page.getByTestId('backups-empty')).toBeVisible();
+  await expect(page.getByText('No scheduled backups into /data/backups; the newest 7 kept.')).toBeVisible();
+  await check(page, w, info, 'settings-backups-empty');
+
+  list = {
+    dir: '/mnt/външен-диск/vibemachine/резервни-копия',
+    interval_hours: 24,
+    keep: 7,
+    items: [
+      item({
+        name: long,
+        path: `/mnt/backups/${long}`,
+        trigger: 'manual',
+        vault_key: 'external',
+        bytes: 52 * 1024 ** 2,
+      }),
+      item({ trigger: 'admin' }),
+      item({ name: 'vibem-backup-20261201T030000Z', path: '/data/backups/vibem-backup-20261201T030000Z' }),
+    ],
+  };
+  await page.reload();
+  await expect(page.getByTestId('backup-row')).toHaveCount(3);
+  await expect(page.getByText('key not included')).toHaveCount(1);
+  await expect(page.getByText('vibem-master backup', { exact: true })).toBeVisible();
+  await expect(page.getByText('1.4 GB').first()).toBeVisible();
+  await expect(page.locator('pre', { hasText: `vibem-master restore /mnt/backups/${long} --force` })).toHaveCount(2);
+  await check(page, w, info, 'settings-backups-filled');
+
+  // The backups.* keys sit under the list, as config rows.
+  await page.getByText('backups.keep', { exact: true }).first().scrollIntoViewIfNeeded();
+  await check(page, w, info, 'settings-backups-keys');
+
+  status = 403;
+  await page.reload();
+  await expect(page.getByRole('alert').filter({ hasText: 'Only the owner sees and takes backups.' })).toBeVisible();
+  await check(page, w, info, 'settings-backups-forbidden');
+});
