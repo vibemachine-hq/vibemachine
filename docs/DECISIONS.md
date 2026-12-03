@@ -2487,3 +2487,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cgroup limit; heap in the heartbeat and its problem/health item. Owner request (via controller): the default node
   limit is 512 MB everywhere (compose, the provisioned `docker run`, docs; join commands use the compose file). This
   supersedes VM-551's "256 MB stays". Existing nodes keep their limit until their container is recreated.
+- **2026-12-03 — The master prebuilds its node and run images for joined architectures, on by default (task VM-553).**
+  Part 3 of VM-531: after a deploy the master queues `node.image_build` for every architecture of a joined remote node
+  whose image of the master's commit is not in the registry, on a connected node of that arch, while it still speaks
+  the previous protocol. Chosen over a deploy hook: deploys are installation-specific (companion scripts) and the
+  master knows its own commit when it starts, so a periodic pass (2 min after start, then every 10 min) covers deploys,
+  nodes that join or reconnect later and builds that failed, without the deploy script knowing about nodes. Guarded so
+  it never loops: one build per tag and arch (job key), one retry after 30 min, one at a time per node, nothing
+  without a commit. On by default (`registry.prebuild_node_images`) because it replaces a build the owner would wait
+  for during `node update`; the cost is a build on each foreign-arch node per deploy. The in-process node's own arch
+  only counts when a remote node shares it.

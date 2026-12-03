@@ -212,6 +212,46 @@ export const NodeImagesStatus = named(
 );
 export type NodeImagesStatus = z.infer<typeof NodeImagesStatus>;
 
+/**
+ * Prebuild of the master's node and run images for every joined architecture (task VM-553): what one pass found per
+ * target and architecture. `queued` = a build job was queued now; `building` = one is active; `present` = the tag is in
+ * the registry; `waiting` = every builder of the arch is busy (a later pass queues it); `no_builder` = no connected node
+ * of the arch can build it; `failed` = the prebuild failed (retried once, 30 min later); `unknown` = the registry
+ * lookup or the setting failed (`reason`).
+ */
+export const NODE_IMAGE_PREBUILD_STATES = [
+  'queued',
+  'building',
+  'present',
+  'waiting',
+  'no_builder',
+  'failed',
+  'unknown',
+] as const;
+export const NodeImagePrebuildItem = z.object({
+  target: z.enum(['node', 'run']),
+  arch: z.string().max(20),
+  /** `vibemachine:<version>-<short sha>-<arch>` or `vibemachine-run:<tag>-<arch>` (without the registry). */
+  image: z.string().max(300),
+  state: z.enum(NODE_IMAGE_PREBUILD_STATES),
+  job_id: z.string().nullable(),
+  node_name: z.string().nullable(),
+  reason: z.string().max(2000).nullable(),
+});
+export type NodeImagePrebuildItem = z.infer<typeof NodeImagePrebuildItem>;
+
+export const NodeImagePrebuildResult = named(
+  'NodeImagePrebuildResult',
+  z.object({
+    /** `registry.prebuild_node_images`: the master also runs a pass after it starts and every 10 min. */
+    automatic: z.boolean(),
+    /** Why nothing was looked at (no build commit); null when the pass ran. */
+    skipped: z.string().nullable(),
+    items: z.array(NodeImagePrebuildItem),
+  }),
+);
+export type NodeImagePrebuildResult = z.infer<typeof NodeImagePrebuildResult>;
+
 /** First protocol whose nodes keep `VIBEM_REGISTRY_AUTH` node-only (task VM-208). */
 export const REGISTRY_IMAGES_PROTOCOL = 31;
 

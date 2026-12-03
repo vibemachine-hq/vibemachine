@@ -76,6 +76,7 @@ describe('registry setting over the API (task VM-206)', () => {
       username: null,
       secret: null,
       pull_secret: null,
+      prebuild_node_images: true,
     });
     const res = await api('POST', '/registry/test', {});
     expect(res.statusCode).toBe(409);

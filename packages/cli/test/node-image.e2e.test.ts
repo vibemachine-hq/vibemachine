@@ -60,7 +60,7 @@ function fakeDocker(registry: Set<string>): ImageBuildDocker {
   };
 }
 
-async function setup(opts: { proto?: number; registry?: Set<string> } = {}) {
+async function setup(opts: { proto?: number; registry?: Set<string>; commit?: string } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'vibem-cli-node-image-'));
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   const tarball = join(dir, 'node-source.tar.gz');
@@ -73,6 +73,9 @@ async function setup(opts: { proto?: number; registry?: Set<string> } = {}) {
   const redactor = new Redactor();
   const registry = opts.registry ?? new Set<string>();
   const app = await buildApp({
+    ...(opts.commit
+      ? { buildInfo: { version: VERSION, commit: opts.commit, dirty: false, built_at: null, image: null } }
+      : {}),
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: createLogger({ level: 'silent', redactor }),
     redactor,
@@ -82,6 +85,11 @@ async function setup(opts: { proto?: number; registry?: Set<string> } = {}) {
     git: new FakeGitProvider(),
     // The master writes the multi-arch manifest (VM-456).
     registryManifestLists: fakeManifestLists(registry),
+    // Tag lookups (VM-279/VM-553) over the same fake registry.
+    registryTags: {
+      manifest: async ({ tag }) =>
+        registry.has(`${REPO}:${tag}`) ? { digest: `sha256:${'c'.repeat(64)}`, size_bytes: 9 } : null,
+    },
   });
   let port = await freeTestPort(3101);
   for (;;) {
@@ -172,6 +180,47 @@ describe('vibem node image build (task VM-278)', () => {
     const run = await t.vibem(['node', 'image', 'build', 'pi', '--run']);
     expect(run.code).toBe(1);
     expect(run.err.join('\n')).toMatch(/no run image to build \(VIBEM_RUN_IMAGE is not set\)/);
+  });
+});
+
+describe('vibem node image build --all-arches (task VM-553)', () => {
+  it("queues the master build's missing image on the joined node of that arch; building while it runs", async () => {
+    const sha = '3ecb144f0123456789abcdef0123456789abcdef';
+    const t = await setup({ commit: sha });
+    const first = await t.vibem(['node', 'image', 'build', '--all-arches']);
+    expect(first.code, first.err.join('\n')).toBe(0);
+    expect(first.out[0]).toMatch(
+      new RegExp(
+        `^vibemachine:${VERSION.replace(/\./g, '\\.')}-3ecb144f-(amd64|arm64) {2}queued {2}on pi {2}job [0-9A-Z]{26}$`,
+      ),
+    );
+    expect(first.out.at(-1)).toBe('1 build queued (vibem job ls; vibem node image ls)');
+    const id = first.out[0]!.split('job ')[1]!;
+    const job = async () => JSON.parse((await t.vibem(['job', 'show', id, '--json'])).out.join('\n'));
+    // The node's own arch (the host's); the fake docker builds arm64.
+    const arch = /-(amd64|arm64) /.exec(first.out[0]!)![1];
+    expect(await job()).toMatchObject({ key: `prebuild:node:${arch}:${VERSION}-3ecb144f`, created_by: 'owner' });
+    // Asked again while it builds: building, nothing new.
+    const again = await t.vibem(['node', 'image', 'build', '--all-arches', '--json']);
+    expect(JSON.parse(again.out.join('\n')).items).toMatchObject([
+      { arch, state: expect.stringMatching(/building|present/) },
+    ]);
+    const end = Date.now() + 15_000;
+    while ((await job()).status !== 'succeeded' && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    expect((await job()).status).toBe('succeeded');
+    expect(t.registry.has(`${REPO}:${VERSION}-3ecb144f-arm64`)).toBe(true);
+  });
+
+  it('usage errors; no commit: nothing to build', async () => {
+    const t = await setup();
+    expect((await t.vibem(['node', 'image', 'build'])).code).toBe(2);
+    expect((await t.vibem(['node', 'image', 'build', 'pi', '--all-arches'])).code).toBe(2);
+    expect((await t.vibem(['node', 'image', 'build', '--all-arches', '--wait'])).code).toBe(2);
+    const none = await t.vibem(['node', 'image', 'build', '--all-arches']);
+    expect(none.code).toBe(0);
+    expect(none.out).toEqual([
+      'nothing to build: this master has no build commit: its images have no tag of their own',
+    ]);
   });
 });
 

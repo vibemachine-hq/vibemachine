@@ -261,4 +261,40 @@ describe('GET /registry/node-images (task VM-279)', () => {
     expect(body.arches[1]).toMatchObject({ arch: 'arm64', state: 'unknown', error: 'the registry refused ***' });
     expect(res.body).not.toContain(WRITE);
   });
+  it('POST /registry/node-images/prebuild (VM-553): per joined arch present, or no builder while nobody is connected', async () => {
+    await configure();
+    db.repos.nodes.create({ name: 'deck', arch: 'x86_64', vibem_version: VERSION });
+    db.repos.nodes.create({ name: 'board', arch: 'riscv64', vibem_version: VERSION });
+    tags.set(`${TAG}-riscv64`, { digest: `sha256:${'b'.repeat(64)}`, size_bytes: 1 });
+    const res = await api('POST', '/registry/node-images/prebuild');
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({
+      automatic: true,
+      skipped: null,
+      items: [
+        {
+          target: 'node',
+          arch: 'amd64',
+          image: `vibemachine:${TAG}-amd64`,
+          state: 'no_builder',
+          job_id: null,
+          node_name: null,
+          reason: 'no connected amd64 node can build the node image',
+        },
+        {
+          target: 'node',
+          arch: 'riscv64',
+          image: `vibemachine:${TAG}-riscv64`,
+          state: 'present',
+          job_id: null,
+          node_name: null,
+          reason: null,
+        },
+      ],
+    });
+    expect(db.repos.jobs!.list({ kind: NODE_IMAGE_BUILD_JOB })).toEqual([]);
+    const off = await api('PATCH', '/config', { registry: { prebuild_node_images: false } });
+    expect(off.statusCode, off.body).toBe(200);
+    expect((await api('POST', '/registry/node-images/prebuild')).json()).toMatchObject({ automatic: false });
+  });
 });

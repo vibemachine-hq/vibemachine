@@ -52,6 +52,7 @@ import { NODE_UPDATE_JOB, NodeUpdates } from './nodes/node-update.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
+import { NodeImagePrebuild, PREBUILD_FIRST_DELAY_MS, PREBUILD_INTERVAL_MS } from './registry/node-image-prebuild.js';
 import { NodeAutoUpdater } from './nodes/auto-updater.js';
 import { RegistryTokens } from './registry/builtin/auth.js';
 import { inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
@@ -3061,6 +3062,70 @@ export async function buildApp({
             if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
             return imageBuilds.enqueue(jobs, params.id, body, actorOf(principal));
           });
+          // Prebuild of the master's images for every joined arch after a deploy (task VM-553).
+          const prebuildOn = () => {
+            const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
+            return resolveConfig({ global }).config.registry.prebuild_node_images;
+          };
+          const prebuild = jobs
+            ? new NodeImagePrebuild({
+                nodes: () => db.repos.nodes.list(),
+                inProcess: (id) => nodeService.inProcess(id),
+                builders: (arch, target) =>
+                  nodeService
+                    .connectedNodes()
+                    .filter(
+                      (n) =>
+                        normalArch(n.arch) === arch &&
+                        (nodeService.protocolOf(n.id) ?? 0) >=
+                          (target === 'run' ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL) &&
+                        (env.nodeSecretsInsecure === true || nodeService.channelSecure(n.id)),
+                    ),
+                exists: async (repo, tag) => {
+                  const l = await nodeImages.exists(repo, tag);
+                  return l.error ? { found: null, error: l.error } : { found: l.info !== null };
+                },
+                jobs: db.repos.jobs ?? { list: () => [] },
+                enqueue: (nodeId, body, actor, opts) => imageBuilds.enqueue(jobs, nodeId, body, actor, opts),
+                build: () => masterBuildInfo,
+                runTag: () => (env.runImage ? runImageTag(env.runImage) : null),
+                now,
+              })
+            : null;
+          registerRoute(api, routes.prebuildNodeImages, { repos: db.repos }, async ({ principal }) => {
+            if (!prebuild) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
+            const pass = await prebuild.pass(actorOf(principal));
+            return { automatic: prebuildOn(), ...pass };
+          });
+          if (prebuild) {
+            const prebuildTick = async () => {
+              if (!prebuildOn()) return;
+              try {
+                const pass = await prebuild.pass();
+                const queued = pass.items.filter((i) => i.state === 'queued');
+                if (queued.length) {
+                  app.log.info(
+                    { images: queued.map((i) => `${i.image} on ${i.node_name}`) },
+                    'node image prebuild queued',
+                  );
+                }
+              } catch (err) {
+                app.log.warn({ err }, 'node image prebuild failed');
+              }
+            };
+            let prebuildFirst: NodeJS.Timeout | undefined;
+            let prebuildTimer: NodeJS.Timeout | undefined;
+            app.addHook('onReady', async () => {
+              prebuildFirst = setTimeout(() => void prebuildTick(), PREBUILD_FIRST_DELAY_MS);
+              prebuildFirst.unref();
+              prebuildTimer = setInterval(() => void prebuildTick(), PREBUILD_INTERVAL_MS);
+              prebuildTimer.unref();
+            });
+            app.addHook('onClose', async () => {
+              clearTimeout(prebuildFirst);
+              clearInterval(prebuildTimer);
+            });
+          }
         }
       }
       if (db && nodeService) {

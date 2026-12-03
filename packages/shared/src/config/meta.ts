@@ -1060,6 +1060,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       nullLabel: 'anonymous pull',
     },
+    'registry.prebuild_node_images': {
+      label: 'Prebuild node images',
+      description:
+        "After a deploy, build the master's node image (and run image) for every architecture of a joined node that " +
+        'the registry lacks, on a connected node of that architecture, while the nodes still run the previous ' +
+        'version. A later node update then finds its images instead of building them. Off = they are built when a ' +
+        'node updates.',
+      control: sw,
+      effect: 'immediate',
+    },
     'resources.limits.cpus': {
       label: 'CPU limit per run',
       description:

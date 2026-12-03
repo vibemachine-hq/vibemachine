@@ -273,6 +273,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   testRegistry: { operationId: 'testRegistry', method: 'POST', path: '/registry/test', body: true },
   createNodeImageBootstrap: { operationId: 'createNodeImageBootstrap', method: 'POST', path: '/registry/node-image-bootstrap', body: true },
   getNodeImages: { operationId: 'getNodeImages', method: 'GET', path: '/registry/node-images', body: false },
+  prebuildNodeImages: { operationId: 'prebuildNodeImages', method: 'POST', path: '/registry/node-images/prebuild', body: false },
   getRegistryUsage: { operationId: 'getRegistryUsage', method: 'GET', path: '/registry/usage', body: false },
   cleanupRegistry: { operationId: 'cleanupRegistry', method: 'POST', path: '/registry/cleanup', body: true },
   nodeDiskGc: { operationId: 'nodeDiskGc', method: 'POST', path: '/nodes/:id/gc', body: true },
