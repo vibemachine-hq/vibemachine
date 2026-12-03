@@ -1,0 +1,411 @@
+{
+ "ops": [
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-f6",
+   "task": {
+    "title": "Phone: run disclosures and filters have hit areas under 44 px ('Why it failed', 'Output (n lines)', 'Open the run log', 'All modes')",
+    "description": "**Screen:** long-runs, run-*-log, run-*-artifacts (phone) — `/projects/kvartyrna-bukhhalteriia/runs`\n\n**Viewport / theme:** light-p, dark-p\n\n**What is wrong:** Measured at 390 px on :3101 with elementFromPoint 21.5 px above/below the centre (so the VM-367 ::after extension counts): runs list SUMMARY 'Why it failed' 358x29, link 'Open the run log' 358x17 (inside the details), 'All modes' select 93x40; Run › Log SUMMARY 'Output (33 lines)' 332x17. (The back link, Download and the artifact zoom buttons are fine: their ::after reaches 44 px.)\n\n**Expected:** DESIGN.md §6 'Touch targets ≥ 44 px on phone', §2 control height 44–48 on phone. VM-367's global hit-area rule covers a/button/[role=button] only: <summary> and <select> need their own max-md:min-h-11.\n\n**Likely cause:** packages/web/src/pages/runs/RunsPage.tsx:374 (summary py-1.5), RunLog.tsx:194 (Output summary, no padding), the mode <select> in RunsPage.tsx (h-10 on phones); packages/web/src/styles.css:105-108 (hit-area rule skips summary/select)\n\n**Note:** VM-367 fixed links and buttons; <summary> and <select> are not covered by its hit-area rule.\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB5MDAASYM0D048EMH73S of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 2,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "runs",
+     "a11y"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-h7",
+   "task": {
+    "title": "Settings › Notifications 'Links in messages' offers a one-click 'Use http://127.0.0.1:<port>' — a loopback address a phone never reaches",
+    "description": "**Screen:** settings-notifications — `/settings/notifications`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide, empty-light-d, empty-dark-d, empty-light-p, empty-dark-p\n\n**What is wrong:** Opened over loopback, the Links card shows the button 'Use http://127.0.0.1:3101' (window.location.origin) right above the hint '…ntfy answer buttons call it, so your phone must reach it'. One click stages notifications.ui_url = http://127.0.0.1:3101, so every Telegram/ntfy 'Open' link and ntfy answer button points at the phone itself. No warning, unlike the Add node join command which warns about loopback (VM-408).\n\n**Expected:** Offer the current origin only when it is not loopback/localhost (or show it with a warning: 'this address only works on this machine'), consistent with VM-408's loopback handling; DESIGN §6 no misleading controls.\n\n**Likely cause:** packages/web/src/pages/settings/NotificationsSettings.tsx:448,463-467 (here = window.location.origin offered unconditionally)\n\n**Note:** Same class as VM-408 (join command used the loopback origin).\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB5RP0JC238AV0T9VFQ1J of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 2,
+    "milestone_id": "01M8KQ9TK7BNXQAK50PF29BX4V",
+    "labels": [
+     "ui",
+     "settings",
+     "notifications"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-h14",
+   "task": {
+    "title": "Settings › MCP table contradicts what projects get: 'Default modes' says 'no modes' for servers that are on, and vibem shows 'unchecked · – · –' although its cost is known",
+    "description": "**Screen:** settings-mcp / shop-settings-mcp — `/settings?section=mcp`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide, empty-light-d\n\n**What is wrong:** The global MCP table's Default modes column shows chrome-devtools/deepwiki/fetch/vibem 'no modes', context7 'dev', gitea 'dev test', playwright 'test'. Every project's MCP matrix (shop and the fresh shop on the empty master) shows the effective defaults: context7 on in dev+research, playwright in test+design, vibem in controller+chat. GET /api/v1/projects/<shop>/mcp?mode=research → servers ['context7'], ?mode=design → ['playwright'], ?mode=controller/chat → ['vibem']. The column reads the catalog field default_modes, which nothing in the master applies (grep: only packages/master/src/mcp/catalog.ts defines it). The real defaults live in the config defaults mcp.<mode>. The drawer says 'Suggested for new projects', but a new project gets the config defaults.\n\n**Expected:** The column shows the modes a server is actually on by default (global mcp.<mode> lists, incl. research/design/controller/chat). Or drop default_modes if it is unused. Otherwise the owner switching vibem off 'nowhere' is misled. DESIGN §5 Settings · MCP / McpRow 'modes'.\n\n**Likely cause:** packages/web/src/pages/mcp/McpSettings.tsx:188-191 (s.default_modes) vs packages/shared/src/config/schema.ts:1138-1147 (mcp defaults); default_modes unused in packages/master/src (only catalog.ts)\n\n---\n\n**Screen:** settings-mcp (vibem row) vs project MCP matrix — `/settings/mcp ; /projects/tcl-tv-cleanup/settings?section=mcp`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide\n\n**What is wrong:** Global MCP table row 'vibem built-in stdio … unchecked  –  –  no modes'. The project MCP matrix (shop and TCL TV cleanup) footer reads controller '~16k', chat '~14k' (red) with no 'unchecked' — the only server on in those modes is vibem; GET /projects/<id>/mcp?mode=controller returns schema_tokens 15934, mode=chat 14138, unchecked []. The master computes vibem's cost itself (master/src/mcp/service.ts:456, task 350), but the global table only reads node checks, so the most expensive server of the list looks unknown/free and 'Check all' can never fill it.\n\n**Expected:** The vibem row shows its known cost (per mode, e.g. '~14–16k') coloured by cost and no 'unchecked' (DESIGN.md §4 McpRow: est. tokens coloured by cost); numbers consistent between Settings › MCP and the project matrix.\n\n**Likely cause:** packages/web/src/pages/mcp/McpSettings.tsx:139-178 (status/tools/tokens only from node checks) vs packages/master/src/mcp/service.ts:456\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB5WH58VXFG47TQYK5SKP, 01M8XZB60AYVSZVPA01W3SJPWQ, 01M8XZB647KNX7WP1GZKFK91HB of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 2,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "settings",
+     "mcp"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i2",
+   "task": {
+    "title": "Unreachable node: 'Update anyway' stays enabled and ends in 409 not_connected; 'Update packages…' is disabled without a reason",
+    "description": "**Screen:** node-pi5-master-system / node-pi5-master-overview — `/nodes/<id>/system`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide\n\n**What is wrong:** System › Node update reads 'Not connected · No update of this node yet.' above an enabled 'Update anyway' button; the master refuses it (409 not_connected: 'pi5-master is not connected: an update reaches a node that is connected …'). On the same page Overview › Packages shows a disabled 'Update packages…' with no title or note why, and System › Node image disables its two Build buttons with 'The node is offline: it builds the image itself, so it has to be connected.' Three actions, three behaviours. 'anyway' also suggests overriding an 'up to date' warning, not a missing connection.\n\n**Expected:** DESIGN.md §6 (errors inline, offer only the next action that can work): actions that need a connected node are disabled with the reason (like Node image), the update button says why it is unavailable instead of inviting a refused request.\n\n**Likely cause:** packages/web/src/pages/NodeUpdateCard.tsx:225-229 (button enabled whenever !in_process, label 'Update anyway' when !available); packages/web/src/pages/NodePackagesCard.tsx:204 (disabled={running || n.status !== 'ready'} without title/note); master refusal packages/master/src/nodes/node-update.ts:284-288\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB691A42QE3YVPJ8J0TQH, 01M8XZB6CRGF7TC3D39ND450B9 of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 2,
+    "milestone_id": "01M8KQ9TEF61FPD1DB4K783WZX",
+    "labels": [
+     "ui",
+     "nodes"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i5",
+   "task": {
+    "title": "Phone node Settings: the Taints description runs under the 'DEFAULT' badge; tag rows squeeze descriptions into half the width",
+    "description": "**Screen:** node-pi5-master-settings — `/nodes/<id>/settings`\n\n**Viewport / theme:** light-p, dark-p\n\n**What is wrong:** 390 px: in Placement › Taints the unbreakable token 'key=value:NoSchedule|PreferNoSchedule|NoExecute:' overflows the left grid column and is drawn under the effective column's 'none / DEFAULT' badge. Labels, Taints and Work windows descriptions wrap in a ~190 px column (5–6 lines) next to an almost empty right half.\n\n**Expected:** DESIGN.md §6 'Phone width 390 px: no horizontal page scroll' / no overlapping text; on phones the effective value goes under the label (as for other rows) or the description breaks (overflow-wrap:anywhere).\n\n**Likely cause:** packages/web/src/pages/NodeSettingsCard.tsx:629 (tag rows: max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]) and :499 (description <p> without break-words)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB6GG4Y8DJBD1AZXNNRBB of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 2,
+    "milestone_id": "01M8KQ9TEF61FPD1DB4K783WZX",
+    "labels": [
+     "ui",
+     "nodes"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i26",
+   "task": {
+    "title": "Workbench offers 'Open browser' / 'Open terminal' while the only ready node reports 'Docker unavailable' (container sessions cannot start)",
+    "description": "**Screen:** shop-workbench-browser / shop-workbench-terminal (live master) — `/projects/shop/workbench/browser`\n\n**Viewport / theme:** live-light-d, live-dark-d, live-light-p, live-dark-p\n\n**What is wrong:** On :3103 the only ready node audit-live has problem docker_unavailable (severity error, 'The node cannot reach Docker, so container runs cannot start'). Workbench › Browser shows an enabled orange 'Open browser' with no notice; Terminal shows an enabled 'Open terminal' for 'Workspace · new branch'. Browser sessions are always containers (packages/node/src/browsers.ts header: 'one headless Chromium container per session'), so the action can only fail.\n\n**Expected:** When no ready node can run containers, disable the action with the reason and name the node ('audit-live: Docker unavailable — browser sessions run in a container'), like the 'No node is ready' notice. DESIGN.md §6: errors inline / say what will happen; consistent with the node page Problems.\n\n**Likely cause:** packages/web/src/pages/NoReadyNode.tsx:12-16 (useHasReadyNode only checks status === 'ready', ignores node problems); BrowserPane.tsx:102,109; TerminalPane.tsx:377\n\n**Note:** VM-401 covered the no-ready-node case only; VM-619 the Files pane.\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB6MCBZBN9ZJK2BWWJPY5, 01M8XZB6RVM9CJ3G1ZJB1EMX9B of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 2,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "workbench",
+     "nodes"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-f2",
+   "task": {
+    "title": "Run › Transcript of a failed or lost run without events always says 'The run failed before its agent wrote anything' — also after 41 min or 64k tokens",
+    "description": "**Screen:** run-test-failed-CEVMCR-transcript, run-dev-running-T7E9CG-transcript (run turned lost) — `/projects/sync-music/runs/01M8XW8X2986VD3FCJ3XCEVMCR`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440\n\n**What is wrong:** Test run 3xcevmcr (failed): header 'tokens in 64k · out 13k · cache 192k  cost $1.28', Log 'Session info agent started: claude CLI 2.1.332' and End 'failed: 1 test failed …', Artifacts junit 503 passed — Transcript tab: 'The run failed before its agent wrote anything — see the Log.' (API: started_at set, usage.output 12800, no transcript stored). Dev run bmt7e9cg turned 'lost' after 41 min (status pill 'lost') and its empty Transcript says the same 'The run failed …' — it was lost, not failed.\n\n**Expected:** Claim 'wrote nothing' only when usage.output is 0 and the session never started; name the real status (lost: 'The node stopped reporting this run …'); with usage but no transcript: 'No transcript was stored for this run — see the Log and Artifacts.' (DESIGN.md §6 empty states; data must not contradict the header).\n\n**Likely cause:** packages/web/src/pages/runs/RunPage.tsx:229-235 (text chosen from started_at only; isFailedLike(run.status) → one 'failed' wording for failed/lost/…)\n\n**Note:** Follow-up of VM-393 / VM-371 (status-aware empty texts): the failed branch ignores tokens and duration.\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB6XB7QFJ7QCD9VMPX37G, 01M8XZB716ZGXG732P86W7CWNM, 01M8XZB75147KYZ9NE7A3SXTER of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "runs"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-f1",
+   "task": {
+    "title": "Ended runs' side panel still says 'yet': 'No task verified yet …' on finished test runs, 'No branch yet.' on every ended run and on chat/controller sessions",
+    "description": "**Screen:** run-*-transcript right panel (Task / Branches cards) and run-*-details Tasks, ended runs — `/projects/sync-music/runs/01M8XW8X2986VD3FCJ3XCEVMCR`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440\n\n**What is wrong:** Failed test run 3xcevmcr (ended 2 h ago, task_ids []) and succeeded test run 6hppgm7a show 'No task verified yet (a test run checks the tasks in review).' in the Transcript side card and in Details › Tasks. The Branches card says 'No branch yet.' on every ended run without branches: succeeded dev runs sp9ydwkp / pvbfcfq1 / tmj6wzg9, the lost dev run bmt7e9cg (41 min, API branches {}). The runs can no longer verify anything or get a branch; the texts read as if they were still working.\n\n**Expected:** Text by run state (as VM-393/VM-371 did for the empty Log/Transcript/Artifacts texts): while active 'No task verified yet …' / 'No branch yet.'; once ended 'This test run verified or rejected no task.' / 'This run pushed no branch.' (DESIGN.md §5 Run right panel; §6 empty states say what will appear).\n\n**Likely cause:** packages/web/src/pages/runs/RunPage.tsx:519 (noTaskText takes only the mode, not the status), RunPage.tsx:551 ('No branch yet.' unconditional)\n\n---\n\n**Screen:** run-* side panel (chat, controller, design, research runs) — `/projects/<slug>/runs/<id>`\n\n**Viewport / theme:** light-d, dark-d\n\n**What is wrong:** Branches card: 'No branch yet.' on the stopped chat k7k10ttf, the failed controller 413x1spf (ended 2 h ago), the stopped controller y3sc0b8q (ended 5 h ago), the succeeded design ccpr0xxb and research zdkrf04q runs. 'yet' promises a branch that can no longer come for an ended run.\n\n**Expected:** Wording by status like the other empty texts fixed in VM-371/VM-393 (e.g. ended: 'This run pushed no branch.'; live: 'No branch yet.'); DESIGN.md §6 empty states say what will appear.\n\n**Likely cause:** packages/web/src/pages/runs/RunPage.tsx:551 (fixed string, no status check)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB6XB7QFJ7QCD9VMPX37G, 01M8XZB78ZFHT022SH31FYFST7, 01M8XZB7D1JPF99XHBBN358YHE of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "runs"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-f12",
+   "task": {
+    "title": "Run › Artifacts: hint 'Compare with run puts the same-named screenshot …' shown although no Compare control is offered",
+    "description": "**Screen:** run-test-succeeded-PPGM7A-artifacts (Screenshots card) — `/projects/sync-music/runs/01M8XW8WS3NWE586Q56HPPGM7A?tab=artifacts`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p\n\n**What is wrong:** Test run 6hppgm7a (the project's oldest run with screenshots, so no earlier candidates): the Screenshots card shows only – auto + Fit 100% and the thumbnails, no 'Compare with run…' select, yet the footer says 'Pick a screenshot to view it; “Compare with run” puts the same-named screenshot of an earlier run beside it.' — the owner looks for a control that does not exist.\n\n**Expected:** Mention Compare only when the select is rendered (candidates.length > 0), else just 'Pick a screenshot to view it.' (DESIGN.md §5 Run · Artifacts 'Compare with run #…'; text must not point at missing controls).\n\n**Likely cause:** packages/web/src/pages/runs/RunArtifacts.tsx:416-418 (hint unconditional) vs :362 (select only when candidates.length > 0)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB7GW51SNZ5EDE9H4Q7M3, 01M8XZB7MRDNNZ1ZRGVXKCDW88 of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "runs"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-f15",
+   "task": {
+    "title": "Run page uses 'cache' for two numbers: header = cache read only, transcript stats = read + write",
+    "description": "**Screen:** run-* header vs Transcript stats line vs Details › Usage — `/projects/sync-music/runs/01M8XW8W7Y2GNEVED6TMJ6WZG9`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440\n\n**What is wrong:** Header meta: 'tokens in 90k · out 18k · cache 270k' (= usage.cache_read); transcript stats line under the filter chips: '… 30.9M cache …' with title 'input / output tokens (cache read + write)'; Details › Usage 'Cache read / write 270k / 0'. Every seeded run has cache_write 0 so the definitional gap is hidden here (the big difference in J6WZG9 is seed data), but on a real run with cache writes the header and the stats line disagree under the same label.\n\n**Expected:** One meaning per label on one page: either both 'cache read' (write separately) or both read + write, matching Details 'Cache read / write' (DESIGN.md §5 Run meta line 'tokens in/out/cache').\n\n**Likely cause:** packages/web/src/pages/runs/RunPage.tsx:348 (cache_read only) vs packages/web/src/transcript/Transcript.tsx:200 (stats.cache = read + write)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB7RNCYZQFXS4W3XBCX9Z of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "runs"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-h1",
+   "task": {
+    "title": "Settings › Registry 'Test' is enabled with no connected node and no usable registry address",
+    "description": "**Screen:** settings-registry / shop-settings-registry — `/settings/registry ; /projects/shop/settings?section=registry`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide, empty-light-d, empty-dark-d, empty-light-p, empty-dark-p\n\n**What is wrong:** Seeded master: the only node pi5-master is 'unreachable' (GET /api/v1/nodes), the Address row says in red 'the address of the built-in registry is unknown', yet 'Test through [any connected node] — logs in, pushes and pulls a 1-byte test image' is an enabled button. The select holds just 'any connected node' (no node to pick). The empty master (no node at all) shows the same enabled Test. The click can only end in a refusal. Same on Project › Settings › Registry (shop), and on the empty master where no node has joined at all.\n\n**Expected:** Disabled with the reason ('No connected node to test through' / 'Set registry.url first'), like other blocked actions — DESIGN.md §6 (disabled controls say why, no dead controls).\n\n**Likely cause:** packages/web/src/pages/settings/RegistrySettings.tsx:265 (disabled only while pending or dirty; `online` list computed at :260 but not used for the button)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB7WGBD8X281PPP8RRHZP, 01M8XZB807Z762452NHDT1CYZE, 01M8XZB84146HX48WV9VA30MNX of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TK7BNXQAK50PF29BX4V",
+    "labels": [
+     "ui",
+     "settings",
+     "registry"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-h8",
+   "task": {
+    "title": "Settings › Notifications says 'Quiet hours and the morning digest are under General' while the digest is edited right below; channels and digest are editable in two sections",
+    "description": "**Screen:** settings-notifications / settings-general — `/settings/notifications`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide\n\n**What is wrong:** Routing card footer: 'Each notification opens what it is about. Quiet hours and the morning digest are under General.' The same page's 'Other notification keys' card lists 'Morning digest  notifications.digest  [on] 08:30'. General › Notifications (Basic) also edits notifications.channels as raw chips 'webpush | telegram | ntfy' and notifications.digest again, while the Notifications page edits the channels as 'Send notifications to Telegram/ntfy' checkboxes and 'Enable on this device'. One key, two sections, two looks — the class of bug VM-360 fixed inside the Notifications page.\n\n**Expected:** Each key edited in one place with one look (VM-360 acceptance: 'one label and one look per setting'); the footer must match what is on the page (drop 'and the morning digest', or move the digest out of Other notification keys and link to General). DESIGN Fourth batch: section keys are not repeated in General, the group description links the section.\n\n**Likely cause:** packages/web/src/pages/settings/NotificationsSettings.tsx:290 (footer text); NOTIFICATION_CARD_KEYS/exclude in GlobalSettings.tsx keeps notifications.digest in Other keys; packages/shared/src/config/meta.ts:1414-1421,1454-1463 (channels and digest basic:true → also in General Basic)\n\n**Note:** Related to VM-360 (done: one place per key inside Notifications); this is Notifications vs General.\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB87SDD9FR4RK2YMDQNBP, 01M8XZB8CP1MYGG2D7TNYETJZ2 of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TK7BNXQAK50PF29BX4V",
+    "labels": [
+     "ui",
+     "settings",
+     "notifications"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-h12",
+   "task": {
+    "title": "Diagnostics on a master with no node and no account reports '0 failing · 1 warning · 10 ok': nothing says nothing can run",
+    "description": "**Screen:** settings-diagnostics (empty master) — `/settings/diagnostics`\n\n**Viewport / theme:** empty-light-d, empty-dark-d, empty-light-p, empty-dark-p\n\n**What is wrong:** Empty master (no node joined, no account): header pill 'warnings', '0 failing · 1 warning · 10 ok', the only warning is Backups. There is no Nodes section and no Accounts row at all, so the self-test looks healthy although no run can ever start.\n\n**Expected:** A warn/fail row such as 'Nodes: no node has joined — Add node' and 'Accounts: no provider account' with the fix hint (DESIGN §6 empty states say what is missing and offer the next action).\n\n**Likely cause:** packages/master/src/doctor/checks.ts:286-292 (node checks loop over nodes(); zero nodes → no result) and :358-363 (accounts: zero accounts → no result)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB8GJ1ZCE7PM6QCPS03MD of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TK7BNXQAK50PF29BX4V",
+    "labels": [
+     "ui",
+     "diagnostics"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-h17",
+   "task": {
+    "title": "Workshops: 'Scheduler is off … Run now · Turn on' banner and product-only scheduler keys in Settings › General although the scheduler never runs workshops",
+    "description": "**Screen:** workshop settings (tcl-tv-cleanup, every section) — and every workshop tab — `/projects/tcl-tv-cleanup/settings`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p\n\n**What is wrong:** TCL TV cleanup (kind workshop, dormant): yellow banner 'Scheduler is off — runs start only manually (Run now).' with 'Turn on' above the header, whose only action is 'Promote to product…' (no Run now, no Pause). The scheduler skips workshops whatever cluster.scheduler says (master/src/scheduler/service.ts:254,376), so turning it on changes nothing for this page and 'Run now' points at a button that does not exist. Phone: the banner takes two lines plus a 44 px button on every workshop tab.\n\n**Expected:** No scheduler banner on workshop pages (or a workshop-specific line). DESIGN.md §5 'Workshop page': header with workshop + dormant pills, Promote to product — no scheduler; SPEC §17.34: 'the scheduler skips workshops'. Same idea as the filed VM-394 item for the workshop Runs empty state.\n\n**Likely cause:** packages/web/src/shell/Shell.tsx:152 (SchedulerBanner on every /projects/* path) + packages/web/src/ui/scheduler.tsx:38-58\n\n---\n\n**Screen:** workshop settings › General (Basic) / Danger zone — `/projects/tcl-tv-cleanup/settings`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p\n\n**What is wrong:** TCL TV cleanup › Settings › General › Basic shows 'Testing and merging cadence' with the Balanced/Thorough/Cheap preset ('test when 10 tasks wait or every 4 h'), 'Test when this many tasks wait in review 10', 'Stop dev runs at a full review queue' and, under Resources, 'Start runs automatically on|off · inherited from platform →'. None of them has any effect on a workshop: the scheduler skips kind=workshop (master/src/scheduler/service.ts:254,376), it has no backlog loop. The Danger zone's Archive card says 'The scheduler stops starting runs; tasks, memory and history stay readable.' — the scheduler never started runs here. Nothing on the page says these keys do not apply; workshop keys (workshop.sleep_after_days) are not in Basic.\n\n**Expected:** Workshop settings hide (or mark 'not used by workshops') the scheduler/cadence keys and use workshop copy on Archive (SPEC §17.34: workshops are not scheduled; DESIGN.md §6 'say what is there'). Optionally surface the workshop sleep keys instead.\n\n**Likely cause:** packages/web/src/pages/settings/SettingsGroups.tsx / ProjectSettings.tsx (no project.kind filter); packages/web/src/pages/settings/ProjectSettings.tsx archive copy\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB8NA7P9A1BMRRZJ19GB5, 01M8XZB8SGN7DF0AKCESAARTM6, 01M8XZB8YD1AYDH5MJAHFR7ZMX of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9K1XMPT1W2Q1YCQ4VKGV",
+    "labels": [
+     "ui",
+     "workshop",
+     "settings"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i1",
+   "task": {
+    "title": "Unreachable node: only the Live meters and CPU/RAM stacks are greyed; stat tiles, VRAM bar, pending updates, device pills and System values look live",
+    "description": "**Screen:** node-pi5-master-overview / -resources / -devices / -system — `/nodes/<id>/overview`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide\n\n**What is wrong:** Under the red banner 'Values below are the last known ones' the Live card and the Resources CPU/Memory/Disk stacks are greyed (opacity-45 grayscale), but the Overview tiles keep their tone colours and borders (Runs '3 / 1' yellow with 'full: the next run goes elsewhere', Updates '3' yellow), Pending updates (bash/docker-ce/tzdata, yellow 'The host asks for a reboot.'), the GPU VRAM bar on Resources is bright teal ('64 % · 6.0 GB / 16.0 GB VRAM'), Devices pills are green 'exposed', and the System card values are full contrast. 'full: the next run goes elsewhere' is also the wrong reason: the next run goes elsewhere because the node is unreachable.\n\n**Expected:** DESIGN.md §5 Node detail: StateBanner 'unreachable (red, last-known values greyed)' — every heartbeat-derived value on every tab greyed the same way (and the Runs tile not claiming 'full' as the reason).\n\n**Likely cause:** packages/web/src/pages/NodesPage.tsx:885-915 (StatTiles: no stale handling), :1564-1571 (GpusCard VRAM bar always var(--teal)), PendingUpdatesCard ~:918; greying only in StaleMeters (:1662) and the resource stack (:1388)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB92DHDHCDV3C924ZGWCA, 01M8XZB969FNR6PX5AKFJKXVJB of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TEF61FPD1DB4K783WZX",
+    "labels": [
+     "ui",
+     "nodes"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i3",
+   "task": {
+    "title": "Node › Resources › GPUs: '64 % · 6.0 GB / 16.0 GB VRAM' under a VRAM bar filled to 37 % (64 % is compute load, label lost)",
+    "description": "**Screen:** node-pi5-master-resources — `/nodes/<id>/resources`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide\n\n**What is wrong:** GpuRow shows a teal VRAM bar at 37.5 % (6144/16380 MB) with the caption '64 % · 6.0 GB / 16.0 GB VRAM'; the heartbeat says utilization_pct 64. Read under the VRAM bar, '64 %' looks like the VRAM share and contradicts the bar. The Devices tab shows the same data as 'in use 64 % · 6.0 GB / 16.0 GB VRAM'.\n\n**Expected:** DESIGN.md §4 GpuRow 'VRAM stack': the caption under the VRAM bar states VRAM (e.g. '6.0 / 16.0 GB VRAM') and labels compute load separately ('GPU 64 %').\n\n**Likely cause:** packages/web/src/pages/NodesPage.tsx:1574 (gpuUsageText(use)?.replace(/^in use /, '')) with gpuUsageText :1827-1838\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB9A4TS7Q92M0NYPBHHMA, 01M8XZB9DWF619293M3P4PYECD of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TEF61FPD1DB4K783WZX",
+    "labels": [
+     "ui",
+     "nodes"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i6",
+   "task": {
+    "title": "Node Settings › Cordon / drain shows the connection state 'unreachable' with source 'NODE' (= set here) although nobody set it",
+    "description": "**Screen:** node-pi5-master-settings — `/nodes/<id>/settings`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide\n\n**What is wrong:** Placement › Cordon / drain (status): effective 'unreachable' with the blue NODE badge; the page legend says 'node = set here'. The owner only cordons/drains; 'unreachable' is measured, not a setting.\n\n**Expected:** Source 'node' only for owner-set states (cordoned/draining); a connection state shows as detected (or the effective stays 'ready' with the state banner explaining reachability). DESIGN.md §5 Node detail: 'effective + source (default/detected/node)'.\n\n**Likely cause:** packages/web/src/pages/NodeSettingsCard.tsx:102 (isSettingSet: status !== 'ready' → 'node' for unreachable/offline too)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB9HMM1B5Y7SRCG1XT0XZ of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TEF61FPD1DB4K783WZX",
+    "labels": [
+     "ui",
+     "nodes"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i9",
+   "task": {
+    "title": "Node › Runs lists only active runs: once an unreachable node's runs are lost the tab says 'No run on this node right now' with no recent/lost runs",
+    "description": "**Screen:** node-pi5-master-runs — `/nodes/<id>/runs`\n\n**Viewport / theme:** light-w1440, dark-wide, light-d, dark-d, light-p, dark-p\n\n**What is wrong:** Later shots (1440/1920, ~17–21 min after the heartbeat): the banner says 'runs that were on it are marked lost', but the Runs tab shows only 'Active runs — No run on this node right now.'; the four runs it held (Sync Music, Global controller, Квартирна…, Shop) are not shown or linked anywhere on the node page. Earlier shots show the same card as the Overview's 'Active runs' (identical content), so the tab adds nothing.\n\n**Expected:** The node's Runs tab lists recent runs incl. lost ones (status pill, project, mode, time) or links to the runs list filtered by node; DESIGN.md §6 empty states say what will appear and offer the next action.\n\n**Likely cause:** packages/web/src/pages/NodesPage.tsx:1600-1607 (RunsCard reads only node.runs_resources.runs; the Runs tab reuses it)\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB9NBAVKZAZGC9499MQCR of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TEF61FPD1DB4K783WZX",
+    "labels": [
+     "ui",
+     "nodes"
+    ]
+   }
+  },
+  {
+   "op": "create",
+   "project_id": "01M8KQ8ZPWCH0EG319J23WADPP",
+   "ref": "vm597-i28",
+   "task": {
+    "title": "EnvironmentCard says 'Runs on: any node, no Docker' next to a 'docker compose …' deploy command and a Docker health check, without a warning",
+    "description": "**Screen:** shop-automations (Environments) — `/projects/shop/automations`\n\n**Viewport / theme:** light-d, dark-d, light-p, dark-p, light-w1440, dark-wide\n\n**What is wrong:** dev: Command 'docker compose -p shop-dev up -d --build', Health 'node $ docker compose -p shop-dev ps --status running', Runs on 'any node, no Docker'. The dialog hint explains that without a deploy target the deploy gets no Docker access, so this environment cannot work as configured, yet the card shows it as 'healthy' with no hint. The empty state even suggests 'for example docker compose up -d --build' for an environment that will default to no Docker.\n\n**Expected:** Flag the mismatch inline on the card/dialog (e.g. yellow note 'the command uses docker but the environment has no deploy target — it runs without Docker access; pick a target') and make the empty-state example consistent. DESIGN.md §6 (errors inline), §4 EnvironmentCard (target).\n\n**Likely cause:** packages/web/src/pages/environments/EnvironmentsSection.tsx:369-379 (Runs on row), :935-944 (dialog hint), AutomationsPanel/EnvironmentsSection empty-state text\n\n**Acceptance:** the expected behaviour above holds; e2e at 1280 and 390 px (light and dark).\n\nFound by UI audit round 2, VM-597 (report docs/research/UI-AUDIT-2026-12-03.md; gap round; throwaway masters from this tree, seeded with scripts/seed-ui.mjs; live node = node agent in the VM-266 replay mode). Screenshots: artifacts 01M8XZB9SJK3HCYGE7AQQX6HYH of run 01M8XW4M142C7AQ0M2EZCDC41J (also listed under `vibem artifact ls --task VM-597`); once filed: `vibem artifact ls --task <KEY>`.",
+    "acceptance": [
+     "The expected behaviour in the description holds (unit test)",
+     "e2e at 1280 and 390 px (light and dark)"
+    ],
+    "type": "bug",
+    "status": "backlog",
+    "priority": 3,
+    "milestone_id": "01M8KQ9TK7BNXQAK50PF29BX4V",
+    "labels": [
+     "ui",
+     "environments",
+     "deploy"
+    ]
+   }
+  }
+ ]
+}
