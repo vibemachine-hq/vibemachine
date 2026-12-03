@@ -175,12 +175,24 @@ export function untilText(iso: string, now = Date.now()): string {
   });
 }
 
-/** The check family of a health item: `guard:01M…` → `guard` (task VM-447, "all N like this"). */
+/** Self-test checks with one reading per object (`environment.<id>`, `account.<id>`, `tls.<name>`; doctor/checks.ts). */
+const PER_OBJECT_CHECKS = new Set(['environment', 'account', 'tls']);
+
+/**
+ * The check family of a health item (task VM-447, "all N like this"): `guard:01M…` → `guard`. Self-test items
+ * (`doctor:<check>[@<node>]`) are one family per check (VM-604): `doctor:node.connection@N1` → `doctor:node.connection`,
+ * `doctor:environment.<id>` → `doctor:environment` — a node going offline never shares a family with an environment.
+ */
 export function checkPrefix(item: Pick<InboxItem, 'dedup_key'>): string | null {
   const key = item.dedup_key;
   if (!key) return null;
   const at = key.indexOf(':');
-  return at > 0 ? key.slice(0, at) : key;
+  if (at <= 0) return key;
+  const family = key.slice(0, at);
+  if (family !== 'doctor') return family;
+  const check = key.slice(at + 1).split('@')[0]!;
+  const head = check.split('.')[0]!;
+  return `doctor:${PER_OBJECT_CHECKS.has(head) ? head : check}`;
 }
 
 /** Open health items of the same check family as `item`, itself included (task VM-447). */
