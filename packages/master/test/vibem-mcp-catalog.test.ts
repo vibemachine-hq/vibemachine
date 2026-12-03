@@ -61,8 +61,8 @@ describe('vibem-mcp in sessions (task 350)', () => {
     // ≈ 14.1k), the three pause point tools (VM-175, ≈ 400) and a task's GPU requirement (`requirements.gpu` in the
     // task tools, VM-271, ≈ 150), status/reason/source/attempts in update_task and bulk_tasks (VM-344, ≈ 175) and the
     // artifact removal tools list_task_attachments + delete_artifact (VM-344, ≈ 540), for_task_id and allow_tasks in
-    // the task tools (VM-225, ≈ 110).
-    expect(lean).toBeLessThan(15_850);
+    // the task tools (VM-225, ≈ 110) and delete_prompt (VM-151: a project prompt override goes back to global, ≈ 90).
+    expect(lean).toBeLessThan(16_000);
     expect(mcp.forProject(project, 'chat').servers.map((s) => s.name)).toEqual(['vibem']);
     expect(mcp.forProject(project, 'dev').servers.map((s) => s.name)).not.toContain('vibem');
     // A run token sees fewer tools than a controller for the same allowlist ([] = all).
