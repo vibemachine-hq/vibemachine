@@ -2803,7 +2803,7 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
   await check(page, w, info, 'dashboard-run-kpi');
 });
 
-test("nodes: a run's test machine node carries a test machine pill in the list and the detail (VM-535)", async ({
+test("nodes: a run's test machine node is hidden by default, shown on request with a test machine pill in the list and the detail (VM-535, VM-667)", async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -2827,6 +2827,13 @@ test("nodes: a run's test machine node carries a test machine pill in the list a
   });
   await page.goto(`${base()}/nodes`);
   await settle(page);
+  // Hidden by default (VM-667): the list offers to show them.
+  const toggle = page.getByRole('button', { name: /^Show test machines \(\d+\)$/ }).filter({ visible: true });
+  await expect(toggle).toBeVisible();
+  await expect(page.getByText('test machine', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  await check(page, w, info, 'nodes-test-machine-hidden');
+  await toggle.click();
+  await expect(page).toHaveURL(/[?&]test=1/);
   const pill = page.getByText('test machine', { exact: true }).filter({ visible: true }).first();
   await expect(pill).toBeVisible();
   await expect(pill).toHaveAttribute('title', /^Test machine abcd1234-1 of run .*takes no runs/);

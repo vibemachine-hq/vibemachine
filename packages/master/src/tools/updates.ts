@@ -17,6 +17,7 @@
  */
 import { compareVersions, TOOL_CATALOG, type ToolRegistry } from '@vibem/node';
 import {
+  isTestNode,
   resolveConfig,
   type ConfigOverrides,
   type Job,
@@ -361,6 +362,8 @@ export class ToolUpdateScheduler {
     const queued: Job[] = [];
     for (const node of this.opts.nodes.connectedNodes()) {
       if ((this.opts.nodes.protocolOf(node.id) ?? 0) < TOOLS_PROTOCOL) continue;
+      // A run's test machine joined as a node (VM-667): no update checks, no items.
+      if (isTestNode(node)) continue;
       const last = jobs
         .filter((j) => j.node_id === node.id)
         .map((j) => Date.parse(j.created_at))

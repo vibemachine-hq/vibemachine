@@ -8,6 +8,7 @@
  * Failures open one `node` inbox item per node and package.
  */
 import {
+  isTestNode,
   NIX_ATTR,
   NIXPKGS_REVISION,
   resolveConfig,
@@ -215,7 +216,7 @@ function failed(deps: PackageJobDeps, node: Node, p: NodeProfile, attr: string, 
 export interface PackageTriggerOptions {
   jobs: Pick<JobService, 'enqueue'>;
   nodes: Pick<NodeService, 'connectedNodes' | 'protocolOf'>;
-  repos: Pick<Repositories, 'config' | 'projects'>;
+  repos: Pick<Repositories, 'config' | 'projects'> & Partial<Pick<Repositories, 'nodes'>>;
 }
 
 /** Queues `package_sync` jobs on node connect and on changes of `packages.*` (any layer). */
@@ -225,6 +226,8 @@ export class PackageSyncTrigger {
   /** A node said hello: sync when anything is wanted (a node with nothing to do is not bothered). */
   onConnected(nodeId: string, force = false): void {
     if ((this.opts.nodes.protocolOf(nodeId) ?? 0) < PACKAGES_PROTOCOL) return;
+    // A run's test machine joined as a node (VM-667) is a fixture: no package sync.
+    if (this.opts.repos.nodes && isTestNode(this.opts.repos.nodes.get(nodeId) ?? {})) return;
     if (!force) {
       try {
         if (!wantsAnything(desiredPackages(this.opts.repos))) return;

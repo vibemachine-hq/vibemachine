@@ -21,7 +21,7 @@ import {
 } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
+import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, plural } from '../ui/format.js';
@@ -311,14 +311,45 @@ function AddNodeButton() {
   );
 }
 
+/** Nodes the list shows (VM-667): test machines joined as nodes only on request (`?test=1`). */
+export function listedNodes(all: readonly Node[], showTest: boolean): { nodes: Node[]; hidden: number } {
+  const sorted = [...all].sort((a, b) => a.name.localeCompare(b.name));
+  const nodes = showTest ? sorted : sorted.filter((n) => !isTestNode(n));
+  return { nodes, hidden: sorted.length - nodes.length };
+}
+
 function NodeList() {
   const q = useNodeList();
   const config = useGlobalEffectiveConfig();
   const runs = useRunsOverview();
+  const [params, setParams] = useSearchParams();
+  const showTest = params.get('test') === '1';
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (q.isPending) return <Note>Loading…</Note>;
-  const nodes = [...q.data].sort((a, b) => a.name.localeCompare(b.name));
-  if (nodes.length === 0) {
+  const { nodes, hidden } = listedNodes(q.data, showTest);
+  const testCount = q.data.filter((n) => isTestNode(n)).length;
+  const toggleTest =
+    testCount > 0 ? (
+      <button
+        type="button"
+        className="text-[12px] text-ac hover:underline max-md:min-h-11"
+        aria-pressed={showTest}
+        onClick={() =>
+          setParams(
+            (p) => {
+              const next = new URLSearchParams(p);
+              if (showTest) next.delete('test');
+              else next.set('test', '1');
+              return next;
+            },
+            { replace: true },
+          )
+        }
+      >
+        {showTest ? 'Hide test machines' : `Show test machines (${hidden})`}
+      </button>
+    ) : null;
+  if (q.data.length === 0) {
     return (
       <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
         {/* Machines being added autonomously (task 512) show even before any node joined. */}
@@ -358,16 +389,26 @@ function NodeList() {
               {runLine.text}
             </span>
           ) : null}
-          <span>
-            {versions.length === 1 ? 'vibem ' : 'versions '}
-            <b className="font-mono text-tx">{versions.join(', ')}</b>
-          </span>
+          {versions.length > 0 ? (
+            <span>
+              {versions.length === 1 ? 'vibem ' : 'versions '}
+              <b className="font-mono text-tx">{versions.join(', ')}</b>
+            </span>
+          ) : null}
         </p>
         <UpdateAllPackagesButton disabled={ready === 0} />
         <AddNodeButton />
       </div>
       <Card className="max-md:hidden">
-        <CardHeader title="Nodes" right={<span className="font-mono">{nodes.length}</span>} />
+        <CardHeader
+          title="Nodes"
+          right={
+            <span className="flex items-center gap-3">
+              {toggleTest}
+              <span className="font-mono">{nodes.length}</span>
+            </span>
+          }
+        />
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[13px]">
             <thead className="text-[12px] text-tx3">
@@ -390,6 +431,7 @@ function NodeList() {
           </table>
         </div>
       </Card>
+      {toggleTest ? <div className="flex justify-end md:hidden">{toggleTest}</div> : null}
       <ul className="flex flex-col gap-3 md:hidden">
         {nodes.map((n) => (
           <NodeCard key={n.id} node={n} />

@@ -4,9 +4,24 @@
  * <duration>". One open item per `dedup_key` (the episode), kept in the database so restarts neither duplicate nor
  * forget it. Sessions may raise or enrich items through the same helper (same key → no duplicate).
  */
-import { HEALTH_ACK_OPTION, HEALTH_ONE_SHOT_DAYS, type InboxItem, type JsonObject, type Urgency } from '@vibem/shared';
+import {
+  HEALTH_ACK_OPTION,
+  HEALTH_ONE_SHOT_DAYS,
+  isTestNode,
+  type InboxItem,
+  type JsonObject,
+  type Urgency,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+
+/**
+ * Ids of the nodes that joined from a run's test machine (VM-667): checks about them raise no items — they are
+ * fixtures of that run and go with its machine. Empty without a node repository.
+ */
+export function quietNodeIds(repos: Partial<Pick<Repositories, 'nodes'>>): Set<string> {
+  return new Set((repos.nodes?.list() ?? []).filter((n) => isTestNode(n)).map((n) => n.id));
+}
 
 /** Key of a node's "installing <tool> on first use failed" item (runs/dispatch.ts; resolved by tools/preinstall.ts). */
 export const toolInstallKey = (tool: string, nodeId: string) => `tool-install:${tool}@${nodeId}`;

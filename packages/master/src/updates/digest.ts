@@ -15,6 +15,7 @@
  */
 import { compareVersions } from '@vibem/node';
 import {
+  isTestNode,
   nodeSetting,
   resolveConfig,
   VERSION,
@@ -188,6 +189,8 @@ export class UpdateDigest {
     const out: NodeDue[] = [];
     for (const node of this.deps.repos.nodes.list()) {
       if (!nodeSetting(node.settings, 'maintenance.update_check')) continue;
+      // A run's test machine joined as a node (VM-667): no OS update or old-agent offers.
+      if (isTestNode(node)) continue;
       // An agent the master cannot talk to (cordoned for a protocol mismatch) is a problem, not an update offer.
       const mismatch = node.status === 'cordoned' && node.cordon_reason === 'protocol_mismatch';
       const report = nodeUpdateReport(

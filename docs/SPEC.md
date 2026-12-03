@@ -4268,6 +4268,9 @@ only privileged containers a run can obtain.
   its provisioning sessions and the node joined from it. Those records of a run that is no longer queued or active are
   also swept by the master itself at run end, at its start and every 5 min (task VM-555), so they go even when the
   machine's node was offline as it went away and never reports it. The Nodes list, cards and detail show a
-  `test machine` pill.
+  `test machine` pill. **Quiet fixture (VM-667):** a test node gets no tool preinstall pass, no package sync, no tool
+  update checks, no OS-update or old-agent offers in the updates digest and no node auto-update, and the health watch
+  and the self-test raise no items about it. The Nodes list hides test nodes by default ("Show test machines (n)",
+  `?test=1`), and Start run does not offer them; their removal resolves their items (VM-326).
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
   later); a UI beyond the Activity events and the test node's pill.

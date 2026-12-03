@@ -12,6 +12,7 @@
  */
 import { cacheEnvOf, CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
+  isTestNode,
   resolveConfig,
   type Config,
   type ConfigOverrides,
@@ -414,7 +415,10 @@ export class ToolPreinstallTrigger {
     if ((this.opts.nodes.protocolOf(nodeId) ?? 0) < TOOLS_PROTOCOL) return;
     let wanted: string[];
     try {
-      wanted = wantedTools(this.opts.repos, this.opts.nodes.load(nodeId));
+      const node = this.opts.nodes.load(nodeId);
+      // A run's test machine joined as a node (VM-667) is a fixture: nothing is installed on it ahead of time.
+      if (isTestNode(node)) return;
+      wanted = wantedTools(this.opts.repos, node);
     } catch {
       return; // invalid global config: the config API reports it
     }
