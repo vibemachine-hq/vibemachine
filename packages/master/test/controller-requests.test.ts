@@ -132,9 +132,9 @@ describe('ControllerRequests routing (task VM-244)', () => {
           return { ...i, thread: [{ by: 'system', text, at: '' }] };
         },
       },
-      say: (_p, text) => {
+      send: async (_p, text) => {
         said.push(text);
-        return say(text);
+        return { run: (await say(text)) as Run, queued: null };
       },
     });
     const run = { id: '01M8RUN00000000000000ABCDEF', mode: 'dev', project_id: 'P1' } as Run;
@@ -167,5 +167,33 @@ describe('ControllerRequests routing (task VM-244)', () => {
     expect(s.notes[0]).toBe(
       'Not sent to the project controller: no node can start the controller session. Owner: please decide.',
     );
+  });
+
+  it('a controller at its usage limit: the request is queued, not handed to the owner (task VM-645)', async () => {
+    const s = setup(async () => ({ id: 'X' }));
+    const svc = new ControllerRequests({
+      inbox: { create: () => ({ id: 'I1', thread: [] }) as unknown as InboxItem, message: (i) => i },
+      reload: (id) => ({ id, thread: [{ by: 'system', text: 'queued note', at: '' }] }) as unknown as InboxItem,
+      send: async (_p, _t, _a, itemId) => {
+        expect(itemId).toBe('I1');
+        return {
+          run: { id: '01M8CTRL000000000000000001' } as Run,
+          queued: {
+            until: '2026-12-03T17:00:00.000Z',
+            reason: 'account a is at its usage limit',
+            note: 'Controller is at its usage limit until 17:00 Z; queued.',
+            count: 1,
+          },
+        };
+      },
+    });
+    const r = await svc.request(s.proj, s.run, { summary: 'Merge it', action: 'merge' }, null, s.who);
+    expect(r).toMatchObject({
+      routed_to: 'controller_queued',
+      controller_run_id: '01M8CTRL000000000000000001',
+      reason: 'Controller is at its usage limit until 17:00 Z; queued.',
+      queued_until: '2026-12-03T17:00:00.000Z',
+    });
+    expect(r.item.thread.at(-1)?.text).toBe('queued note');
   });
 });

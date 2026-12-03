@@ -7,6 +7,8 @@ import {
   resolveConfig,
   withFullAccess,
   type ChatStart,
+  type ControllerPendingList,
+  type ControllerPendingMessage,
   type ConfigOverrides,
   type Effort,
   type GpuRequest,
@@ -68,6 +70,18 @@ import {
 import { groupRuns, stampHash } from './stamps.js';
 import { settledByRuns } from './test-continuation.js';
 import {
+  accountLimit,
+  longWait,
+  nextCheckIn,
+  pendingMessage,
+  queuedNote,
+  startLimit,
+  withDroppedFiles,
+  type ControllerDelivery,
+  type ControllerLimit,
+  type TurnMessage,
+} from './controller-queue.js';
+import {
   attachmentsSuffix,
   messageWithAttachments,
   storeAttachments,
@@ -123,7 +137,7 @@ export interface RunDispatcher {
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
-    Partial<Pick<Repositories, 'repos' | 'devices' | 'events'>>;
+    Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending'>>;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -257,6 +271,17 @@ export class RunService {
   private readonly resumeLost = new Set<string>();
   /** The latest delivered/dropped messages per run (task VM-172; in memory, bounded). */
   private readonly inputHistory = new Map<string, RunInputRecord[]>();
+
+  /**
+   * What each controller session got in its current turn (task VM-645): a turn that fails on a usage limit puts these
+   * back into the persisted controller queue; a turn that ends well forgets them.
+   */
+  private readonly turnInputs = new Map<string, TurnMessage[]>();
+  /** The controller queue's delivery timer (task VM-645); only armed once {@link startPendingDelivery} ran. */
+  private pendingTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingArmed = false;
+  /** Adds a note to an inbox item's thread (late binding: the inbox is built after the service). */
+  private noteItem: ((itemId: string, text: string) => void) | null = null;
 
   /** When each run last asked for a push on demand (task VM-154; in memory: a master restart forgets it). */
   private readonly lastPush = new Map<string, number>();
@@ -1071,6 +1096,18 @@ export class RunService {
         ended = false;
       }
     }
+    // A controller turn failed on a usage limit (task VM-645): its messages wait for the reset, not the next turn.
+    const limit = events.find((ev) => ev.kind === 'limit');
+    if (limit) {
+      const run = this.opts.repos.runs.get(runId) as Run | undefined;
+      if (run) this.onControllerLimit(run, limit);
+    } else if (events.some((ev) => ev.kind === 'result' && ev.ok !== false)) {
+      // The turn ended well: what it got arrived; what still waits in the session's queue is kept.
+      const waiting = (this.queuedInput.get(runId) ?? []).map((h) => h.text);
+      const kept = (this.turnInputs.get(runId) ?? []).filter((t) => waiting.some((w) => w.includes(t.text)));
+      if (kept.length) this.turnInputs.set(runId, kept);
+      else this.turnInputs.delete(runId);
+    }
     if (!ended || !this.queuedInput.get(runId)?.length) return;
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
     if (run?.status === 'running') void this.deliverHeld(run);
@@ -1302,6 +1339,272 @@ export class RunService {
    * its running session, resuming an idle one, or starting a new interactive controller session with it.
    */
   async controllerSay(
+    project: Project,
+    text: string,
+    actor: string,
+    attachments: MessageAttachment[] = [],
+  ): Promise<Run> {
+    const sent = await this.controllerSend(project, text, actor, attachments);
+    if (sent.run) return sent.run;
+    // Held for the limit with no session to show (task VM-645): the newest controller session, ended or not.
+    const last = this.lastController(project);
+    if (last) return last;
+    throw HttpError.conflict(sent.queued!.note, {
+      reason: 'controller_queued',
+      limited_until: sent.queued!.until,
+    });
+  }
+
+  /** The project's newest controller session in any state, or null. */
+  private lastController(project: Project): Run | null {
+    const runs = this.opts.repos.runs.list({ project_id: project.id }).filter((r) => r.mode === 'controller') as Run[];
+    return runs.sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
+  }
+
+  /**
+   * A message to a project or global controller that survives its usage limit (task VM-645). When the controller's
+   * account is limited — known before delivery, or no account can start a session — the message is persisted as
+   * pending (`queued`) and goes in after the reset; an idle session on a limited account moves to another free account
+   * of the provider (a fresh session) instead. Held messages go in first, together with this one, oldest first.
+   * `text: null` only delivers what is held. `item_id`: the inbox item the message is about (gets the notes).
+   */
+  async controllerSend(
+    project: Project,
+    text: string | null,
+    actor: string,
+    attachments: MessageAttachment[] = [],
+    opts: { item_id?: string | null } = {},
+  ): Promise<ControllerDelivery> {
+    const store = this.opts.repos.controllerPending;
+    if (!store) {
+      if (text === null) return { run: null, queued: null };
+      return { run: await this.controllerSayNow(project, text, actor, attachments), queued: null };
+    }
+    const at = new Date(this.now()).toISOString();
+    const fresh: TurnMessage[] =
+      text === null
+        ? []
+        : [{ text: withDroppedFiles(text, attachments), actor, item_id: opts.item_id ?? null, created_at: at }];
+    const current = this.controllerOf(project);
+    let limit = current?.account_id
+      ? accountLimit(this.opts.repos.accounts?.get(current.account_id), this.now())
+      : null;
+    if (limit && current?.status === 'idle') {
+      // Another free account of the provider (the runs' account choice; task VM-645): a fresh session there now.
+      try {
+        await this.preflight(project, { interactive: { mode: 'controller', message: text ?? 'held messages' } });
+        await this.refreshSession(
+          current,
+          'system',
+          `${limit.reason}${limit.until ? ` until ${limit.until}` : ''}; moved to another account`,
+        );
+        limit = null;
+      } catch {
+        // No other account can take it: wait for the reset.
+      }
+    }
+    const held = store.list(project.id);
+    if (limit) return this.holdForLimit(project, fresh, limit, current, false);
+    if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
+    const message = pendingMessage(held, text === null ? null : { text, actor });
+    let run: Run;
+    try {
+      run = await this.controllerSayNow(project, message, held.length ? 'system' : actor, attachments);
+    } catch (err) {
+      const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
+      if (!refused) throw err;
+      return this.holdForLimit(project, fresh, refused, current, false);
+    }
+    if (held.length) this.pendingDelivered(project, held, run);
+    const turn: TurnMessage[] = [
+      ...held.map((m) => ({ text: m.text, actor: m.actor, item_id: m.inbox_item_id, created_at: m.created_at })),
+      ...fresh,
+    ];
+    this.turnInputs.set(run.id, [...(this.turnInputs.get(run.id) ?? []), ...turn]);
+    return { run, queued: null };
+  }
+
+  /** `GET /projects/:id/controller/pending` (task VM-645): the messages held for the controller's limit. */
+  controllerPending(project: Project): ControllerPendingList {
+    const items = (this.opts.repos.controllerPending?.list(project.id) ?? []).map(({ owner_noted: _noted, ...m }) => m);
+    const current = this.controllerOf(project) ?? this.lastController(project);
+    const live = current?.account_id
+      ? accountLimit(this.opts.repos.accounts?.get(current.account_id), this.now())
+      : null;
+    const until = live?.until ?? items.map((m) => m.limited_until).find((u) => !!u && Date.parse(u) > this.now());
+    return { limited_until: until ?? null, items };
+  }
+
+  /** Persists messages for the limit, notes their items, tells the chat and arms the delivery. */
+  private holdForLimit(
+    project: Project,
+    messages: readonly TurnMessage[],
+    limit: ControllerLimit,
+    current: Run | null,
+    redelivery: boolean,
+  ): ControllerDelivery {
+    const store = this.opts.repos.controllerPending!;
+    const now = this.now();
+    const note = queuedNote(limit, now, redelivery);
+    for (const m of messages) {
+      store.create({
+        project_id: project.id,
+        text: m.text,
+        actor: m.actor,
+        inbox_item_id: m.item_id,
+        reason: limit.reason,
+        limited_until: limit.until,
+        redelivery,
+        created_at: m.created_at,
+      });
+      if (m.item_id) this.noteItem?.(m.item_id, note);
+    }
+    // The newest limit state counts for every held message (a later report may know the reset better).
+    store.setLimit(project.id, limit.until, limit.reason);
+    const held = store.list(project.id);
+    for (const m of held) {
+      if (m.owner_noted || !m.inbox_item_id || !longWait(limit, Date.parse(m.created_at), now)) continue;
+      this.noteItem?.(
+        m.inbox_item_id,
+        `The controller's usage limit lasts ${limit.until ? `until ${limit.until}` : 'with no known reset'} — ` +
+          'longer than 2 h. Owner: please decide this yourself, or let it wait; it still goes to the controller ' +
+          'after the reset.',
+      );
+      store.markOwnerNoted(m.id);
+    }
+    this.publishPending(project, held.length, limit.until, current, 0);
+    this.armPending();
+    return {
+      run: current,
+      queued: { until: limit.until, reason: limit.reason, note, count: held.length },
+    };
+  }
+
+  /** Held messages reached the controller: removed from the queue, their items told. */
+  private pendingDelivered(project: Project, held: readonly ControllerPendingMessage[], run: Run): void {
+    this.opts.repos.controllerPending?.delete(held.map((m) => m.id));
+    for (const m of held) {
+      if (m.inbox_item_id) {
+        this.noteItem?.(m.inbox_item_id, `Delivered to the controller after its usage limit (session ${run.id}).`);
+      }
+    }
+    this.publishPending(
+      project,
+      this.opts.repos.controllerPending?.list(project.id).length ?? 0,
+      null,
+      run,
+      held.length,
+    );
+  }
+
+  private publishPending(
+    project: Project,
+    count: number,
+    until: string | null,
+    run: Run | null,
+    delivered: number,
+  ): void {
+    this.opts.events?.publish({
+      type: 'controller.pending',
+      actor: 'system',
+      project_id: project.id,
+      ...(run ? { run_id: run.id } : {}),
+      summary: delivered
+        ? `controller: ${delivered} message${delivered === 1 ? '' : 's'} held for its usage limit delivered`
+        : `controller limited${until ? ` until ${until}` : ''}, ${count} message${count === 1 ? '' : 's'} queued`,
+      data: { count, limited_until: until, ...(delivered ? { delivered } : {}) },
+    });
+  }
+
+  /**
+   * A controller turn failed on a usage limit (task VM-645): what the turn got and what waits for the session go back
+   * into the persisted queue, after the reset they go in again.
+   */
+  private onControllerLimit(run: Run, ev: { message?: unknown; resetAt?: unknown; reason?: unknown }): void {
+    if (run.mode !== 'controller' || !this.opts.repos.controllerPending) return;
+    const project = this.opts.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project) return;
+    const turn = this.turnInputs.get(run.id) ?? [];
+    this.turnInputs.delete(run.id);
+    const waiting = this.queuedInput.get(run.id) ?? [];
+    this.queuedInput.delete(run.id);
+    if (waiting.length) this.dropped(run, waiting, 'held for the usage limit reset', 'system');
+    const extra = waiting
+      .filter((h) => !turn.some((t) => h.text.includes(t.text) || t.text.includes(h.text)))
+      .map((h) => ({ text: h.text, actor: h.actor, item_id: null, created_at: h.created_at }));
+    const account = run.account_id ? this.opts.repos.accounts?.get(run.account_id) : undefined;
+    const until =
+      ev.reason === 'credits'
+        ? null
+        : typeof ev.resetAt === 'string'
+          ? ev.resetAt
+          : (account?.limited_until ?? new Date(this.now() + 3_600_000).toISOString());
+    const reason =
+      typeof ev.message === 'string' && ev.message.trim() ? ev.message.trim().slice(0, 300) : 'usage limit';
+    const messages = [...turn, ...extra].sort((a, b) => a.created_at.localeCompare(b.created_at));
+    this.holdForLimit(project, messages, { until, reason }, run, true);
+  }
+
+  /** Late binding (task VM-645): notes on inbox items of held controller messages. */
+  setItemNotes(note: (itemId: string, text: string) => void): void {
+    this.noteItem = note;
+  }
+
+  /** Arms the controller queue's delivery (task VM-645; master start, after a restart too). */
+  startPendingDelivery(): void {
+    this.pendingArmed = true;
+    this.armPending();
+  }
+
+  stopPendingDelivery(): void {
+    this.pendingArmed = false;
+    if (this.pendingTimer) clearTimeout(this.pendingTimer);
+    this.pendingTimer = null;
+  }
+
+  private armPending(): void {
+    if (!this.pendingArmed) return;
+    if (this.pendingTimer) clearTimeout(this.pendingTimer);
+    this.pendingTimer = null;
+    const held = this.opts.repos.controllerPending?.list() ?? [];
+    if (held.length === 0) return;
+    this.pendingTimer = setTimeout(
+      () => {
+        this.pendingTimer = null;
+        void this.deliverPending().finally(() => this.armPending());
+      },
+      nextCheckIn(held, this.now()),
+    );
+    this.pendingTimer.unref?.();
+  }
+
+  /**
+   * Delivers what is held for each controller whose limit is over (task VM-645): one message per controller, oldest
+   * first, into its session (resumed) or a fresh one. Returns how many messages went out.
+   */
+  async deliverPending(): Promise<number> {
+    const store = this.opts.repos.controllerPending;
+    if (!store) return 0;
+    let sent = 0;
+    const projects = [...new Set(store.list().map((m) => m.project_id))];
+    for (const id of projects) {
+      const project = this.opts.repos.projects.get(id) as Project | undefined;
+      if (!project) continue;
+      const before = store.list(id).length;
+      try {
+        const out = await this.controllerSend(project, null, 'system');
+        if (!out.queued) sent += before;
+      } catch (err) {
+        this.opts.log?.('delivering held controller messages failed', {
+          project_id: id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return sent;
+  }
+
+  private async controllerSayNow(
     project: Project,
     text: string,
     actor: string,
@@ -1775,6 +2078,7 @@ export class RunService {
     const held = this.queuedInput.get(run.id);
     this.queuedInput.delete(run.id);
     this.busy.delete(run.id);
+    this.turnInputs.delete(run.id);
     if (held?.length) this.dropped(run, held, 'session ended', 'system');
     return this.atomic(() => {
       const ended = this.opts.repos.runs.update(run.id, {

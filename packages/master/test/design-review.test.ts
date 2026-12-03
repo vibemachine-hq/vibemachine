@@ -254,7 +254,7 @@ describe('controller design review routing (VM-218)', () => {
     const notes: string[] = [];
     const router = new DesignReviewRouter({
       repos: mdb.repos,
-      say: async (_p, text) => {
+      send: async (_p, text) => {
         said.push(text);
         return { id: 'R' };
       },
@@ -280,7 +280,7 @@ describe('controller design review routing (VM-218)', () => {
 
     const failing = new DesignReviewRouter({
       repos: mdb.repos,
-      say: async () => {
+      send: async () => {
         throw new Error('no controller account');
       },
       note: (_i, text) => notes.push(text),

@@ -314,12 +314,17 @@ export const ControllerRequestResult = named(
   z.object({
     /** The request as an inbox item of the project (a question with Done / Declined), linked to the run and tasks. */
     item: InboxItem,
-    /** `controller`: sent to the project controller's session; `owner`: the controller could not take it. */
-    routed_to: z.enum(['controller', 'owner']),
-    /** The controller session the request went to, else null. */
+    /**
+     * `controller`: sent to the project controller's session; `controller_queued`: the controller is at its usage limit,
+     * the request waits for the reset (task VM-645); `owner`: the controller could not take it.
+     */
+    routed_to: z.enum(['controller', 'controller_queued', 'owner']),
+    /** The controller session the request went to (or waits for), else null. */
     controller_run_id: Ulid.nullable(),
-    /** Why it stayed with the owner, else null. */
+    /** Why it stayed with the owner or waits, else null. */
     reason: z.string().nullable(),
+    /** `controller_queued`: when the controller's limit resets, if known (task VM-645). */
+    queued_until: Timestamp.nullable().optional(),
   }),
 );
 export type ControllerRequestResult = z.infer<typeof ControllerRequestResult>;

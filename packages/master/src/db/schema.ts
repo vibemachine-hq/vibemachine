@@ -777,6 +777,26 @@ export const pausePoints = sqliteTable(
   (t) => [index('pause_points_project_idx').on(t.project_id)],
 );
 
+/** Messages held for a controller at its usage limit (task VM-645), delivered in order after the reset. */
+export const controllerPending = sqliteTable(
+  'controller_pending',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    text: text('text').notNull(),
+    actor: text('actor').notNull(),
+    inbox_item_id: text('inbox_item_id'),
+    reason: text('reason').notNull(),
+    limited_until: text('limited_until'),
+    redelivery: bool('redelivery').notNull().default(false),
+    owner_noted: bool('owner_noted').notNull().default(false),
+    created_at: text('created_at').notNull(),
+  },
+  (t) => [index('controller_pending_project_idx').on(t.project_id)],
+);
+
 export const mcpCatalog = sqliteTable('mcp_catalog', {
   name: text('name').primaryKey(),
   version: ver(),

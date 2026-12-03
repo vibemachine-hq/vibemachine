@@ -498,12 +498,16 @@ export class RunSummaries {
     // The result's summary (Claude), else the turn's own text before it (Codex reports no result text; task 450).
     const answers: string[] = [];
     let texts: string[] = [];
+    // A turn that failed on a usage limit answered nothing: its limit message is no answer (task VM-645).
+    let limited = false;
     for (const ev of events) {
       if (ev.kind === 'text' && typeof ev.text === 'string') texts.push(ev.text);
+      if (ev.kind === 'limit') limited = true;
       if (ev.kind !== 'result') continue;
       const answer = typeof ev.summary === 'string' && ev.summary.trim() ? ev.summary : texts.join('\n');
-      if (answer.trim()) answers.push(answer.trim());
+      if (answer.trim() && !(limited && ev.ok === false)) answers.push(answer.trim());
       texts = [];
+      limited = false;
     }
     return answers.slice(-REFRESH_ANSWERS);
   }

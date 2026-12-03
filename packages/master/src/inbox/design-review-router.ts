@@ -4,15 +4,18 @@
  * changes) — or leaves it open for the owner and says why in its thread. When no controller session can take it, the
  * item stays with the owner and its thread says so.
  */
-import type { InboxItem, Project, Run } from '@vibem/shared';
+import type { InboxItem, Project } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 import { DESIGN_APPROVE, DESIGN_CHANGES, isDesignReview } from '../tasks/design-review.js';
 
 export interface DesignReviewRouterOptions {
   repos: Pick<Repositories, 'config' | 'projects' | 'tasks'>;
-  /** Sends a message to the project controller (`RunService.controllerSay`). */
-  say: (project: Project, text: string, actor: string) => Promise<Pick<Run, 'id'>>;
+  /**
+   * Sends a message about the item to the project controller (`RunService.controllerSend`); held for its usage limit,
+   * the service notes the item itself (task VM-645).
+   */
+  send: (project: Project, text: string, actor: string, itemId: string) => Promise<unknown>;
   /** Adds a note to the item's thread (`InboxService.message`). */
   note: (item: InboxItem, text: string) => void;
 }
@@ -47,7 +50,7 @@ export class DesignReviewRouter {
     const project = this.opts.repos.projects.get(item.project_id);
     if (!project) return;
     try {
-      await this.opts.say(project as Project, text, 'system');
+      await this.opts.send(project as Project, text, 'system', item.id);
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err);
       this.opts.note(item, `The project controller could not take this design review (${why}); it is yours.`);
