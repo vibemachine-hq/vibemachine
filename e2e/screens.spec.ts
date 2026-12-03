@@ -2682,6 +2682,9 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
   await page.goto(`${base()}/nodes`);
   const summary = page.getByTestId('nodes-run-summary');
   await expect(summary).toContainText(note);
+  // Until the config has loaded the slots read "–" (VM-518: under load the summary was read that early, and the
+  // Dashboard, loaded later, showed the real count).
+  await expect(summary).toHaveText(/^\s*\d+\/\d+ run slots in use/);
   const m = /^(\d+)\/(\S+) run slots in use/.exec((await summary.innerText()).trim());
   expect(m, 'summary reads "<running>/<slots> run slots in use"').not.toBeNull();
   expect(Number(m![1])).toBe(running);
