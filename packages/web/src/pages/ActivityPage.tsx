@@ -445,7 +445,8 @@ export function ActivityPage() {
           </button>
         ) : null}
       </div>
-      <Card className="overflow-hidden">
+      {/* Phones: clip with a margin so the 44 px hit areas of the edge links stay whole (VM-367). */}
+      <Card className="overflow-hidden max-md:overflow-clip max-md:[overflow-clip-margin:22px]">
         <CardHeader
           title="Activity"
           right={

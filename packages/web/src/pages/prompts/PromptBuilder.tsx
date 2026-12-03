@@ -443,7 +443,7 @@ function OptionRow({
       {head(null)}
       <div className="grid grid-cols-2 gap-x-3 gap-y-1 max-md:grid-cols-1" role="group" aria-label="Not allowed">
         {FORBIDDABLE.map(([k, label]) => (
-          <label key={k} className="flex items-center gap-1.5 text-[12px]">
+          <label key={k} className="flex items-center gap-1.5 text-[12px] max-md:min-h-11">
             <input
               type="checkbox"
               checked={list.includes(k)}

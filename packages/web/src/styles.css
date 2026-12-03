@@ -96,6 +96,30 @@ body {
   }
 }
 
+/*
+ * Touch targets on phones (VM-367, DESIGN §6 "≥ 44 px"): links, buttons and switches in the page content get an
+ * invisible ::after that grows their hit area to at least 44 × 44 px around the visible control, so dense rows keep
+ * their look. Positioned controls (absolute/fixed/sticky) already contain their ::after; `vm-no-hit` opts out.
+ */
+@media (max-width: 767px) {
+  main :is(a[href], button, [role='button'], [role='switch']):not(.absolute, .fixed, .sticky, .vm-no-hit) {
+    position: relative;
+  }
+  main :is(a[href], button, [role='button'], [role='switch']):not(.vm-no-hit)::after {
+    content: '';
+    position: absolute;
+    top: min(0px, calc((100% - 44px) / 2));
+    bottom: min(0px, calc((100% - 44px) / 2));
+    left: min(0px, calc((100% - 44px) / 2));
+    right: min(0px, calc((100% - 44px) / 2));
+  }
+  /* Truncated controls clip their overflow: clip with a margin keeps the ellipsis and lets the hit area out. */
+  main :is(a[href], button, [role='button']):is(.truncate, .overflow-hidden):not(.vm-no-hit) {
+    overflow: clip;
+    overflow-clip-margin: 22px;
+  }
+}
+
 /* Focus rings: 2 px accent outline, offset 2 (DESIGN §6). */
 :focus-visible {
   outline: 2px solid var(--ac);

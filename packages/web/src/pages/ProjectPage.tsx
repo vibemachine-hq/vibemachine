@@ -192,7 +192,7 @@ function ProjectView({
                 key={t.path}
                 to={`/projects/${encodeURIComponent(project.slug)}/${t.path}`}
                 aria-current={t === tab ? 'page' : undefined}
-                className={`relative shrink-0 px-2 py-2.5 text-[13px] whitespace-nowrap max-md:px-3 ${
+                className={`relative shrink-0 px-2 py-2.5 text-[13px] whitespace-nowrap max-md:flex max-md:min-h-11 max-md:items-center max-md:px-3 ${
                   t === tab ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
                 }`}
               >

@@ -51,7 +51,7 @@ export function SettingsSubNav<K extends string>({
           type="button"
           aria-current={it.key === value ? 'page' : undefined}
           onClick={() => onChange(it.key)}
-          className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap max-md:h-10 ${
+          className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap max-md:h-11 ${
             it.key === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx'
           }`}
         >
@@ -62,7 +62,7 @@ export function SettingsSubNav<K extends string>({
       {history ? (
         <Link
           to={history}
-          className="flex h-8 items-center rounded-md px-2.5 text-[13px] whitespace-nowrap text-blue hover:bg-s2 max-md:h-10 md:mt-2 md:border-t md:border-bd md:pt-2"
+          className="flex h-8 items-center rounded-md px-2.5 text-[13px] whitespace-nowrap text-blue hover:bg-s2 max-md:h-11 md:mt-2 md:border-t md:border-bd md:pt-2"
         >
           History &amp; undo
         </Link>

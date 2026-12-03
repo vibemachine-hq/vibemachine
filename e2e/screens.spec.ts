@@ -2141,6 +2141,103 @@ test('times are 24 h in an en-US browser: Accounts, Dashboard, Automations (VM-3
   expect(w.problems).toEqual([]);
 });
 
+/**
+ * Touch targets on a phone (VM-367, DESIGN §6): the hit box of every visible button, link, checkbox, chip and select in
+ * the page content — its own box, grown by an absolutely positioned `::after` (the `hit` utility) and by a wrapping
+ * `<label>` — must be at least 44 × 44 px. Returns the ones below, described.
+ */
+async function smallTargets(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const px = (v: string) => (v.endsWith('px') ? parseFloat(v) : 0);
+    const out: string[] = [];
+    const root = document.querySelector('main') ?? document.body;
+    const els = root.querySelectorAll<HTMLElement>(
+      'button, a[href], input[type="checkbox"], input[type="radio"], select, [role="button"], [role="switch"]',
+    );
+    for (const el of els) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;
+      if (el.closest('[aria-hidden="true"], [inert], [aria-readonly="true"]')) continue;
+      let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
+      const after = getComputedStyle(el, '::after');
+      const own = getComputedStyle(el);
+      // An element that clips its overflow clips its ::after too, except within an `overflow: clip` margin.
+      const margin =
+        own.overflowX === 'visible' && own.overflowY === 'visible'
+          ? Infinity
+          : own.overflowX === 'clip' && own.overflowY === 'clip'
+            ? px(own.overflowClipMargin)
+            : 0;
+      if (after.content !== 'none' && after.position === 'absolute') {
+        l = Math.min(l, r.left + Math.max(px(after.left), -margin));
+        t = Math.min(t, r.top + Math.max(px(after.top), -margin));
+        rr = Math.max(rr, r.right - Math.max(px(after.right), -margin));
+        b = Math.max(b, r.bottom - Math.max(px(after.bottom), -margin));
+      }
+      const label = el.closest('label');
+      if (label) {
+        const lr = label.getBoundingClientRect();
+        [l, t, rr, b] = [Math.min(l, lr.left), Math.min(t, lr.top), Math.max(rr, lr.right), Math.max(b, lr.bottom)];
+      }
+      // A scrolling or clipping ancestor (chip rows, tab rows) cuts the hit area at its edges.
+      // The page scroller itself does not count; a row scrolled sideways is reachable along its whole scroll width, but
+      // not beyond its visible height (an extension that only makes the row scroll vertically is no hit area).
+      for (let p = el.parentElement; p && p !== root && p.id !== 'main'; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+        const pr = p.getBoundingClientRect();
+        if (cs.overflowX === 'clip' && cs.overflowY === 'clip') {
+          const m = px(cs.overflowClipMargin);
+          [l, t, rr, b] = [
+            Math.max(l, pr.left - m),
+            Math.max(t, pr.top - m),
+            Math.min(rr, pr.right + m),
+            Math.min(b, pr.bottom + m),
+          ];
+          continue;
+        }
+        const x0 = pr.left + p.clientLeft - p.scrollLeft;
+        [l, rr] = [Math.max(l, x0), Math.min(rr, x0 + p.scrollWidth)];
+        [t, b] = [Math.max(t, pr.top + p.clientTop), Math.min(b, pr.top + p.clientTop + p.clientHeight)];
+      }
+      if (rr - l >= 43.5 && b - t >= 43.5) continue;
+      const name = (el.getAttribute('aria-label') || el.textContent || el.getAttribute('title') || el.tagName)
+        .trim()
+        .replace(/\s+/g, ' ')
+        .slice(0, 40);
+      out.push(`${el.tagName.toLowerCase()} "${name}" ${Math.round(rr - l)}x${Math.round(b - t)}`);
+    }
+    return out;
+  });
+}
+
+const TOUCH_SCREENS = [
+  ['/settings', 'touch-settings-general'],
+  ['/settings?advanced=1', 'touch-settings-advanced'],
+  ['/projects/shop/settings', 'touch-project-settings'],
+  ['/settings/notifications', 'touch-settings-notifications'],
+  ['/settings/prompts', 'touch-settings-prompts'],
+  ['/inbox', 'touch-inbox'],
+  ['/activity', 'touch-activity'],
+  ['/', 'touch-dashboard'],
+] as const;
+
+test('phone touch targets are at least 44 px: Settings, Notifications, Prompt builder, Inbox, Activity, Dashboard (VM-367)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'phone', 'touch targets are a phone check; desktop keeps its density');
+  const w = watch(page);
+  const found: string[] = [];
+  for (const [path, shot] of TOUCH_SCREENS) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    found.push(...(await smallTargets(page)).map((s) => `${path}: ${s}`));
+    await check(page, w, info, shot);
+  }
+  expect(found).toEqual([]);
+  expect(w.problems).toEqual([]);
+});
+
 /** Every time input on the global and project General settings shows its whole value (VM-355). */
 async function timeInputsFit(page: Page, info: TestInfo, suffix: string): Promise<void> {
   const w = watch(page);
