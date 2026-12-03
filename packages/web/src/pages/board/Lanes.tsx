@@ -253,11 +253,16 @@ export function LanesPanel({
                 type="button"
                 onClick={() => pick(l.key)}
                 aria-label={`Show lane ${l.key}: ${l.name}`}
-                title={`${l.name}${l.paused ? ` · paused: ${l.paused.reason}` : ''}`}
+                title={`${l.name}${l.paused ? ` · ${pausedText(l)}` : ''}`}
                 className="inline-flex items-center gap-1 rounded hover:opacity-80 max-md:min-h-11"
               >
                 <LaneBadge lane={l} />
-                {l.paused ? <span className="size-1.5 rounded-full bg-yellow" aria-label="paused" /> : null}
+                {l.paused ? (
+                  <span
+                    className={`size-1.5 rounded-full ${l.stuck ? 'bg-red' : 'bg-yellow'}`}
+                    aria-label={l.stuck ? 'paused, stuck' : 'paused'}
+                  />
+                ) : null}
                 {live(l) ? <span className="size-1.5 rounded-full bg-blue" aria-label="running" /> : null}
               </button>
             ))}
@@ -333,6 +338,23 @@ export function LanesPanel({
   );
 }
 
+/** A paused lane's state as text (VM-632): "paused: merge conflict: VM-628 (stuck: its run was lost …)". */
+export function pausedText(lane: Pick<LaneView, 'paused' | 'stuck'>): string {
+  if (!lane.paused) return '';
+  return `paused: ${lane.paused.reason}${lane.stuck ? ` (stuck: ${lane.stuck})` : ''}`;
+}
+
+/** "stuck: …" after a paused reason (VM-632): no run works on the merge task, so the lane stays paused until someone acts. */
+function Stuck({ why }: { why: string | undefined }) {
+  if (!why) return null;
+  return (
+    <span className="text-red" data-testid="lane-stuck">
+      {' '}
+      (<span className="font-semibold">stuck</span>: {why})
+    </span>
+  );
+}
+
 /** The paused reason, its task key as a link to the task (the merge task that unpauses the lane). */
 function PausedReason({ project, reason, taskKey }: { project: Project; reason: string; taskKey: string | null }) {
   const at = taskKey ? reason.indexOf(taskKey) : -1;
@@ -393,8 +415,9 @@ function LaneItem({
         </b>
       </button>
       {lane.paused ? (
-        <span className="min-w-0 truncate text-yellow" title={lane.paused.reason}>
+        <span className="min-w-0 truncate text-yellow" title={pausedText(lane)}>
           <span className="font-semibold">paused</span>
+          {lane.stuck ? <span className="font-semibold text-red"> (stuck)</span> : null}
           {': '}
           <PausedReason project={project} reason={lane.paused.reason} taskKey={pausedKey} />
         </span>
@@ -459,6 +482,7 @@ export function LaneDetails({
         <span className="text-[12px] break-words text-yellow">
           <span className="font-semibold">paused: </span>
           <PausedReason project={project} reason={lane.paused.reason} taskKey={pausedKey} />
+          <Stuck why={lane.stuck} />
         </span>
       ) : null}
       {run ? (
@@ -799,8 +823,8 @@ function SwimRow({
           </span>
         ) : null}
         {lane?.paused ? (
-          <Pill tone="yellow" title={lane.paused.reason}>
-            paused
+          <Pill tone={lane.stuck ? 'red' : 'yellow'} title={pausedText(lane)}>
+            {lane.stuck ? 'paused · stuck' : 'paused'}
           </Pill>
         ) : null}
       </div>

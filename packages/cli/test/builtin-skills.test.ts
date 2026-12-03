@@ -45,6 +45,14 @@ describe('built-in skills', () => {
     }
   });
 
+  it('owner-checks hands fresh-machine install/join checks to a run with a test machine (VM-598)', () => {
+    const body = BUILTIN_SKILLS.find((s) => s.name === 'owner-checks')!.content;
+    expect(body).toContain('vibem test-machine create --node <n>');
+    expect(body).toContain('vibem run start --task <KEY>');
+    expect(body).toContain('never start privileged containers yourself');
+    expect(body).toContain('stay\n  owner-only');
+  });
+
   it('teach only vibem commands and options that exist', () => {
     const problems: string[] = [];
     for (const s of BUILTIN_SKILLS) {

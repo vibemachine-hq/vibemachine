@@ -25,7 +25,7 @@ import type { EventBus } from '../events/index.js';
 
 export interface LaneServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'lanes' | 'tasks' | 'milestones' | 'memory'>;
+    repos: Pick<Repositories, 'lanes' | 'tasks' | 'milestones' | 'memory'> & Partial<Pick<Repositories, 'runs'>>;
   };
   events?: EventBus;
   /** The project's effective config (`parallel.max_lanes`). */
@@ -45,6 +45,10 @@ export interface LaneActor {
 }
 
 const FINISHED = new Set(['done', 'cancelled']);
+/** Runs that still hold their tasks (a merge task one of them holds is being worked on). */
+const HOLDING = ['queued', 'starting', 'running', 'idle'] as const;
+/** Statuses of a merge task that no run picks up by itself (VM-632): a paused lane waiting for it is stuck. */
+const STUCK_STATUSES = new Set(['review', 'blocked', 'waiting', 'backlog']);
 
 function conflict(reason: string, message: string, details: object = {}): HttpError {
   return HttpError.conflict(message, { reason, ...details });
@@ -110,12 +114,61 @@ export class LaneService {
     const tasks = this.tasksOf(lane, all);
     const done = tasks.filter((t) => FINISHED.has(t.status)).length;
     const idle = lane.status === 'open' && !lane.paused ? (this.opts.idleReason?.(lane) ?? null) : null;
+    const stuck = lane.status === 'open' ? this.stuckReason(lane, all) : null;
     return {
       ...lane,
       ...(idle ? { idle_reason: idle } : {}),
+      ...(stuck ? { stuck } : {}),
       tasks: tasks.map((t) => ({ id: t.id, key: t.key, title: t.title, status: t.status, priority: t.priority })),
       progress: { total: tasks.length, done, open: tasks.length - done },
     };
+  }
+
+  /**
+   * Why a paused lane is stuck (VM-632), or null: its merge task is in review/blocked/waiting/backlog and no active run
+   * holds it — no merge run would pick it up, so the lane stays paused until someone acts. The reason names how the
+   * last run that held the task ended (lost, failed, or ended without its branch reaching the merge branch).
+   */
+  stuckReason(lane: Pick<Lane, 'project_id' | 'paused'>, all?: readonly Task[]): string | null {
+    const taskId = lane.paused?.task_id;
+    const runs = this.repos.runs;
+    if (!taskId || !runs) return null;
+    const task = all ? all.find((t) => t.id === taskId) : this.repos.tasks.get(taskId);
+    if (!task || !STUCK_STATUSES.has(task.status)) return null;
+    const holding = HOLDING.flatMap((status) => runs.list({ project_id: lane.project_id, status }));
+    if (holding.some((r) => r.task_ids.includes(task.id))) return null;
+    // Runs are listed newest first.
+    const last = runs.list({ project_id: lane.project_id }).find((r) => r.task_ids.includes(task.id));
+    const where = `${task.key} ${task.status === 'review' ? 'in review' : `is ${task.status}`}`;
+    if (!last) return `no run works on it (${where})`;
+    if (last.status === 'lost') return `its run was lost (${where})`;
+    if (last.status === 'failed') return `its run failed (${where})`;
+    if (task.status === 'review') return `its run ended but its branch did not reach the merge branch (${where})`;
+    return `no run works on it (${where})`;
+  }
+
+  /**
+   * The open lanes paused on merge tasks, for a merge run that finds no ready merge task (VM-632): e.g. "lanes B, F
+   * paused on VM-628 (review; stuck: its run was lost (VM-628 in review))". Null when no lane is paused.
+   */
+  pausedSummary(projectId: string): string | null {
+    const lanes = this.openLanes(projectId).filter((l) => l.paused);
+    if (lanes.length === 0) return null;
+    const all = this.repos.tasks.list(projectId);
+    const groups = new Map<string, { keys: string[]; what: string }>();
+    for (const lane of lanes) {
+      const task = lane.paused!.task_id ? all.find((t) => t.id === lane.paused!.task_id) : undefined;
+      const stuck = this.stuckReason(lane, all);
+      const what = task
+        ? `${task.key} (${task.status}${stuck ? `; stuck: ${stuck}` : ''})`
+        : `"${lane.paused!.reason}"`;
+      const g = groups.get(what) ?? { keys: [], what };
+      g.keys.push(lane.key);
+      groups.set(what, g);
+    }
+    return [...groups.values()]
+      .map((g) => `lane${g.keys.length === 1 ? '' : 's'} ${g.keys.join(', ')} paused on ${g.what}`)
+      .join('; ');
   }
 
   /** Open lanes first (by key), then closed ones (newest first). */

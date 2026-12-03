@@ -294,6 +294,10 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   Liveness (VM-601): the master answers every heartbeat with `heartbeat.ack`; a node that got one on its connection
   and then hears nothing from the master for 3 heartbeat intervals (at least 30 s) drops the socket and reconnects
   (a half-open connection otherwise stays open for hours while heartbeats and transcripts queue in it).
+  The master side (VM-642): the sweep closes (4410, then drops the socket without the closing handshake) a node
+  connection that sent nothing for longer than the unreachable limit (60 s), so a half-open node is no longer
+  "connected" and is ended as lost after the grace like any other; the master's in-process node and build-only
+  connections are exempt. A live node simply reconnects.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
   the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
@@ -316,7 +320,11 @@ Multiple users/roles, Kubernetes, non-git VCS, providers other than Claude Code 
   **merge task** (`Merge <branch> into <merge_to> (<repo>)`, type `merge`, priority 0, labels `merge`, `salvage`; one
   open task per branch, the same title as a conflict's merge task so the conflict-branch cleanup settles it), and the
   run's tasks already in `review` get a dependency on it — a test run verifies them only once the merge task reached
-  `review`/`done`; the inbox item names the merge task. **Restart cause (VM-528):** the node keeps a marker
+  `review`/`done`; the inbox item names the merge task. **VM-632:** the lost run already put its tasks in `review`
+  back to `ready` (Released tasks below); those that are still `ready` and held by no run go back to `review` behind
+  the salvage merge task (a note on top of the handoff). A lost **merge** run's salvaged branch holds its conflict
+  resolution: it creates no second merge task — the run's own open merge task gets the branch in its description, so
+  the next merge run merges that branch instead of resolving the conflicts again. **Restart cause (VM-528):** the node keeps a marker
   (`<data>/process/running.json`) while it runs and records an uncaught exception / unhandled rejection
   (`crash.json`) before the process dies; at the next start a crash record means `crash`, a marker without one means
   `killed` (no clean stop: an OOM kill of the node agent — its cgroup memory limit is named —, a Docker/host restart, a
@@ -546,7 +554,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   handoff and assumptions stay, a first line names the run that released it, `attempts + 1` only when the run failed
   (`task.updated` with `data.action: released`). An `idle` interactive session keeps its task (it resumes). With the
   scheduler on, the master also releases `in_progress` tasks no active run holds at startup and every 10 minutes
-  (30-minute grace for tasks moved by hand).
+  (30-minute grace for tasks moved by hand). **Unmerged review work (VM-632):** a branch is merged only after a
+  succeeded, stopped or limited run, so when a `dev` or `merge` run ends `lost` or `failed`, its tasks in `review`
+  (held by no other active run) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
+  why it ended and the branch it pushed, if any (`task.updated`, `data.action: released`, `from: review`). A merge task
+  is then picked by the next merge run, whose merged branch unpauses the lanes as usual.
 
 ### 4.4 Milestone
 `id, project_id, key (M0…), title, acceptance, order, status (open|done), checked ({at, by, note} | null)`. Done when
@@ -3528,7 +3540,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   worked on the merge task lands in its merge branch — every repo merged, no conflict or error — (`lane.resumed`
   "<KEY> merged into main", VM-480; the merge task keeps its review and test verification), or, as a fallback (branch
   merged by hand, task cancelled), until the merge task is done or cancelled. A merge run whose own merge conflicts
-  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). When dev is the chosen mode but its work only waits in streams that cannot start
+  again leaves the lanes paused (the new conflict re-points the lanes it involves to the new merge task). A paused
+  lane whose merge task no active run holds while it is in `review`, `blocked`, `waiting` or `backlog` is **stuck**
+  (VM-632: no merge run picks such a task up): the lane view's `stuck` says why ("its run was lost (VM-628 in
+  review)", "its run failed …"), shown by `vibem lane ls/show` and on the Board (red dot, "paused (stuck)", the reason
+  in the details, "paused · stuck" in the Lanes view). A merge run whose `tasks/next` finds no merge task while lanes
+  are paused gets them in the reason, to report in its summary instead of "no merge requests". When dev is the chosen mode but its work only waits in streams that cannot start
   (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node serialize their git operations on the shared repo mirror (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
@@ -3805,9 +3822,11 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   low urgency), update failed (`tool-update-failed:…`), format drift (`tool-drift:…`), preinstall failed
   (`tool-preinstall:<tool>@<node>`) and install on first use failed (`tool-install:<tool>@<node>`), the last two
   resolved by a preinstall pass that installs the tool; a preinstall pass whose failures have a node-level cause — no
-  run image, no Docker, no disk, the node gone, or the same error for several tools — raises one item for the node
-  instead of one per tool (`tool-preinstall-node:<node>`, naming the cause and listing the tools; resolved by a pass
-  without such a failure, task VM-326); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
+  Docker, no disk, the node gone, or the same error for several tools — raises one item for the node instead of one
+  per tool (`tool-preinstall-node:<node>`, naming the cause and listing the tools; resolved by a pass without such a
+  failure, task VM-326); a pass whose helper container finds no run image (a fresh node that has not resolved the
+  master's run image yet, VM-314) stops, raises nothing (the job result says `deferred`) and runs again after the
+  node's next run ended, since that run resolved the image (task VM-666); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
   check); Nix package install failures (`package:<attr>@<node>@<project id|shared>`, resolved when a sync installs or
   removes it); automation and schedule failures (`failure:<actor>`, still counting repeats, resolved by the next
   success); failed deployments (`deploy:<environment id>`, resolved by the next good deployment there). Items that
@@ -4208,6 +4227,9 @@ only privileged containers a run can obtain.
   `allow_security_changes` or danger mode (`test_machines` is a strict owner path like `full_access`; the node setting
   is in `OWNER_ONLY_NODE_SETTINGS`). While either is off, create and exec answer 403 `test_machines_not_allowed`
   (the message names the switch); list and remove keep working.
+- **UI (VM-664)**: the project's Settings → Danger zone has a Test machines card (switch with a confirmation, the
+  nodes that allow test machines, a note that both switches must be on); the node switch is Allow test machines in
+  Node → Settings → Runtime & isolation.
 - **API** (scopes O + R; a run token only for its own run, 403 otherwise; controllers have no access):
   `POST /runs/:id/test-machines {node, memory_mb (512–4096, default 3072), ttl_min (1–240, default the run's time
   left)}` → 201 `TestMachine {id, run_id, node_id, node, arch, status, container, volume, image, memory_mb,
@@ -4255,6 +4277,9 @@ only privileged containers a run can obtain.
   its provisioning sessions and the node joined from it. Those records of a run that is no longer queued or active are
   also swept by the master itself at run end, at its start and every 5 min (task VM-555), so they go even when the
   machine's node was offline as it went away and never reports it. The Nodes list, cards and detail show a
-  `test machine` pill.
+  `test machine` pill. **Quiet fixture (VM-667):** a test node gets no tool preinstall pass, no package sync, no tool
+  update checks, no OS-update or old-agent offers in the updates digest and no node auto-update, and the health watch
+  and the self-test raise no items about it. The Nodes list hides test nodes by default ("Show test machines (n)",
+  `?test=1`), and Start run does not offer them; their removal resolves their items (VM-326).
 - **Not covered**: QEMU-emulated machines (always the node's native architecture); more than one per run (a config key
   later); a UI beyond the Activity events and the test node's pill.

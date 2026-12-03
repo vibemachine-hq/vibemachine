@@ -65,6 +65,11 @@ export interface TaskServiceOptions {
     projectId: string,
     lane: string | null,
   ) => { only?: ReadonlySet<string>; except?: ReadonlySet<string> } | undefined;
+  /**
+   * The open lanes paused on merge tasks, e.g. "lane B paused on VM-628 (review; stuck: its run was lost …)" (VM-632);
+   * null when none. A merge run that finds no ready merge task gets it in the reason of its `next`.
+   */
+  pausedLanes?: (projectId: string) => string | null;
   /** Called after a task's status changed or it was deleted (lanes close when their task set is finished, task 474). */
   taskSettled?: (projectId: string, actor: string) => void;
   /**
@@ -479,6 +484,13 @@ export class TaskService {
           const testOnly = all.filter((t) => t.status === 'ready' && t.mode === 'test' && t.type !== 'merge');
           if (testOnly.length) reason += `; ${testOnly.length} ready test-mode task(s) go to test runs`;
         }
+      }
+      // No merge work while lanes wait on a merge task (VM-632): say so — "no merge requests" hid a stuck lane.
+      const paused = mode === 'merge' ? this.opts.pausedLanes?.(projectId) : null;
+      if (paused) {
+        reason +=
+          `; ${paused}. A paused lane resumes only when its merge task's branch is merged or the task is finished: ` +
+          'report this in the run summary (and to the controller when a lane is stuck)';
       }
       return { task: null, answers: [], reason };
     }

@@ -6,7 +6,7 @@ import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { TaskService } from './index.js';
-import { reconcileOrphanTasks, releaseRunTasks } from './release.js';
+import { reconcileOrphanTasks, releaseRunTasks, reopenUnmergedReview } from './release.js';
 
 let db: MasterDatabase;
 let events: EventBus;
@@ -110,5 +110,77 @@ describe('releaseRunTasks (task VM-128)', () => {
     expect(released.map((t) => t.id).sort()).toEqual([lost.task.id, byHand.id].sort());
     expect(db.repos.tasks.get(active.task.id)!.status).toBe('in_progress');
     expect(db.repos.tasks.get(byHand.id)!.handoff).toMatch(/^Released at .*: no run holds it/);
+  });
+});
+
+describe('reopenUnmergedReview (VM-632)', () => {
+  function reviewed(status: RunStatus, mode: Run['mode'] = 'dev', pushed = false): { task: Task; run: Run } {
+    const task = db.repos.tasks.create({ project_id: projectId, title: `${mode} ${status}` } as never);
+    db.repos.tasks.update(task.id, { status: 'review', handoff: 'done: feature and tests' });
+    const run = db.repos.runs.create({
+      project_id: projectId,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [task.id],
+    } as never) as Run;
+    const ended = db.repos.runs.update(run.id, {
+      status,
+      ...(pushed
+        ? { branches: { workspace: `vibem/run-${run.id}` }, commits: [{ repo: 'workspace', sha: 'a', message: 'x' }] }
+        : {}),
+    } as never) as Run;
+    return { task: db.repos.tasks.get(task.id)!, run: ended };
+  }
+
+  it('lost or failed dev/merge runs put their review tasks back to ready with a note, no attempt counted', () => {
+    for (const [status, mode] of [
+      ['lost', 'dev'],
+      ['failed', 'dev'],
+      ['lost', 'merge'],
+    ] as const) {
+      const { task, run } = reviewed(status, mode);
+      const [back] = reopenUnmergedReview(deps(), run, 'the node restarted');
+      expect(back, `${mode} ${status}`).toMatchObject({ status: 'ready', attempts: task.attempts });
+      expect(back!.handoff).toMatch(
+        new RegExp(`^Back from review: run ${run.id} ended ${status} \\(the node restarted\\)`),
+      );
+      expect(back!.handoff).toContain('may still salvage');
+      expect(back!.handoff).toContain('done: feature and tests');
+    }
+    const ev = db.repos.events
+      .list({ type: 'task.updated' })
+      .find((e) => (e.data as { from?: string }).from === 'review');
+    expect(ev?.data).toMatchObject({ action: 'released', from: 'review', to: 'ready', attempt_counted: false });
+  });
+
+  it('names the branch a failed run pushed', () => {
+    const { run } = reviewed('failed', 'dev', true);
+    const [back] = reopenUnmergedReview(deps(), run, 'exit 1');
+    expect(back!.handoff).toContain(`pushed branch \`vibem/run-${run.id}\` (workspace) holds the work`);
+  });
+
+  it('merged outcomes, test runs and tasks another active run holds are left alone', () => {
+    for (const status of ['succeeded', 'stopped', 'limited'] as RunStatus[]) {
+      const { task, run } = reviewed(status);
+      expect(reopenUnmergedReview(deps(), run, 'x'), status).toEqual([]);
+      expect(db.repos.tasks.get(task.id)!.status).toBe('review');
+    }
+    const test = reviewed('lost', 'test');
+    expect(reopenUnmergedReview(deps(), test.run, 'x')).toEqual([]);
+    const { task, run } = reviewed('lost');
+    const other = db.repos.runs.create({
+      project_id: projectId,
+      mode: 'test',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      task_ids: [task.id],
+    } as never);
+    expect(other.status).toBe('running');
+    expect(reopenUnmergedReview(deps(), run, 'x')).toEqual([]);
+    expect(db.repos.tasks.get(task.id)!.status).toBe('review');
   });
 });

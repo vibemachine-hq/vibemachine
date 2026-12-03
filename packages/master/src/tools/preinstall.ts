@@ -6,9 +6,13 @@
  * the global pin) through `tools.update` and records the versions in its result. Failures open one `health` item per
  * tool and node; failures of a node-level cause (no run image, no Docker, no disk, the same error for several tools)
  * one item per node instead (task VM-326). Tools not on the list are still installed on first use (task 259).
+ * A node without a run image yet (a fresh node: its helper containers start on the image its runs resolved, VM-314,
+ * else on its own `vibemachine-run:latest`, which a foreign-arch node does not have) defers the pass quietly — no
+ * item — and runs it again after the node's next run ended (task VM-666).
  */
 import { cacheEnvOf, CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
+  isTestNode,
   resolveConfig,
   type Config,
   type ConfigOverrides,
@@ -126,10 +130,18 @@ export interface ToolPreinstallDeps {
   events?: EventBus;
   /** Installs an MCP catalog server on the node (`mcp` catalog entries, task 296); without it they are skipped. */
   mcpInstall?: (nodeId: string, name: string) => Promise<{ version: string; installed: boolean }>;
+  /**
+   * Nodes whose pass was deferred for a missing run image (task VM-666), shared with {@link ToolPreinstallTrigger}:
+   * their next ended run queues the pass again.
+   */
+  deferred?: Set<string>;
 }
 
+/** A helper container of the pass could not start: the node has no run image yet (task VM-666). */
+const NO_RUN_IMAGE = /no such image/i;
+
 /** `packages` = a `nix` entry, installed by the node's package_sync into the shared profile (task 296). */
-type Outcome = 'present' | 'installed' | 'failed' | 'unknown' | 'packages';
+type Outcome = 'present' | 'installed' | 'failed' | 'unknown' | 'packages' | 'deferred';
 
 /** The `tool_preinstall` job: params `{node_id}`. */
 export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
@@ -143,8 +155,17 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
     const listed = (await deps.nodes.tools(node.id)).tools;
     const results: Record<string, { outcome: Outcome; version: string | null; error?: string }> = {};
     const failures: Failure[] = [];
+    // Set when a helper container found no run image (VM-666): the rest of the pass waits for the node's next run.
+    let noImage: string | null = null;
+    const deferRest = (from: number) => {
+      for (const rest of wanted.slice(from)) results[rest] ??= { outcome: 'deferred', version: null };
+    };
     for (const [i, name] of wanted.entries()) {
       signal.throwIfAborted();
+      if (noImage) {
+        deferRest(i);
+        break;
+      }
       progress(Math.round((i / Math.max(wanted.length, 1)) * 100), name);
       const current = listed.find((t) => t.name === name)?.current ?? null;
       const entry = entries.get(name);
@@ -169,6 +190,11 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
           log(`${name}: ${r.installed ? 'installed' : 'already installed'} ${r.version}`);
         } catch (err) {
           const message = (err as Error).message;
+          if (NO_RUN_IMAGE.test(message)) {
+            noImage = message;
+            results[name] = { outcome: 'deferred', version: null };
+            continue;
+          }
           results[name] = { outcome: 'failed', version: null, error: message.slice(0, 1500) };
           log(`${name}: failed: ${message}`);
           failures.push({ name, message });
@@ -206,17 +232,36 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
         }
       } catch (err) {
         const message = (err as Error).message;
+        if (NO_RUN_IMAGE.test(message)) {
+          noImage = message;
+          results[name] = { outcome: 'deferred', version: null };
+          continue;
+        }
         results[name] = { outcome: 'failed', version: null, error: message.slice(0, 1500) };
         log(`${name}: failed: ${message}`);
         failures.push({ name, message });
       }
     }
+    if (noImage) {
+      // Not the owner's to fix (VM-666): a run resolves the master's run image (VM-298/314), then the pass runs again.
+      deps.deferred?.add(node.id);
+      log(
+        `deferred: ${node.name} has no run image yet (${noImage.slice(0, 300)}); the pass runs again after the ` +
+          "node's next run, which resolves the master's run image. Runs install missing tools on first use.",
+      );
+    } else {
+      deps.deferred?.delete(node.id);
+    }
     reportFailures(deps, node, failures);
     for (const [name, r] of Object.entries(results)) {
       if (r.outcome === 'installed' || r.outcome === 'present') resolveFailed(deps, node, name);
     }
-    progress(100, 'done');
-    return { node_id: node.id, tools: results } as unknown as JsonObject;
+    progress(100, noImage ? 'deferred' : 'done');
+    return {
+      node_id: node.id,
+      tools: results,
+      ...(noImage ? { deferred: 'no run image yet' } : {}),
+    } as unknown as JsonObject;
   };
 }
 
@@ -257,11 +302,6 @@ interface Failure {
  * the cause instead of one per tool.
  */
 const NODE_CAUSES: { test: RegExp; cause: string; fix: string }[] = [
-  {
-    test: /no such image/i,
-    cause: 'the run image is missing on the node',
-    fix: 'Pull or build the run image on the node (`vibem node update <node>` brings the images of the master), then the next preinstall pass installs the tools.',
-  },
   {
     test: /cannot connect to the docker daemon|docker\.sock|docker (?:daemon )?(?:is )?(?:not running|unavailable)/i,
     cause: 'Docker is unavailable on the node',
@@ -362,6 +402,8 @@ export interface ToolPreinstallTriggerOptions {
   jobs: Pick<JobService, 'enqueue'>;
   nodes: Pick<NodeService, 'connectedNodes' | 'protocolOf' | 'load'>;
   repos: Pick<Repositories, 'config'>;
+  /** Nodes whose pass waits for a run image (task VM-666; shared with the runner). */
+  deferred?: Set<string>;
 }
 
 /** Queues preinstall jobs: on node connect ({@link onConnected}) and on changes of the list ({@link onEvent}). */
@@ -373,7 +415,10 @@ export class ToolPreinstallTrigger {
     if ((this.opts.nodes.protocolOf(nodeId) ?? 0) < TOOLS_PROTOCOL) return;
     let wanted: string[];
     try {
-      wanted = wantedTools(this.opts.repos, this.opts.nodes.load(nodeId));
+      const node = this.opts.nodes.load(nodeId);
+      // A run's test machine joined as a node (VM-667) is a fixture: nothing is installed on it ahead of time.
+      if (isTestNode(node)) return;
+      wanted = wantedTools(this.opts.repos, node);
     } catch {
       return; // invalid global config: the config API reports it
     }
@@ -383,6 +428,14 @@ export class ToolPreinstallTrigger {
 
   /** `config.changed` of `tools.preinstall` / `tools.exclude` in the global layer: every connected node. */
   onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
+    // A run ended on a node whose pass was deferred for a missing run image (VM-666): the run resolved one, try again.
+    if (event.type === 'run.ended') {
+      const nodeId = (event.data as { run?: { node_id?: unknown } }).run?.node_id;
+      if (typeof nodeId !== 'string' || !this.opts.deferred?.delete(nodeId)) return;
+      if (this.opts.nodes.connectedNodes().some((n) => n.id === nodeId)) this.onConnected(nodeId);
+      else this.opts.deferred.add(nodeId);
+      return;
+    }
     if (event.type !== 'config.changed') return;
     const data = event.data as { layer?: unknown; paths?: unknown };
     const paths = Array.isArray(data.paths) ? (data.paths as unknown[]) : [];

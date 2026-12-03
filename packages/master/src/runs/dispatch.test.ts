@@ -1291,6 +1291,29 @@ describe('NodeRunDispatcher.onNodeSessions (task 269)', () => {
   });
 });
 
+describe('a lost run’s review tasks (VM-632)', () => {
+  it('a node restart ends the run lost: its task in review whose branch never merged goes back to ready', () => {
+    const reviewed = mdb.repos.tasks.create({ project_id: project.id, title: 'Done before the restart' } as never);
+    mdb.repos.tasks.update(reviewed.id, { status: 'review', handoff: 'feature and tests done' } as never);
+    const working = mdb.repos.tasks.create({ project_id: project.id, title: 'Half done' } as never);
+    mdb.repos.tasks.update(working.id, { status: 'in_progress' } as never);
+    const run = mkRun({ status: 'running', task_ids: [reviewed.id, working.id] } as never);
+    dispatcher.onNodeSessions(nodeId, []);
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('lost');
+    expect(mdb.repos.tasks.get(working.id)?.status).toBe('ready');
+    const back = mdb.repos.tasks.get(reviewed.id)!;
+    expect(back.status).toBe('ready');
+    expect(back.handoff).toMatch(new RegExp(`^Back from review: run ${run.id} ended lost \\(the node restarted`));
+    // The unreachable-node sweep does the same.
+    const t2 = mdb.repos.tasks.create({ project_id: project.id, title: 'Reviewed elsewhere' } as never);
+    mdb.repos.tasks.update(t2.id, { status: 'review' } as never);
+    const r2 = mkRun({ status: 'running', task_ids: [t2.id] } as never);
+    dispatcher.onNodeUnreachable({ id: nodeId, name: 'pi' }, 10);
+    expect(mdb.repos.runs.get(r2.id)?.status).toBe('lost');
+    expect(mdb.repos.tasks.get(t2.id)?.status).toBe('ready');
+  });
+});
+
 describe('interactive sessions (task 360)', () => {
   const withRef = (extra: Partial<Run>, ref: string) => {
     const r = mkRun(extra);

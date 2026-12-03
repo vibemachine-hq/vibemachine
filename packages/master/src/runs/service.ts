@@ -48,7 +48,7 @@ import type { AccountMode, AccountService } from '../accounts/index.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
-import { releaseRunTasks, type ReleaseDeps } from '../tasks/release.js';
+import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
@@ -1362,6 +1362,32 @@ export class RunService {
     });
   }
 
+  /**
+   * A message to a session by its run (`POST /runs/:id/input`, live answers): for a controller session whose account
+   * is at its usage limit it goes through {@link controllerSend} — held and delivered after the reset, with the
+   * inbox item it answers (task VM-659) — instead of a turn that fails and loses it. Everything else is {@link input}.
+   */
+  async controllerInput(
+    run: Run,
+    text: string,
+    actor: string,
+    attachments: MessageAttachment[] = [],
+    opts: { item_id?: string | null } = {},
+  ): Promise<Run> {
+    const limited =
+      run.mode === 'controller' &&
+      !run.takeover &&
+      !!this.opts.repos.controllerPending &&
+      !!run.account_id &&
+      accountLimit(this.opts.repos.accounts?.get(run.account_id), this.now()) !== null;
+    if (!limited) return this.input(run, text, actor, attachments);
+    const project = this.projectOf(run);
+    // Only the project's current controller session: an older one is not where held messages go.
+    if (this.controllerOf(project)?.id !== run.id) return this.input(run, text, actor, attachments);
+    const sent = await this.controllerSend(project, text, actor, attachments, opts);
+    return sent.run ?? (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+  }
+
   /** The project's newest controller session in any state, or null. */
   private lastController(project: Project): Run | null {
     const runs = this.opts.repos.runs.list({ project_id: project.id }).filter((r) => r.mode === 'controller') as Run[];
@@ -2132,6 +2158,13 @@ export class RunService {
         actor,
         // The limit, not the work, failed it: a retried run costs its tasks no attempt (task VM-322).
         oomPlan?.retry ? { countAttempts: false } : {},
+      );
+      // Its tasks in review whose work never reached the merge branch (lost/failed dev or merge run) too (VM-632).
+      reopenUnmergedReview(
+        { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },
+        ended,
+        reason,
+        actor,
       );
       this.opts.events?.publish({
         type: 'run.ended',

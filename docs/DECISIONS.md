@@ -2605,3 +2605,24 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the transcript whether a succeeded gate session really ran the gate (VM-170's gate state could feed it later).
   The interim `prompt_builder.test.extra` paragraph "One full gate per test pass" is to be removed once this ships
   (controller request filed).
+- 2026-12-03 (task VM-632): a `dev`/`merge` run that ends `lost` or `failed` puts its tasks in `review` back to
+  `ready` (no attempt counted), since its branch is never merged; it used to leave them in review, where a lost merge
+  run's merge task kept lanes paused with no merge run to pick it up. A later salvage returns such dev tasks to review
+  behind the salvage merge task, and folds a lost merge run's salvaged branch into its own merge task instead of filing
+  a second one. A paused lane whose merge task no run holds is reported as `stuck` (API, CLI, Board, merge run's
+  `next` reason); it does not resume on its own, since resuming without the merge could hide real conflicts.
+- 2026-12-03 (task VM-664): the project switch `test_machines.enabled` gets a Danger zone card ("Test machines", owner
+  only, confirmation on, the nodes with `runtime.allow_test_machines` listed); the node half already showed in Node →
+  Settings → Runtime & isolation through the generic catalog. The optional "controller asks, owner confirms in the
+  Inbox, controller repeats with `--confirm`" flow for owner-only keys is **not** built: `test_machines` and
+  `full_access` are strict owner paths (SPEC §17.43), and a confirmation would let a controller set them with an
+  inbox click. The owner now has a one-click UI instead.
+- 2026-12-03 (task VM-598): the global controller's danger session does **not** receive bootstrap lines or join
+  tokens; VM-437's owner-only routing stays. This follows the owner's decision of 2026-12-02 (runs get privileged
+  test machines only through the node, VM-534/535): a fresh-machine install/join check is handed to a run, which
+  creates a node-managed test machine and provisions it with self-approval. The built-in skill owner-checks says so
+  instead of telling the session to start a privileged container and fetch the line.
+- 2026-12-03 (task VM-642): the master detects a half-open node connection by application silence (no message of
+  any kind for the 60 s unreachable limit, checked by the existing sweep) instead of `ws` ping/pong: heartbeats are
+  already every 10 s, it needs no new timer per socket and works the same with fake sockets in tests. A new close
+  code 4410 tells a live node to simply reconnect; the in-process node and build-only connections are exempt.

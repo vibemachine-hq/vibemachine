@@ -8,6 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SessionSecrets } from '../secrets/session.js';
 import { SecretVault } from '../secrets/vault.js';
+import { reopenUnmergedReview } from '../tasks/release.js';
 import { TaskService } from '../tasks/service.js';
 import { RunSalvage, SALVAGE_WINDOW_MS, salvageTokenName } from './salvage.js';
 
@@ -206,5 +207,81 @@ describe('RunSalvage (VM-155)', () => {
     mdb.repos.runs.update(lost.id, { status: 'lost' } as never);
     salvage.onSalvaged(node.id, msg);
     expect(mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge')).toHaveLength(1);
+  });
+
+  it('a dev task put back to ready when its run was lost returns to review behind the salvage merge task (VM-632)', () => {
+    const { node, project, task, mk } = setup();
+    salvage = new RunSalvage({
+      repos: mdb.repos,
+      events,
+      now: () => clock,
+      tasks: new TaskService({ db: mdb, events }),
+    });
+    const reviewed = mdb.repos.tasks.create({ project_id: project.id, title: 'Reviewed before the restart' } as never);
+    mdb.repos.tasks.update(reviewed.id, { status: 'review', handoff: 'all done, tests green' } as never);
+    const lost = mdb.repos.runs.update(mk('lost').id, { task_ids: [task.id, reviewed.id] } as never) as Run;
+    // The run ended lost: its review task is back to ready (its work is in no merge branch).
+    expect(reopenUnmergedReview({ repos: mdb.repos, events }, lost, 'the node restarted').map((t) => t.id)).toEqual([
+      reviewed.id,
+    ]);
+    expect(mdb.repos.tasks.get(reviewed.id)!.status).toBe('ready');
+    const branch = `vibem/run-${lost.id}`;
+    salvage.onSalvaged(node.id, {
+      type: 'run.salvaged',
+      run_id: lost.id,
+      at: new Date(T0).toISOString(),
+      pushed: [{ repo: 'workspace', branch, commits: [{ sha: 'e'.repeat(40), message: 'feat: reviewed work' }] }],
+      errors: [],
+    });
+    const merge = mdb.repos.tasks.list(project.id).find((t) => t.type === 'merge')!;
+    const back = mdb.repos.tasks.get(reviewed.id)!;
+    expect(back).toMatchObject({ status: 'review', depends_on: [merge.id] });
+    expect(back.handoff).toMatch(new RegExp(`^Back in review: the salvaged branch \`${branch}\``));
+    expect(back.handoff).toContain('all done, tests green');
+    // The task that was ready before (never reviewed) stays ready, with the salvage note.
+    expect(mdb.repos.tasks.get(task.id)).toMatchObject({ status: 'ready', depends_on: [] });
+    expect(mdb.repos.tasks.get(task.id)!.handoff).toMatch(/^Salvaged from lost run/);
+    const tasks = new TaskService({ db: mdb, events });
+    expect(tasks.next(project.id, 'test').task).toBeNull();
+    expect(tasks.next(project.id, 'merge').task?.id).toBe(merge.id);
+  });
+
+  it('a lost merge run’s salvaged branch goes to its own merge task, not a second one (VM-632)', () => {
+    const { node, project, mk } = setup();
+    salvage = new RunSalvage({
+      repos: mdb.repos,
+      events,
+      now: () => clock,
+      tasks: new TaskService({ db: mdb, events }),
+    });
+    const merge = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Merge vibem/run-OLD into main (workspace)',
+      type: 'merge',
+      description: 'Run OLD pushed `vibem/run-OLD`, which does not merge cleanly.',
+    } as never);
+    mdb.repos.tasks.update(merge.id, { status: 'review', handoff: 'conflicts resolved' } as never);
+    const lost = mdb.repos.runs.update(mk('lost').id, { mode: 'merge', task_ids: [merge.id] } as never) as Run;
+    reopenUnmergedReview({ repos: mdb.repos, events }, lost, 'the node restarted');
+    expect(mdb.repos.tasks.get(merge.id)!.status).toBe('ready');
+    const branch = `vibem/run-${lost.id}`;
+    salvage.onSalvaged(node.id, {
+      type: 'run.salvaged',
+      run_id: lost.id,
+      at: new Date(T0).toISOString(),
+      pushed: [{ repo: 'workspace', branch, commits: [{ sha: 'f'.repeat(40), message: 'Merge vibem/run-OLD' }] }],
+      errors: [],
+    });
+    const merges = mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge');
+    expect(merges.map((t) => t.id)).toEqual([merge.id]);
+    const after = mdb.repos.tasks.get(merge.id)!;
+    expect(after.status).toBe('ready');
+    expect(after.description).toContain(
+      `salvaged its branch \`${branch}\` (workspace), which holds its conflict resolution`,
+    );
+    expect(after.handoff).toMatch(/^Salvaged from lost run/);
+    const item = (mdb.repos.inbox.list({} as never) as InboxItem[])[0]!;
+    expect(item.context).toContain(`Merge task ${merge.key} merges the salvaged branch`);
+    expect(item.context).toContain('instead of resolving the conflicts again');
   });
 });

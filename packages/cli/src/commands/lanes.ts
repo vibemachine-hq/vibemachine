@@ -11,7 +11,7 @@ const laneLine = (l: LaneView) =>
   line(
     l.key,
     l.name,
-    l.status === 'open' ? (l.paused ? 'paused' : 'open') : 'closed',
+    l.status === 'open' ? (l.paused ? (l.stuck ? 'paused (stuck)' : 'paused') : 'open') : 'closed',
     `${l.progress.done}/${l.progress.total} done`,
     l.owned_paths.join(' '),
   );
@@ -67,7 +67,7 @@ export const laneCommands: Command[] = [
             'status',
             l.status === 'open'
               ? l.paused
-                ? `paused: ${l.paused.reason}`
+                ? `paused: ${l.paused.reason}${l.stuck ? ` (stuck: ${l.stuck})` : ''}`
                 : 'open'
               : `closed: ${l.closed_reason ?? ''}`,
           ],

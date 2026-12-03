@@ -6,7 +6,15 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
-import { LANES_PANEL_KEY, LaneDetails, laneColor, lanesKey, lanesPanelOpen, pausedTaskKey } from './Lanes.js';
+import {
+  LANES_PANEL_KEY,
+  LaneDetails,
+  laneColor,
+  lanesKey,
+  lanesPanelOpen,
+  pausedTaskKey,
+  pausedText,
+} from './Lanes.js';
 import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -156,6 +164,34 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('Its 1 task in the Lanes view');
     expect(html).toContain('Close lane…');
     expect(html).toContain('aria-label="Hide lane B details"');
+  });
+
+  it('a stuck paused lane says so in its details and strip (VM-632)', () => {
+    const merge = task(9, { title: 'Merge lane B' });
+    const stuck = lane('B', 'Node', [tasks[2]!], {
+      paused: { reason: 'merge conflict: SH-9', task_id: merge.id, at: now },
+      stuck: 'its run was lost (SH-9 in review)',
+    } as Partial<LaneView>);
+    const details = renderToString(
+      <StaticRouter location="/projects/shop/board">
+        <LaneDetails
+          project={project}
+          lane={stuck}
+          run={undefined}
+          pausedKey={pausedTaskKey(stuck, [merge])}
+          onHide={() => {}}
+          onClose={() => {}}
+        />
+      </StaticRouter>,
+    );
+    expect(details).toContain('data-testid="lane-stuck"');
+    expect(details).toMatch(/stuck<\/span>: <!-- -->its run was lost \(SH-9 in review\)/);
+    expect(pausedText(stuck)).toBe('paused: merge conflict: SH-9 (stuck: its run was lost (SH-9 in review))');
+    const html = render('/projects/shop/board', { lanes: [lanes[0]!, stuck], max: 2, runs: [] });
+    expect(html).toContain('(stuck)');
+    expect(html).toContain('title="paused: merge conflict: SH-9 (stuck: its run was lost (SH-9 in review))"');
+    // Not stuck: no stuck text.
+    expect(render('/projects/shop/board', { lanes, max: 2, runs: [] })).not.toContain('stuck');
   });
 
   it('the paused task: by id, else the first key in the reason, else none', () => {

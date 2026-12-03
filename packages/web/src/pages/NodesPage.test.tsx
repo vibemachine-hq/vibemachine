@@ -224,8 +224,23 @@ describe('NodesPage (task 71)', () => {
     expect(html).toContain('md:hidden');
   });
 
-  it("a run's test machine node shows a test machine pill (task VM-535)", () => {
-    const html = render('/nodes', (c) => {
+  it("a run's test machine node is hidden by default, shown with ?test=1 with a test machine pill (VM-535, VM-667)", () => {
+    const fill = (c: QueryClient) =>
+      c.setQueryData(NODES_KEYS.list, [
+        node(),
+        node({
+          id: '01N3',
+          name: 'tm-abcd1234-1',
+          labels: { 'vibem.test-machine': 'abcd1234-1', 'vibem.test-run': '01RUN' },
+          taints: ['vibem.test-machine:NoSchedule'],
+        }),
+      ]);
+    const hidden = render('/nodes', fill);
+    expect(hidden).not.toContain('tm-abcd1234-1');
+    expect(hidden).not.toContain('>test machine<');
+    expect(hidden).toContain('Show test machines (1)');
+    expect(hidden).toContain('aria-pressed="false"');
+    const html = render('/nodes?test=1', (c) => {
       c.setQueryData(NODES_KEYS.list, [
         node(),
         node({

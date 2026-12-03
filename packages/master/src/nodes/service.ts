@@ -140,6 +140,8 @@ import { resolveNodeItems } from '../inbox/health.js';
 export interface NodeSocket {
   send(data: string): void;
   close(code?: number, reason?: string): void;
+  /** Drops the socket without the closing handshake (`ws`): a half-open peer never answers a close (VM-642). */
+  terminate?(): void;
   on(event: 'message', listener: (data: unknown) => void): unknown;
   on(event: 'close', listener: () => void): unknown;
 }
@@ -219,6 +221,8 @@ interface Connection {
   inProcess?: boolean;
   /** When its hello was accepted (ms). */
   greetedAt?: number;
+  /** When the last message of any kind came in (ms; VM-642: a connection silent past the unreachable limit is closed). */
+  lastMessageAt?: number;
   /** It answers `node.update_finish` (`hello.capabilities.update_finish`, task VM-465). */
   updateFinish?: boolean;
   /** It answers `node.smoke_run` (`hello.capabilities.smoke_run`, task VM-468). */
@@ -2340,18 +2344,42 @@ export class NodeService {
         socket.close(NODE_WS_CLOSE.badMessage, 'internal error');
       }
     });
-    socket.on('close', () => {
-      if (conn.helloTimer) clearTimeout(conn.helloTimer);
-      for (const p of conn.pending.values()) {
-        clearTimeout(p.timer);
-        p.reject(
-          new HttpError(503, 'unavailable', 'the node disconnected before answering', { reason: 'node_disconnected' }),
-        );
+    socket.on('close', () => this.dropConnection(nodeId, conn));
+  }
+
+  /** Forgets a connection: pending requests fail as disconnected, tunnel streams end (socket closed or given up). */
+  private dropConnection(nodeId: string, conn: Connection): void {
+    if (conn.helloTimer) clearTimeout(conn.helloTimer);
+    for (const p of conn.pending.values()) {
+      clearTimeout(p.timer);
+      p.reject(
+        new HttpError(503, 'unavailable', 'the node disconnected before answering', { reason: 'node_disconnected' }),
+      );
+    }
+    conn.pending.clear();
+    conn.tunnel.closeAll();
+    if (this.connections.get(nodeId) === conn) this.connections.delete(nodeId);
+  }
+
+  /**
+   * Closes greeted connections that sent nothing for longer than the unreachable limit (VM-642): a half-open socket
+   * (node machine gone, network dropped) keeps `connected()` true until TCP gives up, hours later, so the node's runs
+   * would never be ended as lost. The master's in-process node and build-only connections (which never heartbeat)
+   * are left alone. The node, if it is alive after all, reconnects.
+   */
+  private closeSilent(limit: number): void {
+    for (const [nodeId, conn] of [...this.connections]) {
+      if (!conn.greeted || conn.inProcess || conn.buildOnly) continue;
+      const last = conn.lastMessageAt ?? conn.greetedAt;
+      if (last === undefined || this.now() - last <= limit) continue;
+      this.dropConnection(nodeId, conn);
+      try {
+        conn.socket.close(NODE_WS_CLOSE.silent, 'no heartbeat');
+        conn.socket.terminate?.();
+      } catch (err) {
+        this.opts.onError?.(err);
       }
-      conn.pending.clear();
-      conn.tunnel.closeAll();
-      if (this.connections.get(nodeId) === conn) this.connections.delete(nodeId);
-    });
+    }
   }
 
   /**
@@ -2386,6 +2414,7 @@ export class NodeService {
   }
 
   private onMessage(nodeId: string, conn: Connection, data: unknown): void {
+    conn.lastMessageAt = this.now();
     let raw: unknown;
     try {
       raw = JSON.parse(String(data));
@@ -2755,10 +2784,12 @@ export class NodeService {
 
   /**
    * Marks `ready`/`draining` nodes `unreachable` when their last heartbeat is older than 60 s (or they never sent
-   * one and are not connected). Returns the nodes that changed.
+   * one and are not connected). Connections silent for as long are closed first (VM-642). Returns the nodes that
+   * changed.
    */
   sweep(): Node[] {
     const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;
+    this.closeSilent(limit);
     const changed: Node[] = [];
     for (const node of this.repos.nodes.list()) {
       if (node.status !== 'ready' && node.status !== 'draining') continue;

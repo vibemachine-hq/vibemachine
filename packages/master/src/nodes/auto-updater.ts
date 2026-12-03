@@ -11,7 +11,7 @@
  * the node is down) — leaves the old version running, uncordons it, records `node.auto_update.failed` and raises the
  * health item `node-auto-update:<node id>`.
  */
-import { inWorkWindows, nodeSetting, type Node } from '@vibem/shared';
+import { isTestNode, inWorkWindows, nodeSetting, type Node } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
@@ -124,6 +124,8 @@ export class NodeAutoUpdater {
 
   private async maybeUpdate(node: Node, timeZone: string): Promise<void> {
     if (node.status !== 'ready' || !this.deps.nodes.connected(node.id)) return;
+    // A run's test machine joined as a node (VM-667) lives as long as its run: never auto-updated.
+    if (isTestNode(node)) return;
     const state = autoUpdateState({
       node,
       live: this.deps.nodes.liveBuild(node.id),

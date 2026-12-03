@@ -76,6 +76,12 @@ export const LaneView = named(
      * actionable dev task in this lane: VM-1 waits for VM-270 (waiting)". Absent when the lane has ready work.
      */
     idle_reason: z.string().optional(),
+    /**
+     * A paused lane whose merge task nobody works on (VM-632: no active run holds it and it is in review, blocked,
+     * waiting or backlog): why, e.g. "its run was lost (VM-628 in review)". Absent while a run (or the next merge run,
+     * the task being ready) can still unpause it.
+     */
+    stuck: z.string().optional(),
   }),
 );
 export type LaneView = z.infer<typeof LaneView>;

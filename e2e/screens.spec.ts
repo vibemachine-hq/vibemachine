@@ -2803,7 +2803,7 @@ test('nodes: the run slot summary counts like the Dashboard KPI, controller sess
   await check(page, w, info, 'dashboard-run-kpi');
 });
 
-test("nodes: a run's test machine node carries a test machine pill in the list and the detail (VM-535)", async ({
+test("nodes: a run's test machine node is hidden by default, shown on request with a test machine pill in the list and the detail (VM-535, VM-667)", async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -2827,6 +2827,13 @@ test("nodes: a run's test machine node carries a test machine pill in the list a
   });
   await page.goto(`${base()}/nodes`);
   await settle(page);
+  // Hidden by default (VM-667): the list offers to show them.
+  const toggle = page.getByRole('button', { name: /^Show test machines \(\d+\)$/ }).filter({ visible: true });
+  await expect(toggle).toBeVisible();
+  await expect(page.getByText('test machine', { exact: true }).filter({ visible: true })).toHaveCount(0);
+  await check(page, w, info, 'nodes-test-machine-hidden');
+  await toggle.click();
+  await expect(page).toHaveURL(/[?&]test=1/);
   const pill = page.getByText('test machine', { exact: true }).filter({ visible: true }).first();
   await expect(pill).toBeVisible();
   await expect(pill).toHaveAttribute('title', /^Test machine abcd1234-1 of run .*takes no runs/);
@@ -8437,6 +8444,81 @@ test('settings: full machine access — Danger zone card, confirm, project and n
   expect(w.problems).toEqual([]);
 });
 
+test('settings: test machines — node switch in Runtime & isolation, project switch in the Danger zone with the allowing nodes (VM-664)', async ({
+  page,
+}, info) => {
+  test.setTimeout(60_000);
+  const w = watch(page);
+  const nodes = await api<{ items: { id: string; name: string }[] }>(page, '/nodes');
+  const node = nodes.items[0]!;
+  const reset = async () => {
+    await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { test_machines: { enabled: null } } });
+    await page.request.patch(`${base()}/api/v1/nodes/${node.id}`, {
+      data: { settings: { 'runtime.allow_test_machines': null } },
+    });
+  };
+  try {
+    // The project half: off, no node allows it yet.
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    const card = page
+      .locator('div')
+      .filter({ has: page.getByRole('heading', { name: 'Test machines', exact: true }) })
+      .last();
+    await expect(card).toContainText('systemd as PID 1');
+    await expect(card).toContainText('Both switches must be on');
+    await expect(card.getByTestId('test-machine-nodes')).toContainText('No node allows test machines yet');
+    await check(page, w, info, 'vm664-test-machines-off');
+
+    // The node half: Node → Settings → Runtime & isolation, found by search, switched on through the save bar.
+    await page.goto(`${base()}/nodes/${node.id}/settings`);
+    await settle(page);
+    const settings = page.getByTestId('node-settings');
+    await settings.getByRole('searchbox', { name: 'Find a setting' }).fill('test machines');
+    const row = settings.locator('[data-key="runtime.allow_test_machines"]');
+    await expect(row).toBeVisible();
+    await expect(settings.getByRole('region', { name: 'Runtime & isolation' })).toContainText('Allow test machines');
+    await row.getByRole('switch', { name: 'Allow test machines' }).click();
+    await check(page, w, info, 'vm664-node-allow-test-machines');
+    await page
+      .getByRole('region', { name: 'Unsaved changes' })
+      .getByRole('button', { name: /^Save 1 change$/ })
+      .click();
+    await expect(page.getByRole('region', { name: 'Unsaved changes' })).toHaveCount(0);
+    await expect
+      .poll(
+        async () =>
+          (await api<{ effective_settings?: Record<string, unknown> }>(page, `/nodes/${node.id}`)).effective_settings?.[
+            'runtime.allow_test_machines'
+          ],
+      )
+      .toBe(true);
+
+    // Back in the project: the node is listed; turning the switch on asks first.
+    await page.goto(`${base()}/projects/shop/settings?section=danger`);
+    await settle(page);
+    await expect(card.getByTestId('test-machine-nodes')).toContainText(`Nodes that allow test machines: ${node.name}`);
+    await card.getByRole('switch', { name: 'Test machines' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText('Test machines for Shop?');
+    await expect(dialog).toContainText('On the node (Allow test machines)');
+    await check(page, w, info, 'vm664-test-machines-dialog');
+    await dialog.getByRole('button', { name: 'Turn on' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(card.getByRole('switch', { name: 'Test machines' })).toHaveAttribute('aria-checked', 'true');
+    await expect(card.getByText('test machines', { exact: true })).toBeVisible();
+    const config = await api<{ data: { test_machines?: { enabled?: boolean } } }>(page, '/projects/shop/config');
+    expect(config.data.test_machines?.enabled).toBe(true);
+    await check(page, w, info, 'vm664-test-machines-on');
+    // Off again at once (no confirmation).
+    await card.getByRole('switch', { name: 'Test machines' }).click();
+    await expect(card.getByRole('switch', { name: 'Test machines' })).toHaveAttribute('aria-checked', 'false');
+  } finally {
+    await reset();
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('board: tasks waiting for the owner sit below a "Waiting for you" divider in In progress, tinted, with what to do (VM-339)', async ({
   page,
 }, info) => {
@@ -9771,7 +9853,7 @@ test('board: compact Lanes panel — 5 lanes fit in a strip, details on click, c
     }
     // The paused lane names its merge task as a link.
     const laneB = items.filter({ hasText: 'paused' }).first();
-    await expect(laneB.getByRole('link', { name: 'SM-12' })).toHaveAttribute('href', /board\?task=SM-12$/);
+    await expect(laneB.getByRole('link', { name: /^SM-\d+$/ })).toHaveAttribute('href', /board\?task=SM-\d+$/);
     await check(page, w, info, `vm481-lanes-strip-${theme}`);
     // Details of one lane on click: owned paths, why, its tasks link, Close lane…; a second click hides them.
     await items.filter({ hasText: 'Registry' }).getByRole('button').click();
@@ -9811,6 +9893,41 @@ test('board: compact Lanes panel — 5 lanes fit in a strip, details on click, c
   await check(page, w, info, 'vm481-lanes-view-one-lane');
   await page.getByRole('link', { name: 'Show all lanes' }).click();
   await expect(board.getByText('Docs: supported players matrix')).toBeVisible();
+});
+
+test('board: a lane paused on a merge task whose run was lost shows as stuck in the strip, details and Lanes view (VM-632)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  // The API: seeded lane B waits for a merge task in review whose merge run was lost.
+  const lane = await api<{ paused: { reason: string } | null; stuck?: string }>(page, '/projects/sync-music/lanes/B');
+  const key = /SM-\d+/.exec(lane.paused?.reason ?? '')?.[0];
+  expect(key, JSON.stringify(lane)).toBeTruthy();
+  expect(lane.stuck).toBe(`its run was lost (${key} in review)`);
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
+  await page.reload();
+  await settle(page);
+  const panel = page.getByRole('region', { name: 'Lanes' });
+  if (phone) {
+    // Collapsed on phones: lane B's dot says paused, stuck.
+    await expect(panel.getByTestId('lanes-collapsed').getByLabel('paused, stuck')).toHaveCount(1);
+    await panel.getByRole('button', { name: 'Lanes', exact: true }).click();
+  }
+  const item = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem').filter({ hasText: 'paused' });
+  await expect(item).toContainText('paused (stuck): merge conflict:');
+  await expect(item.getByRole('link', { name: key! })).toHaveAttribute('href', new RegExp(`board\\?task=${key}$`));
+  await check(page, w, info, 'vm632-lane-stuck-strip');
+  await item.getByRole('button').first().click();
+  const details = panel.getByRole('article', { name: 'Lane B details' });
+  await expect(details.getByTestId('lane-stuck')).toHaveText(`(stuck: its run was lost (${key} in review))`);
+  await check(page, w, info, 'vm632-lane-stuck-details');
+  // The Lanes view: lane B's row header says paused · stuck.
+  await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+  await settle(page);
+  await expect(page.getByRole('table', { name: 'Lanes board' }).getByText('paused · stuck')).toBeVisible();
+  await check(page, w, info, 'vm632-lanes-view-stuck');
 });
 
 test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({

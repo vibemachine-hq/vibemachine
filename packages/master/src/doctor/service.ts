@@ -17,13 +17,13 @@ import {
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { restrictFile } from '../fs-private.js';
-import { HealthItems } from '../inbox/health.js';
+import { HealthItems, quietNodeIds } from '../inbox/health.js';
 import { nodeConnection, runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 
 export interface DoctorServiceOptions {
   deps: DoctorDeps;
   checks?: readonly DoctorCheckDef[];
-  repos?: Pick<Repositories, 'inbox'>;
+  repos?: Pick<Repositories, 'inbox'> & Partial<Pick<Repositories, 'nodes'>>;
   events?: EventBus;
   /** How often a scheduled run is due (default 24 h; config `doctor.interval_hours`, read at each tick); the timer
    *  looks every `tickMs` (default 15 min). */
@@ -160,8 +160,10 @@ export class DoctorService {
     if (!this.opts.repos) return;
     const health = new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: this.opts.deps.now });
     const failing = new Set<string>();
+    // Test machines joined as nodes (VM-667) are fixtures of a run: no items about them.
+    const quiet = quietNodeIds(this.opts.repos);
     for (const c of report.checks) {
-      if (c.status === 'ok') continue;
+      if (c.status === 'ok' || (c.node_id && quiet.has(c.node_id))) continue;
       const key = `doctor:${checkKey(c)}`;
       // A warning keeps an item the health watch (task VM-142) opened for it; only failures raise one here.
       failing.add(key);

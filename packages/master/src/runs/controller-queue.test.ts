@@ -10,6 +10,7 @@ import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SecretVault } from '../secrets/vault.js';
+import { LiveAnswers } from '../inbox/live-answers.js';
 import { limitClock, nextCheckIn, pendingMessage, queuedNote } from './controller-queue.js';
 import { RunService, type RunDispatcher } from './service.js';
 
@@ -173,6 +174,51 @@ describe('controller queue at a usage limit (VM-645)', () => {
     expect(notes.slice(-2).map((n) => n.item)).toEqual([first.id, second.id]);
     expect(notes.at(-1)?.text).toBe(`Delivered to the controller after its usage limit (session ${session.id}).`);
     expect(published.at(-1)?.data).toMatchObject({ count: 0, delivered: 2 });
+  });
+
+  it('a live answer and direct input to a limited controller are held and delivered after the reset (VM-659)', async () => {
+    const session = running((await svc.controllerSend(shop, 'ask the owner about the port', 'owner')).run!);
+    limitTurn(session);
+    svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle for 30 min', 'system');
+    const asked = item('Which port?');
+    const answer = {
+      ...asked,
+      created_by: `controller:${shop.id}`,
+      status: 'answered',
+      answer: { option: null, text: 'use 3118', by: 'owner', at: '2026-12-03T16:31:00.000Z' },
+    } as never;
+    const live = new LiveAnswers({
+      repos: mdb.repos,
+      steer: () => Promise.resolve(),
+      input: (run, text, itemId) => svc.controllerInput(run, text, 'system', [], { item_id: itemId }),
+    });
+    nowMs = Date.parse('2026-12-03T16:31:00.000Z');
+    const before = sent.length;
+    expect(await live.onAnswered(answer)).toEqual({ steered: [], told: session.id });
+    // Not sent into a turn that would fail on the limit: held, with the item noted.
+    expect(sent).toHaveLength(before);
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => [m.inbox_item_id, m.actor])).toEqual([
+      [null, 'owner'],
+      [asked.id, 'system'],
+    ]);
+    expect(notes.at(-1)).toEqual({ item: asked.id, text: 'Controller is at its usage limit until 17:00 Z; queued.' });
+    // POST /runs/:id/input on the limited controller: held too, the session returned.
+    const direct = await svc.controllerInput(mdb.repos.runs.get(session.id) as Run, 'and restart it', 'owner');
+    expect(direct.id).toBe(session.id);
+    expect(sent).toHaveLength(before);
+    expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(3);
+    // After the reset: one resumed turn with all three, the answer among them.
+    nowMs = Date.parse('2026-12-03T17:01:00.000Z');
+    expect(await svc.deliverPending()).toBe(3);
+    expect(sent.at(-1)).toMatchObject({ kind: 'resume', run: session.id });
+    expect(sent.at(-1)!.text).toContain('The owner answered inbox item');
+    expect(sent.at(-1)!.text).toContain('use 3118');
+    expect(sent.at(-1)!.text).toContain('and restart it');
+    expect(mdb.repos.controllerPending.list()).toEqual([]);
+    // Not limited any more: input goes straight to the session as before.
+    running(mdb.repos.runs.get(session.id) as Run);
+    await svc.controllerInput(mdb.repos.runs.get(session.id) as Run, 'thanks', 'owner');
+    expect(mdb.repos.controllerPending.list()).toEqual([]);
   });
 
   it('a held message waits in front of a new one: the next message after the reset carries both, in order', async () => {

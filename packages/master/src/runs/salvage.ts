@@ -11,6 +11,7 @@
 import type { JsonObject, NodeRunSalvagedMessage, NodeRunStartMessage, Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { reopenedNote } from '../tasks/release.js';
 import type { TaskService } from '../tasks/service.js';
 import { runGitTokenNames, runStartRepo } from './dispatch.js';
 import { mergeTaskTitle } from './merge.js';
@@ -147,6 +148,14 @@ export class RunSalvage {
       `Salvaged from lost run ${run.id} at ${at}: its committed work (uncommitted changes as a "WIP from lost run" ` +
       `commit) is on ${saved.join(', ')}. Continue from that branch (fetch it and merge it into your run branch) ` +
       'instead of redoing the work.';
+    // Tasks the run had moved to review, put back to ready when it was lost (VM-632): with a merge task for the salvaged
+    // branch they can wait in review again (decided before the salvage note goes on top of their handoff).
+    const reopened = new Set(
+      run.task_ids.filter((id) => {
+        const t = this.opts.repos.tasks.get(id);
+        return t?.status === 'ready' && (t.handoff ?? '').startsWith(reopenedNote(run.id));
+      }),
+    );
     const tasks: { key: string; title: string; status: string }[] = [];
     for (const id of run.task_ids) {
       const task = this.opts.repos.tasks.get(id);
@@ -156,7 +165,7 @@ export class RunSalvage {
       const handoff = [note, task.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, HANDOFF_MAX);
       this.opts.repos.tasks.update(task.id, { handoff });
     }
-    const merges = this.mergeTasks(run, msg, tasks);
+    const merges = this.mergeTasks(run, msg, tasks, reopened);
     const lines = [
       `Run ${run.id} (${run.mode}) was lost when its node restarted; the node saved its work and pushed it:`,
       ...msg.pushed.flatMap((p) => [
@@ -168,7 +177,7 @@ export class RunSalvage {
         ? `Tasks: ${tasks.map((t) => `${t.key} ${t.title} (${t.status})`).join('; ')}. Open ones got a handoff note pointing at the branch; the next run continues from it.`
         : 'The run had no tasks.',
       merges.length
-        ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.`
+        ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.${run.mode === 'merge' ? " The branch holds the lost merge run's resolution: the next merge run merges it instead of resolving the conflicts again." : ''}`
         : 'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.',
       ...(msg.errors.length ? ['Not saved:', ...msg.errors.map((e) => `- ${e}`)] : []),
     ];
@@ -204,6 +213,12 @@ export class RunSalvage {
     });
   }
 
+  private heldByActiveRun(projectId: string, taskId: string): boolean {
+    return (['queued', 'starting', 'running', 'idle'] as const).some((status) =>
+      this.opts.repos.runs.list({ project_id: projectId, status }).some((r) => r.task_ids.includes(taskId)),
+    );
+  }
+
   /**
    * One merge task per salvaged branch with commits (VM-528): the work of a lost run is otherwise in no merge branch
    * while its tasks that reached `review` before the node restarted wait for a test run that cannot see their code.
@@ -215,11 +230,34 @@ export class RunSalvage {
     run: Run,
     msg: NodeRunSalvagedMessage,
     tasks: readonly { key: string; title: string; status: string }[],
+    reopened: ReadonlySet<string> = new Set(),
   ): { key: string; id: string }[] {
-    const create = this.opts.tasks?.create.bind(this.opts.tasks);
-    if (!create) return [];
     const { repos } = this.opts;
     const out: { key: string; id: string }[] = [];
+    // A lost merge run (VM-632): its own open merge tasks take the salvaged branch, which already holds the
+    // resolution — the next merge run merges that branch instead of redoing the conflicts; no second merge task.
+    const ownMerges = run.task_ids
+      .map((id) => repos.tasks.get(id))
+      .filter((t): t is NonNullable<typeof t> => !!t && t.type === 'merge' && OPEN.has(t.status));
+    if (ownMerges.length > 0) {
+      const branches = msg.pushed.filter((p) => p.commits.length > 0);
+      if (branches.length === 0) return [];
+      const note =
+        `\n\n**Salvaged resolution (VM-632).** Merge run ${run.id} was lost after working on this task; the node ` +
+        `salvaged its branch ${branches.map((p) => `\`${p.branch}\` (${p.repo})`).join(', ')}, which holds its ` +
+        `conflict resolution. Merge that branch into your run branch first (\`git fetch origin <branch>\` and ` +
+        `\`git merge origin/<branch>\`), check the result and finish from there instead of resolving the conflicts ` +
+        'again.';
+      for (const t of ownMerges) {
+        if (!t.description.includes(branches[0]!.branch)) {
+          repos.tasks.update(t.id, { description: (t.description + note).slice(0, 65_536) });
+        }
+        out.push({ key: t.key, id: t.id });
+      }
+      return out;
+    }
+    const create = this.opts.tasks?.create.bind(this.opts.tasks);
+    if (!create) return [];
     for (const p of msg.pushed) {
       const repo = repos.repos.list(run.project_id).find((r) => r.name === p.repo);
       if (!repo || repo.readonly || repo.role === 'reference' || p.commits.length === 0) continue;
@@ -261,11 +299,33 @@ export class RunSalvage {
             { kind: 'controller', actor: 'system' },
           );
         out.push({ key: task.key, id: task.id });
-        // The run's tasks in review wait for the merge (VM-528).
+        // The run's tasks in review wait for the merge (VM-528); those put back to ready when the run was lost
+        // (VM-632) return to review behind it — their work is on the salvaged branch, a test run verifies it after
+        // the merge. Not when a run picked one up meanwhile.
         for (const id of run.task_ids) {
           const t = repos.tasks.get(id);
-          if (!t || t.status !== 'review' || t.depends_on.includes(task.id)) continue;
-          repos.tasks.update(t.id, { depends_on: [...t.depends_on, task.id] });
+          if (!t || t.depends_on.includes(task.id)) continue;
+          if (t.status === 'review') {
+            repos.tasks.update(t.id, { depends_on: [...t.depends_on, task.id] });
+          } else if (reopened.has(t.id) && t.status === 'ready' && !this.heldByActiveRun(t.project_id, t.id)) {
+            const back =
+              `Back in review: the salvaged branch \`${p.branch}\` holds this task's work; merge task ${task.key} ` +
+              'merges it, then a test run verifies this task.';
+            repos.tasks.update(t.id, {
+              status: 'review',
+              depends_on: [...t.depends_on, task.id],
+              handoff: [back, t.handoff ?? ''].filter(Boolean).join('\n\n').slice(0, HANDOFF_MAX),
+            });
+            this.opts.events?.publish({
+              type: 'task.updated',
+              actor: 'system',
+              project_id: t.project_id,
+              task_id: t.id,
+              run_id: run.id,
+              summary: `${t.key}: ready → review (work salvaged to ${p.branch}; waits for ${task.key})`,
+              data: { action: 'salvaged', from: 'ready', to: 'review', merge_task: task.key } as unknown as JsonObject,
+            } as never);
+          }
         }
       } catch (err) {
         this.opts.log?.('salvage merge task could not be created', {

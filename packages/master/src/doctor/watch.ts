@@ -12,7 +12,7 @@
 import type { DoctorCheck, InboxItem } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
-import { HealthItems } from '../inbox/health.js';
+import { HealthItems, quietNodeIds } from '../inbox/health.js';
 import { DOCTOR_CHECKS, runChecks, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 import { checkKey } from './service.js';
 
@@ -46,7 +46,7 @@ export const WATCH_DEFAULTS: WatchConfig = { tick_minutes: 2, fail_after: 2, rec
 
 export interface HealthWatchOptions {
   deps: DoctorDeps;
-  repos: Pick<Repositories, 'inbox'>;
+  repos: Pick<Repositories, 'inbox'> & Partial<Pick<Repositories, 'nodes'>>;
   events?: Pick<EventBus, 'publish'> | undefined;
   /** Read at every tick (config changes apply without a restart). */
   config?: () => WatchConfig;
@@ -88,7 +88,10 @@ export class HealthWatch {
     const resolved: InboxItem[] = [];
     const seen = new Set<string>();
     const ids = new Set((this.opts.checks ?? WATCH_CHECKS).map((c) => c.id));
+    // Test machines joined as nodes (VM-667) are fixtures of a run: no items about them.
+    const quiet = quietNodeIds(this.opts.repos);
     for (const c of checks) {
+      if (c.node_id && quiet.has(c.node_id)) continue;
       const key = `${KEY}${checkKey(c)}`;
       seen.add(key);
       if (c.status === 'ok') {

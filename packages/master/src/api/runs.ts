@@ -235,7 +235,8 @@ export function registerRunRoutes(
       );
     }
     registerRoute(api, routes.inputRun, deps, ({ params, body, principal }) =>
-      runs.input(runs.load(params.id), body.text, actorOf(principal), body.attachments ?? []),
+      // A controller at its usage limit holds the message for the reset (VM-659).
+      runs.controllerInput(runs.load(params.id), body.text, actorOf(principal), body.attachments ?? []),
     );
     // Delivery of messages to interactive sessions (task VM-172).
     registerRoute(api, routes.getRunInputs, deps, ({ params }) => runs.inputs(runs.load(params.id)));

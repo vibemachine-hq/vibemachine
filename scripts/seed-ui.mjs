@@ -1271,7 +1271,34 @@ const laneB = r.lanes.create({
   justification: 'controller: device code only, no shared modules touched',
   created_by: 'controller:music',
 });
-r.lanes.update(laneB.id, { paused: { reason: 'merge conflict: SM-12', task_id: null, at: iso(30) } });
+// Lane B waits for a merge task whose merge run was lost after moving it to review (VM-632): the lane is stuck.
+const lbMerge = r.tasks.create({
+  project_id: music.id,
+  title: 'Merge vibem/run-01JLANEB0000000000000000 into main (workspace)',
+  type: 'merge',
+  status: 'review',
+  priority: 0,
+  labels: ['merge'],
+});
+r.lanes.update(laneB.id, {
+  paused: { reason: `merge conflict: ${lbMerge.key}`, task_id: lbMerge.id, at: iso(30) },
+});
+const lbLost = r.runs.create({
+  project_id: music.id,
+  mode: 'merge',
+  provider: 'claude',
+  model: 'claude-sonnet-5-5',
+  effort: 'medium',
+  status: 'lost',
+  node_id: node.id,
+  account_id: claude.id,
+  task_ids: [lbMerge.id],
+});
+r.runs.update(lbLost.id, {
+  started_at: iso(28),
+  ended_at: iso(26),
+  reason: 'the node restarted; the session is gone',
+});
 const lcWait = laneTask('Hardware check on the owner’s DAC', 'waiting', 2);
 const lc1 = r.tasks.create({
   project_id: music.id,

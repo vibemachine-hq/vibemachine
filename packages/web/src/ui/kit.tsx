@@ -143,6 +143,11 @@ export function FullAccessPill({ what = 'run' }: { what?: 'run' | 'project' | 'n
   );
 }
 
+/** The owner allowed test machines on the node (setting `runtime.allow_test_machines`, tasks VM-534/VM-664). */
+export function allowsTestMachines(n: { effective_settings?: Record<string, unknown> | undefined }): boolean {
+  return n.effective_settings?.['runtime.allow_test_machines'] === true;
+}
+
 /** The owner allowed full machine access on the node (setting `runtime.allow_full_access`, task VM-36). */
 export function allowsFullAccess(n: { effective_settings?: Record<string, unknown> | undefined }): boolean {
   return n.effective_settings?.['runtime.allow_full_access'] === true;

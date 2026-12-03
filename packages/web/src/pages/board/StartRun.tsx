@@ -9,7 +9,7 @@
  * allocatable resources are taken.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Node, Project, Run, RunPreview, Task } from '@vibem/shared';
+import { isTestNode, type Node, type Project, type Run, type RunPreview, type Task } from '@vibem/shared';
 import { Play } from 'lucide-react';
 import { createContext, useState } from 'react';
 import { Link } from 'react-router';
@@ -95,7 +95,10 @@ function useReadyNodes() {
   return useQuery({
     queryKey: ['nodes', 'start-run'],
     queryFn: async () =>
-      ((await api.ops.listNodes({ query: { limit: 100 } })).items as Node[]).filter((n) => n.status === 'ready'),
+      // A run's test machine joined as a node takes no runs (VM-535/VM-667): not offered.
+      ((await api.ops.listNodes({ query: { limit: 100 } })).items as Node[]).filter(
+        (n) => n.status === 'ready' && !isTestNode(n),
+      ),
     staleTime: 30_000,
   });
 }

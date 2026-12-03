@@ -46,10 +46,11 @@ evidence. Without danger mode (\`vibem danger\` shows it) you only discuss check
 - Unit/IT/e2e: the commands the steps name, in the worktree, with a timeout, in the foreground.
 - Host-only ITs (\`scripts/host-it.sh\`, \`compose-smoke.sh\`, \`probe-it.sh\`, \`cluster-it.sh\`, \`gitea-it.sh\`,
   \`ssh-it.sh\`, \`ntfy-it.sh\`): run them from the worktree; they create and remove their own \`vibem-test-*\` stacks.
-- Throwaway machine (install/join checks): a privileged systemd + Docker container named \`vibem-test-machine-<n>\`,
-  \`--memory\` capped, no restart policy; provision it through the real bootstrap line (\`vibem node provision --name <n>\`:
-  for the global controller the line goes to the owner's inbox - when you cannot get it, that step needs the owner).
-  Provisioning without an agent: \`vibem provision start <probe-id> --no-agent\`, then \`vibem provision exec <id>\`.
+- Fresh machine (install/join checks): runs do these, not you (VM-534/535, VM-598). A run gets a node-managed test
+  machine (\`vibem test-machine create --node <n>\`, \`exec\`, \`rm\`; needs the node's Allow test machines and the
+  project's Test machines switch) and provisions it itself. Hand the step to one (\`vibem run start --task <KEY>\`) and
+  answer from its evidence; never start privileged containers yourself. Your bootstrap lines and join tokens stay
+  owner-only (they go to the owner's inbox, VM-437).
 - Dev deploy only when the steps say so: the companion's deploy-dev script named by the host rules, on the worktree's
   commit; afterwards dev goes back to main the same way.
 - Keep the evidence as you go: each command, its exit code, the 1-5 output lines that prove the point

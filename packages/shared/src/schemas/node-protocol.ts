@@ -54,6 +54,8 @@ export const NODE_WS_CLOSE = {
   helloTimeout: 4408,
   /** The same node connected again; the older socket is closed. */
   replaced: 4409,
+  /** Nothing from the node for longer than the unreachable limit (VM-642): the master gives the socket up; reconnect. */
+  silent: 4410,
   /** `hello.proto` is neither the master's protocol nor the previous one: the node is cordoned until it is updated. Do not reconnect. */
   protocolMismatch: 4426,
 } as const;
