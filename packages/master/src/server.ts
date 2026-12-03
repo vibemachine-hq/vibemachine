@@ -11,6 +11,7 @@ import { ensurePrivateDir } from './fs-private.js';
 import { MasterLock } from './lock.js';
 import { createLogger } from './logger.js';
 import { Redactor } from './redact.js';
+import { importGiteaToken } from './git/bundled-gitea.js';
 import { loadMasterKey, SecretVault } from './secrets/index.js';
 import { certHosts, NodeTls } from './tls/node-tls.js';
 import { findWebRoot } from './web.js';
@@ -78,6 +79,13 @@ export async function startMaster(
     if (unreadable.length > 0) {
       logger.error({ unreadable }, 'secrets cannot be decrypted with the current master key (wrong key?)');
     }
+    // Bundled Gitea (task VM-10): its provisioned admin token goes into the vault once.
+    const gitea = importGiteaToken(env, vault);
+    if (gitea === 'imported')
+      logger.info({ secret: env.giteaTokenSecret }, 'bundled Gitea admin token stored in the vault');
+    else if (gitea === 'unreadable' || gitea === 'empty')
+      logger.warn({ file: env.giteaTokenFile }, `Gitea token file is ${gitea}; set the token with vibem secret set`);
+    if (env.giteaBundled) logger.info({ url: env.giteaUrl }, 'using the bundled Gitea');
     const transcripts =
       env.dbPath === ':memory:' ? undefined : new FileTranscriptStore(join(env.dataDir, 'transcripts'));
     // Internal TLS for nodes (task 260): the CA lives in the data dir; not for in-memory test masters.

@@ -52,6 +52,19 @@ own should build it from the commit it deploys and pass it to the master, as `sc
 (`vibemachine-run:<instance>-<sha>`, retagged instead of rebuilt when its inputs did not change), so changes to the run
 image reach runs and two instances on one host never share one.
 
+## Bundled Gitea
+
+Projects get git repos from the master's built-in git hosting by default. For a full Gitea (web UI, pull requests,
+packages) next to VibeMachine, start the `gitea` profile with the master on a fresh install:
+
+```sh
+VIBEM_GITEA_ROOT_URL=http://<this host>:3120/ docker compose --profile master --profile gitea up -d
+```
+
+`gitea-init` creates the admin `vibem-admin` and a token on the first start; the master stores the token in its vault
+and uses this Gitea for new projects. The admin password is in the `vibem-gitea-token` volume (`admin-password`). An
+existing Gitea instead: set `VIBEM_GITEA_URL` and `vibem secret set GITEA_ADMIN_TOKEN`.
+
 ## Backups
 
 The master backs itself up every 24 h into `/data/backups` and keeps the newest 7 (Settings › History and cleanup:

@@ -2404,3 +2404,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rebuildable); transcripts are on. Scheduled backups are checked hourly against the newest backup's age instead of a
   fixed timer, so a master that restarts often still backs up once per interval. `backups.*` is owner-only: a
   controller must not redirect or thin out the owner's backups.
+- **2026-12-03 — The bundled Gitea is provisioned by a one-shot compose service and handed over through a token file
+  (task VM-10).** Gitea cannot create its admin from environment variables, and the master must not exec into other
+  containers (it has the Docker socket only for its node's runs). So `gitea-init` (the same Gitea image) runs
+  `gitea admin user create` / `generate-access-token` against the shared data volume once Gitea is healthy and writes
+  the token to a volume the master mounts read-only; the master imports it into the vault once and never overwrites an
+  existing secret, so a rotated token survives restarts. The master switches to the bundled Gitea only when the token
+  file exists and no external `VIBEM_GITEA_URL` is set, so the same compose file without the profile keeps built-in
+  git hosting, and an install that adds the profile later keeps its default provider (the default is set once on a
+  fresh database). The task's note that the bundled Gitea is the built-in registry is superseded by VM-292: Packages
+  is on so the registry setting can point at it, but the default registry stays the master's own.
